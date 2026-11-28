@@ -580,9 +580,10 @@ io.println(pcre.test(needle, "x a.b+c y"));                      # true
 
 ## Markdown: `markdown`
 
-Import `markdown`. The module supports full [GitHub Flavored Markdown](https://github.github.com/gfm/) (GFM) - tables, strikethrough, task lists, autolinks, ordered lists, blockquotes, horizontal rules, setext headings, and raw HTML passthrough.
+Import `markdown`. The module supports full [GitHub Flavored Markdown](https://github.github.com/gfm/) (GFM) - tables, strikethrough, task lists, autolinks, ordered lists, blockquotes, horizontal rules, setext headings, and raw HTML.
 
-- `renderHtml(source)` - render to HTML string.
+- `renderHtml(source, opts = {})` - render to an HTML string, safe for
+  untrusted input by default (see below).
 - `parse(source)` - returns a `list<dict>` of block nodes. Each dict has a `"type"` key; additional keys depend on the type (see below).
 - `stripText(source)` - extract all plain text, stripping markup.
 
@@ -613,6 +614,30 @@ io.println(blocks[0]["type"]);          # heading
 io.println(blocks[1]["headers"][0]);    # col1
 io.println(blocks[2]["items"][0]["checked"]);  # true
 ```
+
+### Untrusted input
+
+By default `renderHtml` treats its source as untrusted, so the output can be
+placed in a page without letting the author inject scripts:
+
+- Raw HTML in the source (inline tags, HTML blocks, comments) is escaped and
+  shows as text: `<script>` renders as `&lt;script&gt;`.
+- A link or image whose URL starts with `javascript:`, `vbscript:`, `file:`
+  or `data:` (in any letter case) gets an empty `href` / `src`. `data:` URLs
+  for PNG, GIF, JPEG, WebP and SVG images are kept.
+
+For Markdown you trust, such as your own documentation, pass
+`{"unsafe": true}` to render raw HTML and every URL as written:
+
+```gb
+import markdown;
+
+markdown.renderHtml("<b>hi</b>");                     # <p>&lt;b&gt;hi&lt;/b&gt;</p>
+markdown.renderHtml("<b>hi</b>", {"unsafe": true});   # <p><b>hi</b></p>
+```
+
+`parse` and `stripText` are unaffected: `parse` still reports an `"html"`
+block with its source text, which is yours to escape before display.
 
 ---
 
@@ -701,8 +726,24 @@ Common actions:
 - Iteration: `{{range .items}}<li>{{.}}</li>{{end}}` (inside `range`, `.` is the
   current element; `{{range $i, $v := .items}}` binds index and value).
 - Scoping: `{{with .profile}}{{.bio}}{{end}}`
-- Pipelines: `{{.price | printf "%.2f"}}`
+- Pipelines: `{{.name | printf "Dear %s"}}`
 - Comments: `{{/* not rendered */}}`
+
+A `decimal`, the type of literals such as `3.14`, reaches the template as its
+printed text, so `{{.price}}` shows it exactly as Geblang would. Because it is
+text, `printf` number verbs and the numeric comparisons (`gt`, `lt`, `eq` with
+a number) do not apply to it. Format or compare in Geblang and pass the
+result:
+
+```gb
+decimal price = 3.14159;
+let data = {"price": price.format(2), "expensive": price > 2.0};
+# 3.14 (premium)
+io.println(template.renderString("{{.price}}{{if .expensive}} (premium){{end}}", data));
+```
+
+`int` and `float` values arrive as numbers and work with `printf` and the
+comparisons directly.
 
 ```gb
 let tmpl = template.Template("<ul>{{range .todos}}<li>{{.title}}</li>{{end}}</ul>");

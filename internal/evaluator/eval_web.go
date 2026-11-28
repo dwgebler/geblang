@@ -9,6 +9,7 @@ import (
 	"io"
 	"mime"
 	"mime/multipart"
+	"sort"
 	"strings"
 )
 
@@ -251,35 +252,26 @@ func (e *Evaluator) webHandle(call *ast.CallExpression, args []runtime.Value) (r
 	if len(pathParts) > 0 {
 		prefixed = app.dynamicRoutes[webRouteKey{method, pathParts[0]}]
 	}
+	allRoutes := app.routes[:routeLimit:routeLimit]
 	app.mu.Unlock()
 	var matched webRoute
 	params := runtime.Dict{}
 	found := false
-	for i, j := 0, 0; i < len(routes) || j < len(prefixed); {
-		var route webRoute
-		if j >= len(prefixed) || (i < len(routes) && routes[i].ordinal < prefixed[j].ordinal) {
-			route = routes[i]
-			i++
-		} else {
-			route = prefixed[j]
-			j++
+	if staticHit {
+		matched, params, found = staticRoute, runtime.NewDict(), true
+	} else {
+		for _, candidates := range [][]webRoute{routes, prefixed} {
+			for _, route := range candidates {
+				if route.ordinal >= routeLimit {
+					continue
+				}
+				routeParams, ok := matchWebRouteParts(route, method, pathParts)
+				if !ok || (found && !webRouteMoreSpecific(route, matched)) {
+					continue
+				}
+				matched, params, found = route, routeParams, true
+			}
 		}
-		if route.ordinal >= routeLimit || (staticHit && route.ordinal > staticRoute.ordinal) {
-			break
-		}
-		var ok bool
-		params, ok = matchWebRouteParts(route, method, pathParts)
-		if !ok {
-			continue
-		}
-		matched = route
-		found = true
-		break
-	}
-	if !found && staticHit {
-		matched = staticRoute
-		params = runtime.NewDict()
-		found = true
 	}
 	if found {
 		route := matched
@@ -293,9 +285,55 @@ func (e *Evaluator) webHandle(call *ast.CallExpression, args []runtime.Value) (r
 		return e.runWebAfterMiddlewares(middlewares, requestWithParams, response)
 	}
 	entries := map[string]runtime.DictEntry{}
+	if allowed := webAllowedMethods(allRoutes, pathParts); len(allowed) > 0 {
+		putDict(entries, "status", runtime.NewInt64(405))
+		putDict(entries, "body", runtime.String{Value: "method not allowed"})
+		headers := runtime.NewDict()
+		putDictV(headers, "Allow", runtime.String{Value: strings.Join(allowed, ", ")})
+		putDict(entries, "headers", headers)
+		return e.runWebAfterMiddlewares(middlewares, request, runtime.DictFromEntries(entries, nil))
+	}
 	putDict(entries, "status", runtime.NewInt64(404))
 	putDict(entries, "body", runtime.String{Value: "not found"})
 	return e.runWebAfterMiddlewares(middlewares, request, runtime.DictFromEntries(entries, nil))
+}
+
+// webRouteMoreSpecific reports whether a beats b: the first segment where they differ is static in a; ties go to the earlier route.
+func webRouteMoreSpecific(a, b webRoute) bool {
+	aParts, bParts := webRouteParts(a), webRouteParts(b)
+	for i := range aParts {
+		aParam, bParam := strings.HasPrefix(aParts[i], ":"), strings.HasPrefix(bParts[i], ":")
+		if aParam != bParam {
+			return bParam
+		}
+	}
+	return a.ordinal < b.ordinal
+}
+
+func webRouteParts(route webRoute) []string {
+	if route.parts != nil {
+		return route.parts
+	}
+	return splitWebPath(route.path)
+}
+
+// webAllowedMethods lists, sorted, the methods whose routes match the path.
+func webAllowedMethods(routes []webRoute, pathParts []string) []string {
+	seen := map[string]bool{}
+	for _, route := range routes {
+		if seen[route.method] {
+			continue
+		}
+		if _, ok := matchWebRouteParts(route, route.method, pathParts); ok {
+			seen[route.method] = true
+		}
+	}
+	allowed := make([]string, 0, len(seen))
+	for method := range seen {
+		allowed = append(allowed, method)
+	}
+	sort.Strings(allowed)
+	return allowed
 }
 
 func normalizeWebResponse(response runtime.Value) runtime.Value {

@@ -33,7 +33,7 @@ The `markdown` module supports GitHub Flavored Markdown (GFM).
 
 - [x] CommonMark baseline
 - [x] GFM extensions (tables, strikethrough, task lists, autolinks)
-- [x] Raw HTML passthrough
+- [x] Raw HTML escaped unless {"unsafe": true}
 
 > This is a blockquote.
 

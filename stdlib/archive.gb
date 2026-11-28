@@ -36,6 +36,7 @@ export class ArchiveEntry {
     string name;
     int size;
     bool isDir;
+    bool safeName;
     string kind;
     any handle;
 
@@ -43,6 +44,7 @@ export class ArchiveEntry {
         this.name = metadata["name"] as string;
         this.size = metadata["size"] as int;
         this.isDir = metadata["isDir"] as bool;
+        this.safeName = metadata["safeName"] as bool;
         this.kind = metadata["kind"] as string;
         this.handle = metadata["handle"];
     }

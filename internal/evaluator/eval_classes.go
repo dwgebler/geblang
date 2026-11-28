@@ -746,6 +746,7 @@ func (e *Evaluator) buildClass(stmt *ast.ClassStatement, env *runtime.Environmen
 		DefinitionModule:     e.currentModule,
 		DefinitionLine:       stmt.Token.Line,
 		DefinitionColumn:     stmt.Token.Column,
+		Declared:             true,
 	}
 	if stmt.Extends != nil {
 		if isBuiltinErrorClass(stmt.Extends.Name) {
@@ -1013,7 +1014,7 @@ func (e *Evaluator) instantiateClassWithBindings(class *runtime.Class, args []ru
 	if err := e.checkClassTypeParamConstraints(class, instance.TypeBindings); err != nil {
 		return nil, err
 	}
-	if class.Immutable {
+	if runtime.FreezesInstances(class) {
 		instance.Frozen = true
 	}
 	for _, f := range class.ImmutableFields {
@@ -1267,7 +1268,7 @@ func (e *Evaluator) instantiateClassFromCall(class *runtime.Class, call *ast.Cal
 		if err := e.checkClassTypeParamConstraints(class, instance.TypeBindings); err != nil {
 			return nil, err
 		}
-		if class.Immutable {
+		if runtime.FreezesInstances(class) {
 			instance.Frozen = true
 		}
 		for _, f := range class.ImmutableFields {
@@ -1285,7 +1286,7 @@ func (e *Evaluator) instantiateClassFromCall(class *runtime.Class, call *ast.Cal
 	if err := e.checkClassTypeParamConstraints(class, instance.TypeBindings); err != nil {
 		return nil, err
 	}
-	if class.Immutable {
+	if runtime.FreezesInstances(class) {
 		instance.Frozen = true
 	}
 	for _, f := range class.ImmutableFields {
@@ -1839,15 +1840,13 @@ func (e *Evaluator) resolveTypeRef(ref *ast.TypeRef, env *runtime.Environment) *
 	}
 	if ok {
 		alias := cloneTypeRef(resolved)
-		alias.Nullable = alias.Nullable || out.Nullable
-		alias.ListAlias = alias.ListAlias || out.ListAlias
 		if len(alias.Arguments) == 0 && len(out.Arguments) > 0 && alias.Operator == "" {
 			alias.Arguments = make([]*ast.TypeRef, len(out.Arguments))
 			for i, arg := range out.Arguments {
 				alias.Arguments[i] = e.resolveTypeRef(arg, env)
 			}
 		}
-		return alias
+		return typealias.ApplyReferenceModifiers(alias, out)
 	}
 	for i, arg := range out.Arguments {
 		out.Arguments[i] = e.resolveTypeRef(arg, env)

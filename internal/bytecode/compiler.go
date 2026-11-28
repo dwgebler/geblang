@@ -707,15 +707,13 @@ func (c *Compiler) resolveTypeRef(ref *ast.TypeRef) *ast.TypeRef {
 	}
 	if alias, ok := c.typeAliases[strings.ToLower(out.Name)]; ok {
 		resolved := cloneTypeRef(alias)
-		resolved.Nullable = resolved.Nullable || out.Nullable
-		resolved.ListAlias = resolved.ListAlias || out.ListAlias
 		if len(resolved.Arguments) == 0 && len(out.Arguments) > 0 && resolved.Operator == "" {
 			resolved.Arguments = make([]*ast.TypeRef, len(out.Arguments))
 			for i, arg := range out.Arguments {
 				resolved.Arguments[i] = c.resolveTypeRef(arg)
 			}
 		}
-		return resolved
+		return typealias.ApplyReferenceModifiers(resolved, out)
 	}
 	for i, arg := range out.Arguments {
 		out.Arguments[i] = c.resolveTypeRef(arg)
@@ -814,13 +812,8 @@ func (c *Compiler) bytecodeTypeNameForParam(typ *ast.TypeRef, typeParams []strin
 	if typ.Operator == "" {
 		typ = c.resolveTypeRef(typ)
 	}
-	// T[] syntax: ListAlias=true, Arguments is empty, Name holds the element type.
-	if typ.ListAlias && len(typ.Arguments) == 0 && typ.Name != "" && !strings.EqualFold(typ.Name, "list") {
-		prefix := ""
-		if typ.Nullable {
-			prefix = "?"
-		}
-		return prefix + "list<" + typ.Name + ">"
+	if typ.ListAlias {
+		return c.bytecodeTypeNameForParam(typ.ListForm(), typeParams)
 	}
 	if len(typ.Arguments) == 0 {
 		return base
@@ -1148,12 +1141,7 @@ func isEvaluatorOnlyBuiltinModule(name string) bool {
 }
 
 func isBuiltinErrorClass(name string) bool {
-	switch name {
-	case "Error", "RuntimeError", "TypeError", "ValueError", "IOError", "ParseError", "MatchError", "ImmutableError", "PermissionError", "AssertionError", "FatalError", "TimeoutError", "TlsError":
-		return true
-	default:
-		return false
-	}
+	return runtime.IsBuiltinErrorClass(name)
 }
 
 // IsParityError reports whether err is a VM capability gap (a construct the

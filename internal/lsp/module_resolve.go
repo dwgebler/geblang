@@ -214,7 +214,8 @@ func (s *server) userModuleCompletionItems(file, source, alias string) ([]Comple
 	}
 	items := []CompletionItem{}
 	for _, sym := range extractSymbols(modSource) {
-		if strings.HasPrefix(sym.name, "_") {
+		// A private class, interface or enum still names a type in an importer's annotations.
+		if !sym.exported && sym.kind != symbolKindClass && sym.kind != symbolKindInterface && sym.kind != symbolKindEnum {
 			continue
 		}
 		kind := completionKindFunction

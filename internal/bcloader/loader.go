@@ -130,6 +130,10 @@ func (l *Loader) chunkValue(module string) (bytecode.Chunk, bool) {
 	return bytecode.Chunk{}, false
 }
 
+func (l *Loader) ModuleChunk(module string) (bytecode.Chunk, bool) {
+	return l.chunkValue(module)
+}
+
 var _ bytecode.ModuleLoader = (*Loader)(nil)
 
 // SetMainChunk registers the entry-point chunk for cross-module reflect lookups.
@@ -580,6 +584,7 @@ func (l *Loader) CallModuleMethodValue(module string, funcIndex int64, instance 
 		chunk = c
 	}
 	vm, pool := l.moduleVM(module, chunk, caller)
+	vm.AdoptLiteralArgs(caller)
 	result, err := vm.CallBoundMethodValue(instance, funcIndex, args, names, caller.CallTypeArguments())
 	l.adoptDestructibles(pool, vm, caller)
 	l.releaseModuleVM(pool, vm, err)
@@ -648,6 +653,7 @@ func (l *Loader) CallModuleClosure(closure runtime.BytecodeClosure, args []runti
 		chunk = c
 	}
 	vm, pool := l.moduleVM(closure.Module, chunk, caller)
+	vm.AdoptLiteralArgs(caller)
 	result, err := vm.CallClosureFast(closure, args)
 	l.adoptDestructibles(pool, vm, caller)
 	l.releaseModuleVM(pool, vm, err)
@@ -671,6 +677,27 @@ func (l *Loader) ConstructModuleClass(class runtime.BytecodeClass, args []runtim
 	vm, pool := l.moduleVM(class.Module, chunk, caller)
 	vm.AdoptLiteralArgs(caller)
 	result, err := vm.ConstructClassFast(class.Index, args, typeArgs)
+	l.adoptDestructibles(pool, vm, caller)
+	l.releaseModuleVM(pool, vm, err)
+	return result, err
+}
+
+func (l *Loader) RunModuleTestClass(class runtime.BytecodeClass, tagFilter []string, methodFilter []string, caller *bytecode.VM) (runtime.Value, error) {
+	var chunk bytecode.Chunk
+	if class.Module == "" {
+		if !l.hasMainChunk {
+			return nil, fmt.Errorf("test.run %s: main chunk is not registered", class.Name)
+		}
+		chunk = l.mainChunk
+	} else {
+		c, ok := l.chunkValue(class.Module)
+		if !ok {
+			return nil, fmt.Errorf("module %s is not loaded", class.Module)
+		}
+		chunk = c
+	}
+	vm, pool := l.moduleVM(class.Module, chunk, caller)
+	result, err := vm.RunTestClassAt(class.Index, tagFilter, methodFilter)
 	l.adoptDestructibles(pool, vm, caller)
 	l.releaseModuleVM(pool, vm, err)
 	return result, err
@@ -803,6 +830,7 @@ func (l *Loader) CallModuleStaticMethod(class runtime.BytecodeClass, methodName 
 		return nil, fmt.Errorf("module %s is not loaded", class.Module)
 	}
 	vm, pool := l.moduleVM(class.Module, chunk, caller)
+	vm.AdoptLiteralArgs(caller)
 	var result runtime.Value
 	var err error
 	if types := caller.CallTypeArguments(); len(types) > 0 {
@@ -821,6 +849,7 @@ func (l *Loader) CallModuleStaticMethodNamed(class runtime.BytecodeClass, method
 		return nil, fmt.Errorf("module %s is not loaded", class.Module)
 	}
 	vm, pool := l.moduleVM(class.Module, chunk, caller)
+	vm.AdoptLiteralArgs(caller)
 	var result runtime.Value
 	var err error
 	if types := caller.CallTypeArguments(); len(types) > 0 {
@@ -874,6 +903,7 @@ func (l *Loader) CallParentInModule(module string, className string, methodName 
 		chunk = c
 	}
 	vm, pool := l.moduleVM(module, chunk, caller)
+	vm.AdoptLiteralArgs(caller)
 	result, err := vm.CallMethodAs(className, instance, methodName, args)
 	l.adoptDestructibles(pool, vm, caller)
 	l.releaseModuleVM(pool, vm, err)
@@ -919,6 +949,7 @@ func (l *Loader) CallParentInModuleNamed(module string, className string, method
 		chunk = c
 	}
 	vm, pool := l.moduleVM(module, chunk, caller)
+	vm.AdoptLiteralArgs(caller)
 	result, err := vm.CallMethodAsNamed(className, instance, methodName, args, names)
 	l.adoptDestructibles(pool, vm, caller)
 	l.releaseModuleVM(pool, vm, err)
@@ -1251,6 +1282,7 @@ func (l *Loader) OrderModuleFunctionNamedArgs(module string, index int64, paramO
 		chunk = c
 	}
 	vm, pool := l.moduleVM(module, chunk, caller)
+	vm.AdoptLiteralArgs(caller)
 	ordered, err := vm.OrderNamedArgs(index, paramOffset, args, names)
 	l.releaseModuleVM(pool, vm, err)
 	return ordered, err
@@ -1323,6 +1355,7 @@ func (l *Loader) callModuleMethod(module string, className string, methodName st
 		chunk = c
 	}
 	vm, pool := l.moduleVM(module, chunk, caller)
+	vm.AdoptLiteralArgs(caller)
 	if invoker != nil && pool != nil {
 		vm.SetProfileParent(invoker)
 	}
@@ -1357,6 +1390,7 @@ func (l *Loader) CallModuleMethodNamed(module string, className string, methodNa
 		chunk = c
 	}
 	vm, pool := l.moduleVM(module, chunk, caller)
+	vm.AdoptLiteralArgs(caller)
 	var result runtime.Value
 	var err error
 	if types := caller.CallTypeArguments(); len(types) > 0 {

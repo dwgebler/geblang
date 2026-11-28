@@ -1,0 +1,105 @@
+/**
+ * @title io.isReadable and io.isWritable report effective access
+ * @summary The predicates answer for the current process, never throw for a
+ * missing path, follow symlinks, and report a directory's own permissions.
+ * pathlib.Path exposes the same checks, and Path.isFile is true only for
+ * regular files.
+ */
+import test;
+import io;
+import path;
+import pathlib;
+import process;
+
+class IoAccessTest extends test.Test {
+    string dir = "";
+
+    func setUp(): void {
+        this.dir = io.tempDir();
+    }
+
+    func write(string name, int mode): string {
+        let file = path.join(this.dir, name);
+        io.writeText(file, "x");
+        io.chmod(file, mode);
+        return file;
+    }
+
+    func root(): bool {
+        return process.euid() == 0;
+    }
+
+    @test
+    func regularFileIsReadableAndWritable(): void {
+        let file = this.write("plain.txt", 0o644);
+        this.assertTrue(io.isReadable(file));
+        this.assertTrue(io.isWritable(file));
+    }
+
+    @test
+    func readOnlyFileIsNotWritable(): void {
+        let file = this.write("readonly.txt", 0o444);
+        this.assertTrue(io.isReadable(file));
+        this.assertEquals(this.root(), io.isWritable(file));
+    }
+
+    @test
+    func fileWithoutPermissionsIsNeitherUnlessRoot(): void {
+        let file = this.write("locked.txt", 0o000);
+        this.assertEquals(this.root(), io.isReadable(file));
+        this.assertEquals(this.root(), io.isWritable(file));
+    }
+
+    @test
+    func directoriesReportTheirOwnPermissions(): void {
+        this.assertTrue(io.isReadable(this.dir));
+        this.assertTrue(io.isWritable(this.dir));
+        let sealed = path.join(this.dir, "sealed");
+        io.mkdir(sealed, 0o755);
+        io.chmod(sealed, 0o555);
+        this.assertEquals(this.root(), io.isWritable(sealed));
+        io.chmod(sealed, 0o755);
+    }
+
+    @test
+    func missingPathsAreFalseWithoutThrowing(): void {
+        let missing = path.join(this.dir, "missing.txt");
+        this.assertFalse(io.isReadable(missing));
+        this.assertFalse(io.isWritable(missing));
+        this.assertFalse(io.isReadable(path.join(this.write("parent.txt", 0o644), "child")));
+    }
+
+    @test
+    func symlinksAreFollowed(): void {
+        let file = this.write("target.txt", 0o644);
+        let link = path.join(this.dir, "link");
+        io.symlink(file, link);
+        let dangling = path.join(this.dir, "dangling");
+        io.symlink(path.join(this.dir, "gone"), dangling);
+        this.assertTrue(io.isReadable(link));
+        this.assertFalse(io.isReadable(dangling));
+    }
+
+    @test
+    func pathlibExposesTheSameChecks(): void {
+        let file = this.write("pathlib.txt", 0o444);
+        let p = pathlib.Path(file);
+        this.assertTrue(p.isReadable());
+        this.assertEquals(this.root(), p.isWritable());
+        this.assertFalse(pathlib.Path(path.join(this.dir, "nope")).isReadable());
+    }
+
+    @test
+    func pathIsFileOnlyForRegularFiles(): void {
+        let file = this.write("regular.txt", 0o644);
+        let link = path.join(this.dir, "file-link");
+        io.symlink(file, link);
+        this.assertTrue(pathlib.Path(file).isFile());
+        this.assertTrue(pathlib.Path(link).isFile());
+        this.assertFalse(pathlib.Path(this.dir).isFile());
+        this.assertFalse(pathlib.Path(path.join(this.dir, "absent")).isFile());
+        if (io.exists("/dev/null")) {
+            this.assertFalse(pathlib.Path("/dev/null").isFile());
+        }
+    }
+}

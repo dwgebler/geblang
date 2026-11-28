@@ -737,9 +737,22 @@ func (g *fuzzGen) explicitTypeArgsBlock() (decls string, calls []string) {
 	d.WriteString("func fKind<T>(): any { return T; }\n")
 	d.WriteString("func fMake<T>(any v): any { return T(v); }\n")
 	d.WriteString("class FSvc {\n  func zero<T>(): bool { return FItem() instanceof T; }\n  static func szero<T>(): bool { return FItem() instanceof T; }\n}\n")
+	d.WriteString("type FInts = int[];\n")
+	d.WriteString("func fArr<T>(any v): bool { return v instanceof T[]; }\n")
+	d.WriteString("func fListOf<T>(any v): bool { return v instanceof list<T> | string; }\n")
 	types := []string{"FItem", "string", "int", "list<int>"}
 	pick := func() string { return types[g.rng.Intn(len(types))] }
+	arrayTypes := []string{"int[]", "FItem[]", "?int[]", "FInts", "FInts[]", "int", "list<int[]>", "FBox<int>[]", "list<FBox<string>>"}
+	arrayValues := []string{"[1]", "[[1]]", "[\"a\"]", "[FItem()]", "[[FItem()]]", "null", "[FBox<int>(1)]", "[FBox<string>(\"s\")]"}
+	pickArray := func() string { return arrayTypes[g.rng.Intn(len(arrayTypes))] }
+	pickValue := func() string { return arrayValues[g.rng.Intn(len(arrayValues))] }
 	shapes := []func() string{
+		func() string { return "io.println(fProbe<" + pickArray() + ">(" + pickValue() + "));" },
+		func() string { return "io.println(fArr<" + pickArray() + ">(" + pickValue() + "));" },
+		func() string { return "io.println(fListOf<" + pickArray() + ">(" + pickValue() + "));" },
+		func() string {
+			return "if (true) { any av = " + pickValue() + "; io.println(av instanceof " + pickArray() + "); }"
+		},
 		func() string { return "io.println(fZero<" + pick() + ">());" },
 		func() string { return "io.println(fOne<" + pick() + ">(" + g.intLit() + "));" },
 		func() string { return "io.println(FSvc().zero<" + pick() + ">());" },

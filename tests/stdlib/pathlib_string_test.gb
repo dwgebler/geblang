@@ -1,0 +1,28 @@
+/**
+ * @title pathlib.Path converts to its path text
+ * @summary Interpolation and `as string` give the cleaned path, the same as
+ * toString(), for a Path and for a subclass.
+ */
+import test;
+import pathlib;
+
+class Asset extends pathlib.Path {
+    func Asset(string raw) {
+        parent(raw);
+    }
+}
+
+class PathlibStringTest extends test.Test {
+    @test
+    func interpolationAndCast(): void {
+        let p = pathlib.Path("/srv//app/./main.gb");
+        this.assertEquals("/srv/app/main.gb", "${p}");
+        this.assertEquals("/srv/app/main.gb", p as string);
+        this.assertEquals(p.toString(), "${p.dir()}/${p.base()}");
+    }
+
+    @test
+    func subclassInherits(): void {
+        this.assertEquals("static/logo.png", "${Asset("static/logo.png")}");
+    }
+}

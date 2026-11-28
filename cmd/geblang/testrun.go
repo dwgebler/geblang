@@ -47,7 +47,7 @@ func prepareTestProgram(path string, tags []string, classFilter string, methodFi
 	if err := foldEmbeds(base, path); err != nil {
 		return nil, err
 	}
-	classes := testClasses(parsed)
+	classes := testClasses(parsed, base, resolver)
 	if classFilter != "" {
 		filtered := classes[:0]
 		for _, name := range classes {

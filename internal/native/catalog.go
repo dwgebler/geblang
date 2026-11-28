@@ -201,7 +201,7 @@ var CatalogPrimitiveMethods = map[string]map[string]FunctionDoc{
 		"containsIgnoreCase": Fn([]string{"string needle"}, "bool", "Case-insensitive substring test."),
 		"chars":              Fn([]string{}, "list<string>", "List of single-character substrings."),
 		"get":                Fn([]string{"int index"}, "?string", "Character at position, or null when out of range."),
-		"codepointAt":        Fn([]string{"int index"}, "int", "Code point at position."),
+		"codePointAt":        Fn([]string{"int index"}, "?int", "Unicode code point at a character index, or null when out of range."),
 		"codePoints":         Fn([]string{}, "list<int>", "List of Unicode code points (the ord of each character)."),
 		"graphemes":          Fn([]string{}, "list<string>", "List of grapheme clusters (user-perceived characters; combining marks and emoji ZWJ sequences stay together)."),
 		"graphemeLength":     Fn([]string{}, "int", "Number of grapheme clusters (the user-perceived character count)."),
@@ -459,7 +459,7 @@ var CatalogPrimitiveMethods = map[string]map[string]FunctionDoc{
 	"range": {
 		"length":   Fn([]string{}, "int", "Number of values in the range."),
 		"start":    Fn([]string{}, "int", "Inclusive start."),
-		"end":      Fn([]string{}, "int", "Exclusive end."),
+		"end":      Fn([]string{}, "int", "End bound: included for a..b, excluded for a..<b."),
 		"step":     Fn([]string{}, "int", "Step value (default 1)."),
 		"contains": Fn([]string{"int value"}, "bool", "Membership check."),
 		"toList":   Fn([]string{}, "list<int>", "Materialise as a list."),
@@ -612,7 +612,7 @@ var StdlibCatalog = map[string]ModuleDoc{
 		"isEmpty":         Fn([]string{"any value"}, "bool", "Reports whether a collection is empty."),
 		"contains":        Fn([]string{"any collection", "any value"}, "bool", "Checks collection membership."),
 		"containsBy":      Fn([]string{"list<any> values", "any value", "func key"}, "bool", "True when key(element) equals value for any element."),
-		"reverse":         Fn([]string{"list<any> values"}, "list<any>", "Returns values in reverse order."),
+		"reverse":         Fn([]string{"list<any>|string values"}, "list<any>", "Returns values in reverse order; a string reverses by character."),
 		"sort":            Fn([]string{"list<any> values"}, "list<any>", "Returns sorted values."),
 		"sorted":          Fn([]string{"list<any> values", "func compare = null"}, "list<any>", "Sorted copy. No callback = natural order; callback is a less-than predicate (a,b)->bool or a three-way comparator (a,b)->int."),
 		"sortBy":          Fn([]string{"list<any> values", "func keySelector", "bool descending = false"}, "list<any>", "Sorted by the selector's key; pass true to sort descending."),
@@ -747,7 +747,7 @@ var StdlibCatalog = map[string]ModuleDoc{
 		"requestWithOptions": Fn([]string{"dict<string, any> options"}, "Response", "Performs a configured HTTP request. Options: method, url, body, headers, timeoutMs (default 30000), maxResponseBytes (default 64 MiB; 0 = unlimited)."),
 		"requestStream":      Fn([]string{"dict<string, any> options"}, "StreamResponse", "Performs a request and returns a StreamResponse for reading the body line-by-line as it arrives (LLM / SSE streaming)."),
 		"jsonResponse":       Fn([]string{"any payload", "int status = 200"}, "Response", "Creates a JSON response."),
-		"response":           Fn([]string{"string body", "int status = 200", "dict<string, string> headers = {}"}, "Response", "Creates a text response."),
+		"response":           Fn([]string{"string body", "int status = 200", "dict<string, string> headers = {}"}, "Response", "Creates a text response.").Or("dict<string, any> response"),
 		"redirect":           Fn([]string{"string url", "int status = 302"}, "Response", "Creates a redirect response with a Location header."),
 		"newClient":          Fn([]string{"dict<string, any> options = {}"}, "Client", "Builds a reusable HTTP client. Options: timeoutMs (default 30000), maxResponseBytes (default 64 MiB; 0 = unlimited), baseUrl, headers, cookieJar (CookieJar | true), keepAlive, maxIdleConns, proxy, proxyFromEnv, tls ({verify, caCerts, caCertsOnly, clientCert, clientKey})."),
 		"newCookieJar":       Fn([]string{}, "CookieJar", "Returns a new in-memory cookie jar to share across requests."),
@@ -873,8 +873,10 @@ var StdlibCatalog = map[string]ModuleDoc{
 		"writeText":       Fn([]string{"string path", "string text"}, "void", "Writes a UTF-8 text file."),
 		"appendText":      Fn([]string{"string path", "string text"}, "void", "Appends UTF-8 text."),
 		"readBytes":       Fn([]string{"string path"}, "bytes", "Reads a file as bytes.").Or("Stream stream", "int n"),
-		"writeBytes":      Fn([]string{"string path", "bytes data"}, "void", "Writes bytes to a file."),
+		"writeBytes":      Fn([]string{"string path", "bytes data"}, "void", "Writes bytes to a file.").Or("int handle", "bytes data"),
 		"exists":          Fn([]string{"string path"}, "bool", "Checks whether a path exists."),
+		"isReadable":      Fn([]string{"string path"}, "bool", "Reports whether the current process can read the path; false when it is missing."),
+		"isWritable":      Fn([]string{"string path"}, "bool", "Reports whether the current process has write permission on the path; false when it is missing."),
 		"open":            Fn([]string{"string path", "string mode"}, "File", "Opens a file handle. Modes: r, w, a, r+, w+, a+, x (exclusive create), x+."),
 		"seek":            Fn([]string{"File handle", "int offset", "string whence = \"start\""}, "int", "Repositions a file handle; whence is \"start\", \"current\", or \"end\". Returns the new offset."),
 		"tell":            Fn([]string{"File handle"}, "int", "Returns the current byte offset of a file handle."),
@@ -934,6 +936,10 @@ var StdlibCatalog = map[string]ModuleDoc{
 		"readLines":       Fn([]string{"File handle", "int maxBytes = 0"}, "list<string>", "Reads all remaining lines from an open file handle or stream. Socket streams are capped at 64 MiB in total unless maxBytes is given (0 = no limit)."),
 		"readCSV":         Fn([]string{"string path"}, "list<list<string>>", "Reads a whole CSV file."),
 		"writeCSV":        Fn([]string{"string path", "list<list<string>> rows"}, "void", "Writes rows to a CSV file."),
+	}, Classes: map[string]string{
+		"IOStream":  "Readable/writable stream from io.memory/stdout/stderr/stdin and io.open-style constructors; nameable as io.IOStream.",
+		"IOBuffer":  "In-memory write target from io.buffer(); nameable as io.IOBuffer.",
+		"IOCapture": "Captured stdout/stderr from io.captureStdout()/captureStderr(); nameable as io.IOCapture.",
 	}},
 	"json": {Functions: map[string]FunctionDoc{
 		"write":            Fn([]string{"any value", "any stream"}, "int", "Streams JSON to a borrowed writable stream; retries short writes and never flushes or closes it. Errors can leave partial output."),
@@ -945,18 +951,20 @@ var StdlibCatalog = map[string]ModuleDoc{
 		"validateDetailed": Fn([]string{"string text"}, "dict<string, any>", "Returns detailed validation information."),
 		"reader":           Fn([]string{"Stream stream"}, "JsonStreamInterface", "Creates a JSON stream reader."),
 		"stream":           Fn([]string{"any source", "any handler"}, "JsonStreamInterface", "Drives a streaming JSON parse through callback methods on handler."),
+	}, Classes: map[string]string{
+		"JsonReader": "Incremental JSON reader from json.reader(stream); nameable as json.JsonReader.",
 	}},
 	"llm": {Functions: map[string]FunctionDoc{
 		"client": Fn([]string{"dict<string, any> opts"}, "Client", "Build a provider-agnostic LLM client. opts.provider picks the backend (\"openai\" / \"anthropic\" / \"bedrock\"); remaining keys are validated by the chosen provider."),
 	}},
 	"log": {Functions: map[string]FunctionDoc{
-		"stdout":   Fn([]string{}, "Logger", "Creates a stdout logger."),
-		"stderr":   Fn([]string{}, "Logger", "Creates a stderr logger."),
-		"file":     Fn([]string{"string path"}, "Logger", "Creates a file logger."),
-		"toStream": Fn([]string{"IOStream stream"}, "Logger", "Creates a logger that writes JSON lines to the given IOStream. The stream's lifetime is owned by the caller - closing the logger does not close the stream."),
-		"custom":   Fn([]string{"LogInterface handler"}, "Logger", "Creates a custom logger."),
-		"syslog":   Fn([]string{"dict<string, any> opts"}, "Logger", "Creates an RFC 5424 syslog logger. opts: network (\"udp\" default | \"tcp\" | \"local\"), address (host:port for udp/tcp), facility (default \"user\"), app, hostname. Cross-platform; \"local\" is Unix-only."),
-		"info":     Fn([]string{"string message", "dict<string, any> context = {}"}, "void", "Writes an info log. Pass a Logger as the first arg to target a specific sink; otherwise uses the default stderr logger.").Or("Logger logger", "string message", "dict<string, any> context = {}"),
+		"stdout":   Fn([]string{"dict<string, any> opts = {}"}, "Logger", "Creates a stdout logger. opts.level sets the minimum level (debug, info, warn, error; default debug)."),
+		"stderr":   Fn([]string{"dict<string, any> opts = {}"}, "Logger", "Creates a stderr logger. opts.level sets the minimum level."),
+		"file":     Fn([]string{"string path", "dict<string, any> opts = {}"}, "Logger", "Creates a file logger. opts.level sets the minimum level."),
+		"toStream": Fn([]string{"IOStream stream", "dict<string, any> opts = {}"}, "Logger", "Creates a logger that writes JSON lines to the given IOStream. The stream's lifetime is owned by the caller - closing the logger does not close the stream. opts.level sets the minimum level."),
+		"custom":   Fn([]string{"LogInterface handler", "dict<string, any> opts = {}"}, "Logger", "Creates a custom logger. opts.level sets the minimum level."),
+		"syslog":   Fn([]string{"dict<string, any> opts"}, "Logger", "Creates an RFC 5424 syslog logger. opts: network (\"udp\" default | \"tcp\" | \"local\"), address (host:port for udp/tcp), facility (default \"user\"), app, hostname, level (minimum level). Cross-platform; \"local\" is Unix-only."),
+		"info":     Fn([]string{"string message", "dict<string, any> context = {}"}, "void", "Writes an info log. Pass a Logger as the first arg to target a specific sink; otherwise uses the default stderr logger, filtered by GEBLANG_LOG_LEVEL.").Or("Logger logger", "string message", "dict<string, any> context = {}"),
 		"warn":     Fn([]string{"string message", "dict<string, any> context = {}"}, "void", "Writes a warning log. Pass a Logger as the first arg to target a specific sink; otherwise uses the default stderr logger.").Or("Logger logger", "string message", "dict<string, any> context = {}"),
 		"error":    Fn([]string{"string message", "dict<string, any> context = {}"}, "void", "Writes an error log. Pass a Logger as the first arg to target a specific sink; otherwise uses the default stderr logger.").Or("Logger logger", "string message", "dict<string, any> context = {}"),
 		"debug":    Fn([]string{"string message", "dict<string, any> context = {}"}, "void", "Writes a debug log. Pass a Logger as the first arg to target a specific sink; otherwise uses the default stderr logger.").Or("Logger logger", "string message", "dict<string, any> context = {}"),
@@ -965,11 +973,13 @@ var StdlibCatalog = map[string]ModuleDoc{
 		"Logger": "A logging sink. Construct via log.stdout() / log.stderr() / log.file(path) / log.custom(handler).",
 	}, ClassMethods: map[string]map[string]FunctionDoc{
 		"Logger": {
-			"info":  Fn([]string{"string message", "dict<string, any> context = {}"}, "void", "Writes an info-level event."),
-			"warn":  Fn([]string{"string message", "dict<string, any> context = {}"}, "void", "Writes a warn-level event."),
-			"error": Fn([]string{"string message", "dict<string, any> context = {}"}, "void", "Writes an error-level event."),
-			"debug": Fn([]string{"string message", "dict<string, any> context = {}"}, "void", "Writes a debug-level event."),
-			"close": Fn([]string{}, "void", "Flushes and closes the logger."),
+			"info":     Fn([]string{"string message", "dict<string, any> context = {}"}, "void", "Writes an info-level event."),
+			"warn":     Fn([]string{"string message", "dict<string, any> context = {}"}, "void", "Writes a warn-level event."),
+			"error":    Fn([]string{"string message", "dict<string, any> context = {}"}, "void", "Writes an error-level event."),
+			"debug":    Fn([]string{"string message", "dict<string, any> context = {}"}, "void", "Writes a debug-level event."),
+			"close":    Fn([]string{}, "void", "Flushes and closes the logger."),
+			"setLevel": Fn([]string{"string level"}, "void", "Sets the minimum level written: debug, info, warn or error."),
+			"level":    Fn([]string{}, "string", "The minimum level this logger writes."),
 		},
 	}},
 	"math": {Functions: map[string]FunctionDoc{
@@ -1021,8 +1031,8 @@ var StdlibCatalog = map[string]ModuleDoc{
 		"percentile": Fn([]string{"list<number> xs", "number p"}, "float", "p-th percentile (0..100) using R type-7 linear interpolation."),
 		"quantile":   Fn([]string{"list<number> xs", "number q"}, "float", "q-quantile (0..1) using R type-7 linear interpolation."),
 		"mode":       Fn([]string{"list<number> xs"}, "float", "Most-frequent value; ties broken by lowest value."),
-		"mean":       Fn([]string{"list<number> xs"}, "float", "Arithmetic mean of a list or set of numbers."),
-		"sum":        Fn([]string{"list<number> xs"}, "number", "Sum of a list or set with + promotion rules; 0 when empty."),
+		"mean":       Fn([]string{"list<number>|set<number> xs"}, "float", "Arithmetic mean of a list or set of numbers."),
+		"sum":        Fn([]string{"list<number>|set<number> xs"}, "number", "Sum of a list or set with + promotion rules; 0 when empty."),
 		"isPrime":    Fn([]string{"int n"}, "bool", "Primality test (Baillie-PSW + 20 rounds of Miller-Rabin); returns false for n < 2."),
 		"gamma":      Fn([]string{"float x"}, "float", "Gamma function."),
 		"lgamma":     Fn([]string{"float x"}, "float", "Natural log of the absolute value of Gamma."),
@@ -1057,14 +1067,14 @@ var StdlibCatalog = map[string]ModuleDoc{
 		"ManagedMessageTopic": {"subscribeUntil": Fn([]string{"callable handler", "callable shouldStop"}, "void", "Subscribes until cooperative stop, joining dispatch before closing.")},
 	}},
 	"net": {Functions: map[string]FunctionDoc{
-		"joinHostPort":  Fn([]string{"string host", "int port"}, "string", "Joins host and port."),
+		"joinHostPort":  Fn([]string{"string host", "int|string port"}, "string", "Joins host and port."),
 		"splitHostPort": Fn([]string{"string address"}, "dict<string, any>", "Splits host and port."),
 		"lookupHost":    Fn([]string{"string host"}, "list<string>", "Looks up host addresses."),
 		"listenTcp":     Fn([]string{"string address"}, "Listener", "Starts a TCP listener."),
 		"connectTcp":    Fn([]string{"string address"}, "Connection", "Connects to a TCP server."),
 		"accept":        Fn([]string{"Listener listener"}, "Connection", "Accepts a TCP connection."),
 		"read":          Fn([]string{"Connection conn", "int count"}, "bytes", "Reads from a connection."),
-		"write":         Fn([]string{"Connection conn", "bytes data"}, "int", "Writes to a connection."),
+		"write":         Fn([]string{"Connection conn", "string|bytes data"}, "int", "Writes to a connection."),
 		"close":         Fn([]string{"any resource"}, "void", "Closes a network resource."),
 		"serve":         Fn([]string{"string host", "int port", "func handler", "dict<string, any> opts = {}"}, "dict<string, any>", "Starts a TCP server. opts may set maxConcurrent / queueSize / onOverload."),
 		"closeListener": Fn([]string{"int handle"}, "void", "Stops a TCP server started with net.serve."),
@@ -1075,7 +1085,7 @@ var StdlibCatalog = map[string]ModuleDoc{
 		"localAddr":     Fn([]string{"any resource"}, "string", "Returns the local address of a listener or connection."),
 		"remoteAddr":    Fn([]string{"Connection conn"}, "string", "Returns the remote peer address of a connection."),
 		"readFrom":      Fn([]string{"Connection conn", "int size"}, "dict<string, any>", "Reads a UDP datagram, returning addr and data."),
-		"writeTo":       Fn([]string{"Connection socket", "string addr", "bytes data"}, "int", "Sends a UDP datagram to an address."),
+		"writeTo":       Fn([]string{"Connection socket", "string addr", "string|bytes data"}, "int", "Sends a UDP datagram to an address."),
 		"setDeadline":   Fn([]string{"Connection conn", "int ms"}, "void", "Sets a read/write deadline in milliseconds."),
 		"clearDeadline": Fn([]string{"Connection conn"}, "void", "Clears a previously set deadline."),
 		"parseIp":       Fn([]string{"string s"}, "dict<string, any>", "Parses an IPv4 or IPv6 address. Returns {version: 4|6, address: canonical string, bytes: 4 or 16 raw bytes}. Throws on malformed input (1.6.0)."),
@@ -1190,6 +1200,7 @@ var StdlibCatalog = map[string]ModuleDoc{
 		"methods":          Fn([]string{"Type class"}, "list<dict<string, any>>", "Returns class methods."),
 		"class":            Fn([]string{"string name"}, "Type", "Looks up a class by name."),
 		"className":        Fn([]string{"any value"}, "string", "Returns the class name of a value or class reference, or an interface's declared name."),
+		"isBuiltin":        Fn([]string{"Type class"}, "bool", "True for a class exported by a built-in module (http.Request, test.Test), false for a class declared in source."),
 		"classes":          Fn([]string{}, "list<Type>", "Returns every registered class."),
 		"function":         Fn([]string{"string name"}, "any", "Looks up a top-level function by name."),
 		"module":           Fn([]string{"string name"}, "Module", "Looks up a module by name."),
@@ -1202,7 +1213,7 @@ var StdlibCatalog = map[string]ModuleDoc{
 		"interfaceMethods": Fn([]string{"Type iface"}, "list<dict<string, any>>", "Returns method metadata declared by an interface."),
 		"interfaceParents": Fn([]string{"Type iface"}, "list<Type>", "Returns the parent interfaces of an interface."),
 		"getField":         Fn([]string{"any instance", "string name"}, "any", "Reads an instance field by name."),
-		"setField":         Fn([]string{"any instance", "string name", "any value"}, "void", "Writes an instance field by name."),
+		"setField":         Fn([]string{"any instance", "string name", "any value"}, "void", "Writes an instance field by name, bypassing @immutable and set-once locks."),
 		"hasDecorator":     Fn([]string{"any target", "string name"}, "bool", "Reports whether a target carries the named decorator."),
 		"decorator":        Fn([]string{"any target", "string name"}, "dict<string, any>", "Returns metadata for the named decorator, or null."),
 		"typeBindings":     Fn([]string{"any value"}, "dict<string, string>", "Returns reified generic type bindings for a value."),
@@ -1303,15 +1314,15 @@ var StdlibCatalog = map[string]ModuleDoc{
 		"open":       Fn([]string{"string path", "string format = \"auto\""}, "ArchiveReader", "Opens a streaming zip, tar, or tar.gz reader."),
 		"create":     Fn([]string{"string path", "string format"}, "ArchiveWriter", "Creates a streaming zip, tar, or tar.gz writer."),
 		"extract":    Fn([]string{"string path", "string destination", "dict<string, any> opts = {}"}, "list<string>", "Extracts an archive with path, entry-count, and decompressed-size limits."),
-		"zipRead":    Fn([]string{"bytes data", "int maxBytes = 268435456"}, "list<dict<string, any>>", "Reads a zip archive and returns a list of {name, data, isDir, size} entry dicts. Total decompressed size over maxBytes (default 256 MiB; 0 = no cap) raises IOError."),
+		"zipRead":    Fn([]string{"bytes data", "int maxBytes = 268435456"}, "list<dict<string, any>>", "Reads a zip archive and returns a list of {name, data, isDir, size, safeName} entry dicts; safeName is false for a name archive.extract would reject. Total decompressed size over maxBytes (default 256 MiB; 0 = no cap) raises IOError."),
 		"zipWrite":   Fn([]string{"list<dict<string, any>> entries"}, "bytes", "Writes a zip archive from a list of {name, data} entries (data may be string or bytes)."),
-		"tarRead":    Fn([]string{"bytes data"}, "list<dict<string, any>>", "Reads an uncompressed tar archive and returns a list of {name, data, isDir, size} entry dicts."),
+		"tarRead":    Fn([]string{"bytes data"}, "list<dict<string, any>>", "Reads an uncompressed tar archive and returns a list of {name, data, isDir, size, safeName} entry dicts; safeName is false for a name archive.extract would reject."),
 		"tarWrite":   Fn([]string{"list<dict<string, any>> entries"}, "bytes", "Writes a tar archive from a list of {name, data} entries."),
-		"tarGzRead":  Fn([]string{"bytes data", "int maxBytes = 268435456"}, "list<dict<string, any>>", "Reads a gzipped tar (.tar.gz / .tgz) archive. Total decompressed size over maxBytes (default 256 MiB; 0 = no cap) raises IOError."),
+		"tarGzRead":  Fn([]string{"bytes data", "int maxBytes = 268435456"}, "list<dict<string, any>>", "Reads a gzipped tar (.tar.gz / .tgz) archive into {name, data, isDir, size, safeName} entry dicts. Total decompressed size over maxBytes (default 256 MiB; 0 = no cap) raises IOError."),
 		"tarGzWrite": Fn([]string{"list<dict<string, any>> entries"}, "bytes", "Writes a gzipped tar (.tar.gz / .tgz) archive."),
 	}, Classes: map[string]string{
 		"ArchiveReader": "Streaming archive cursor. Close it after use.",
-		"ArchiveEntry":  "Current archive entry with name, size, isDir, and bounded readBytes.",
+		"ArchiveEntry":  "Current archive entry with name, size, isDir, safeName (false for a name archive.extract would reject), and bounded readBytes.",
 		"ArchiveWriter": "Streaming archive writer. Close it to finalize output.",
 	}, ClassMethods: map[string]map[string]FunctionDoc{
 		"ArchiveReader": {
@@ -1339,16 +1350,17 @@ var StdlibCatalog = map[string]ModuleDoc{
 		"hmacSha256":              Fn([]string{"string|bytes secret", "string|bytes message"}, "string", "HMAC-SHA256 as lowercase hex. Both args accept string or bytes."),
 		"hmacSha256Bytes":         Fn([]string{"string|bytes secret", "string|bytes message"}, "bytes", "HMAC-SHA256 as raw bytes. Both args accept string or bytes."),
 		"randomHex":               Fn([]string{"int byteCount"}, "string", "Cryptographically random hex string of 2N chars. Prefer secrets.randomHex."),
-		"bcryptHash":              Fn([]string{"string password", "int cost = 10"}, "string", "Hashes a password with bcrypt."),
+		"bcryptHash":              Fn([]string{"string password", "int cost = 10"}, "string", "Hashes a password with bcrypt. Over 72 bytes raises ValueError."),
 		"bcryptVerify":            Fn([]string{"string password", "string hash"}, "bool", "Verifies a bcrypt password hash."),
 		"argon2idHash":            Fn([]string{"string password", "dict<string, any> options = {}"}, "string", "Hashes a password with Argon2id (PHC format)."),
 		"argon2idVerify":          Fn([]string{"string password", "string hash"}, "bool", "Verifies an Argon2id password hash."),
-		"passwordHash":            Fn([]string{"string password", "dict<string, any> opts = {}"}, "string", "PHP-compatible password hash. opts.algorithm: \"bcrypt\" (default, emits $2y$), \"argon2id\", or \"argon2i\". opts.cost (bcrypt) / opts.memory / opts.time / opts.parallelism (argon2). Output round-trips with PHP password_hash / password_verify."),
+		"passwordHash":            Fn([]string{"string password", "dict<string, any> opts = {}"}, "string", "PHP-compatible password hash. opts.algorithm: \"argon2id\" (default), \"bcrypt\" (emits $2y$; over 72 bytes raises ValueError), or \"argon2i\". opts.cost (bcrypt) / opts.memory / opts.time / opts.parallelism (argon2). Output round-trips with PHP password_hash / password_verify."),
 		"passwordVerify":          Fn([]string{"string password", "string hash"}, "bool", "PHP-compatible password verify. Auto-detects bcrypt ($2a$/$2b$/$2y$) and Argon2 ($argon2i$/$argon2id$) by hash prefix; returns false on any malformed input."),
 		"base64Encode":            Fn([]string{"string text"}, "string", "Base64-encodes a string. For bytes use encoding.base64Encode."),
 		"base64Decode":            Fn([]string{"string text"}, "string", "Base64-decodes a string."),
 		"jwtSign":                 Fn([]string{"any payload", "any key", "dict<string, any> opts = {}"}, "string", "Signs a JWT. opts.alg picks the algorithm (HS256/384/512, RS256/384/512, ES256/384/512, EdDSA); defaults to HS256. key is the HMAC secret (string/bytes) or a PEM private key. \"none\" is rejected by default; opt in by passing \"none\" inside opts.allowedAlgs."),
-		"jwtVerify":               Fn([]string{"string token", "any key", "dict<string, any> opts = {}"}, "dict<string, any>", "Verifies a JWT. key is a secret (string/bytes), a public PEM, or a JWK/JWKS dict (selected by the token's kid). The default allow-list is pinned to the key type; pass opts.allowedAlgs (list<string>) to override; include \"none\" to accept unsigned tokens. Returns the payload or null on failure."),
+		"jwtVerify":               Fn([]string{"string token", "any key", "dict<string, any> opts = {}"}, "dict<string, any>", "Verifies a JWT. key is a secret (string/bytes), a public PEM, or a JWK/JWKS dict (selected by the token's kid). The default allow-list is pinned to the key type; pass opts.allowedAlgs (list<string>) to override; include \"none\" to accept unsigned tokens. Rejects tokens past exp or before nbf; opts.leewaySeconds allows clock skew and opts.now fixes the clock. Returns the payload or null on failure."),
+		"jwtVerifyDetailed":       Fn([]string{"string token", "any key", "dict<string, any> opts = {}"}, "dict<string, any>", "Same checks and opts as jwtVerify; returns {valid, payload, reason}. reason is null when valid, else malformed, algorithm_not_allowed, key_not_found, bad_signature, expired, not_yet_valid or invalid_claim; payload is null unless valid."),
 		"jwk":                     Fn([]string{"string pem", "dict<string, any> opts = {}"}, "dict<string, any>", "Builds the RFC 7517 public JWK for a public, certificate, or private PEM. opts may set kid (default: RFC 7638 thumbprint), alg, and use."),
 		"jwks":                    Fn([]string{"list<any> keys"}, "dict<string, any>", "Builds an RFC 7517 JWKS document ({keys: [...]}) from PEM strings, {pem, kid, alg} dicts, or ready JWK dicts."),
 		"jwtDecode":               Fn([]string{"string token"}, "dict<string, any>", "Decodes a JWT without verifying the signature; returns {header, payload}."),
@@ -1408,8 +1420,8 @@ var StdlibCatalog = map[string]ModuleDoc{
 	"dotenv": {Functions: map[string]FunctionDoc{
 		"load":         Fn([]string{"string path = \".env\""}, "dict<string, string>", "Loads and parses a .env file."),
 		"parse":        Fn([]string{"string text"}, "dict<string, string>", "Parses .env-format text into a dict."),
-		"apply":        Fn([]string{"dict<string, string> vars"}, "void", "Applies variables to the process environment."),
-		"loadAndApply": Fn([]string{"string path = \".env\""}, "dict<string, string>", "Loads a .env file and applies it to the environment."),
+		"apply":        Fn([]string{"dict<string, string> vars"}, "void", "Sets each variable that is not already in the process environment; existing variables win."),
+		"loadAndApply": Fn([]string{"string path = \".env\""}, "dict<string, string>", "Loads a .env file and sets each variable not already in the environment."),
 	}},
 	"serde": {Functions: map[string]FunctionDoc{
 		"parse":     Fn([]string{"string format", "string text"}, "any", "Parses text in the given format (json/yaml/toml/xml/csv)."),
@@ -1417,7 +1429,7 @@ var StdlibCatalog = map[string]ModuleDoc{
 	}},
 	"smtp": {Functions: map[string]FunctionDoc{
 		"message": Fn([]string{"dict<string, any> fields"}, "dict<string, any>", "Builds an email message from to/from/subject/body fields."),
-		"send":    Fn([]string{"dict<string, any> transport", "dict<string, any> message"}, "void", "Sends a message through an SMTP transport."),
+		"send":    Fn([]string{"dict<string, any> transport", "dict<string, any> message"}, "void", "Sends a message through an SMTP transport. Refuses an unencrypted connection to a non-loopback host unless transport.requireTLS is false."),
 	}},
 	"ext": {Functions: map[string]FunctionDoc{
 		"connect":         Fn([]string{"string address"}, "Connection", "Connects to an extension server over a socket."),
@@ -1600,7 +1612,7 @@ var StdlibCatalog = map[string]ModuleDoc{
 	}},
 	"markdown": {Functions: map[string]FunctionDoc{
 		"parse":      Fn([]string{"string source"}, "list<dict<string, any>>", "Parses GFM Markdown into block-node dicts."),
-		"renderHtml": Fn([]string{"string source"}, "string", "Renders GFM Markdown to HTML."),
+		"renderHtml": Fn([]string{"string source", "dict<string, any> opts = {}"}, "string", "Renders GFM Markdown to HTML. Raw HTML is escaped and javascript:/vbscript:/file:/data: links are dropped unless opts.unsafe is true."),
 		"stripText":  Fn([]string{"string source"}, "string", "Extracts plain text, stripping all markup."),
 	}},
 	"html": {Functions: map[string]FunctionDoc{
@@ -1652,7 +1664,7 @@ var StdlibCatalog = map[string]ModuleDoc{
 		"geometricMean":                Fn([]string{"list<number> xs"}, "float", "Geometric mean of positive values."),
 		"harmonicMean":                 Fn([]string{"list<number> xs"}, "float", "Harmonic mean of positive values."),
 		"weightedMean":                 Fn([]string{"list<number> xs", "list<number> weights"}, "float", "Mean weighted by non-negative weights."),
-		"range":                        Fn([]string{"list<number> xs"}, "float", "Max minus min."),
+		"range":                        Fn([]string{"list<number>|set<number> xs"}, "float", "Max minus min."),
 		"iqr":                          Fn([]string{"list<number> xs"}, "float", "Interquartile range Q3 - Q1 (R type-7)."),
 		"mad":                          Fn([]string{"list<number> xs"}, "float", "Median absolute deviation (unscaled)."),
 		"zscores":                      Fn([]string{"list<number> xs"}, "list<float>", "Standard scores using the sample standard deviation."),
@@ -2086,7 +2098,7 @@ var StdlibCatalog = map[string]ModuleDoc{
 		"_cacheGet":     Fn([]string{"any handle", "string key"}, "?string", "Internal cache payload lookup."),
 		"_cacheSet":     Fn([]string{"any handle", "string key", "string payload", "int expiresAt"}, "void", "Internal cache payload publication."),
 		"_cacheDelete":  Fn([]string{"any handle", "string key"}, "bool", "Internal cache payload deletion."),
-		"new":           Fn([]string{}, "Store", "Internal: returns a new thread-safe Store handle. Prefer the `store.Store` class wrapper (1.8.0)."),
+		"new":           Fn([]string{}, "StoreHandle", "Internal: returns a new thread-safe store handle for the store.* functions. Prefer the `store.Store` class wrapper (1.8.0)."),
 		"get":           Fn([]string{"Store h", "any key"}, "any", "Internal."),
 		"set":           Fn([]string{"Store h", "any key", "any value"}, "void", "Internal."),
 		"has":           Fn([]string{"Store h", "any key"}, "bool", "Internal."),
@@ -2579,24 +2591,15 @@ var StdlibCatalog = map[string]ModuleDoc{
 		},
 	}},
 	"strbuilder": {Functions: map[string]FunctionDoc{
-		"new":        Fn([]string{"string initial = \"\""}, "StringBuilder", "Creates a new builder handle, optionally pre-seeded."),
-		"append":     Fn([]string{"StringBuilder sb", "string s"}, "StringBuilder", "Appends a fragment; returns the same handle."),
-		"appendLine": Fn([]string{"StringBuilder sb", "string s"}, "StringBuilder", "Appends a fragment followed by a newline."),
-		"build":      Fn([]string{"StringBuilder sb"}, "string", "Materialises the accumulated content."),
-		"length":     Fn([]string{"StringBuilder sb"}, "int", "Current byte length."),
-		"clear":      Fn([]string{"StringBuilder sb"}, "StringBuilder", "Resets the buffer to empty."),
-		"dispose":    Fn([]string{"StringBuilder sb"}, "void", "Releases the handle. Safe to call multiple times."),
+		"new":        Fn([]string{"string initial = \"\""}, "BuilderHandle", "Creates a new builder handle, optionally pre-seeded."),
+		"append":     Fn([]string{"BuilderHandle sb", "string s"}, "BuilderHandle", "Appends a fragment; returns the same handle."),
+		"appendLine": Fn([]string{"BuilderHandle sb", "string s"}, "BuilderHandle", "Appends a fragment followed by a newline."),
+		"build":      Fn([]string{"BuilderHandle sb"}, "string", "Materialises the accumulated content."),
+		"length":     Fn([]string{"BuilderHandle sb"}, "int", "Current byte length."),
+		"clear":      Fn([]string{"BuilderHandle sb"}, "BuilderHandle", "Resets the buffer to empty."),
+		"dispose":    Fn([]string{"BuilderHandle sb"}, "void", "Releases the handle. Safe to call multiple times."),
 	}, Classes: map[string]string{
-		"StringBuilder": "Builder-backed string accumulator. Amortised O(n) append for tight-loop assembly; call dispose() to release the handle in long-running processes.",
-	}, ClassMethods: map[string]map[string]FunctionDoc{
-		"StringBuilder": {
-			"append":     Fn([]string{"string s"}, "StringBuilder", "Appends a fragment; returns the same handle."),
-			"appendLine": Fn([]string{"string s"}, "StringBuilder", "Appends a fragment followed by a newline."),
-			"build":      Fn([]string{}, "string", "Materialises the accumulated content."),
-			"length":     Fn([]string{}, "int", "Current byte length."),
-			"clear":      Fn([]string{}, "StringBuilder", "Resets the buffer to empty."),
-			"dispose":    Fn([]string{}, "void", "Releases the handle."),
-		},
+		"BuilderHandle": "Low-level builder handle for the strbuilder.* functions; strings.StringBuilder wraps it as an object. Amortised O(n) append; call dispose() to release the handle in long-running processes.",
 	}},
 	"path": {Functions: map[string]FunctionDoc{
 		"join":  Fn([]string{"...string parts"}, "string", "Joins path segments using the platform separator."),
@@ -2615,6 +2618,8 @@ var StdlibCatalog = map[string]ModuleDoc{
 		"stringify": Fn([]string{"list<list<any>>|list<dict<string,any>> rows", "dict<string, any> options = {}"}, "string", "Serialises a list of rows (list-of-lists or list-of-dicts) as CSV text. Options: delimiter."),
 		"reader":    Fn([]string{"any source"}, "CsvReader", "Returns a streaming reader over a file path, bytes, or string source. Use .hasNext / .next / .close."),
 		"stream":    Fn([]string{"any source", "any handler"}, "void", "Drives a streaming CSV parse through callback methods on handler."),
+	}, Classes: map[string]string{
+		"CsvReader": "Incremental CSV reader from csv.reader(source); nameable as csv.CsvReader.",
 	}},
 	"secrets": {Functions: map[string]FunctionDoc{
 		"randomBytes":       Fn([]string{"int n"}, "bytes", "Cryptographically random N bytes."),
@@ -2719,6 +2724,8 @@ var StdlibCatalog = map[string]ModuleDoc{
 		"validateDetailed": Fn([]string{"string text"}, "dict<string, any>", "Detailed validation result."),
 		"reader":           Fn([]string{"Stream stream"}, "XmlStreamInterface", "Creates an XML stream reader."),
 		"stream":           Fn([]string{"any source", "any handler"}, "XmlStreamInterface", "Drives a streaming XML parse through callback methods on handler."),
+	}, Classes: map[string]string{
+		"XmlReader": "Incremental XML reader from xml.reader(stream); nameable as xml.XmlReader.",
 	}},
 	"yaml": {Functions: map[string]FunctionDoc{
 		"reader":           Fn([]string{"Stream stream"}, "YamlStreamInterface", "Creates a YAML stream reader."),
@@ -2729,6 +2736,8 @@ var StdlibCatalog = map[string]ModuleDoc{
 		"stringify":        Fn([]string{"any value"}, "string", "Serialises a value as YAML."),
 		"validate":         Fn([]string{"string text"}, "bool", "Reports whether text is valid YAML."),
 		"validateDetailed": Fn([]string{"string text"}, "dict<string, any>", "Detailed validation result."),
+	}, Classes: map[string]string{
+		"YamlReader": "Incremental YAML reader from yaml.reader(stream); nameable as yaml.YamlReader.",
 	}},
 	"config": {Functions: map[string]FunctionDoc{
 		"clone":    Fn([]string{"dict<string, any> data"}, "dict<string, any>", "Deep-copies a config dict."),
@@ -2814,6 +2823,7 @@ var StdlibCatalog = map[string]ModuleDoc{
 			"fromAddress":      Fn([]string{"string value"}, "SmtpTransport", "Sets the default From address."),
 			"withStartTLS":     Fn([]string{"bool enabled"}, "SmtpTransport", "Toggles STARTTLS."),
 			"withTLS":          Fn([]string{"bool enabled"}, "SmtpTransport", "Toggles implicit TLS."),
+			"withRequireTLS":   Fn([]string{"bool enabled"}, "SmtpTransport", "Refuse to send unencrypted to a non-loopback host (default true)."),
 			"withHello":        Fn([]string{"string value"}, "SmtpTransport", "Sets the EHLO/HELO name."),
 			"allowInsecureTLS": Fn([]string{"bool enabled"}, "SmtpTransport", "Disables TLS verification (test only)."),
 			"toDict":           Fn([]string{}, "dict<string, any>", "Serialises to dict form."),
@@ -2865,19 +2875,21 @@ var StdlibCatalog = map[string]ModuleDoc{
 		"Path": "Fluent filesystem path: composition, normalisation, extension manipulation, on-disk checks.",
 	}, ClassMethods: map[string]map[string]FunctionDoc{
 		"Path": {
-			"base":     Fn([]string{}, "string", "Final path component."),
-			"dir":      Fn([]string{}, "Path", "Parent directory as a Path."),
-			"ext":      Fn([]string{}, "string", "File extension including the leading dot, or empty."),
-			"stem":     Fn([]string{}, "string", "File name without the extension."),
-			"withExt":  Fn([]string{"string newExt"}, "Path", "Returns a new Path with the extension replaced."),
-			"join":     Fn([]string{"...string parts"}, "Path", "Appends parts to the path."),
-			"abs":      Fn([]string{}, "Path", "Returns the absolute form."),
-			"parent":   Fn([]string{}, "Path", "Alias for dir()."),
-			"toString": Fn([]string{}, "string", "String form."),
-			"exists":   Fn([]string{}, "bool", "Reports whether the path exists on disk."),
-			"isDir":    Fn([]string{}, "bool", "Reports whether the path is a directory."),
-			"isFile":   Fn([]string{}, "bool", "Reports whether the path is a regular file."),
-			"glob":     Fn([]string{"string pattern"}, "list<Path>", "Returns paths matching the glob under this path."),
+			"base":       Fn([]string{}, "string", "Final path component."),
+			"dir":        Fn([]string{}, "Path", "Parent directory as a Path."),
+			"ext":        Fn([]string{}, "string", "File extension including the leading dot, or empty."),
+			"stem":       Fn([]string{}, "string", "File name without the extension."),
+			"withExt":    Fn([]string{"string newExt"}, "Path", "Returns a new Path with the extension replaced."),
+			"join":       Fn([]string{"...string parts"}, "Path", "Appends parts to the path."),
+			"abs":        Fn([]string{}, "Path", "Returns the absolute form."),
+			"parent":     Fn([]string{}, "Path", "Alias for dir()."),
+			"toString":   Fn([]string{}, "string", "String form."),
+			"exists":     Fn([]string{}, "bool", "Reports whether the path exists on disk."),
+			"isDir":      Fn([]string{}, "bool", "Reports whether the path is a directory."),
+			"isFile":     Fn([]string{}, "bool", "Reports whether the path is a regular file, following symlinks."),
+			"isReadable": Fn([]string{}, "bool", "Reports whether the current process can read the path."),
+			"isWritable": Fn([]string{}, "bool", "Reports whether the current process has write permission on the path."),
+			"glob":       Fn([]string{"string pattern"}, "list<Path>", "Returns paths matching the glob under this path."),
 		},
 	}},
 	"redis": {Functions: map[string]FunctionDoc{
@@ -3721,6 +3733,15 @@ func paramsAccept(params []string, argc int) bool {
 		}
 	}
 	return argc >= required && argc <= len(params)
+}
+
+// NativeParamLists returns a native's catalog parameter list followed by its alternates.
+func NativeParamLists(module, function string) ([][]string, bool) {
+	doc, ok := nativeDoc(module, function)
+	if !ok {
+		return nil, false
+	}
+	return append([][]string{doc.Params}, doc.Alternates...), true
 }
 
 func nativeParams(module, function string) ([]string, bool) {

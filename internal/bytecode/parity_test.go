@@ -5511,7 +5511,7 @@ func TestParityReleasedFramePreservesEscapedCaptures(t *testing.T) {
  `, "1\ncaught\n2\n")
 }
 
-func TestParityIndexedRouterPreservesRegistrationOrderAndSnapshots(t *testing.T) {
+func TestParityIndexedRouterPrefersSpecificRoutesAndSnapshots(t *testing.T) {
 	runParityStateful(t, `import web; import io;
  let first=web.new();
  web.get(first,"/:category/:id",func(any r): any { return {"body":"dynamic"}; });
@@ -5536,7 +5536,7 @@ func TestParityIndexedRouterPreservesRegistrationOrderAndSnapshots(t *testing.T)
  });
  io.println(web.handle(snapshot,{"method":"GET","path":"/old"})["status"]);
  io.println(web.handle(snapshot,{"method":"GET","path":"/old"})["body"]);
- `, "dynamic\nstatic first\n7\n404\n[\"a\", \"z\"]\n404\nregistered-after\n")
+ `, "static\nstatic first\n7\n405\n[\"a\", \"z\"]\n404\nregistered-after\n")
 }
 
 func TestParityCollectionValidationTracksMutableAliases(t *testing.T) {

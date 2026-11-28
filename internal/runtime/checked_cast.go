@@ -27,7 +27,7 @@ func MatchesCheckedCast(value Value, typ *ast.TypeRef, match func(Value, *ast.Ty
 	name := strings.ToLower(typ.Name)
 	switch v := value.(type) {
 	case *List:
-		if typ.ListAlias && len(typ.Arguments) == 0 {
+		if typ.ListAlias {
 			element := *typ
 			element.Nullable, element.ListAlias = false, false
 			for _, item := range v.Elements {
@@ -132,7 +132,7 @@ func findCastMismatch(value Value, typ *ast.TypeRef, match func(Value, *ast.Type
 	switch v := value.(type) {
 	case *List:
 		var elementType *ast.TypeRef
-		if typ.ListAlias && len(typ.Arguments) == 0 {
+		if typ.ListAlias {
 			e := *typ
 			e.Nullable, e.ListAlias = false, false
 			elementType = &e
@@ -239,12 +239,14 @@ func substituteBoundRef(typ *ast.TypeRef, bindings map[string]string, parse func
 }
 
 func substituteBoundArgs(typ *ast.TypeRef, bindings map[string]string, parse func(string) *ast.TypeRef) (*ast.TypeRef, bool) {
-	if typ.ListAlias && len(typ.Arguments) == 0 {
-		element, ok := substituteBoundRef(&ast.TypeRef{Token: typ.Token, Name: typ.Name}, bindings, parse)
+	if typ.ListAlias {
+		list := typ.ListForm()
+		element, ok := substituteBoundRef(list.Arguments[0], bindings, parse)
 		if !ok {
 			return typ, false
 		}
-		return &ast.TypeRef{Token: typ.Token, Name: "list", Nullable: typ.Nullable, Arguments: []*ast.TypeRef{element}}, true
+		list.Arguments[0] = element
+		return list, true
 	}
 	var args []*ast.TypeRef
 	for i, arg := range typ.Arguments {

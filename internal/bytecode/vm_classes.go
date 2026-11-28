@@ -119,7 +119,7 @@ func (vm *VM) constructClassWithArgs(instruction Instruction, ip int, classIndex
 			if err := vm.checkClassConstraints(instruction, classInfo, instance.TypeBindings); err != nil {
 				return 0, err
 			}
-			if classInfo.Immutable {
+			if runtime.FreezesInstances(instance.Class) {
 				instance.Frozen = true
 			}
 			for _, f := range classInfo.ImmutableFields {
@@ -169,7 +169,7 @@ func (vm *VM) constructClassWithArgs(instruction Instruction, ip int, classIndex
 	if vm.classExtendsBuiltinError(classInfo) && len(vm.frames) > 0 {
 		vm.frames[len(vm.frames)-1].isErrorClass = true
 	}
-	if classInfo.Immutable && len(vm.frames) > 0 {
+	if runtime.FreezesInstances(instance.Class) && len(vm.frames) > 0 {
 		vm.frames[len(vm.frames)-1].isImmutableClass = true
 	}
 	if len(classInfo.ImmutableFields) > 0 && len(vm.frames) > 0 {
@@ -529,6 +529,10 @@ func (vm *VM) getField(instruction Instruction, ip int) (int, error) {
 				return ip, nil
 			}
 		}
+		if native.IsPrimitiveMethod(receiver.TypeName(), name) {
+			vm.push(vm.primitiveMethodValue(receiver, name))
+			return ip, nil
+		}
 		return 0, vm.runtimeError(instruction, "%s has no field %s", receiver.TypeName(), name)
 	}
 	if value, ok := instance.GetField(name); ok {
@@ -730,7 +734,10 @@ func (vm *VM) callParentConstructor(instruction Instruction, ip int) (int, error
 			if _, err := vm.moduleLoader.LoadModule(module, module); err != nil {
 				return 0, vm.runtimeError(instruction, "load parent module %s: %s", module, err.Error())
 			}
-			if _, err := vm.moduleLoader.CallParentInModule(module, parentClass, parentClass, instance, args, vm); err != nil {
+			vm.literalHandoff = literalArgs
+			_, err := vm.moduleLoader.CallParentInModule(module, parentClass, parentClass, instance, args, vm)
+			vm.literalHandoff = nil
+			if err != nil {
 				return 0, vm.callPropagate(instruction, vm.boundaryError(err, int(instruction.Line)))
 			}
 			for _, f := range vm.moduleLoader.ImmutableFieldsForModuleClass(module, parentClass) {
@@ -821,7 +828,9 @@ func (vm *VM) callParentMethod(instruction Instruction, ip int) (int, error) {
 			if _, err := vm.moduleLoader.LoadModule(module, module); err != nil {
 				return 0, vm.runtimeError(instruction, "load parent module %s: %s", module, err.Error())
 			}
+			vm.literalHandoff = literalArgs
 			result, err := vm.moduleLoader.CallParentInModule(module, parentClass, name.Value, instance, args, vm)
+			vm.literalHandoff = nil
 			if err == nil {
 				vm.push(result)
 				return ip, nil
@@ -846,6 +855,85 @@ func (vm *VM) callParentMethod(instruction Instruction, ip int) (int, error) {
 	}
 	callArgs := append([]runtime.Value{instance}, args...)
 	return vm.startPrevalidatedFunction(instruction, ip, &vm.curMod.Chunk.Functions[functionIndex], callArgs, nil)
+}
+
+// callParentNamed runs a cross-module parent constructor or method with named arguments, bound against the parent's signature in its home chunk.
+func (vm *VM) callParentNamed(instruction Instruction, ip int) (int, error) {
+	constructor := instruction.Op == OpCallParentConstructorNamed
+	head := 3
+	if constructor {
+		head = 2
+	}
+	if len(instruction.Operands) < head {
+		return 0, vm.fatalError(instruction, "named parent call instruction has invalid operands")
+	}
+	classIndex := instruction.Operands[0]
+	argc := int(instruction.Operands[head-1])
+	if len(instruction.Operands) != head+argc || classIndex < 0 || int(classIndex) >= len(vm.curMod.Chunk.Classes) {
+		return 0, vm.fatalError(instruction, "named parent call instruction has invalid operands")
+	}
+	literalArgs := vm.pendingLiteralArgs
+	vm.pendingLiteralArgs = nil
+	names := make([]string, argc)
+	for i, nameIndex := range instruction.Operands[head:] {
+		if nameIndex < 0 {
+			continue
+		}
+		name, err := vm.constantStringAt(instruction, nameIndex, "argument name constant must be string")
+		if err != nil {
+			return 0, err
+		}
+		names[i] = name
+	}
+	instance, args, err := vm.popInstanceAndArgs(instruction, argc)
+	if err != nil {
+		return 0, err
+	}
+	if vm.moduleLoader == nil {
+		return 0, vm.runtimeError(instruction, "cross-module parent call requires a module loader")
+	}
+	classInfo := vm.curMod.Chunk.Classes[classIndex]
+	var module, parentClass, method string
+	if constructor {
+		var ok bool
+		module, parentClass, ok = splitQualifiedClassName(classInfo.ParentName)
+		if !ok {
+			return 0, vm.runtimeError(instruction, "cross-module parent name %q is malformed", classInfo.ParentName)
+		}
+		method = parentClass
+	} else {
+		boundary := classInfo
+		if classInfo.ParentIndex >= 0 && int(classInfo.ParentIndex) < len(vm.curMod.Chunk.Classes) {
+			boundary = vm.curMod.Chunk.Classes[classInfo.ParentIndex]
+		}
+		var ok bool
+		module, parentClass, ok = vm.crossModuleBoundary(boundary)
+		if !ok {
+			return 0, vm.runtimeError(instruction, "%s has no cross-module parent", classInfo.Name)
+		}
+		name, err := vm.constantStringAt(instruction, instruction.Operands[1], "method name constant must be string")
+		if err != nil {
+			return 0, err
+		}
+		method = name
+	}
+	if _, err := vm.moduleLoader.LoadModule(module, module); err != nil {
+		return 0, vm.runtimeError(instruction, "load parent module %s: %s", module, err.Error())
+	}
+	vm.literalHandoff = literalArgs
+	result, err := vm.moduleLoader.CallParentInModuleNamed(module, parentClass, method, instance, args, names, vm)
+	vm.literalHandoff = nil
+	if err != nil {
+		return 0, vm.callPropagate(instruction, vm.boundaryError(err, int(instruction.Line)))
+	}
+	if constructor {
+		for _, f := range vm.moduleLoader.ImmutableFieldsForModuleClass(module, parentClass) {
+			instance.LockField(f)
+		}
+		result = runtime.Null{}
+	}
+	vm.push(result)
+	return ip, nil
 }
 
 func (vm *VM) popInstanceAndArgs(instruction Instruction, argc int) (*runtime.Instance, []runtime.Value, error) {
@@ -1832,8 +1920,10 @@ func (vm *VM) buildRuntimeClassValue(classIndex int64) *runtime.Class {
 		parentArgs[i] = arg
 	}
 	return &runtime.Class{
+		Declared:        true,
 		Name:            classInfo.Name,
 		Module:          vm.moduleName,
+		Immutable:       classInfo.Immutable,
 		TypeParameters:  append([]string(nil), classInfo.TypeParameters...),
 		Methods:         vm.runtimeMethodWrappers(classIndex),
 		MethodMetadata:  vm.classFunctionMetadata(classInfo.Methods, "method", 1),
@@ -2074,4 +2164,16 @@ func (vm *VM) lookupInterfaceInfo(name string) (InterfaceInfo, bool) {
 		}
 	}
 	return InterfaceInfo{}, false
+}
+
+// primitiveMethodValue binds a primitive's method to its receiver as a callable value.
+func (vm *VM) primitiveMethodValue(receiver runtime.Value, name string) runtime.Function {
+	return runtime.Function{
+		Name:              receiver.TypeName() + "." + name,
+		PrimitiveReceiver: receiver,
+		PrimitiveMethod:   name,
+		Native: func(_ *runtime.Instance, args []runtime.Value) (runtime.Value, error) {
+			return vm.callDeferredValueMethod(Instruction{}, receiver, name, args)
+		},
+	}
 }

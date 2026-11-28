@@ -1,0 +1,44 @@
+/**
+ * @title datetime.sleep runs on both backends
+ * @summary datetime.sleep(ms) blocks for at least the requested milliseconds
+ * from top-level code, functions and methods, on the VM as well as the
+ * evaluator.
+ */
+import test;
+import datetime;
+import time;
+
+func pause(int ms): void {
+    datetime.sleep(ms);
+}
+
+class Waiter {
+    func wait(int ms): void {
+        datetime.sleep(ms);
+    }
+}
+
+class DatetimeSleepTest extends test.Test {
+    func elapsedMs(callable action): int {
+        int start = time.monotonicNs();
+        action();
+        return (time.monotonicNs() - start) // 1000000;
+    }
+
+    @test
+    func sleepsForAtLeastTheRequestedTime(): void {
+        this.assertTrue(this.elapsedMs(func(): void { datetime.sleep(20); }) >= 20);
+    }
+
+    @test
+    func sleepsFromFunctionsAndMethods(): void {
+        this.assertTrue(this.elapsedMs(func(): void { pause(15); }) >= 15);
+        this.assertTrue(this.elapsedMs(func(): void { Waiter().wait(15); }) >= 15);
+    }
+
+    @test
+    func zeroReturnsImmediately(): void {
+        datetime.sleep(0);
+        this.assertTrue(true);
+    }
+}

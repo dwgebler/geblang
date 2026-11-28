@@ -176,6 +176,24 @@ wrong number of arguments. The assertions a test class inherits from
 `test.Test` are checked the same way, so `this.assertTrue(ok, "message")` is
 reported (use `this.fail(message)` for a failure message).
 
+A call to a built-in module function is checked against the types of its
+parameters when an argument's type is known: a literal, a typed variable or
+field, or a call with a declared return type. The call is an error when no
+form of the function accepts it, and the program does not run on either
+runtime:
+
+```sh
+$ geblang check app.gb
+app.gb:4:4: error[semantic]: io.readText expects string for parameter 'path', got int
+```
+
+Numbers convert where the function converts them, so an `int` or `decimal`
+passes for a `float` parameter, and `null` passes for a parameter with a
+default. An argument typed `any`, an argument whose type is not known, and a
+parameter typed as a built-in class such as a database connection are checked
+when the program runs. Named arguments are matched by name. Calls through a
+`from` import or a function value are checked when the program runs.
+
 Passing arguments to a class that declares no constructor is an error too,
 since both runtimes reject it. The check stays silent when an ancestor
 outside the module, such as a built-in error class, may supply the

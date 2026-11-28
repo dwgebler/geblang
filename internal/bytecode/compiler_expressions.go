@@ -580,6 +580,9 @@ func (c *Compiler) compileExpressionInner(expr ast.Expression) error {
 					// at runtime via the module loader.
 					orderedArgs = positionalArguments(expr.Arguments)
 					if orderedArgs == nil && len(expr.Arguments) > 0 {
+						if isCrossModuleParent {
+							return c.compileCrossModuleParentNamed(expr, -1)
+						}
 						return fmt.Errorf("%s constructor does not accept named arguments", currentClass.ParentName)
 					}
 				}
@@ -848,10 +851,12 @@ func (c *Compiler) compileExpressionInner(expr ast.Expression) error {
 						operands = append(operands, argNameIndex)
 					}
 					c.emitPlantCallTypeArgs(expr)
+					c.emitPlantIntLiteralArgs(expr, true)
 					c.emitAt(OpMethodCallNamed, expr.Token.Line, expr.Token.Column, operands...)
 					return nil
 				}
 				c.emitPlantCallTypeArgs(expr)
+				c.emitPlantIntLiteralArgs(expr, false)
 				c.emitAt(OpMethodCall, expr.Token.Line, expr.Token.Column, nameIndex, int64(len(expr.Arguments)))
 				return nil
 			}
@@ -926,10 +931,12 @@ func (c *Compiler) compileExpressionInner(expr ast.Expression) error {
 					operands = append(operands, argNameIndex)
 				}
 				c.emitPlantCallTypeArgs(expr)
+				c.emitPlantIntLiteralArgs(expr, true)
 				c.emitAt(OpMethodCallNamed, expr.Token.Line, expr.Token.Column, operands...)
 				return nil
 			}
 			c.emitPlantCallTypeArgs(expr)
+			c.emitPlantIntLiteralArgs(expr, false)
 			c.emitAt(OpMethodCall, expr.Token.Line, expr.Token.Column, nameIndex, int64(len(expr.Arguments)))
 			return nil
 		}
@@ -970,11 +977,7 @@ func (c *Compiler) compileExpressionInner(expr ast.Expression) error {
 					// selection runs in the parent module's VM at runtime.
 					orderedArgs = positionalArguments(expr.Arguments)
 					if orderedArgs == nil && len(expr.Arguments) > 0 {
-						ancestor := currentClass.ParentName
-						if crossModuleAncestor != "" {
-							ancestor = crossModuleAncestor
-						}
-						return fmt.Errorf("parent method %s.%s does not accept named arguments", ancestor, selector.Name.Value)
+						return c.compileCrossModuleParentNamed(expr, c.addConstant(runtime.String{Value: selector.Name.Value}))
 					}
 				}
 				resolved, ok := c.resolveName("this")
@@ -1205,10 +1208,12 @@ func (c *Compiler) compileExpressionInner(expr ast.Expression) error {
 				operands = append(operands, argNameIndex)
 			}
 			c.emitPlantCallTypeArgs(expr)
+			c.emitPlantIntLiteralArgs(expr, true)
 			c.emitAt(OpMethodCallNamed, expr.Token.Line, expr.Token.Column, operands...)
 			return nil
 		}
 		c.emitPlantCallTypeArgs(expr)
+		c.emitPlantIntLiteralArgs(expr, false)
 		c.emitAt(OpMethodCall, expr.Token.Line, expr.Token.Column, nameIndex, int64(len(expr.Arguments)))
 		return nil
 	case *ast.SelectorExpression:
@@ -1242,12 +1247,10 @@ func (c *Compiler) compileExpressionInner(expr ast.Expression) error {
 						c.emitAt(OpGetField, expr.Token.Line, expr.Token.Column, nameIndex)
 						return nil
 					}
-					// An imported native module's function as a first-class value
-					// (math.abs without calling it). Native modules are not runtime
-					// values, so emit a dedicated push.
+					// Native modules are not runtime values, so a member used as a value gets a dedicated push.
 					if _, imported := c.moduleAliases[object.Value]; imported {
 						canonical := c.canonicalModule(object.Value)
-						if native.IsPureBuiltin(canonical, expr.Name.Value) {
+						if native.IsNativeModule(canonical) {
 							canonicalIdx := int64(len(c.chunk.Constants))
 							c.chunk.Constants = append(c.chunk.Constants, runtime.String{Value: canonical})
 							nameIdx := int64(len(c.chunk.Constants))
@@ -1977,6 +1980,10 @@ func (c *Compiler) compileBuiltinCall(expr *ast.CallExpression, module, name str
 		if err := c.compileExpression(args[0]); err != nil {
 			return err
 		}
+		if name == "stdoutWrite" {
+			c.emitAt(OpPrint, expr.Token.Line, expr.Token.Column, c.addConstant(runtime.String{Value: expr.Callee.String() + " expects a string argument"}))
+			return nil
+		}
 		c.emitAt(OpPrint, expr.Token.Line, expr.Token.Column)
 		return nil
 	case module == "sys" && name == "exit":
@@ -2096,7 +2103,7 @@ func (c *Compiler) compileReflectCall(expr *ast.CallExpression, name string) err
 		c.chunk.Constants = append(c.chunk.Constants, runtime.String{Value: "reflect." + name})
 		c.emitAt(OpNativeCall, expr.Token.Line, expr.Token.Column, nameIndex, int64(len(expr.Arguments)))
 		return nil
-	case "decorators", "hasDecorator", "decorator", "parameters", "returnType", "returnClass", "parentClass", "doc", "docs", "typeOf", "location", "fields", "methods", "staticMethods", "parent", "interfaces", "className", "constructors", "typeBindings", "interfaceMethods", "interfaceParents":
+	case "decorators", "hasDecorator", "decorator", "parameters", "returnType", "returnClass", "parentClass", "isBuiltin", "doc", "docs", "typeOf", "location", "fields", "methods", "staticMethods", "parent", "interfaces", "className", "constructors", "typeBindings", "interfaceMethods", "interfaceParents":
 		if name == "fields" && len(expr.Arguments) == 2 {
 			if arg := expr.Arguments[1]; arg.Name != nil && arg.Name.Value != "inherited" {
 				return fmt.Errorf("fields has no parameter %s", arg.Name.Value)
@@ -2168,7 +2175,7 @@ func (c *Compiler) compileReflectCall(expr *ast.CallExpression, name string) err
 
 func reflectSingleValueCall(name string) bool {
 	switch name {
-	case "parameters", "returnType", "returnClass", "parentClass", "doc", "docs", "typeOf", "location", "fields", "methods", "staticMethods", "parent", "interfaces", "className", "constructors", "typeBindings", "interfaceMethods", "interfaceParents":
+	case "parameters", "returnType", "returnClass", "parentClass", "isBuiltin", "doc", "docs", "typeOf", "location", "fields", "methods", "staticMethods", "parent", "interfaces", "className", "constructors", "typeBindings", "interfaceMethods", "interfaceParents":
 		return true
 	default:
 		return false
@@ -4081,6 +4088,42 @@ func (c *Compiler) methodLiteralHints(selector *ast.SelectorExpression, args []a
 }
 
 // emitPlantIntLiteralArgs stages a method call's integer-literal argument positions for runtime overload selection.
+// compileCrossModuleParentNamed emits a named parent call (nameIndex -1 for the constructor) whose arguments the parent's home chunk binds at run time.
+func (c *Compiler) compileCrossModuleParentNamed(expr *ast.CallExpression, nameIndex int64) error {
+	resolved, ok := c.resolveName("this")
+	if !ok {
+		return fmt.Errorf("parent call is only available inside instance methods")
+	}
+	if resolved.kind == "local" {
+		c.emitAt(OpGetLocal, expr.Token.Line, expr.Token.Column, resolved.slot)
+	} else {
+		c.emitAt(OpGetGlobal, expr.Token.Line, expr.Token.Column, resolved.slot)
+	}
+	operands := []int64{c.classStack[len(c.classStack)-1]}
+	op := OpCallParentConstructorNamed
+	if nameIndex >= 0 {
+		op = OpCallParentMethodNamed
+		operands = append(operands, nameIndex)
+	}
+	operands = append(operands, int64(len(expr.Arguments)))
+	for _, arg := range expr.Arguments {
+		if arg.Spread {
+			return fmt.Errorf("a parent call cannot combine named and spread arguments")
+		}
+		if err := c.compileExpression(arg.Value); err != nil {
+			return err
+		}
+		argNameIndex := int64(-1)
+		if arg.Name != nil {
+			argNameIndex = c.addConstant(runtime.String{Value: arg.Name.Value})
+		}
+		operands = append(operands, argNameIndex)
+	}
+	c.emitPlantIntLiteralArgs(expr, true)
+	c.emitAt(op, expr.Token.Line, expr.Token.Column, operands...)
+	return nil
+}
+
 func (c *Compiler) emitPlantIntLiteralArgs(expr *ast.CallExpression, allowNamed bool) {
 	operands := []int64{0}
 	for i, arg := range expr.Arguments {

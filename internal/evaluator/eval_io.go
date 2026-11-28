@@ -418,6 +418,22 @@ func ioExists(call *ast.CallExpression, args []runtime.Value) (runtime.Value, er
 	return nil, err
 }
 
+func ioIsReadable(call *ast.CallExpression, args []runtime.Value) (runtime.Value, error) {
+	path, err := singleStringValue(call, args)
+	if err != nil {
+		return nil, err
+	}
+	return runtime.Bool{Value: pathAccessible(path, false)}, nil
+}
+
+func ioIsWritable(call *ast.CallExpression, args []runtime.Value) (runtime.Value, error) {
+	path, err := singleStringValue(call, args)
+	if err != nil {
+		return nil, err
+	}
+	return runtime.Bool{Value: pathAccessible(path, true)}, nil
+}
+
 func ioTempFile(call *ast.CallExpression, args []runtime.Value) (runtime.Value, error) {
 	dir, pattern, err := tempArgs(call, args, "geblang-*")
 	if err != nil {

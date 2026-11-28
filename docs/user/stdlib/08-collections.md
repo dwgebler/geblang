@@ -98,6 +98,7 @@ insertion instead.
 | `last()` | `T\|null` | Last element, or `null` if empty |
 | `contains(value)` | `bool` | `true` when `value` is in the list |
 | `indexOf(value)` | `int` | First index of `value`, or `-1` if absent |
+| `lastIndexOf(value)` | `int` | Last index of `value`, or `-1` if absent |
 | `search(value)` | `list<int>` | Every index whose element equals `value`, or where the callable `value` returns true |
 | `searchPattern(pattern)` | `list<int>` | Every index whose string element matches `pattern` |
 
@@ -113,6 +114,7 @@ io.println(a.first());      # 10
 io.println(a.last());       # 50
 io.println(a.contains(30)); # true
 io.println(a.indexOf(30));  # 2
+io.println([1, 2, 1].lastIndexOf(1)); # 2
 ```
 
 `search` returns *all* matching indices (the "find every" counterpart to

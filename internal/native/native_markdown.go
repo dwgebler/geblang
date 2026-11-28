@@ -11,8 +11,10 @@ import (
 	"github.com/yuin/goldmark/extension"
 	extast "github.com/yuin/goldmark/extension/ast"
 	goldparser "github.com/yuin/goldmark/parser"
+	goldrenderer "github.com/yuin/goldmark/renderer"
 	goldhtml "github.com/yuin/goldmark/renderer/html"
 	goldtext "github.com/yuin/goldmark/text"
+	goldutil "github.com/yuin/goldmark/util"
 )
 
 var gfmMarkdown = goldmark.New(
@@ -20,6 +22,52 @@ var gfmMarkdown = goldmark.New(
 	goldmark.WithParserOptions(goldparser.WithAutoHeadingID()),
 	goldmark.WithRendererOptions(goldhtml.WithUnsafe()),
 )
+
+var safeMarkdown = goldmark.New(
+	goldmark.WithExtensions(extension.GFM),
+	goldmark.WithParserOptions(goldparser.WithAutoHeadingID()),
+	goldmark.WithRendererOptions(goldrenderer.WithNodeRenderers(goldutil.Prioritized(escapedHTMLRenderer{}, 100))),
+)
+
+// escapedHTMLRenderer shows raw HTML in Markdown as text rather than dropping it.
+type escapedHTMLRenderer struct{}
+
+func (escapedHTMLRenderer) RegisterFuncs(reg goldrenderer.NodeRendererFuncRegisterer) {
+	reg.Register(goldast.KindRawHTML, renderEscapedRawHTML)
+	reg.Register(goldast.KindHTMLBlock, renderEscapedHTMLBlock)
+}
+
+func renderEscapedRawHTML(w goldutil.BufWriter, source []byte, node goldast.Node, entering bool) (goldast.WalkStatus, error) {
+	if !entering {
+		return goldast.WalkSkipChildren, nil
+	}
+	segments := node.(*goldast.RawHTML).Segments
+	for i := 0; i < segments.Len(); i++ {
+		segment := segments.At(i)
+		_, _ = w.Write(goldutil.EscapeHTML(segment.Value(source)))
+	}
+	return goldast.WalkSkipChildren, nil
+}
+
+func renderEscapedHTMLBlock(w goldutil.BufWriter, source []byte, node goldast.Node, entering bool) (goldast.WalkStatus, error) {
+	if !entering {
+		return goldast.WalkContinue, nil
+	}
+	block := node.(*goldast.HTMLBlock)
+	var text bytes.Buffer
+	lines := block.Lines()
+	for i := 0; i < lines.Len(); i++ {
+		line := lines.At(i)
+		text.Write(line.Value(source))
+	}
+	if block.HasClosure() {
+		text.Write(block.ClosureLine.Value(source))
+	}
+	_, _ = w.WriteString("<p>")
+	_, _ = w.Write(goldutil.EscapeHTML(bytes.TrimRight(text.Bytes(), "\n")))
+	_, _ = w.WriteString("</p>\n")
+	return goldast.WalkContinue, nil
+}
 
 func registerMarkdown(r *Registry) {
 	r.Register("markdown", "parse", func(args []runtime.Value) (runtime.Value, error) {
@@ -30,11 +78,28 @@ func registerMarkdown(r *Registry) {
 		return markdownParse(text), nil
 	})
 	r.Register("markdown", "renderHtml", func(args []runtime.Value) (runtime.Value, error) {
-		text, err := singleStringArg(args, "markdown.renderHtml")
-		if err != nil {
-			return nil, err
+		if len(args) == 0 || len(args) > 2 {
+			return nil, fmt.Errorf("markdown.renderHtml expects source and an optional options dict")
 		}
-		return runtime.String{Value: markdownRenderHTML(text)}, nil
+		text, ok := args[0].(runtime.String)
+		if !ok {
+			return nil, fmt.Errorf("markdown.renderHtml source must be string")
+		}
+		unsafe := false
+		if len(args) == 2 {
+			opts, ok := args[1].(runtime.Dict)
+			if !ok {
+				return nil, fmt.Errorf("markdown.renderHtml options must be a dict")
+			}
+			if value, found := dictLookup(opts, "unsafe"); found {
+				flag, ok := value.(runtime.Bool)
+				if !ok {
+					return nil, fmt.Errorf("markdown.renderHtml options.unsafe must be bool")
+				}
+				unsafe = flag.Value
+			}
+		}
+		return runtime.String{Value: markdownRenderHTML(text.Value, unsafe)}, nil
 	})
 	r.Register("markdown", "stripText", func(args []runtime.Value) (runtime.Value, error) {
 		text, err := singleStringArg(args, "markdown.stripText")
@@ -56,9 +121,13 @@ func singleStringArg(args []runtime.Value, label string) (string, error) {
 	return text.Value, nil
 }
 
-func markdownRenderHTML(src string) string {
+func markdownRenderHTML(src string, unsafe bool) string {
+	renderer := safeMarkdown
+	if unsafe {
+		renderer = gfmMarkdown
+	}
 	var buf bytes.Buffer
-	_ = gfmMarkdown.Convert([]byte(src), &buf)
+	_ = renderer.Convert([]byte(src), &buf)
 	return buf.String()
 }
 

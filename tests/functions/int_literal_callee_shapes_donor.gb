@@ -1,0 +1,39 @@
+module int_literal_callee_shapes_donor;
+
+export func makeDoubler(): callable {
+    return func(float k): float { return k * 2.0f; };
+}
+
+export func makeOffsetter(): callable {
+    decimal base = 1.0;
+    return func(decimal x): decimal { return x + base; };
+}
+
+export class Account {
+    decimal balance;
+
+    func Account(decimal balance) {
+        this.balance = balance;
+    }
+
+    func add(decimal amount, decimal fee = 0.0): decimal {
+        return this.balance + amount - fee;
+    }
+
+    static func open(decimal balance): Account {
+        return Account(balance);
+    }
+}
+
+export class Holder<T> {
+    T value;
+
+    func Holder(T value) {
+        this.value = value;
+    }
+
+    func put(T value): T {
+        this.value = value;
+        return value;
+    }
+}

@@ -19,11 +19,12 @@ class IndexedRouterTest extends test.Test {
     }
 
     @test
-    func keepsFirstMatchAcrossStaticAndParameterRoutes(): void {
+    func staticRouteBeatsEarlierParameterRoute(): void {
         let app = web.new();
         web.get(app, "/:section/:id", func(any request): any { return {"body": "first"}; });
         web.get(app, "/pages/new", func(any request): any { return {"body": "second"}; });
-        this.assertEquals("first", web.handle(app, {"method": "get", "path": "/pages/new/"})["body"]);
+        this.assertEquals("second", web.handle(app, {"method": "get", "path": "/pages/new/"})["body"]);
+        this.assertEquals("first", web.handle(app, {"method": "get", "path": "/pages/old/"})["body"]);
         let other = web.new();
         web.get(other, "/pages/new", func(any request): any { return {"body": "fixed"}; });
         web.get(other, "/pages/:id", func(any request): any { return {"body": request["params"]["id"]}; });

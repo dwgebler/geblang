@@ -1,27 +1,33 @@
 # Logging
 
 Geblang's `log` module emits structured JSON log entries to stdout, stderr,
-files, network syslog, or custom handlers. A logger is a runtime handle
+files, network syslog, or custom handlers. A logger is a `Logger` object
 returned by a destination constructor (`log.stdout`, `log.stderr`, `log.file`,
-`log.toStream`, `log.syslog`, or `log.custom`).
+`log.toStream`, `log.syslog`, or `log.custom`). Call its methods, or pass it to
+the module functions; the two forms are equivalent. The type is written
+`log.Logger` in annotations.
 
 ```gb
 import log;
 
 let logger = log.stdout();
-log.info(logger, "server started", {"port": 8080});
+logger.info("server started", {"port": 8080});
+log.info(logger, "server started", {"port": 8080});   # same as the line above
 ```
+
+Without a logger, `log.info("message", fields)` and the other level functions
+write to standard error, so a script can log before choosing a destination.
 
 ### Built-In Logger Destinations
 
 | Function | Returns | Description |
 |----------|---------|-------------|
-| `stdout()` | logger handle | Write JSON log lines to stdout |
-| `stderr()` | logger handle | Write JSON log lines to stderr |
-| `file(path)` | logger handle | Append JSON log lines to a file |
-| `toStream(stream)` | logger handle | Write JSON log lines to any `streams.IOStream` (memory buffer, TCP socket, pipe, ...) |
+| `stdout(opts?)` | logger handle | Write JSON log lines to stdout |
+| `stderr(opts?)` | logger handle | Write JSON log lines to stderr |
+| `file(path, opts?)` | logger handle | Append JSON log lines to a file |
+| `toStream(stream, opts?)` | logger handle | Write JSON log lines to any `streams.IOStream` (memory buffer, TCP socket, pipe, ...) |
 | `syslog(opts)` | logger handle | Send RFC 5424 syslog records over UDP/TCP or to the local daemon (see [Syslog](#syslog)) |
-| `close(logger)` | `void` | Close and unregister a logger |
+| `close(logger)` | `void` | Close and unregister a logger (or call `logger.close()`) |
 
 `toStream` leaves the underlying stream alone on `log.close`, so the same
 stream can back multiple loggers or stay open for non-log traffic. Pair it
@@ -72,6 +78,35 @@ part of the API, but entries include at least:
 | `error(logger, message, fields)` | Error event with fields |
 | `debug(logger, message)` | Debug event |
 | `debug(logger, message, fields)` | Debug event with fields |
+
+Each level is also a `Logger` method taking the message and optional fields:
+`logger.info(message)`, `logger.warn(message, fields)`, and so on.
+`logger.close()` is the same as `log.close(logger)`.
+
+#### Minimum level
+
+Every logger has a minimum level; events below it are dropped. The order is
+`debug` < `info` < `warn` < `error`, and the default is `debug`, so a new
+logger writes everything. Set it when creating the logger with an options
+dict, which every constructor accepts as its last argument (`log.custom`
+too; `log.syslog` takes `level` in its options), or change it later:
+
+```gb
+import log;
+
+log.Logger logger = log.stderr({"level": "info"});
+logger.debug("not written");
+logger.info("written");
+
+logger.setLevel("warn");
+logger.level(); # "warn"
+```
+
+Level names are case-insensitive; any other name raises an error. The
+logger-less shorthand (`log.info("message")`, which writes to stderr) has no
+logger to configure, so it reads the `GEBLANG_LOG_LEVEL` environment
+variable instead: `GEBLANG_LOG_LEVEL=warn` drops its `debug` and `info`
+events. The variable does not affect loggers you create.
 
 `fields` must be a dictionary. Keep fields machine-readable: prefer ids,
 status codes, durations, paths, and booleans over preformatted message text.
@@ -228,6 +263,7 @@ log.close(logger);
 | `facility` | `"user"` | Syslog facility name: `kern`, `user`, `daemon`, `auth`, `syslog`, `cron`, `local0`-`local7`, and others. |
 | `app` | executable name | RFC 5424 APP-NAME. |
 | `hostname` | OS hostname | RFC 5424 HOSTNAME. |
+| `level` | `"debug"` | Minimum level written (see [Minimum level](#minimum-level)). |
 
 ### Cross-platform behaviour
 

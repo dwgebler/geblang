@@ -775,8 +775,31 @@ func ValueToTemplateData(value runtime.Value) (any, error) {
 		}
 		return items, nil
 	default:
-		return ValueToJSON(value)
+		converted, err := ValueToJSON(value)
+		if err != nil {
+			return nil, err
+		}
+		return decimalsAsText(converted), nil
 	}
+}
+
+// decimalsAsText gives templates a decimal's printed text as a string rather than a json.Number.
+func decimalsAsText(value any) any {
+	switch value := value.(type) {
+	case json.Number:
+		return string(value)
+	case map[string]any:
+		for key, item := range value {
+			value[key] = decimalsAsText(item)
+		}
+		return value
+	case []any:
+		for i, item := range value {
+			value[i] = decimalsAsText(item)
+		}
+		return value
+	}
+	return value
 }
 
 // ValueToTOML converts a runtime.Value to a plain Go value suitable for TOML encoding.

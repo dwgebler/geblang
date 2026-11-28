@@ -1,0 +1,46 @@
+/**
+ * @title Primitive methods are values
+ * @summary `xs.indexOf` without a call is a method bound to xs: it sees the
+ * receiver's later changes, takes named arguments, and can be passed across
+ * modules and into tasks. `length` stays a property.
+ */
+import test;
+import async;
+import primitive_method_values_donor as donor;
+
+class PrimitiveMethodValuesTest extends test.Test {
+    @test
+    func boundToTheLiveReceiver(): void {
+        list<int> xs = [1, 2, 3];
+        let find = xs.indexOf;
+        this.assertEquals(1, find(2));
+        xs.push(9);
+        this.assertEquals(3, find(9));
+        this.assertEquals(4, xs.length);
+    }
+
+    @test
+    func everyPrimitiveKind(): void {
+        this.assertEquals("ABC", ("abc".upper)());
+        this.assertEquals(1, ({"k": 1}.get)("k"));
+        this.assertTrue(({1, 2}.contains)(2));
+        this.assertEquals("5", (5.toString)());
+        this.assertEquals([10, 20], ([1, 2].map)((int x) => x * 10));
+    }
+
+    @test
+    func namedArgumentsBindLikeADirectCall(): void {
+        let replace = "aaa".replace;
+        this.assertEquals("bba", replace(from: "a", to: "b", count: 2));
+        this.assertThrows(func(): void { replace(old: "a"); }, "has no parameter old");
+    }
+
+    @test
+    func passedAcrossModulesAndIntoTasks(): void {
+        this.assertTrue(donor.callWith("hello".contains, "ell") as bool);
+        this.assertEquals(["x", "y"], (donor.letters())(","));
+        let count = [1, 2, 3].indexOf;
+        let task = async.run(func(): int { return count(3); });
+        this.assertEquals(2, async.await(task));
+    }
+}

@@ -1,0 +1,9 @@
+module primitive_method_values_donor;
+
+export func callWith(callable fn, any value): any {
+    return fn(value);
+}
+
+export func letters(): callable {
+    return "x,y".split;
+}

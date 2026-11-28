@@ -54,6 +54,7 @@ type smtpConfig struct {
 	hello              string
 	implicitTLS        bool
 	startTLS           bool
+	requireTLS         bool
 	insecureSkipVerify bool
 }
 
@@ -155,6 +156,14 @@ func smtpConfigFromValue(value runtime.Value) (smtpConfig, error) {
 		config.startTLS = false
 	}
 	config.insecureSkipVerify = dictBoolFieldDefault(dict, "insecureSkipVerify", false)
+	config.requireTLS = true
+	if value, found := dictField(dict, "requireTLS"); found {
+		flag, ok := value.(runtime.Bool)
+		if !ok {
+			return smtpConfig{}, fmt.Errorf("config.requireTLS must be bool")
+		}
+		config.requireTLS = flag.Value
+	}
 	return config, nil
 }
 
@@ -389,12 +398,17 @@ func sendSMTPWithClient(client *smtp.Client, config smtpConfig, from string, rec
 			return err
 		}
 	}
-	if config.startTLS {
+	encrypted := config.implicitTLS
+	if config.startTLS && !encrypted {
 		if ok, _ := client.Extension("STARTTLS"); ok {
 			if err := client.StartTLS(smtpTLSConfig(config)); err != nil {
 				return err
 			}
+			encrypted = true
 		}
+	}
+	if !encrypted && config.requireTLS && !smtpLoopbackHost(config.host) {
+		return fmt.Errorf("SMTP connection to %s is not encrypted (the server offers no STARTTLS, or TLS is turned off); set requireTLS: false to send in plain text", config.host)
 	}
 	if config.username != "" || config.password != "" {
 		auth := smtp.PlainAuth("", config.username, config.password, config.host)
@@ -643,4 +657,12 @@ func (w quotedPrintableWriter) Write(data []byte) (int, error) {
 
 func (w quotedPrintableWriter) Close() error {
 	return w.Writer.Close()
+}
+
+func smtpLoopbackHost(host string) bool {
+	if strings.EqualFold(host, "localhost") {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
 }

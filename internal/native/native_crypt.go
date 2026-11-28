@@ -17,6 +17,7 @@ import (
 	"hash/crc32"
 	"strconv"
 	"strings"
+	"time"
 
 	"golang.org/x/crypto/argon2"
 	"golang.org/x/crypto/bcrypt"
@@ -115,6 +116,9 @@ func registerCrypt(r *Registry) {
 			}
 			cost = int(costVal)
 		}
+		if err := bcryptPasswordLength(password.Value, "crypt.bcryptHash"); err != nil {
+			return nil, err
+		}
 		hash, err := bcrypt.GenerateFromPassword([]byte(password.Value), cost)
 		if err != nil {
 			return nil, err
@@ -195,7 +199,7 @@ func registerCrypt(r *Registry) {
 		if !ok {
 			return nil, fmt.Errorf("crypt.passwordHash password must be string")
 		}
-		algorithm := "bcrypt"
+		algorithm := "argon2id"
 		var opts runtime.Dict
 		var haveOpts bool
 		if len(args) == 2 {
@@ -215,6 +219,9 @@ func registerCrypt(r *Registry) {
 				if v, ok := dictInt64(opts, "cost"); ok {
 					cost = int(v)
 				}
+			}
+			if err := bcryptPasswordLength(password.Value, "crypt.passwordHash"); err != nil {
+				return nil, err
 			}
 			hash, err := bcrypt.GenerateFromPassword([]byte(password.Value), cost)
 			if err != nil {
@@ -354,22 +361,22 @@ func registerCrypt(r *Registry) {
 		return jwtSignWithAlg(args[0], args[1], alg, allowed, kid, "crypt.jwtSign")
 	})
 	r.Register("crypt", "jwtVerify", func(args []runtime.Value) (runtime.Value, error) {
-		if len(args) < 2 || len(args) > 3 {
-			return nil, fmt.Errorf("crypt.jwtVerify expects token, key, and optional opts")
+		return jwtVerifyValue(jwtVerifyArgs(args, "crypt.jwtVerify"))
+	})
+	r.Register("crypt", "jwtVerifyDetailed", func(args []runtime.Value) (runtime.Value, error) {
+		payload, reason, err := jwtVerifyArgs(args, "crypt.jwtVerifyDetailed")
+		if err != nil {
+			return nil, err
 		}
-		token, ok := args[0].(runtime.String)
-		if !ok {
-			return nil, fmt.Errorf("crypt.jwtVerify token must be string")
+		var reasonValue runtime.Value = runtime.Null{}
+		if reason != "" {
+			reasonValue = runtime.String{Value: reason}
 		}
-		var allowed []string
-		if len(args) == 3 {
-			a, err := jwtOptsAllowedAlgs(args[2], "crypt.jwtVerify")
-			if err != nil {
-				return nil, err
-			}
-			allowed = a
-		}
-		return jwtVerifyWithAlg(token.Value, args[1], allowed, "crypt.jwtVerify")
+		return mailDict(map[string]runtime.Value{
+			"valid":   runtime.Bool{Value: reason == ""},
+			"payload": payload,
+			"reason":  reasonValue,
+		}), nil
 	})
 	r.Register("crypt", "jwtDecode", func(args []runtime.Value) (runtime.Value, error) {
 		token, err := singleString(args, "crypt.jwtDecode")
@@ -742,4 +749,36 @@ func bytesLike(v runtime.Value, label string) ([]byte, error) {
 		return x.Value, nil
 	}
 	return nil, fmt.Errorf("%s must be string or bytes", label)
+}
+
+// jwtVerifyArgs runs the shared jwtVerify / jwtVerifyDetailed checks on (token, key, opts?).
+func jwtVerifyArgs(args []runtime.Value, label string) (runtime.Value, string, error) {
+	if len(args) < 2 || len(args) > 3 {
+		return nil, "", fmt.Errorf("%s expects token, key, and optional opts", label)
+	}
+	token, ok := args[0].(runtime.String)
+	if !ok {
+		return nil, "", fmt.Errorf("%s token must be string", label)
+	}
+	var allowed []string
+	policy := jwtTimePolicy{now: time.Now().Unix()}
+	if len(args) == 3 {
+		a, err := jwtOptsAllowedAlgs(args[2], label)
+		if err != nil {
+			return nil, "", err
+		}
+		allowed = a
+		if policy, err = jwtTimeOpts(args[2], policy, label); err != nil {
+			return nil, "", err
+		}
+	}
+	return jwtVerifyTimed(token.Value, args[1], allowed, label, policy)
+}
+
+// bcryptPasswordLength rejects input bcrypt would otherwise truncate or refuse with an untyped error.
+func bcryptPasswordLength(password, label string) error {
+	if len(password) > 72 {
+		return runtime.ClassifiedError{Class: "ValueError", Message: fmt.Sprintf("%s: bcrypt accepts at most 72 bytes of password (got %d); use argon2id for longer passwords", label, len(password))}
+	}
+	return nil
 }

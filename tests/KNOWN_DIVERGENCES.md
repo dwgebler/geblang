@@ -15,4 +15,3 @@ not a permanent waiver.
 
 | key | file | reason | date |
 |-----|------|--------|------|
-| int-literal-runtime-callee | functions/int_literal_runtime_callee_test.gb | an integer literal passed to a float/decimal parameter of a callee resolved only at run time across a boundary the VM cannot see through (a closure value, or another module's function, constructor, method, static method, or a `parent` call into another module's class): the VM types literals at compile time so it rejects the int, the evaluator types it at the call | 2026-10-14 |

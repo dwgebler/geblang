@@ -261,6 +261,7 @@ func archiveStreamNext(args []runtime.Value) (runtime.Value, error) {
 	put("name", runtime.String{Value: entry.name})
 	put("size", runtime.NewInt64(entry.size))
 	put("isDir", runtime.Bool{Value: entry.kind == 'd'})
+	put("safeName", runtime.Bool{Value: archiveNameIsSafe(entry.name, entry.kind == 'd')})
 	put("kind", runtime.String{Value: string(entry.kind)})
 	put("handle", runtime.NativeObject{Kind: "ArchiveEntry", Payload: entry})
 	return runtime.DictFromEntries(fields, nil), nil
@@ -335,6 +336,11 @@ func archiveValidName(name string, directory bool) (string, error) {
 		}
 	}
 	return clean, nil
+}
+
+func archiveNameIsSafe(name string, directory bool) bool {
+	_, err := archiveValidName(name, directory)
+	return err == nil
 }
 
 func archiveStreamCreate(args []runtime.Value) (runtime.Value, error) {

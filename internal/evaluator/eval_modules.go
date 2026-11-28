@@ -185,9 +185,34 @@ func (e *Evaluator) resolveBuiltinExport(classes map[string]runtime.Value, funct
 		return value, true
 	}
 	if fn, ok := functions[name]; ok {
-		return e.wrapBuiltinAsFunction(canonical, name, fn), true
+		value := e.wrapBuiltinAsFunction(canonical, name, fn)
+		value.NativeKey = canonical + "." + name
+		return value, true
 	}
 	return nil, false
+}
+
+// NativeMemberValue resolves canonical.name on a native module as a value, for the VM's OpNativeValue.
+func (e *Evaluator) NativeMemberValue(canonical, name string) (runtime.Value, bool) {
+	e.ensureBuiltinFunctions()
+	functions, ok := e.builtins[canonical]
+	if !ok {
+		return nil, false
+	}
+	if err := e.ensureBuiltinTypes(); err != nil {
+		return nil, false
+	}
+	return e.resolveBuiltinExport(e.builtinModuleValue(canonical, "").Exports, functions, canonical, name)
+}
+
+// callNativeValue runs a native function value the way a direct call to it runs.
+func (e *Evaluator) callNativeValue(key string, args []runtime.Value, names []string) (runtime.Value, error) {
+	ordered, err := native.BindNativeValueArgs(key, args, names)
+	if err != nil {
+		return nil, err
+	}
+	module, name, _ := strings.Cut(key, ".")
+	return e.callBuiltinScoped(nil, module, name, ordered, nil)
 }
 
 func (e *Evaluator) wrapBuiltinAsFunction(canonical, name string, fn builtinFunc) runtime.Function {

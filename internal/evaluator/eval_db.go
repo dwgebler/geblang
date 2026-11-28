@@ -247,7 +247,7 @@ func (e *Evaluator) dbTxExec(call *ast.CallExpression, args []runtime.Value) (ru
 	if !ok {
 		return nil, fmt.Errorf("%s query must be string", call.Callee.String())
 	}
-	sqlArgs, err := dbArgs(args[2:])
+	sqlArgs, err := dbArgs(tx.driver, args[2:])
 	if err != nil {
 		return nil, err
 	}
@@ -299,7 +299,7 @@ func (e *Evaluator) dbTxQuery(call *ast.CallExpression, args []runtime.Value) (r
 	if !ok {
 		return nil, fmt.Errorf("%s query must be string", call.Callee.String())
 	}
-	sqlArgs, err := dbArgs(args[2:])
+	sqlArgs, err := dbArgs(tx.driver, args[2:])
 	if err != nil {
 		return nil, err
 	}
@@ -396,7 +396,7 @@ func (e *Evaluator) dbStmtExec(call *ast.CallExpression, args []runtime.Value) (
 	if err != nil {
 		return nil, err
 	}
-	sqlArgs, err := dbArgs(args[1:])
+	sqlArgs, err := dbArgs(stmt.driver, args[1:])
 	if err != nil {
 		return nil, err
 	}
@@ -420,7 +420,7 @@ func (e *Evaluator) dbStmtExecStandard(call *ast.CallExpression, args []runtime.
 	if err != nil {
 		return nil, err
 	}
-	sqlArgs, err := dbPreparedArgs(args[1:], stmt.paramNames)
+	sqlArgs, err := dbPreparedArgs(stmt.driver, args[1:], stmt.paramNames)
 	if err != nil {
 		return nil, err
 	}
@@ -444,7 +444,7 @@ func (e *Evaluator) dbStmtQuery(call *ast.CallExpression, args []runtime.Value) 
 	if err != nil {
 		return nil, err
 	}
-	sqlArgs, err := dbArgs(args[1:])
+	sqlArgs, err := dbArgs(stmt.driver, args[1:])
 	if err != nil {
 		return nil, err
 	}
@@ -463,7 +463,7 @@ func (e *Evaluator) dbStmtQueryRows(call *ast.CallExpression, args []runtime.Val
 	if err != nil {
 		return nil, err
 	}
-	sqlArgs, err := dbPreparedArgs(args[1:], stmt.paramNames)
+	sqlArgs, err := dbPreparedArgs(stmt.driver, args[1:], stmt.paramNames)
 	if err != nil {
 		return nil, err
 	}
@@ -1196,7 +1196,7 @@ func dbStandardQueryAndArgs(call *ast.CallExpression, driver string, args []runt
 	if err != nil {
 		return "", nil, err
 	}
-	sqlArgs, err := dbBindArgs(args[1:], paramNames)
+	sqlArgs, err := dbBindArgs(driver, args[1:], paramNames)
 	if err != nil {
 		return "", nil, fmt.Errorf("%s %v", call.Callee.String(), err)
 	}
@@ -1210,18 +1210,32 @@ func dbNormalizeQuery(query, driver string) (string, []string, error) {
 	for i := 0; i < len(query); {
 		ch := query[i]
 		if ch == '\'' || ch == '"' || ch == '`' {
-			next := copyQuotedSQL(&out, query, i, ch)
-			i = next
+			escapes := driver == "mysql" || (driver == "pgx" && ch == '\'' && i > 0 && (query[i-1] == 'E' || query[i-1] == 'e'))
+			i = copyQuotedSQL(&out, query, i, ch, escapes)
 			continue
 		}
-		if ch == '-' && i+1 < len(query) && query[i+1] == '-' {
-			next := copySQLUntilNewline(&out, query, i)
-			i = next
+		if ch == '-' && i+1 < len(query) && query[i+1] == '-' || ch == '#' && driver == "mysql" {
+			i = copySQLUntilNewline(&out, query, i)
 			continue
 		}
 		if ch == '/' && i+1 < len(query) && query[i+1] == '*' {
-			next := copySQLBlockComment(&out, query, i)
-			i = next
+			i = copySQLBlockComment(&out, query, i)
+			continue
+		}
+		if ch == '$' && driver == "pgx" {
+			if next, ok := copyDollarQuotedSQL(&out, query, i); ok {
+				i = next
+				continue
+			}
+		}
+		if ch == ':' && i+1 < len(query) && query[i+1] == ':' {
+			out.WriteString("::")
+			i += 2
+			continue
+		}
+		if ch == '?' && i+1 < len(query) && query[i+1] == '?' {
+			out.WriteByte('?')
+			i += 2
 			continue
 		}
 		if ch == '?' {
@@ -1230,7 +1244,7 @@ func dbNormalizeQuery(query, driver string) (string, []string, error) {
 			i++
 			continue
 		}
-		if ch == ':' && i+1 < len(query) && query[i+1] != ':' && isDBParamStart(query[i+1]) {
+		if ch == ':' && i+1 < len(query) && isDBParamStart(query[i+1]) {
 			j := i + 2
 			for j < len(query) && isDBParamPart(query[j]) {
 				j++
@@ -1247,7 +1261,8 @@ func dbNormalizeQuery(query, driver string) (string, []string, error) {
 	return out.String(), names, nil
 }
 
-func copyQuotedSQL(out *strings.Builder, query string, start int, quote byte) int {
+// copyQuotedSQL copies a quoted literal; backslash escapes apply only where the dialect has them.
+func copyQuotedSQL(out *strings.Builder, query string, start int, quote byte, escapes bool) int {
 	out.WriteByte(query[start])
 	for i := start + 1; i < len(query); i++ {
 		out.WriteByte(query[i])
@@ -1259,12 +1274,34 @@ func copyQuotedSQL(out *strings.Builder, query string, start int, quote byte) in
 			}
 			return i + 1
 		}
-		if query[i] == '\\' && i+1 < len(query) {
+		if escapes && query[i] == '\\' && i+1 < len(query) {
 			i++
 			out.WriteByte(query[i])
 		}
 	}
 	return len(query)
+}
+
+// copyDollarQuotedSQL copies a PostgreSQL $tag$...$tag$ string; ok is false when start opens no tag.
+func copyDollarQuotedSQL(out *strings.Builder, query string, start int) (int, bool) {
+	j := start + 1
+	if j < len(query) && isDBParamStart(query[j]) {
+		for j < len(query) && isDBParamPart(query[j]) {
+			j++
+		}
+	}
+	if j >= len(query) || query[j] != '$' {
+		return start, false
+	}
+	tag := query[start : j+1]
+	closing := strings.Index(query[j+1:], tag)
+	if closing < 0 {
+		out.WriteString(query[start:])
+		return len(query), true
+	}
+	end := j + 1 + closing + len(tag)
+	out.WriteString(query[start:end])
+	return end, true
 }
 
 func copySQLUntilNewline(out *strings.Builder, query string, start int) int {
@@ -1297,33 +1334,33 @@ func isDBParamPart(ch byte) bool {
 	return isDBParamStart(ch) || (ch >= '0' && ch <= '9')
 }
 
-func dbBindArgs(values []runtime.Value, paramNames []string) ([]any, error) {
+func dbBindArgs(driver string, values []runtime.Value, paramNames []string) ([]any, error) {
 	if len(values) == 1 {
 		switch value := values[0].(type) {
 		case *runtime.List:
-			return dbArgs(value.Elements)
+			return dbArgs(driver, value.Elements)
 		case runtime.Dict:
 			if len(paramNames) == 0 {
 				return nil, fmt.Errorf("named parameter dict requires :name placeholders")
 			}
-			return dbNamedArgs(value, paramNames)
+			return dbNamedArgs(driver, value, paramNames)
 		}
 	}
-	return dbArgs(values)
+	return dbArgs(driver, values)
 }
 
-func dbPreparedArgs(values []runtime.Value, paramNames []string) ([]any, error) {
-	return dbBindArgs(values, paramNames)
+func dbPreparedArgs(driver string, values []runtime.Value, paramNames []string) ([]any, error) {
+	return dbBindArgs(driver, values, paramNames)
 }
 
-func dbNamedArgs(dict runtime.Dict, names []string) ([]any, error) {
+func dbNamedArgs(driver string, dict runtime.Dict, names []string) ([]any, error) {
 	args := make([]any, 0, len(names))
 	for _, name := range names {
 		value, ok := dictField(dict, name)
 		if !ok {
 			return nil, fmt.Errorf("missing named database parameter %q", name)
 		}
-		arg, err := dbArg(value)
+		arg, err := dbArgFor(driver, value)
 		if err != nil {
 			return nil, err
 		}
@@ -1332,16 +1369,87 @@ func dbNamedArgs(dict runtime.Dict, names []string) ([]any, error) {
 	return args, nil
 }
 
-func dbArgs(values []runtime.Value) ([]any, error) {
+func dbArgs(driver string, values []runtime.Value) ([]any, error) {
 	args := make([]any, 0, len(values))
 	for _, value := range values {
-		arg, err := dbArg(value)
+		arg, err := dbArgFor(driver, value)
 		if err != nil {
 			return nil, err
 		}
 		args = append(args, arg)
 	}
 	return args, nil
+}
+
+// dbArgFor converts a parameter, binding a list as a PostgreSQL array.
+func dbArgFor(driver string, value runtime.Value) (any, error) {
+	list, isList := value.(*runtime.List)
+	if !isList {
+		return dbArg(value)
+	}
+	if driver != "pgx" {
+		return nil, fmt.Errorf("a list parameter needs PostgreSQL; with %s, write one placeholder per element (for example IN (?, ?, ?))", dbDriverDisplayName(driver))
+	}
+	return dbArrayArg(list)
+}
+
+// dbArrayArg converts a list whose elements share one scalar kind into the matching Go slice.
+func dbArrayArg(list *runtime.List) (any, error) {
+	kind := ""
+	for _, element := range list.Elements {
+		var elementKind string
+		switch element.(type) {
+		case runtime.SmallInt, runtime.Int:
+			elementKind = "int"
+		case runtime.String:
+			elementKind = "string"
+		case runtime.Float:
+			elementKind = "float"
+		case runtime.Decimal:
+			elementKind = "decimal"
+		case runtime.Bool:
+			elementKind = "bool"
+		default:
+			return nil, fmt.Errorf("database list parameters hold ints, strings, floats, decimals or bools; got %s", element.TypeName())
+		}
+		if kind != "" && kind != elementKind {
+			return nil, fmt.Errorf("database list parameter mixes %s and %s elements", kind, elementKind)
+		}
+		kind = elementKind
+	}
+	switch kind {
+	case "int":
+		out := make([]int64, len(list.Elements))
+		for i, element := range list.Elements {
+			value, err := dbArg(element)
+			if err != nil {
+				return nil, err
+			}
+			out[i] = value.(int64)
+		}
+		return out, nil
+	case "float":
+		out := make([]float64, len(list.Elements))
+		for i, element := range list.Elements {
+			out[i] = element.(runtime.Float).Value
+		}
+		return out, nil
+	case "bool":
+		out := make([]bool, len(list.Elements))
+		for i, element := range list.Elements {
+			out[i] = element.(runtime.Bool).Value
+		}
+		return out, nil
+	}
+	out := make([]string, len(list.Elements))
+	for i, element := range list.Elements {
+		value, err := dbArg(element)
+		if err != nil {
+			return nil, err
+		}
+		out[i] = value.(string)
+	}
+	return out, nil
 }
 
 func dbArg(value runtime.Value) (any, error) {
@@ -1409,4 +1517,14 @@ func sqlValueToRuntime(value any) (runtime.Value, error) {
 	default:
 		return nil, fmt.Errorf("unsupported database value type %T", value)
 	}
+}
+
+func dbDriverDisplayName(driver string) string {
+	switch driver {
+	case "mysql":
+		return "MySQL"
+	case "sqlite":
+		return "SQLite"
+	}
+	return driver
 }

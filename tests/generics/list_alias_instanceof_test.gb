@@ -1,0 +1,35 @@
+import test;
+import list_alias_cases as cases;
+
+class ListAliasInstanceofTest extends test.Test {
+    @test
+    func directArraySyntaxMatchesLists(): void {
+        this.assertEquals([true, false, true, true, true, true, true, true, true, true, true, false], cases.directResults());
+    }
+
+    @test
+    func boundTypeParametersAcceptArraySyntax(): void {
+        this.assertEquals(
+            [true, false, false, true, false, true, false, true, false, true, false, true, true, true, false, true, false],
+            cases.genericResults()
+        );
+    }
+
+    @test
+    func arraySuffixOnAliasWrapsTheAliasedType(): void {
+        this.assertEquals([false, true, true, "rejected", 2, 2], cases.aliasResults());
+    }
+
+    @test
+    func arraySyntaxInConstructorsMethodsSubclassesAndClosures(): void {
+        this.assertEquals([true, true, false, true, true, true, false, true, false], cases.classResults());
+    }
+
+    @test
+    func arraySuffixKeepsTheElementTypeArguments(): void {
+        this.assertEquals(
+            [2, 1, 1, 1, true, false, true, "rejected", "rejected", true, false],
+            cases.genericElementResults()
+        );
+    }
+}

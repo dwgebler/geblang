@@ -26,7 +26,7 @@ func parseExactInstanceofTarget(target string) (module, name string, ok bool) {
 
 // instanceofExactTarget resolves an instanceof RHS naming a user class/interface to a module-exact identity; other forms keep the legacy name-based path.
 func (c *Compiler) instanceofExactTarget(rt *ast.TypeRef) (string, bool) {
-	if rt == nil || rt.Operator != "" || len(rt.Arguments) > 0 {
+	if rt == nil || rt.Operator != "" || rt.ListAlias || len(rt.Arguments) > 0 {
 		return "", false
 	}
 	name := rt.Name

@@ -1,0 +1,36 @@
+/**
+ * @title markdown.renderHtml is safe by default
+ * @summary Raw HTML in the source is escaped and javascript:, vbscript:,
+ * file: and non-image data: URLs are dropped; {"unsafe": true} renders
+ * the source as written.
+ */
+import test;
+import markdown;
+
+class MarkdownSafeHtmlTest extends test.Test {
+    @test
+    func rawHtmlIsEscaped(): void {
+        let inline = markdown.renderHtml("hi <script>alert(1)</script>");
+        this.assertTrue(inline.contains("&lt;script&gt;alert(1)&lt;/script&gt;"));
+        this.assertFalse(inline.contains("<script>"));
+        let block = markdown.renderHtml("<img src=x onerror=alert(1)>\n\ntext");
+        this.assertTrue(block.contains("<p>&lt;img src=x onerror=alert(1)&gt;</p>"));
+    }
+
+    @test
+    func dangerousUrlsAreDropped(): void {
+        for (string source in ["[a](javascript:alert(1))", "[a](JavaScript:x)", "[a](vbscript:x)", "[a](file:///etc/passwd)", "<javascript:alert(1)>"]) {
+            this.assertContains(markdown.renderHtml(source), "href=\"\"");
+        }
+        this.assertTrue(markdown.renderHtml("![i](data:text/html;base64,AA)").contains("src=\"\""));
+        this.assertTrue(markdown.renderHtml("![i](data:image/png;base64,AA)").contains("src=\"data:image/png;base64,AA\""));
+        this.assertTrue(markdown.renderHtml("[ok](https://example.com)").contains("href=\"https://example.com\""));
+    }
+
+    @test
+    func unsafeOptionRendersAsWritten(): void {
+        this.assertEquals("<p><b>bold</b> <a href=\"javascript:x\">a</a></p>\n", markdown.renderHtml("<b>bold</b> [a](javascript:x)", {"unsafe": true}));
+        this.assertTrue(markdown.renderHtml("<b>x</b>", {"unsafe": false}).contains("&lt;b&gt;"));
+        this.assertThrows(func(): void { markdown.renderHtml("x", {"unsafe": "yes"}); }, "options.unsafe must be bool");
+    }
+}

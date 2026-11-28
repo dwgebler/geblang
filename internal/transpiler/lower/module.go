@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"geblang/internal/ast"
+	"geblang/internal/runtime"
 	"geblang/internal/transpiler/emit"
 	"geblang/internal/transpiler/types"
 )
@@ -116,18 +117,26 @@ func (m *Module) InClassHierarchy(name string) bool {
 }
 
 // builtinErrorClasses are the engine's error hierarchy; each parents to Error unless listed in builtinErrorParents.
-var builtinErrorClasses = map[string]struct{}{
-	"RuntimeError": {}, "TypeError": {}, "ValueError": {}, "IOError": {},
-	"ParseError": {}, "MatchError": {}, "ImmutableError": {},
-	"PermissionError": {}, "AssertionError": {},
-	"TimeoutError": {}, "TlsError": {},
-}
+var builtinErrorClasses = func() map[string]struct{} {
+	classes := map[string]struct{}{}
+	for _, name := range runtime.BuiltinErrorClassNames() {
+		if name != "Error" && name != "FatalError" {
+			classes[name] = struct{}{}
+		}
+	}
+	return classes
+}()
 
 // builtinErrorParents records builtin error classes that parent to another builtin (not Error directly).
-var builtinErrorParents = map[string]string{
-	"TimeoutError": "IOError",
-	"TlsError":     "IOError",
-}
+var builtinErrorParents = func() map[string]string {
+	parents := map[string]string{}
+	for name := range builtinErrorClasses {
+		if parent := runtime.BuiltinErrorParent(name); parent != "" && parent != "Error" {
+			parents[name] = parent
+		}
+	}
+	return parents
+}()
 
 func (m *Module) RegisterClassParent(name, parent string) {
 	if m.classParents == nil {

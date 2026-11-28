@@ -1,0 +1,28 @@
+/**
+ * @title reflect.parentClass resolves a native parent class
+ * @summary A class extending test.Test reports test.Test as its parent class,
+ * in the same file, across modules and through an aliased import.
+ */
+import test;
+import reflect;
+import parent_class_native_donor as donor;
+
+class LocalSuite extends test.Test {}
+
+class Deeper extends donor.SharedSuite {}
+
+class ParentClassNativeTest extends test.Test {
+    @test
+    func sameFileNativeParent(): void {
+        this.assertTrue(reflect.parentClass(LocalSuite) == test.Test);
+    }
+
+    @test
+    func crossModuleAndAliasedParent(): void {
+        this.assertTrue(reflect.parentClass(donor.SharedSuite) == test.Test);
+        any middle = reflect.parentClass(Deeper);
+        this.assertTrue(middle == donor.SharedSuite);
+        this.assertTrue(reflect.parentClass(middle) == test.Test);
+        this.assertTrue(reflect.parentClass(test.Test) == null);
+    }
+}

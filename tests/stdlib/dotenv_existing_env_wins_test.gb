@@ -1,0 +1,33 @@
+/**
+ * @title dotenv never overwrites variables already set
+ * @summary apply and loadAndApply only set variables that are not already in
+ * the environment, so real environment variables (even empty ones) win.
+ */
+import test;
+import dotenv;
+import io;
+import sys;
+
+class DotenvExistingEnvWinsTest extends test.Test {
+    @test
+    func applySkipsVariablesAlreadySet(): void {
+        sys.setenv("GEB_DOTENV_SET", "from-shell");
+        sys.setenv("GEB_DOTENV_EMPTY", "");
+        dotenv.apply({"GEB_DOTENV_SET": "from-file", "GEB_DOTENV_EMPTY": "from-file", "GEB_DOTENV_NEW": "from-file"});
+        this.assertEquals("from-shell", sys.getenv("GEB_DOTENV_SET"));
+        this.assertEquals("", sys.getenv("GEB_DOTENV_EMPTY"));
+        this.assertEquals("from-file", sys.getenv("GEB_DOTENV_NEW"));
+    }
+
+    @test
+    func moreSpecificFileFirstWins(): void {
+        let dir = io.tempDir("dotenv-*");
+        io.writeText(dir + "/.env", "GEB_LAYER=base\nGEB_LAYER_ONLY_BASE=base\n");
+        io.writeText(dir + "/.env.local", "GEB_LAYER=local\n");
+        dotenv.loadAndApply(dir + "/.env.local");
+        dotenv.loadAndApply(dir + "/.env");
+        this.assertEquals("local", sys.getenv("GEB_LAYER"));
+        this.assertEquals("base", sys.getenv("GEB_LAYER_ONLY_BASE"));
+        io.remove(dir);
+    }
+}

@@ -1916,20 +1916,14 @@ func parseOnly(source string) (*ast.Program, error) {
 	return program, nil
 }
 
-func testClasses(program *ast.Program) []string {
+// testClasses lists the classes declared in the test file that descend from test.Test; scope resolves parents, including same-module sources.
+func testClasses(program *ast.Program, scope *ast.Program, resolver *modules.Resolver) []string {
+	index := indexTestProgram(scope)
+	ancestry := &testAncestry{resolver: resolver, modules: map[string]*testProgramIndex{}}
 	classes := []string{}
 	for _, stmt := range program.Statements {
 		class, ok := stmt.(*ast.ClassStatement)
-		if !ok || class.Extends == nil {
-			continue
-		}
-		// The runner targets classes that derive (directly) from the
-		// Test framework class. Source typically writes `extends test.Test`
-		// after `import test`, which the parser stores as the fully-
-		// qualified name "test.Test"; accept the bare form too for
-		// callers who alias the import.
-		switch class.Extends.Name {
-		case "Test", "test.Test":
+		if ok && class.Extends != nil && ancestry.reachesTest(&index, class.Name.Value, 0) {
 			classes = append(classes, class.Name.Value)
 		}
 	}

@@ -1,0 +1,42 @@
+/**
+ * @title list.lastIndexOf
+ * @summary Returns the last index whose element equals the value under ==,
+ * or -1; mirrors indexOf from the other end.
+ */
+import test;
+
+class Version {
+    int major;
+
+    func Version(int major) {
+        this.major = major;
+    }
+
+    func __eq(any other): bool {
+        return other instanceof Version && (other as Version).major == this.major;
+    }
+}
+
+class ListLastIndexOfTest extends test.Test {
+    @test
+    func findsTheLastMatch(): void {
+        list<int> xs = [1, 2, 3, 2, 1];
+        this.assertEquals(3, xs.lastIndexOf(2));
+        this.assertEquals(4, xs.lastIndexOf(1));
+        this.assertEquals(-1, xs.lastIndexOf(9));
+        this.assertEquals(-1, [].lastIndexOf(1));
+    }
+
+    @test
+    func usesEquality(): void {
+        this.assertEquals(2, [Version(1), Version(2), Version(1)].lastIndexOf(Version(1)));
+        this.assertEquals(1, [1, 1.0].lastIndexOf(1));
+        this.assertEquals(1, [[1], [1]].lastIndexOf([1]));
+    }
+
+    @test
+    func worksThroughAny(): void {
+        any untyped = ["a", "b", "a"];
+        this.assertEquals(2, untyped.lastIndexOf("a"));
+    }
+}

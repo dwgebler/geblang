@@ -129,6 +129,7 @@ Transport methods:
 | `fromAddress(address)` | Default sender when the message has no sender. |
 | `withStartTLS(enabled)` | Enables STARTTLS upgrade when the server advertises it. Enabled by default. |
 | `withTLS(enabled)` | Uses implicit TLS for providers that expect TLS from connection start, commonly port `465`. |
+| `withRequireTLS(enabled)` | Refuses to send over an unencrypted connection to a non-loopback host. Enabled by default; see [Encryption](#encryption). |
 | `withHello(name)` | Sends a custom SMTP HELO/EHLO hostname. |
 | `allowInsecureTLS(enabled)` | Disables TLS certificate verification. Use only for local development or controlled test servers. |
 | `toDict()` | Returns the low-level dictionary shape consumed by `smtp.send`. |
@@ -219,8 +220,22 @@ Config dictionary keys:
 | `from` | `string` | Default sender. |
 | `startTLS` | `bool` | Upgrade with STARTTLS when available. Defaults to `true`. |
 | `tls` | `bool` | Use implicit TLS from connection start. Defaults to `false`. |
+| `requireTLS` | `bool` | Fail rather than send unencrypted to a non-loopback host. Defaults to `true`. |
 | `hello` | `string` | Custom HELO/EHLO hostname. |
 | `insecureSkipVerify` | `bool` | Skip certificate verification. Defaults to `false`. |
+
+### Encryption
+
+Mail is only sent over an encrypted connection unless you say otherwise. With
+`tls: true` the connection is encrypted from the start; otherwise the client
+upgrades with STARTTLS. If the session would stay unencrypted, because the
+server does not offer STARTTLS or `startTLS` is `false`, `smtp.send` raises an
+error before sending your credentials or the message.
+
+Connections to `localhost` or a loopback address (`127.0.0.1`, `::1`) are
+exempt, so a local relay or development mail catcher works without
+configuration. To send in plain text to any other host, opt out explicitly
+with `"requireTLS": false` or `transport.withRequireTLS(false)`.
 
 ## Testing Mail
 

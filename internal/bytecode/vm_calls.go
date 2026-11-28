@@ -220,7 +220,9 @@ func (vm *VM) startAsyncFunction(index int64, args []runtime.Value) *runtime.Tas
 	runtime.AsyncEnter()
 	go func() {
 		defer runtime.AsyncLeave()
-		result, err := runtime.CallRecovering(func() (runtime.Value, error) { return worker.CallFunctionBound(index, args, bindings, false) })
+		result, err := runtime.RunAsTask(task, func() (runtime.Value, error) {
+			return runtime.CallRecovering(func() (runtime.Value, error) { return worker.CallFunctionBound(index, args, bindings, false) })
+		})
 		worker.writeBackGlobals()
 		task.Complete(result, err)
 	}()
@@ -374,7 +376,9 @@ func (vm *VM) startAsyncCallableWithForwardThis(fn runtime.Value, args []runtime
 	runtime.AsyncEnter()
 	go func() {
 		defer runtime.AsyncLeave()
-		result, err := runtime.CallRecovering(func() (runtime.Value, error) { return worker.callCallable(fn, args) })
+		result, err := runtime.RunAsTask(task, func() (runtime.Value, error) {
+			return runtime.CallRecovering(func() (runtime.Value, error) { return worker.callCallable(fn, args) })
+		})
 		worker.writeBackGlobals()
 		task.Complete(result, err)
 	}()
@@ -1873,7 +1877,7 @@ func (vm *VM) asyncAwaitNative(args []runtime.Value) (runtime.Value, error) {
 		return nil, fmt.Errorf("async.await expects one task")
 	}
 	if task, ok := args[0].(*runtime.Task); ok {
-		result := task.Await()
+		result := runtime.AwaitTask(task)
 		if result.Err != nil {
 			return nil, result.Err
 		}
@@ -1952,19 +1956,10 @@ func (vm *VM) asyncAllNative(args []runtime.Value) (runtime.Value, error) {
 	}
 	out := runtime.NewTask()
 	go func() {
-		results := make([]runtime.Value, len(tasks))
-		for i, t := range tasks {
-			r := t.Await()
-			if r.Err != nil {
-				for j, sibling := range tasks {
-					if j != i {
-						sibling.Cancel()
-					}
-				}
-				out.Complete(runtime.Null{}, r.Err)
-				return
-			}
-			results[i] = r.Value
+		results, err := runtime.AwaitAll(tasks)
+		if err != nil {
+			out.Complete(runtime.Null{}, err)
+			return
 		}
 		out.Complete(&runtime.List{Elements: results}, nil)
 	}()
@@ -2032,7 +2027,8 @@ func (vm *VM) statefulNativeCall(module, function string, args []runtime.Value, 
 	if vm.statefulNative == nil {
 		return nil, fmt.Errorf("stateful native module %s is not configured for VM execution", module)
 	}
-	return vm.statefulNative.CallBuiltin(module, function, vm.wrapStatefulNativeArgs(module, function, args), names)
+	result, err := vm.statefulNative.CallBuiltin(module, function, vm.wrapStatefulNativeArgs(module, function, args), names)
+	return result, bridgedError(err)
 }
 
 func (vm *VM) shouldRouteDirectPrint() bool {
@@ -2544,6 +2540,12 @@ func (vm *VM) callCallableIsolated(fn runtime.Value, args []runtime.Value) (runt
 func (vm *VM) callCallableIsolatedNative(fn runtime.Value, args []runtime.Value, native StatefulNativeCaller) (runtime.Value, error) {
 	switch f := fn.(type) {
 	case runtime.Function:
+		if f.NativeKey != "" {
+			return vm.evalNativeCallWithNames(f.NativeKey, args, nil)
+		}
+		if f.PrimitiveMethod != "" {
+			return vm.callDeferredValueMethod(Instruction{}, f.PrimitiveReceiver, f.PrimitiveMethod, args)
+		}
 		if f.Native == nil {
 			return nil, fmt.Errorf("runtime function is not callable by VM")
 		}
@@ -2702,6 +2704,12 @@ func (vm *VM) callCallableModeHosted(fn runtime.Value, args []runtime.Value, all
 func (vm *VM) callCallableModeHostedSync(fn runtime.Value, args []runtime.Value, allowInline bool, reentryHost *VM, syncMode bool) (runtime.Value, error) {
 	switch f := fn.(type) {
 	case runtime.Function:
+		if f.NativeKey != "" {
+			return vm.evalNativeCallWithNames(f.NativeKey, args, nil)
+		}
+		if f.PrimitiveMethod != "" {
+			return vm.callDeferredValueMethod(Instruction{}, f.PrimitiveReceiver, f.PrimitiveMethod, args)
+		}
 		if f.BridgeInvoke != nil {
 			if host := vm.activeReentryHost(); host != nil {
 				// A bridged foreign callback's throw carries only the host chain; splice this worker's HOF caller frame back on.
@@ -2973,6 +2981,12 @@ func (vm *VM) executeFunctionDirect(index int64, args []runtime.Value) (runtime.
 
 // CallClosureFast enters a cross-module closure directly (no wrapper) when its function is sync, undecorated and non-generator; otherwise falls back to the wrapper/inline path with identical results.
 func (vm *VM) CallClosureFast(closure runtime.BytecodeClosure, args []runtime.Value) (runtime.Value, error) {
+	if literals := vm.pendingLiteralArgs; literals != nil {
+		vm.pendingLiteralArgs = nil
+		if index := closure.FunctionIndex; index >= 0 && int(index) < len(vm.curMod.Chunk.Functions) {
+			vm.typeLiteralArgs(vm.curMod.Chunk.Functions[index], args, len(closure.Upvalues), literals, nil)
+		}
+	}
 	if vm.closureDirectEligible(closure) {
 		return vm.executeClosureDirect(closure, args)
 	}
@@ -3266,6 +3280,16 @@ func (vm *VM) ConstructClassFastNamed(index int64, args []runtime.Value, names [
 	return vm.ConstructClassFast(index, ordered, typeArgs)
 }
 
+// applyPendingLiterals types an adopted int-literal mask against the candidate overloads, converting args in place.
+func (vm *VM) applyPendingLiterals(name string, indices []int64, args []runtime.Value, paramOffset int, bindings map[string]string) {
+	literals := vm.pendingLiteralArgs
+	vm.pendingLiteralArgs = nil
+	if literals == nil || len(indices) == 0 {
+		return
+	}
+	_, _ = vm.selectRuntimeFunctionLiterals(Instruction{}, name, indices, args, paramOffset, literals, bindings)
+}
+
 // AdoptLiteralArgs moves the int-literal argument mask a caller handed off for a cross-module call onto this home VM, so the next fast call types those arguments as a same-module call would.
 func (vm *VM) AdoptLiteralArgs(caller *VM) {
 	if caller == nil || caller == vm {
@@ -3370,10 +3394,23 @@ func (vm *VM) CallMethodAsNamed(className string, instance *runtime.Instance, na
 	if !ok {
 		return nil, fmt.Errorf("unknown class %s", className)
 	}
-	indices, ok := vm.lookupMethod(classInfo, name)
+	var indices []int64
+	if name == className {
+		indices, ok = classInfo.ConstructorIndices, len(classInfo.ConstructorIndices) > 0
+		if !ok {
+			return nil, fmt.Errorf("%s constructor does not accept named arguments", className)
+		}
+	} else {
+		indices, ok = vm.lookupMethod(classInfo, name)
+	}
+	if ok {
+		vm.takeNamedLiterals(indices, 1, args, names)
+	}
 	if !ok {
 		if module, parentClass, mok := vm.crossModuleBoundary(classInfo); mok && vm.moduleLoader != nil {
 			if _, lerr := vm.moduleLoader.LoadModule(module, module); lerr == nil {
+				vm.literalHandoff = vm.pendingLiteralArgs
+				vm.pendingLiteralArgs = nil
 				return vm.moduleLoader.CallParentInModuleNamed(module, parentClass, name, instance, args, names, vm)
 			}
 		}
@@ -3412,6 +3449,11 @@ func (vm *VM) CallMethodAs(className string, instance *runtime.Instance, name st
 	classInfo, ok := vm.classInfo(className)
 	if !ok {
 		return nil, fmt.Errorf("unknown class %s", className)
+	}
+	if name == className {
+		vm.applyPendingLiterals(name, classInfo.ConstructorIndices, args, 1, instance.TypeBindings)
+	} else if indices, found := vm.lookupMethod(classInfo, name); found {
+		vm.applyPendingLiterals(name, indices, args, 1, instance.TypeBindings)
 	}
 	isConstructor := name == className
 	var indices []int64
@@ -3504,6 +3546,11 @@ func (vm *VM) CallMethod(instance *runtime.Instance, name string, args []runtime
 
 // CallMethodFast enters a cross-module instance method directly (no method-wrapper / derived call VM) when it resolves to a sync, undecorated, non-generator method; otherwise it falls back to CallMethod (wrapper, decorators, cross-module-parent / interface-default resolution).
 func (vm *VM) CallMethodFast(instance *runtime.Instance, name string, args []runtime.Value) (runtime.Value, error) {
+	if classInfo, ok := vm.classInfo(instance.Class.Name); ok {
+		if indices, ok := vm.lookupMethod(classInfo, name); ok {
+			vm.applyPendingLiterals(name, indices, args, 1, instance.TypeBindings)
+		}
+	}
 	if idx, ok := vm.methodDirectIndex(instance, name, args); ok {
 		callArgs := append([]runtime.Value{instance}, args...)
 		return vm.executeFunctionDirect(idx, callArgs)
@@ -3539,6 +3586,7 @@ func (vm *VM) CallMethodFastNamed(instance *runtime.Instance, name string, args 
 	classInfo, ok := vm.classInfo(instance.Class.Name)
 	if ok {
 		if indices, found := vm.lookupMethod(classInfo, name); found {
+			vm.takeNamedLiterals(indices, 1, args, names)
 			if _, ordered, err := vm.selectRuntimeNamedFunction(Instruction{}, name, indices, args, names, 1); err == nil {
 				return vm.CallMethodFast(instance, name, ordered)
 			} else {
@@ -3574,6 +3622,23 @@ func (vm *VM) callBoundDecoratedValue(instance *runtime.Instance, funcIndex int6
 
 // CallBoundMethodValue dispatches a bound method value pinned to funcIndex (first overload, no re-selection) with the receiver, honoring a decorator wrapper. Run on the home-module worker so a bound-method value stays goroutine-safe.
 func (vm *VM) CallBoundMethodValue(instance *runtime.Instance, funcIndex int64, args []runtime.Value, names []string, explicit ...[]string) (runtime.Value, error) {
+	if vm.pendingLiteralArgs != nil && funcIndex >= 0 && int(funcIndex) < len(vm.curMod.Chunk.Functions) {
+		offset := 0
+		if instance != nil {
+			offset = 1
+		}
+		if len(names) > 0 {
+			vm.takeNamedLiterals([]int64{funcIndex}, offset, args, names)
+		} else {
+			literals := vm.pendingLiteralArgs
+			vm.pendingLiteralArgs = nil
+			var bindings map[string]string
+			if instance != nil {
+				bindings = instance.TypeBindings
+			}
+			vm.typeLiteralArgs(vm.curMod.Chunk.Functions[funcIndex], args, offset, literals, bindings)
+		}
+	}
 	if len(explicit) > 0 && len(explicit[0]) > 0 {
 		if funcIndex < 0 || int(funcIndex) >= len(vm.curMod.Chunk.Functions) {
 			return nil, fmt.Errorf("method function index out of range")
@@ -3707,10 +3772,15 @@ func (vm *VM) CallStaticMethodNamed(classIndex int64, name string, args []runtim
 	}
 	classInfo := vm.curMod.Chunk.Classes[classIndex]
 	indices, ok := vm.lookupStaticMethod(classInfo, name)
+	if ok {
+		vm.takeNamedLiterals(indices, 0, args, names)
+	}
 	if !ok {
 		if module, parentClass, boundary := vm.crossModuleBoundary(classInfo); boundary && vm.moduleLoader != nil {
 			if parent, found := vm.moduleLoader.ClassValueInModule(module, parentClass); found {
 				if class, isClass := parent.(runtime.BytecodeClass); isClass {
+					vm.literalHandoff = vm.pendingLiteralArgs
+					vm.pendingLiteralArgs = nil
 					return vm.moduleLoader.CallModuleStaticMethodNamed(class, name, args, names, vm)
 				}
 			}
@@ -3734,6 +3804,11 @@ func (vm *VM) CallStaticMethodNamed(classIndex int64, name string, args []runtim
 
 // CallStaticMethodFast enters a cross-module static method directly on the exclusive worker VM (no wrapper) when it resolves to a sync, undecorated, non-generator method; otherwise it falls back to CallStaticMethod.
 func (vm *VM) CallStaticMethodFast(classIndex int64, name string, args []runtime.Value) (runtime.Value, error) {
+	if classIndex >= 0 && int(classIndex) < len(vm.curMod.Chunk.Classes) {
+		if indices, ok := vm.lookupStaticMethod(vm.curMod.Chunk.Classes[classIndex], name); ok {
+			vm.applyPendingLiterals(name, indices, args, 0, nil)
+		}
+	}
 	if idx, ok := vm.staticDirectIndex(classIndex, name, args); ok {
 		return vm.executeFunctionDirect(idx, args)
 	}
@@ -4094,7 +4169,7 @@ func shiftInstructionOperands(instruction *Instruction, instructionShift int, co
 	switch instruction.Op {
 	case OpCast:
 		instruction.Operands[0] += int64(constantShift)
-	case OpConstant, OpRuntimeError, OpMatchError, OpNativeCall, OpNativeCallNamed, OpNativeCallSpread, OpGetField, OpSetField, OpCallParentMethod, OpGetStaticValue, OpSetStaticValue, OpCallStaticMethod, OpCallStaticMethodSpread, OpMethodCall, OpMethodCallSpread, OpMethodCallNamed, OpCallSpread, OpConstructClassSpread, OpMakeError, OpImportModule, OpLoadModuleValue, OpCatch, OpDeferNativeCall, OpDeferNativeCallNamed, OpDeferMethodCall, OpDeferMethodCallNamed, OpDeferCallableCallNamed, OpDeferMethodCallSpread, OpDeferNativeCallSpread, OpDeferFuncCallSpread, OpDeferCallableCallSpread, OpTypeAssert, OpAddStringConst, OpAppendStringConst, OpAppendGlobalStringConst, OpAppendStringConstStmt, OpAppendGlobalStringConstStmt, OpBuildDictConstKeys, OpPrimMethod, OpLoadInterface, OpLoadTypeParam, OpPrimMethodGlobal, OpPrimMethodLocal:
+	case OpConstant, OpRuntimeError, OpMatchError, OpNativeCall, OpNativeCallNamed, OpNativeCallSpread, OpGetField, OpSetField, OpCallParentMethod, OpGetStaticValue, OpSetStaticValue, OpCallStaticMethod, OpCallStaticMethodSpread, OpMethodCall, OpMethodCallSpread, OpMethodCallNamed, OpCallSpread, OpConstructClassSpread, OpMakeError, OpImportModule, OpLoadModuleValue, OpCatch, OpDeferNativeCall, OpDeferNativeCallNamed, OpDeferMethodCall, OpDeferMethodCallNamed, OpDeferCallableCallNamed, OpDeferMethodCallSpread, OpDeferNativeCallSpread, OpDeferFuncCallSpread, OpDeferCallableCallSpread, OpTypeAssert, OpAddStringConst, OpAppendStringConst, OpAppendGlobalStringConst, OpAppendStringConstStmt, OpAppendGlobalStringConstStmt, OpBuildDictConstKeys, OpPrimMethod, OpLoadInterface, OpLoadTypeParam, OpPrimMethodGlobal, OpPrimMethodLocal, OpCallParentConstructorNamed, OpCallParentMethodNamed, OpPrint, OpDeferPrint:
 		for i := range instruction.Operands {
 			if isConstantOperand(instruction.Op, i) && instruction.Operands[i] >= 0 {
 				instruction.Operands[i] += int64(constantShift)
@@ -4129,7 +4204,7 @@ func isConstantOperand(op Op, index int) bool {
 	switch op {
 	case OpCast:
 		return index == 0
-	case OpConstant, OpRuntimeError, OpMatchError, OpNativeCall, OpGetField, OpSetField, OpMethodCall, OpMakeError, OpDeferNativeCall, OpDeferMethodCall, OpAddStringConst, OpLoadModuleValue, OpLoadInterface:
+	case OpConstant, OpRuntimeError, OpMatchError, OpNativeCall, OpGetField, OpSetField, OpMethodCall, OpMakeError, OpDeferNativeCall, OpDeferMethodCall, OpAddStringConst, OpLoadModuleValue, OpLoadInterface, OpPrint, OpDeferPrint:
 		return index == 0
 	case OpTypeAssert, OpLoadTypeParam:
 		return index <= 1
@@ -4159,6 +4234,10 @@ func isConstantOperand(op Op, index int) bool {
 		return index >= 1
 	case OpCallParentMethod:
 		return index == 1
+	case OpCallParentConstructorNamed:
+		return index >= 2
+	case OpCallParentMethodNamed:
+		return index == 1 || index >= 3
 	case OpGetStaticValue, OpSetStaticValue:
 		return index == 1
 	case OpCallStaticMethod:

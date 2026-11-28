@@ -17,7 +17,7 @@ import (
 // ErrTaskCancelled is the sentinel error stored on a Task that was
 // cancelled before completing. Surfaced through Await for any caller
 // that holds the task value.
-var ErrTaskCancelled = errors.New("task cancelled")
+var ErrTaskCancelled error = ClassifiedError{Class: "CancelledError", Message: "task cancelled"}
 
 var ErrUnknownBuiltin = errors.New("unknown builtin")
 
@@ -946,6 +946,11 @@ type Function struct {
 	Metadata *FunctionMetadata
 	// NativeNamed invokes a bridge wrapper with named-argument metadata so the home function's declared defaults engage; nil for genuine natives.
 	NativeNamed func(this *Instance, args []Value, names []string) (Value, error)
+	// NativeKey ("module.name") marks a native module function used as a value; each runtime calls it as a direct native call.
+	NativeKey string
+	// PrimitiveReceiver and PrimitiveMethod mark a primitive's method used as a value, called on the live receiver.
+	PrimitiveReceiver Value
+	PrimitiveMethod   string
 	// NativeTyped preserves explicit invocation types across a bytecode bridge.
 	NativeTyped func(host any, args []Value, names []string, types []string) (Value, error)
 	// NativeFrom is Native naming the invoking worker (host typed any to avoid an import cycle), set on cross-module method wrappers so the profiler can link a sampled stack through the call; it dispatches exactly as Native does.
@@ -1570,6 +1575,11 @@ type Field struct {
 	DecoratorMeta []DecoratorMetadata
 }
 
+// IsBuiltinClass reports whether a class is provided by the runtime rather than declared in Geblang source.
+func IsBuiltinClass(class *Class) bool {
+	return class != nil && !class.Declared
+}
+
 type Class struct {
 	Name                 string
 	Doc                  string
@@ -1602,6 +1612,8 @@ type Class struct {
 	Destructor *Function
 	Env        *Environment
 	Immutable  bool
+	// Declared marks a class built from a Geblang class declaration; runtime-provided classes leave it false.
+	Declared bool
 	// ImmutableFields names the fields declared `@immutable` on this class
 	// (not inherited); set-once, locked when this class's constructor completes.
 	ImmutableFields []string

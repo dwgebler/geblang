@@ -1,0 +1,24 @@
+/**
+ * @title async.net UDP round trip
+ * @summary async.net.writeTo(conn, data, address) sends a datagram that
+ * async.net.readFrom receives, on both backends.
+ */
+import test;
+import net;
+import async;
+import async.net as anet;
+
+class AsyncNetUdpTest extends test.Test {
+    @test
+    func writeToDeliversADatagram(): void {
+        let receiver = net.listenUdp("127.0.0.1:0");
+        let sender = net.listenUdp("127.0.0.1:0");
+        let address = net.localAddr(receiver);
+        let sent = async.await(anet.writeTo(sender, "ping", address));
+        this.assertEquals(4, sent);
+        dict<string, any> packet = async.await(anet.readFrom(receiver, 16)) as dict<string, any>;
+        this.assertEquals("ping", (packet["data"] as bytes).toString());
+        net.close(sender);
+        net.close(receiver);
+    }
+}

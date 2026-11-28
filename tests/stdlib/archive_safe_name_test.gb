@@ -1,0 +1,58 @@
+/**
+ * @title Archive entries report whether their name is safe
+ * @summary zipRead, tarRead, tarGzRead and the streaming ArchiveEntry carry
+ * safeName, false for any name archive.extract would reject: traversal,
+ * absolute, drive-letter and backslash paths.
+ */
+import test;
+import archive;
+import io;
+
+list<dict<string, any>> mixedEntries = [
+    {"name": "ok/file.txt", "data": "a"},
+    {"name": "../evil.txt", "data": "b"},
+    {"name": "/abs.txt", "data": "c"},
+    {"name": "a/../../x", "data": "d"},
+    {"name": "C:/win.txt", "data": "e"},
+    {"name": "dir\\file.txt", "data": "f"},
+];
+
+class ArchiveSafeNameTest extends test.Test {
+    func verdicts(list<dict<string, any>> entries): dict<string, bool> {
+        dict<string, bool> out = {};
+        for (dict<string, any> e in entries) {
+            out[e["name"] as string] = e["safeName"] as bool;
+        }
+        return out;
+    }
+
+    func expectVerdicts(dict<string, bool> got): void {
+        this.assertEquals(true, got["ok/file.txt"]);
+        for (string bad in ["../evil.txt", "/abs.txt", "a/../../x", "C:/win.txt", "dir\\file.txt"]) {
+            this.assertEquals(false, got[bad]);
+        }
+    }
+
+    @test
+    func inMemoryReaders(): void {
+        this.expectVerdicts(this.verdicts(archive.tarRead(archive.tarWrite(mixedEntries))));
+        this.expectVerdicts(this.verdicts(archive.tarGzRead(archive.tarGzWrite(mixedEntries))));
+        this.expectVerdicts(this.verdicts(archive.zipRead(archive.zipWrite(mixedEntries))));
+    }
+
+    @test
+    func streamingEntries(): void {
+        let path = io.tempDir() + "/archive_safe_name_test.tar";
+        io.writeBytes(path, archive.tarWrite(mixedEntries));
+        let reader = archive.open(path, "tar");
+        dict<string, bool> got = {};
+        let entry = reader.next();
+        while (entry != null) {
+            got[entry.name] = entry.safeName;
+            entry = reader.next();
+        }
+        reader.close();
+        io.remove(path);
+        this.expectVerdicts(got);
+    }
+}

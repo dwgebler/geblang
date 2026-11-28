@@ -165,7 +165,7 @@ type builtinFunc func(call *ast.CallExpression, args []runtime.Value) (runtime.V
 type MethodDispatcher interface {
 	HasInstanceMethod(instance *runtime.Instance, name string) bool
 	CallInstanceMethod(instance *runtime.Instance, name string, args []runtime.Value) (runtime.Value, error)
-	RunTestClass(classIndex int64, tagFilter []string, methodFilter []string) (runtime.Value, error)
+	RunTestClass(class runtime.BytecodeClass, tagFilter []string, methodFilter []string) (runtime.Value, error)
 	PatchNative(module, name string, fn native.Function)
 	UnpatchNative(module, name string)
 	NativeSnapshot() map[string]native.Function
@@ -390,11 +390,12 @@ type leveledSink interface {
 }
 
 type loggerHandle struct {
-	target  string
-	writer  io.Writer
-	closer  io.Closer
-	handler *runtime.Instance
-	leveled leveledSink
+	target   string
+	writer   io.Writer
+	closer   io.Closer
+	handler  *runtime.Instance
+	leveled  leveledSink
+	minLevel atomic.Int32
 }
 
 type deferredCall struct {
@@ -1557,8 +1558,10 @@ func (e *Evaluator) evalExpressionWithExpectedType(expr ast.Expression, env *run
 			case "decimal":
 				return intToDecimal(value), nil
 			case "float":
-				f, _ := new(big.Rat).SetInt(value.Value).Float64()
-				return runtime.Float{Value: f}, nil
+				if runtime.IntFitsFloat(value) {
+					f, _ := new(big.Rat).SetInt(value.Value).Float64()
+					return runtime.Float{Value: f}, nil
+				}
 			}
 		}
 		return value, nil
@@ -1747,6 +1750,12 @@ func (e *Evaluator) evalExpressionWithExpectedType(expr ast.Expression, env *run
 					typeName = base + "<" + strings.Join(args, ",") + ">"
 				}
 			}
+			if !fromTypeParam && strings.ContainsAny(typeName, "<|&[") {
+				if ref, ok := parsedBoundTypeRef(typeName); ok {
+					typeName = typealias.Expand(ref, env.GetTypeBinding).String()
+				}
+			}
+			typeName = runtime.ExpandListAliasTypeName(typeName)
 			// `instanceof T` (bound type param) stays name-based to match the VM, which resolves T on the legacy path.
 			if !fromTypeParam {
 				if result, handled := e.instanceofExact(left, typeName, env); handled {
@@ -1884,7 +1893,7 @@ func (e *Evaluator) evalExpressionWithExpectedType(expr ast.Expression, env *run
 		finish := func(converted runtime.Value) (runtime.Value, error) {
 			matches := func(value runtime.Value, typ *ast.TypeRef) bool { return matchValueToTypeRef(nil, value, typ) }
 			if !runtime.MatchesCheckedCast(converted, target, matches) {
-				return nil, thrownError{value: e.withTrace(runtime.Error{Class: "TypeError", Message: fmt.Sprintf("cannot cast %s to %s%s", converted.TypeName(), target.String(), runtime.CastMismatchDetail(converted, target, matches))})}
+				return nil, thrownError{value: e.withTrace(runtime.Error{Class: "TypeError", Message: fmt.Sprintf("cannot cast %s to %s%s", converted.TypeName(), runtime.ExpandListAliasTypeName(target.String()), runtime.CastMismatchDetail(converted, target, matches))})}
 			}
 			return tagCollectionWithTypeRef(converted, target), nil
 		}
@@ -2507,14 +2516,7 @@ func errorTypeMatches(class string, target string) bool {
 }
 
 func errorParent(class string) string {
-	switch class {
-	case "TimeoutError", "TlsError":
-		return "IOError"
-	case "RuntimeError", "TypeError", "ValueError", "IOError", "ParseError", "MatchError", "ImmutableError", "PermissionError", "AssertionError":
-		return "Error"
-	default:
-		return ""
-	}
+	return runtime.BuiltinErrorParent(class)
 }
 
 func (e *Evaluator) errorParent(class string) string {
@@ -3728,15 +3730,12 @@ func (e *Evaluator) evalSelectorExpression(expr *ast.SelectorExpression, env *ru
 		if value, ok := module.Exports[expr.Name.Value]; ok {
 			return value, nil
 		}
-		// A native module's functions are not in Exports; expose a pure one as
-		// a first-class callable value (math.abs without calling it), matching
-		// the bytecode VM's OpNativeValue.
 		canonical := module.Canonical
 		if canonical == "" {
 			canonical = module.Name
 		}
-		if native.IsPureBuiltin(canonical, expr.Name.Value) {
-			return e.wrapBuiltinAsFunction(canonical, expr.Name.Value, e.registryBuiltin(canonical, expr.Name.Value)), nil
+		if value, ok := e.NativeMemberValue(canonical, expr.Name.Value); ok {
+			return value, nil
 		}
 		return nil, fmt.Errorf("module %s has no export %s", module.Name, expr.Name.Value)
 	}
@@ -3818,7 +3817,22 @@ func (e *Evaluator) evalSelectorExpression(expr *ast.SelectorExpression, env *ru
 			return runtime.SmallInt{Value: int64(len(v.Elements))}, nil
 		}
 	}
+	if native.IsPrimitiveMethod(object.TypeName(), expr.Name.Value) {
+		return e.primitiveMethodValue(object, expr.Name.Value), nil
+	}
 	return nil, fmt.Errorf("unsupported selector expression %s", expr.String())
+}
+
+// primitiveMethodValue binds a primitive's method to its receiver as a callable value.
+func (e *Evaluator) primitiveMethodValue(receiver runtime.Value, name string) runtime.Function {
+	return runtime.Function{
+		Name:              receiver.TypeName() + "." + name,
+		PrimitiveReceiver: receiver,
+		PrimitiveMethod:   name,
+		Native: func(_ *runtime.Instance, args []runtime.Value) (runtime.Value, error) {
+			return e.evalMethodCall(receiver, name, args)
+		},
+	}
 }
 
 func randomBytes(n int) []byte {
@@ -4043,6 +4057,8 @@ func (e *Evaluator) NativeObjectMethod(nativeObject runtime.NativeObject, name s
 		return e.csvReaderMethod(nativeObject, name, args)
 	case "YamlReader":
 		return e.yamlReaderMethod(nativeObject, name, args)
+	case "Logger":
+		return e.loggerMethod(nativeObject, name, args)
 	default:
 		return nil, fmt.Errorf("%s has no method %s", nativeObject.TypeName(), name)
 	}
@@ -4297,12 +4313,7 @@ func valueToTOML(value runtime.Value) (any, error) {
 }
 
 func isBuiltinErrorClass(name string) bool {
-	switch name {
-	case "Error", "RuntimeError", "TypeError", "ValueError", "IOError", "ParseError", "MatchError", "ImmutableError", "PermissionError", "AssertionError", "FatalError", "TimeoutError", "TlsError":
-		return true
-	default:
-		return false
-	}
+	return runtime.IsBuiltinErrorClass(name)
 }
 
 func newErrorValue(class string, args []runtime.Value) (runtime.Value, error) {
@@ -5095,7 +5106,7 @@ func isCollectionTypeRef(ref *ast.TypeRef) bool {
 	if ref.Operator != "" {
 		return false
 	}
-	if ref.ListAlias && len(ref.Arguments) == 0 {
+	if ref.ListAlias {
 		return true
 	}
 	if len(ref.Arguments) == 0 {
@@ -5571,6 +5582,36 @@ func bindEvaluatedFunctionCallArgumentsDetail(fn runtime.Function, provided []ev
 // matching is case-insensitive and positional arguments may follow
 // named ones, filling the next unassigned slot.
 func bindEvaluatedFunctionCallArgumentsErr(fn runtime.Function, provided []evaluatedCallArg) ([]runtime.Value, int, error) {
+	if fn.NativeKey != "" {
+		values := make([]runtime.Value, len(provided))
+		names := make([]string, len(provided))
+		for i, arg := range provided {
+			if arg.fromSpread && arg.name != "" {
+				return nil, 0, fmt.Errorf("spread argument must be a list")
+			}
+			values[i], names[i] = arg.value, arg.name
+		}
+		args, err := native.BindNativeValueArgs(fn.NativeKey, values, names)
+		return args, 0, err
+	}
+	if fn.PrimitiveMethod != "" {
+		values := make([]runtime.Value, len(provided))
+		names := make([]string, len(provided))
+		for i, arg := range provided {
+			values[i], names[i] = arg.value, arg.name
+		}
+		if !native.HasNames(names) {
+			return values, 0, nil
+		}
+		sources, found, err := native.BindReceiverCall(fn.PrimitiveReceiver, fn.PrimitiveMethod, native.ArgNames(names, len(values)))
+		if !found {
+			return nil, 0, errors.New(runtime.NamedArgsUnsupported)
+		}
+		if err != nil {
+			return nil, 0, err
+		}
+		return native.ApplyArgSources(sources, values), 0, nil
+	}
 	if fn.Native != nil && len(fn.Parameters) == 0 {
 		args := make([]runtime.Value, 0, len(provided))
 		for _, arg := range provided {
@@ -6012,6 +6053,12 @@ func (e *Evaluator) applyFunctionWithThis(fn runtime.Function, args []runtime.Va
 	if fn.ScopedInvoke != nil && e.parent != nil {
 		return fn.ScopedInvoke(e.nativeScopeCaller(), args)
 	}
+	if fn.NativeKey != "" {
+		return e.callNativeValue(fn.NativeKey, args, nil)
+	}
+	if fn.PrimitiveMethod != "" {
+		return e.evalMethodCall(fn.PrimitiveReceiver, fn.PrimitiveMethod, args)
+	}
 	if fn.Native != nil {
 		return fn.Native(this, args)
 	}
@@ -6071,6 +6118,12 @@ func (e *Evaluator) applyFunctionWithThisSync(fn runtime.Function, args []runtim
 	}
 	if fn.ScopedInvoke != nil && e.parent != nil {
 		return fn.ScopedInvoke(e.nativeScopeCaller(), args)
+	}
+	if fn.NativeKey != "" {
+		return e.callNativeValue(fn.NativeKey, args, nil)
+	}
+	if fn.PrimitiveMethod != "" {
+		return e.evalMethodCall(fn.PrimitiveReceiver, fn.PrimitiveMethod, args)
 	}
 	if fn.Native != nil {
 		return fn.Native(this, args)
@@ -6240,7 +6293,7 @@ func (e *Evaluator) applyFunctionWithThisSync(fn runtime.Function, args []runtim
 		if fn.OwnerClass != nil && fn.OwnerClass.Name != fn.Name {
 			name = fn.OwnerClass.Name + "." + fn.Name
 		}
-		return nil, runtime.ClassifiedError{Class: "TypeError", Message: fmt.Sprintf("%s expects %s return, got %s", name, fn.ReturnType.String(), descriptiveTypeName(result))}
+		return nil, thrownError{value: e.withTrace(runtime.Error{Class: "TypeError", Message: fmt.Sprintf("%s expects %s return, got %s", name, fn.ReturnType.String(), descriptiveTypeName(result))})}
 	}
 	if fn.ReturnType != nil && (isCollectionTypeRef(fn.ReturnType) || fn.ReturnType.Operator != "") {
 		e.bindCollection(result, fn.ReturnType, callEnv, functionTypeParameterSetOrNil(fn))
@@ -6323,7 +6376,9 @@ func (e *Evaluator) startAsyncFunction(fn runtime.Function, args []runtime.Value
 	go func() {
 		defer endThread()
 		defer runtime.AsyncLeave()
-		value, err := runtime.CallRecovering(func() (runtime.Value, error) { return child.applyFunctionWithThisSync(fn, args, this) })
+		value, err := runtime.RunAsTask(task, func() (runtime.Value, error) {
+			return runtime.CallRecovering(func() (runtime.Value, error) { return child.applyFunctionWithThisSync(fn, args, this) })
+		})
 		if exit, ok := value.(exitValue); ok && err == nil {
 			err = fmt.Errorf("async function attempted to exit with code %d", exit.code)
 			value = runtime.Null{}
@@ -6338,7 +6393,7 @@ func awaitValue(value runtime.Value) (runtime.Value, error) {
 	if !ok {
 		return value, nil
 	}
-	result := task.Await()
+	result := runtime.AwaitTask(task)
 	if result.Err != nil {
 		return nil, result.Err
 	}

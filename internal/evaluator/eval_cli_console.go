@@ -17,6 +17,7 @@ import (
 	"strconv"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 
 	"golang.org/x/text/width"
 )
@@ -122,12 +123,20 @@ func schemaValidate(call *ast.CallExpression, args []runtime.Value) (runtime.Val
 }
 
 func validateValueAgainstSchema(value runtime.Value, schema runtime.Dict, path string, errors *[]runtime.Value) {
+	if _, isNull := value.(runtime.Null); isNull {
+		if nullable, ok := dictField(schema, "nullable"); ok {
+			if allowed, ok := nullable.(runtime.Bool); ok && allowed.Value {
+				return
+			}
+		}
+	}
 	if typeName, ok := dictStringField(schema, "type"); ok {
 		if !schemaTypeMatches(value, typeName) {
 			*errors = append(*errors, runtime.String{Value: path + ": expected " + typeName + ", got " + value.TypeName()})
 			return
 		}
 	}
+	validateSchemaBounds(value, schema, path, errors)
 	if enumValue, ok := dictField(schema, "enum"); ok {
 		if values, ok := enumValue.(*runtime.List); ok {
 			found := false
@@ -189,6 +198,57 @@ func validateValueAgainstSchema(value runtime.Value, schema runtime.Dict, path s
 		}
 		for i, item := range list.Elements {
 			validateValueAgainstSchema(item, itemSchema, fmt.Sprintf("%s[%d]", path, i), errors)
+		}
+	}
+}
+
+// validateSchemaBounds applies each bound keyword only to values of its own kind, as JSON Schema does.
+func validateSchemaBounds(value runtime.Value, schema runtime.Dict, path string, errors *[]runtime.Value) {
+	fail := func(message string) {
+		*errors = append(*errors, runtime.String{Value: path + ": " + message})
+	}
+	switch v := value.(type) {
+	case runtime.SmallInt, runtime.Int, runtime.Decimal, runtime.Float:
+		for _, keyword := range []string{"minimum", "maximum"} {
+			bound, ok := dictField(schema, keyword)
+			if !ok {
+				continue
+			}
+			cmp, err := native.NumericCompare(value, bound)
+			if err != nil {
+				fail("schema." + keyword + " must be a number")
+				continue
+			}
+			if keyword == "minimum" && cmp < 0 {
+				fail(value.Inspect() + " is below minimum " + bound.Inspect())
+			}
+			if keyword == "maximum" && cmp > 0 {
+				fail(value.Inspect() + " is above maximum " + bound.Inspect())
+			}
+		}
+	case runtime.String:
+		schemaLengthBounds(utf8.RuneCountInString(v.Value), "length", "minLength", "maxLength", schema, fail)
+	case *runtime.List:
+		schemaLengthBounds(len(v.Elements), "item count", "minItems", "maxItems", schema, fail)
+	}
+}
+
+func schemaLengthBounds(n int, what, minKey, maxKey string, schema runtime.Dict, fail func(string)) {
+	for _, keyword := range []string{minKey, maxKey} {
+		bound, ok := dictField(schema, keyword)
+		if !ok {
+			continue
+		}
+		limit, ok := native.AsInt64(bound)
+		if !ok || limit < 0 {
+			fail("schema." + keyword + " must be a non-negative int")
+			continue
+		}
+		if keyword == minKey && int64(n) < limit {
+			fail(fmt.Sprintf("%s %d is below %s %d", what, n, keyword, limit))
+		}
+		if keyword == maxKey && int64(n) > limit {
+			fail(fmt.Sprintf("%s %d is above %s %d", what, n, keyword, limit))
 		}
 	}
 }
@@ -313,6 +373,9 @@ func (e *Evaluator) dotenvApply(call *ast.CallExpression, args []runtime.Value) 
 		}
 		v, ok := entry.Value.(runtime.String)
 		if !ok {
+			return true
+		}
+		if _, set := os.LookupEnv(k.Value); set {
 			return true
 		}
 		os.Setenv(k.Value, v.Value)

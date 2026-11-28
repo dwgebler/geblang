@@ -396,6 +396,11 @@ io.println(p.x);   # 3
 p.x = 99;          # throws ImmutableError
 ```
 
+A subclass of an `@immutable` class is immutable too. Its constructor may set
+its own fields and call `parent(...)` as usual; once the subclass constructor
+returns, the instance is frozen and every field, its own or inherited, rejects
+assignment. This holds when the parent is declared in another module.
+
 Produce modified copies using the *wither* pattern instead of mutation:
 
 ```gb

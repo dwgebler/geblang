@@ -144,8 +144,10 @@ The same features work for your own modules. With `import app.foo` in scope:
   `bar`'s declaration. F12 on the `foo` alias itself opens the module file.
 - Hovering `foo.bar` shows `bar`'s full signature and the module it is
   defined in.
-- Typing `foo.` completes the module's members with their signatures;
-  names starting with `_` are private and not offered.
+- Typing `foo.` completes the module's exported members with their
+  signatures. Members without `export` are not offered, apart from classes,
+  interfaces and enums, which an importer may still name in a type
+  annotation.
 - Typing `foo.bar(` shows signature help for the imported function.
 
 Aliased imports (`import app.foo as f`) and selective imports

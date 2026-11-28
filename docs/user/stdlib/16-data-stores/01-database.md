@@ -208,7 +208,51 @@ stmt.close();
 
 Named placeholders are written as `:name`, where `name` starts with a letter or
 underscore and then contains letters, digits, or underscores. Placeholders inside
-quoted strings or SQL comments are ignored by the binder.
+quoted strings or SQL comments are ignored by the binder, following each
+database's own syntax:
+
+- PostgreSQL `::` casts are left alone (`select :id::int` binds `id`), as are
+  dollar-quoted strings (`$$ ... $$`, `$tag$ ... $tag$`) and native `$1`
+  parameters. Backslash escapes apply only inside `E'...'` strings.
+- MySQL `#` comments are skipped, and backslash escapes apply inside quoted
+  strings.
+- SQLite and standard PostgreSQL strings have no backslash escapes, so
+  `'C:\'` is a complete string.
+
+A `?` is always a positional placeholder. To send a literal `?`, write `??`:
+the binder replaces it with a single `?` and does not count it as a
+parameter. This is how to use PostgreSQL's JSONB operators `?`, `?|` and
+`?&`:
+
+```gb
+let rows = conn.query(
+    "select id from documents where body ?? :key or tags ??| array[:a, :b]",
+    {"key": "title", "a": "draft", "b": "review"}
+);
+```
+
+Inside a quoted string, a comment or a dollar-quoted string, `??` is left as
+written, like any other text there. SQLite and MySQL treat a bare `?` as a
+parameter themselves, so `??` is only useful with PostgreSQL.
+
+With PostgreSQL, a list parameter binds as an array, so one placeholder can
+carry a set of values:
+
+```gb
+let rows = conn.query("select id from users where id = any(:ids)", {"ids": [3, 5, 8]});
+let tagged = conn.query("select id from documents where tags ??| :keys", {
+    "keys": ["draft", "review"],
+});
+```
+
+Every element must have the same kind: all ints, all strings, all floats,
+all decimals or all bools (decimals are sent as their exact text, which
+PostgreSQL converts for a `numeric` column). Nested lists and mixed kinds
+raise an error. A single list argument still means "the positional
+parameters", so a positional array is written as a list inside that list:
+`conn.query("... = any(?)", [[3, 5, 8]])`. MySQL and SQLite have no array
+type; a list parameter there raises an error, and the query needs one
+placeholder per element (`IN (?, ?, ?)`).
 
 ## `db.Connection`
 

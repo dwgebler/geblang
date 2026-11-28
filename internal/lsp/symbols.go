@@ -31,11 +31,12 @@ type DocumentSymbol struct {
 
 // userSymbol is a lightweight extracted symbol used for completions/hover/definition.
 type userSymbol struct {
-	name   string
-	kind   int
-	line   int // 1-based
-	detail string
-	params []string // function parameter labels, nil for non-functions
+	name     string
+	kind     int
+	line     int // 1-based
+	detail   string
+	params   []string // function parameter labels, nil for non-functions
+	exported bool
 }
 
 // extractSymbols parses source and returns top-level user-defined symbols.
@@ -93,7 +94,11 @@ func symbolsFromStatement(stmt ast.Statement) []userSymbol {
 
 	case *ast.ExportStatement:
 		if s.Statement != nil {
-			return symbolsFromStatement(s.Statement)
+			syms := symbolsFromStatement(s.Statement)
+			for i := range syms {
+				syms[i].exported = true
+			}
+			return syms
 		}
 	}
 	return nil

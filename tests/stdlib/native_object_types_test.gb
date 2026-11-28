@@ -1,0 +1,46 @@
+/**
+ * @title Built-in object kinds are nameable types
+ * @summary io.IOStream, io.IOBuffer, io.IOCapture, the json/yaml/xml/csv
+ * readers and log.Logger work in annotations, parameters, fields, returns,
+ * instanceof and casts, including across modules.
+ */
+import test;
+import io;
+import log;
+import json;
+import csv;
+import streams;
+import native_object_types_donor as donor;
+
+class NativeObjectTypesTest extends test.Test {
+    func makeStream(string text): io.IOStream {
+        return io.memory(text);
+    }
+
+    @test
+    func annotationsAndInstanceof(): void {
+        io.IOStream stream = this.makeStream("hello");
+        io.IOBuffer buffer = io.buffer();
+        this.assertTrue(stream instanceof io.IOStream);
+        this.assertTrue(buffer instanceof io.IOBuffer);
+        this.assertFalse(stream instanceof io.IOBuffer);
+        any reader = json.reader(io.memory("[1, 2]"));
+        this.assertTrue(reader instanceof json.JsonReader);
+        this.assertTrue(csv.reader("a,b\n") instanceof csv.CsvReader);
+    }
+
+    @test
+    func wrongKindIsATypeError(): void {
+        any buffer = io.buffer();
+        this.assertThrowsOf(func(): void { io.IOStream s = buffer as io.IOStream; }, "TypeError");
+    }
+
+    @test
+    func crossModuleParametersAndFields(): void {
+        this.assertEquals("hello", donor.readAll(this.makeStream("hello")));
+        let memory = streams.memory();
+        let sink = donor.Sink(log.toStream(memory));
+        sink.write("stored");
+        this.assertTrue((memory.toString() as string).contains("stored"));
+    }
+}

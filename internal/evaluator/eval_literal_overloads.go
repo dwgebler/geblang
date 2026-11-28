@@ -114,6 +114,9 @@ func typeLiteralArgs(fn runtime.Function, args []runtime.Value, mask []bool, thi
 		}
 		switch args[i].(type) {
 		case runtime.Int, runtime.SmallInt:
+			if target == "float" && !runtime.IntFitsFloat(args[i]) {
+				continue
+			}
 			if value, err := castValue(args[i], target); err == nil {
 				args[i] = value
 				count++

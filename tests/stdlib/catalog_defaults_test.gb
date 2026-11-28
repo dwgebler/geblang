@@ -31,7 +31,8 @@ class CatalogDefaultsTest extends test.Test {
         let tx2 = c.begin(null, {"isolation": "serializable"});
         tx2.rollback();
         this.assertEquals(1, db.query(conn, "select count(*) as n from t")[0]["n"]);
-        this.assertThrows(() => db.begin(conn, "soon"), "timeoutMs must be int");
+        any soon = "soon";
+        this.assertThrows(() => db.begin(conn, soon), "timeoutMs must be int");
     }
 
     @test

@@ -1,0 +1,78 @@
+import test;
+import list_alias_donor as donor;
+from list_alias_donor import Ints, MaybeInt, Cell;
+
+func localCount(donor.Ints[] rows): int { return rows.length(); }
+
+class LocalProbe<T> extends donor.Probe<T> {
+    func LocalProbe() { parent(); }
+    func ownRows(any value): bool { return value instanceof T[]; }
+}
+
+class ListAliasCrossModuleTest extends test.Test {
+    @test
+    func importedGenericsMatchArraySyntax(): void {
+        this.assertTrue(donor.isType<int[]>([1, 2]));
+        this.assertFalse(donor.isType<int[]>(["a"]));
+        this.assertTrue(donor.arrayOf<int[]>([[1]]));
+        this.assertFalse(donor.arrayOf<int[]>([1]));
+    }
+
+    @test
+    func importedAliasesWrapWithArraySuffix(): void {
+        any flat = [1];
+        any rows = [[1]];
+        this.assertTrue(rows instanceof Ints[]);
+        this.assertFalse(flat instanceof Ints[]);
+        this.assertTrue(rows instanceof donor.Ints[]);
+        this.assertTrue([1, null] instanceof MaybeInt[]);
+        this.assertEquals(2, donor.countRows([[1], [2]]));
+        this.assertEquals(1, localCount([[1]]));
+        this.assertThrowsOf(func(): void { localCount(flat); }, "TypeError", "expects list<int[]> for parameter 'rows'");
+        this.assertThrowsOf(func(): void { donor.countRows(flat); }, "TypeError", "for parameter 'rows'");
+    }
+
+    @test
+    func inheritedAndOwnMethodsOnImportedGenericClass(): void {
+        let probe = LocalProbe<int>();
+        this.assertTrue(probe.holdsRows([1]));
+        this.assertFalse(probe.holdsRows(["a"]));
+        this.assertTrue(probe.ownRows([1]));
+        this.assertFalse(probe.ownRows(["a"]));
+        let rows = donor.Probe<int[]>();
+        this.assertTrue(rows.holds([1]));
+        this.assertTrue(rows.holdsRows([[1]]));
+        this.assertFalse(rows.holdsRows([1]));
+    }
+
+    @test
+    func importedGenericElementsKeepTheirTypeArguments(): void {
+        donor.Cell<int>[] cells = [donor.Cell<int>(1), donor.Cell<int>(2)];
+        any wrong = [donor.Cell<string>("s")];
+        this.assertEquals(2, donor.countCells(cells));
+        this.assertTrue(cells instanceof donor.Cell<int>[]);
+        this.assertFalse(wrong instanceof donor.Cell<int>[]);
+        this.assertThrowsOf(func(): void { donor.countCells(wrong); }, "TypeError", "for parameter 'cells'");
+    }
+
+    @test
+    func qualifiedElementTypesInCollectionInstanceof(): void {
+        any cells = [donor.Cell<int>(1)];
+        any wrong = [donor.Cell<string>("s")];
+        any mixed = [donor.Cell<int>(1), 3];
+        donor.Cell<string>[] emptyTyped = [];
+        list<donor.Cell<int>> typed = [donor.Cell<int>(2)];
+        this.assertTrue(cells instanceof list<donor.Cell<int>>);
+        this.assertTrue(cells instanceof list<donor.Cell>);
+        this.assertTrue(cells instanceof list<Cell<int>>);
+        this.assertFalse(wrong instanceof list<donor.Cell<int>>);
+        this.assertFalse(mixed instanceof list<donor.Cell<int>>);
+        this.assertFalse(emptyTyped instanceof list<donor.Cell<int>>);
+        this.assertTrue(typed instanceof donor.Cell<int>[]);
+        this.assertFalse(typed instanceof list<donor.Cell<string>>);
+        this.assertTrue([[donor.Cell<int>(1)]] instanceof list<list<donor.Cell<int>>>);
+        this.assertTrue({"a": donor.Cell<int>(1)} instanceof dict<string, donor.Cell<int>>);
+        this.assertFalse({"a": donor.Cell<int>(1)} instanceof dict<string, donor.Cell<string>>);
+        this.assertTrue({donor.Cell<int>(1)} instanceof set<donor.Cell<int>>);
+    }
+}

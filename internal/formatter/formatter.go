@@ -1831,7 +1831,32 @@ func spanMultiline(spans []lineSpan) bool {
 type lineSpan struct{ start, end int }
 
 func spanOf(start, last ast.Expression) lineSpan {
-	return lineSpan{start: nodeLine(start), end: endLine(last)}
+	return lineSpan{start: exprStartLine(start), end: endLine(last)}
+}
+
+// exprStartLine is the line an expression begins on; postfix and infix nodes carry their operator's token, which may sit on a later line.
+func exprStartLine(e ast.Expression) int {
+	switch e := e.(type) {
+	case *ast.IndexExpression:
+		return exprStartLine(e.Left)
+	case *ast.SelectorExpression:
+		return exprStartLine(e.Object)
+	case *ast.CallExpression:
+		return exprStartLine(e.Callee)
+	case *ast.PartialExpression:
+		return exprStartLine(e.Callee)
+	case *ast.InfixExpression:
+		return exprStartLine(e.Left)
+	case *ast.PostfixExpression:
+		return exprStartLine(e.Left)
+	case *ast.PipeExpression:
+		return exprStartLine(e.Left)
+	case *ast.CastExpression:
+		return exprStartLine(e.Value)
+	case *ast.TernaryExpression:
+		return exprStartLine(e.Condition)
+	}
+	return nodeLine(e)
 }
 
 // elementLines returns the source line span of each element, entry, or argument of a collection or call.

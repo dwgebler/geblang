@@ -123,19 +123,36 @@ let result = await async.timeout(slow, 50);   # TimeoutError after 50ms
 ### Cancellation
 
 A task can be cancelled explicitly with `async.cancel(task)` or `task.cancel()`.
-Cancelling marks the task complete with a sentinel error, so any pending or
-later `await` returns with that error. Use `task.cancelled` to check the state
-non-destructively.
+Cancelling completes the task at once with a `CancelledError` ("task
+cancelled", a `RuntimeError` subclass), so any pending or later `await` of it
+raises that error. Use `task.cancelled` to check the state without awaiting.
+
+Inside the cancelled task, the `await` it is blocked in raises
+`CancelledError`, and so does every later `await` it reaches. The body unwinds
+through its `catch`, `finally` and `defer` blocks, so it can release what it
+holds. Work that never awaits, such as a long calculation, runs until it
+finishes; await something (`await async.sleep(0)`) between steps to give
+cancellation a place to stop it. Tasks that the cancelled task started keep
+running unless they belong to the same scope (see below).
 
 ```gb
 let job = async.run(func(): int {
-    await async.sleep(1000);
-    return 1;
+    try {
+        await async.sleep(1000);
+        return 1;
+    } catch (CancelledError e) {
+        io.println("stopped: ${e.message}");   # stopped: task cancelled
+        return 0;
+    }
 });
 
 job.cancel();
 io.println(job.cancelled);   # true
 ```
+
+`async.all`, `async.race`, `async.timeout` and scopes cancel the tasks they
+no longer need, which stops those tasks in the same way: `async.all` cancels
+the others as soon as one fails, whatever its position in the list.
 
 ## Structured Concurrency (`async.scope`)
 

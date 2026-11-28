@@ -186,10 +186,12 @@ io.println(p.ext());
 | `withExt(newExt)` | `Path` | Return a path with a different extension |
 | `join(string ...parts)` | `Path` | Append any number of segments |
 | `abs()` | `Path` | Absolute path |
-| `toString()` | `string` | Plain string path |
+| `toString()` | `string` | Plain string path; interpolation (`"${p}"`) and `p as string` give the same text |
 | `exists()` | `bool` | Whether the path exists |
 | `isDir()` | `bool` | Whether the path is a directory |
-| `isFile()` | `bool` | Whether the path is a regular file |
+| `isFile()` | `bool` | Whether the path is a regular file, following symlinks; directories, devices, sockets and FIFOs are not files |
+| `isReadable()` | `bool` | Whether the current process can read the path (see `io.isReadable`) |
+| `isWritable()` | `bool` | Whether the current process can write the path (see `io.isWritable`) |
 | `glob(pattern)` | `list<Path>` | Glob relative to this path |
 
 Methods that return `Path` are immutable-style: they return a new path and do

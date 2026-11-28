@@ -147,7 +147,12 @@ func (e *Evaluator) logSyslog(call *ast.CallExpression, args []runtime.Value) (r
 		pid:      os.Getpid(),
 		framing:  framing,
 	}
-	return e.registerLogger(e.callOwner(call), &loggerHandle{target: "syslog:" + network, leveled: sink, closer: sink}), nil
+	level, err := logLevelFromOptions(call, opts)
+	if err != nil {
+		sink.Close()
+		return nil, err
+	}
+	return e.registerLeveledLogger(e.callOwner(call), &loggerHandle{target: "syslog:" + network, leveled: sink, closer: sink}, level), nil
 }
 
 func syslogOpt(call *ast.CallExpression, opts runtime.Dict, key, def string) (string, error) {

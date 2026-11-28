@@ -1,0 +1,59 @@
+/**
+ * @title Web routes match by specificity
+ * @summary The most specific matching route wins whatever the registration
+ * order: at the first segment where two routes differ, a static segment beats
+ * a parameter. A path served only for other methods answers 405 with Allow.
+ */
+import test;
+import web;
+import json;
+
+class WebRouteSpecificityTest extends test.Test {
+    func call(any app, string method, string path): dict<string, any> {
+        return web.handle(app, {"method": method, "path": path, "headers": {}, "query": {}, "body": ""}) as dict<string, any>;
+    }
+
+    func named(string name): callable {
+        return func(dict<string, any> request): dict<string, any> {
+            return {"status": 200, "body": name + " " + json.stringify(request["params"])};
+        };
+    }
+
+    @test
+    func staticBeatsParameterRegisteredEarlier(): void {
+        let app = web.new();
+        web.get(app, "/users/:id", this.named("param"));
+        web.get(app, "/users/me", this.named("static"));
+        this.assertEquals("static {}", this.call(app, "GET", "/users/me")["body"]);
+        this.assertEquals("param {\"id\":\"7\"}", this.call(app, "GET", "/users/7")["body"]);
+    }
+
+    @test
+    func firstDifferingSegmentDecides(): void {
+        let app = web.new();
+        web.get(app, "/a/:x/c", this.named("late-static"));
+        web.get(app, "/a/b/:y", this.named("early-static"));
+        this.assertEquals("early-static {\"y\":\"c\"}", this.call(app, "GET", "/a/b/c")["body"]);
+        this.assertEquals("late-static {\"x\":\"z\"}", this.call(app, "GET", "/a/z/c")["body"]);
+    }
+
+    @test
+    func equalRoutesKeepRegistrationOrder(): void {
+        let app = web.new();
+        web.get(app, "/p/:one", this.named("first"));
+        web.get(app, "/p/:two", this.named("second"));
+        this.assertEquals("first {\"one\":\"x\"}", this.call(app, "GET", "/p/x")["body"]);
+    }
+
+    @test
+    func otherMethodsAnswer405WithAllow(): void {
+        let app = web.new();
+        web.get(app, "/items/:id", this.named("get"));
+        web.route(app, "DELETE", "/items/:id", this.named("delete"));
+        let response = this.call(app, "POST", "/items/3");
+        this.assertEquals(405, response["status"]);
+        this.assertEquals("DELETE, GET", (response["headers"] as dict<string, any>)["Allow"]);
+        this.assertEquals(404, this.call(app, "POST", "/missing")["status"]);
+    }
+}
+

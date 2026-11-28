@@ -2,10 +2,13 @@ package semantic
 
 import (
 	"fmt"
+	"math"
+	"math/big"
 	"strings"
 
 	"geblang/internal/ast"
 	"geblang/internal/native"
+	"geblang/internal/runtime"
 	"geblang/internal/token"
 	"geblang/internal/typealias"
 )
@@ -1304,12 +1307,13 @@ var builtinTypeNames = map[string]struct{}{
 // ambientErrorClasses are the built-in error types every program may
 // reference without declaring them (mirrors the engine's
 // isBuiltinErrorClass).
-var ambientErrorClasses = map[string]struct{}{
-	"Error": {}, "RuntimeError": {}, "TypeError": {}, "ValueError": {},
-	"IOError": {}, "ParseError": {}, "MatchError": {}, "ImmutableError": {},
-	"PermissionError": {}, "AssertionError": {}, "FatalError": {},
-	"TimeoutError": {}, "TlsError": {},
-}
+var ambientErrorClasses = func() map[string]struct{} {
+	classes := map[string]struct{}{}
+	for _, name := range runtime.BuiltinErrorClassNames() {
+		classes[name] = struct{}{}
+	}
+	return classes
+}()
 
 // IsAmbientTypeName reports whether name is a primitive, pseudo-type,
 // ambient error class, or ambient native type - known without any
@@ -1642,6 +1646,12 @@ func (a *Analyzer) checkMethodCallArgs(call *ast.CallExpression, selector *ast.S
 			return
 		}
 		if typed, ok := intLiteralArgsTyped(args, literals, sig); ok && a.methodOverloadPossible(typed, sig, classTypeParams) {
+			a.rejectOversizedFloatArgs(call, func(i int) string {
+				if i < len(sig.Params) && sig.Params[i] != nil {
+					return strings.ToLower(sig.Params[i].Name)
+				}
+				return ""
+			})
 			return
 		}
 	}
@@ -1720,6 +1730,12 @@ func (a *Analyzer) checkImportedCallArgs(call *ast.CallExpression) {
 			return
 		}
 		if typed, ok := intLiteralArgsTyped(args, literals, sig); ok && a.methodOverloadPossible(typed, sig, nil) {
+			a.rejectOversizedFloatArgs(call, func(i int) string {
+				if i < len(sig.Params) && sig.Params[i] != nil {
+					return strings.ToLower(sig.Params[i].Name)
+				}
+				return ""
+			})
 			return
 		}
 	}
@@ -1941,6 +1957,9 @@ func (a *Analyzer) checkValueAgainstType(target typeInfo, expr ast.Expression, m
 		return
 	}
 	if isNumericLiteralWidening(target.name, expr) {
+		if target.name == "float" {
+			a.rejectOversizedFloatLiteral(expr)
+		}
 		return
 	}
 	if !target.nullable && actual.nullable {
@@ -2061,8 +2080,12 @@ func (a *Analyzer) checkAssignableActual(target *ast.TypeRef, expr ast.Expressio
 		return
 	}
 	if len(targetInfo.union) > 0 {
-		if !a.unionAccepts(targetInfo.union, actual) && !unionWidensLiteral(targetInfo.union, expr) {
-			a.errorf("%s", message)
+		if !a.unionAccepts(targetInfo.union, actual) {
+			if !unionWidensLiteral(targetInfo.union, expr) {
+				a.errorf("%s", message)
+			} else if unionWidensToFloat(targetInfo.union) {
+				a.rejectOversizedFloatLiteral(expr)
+			}
 		}
 		return
 	}
@@ -2076,6 +2099,9 @@ func (a *Analyzer) checkAssignableActual(target *ast.TypeRef, expr ast.Expressio
 		return
 	}
 	if isNumericLiteralWidening(targetInfo.name, expr) {
+		if targetInfo.name == "float" {
+			a.rejectOversizedFloatLiteral(expr)
+		}
 		return
 	}
 	if target.ListAlias || targetInfo.name == "list" {
@@ -3007,12 +3033,14 @@ func (a *Analyzer) analyzeExpression(expr ast.Expression) {
 		a.checkTypedCollectionMethodCall(expr)
 		a.checkPrimitiveMethodCall(expr)
 		a.checkNativeCallArity(expr)
+		a.checkNativeCallArgTypes(expr)
 		a.checkClassMethodCall(expr)
 		a.checkImportedCallArgs(expr)
 		a.checkMethodCallTypeArgs(expr)
 		a.checkConstructorTypeArgs(expr)
 		a.checkConstructorlessCall(expr)
 		a.checkDeprecatedCall(expr)
+		a.checkOversizedFloatCallLiterals(expr)
 		if ident, ok := expr.Callee.(*ast.Identifier); ok {
 			if overloads := a.functions[strings.ToLower(ident.Value)]; len(overloads) > 0 {
 				a.noteUntypedGenericCall(expr, ident)
@@ -3298,6 +3326,13 @@ func (a *Analyzer) markBindingDestroyed(name string) bool {
 
 func (a *Analyzer) analyzeAssignment(expr *ast.AssignmentExpression) {
 	a.analyzeExpression(expr.Value)
+	switch target := expr.Left.(type) {
+	case *ast.SelectorExpression:
+		a.analyzeExpression(target.Object)
+	case *ast.IndexExpression:
+		a.analyzeExpression(target.Left)
+		a.analyzeExpression(target.Index)
+	}
 	if selector, ok := expr.Left.(*ast.SelectorExpression); ok {
 		a.checkMemberAssignment(selector)
 		a.checkFieldAssignment(selector, expr.Value)
@@ -3311,8 +3346,12 @@ func (a *Analyzer) analyzeAssignment(expr *ast.AssignmentExpression) {
 	target, ok := a.lookup(ident.Value)
 	if ok && len(target.union) > 0 {
 		actual := a.expressionTypeName(expr.Value)
-		if actual.known && !a.unionAccepts(target.union, actual) && !unionWidensLiteral(target.union, expr.Value) {
-			a.errorf("cannot assign %s to %s %s", actual.display(), target.display(), ident.Value)
+		if actual.known && !a.unionAccepts(target.union, actual) {
+			if !unionWidensLiteral(target.union, expr.Value) {
+				a.errorf("cannot assign %s to %s %s", actual.display(), target.display(), ident.Value)
+			} else if unionWidensToFloat(target.union) {
+				a.rejectOversizedFloatLiteral(expr.Value)
+			}
 		}
 		return
 	}
@@ -3328,6 +3367,9 @@ func (a *Analyzer) analyzeAssignment(expr *ast.AssignmentExpression) {
 			a.errorf("cannot assign null to %s %s", target.name, ident.Value)
 		}
 		return
+	}
+	if target.name == "float" && isNumericLiteralWidening(target.name, expr.Value) {
+		a.rejectOversizedFloatLiteral(expr.Value)
 	}
 	if target.name != "any" && !isNumericLiteralWidening(target.name, expr.Value) && !a.isAssignable(target, actual) {
 		a.errorf("cannot assign %s to %s %s", actual.display(), target.display(), ident.Value)
@@ -3401,6 +3443,74 @@ func (a *Analyzer) checkFieldAssignment(selector *ast.SelectorExpression, value 
 		a.diagnostics[i].Line = selector.Name.Token.Line
 		a.diagnostics[i].Column = selector.Name.Token.Column
 	}
+}
+
+// rejectOversizedFloatLiteral reports an integer literal typed as float that lies outside float range.
+func (a *Analyzer) rejectOversizedFloatLiteral(expr ast.Expression) {
+	switch e := expr.(type) {
+	case *ast.PrefixExpression:
+		a.rejectOversizedFloatLiteral(e.Right)
+	case *ast.TernaryExpression:
+		a.rejectOversizedFloatLiteral(e.ThenExpr)
+		a.rejectOversizedFloatLiteral(e.ElseExpr)
+	case *ast.IntegerLiteral:
+		n, ok := new(big.Int).SetString(e.Value, 0)
+		if !ok {
+			return
+		}
+		if f, _ := new(big.Float).SetInt(n).Float64(); math.IsInf(f, 0) {
+			a.errorAt(e.Token, "integer literal %s is too large for float", e.Value)
+		}
+	}
+}
+
+// rejectOversizedFloatArgs applies rejectOversizedFloatLiteral to integer-literal arguments bound to float parameters.
+func (a *Analyzer) rejectOversizedFloatArgs(call *ast.CallExpression, paramNames func(int) string) {
+	for i, arg := range call.Arguments {
+		if arg.Name == nil && !arg.Spread && ast.IsIntegerLiteral(arg.Value) && paramNames(i) == "float" {
+			a.rejectOversizedFloatLiteral(arg.Value)
+		}
+	}
+}
+
+// checkOversizedFloatCallLiterals rejects an out-of-range integer literal passed where every arity-compatible function or constructor overload takes a float.
+func (a *Analyzer) checkOversizedFloatCallLiterals(call *ast.CallExpression) {
+	ident, ok := call.Callee.(*ast.Identifier)
+	if !ok {
+		return
+	}
+	overloads := a.functions[strings.ToLower(ident.Value)]
+	if cls, isClass := a.classes[ident.Value]; isClass {
+		overloads = cls.overloads(strings.ToLower(ident.Value), true)
+	}
+	var candidates []methodInfo
+	for _, overload := range overloads {
+		if len(call.Arguments) >= overload.minArgs && len(call.Arguments) <= len(overload.parameters) {
+			candidates = append(candidates, overload)
+		}
+	}
+	if len(candidates) == 0 {
+		return
+	}
+	a.rejectOversizedFloatArgs(call, func(i int) string {
+		for _, candidate := range candidates {
+			if candidate.parameters[i].name != "float" {
+				return ""
+			}
+		}
+		return "float"
+	})
+}
+
+func unionWidensToFloat(members []typeInfo) bool {
+	hasFloat := false
+	for _, member := range members {
+		if member.name == "decimal" {
+			return false
+		}
+		hasFloat = hasFloat || member.name == "float"
+	}
+	return hasFloat
 }
 
 func isNumericLiteralWidening(target string, expr ast.Expression) bool {
@@ -4165,15 +4275,9 @@ func (a *Analyzer) typeInfoFromRef(ref *ast.TypeRef) typeInfo {
 		}
 	}
 	if ref.ListAlias {
-		// `T[]` is shorthand for `list<T>` - record the element type so element
-		// checks downstream behave identically to `list<T>`.
-		var elemArgs []typeInfo
-		if args == nil {
-			elemArgs = []typeInfo{{name: ref.Name, nullable: ref.Nullable, known: true}}
-		} else {
-			elemArgs = args
-		}
-		return typeInfo{name: "list", nullable: ref.Nullable, known: true, args: elemArgs}
+		elem := *ref
+		elem.ListAlias, elem.Nullable = false, false
+		return typeInfo{name: "list", nullable: ref.Nullable, known: true, args: []typeInfo{a.typeInfoFromRef(&elem)}}
 	}
 	if alias, ok := a.aliases[strings.ToLower(ref.Name)]; ok {
 		alias.nullable = alias.nullable || ref.Nullable

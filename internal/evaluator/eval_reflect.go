@@ -128,8 +128,7 @@ func (e *Evaluator) evalReflectLookupCall(call *ast.CallExpression, env *runtime
 	}
 }
 
-// nativeQualifiedFunctionValue resolves "module.fn" to a pure native
-// builtin as a first-class callable, for reflect.function name lookups.
+// nativeQualifiedFunctionValue resolves "module.fn" to a native module function value, for reflect.function name lookups.
 func (e *Evaluator) nativeQualifiedFunctionValue(name string, env *runtime.Environment) (runtime.Value, bool) {
 	moduleName, exportName, ok := strings.Cut(name, ".")
 	if !ok {
@@ -147,7 +146,11 @@ func (e *Evaluator) nativeQualifiedFunctionValue(name string, env *runtime.Envir
 	if canonical == "" {
 		canonical = module.Name
 	}
-	return e.nativeBuiltinValue(canonical, exportName)
+	value, found := e.NativeMemberValue(canonical, exportName)
+	if _, isFn := value.(runtime.Function); !found || !isFn {
+		return nil, false
+	}
+	return value, true
 }
 
 func (e *Evaluator) reflectLookupValue(name string, env *runtime.Environment) (runtime.Value, bool, error) {
@@ -508,16 +511,19 @@ func (e *Evaluator) resolveScopedClass(name string, scope *runtime.Environment) 
 		return runtime.Null{}
 	}
 	if prefix, member, qualified := strings.Cut(name, "."); qualified {
-		moduleValue, ok := scope.Get(prefix)
-		if !ok {
-			return runtime.Null{}
+		canonical := prefix
+		if moduleValue, ok := scope.Get(prefix); ok {
+			if module, ok := moduleValue.(*runtime.Module); ok {
+				if class, ok := e.classInModule(module.Canonical, member); ok {
+					return class
+				}
+				canonical = module.Canonical
+			}
 		}
-		module, ok := moduleValue.(*runtime.Module)
-		if !ok {
-			return runtime.Null{}
-		}
-		if class, ok := e.classInModule(module.Canonical, member); ok {
-			return class
+		if value, ok := e.NativeMemberValue(canonical, member); ok {
+			if class, isClass := value.(*runtime.Class); isClass {
+				return class
+			}
 		}
 		return runtime.Null{}
 	}
@@ -1754,4 +1760,17 @@ func bareInterfaceName(name string) string {
 		return name[dot+1:]
 	}
 	return name
+}
+
+func reflectIsBuiltin(call *ast.CallExpression, args []runtime.Value) (runtime.Value, error) {
+	if len(args) != 1 {
+		return nil, fmt.Errorf("%s expects class", call.Callee.String())
+	}
+	switch class := args[0].(type) {
+	case *runtime.Class:
+		return runtime.Bool{Value: runtime.IsBuiltinClass(class)}, nil
+	case runtime.BytecodeClass, runtime.DecoratorTarget:
+		return runtime.Bool{Value: false}, nil
+	}
+	return nil, fmt.Errorf("%s expects class, got %s", call.Callee.String(), args[0].TypeName())
 }

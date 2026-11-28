@@ -1,0 +1,122 @@
+/**
+ * @title Subclasses of an @immutable class are frozen
+ * @summary An instance of any subclass of an @immutable class is frozen once
+ * its own constructor finishes, so its own and inherited fields reject
+ * assignment, wherever the classes are declared.
+ */
+import test;
+import reflect;
+import immutable_subclass_donor as donor;
+
+@immutable
+class Animal {
+    string name;
+
+    func Animal(string name) {
+        this.name = name;
+    }
+}
+
+class Dog extends Animal {
+    ?string breed;
+
+    func Dog(string name, ?string breed = null) {
+        parent(name);
+        this.breed = breed;
+    }
+}
+
+class Puppy extends Dog {
+    int age;
+
+    func Puppy(string name, int age) {
+        parent(name);
+        this.age = age;
+    }
+}
+
+@immutable
+class Tag {
+    int n = 1;
+}
+
+class Plain extends Tag {
+    string label = "plain";
+}
+
+class Circle extends donor.Shape {
+    int radius;
+
+    func Circle(int radius) {
+        parent("circle");
+        this.radius = radius;
+    }
+}
+
+class Pin extends donor.Marker {
+    string label = "pin";
+}
+
+class Holder<T> extends Animal {
+    T value;
+
+    func Holder(T value) {
+        parent("holder");
+        this.value = value;
+    }
+}
+
+class ImmutableSubclassTest extends test.Test {
+    func rejects(callable mutate): void {
+        this.assertThrows(mutate, "ImmutableError");
+    }
+
+    @test
+    func subclassConstructorCanStillSetItsFields(): void {
+        let d = Dog("Rex", breed: "Lab");
+        this.assertEquals("Rex", d.name);
+        this.assertEquals("Lab", d.breed);
+        let p = Puppy("Bo", 1);
+        this.assertEquals(1, p.age);
+    }
+
+    @test
+    func ownAndInheritedFieldsAreFrozen(): void {
+        let d = Dog("Rex", "Lab");
+        this.rejects(func(): void { d.breed = "Pug"; });
+        this.rejects(func(): void { d.name = "Max"; });
+        let p = Puppy("Bo", 1);
+        this.rejects(func(): void { p.age = 2; });
+        this.rejects(func(): void { p.name = "Al"; });
+        let plain = Plain();
+        this.rejects(func(): void { plain.label = "y"; });
+        this.rejects(func(): void { plain.n = 2; });
+        this.rejects(func(): void { Holder<int>(1).value = 2; });
+    }
+
+    @test
+    func crossModuleParentsFreezeSubclasses(): void {
+        let c = Circle(3);
+        this.assertEquals("circle", c.name);
+        this.rejects(func(): void { c.radius = 4; });
+        this.rejects(func(): void { c.name = "oval"; });
+        let pin = Pin();
+        this.rejects(func(): void { pin.label = "tack"; });
+        this.rejects(func(): void { pin.id = 2; });
+    }
+
+    @test
+    func subclassesBuiltInAnotherModuleAreFrozen(): void {
+        let s = donor.square(2);
+        this.rejects(func(): void { s.side = 5; });
+        let direct = donor.Square(3);
+        this.rejects(func(): void { direct.side = 6; });
+    }
+
+    @test
+    func reflectSetFieldStillBypassesTheFreeze(): void {
+        let d = Dog("Rex");
+        reflect.setField(d, "breed", "Lab");
+        this.assertEquals("Lab", d.breed);
+    }
+}

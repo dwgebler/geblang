@@ -248,8 +248,9 @@ class TestPatchTest extends test.Test {
         this.assertEquals("test.patch: the replacement for Calc.add must accept the receiver followed by 1 to 2 argument(s)", failure(() => {
             test.patch(Calc, "add", (Calc self, int a) => 0);
         }));
+        any notCallable = 5;
         this.assertEquals("test.patch replacement must be callable, got int", failure(() => {
-            test.patch(Calc, "add", 5);
+            test.patch(Calc, "add", notCallable);
         }));
         this.assertEquals("test.patch expects a class or an object, got string", failure(() => {
             test.patch("Calc", "add", replacement);

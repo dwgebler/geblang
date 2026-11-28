@@ -1,0 +1,51 @@
+module test_method_order_donor;
+
+import test;
+
+export class Trail {
+    static list<string> steps = [];
+}
+
+export class BaseSuite extends test.Test {
+    @test
+    func zebra(): void { Trail.steps.push("base.zebra"); }
+
+    @test
+    func apple(): void { Trail.steps.push("base.apple"); }
+}
+
+export class OrderedSuite extends BaseSuite {
+    @test
+    func mango(): void { Trail.steps.push("mango"); }
+
+    @test
+    func banana(): void { Trail.steps.push("banana"); }
+
+    func helper(): void {}
+
+    @test
+    func kiwi(): void { Trail.steps.push("kiwi"); }
+
+    @test
+    func cherry(): void { Trail.steps.push("cherry"); }
+
+    @test
+    func apricot(): void { Trail.steps.push("apricot"); }
+
+    @test
+    func fig(): void { Trail.steps.push("fig"); }
+
+    @test
+    func date(): void { Trail.steps.push("date"); }
+
+    @test
+    func zucchini(): void { Trail.steps.push("zucchini"); }
+}
+
+export class FailingSuite extends test.Test {
+    @test
+    func passes(): void {}
+
+    @test
+    func fails(): void { this.assertEquals(1, 2); }
+}

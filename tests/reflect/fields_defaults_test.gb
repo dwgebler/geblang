@@ -1,0 +1,52 @@
+/**
+ * @title reflect.fields reports defaults and a full entry shape
+ * @summary hasDefault is true for a field with an initialiser (literal or
+ * computed), for classes, instances and classes from another module; built-in
+ * classes report doc and decorators like any other class.
+ */
+import test;
+import reflect;
+import http;
+import fields_defaults_donor as donor;
+
+func seed(): list<int> {
+    return [1];
+}
+
+class User {
+    int id = 0;
+    list<int> seeds = seed();
+    ?string name;
+}
+
+class FieldsDefaultsTest extends test.Test {
+    func defaults(any target): dict<string, bool> {
+        dict<string, bool> out = {};
+        for (dict<string, any> field in reflect.fields(target)) {
+            out[field["name"] as string] = field["hasDefault"] as bool;
+        }
+        return out;
+    }
+
+    @test
+    func initialisedFieldsHaveDefaults(): void {
+        dict<string, bool> want = {"id": true, "seeds": true, "name": false};
+        this.assertEquals(want, this.defaults(User));
+        this.assertEquals(want, this.defaults(User()));
+    }
+
+    @test
+    func crossModuleClassAndInstance(): void {
+        dict<string, bool> want = {"count": true, "label": false};
+        this.assertEquals(want, this.defaults(donor.Remote));
+        this.assertEquals(want, this.defaults(donor.Remote()));
+    }
+
+    @test
+    func builtinClassEntriesCarryDocAndDecorators(): void {
+        for (dict<string, any> field in reflect.fields(http.Request)) {
+            this.assertTrue(field.contains("doc"));
+            this.assertEquals([], field["decorators"]);
+        }
+    }
+}

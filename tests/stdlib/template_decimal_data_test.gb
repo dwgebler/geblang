@@ -1,0 +1,42 @@
+/**
+ * @title Decimals in template data
+ * @summary A decimal reaches a template as the text Geblang prints for it,
+ * directly, inside lists, and in class instance fields.
+ */
+import test;
+import template;
+
+class Item {
+    string name;
+    decimal price;
+
+    func Item(string name, decimal price) {
+        this.name = name;
+        this.price = price;
+    }
+}
+
+class TemplateDecimalDataTest extends test.Test {
+    @test
+    func decimalsRenderAsTheirPrintedText(): void {
+        decimal price = 3.14159;
+        this.assertEquals("3.14159", template.renderString("{{.p}}", {"p": price}));
+        this.assertEquals("true", template.renderString("{{eq .p \"3.14159\"}}", {"p": price}));
+        this.assertEquals("3.14159!", template.renderString("{{printf \"%s!\" .p}}", {"p": price}));
+        this.assertEquals("string", template.renderString("{{printf \"%T\" .p}}", {"p": price}));
+        this.assertEquals("string", template.renderString("{{printf \"%T\" .item.price}}", {"item": Item("pen", 1.25)}));
+    }
+
+    @test
+    func nestedDecimalsConvertToo(): void {
+        this.assertEquals("0.5;2.0;", template.renderString("{{range .ps}}{{.}};{{end}}", {"ps": [0.5, 2.0]}));
+        this.assertEquals("pen 1.25", template.renderString("{{.item.name}} {{.item.price}}", {"item": Item("pen", 1.25)}));
+    }
+
+    @test
+    func formatInGeblangForFixedPlaces(): void {
+        decimal price = 3.14159;
+        this.assertEquals("3.14", template.renderString("{{.p}}", {"p": price.format(2)}));
+        this.assertEquals("2.50", template.renderString("{{printf \"%.2f\" .f}}", {"f": 2.5f}));
+    }
+}

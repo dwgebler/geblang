@@ -70,6 +70,11 @@ try {
 }
 ```
 
+`CancelledError`, a `RuntimeError` subclass, is raised when an async task is
+cancelled: inside the task at the `await` it is waiting in, and to anyone who
+awaits the cancelled task. See
+[Cancellation](09-async-generators.md#cancellation).
+
 ```gb
 import io;
 import net;

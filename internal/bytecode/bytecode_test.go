@@ -243,6 +243,14 @@ func (l fakeModuleLoader) ConstructModuleClassNamed(class runtime.BytecodeClass,
 	return runtime.Null{}, fmt.Errorf("unexpected named module class construction %s", class.Name)
 }
 
+func (l fakeModuleLoader) ModuleChunk(module string) (bytecode.Chunk, bool) {
+	return bytecode.Chunk{}, false
+}
+
+func (l fakeModuleLoader) RunModuleTestClass(class runtime.BytecodeClass, tagFilter []string, methodFilter []string, caller *bytecode.VM) (runtime.Value, error) {
+	return runtime.Null{}, fmt.Errorf("unexpected module test run %s", class.Name)
+}
+
 func (l fakeModuleLoader) CallModuleOverloaded(module string, indices []int64, displayName string, args []runtime.Value, caller *bytecode.VM) (runtime.Value, error) {
 	return runtime.Null{}, fmt.Errorf("unexpected module overloaded call %s", displayName)
 }

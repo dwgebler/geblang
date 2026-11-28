@@ -75,6 +75,11 @@ export class Path {
         return this.raw;
     }
 
+    ## The path text, used by interpolation and `as string`.
+    func __string(): string {
+        return this.raw;
+    }
+
     ## Returns true when the path exists on the filesystem.
     func exists(): bool {
         return io.exists(this.raw);
@@ -89,13 +94,23 @@ export class Path {
         return info["isDir"] as bool;
     }
 
-    ## Returns true when the path is an existing regular file.
+    ## Returns true when the path is an existing regular file, following symlinks.
     func isFile(): bool {
         if (!io.exists(this.raw)) {
             return false;
         }
         let info = io.stat(this.raw);
-        return !(info["isDir"] as bool);
+        return info["isFile"] as bool;
+    }
+
+    ## Returns true when the current process can read the path.
+    func isReadable(): bool {
+        return io.isReadable(this.raw);
+    }
+
+    ## Returns true when the current process has write permission on the path.
+    func isWritable(): bool {
+        return io.isWritable(this.raw);
     }
 
     ## Returns glob matches relative to this path as a list of Path values.

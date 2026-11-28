@@ -1,6 +1,7 @@
 package native
 
 import (
+	"errors"
 	"math/big"
 	"strconv"
 	"strings"
@@ -267,6 +268,25 @@ func HasNames(names []string) bool {
 		}
 	}
 	return false
+}
+
+// BindNativeValueArgs orders a call to a native function value; forwarding natives take names only in a direct call.
+func BindNativeValueArgs(key string, args []runtime.Value, names []string) ([]runtime.Value, error) {
+	if !HasNames(names) {
+		return args, nil
+	}
+	module, function, _ := strings.Cut(key, ".")
+	if ForwardsNamedArgs(module, function) {
+		return nil, errors.New(runtime.NamedArgsUnsupported)
+	}
+	sources, ok, err := BindNativeCall(module, function, ArgNames(names, len(args)))
+	if !ok {
+		return nil, errors.New(runtime.NamedArgsUnsupported)
+	}
+	if err != nil {
+		return nil, err
+	}
+	return ApplyArgSources(sources, args), nil
 }
 
 // ApplyArgSources builds the positional argument list, materializing a fresh value for each filled default.

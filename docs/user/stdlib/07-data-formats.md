@@ -500,7 +500,10 @@ if (result["valid"] as bool) {
 `schema.validate(value, schema)` returns:
 - `{"valid": true, "errors": []}` on success (the `errors` list is always
   present and empty when valid)
-- `{"valid": false, "errors": list<string>}` on failure, with one message per violation
+- `{"valid": false, "errors": list<string>}` on failure, with one message per
+  violation. Every violation is reported, each prefixed with its path from the
+  root `$`, for example `$.age: -1 is below minimum 0`,
+  `$.name: length 0 is below minLength 1` or `$.roles[2]: expected string, got int`.
 
 ### Common schema keywords
 
@@ -518,6 +521,13 @@ if (result["valid"] as bool) {
 | `maxItems`      | array           | maximum element count                               |
 | `enum`          | any             | value must be one of the listed values              |
 | `nullable`      | any             | allow `null` in addition to the declared type       |
+
+A bound keyword applies only to values of its own kind, as in JSON Schema:
+`minimum` on a string or `maxLength` on a number is ignored. `minLength` and
+`maxLength` count characters the same way `string.length()` does. A bound
+that is not a number (or, for the length and item keywords, not a
+non-negative int) is reported as an error such as
+`$: schema.minimum must be a number`.
 
 Pair `schema.validate` with `json.parse` or `yaml.parse` to validate
 untrusted external input:

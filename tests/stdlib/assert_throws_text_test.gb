@@ -1,0 +1,40 @@
+/**
+ * @title assertThrows matches the thrown error's class and message
+ * @summary assertThrows and assertThrowsOf compare the expected substring
+ * against "Class: message" only, never the stack trace, and report that text
+ * when the assertion fails, on both backends and across modules.
+ */
+import test;
+import assert_throws_text_donor as donor;
+
+class AssertThrowsTextTest extends test.Test {
+    func failureOf(callable assertion): string {
+        try {
+            assertion();
+        } catch (Error e) {
+            return e.message;
+        }
+        return "passed";
+    }
+
+    @test
+    func substringIsNotMatchedAgainstStackFrames(): void {
+        let throwing = func(): void { throw ValueError("bad value"); };
+        this.assertEquals("expected error containing \"closure\", got \"ValueError: bad value\"",
+            this.failureOf(func(): void { this.assertThrows(throwing, "closure"); }));
+        this.assertThrows(throwing, "ValueError: bad");
+    }
+
+    @test
+    func crossModuleThrowReportsClassAndMessage(): void {
+        this.assertEquals("expected error containing \"zzz\", got \"ValueError: donor failed\"",
+            this.failureOf(func(): void { this.assertThrows(donor.fail, "zzz"); }));
+        this.assertThrowsOf(donor.fail, "ValueError", "donor failed");
+    }
+
+    @test
+    func wrongClassReportsTheThrownError(): void {
+        this.assertEquals("expected IOError, got ValueError: donor failed",
+            this.failureOf(func(): void { this.assertThrowsOf(donor.fail, "IOError"); }));
+    }
+}

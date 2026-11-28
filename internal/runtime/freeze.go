@@ -204,3 +204,13 @@ func IsFrozen(v Value) bool {
 		return true
 	}
 }
+
+// FreezesInstances reports whether class or any ancestor is @immutable.
+func FreezesInstances(class *Class) bool {
+	for c := class; c != nil; c = c.Parent {
+		if c.Immutable {
+			return true
+		}
+	}
+	return false
+}

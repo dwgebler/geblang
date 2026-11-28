@@ -4,7 +4,7 @@ import async;
 
 /**
  * Tracks a set of concurrently running tasks under a single scope.
- * Use `async.scope(body)` instead of constructing this directly: scope
+ * Use `scope(body)` instead of constructing this directly: scope
  * wires up the await-all-on-exit and cancel-siblings-on-error semantics
  * the structured-concurrency pattern expects.
  */
@@ -54,7 +54,8 @@ export class TaskGroup {
  *
  * Usage:
  *
- *     let results = async.scope(func(group): list<int> {
+ *     import async.scope as ascope;
+ *     let results = ascope.scope(func(group): list<int> {
  *         let a = group.spawn(func(): int { return fetchUser(1); });
  *         let b = group.spawn(func(): int { return fetchUser(2); });
  *         return [async.await(a), async.await(b)];
@@ -66,21 +67,22 @@ export func scope(callable body): any {
     any firstErr = null;
     try {
         result = body(group);
-    } catch (RuntimeError e) {
+    } catch (Error e) {
         firstErr = e;
         group.cancel();
     }
-    /* Drain every spawned task. Catch failures so the loop completes
-     * even when several children error; record the first error and
-     * cancel the rest. */
-    for (t in group.tasks) {
+    /* async.all fails fast and cancels the batch; loop for tasks spawned while draining. */
+    int drained = 0;
+    while (drained < group.tasks.length()) {
+        let batch = group.tasks.slice(drained);
+        drained = group.tasks.length();
         try {
-            async.await(t);
-        } catch (RuntimeError taskErr) {
+            async.await(async.all(batch));
+        } catch (Error taskErr) {
             if (firstErr == null) {
                 firstErr = taskErr;
-                group.cancel();
             }
+            group.cancel();
         }
     }
     if (firstErr != null) {

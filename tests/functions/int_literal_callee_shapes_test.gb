@@ -1,0 +1,91 @@
+/**
+ * @title Integer literals typed by runtime-resolved callees in every call shape
+ * @summary An integer literal passed to a float or decimal parameter takes the
+ * parameter's type through named arguments, cross-module closures, methods,
+ * statics and method values, generic bindings, and positional or named parent
+ * calls into another module, on both backends. A literal too large for a float
+ * is rejected rather than becoming infinity.
+ */
+import test;
+import int_literal_callee_shapes_donor as donor;
+
+class Savings extends donor.Account {
+    func Savings() {
+        parent(balance: 5);
+    }
+
+    func deposit(): decimal {
+        return parent.add(amount: 2);
+    }
+
+    func depositWithFee(): decimal {
+        return parent.add(fee: 1, amount: 3);
+    }
+
+    func depositPositional(): decimal {
+        return parent.add(4);
+    }
+}
+
+class Junior extends Savings {
+    func Junior() {
+        parent();
+    }
+
+    func viaMiddle(): decimal {
+        return parent.depositWithFee();
+    }
+}
+
+class IntLiteralCalleeShapesTest extends test.Test {
+    @test
+    func namedArgumentsToClosures(): void {
+        let add = func(decimal x, decimal y = 1.0): decimal { return x + y; };
+        this.assertEquals(5.0, add(y: 2, x: 3));
+    }
+
+    @test
+    func closuresThatCaptureVariables(): void {
+        decimal base = 10.0;
+        let shift = func(decimal x, decimal y = 0.0): decimal { return x + y + base; };
+        this.assertEquals(13.0, shift(3));
+        this.assertEquals(13.0, shift(y: 2, x: 1));
+        this.assertEquals(4.0, donor.makeOffsetter()(3));
+    }
+
+    @test
+    func crossModuleClosureMethodStaticAndValue(): void {
+        this.assertEquals(8.0f, donor.makeDoubler()(4));
+        this.assertEquals(3.0, donor.Account(1.0).add(2));
+        this.assertEquals(2.0, donor.Account(1.0).add(amount: 2, fee: 1));
+        this.assertEquals(7.0, donor.Account.open(balance: 7).balance);
+        let add = donor.Account(1.0).add;
+        this.assertEquals(6.0, add(5));
+    }
+
+    @test
+    func genericParameterBoundToFloat(): void {
+        this.assertEquals(3.0f, donor.Holder<float>(1.0f).put(3));
+    }
+
+    @test
+    func parentCallsIntoAnotherModule(): void {
+        this.assertEquals(5.0, Savings().balance);
+        this.assertEquals(7.0, Savings().deposit());
+        this.assertEquals(7.0, Savings().depositWithFee());
+        this.assertEquals(9.0, Savings().depositPositional());
+        this.assertEquals(7.0, Junior().viaMiddle());
+    }
+
+    @test
+    func oversizedLiteralThroughAClosureIsRejected(): void {
+        any f = func(float x): float { return x; };
+        this.assertThrowsOf(
+            func(): void {
+                (f as callable)(1000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000);
+            },
+            "TypeError",
+            "expects float for parameter 'x', got int"
+        );
+    }
+}

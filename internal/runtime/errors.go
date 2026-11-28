@@ -46,11 +46,30 @@ func (e *MethodNotFoundError) Error() string {
 	return "unknown method " + e.Class + "." + e.Method
 }
 
+var builtinErrorClassNames = []string{"Error", "RuntimeError", "TypeError", "ValueError", "IOError", "ParseError", "MatchError", "ImmutableError", "PermissionError", "AssertionError", "FatalError", "TimeoutError", "TlsError", "CancelledError"}
+
+// BuiltinErrorClassNames lists every built-in error class.
+func BuiltinErrorClassNames() []string {
+	return append([]string(nil), builtinErrorClassNames...)
+}
+
+// IsBuiltinErrorClass reports whether name is a built-in error class.
+func IsBuiltinErrorClass(name string) bool {
+	for _, builtin := range builtinErrorClassNames {
+		if builtin == name {
+			return true
+		}
+	}
+	return false
+}
+
 // BuiltinErrorParent is the one source of the built-in error hierarchy: the parent class of a built-in error class, or "" for Error, FatalError, and non-built-ins.
 func BuiltinErrorParent(class string) string {
 	switch class {
 	case "TimeoutError", "TlsError":
 		return "IOError"
+	case "CancelledError":
+		return "RuntimeError"
 	case "RuntimeError", "TypeError", "ValueError", "IOError", "ParseError", "MatchError", "ImmutableError", "PermissionError", "AssertionError":
 		return "Error"
 	default:

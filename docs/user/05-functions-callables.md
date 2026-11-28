@@ -612,6 +612,37 @@ Arrow parameters cannot have default values or be variadic, and the return
 type is never written: like a function literal without a return type, the
 returned value is not checked. Use `func(...)` when you need those.
 
+## Methods As Values
+
+Naming a method without calling it gives a function bound to its receiver.
+This works for instance methods and for the built-in methods of strings,
+numbers, lists, dicts, sets and bytes:
+
+```gb
+import io;
+
+list<int> ids = [4, 8, 15];
+let position = ids.indexOf;
+io.println(position(8));                      # 1
+
+ids.push(16);
+io.println(position(16));                     # 3: the list itself, not a copy
+
+let shout = "hello".upper;
+io.println(shout());                          # HELLO
+
+let replace = "aaa".replace;
+io.println(replace(from: "a", to: "b"));      # bbb
+
+io.println([[1], [8]].map([1, 8].indexOf));   # [-1, -1]
+```
+
+The bound value keeps a reference to its receiver, so a list's later changes
+are visible to it. It accepts named arguments by the method's parameter
+names, and can be stored, passed to another module or run in a task like any
+function. `length` is the exception: `xs.length` without parentheses reads the
+length, as a property.
+
 ## Callable Objects
 
 Objects can be callable with `__invoke`:

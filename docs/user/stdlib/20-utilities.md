@@ -364,10 +364,11 @@ full list of supported schema keywords (`type`, `required`, `properties`,
 | `validate(value)` | `dict` | Raw `{valid: bool, errors: list<string>}` result |
 | `isValid(value)` | `bool` | `true` when validation passes |
 | `errors(value)` | `list<string>` | All validation error messages |
-| `fieldErrors(value, field)` | `list<string>` | Errors matching a specific field path prefix |
+| `fieldErrors(value, field)` | `list<string>` | Errors for one top-level field, named without the `$.` prefix, with the path removed from each message |
 
 ### Example
 
+<!-- doctest:run -->
 ```gb
 import schema.validator as sv;
 import io;
@@ -383,12 +384,21 @@ let userSchema = sv.of({
 });
 
 let valid = {"name": "Ada", "email": "ada@example.com", "age": 37};
-io.println(userSchema.isValid(valid));  # true
+io.println(userSchema.isValid(valid));
 
 let bad = {"name": "", "age": -1};
-io.println(userSchema.isValid(bad));        # false
-io.println(userSchema.errors(bad));         # ["name: minLength 1", "age: minimum 0", ...]
-io.println(userSchema.fieldErrors(bad, "name")); # errors for the "name" field only
+io.println(userSchema.isValid(bad));
+io.println(userSchema.errors(bad));
+io.println(userSchema.fieldErrors(bad, "name"));
+```
+
+Output:
+
+```text
+true
+false
+["$.name: length 0 is below minLength 1", "$.email: required field is missing", "$.age: -1 is below minimum 0"]
+["length 0 is below minLength 1"]
 ```
 
 In a request handler, check `isValid` first and return error details from

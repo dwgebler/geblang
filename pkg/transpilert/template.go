@@ -3,7 +3,6 @@ package transpilert
 import (
 	"bytes"
 	"encoding/base64"
-	"encoding/json"
 	htmltemplate "html/template"
 	"math/big"
 	"os"
@@ -16,7 +15,7 @@ import (
 // parse and execute with html/template, so matching the data marshaling makes
 // output (incl auto-escaping) byte-identical by construction. Template data
 // follows the interpreter's ValueToTemplateData: dicts -> map[string]any, lists
-// -> []any, scalars via the json fallback (Decimal -> json.Number).
+// -> []any, scalars via the json fallback with decimals as their printed text.
 
 // TemplateValue is the handle for template.Template / template.load.
 type TemplateValue struct {
@@ -186,7 +185,7 @@ func orderedDictToMap(v any) (map[string]any, bool) {
 }
 
 // templateScalar mirrors ValueToJSON's scalar handling (the interpreter's
-// template fallback): Int -> int64/string on overflow, Decimal -> json.Number,
+// template fallback): Int -> int64/string on overflow, Decimal -> printed text,
 // bytes -> base64 string, others pass through.
 func templateScalar(v any) any {
 	switch x := v.(type) {
@@ -204,7 +203,7 @@ func templateScalar(v any) any {
 		}
 		return x.String()
 	case *big.Rat:
-		return json.Number(DecimalToString(x))
+		return DecimalToString(x)
 	case []byte:
 		return base64.StdEncoding.EncodeToString(x)
 	default:

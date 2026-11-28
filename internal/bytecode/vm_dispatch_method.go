@@ -55,6 +55,13 @@ func (vm *VM) methodCallSpread(instruction Instruction, ip int) (int, error) {
 	if err != nil {
 		return 0, vm.callPropagate(instruction, err)
 	}
+	if fn, ok := receiver.(runtime.Function); ok && fn.NativeKey != "" && name == "__invoke" {
+		for i, f := range fromSpread {
+			if f && names[i] != "" {
+				return 0, vm.runtimeError(instruction, "spread argument must be a list")
+			}
+		}
+	}
 	for _, f := range fromSpread {
 		if f {
 			if paramNames, perr := vm.receiverParamNames(instruction, receiver, name); perr == nil {
@@ -512,6 +519,10 @@ func (vm *VM) dispatchMethodCall(instruction Instruction, ip int, callTypeArgs [
 		if nameValue.Value != "__invoke" {
 			return 0, vm.runtimeError(instruction, "%s", native.UnknownMethodError("func", nameValue.Value).Error())
 		}
+		if literalArgs != nil && function.NativeTyped != nil {
+			vm.literalHandoff = literalArgs
+			defer func() { vm.literalHandoff = nil }()
+		}
 		result, err := vm.callCallable(function, args)
 		if err != nil {
 			return vm.propagateModuleError(instruction, ip, err)
@@ -541,7 +552,8 @@ func (vm *VM) dispatchMethodCall(instruction Instruction, ip int, callTypeArgs [
 			// For classes from foreign modules, prefer native Go methods (e.g.
 			// process.Process, http.Response) before falling through to the
 			// bytecode module loader, which has no chunk for native modules.
-			if nativeMethods := instance.Class.Methods[strings.ToLower(nameValue.Value)]; len(nativeMethods) > 0 && nativeMethods[0].Native != nil && (len(callTypeArgs) == 0 || nativeMethods[0].NativeFrom == nil) {
+			// A loader-routing wrapper carries no caller, so an int-literal mask takes the caller-aware loader path below.
+			if nativeMethods := instance.Class.Methods[strings.ToLower(nameValue.Value)]; len(nativeMethods) > 0 && nativeMethods[0].Native != nil && (len(callTypeArgs) == 0 || nativeMethods[0].NativeFrom == nil) && (literalArgs == nil || native.IsNativeModule(instance.Class.Module)) {
 				result, err := vm.callNativeMethod(nativeMethods[0], instance, args)
 				if err != nil {
 					return vm.propagateModuleError(instruction, ip, err)
@@ -552,7 +564,9 @@ func (vm *VM) dispatchMethodCall(instruction Instruction, ip int, callTypeArgs [
 			if vm.moduleLoader == nil {
 				return 0, vm.runtimeError(instruction, "bytecode module loader is not configured")
 			}
+			vm.literalHandoff = literalArgs
 			result, err := vm.moduleLoader.CallModuleMethod(instance.Class.Module, instance.Class.Name, nameValue.Value, instance, vm.wrapStatefulNativeArgs("", "", args), vm)
+			vm.literalHandoff = nil
 			if err != nil {
 				var notFound *runtime.MethodNotFoundError
 				if errors.As(err, &notFound) {
@@ -600,7 +614,9 @@ func (vm *VM) dispatchMethodCall(instruction Instruction, ip int, callTypeArgs [
 			// handles the lookup and execution.
 			if module, parentClass, ok := vm.crossModuleBoundary(classInfo); ok && vm.moduleLoader != nil {
 				if _, err := vm.moduleLoader.LoadModule(module, module); err == nil {
+					vm.literalHandoff = literalArgs
 					result, err := vm.moduleLoader.CallParentInModule(module, parentClass, nameValue.Value, instance, args, vm)
+					vm.literalHandoff = nil
 					if err == nil {
 						vm.push(result)
 						return ip, nil
@@ -665,7 +681,7 @@ func (vm *VM) dispatchMethodCall(instruction Instruction, ip int, callTypeArgs [
 		}
 		switch nameValue.Value {
 		case "await":
-			result := task.Await()
+			result := runtime.AwaitTask(task)
 			if result.Err != nil {
 				return vm.throwRecoverableError(instruction, ip, result.Err)
 			}
@@ -854,6 +870,7 @@ func (vm *VM) dispatchMethodCall(instruction Instruction, ip int, callTypeArgs [
 		if !ok {
 			if module.Canonical != "" && vm.statefulNative != nil {
 				result, err := vm.statefulNative.CallBuiltin(module.Canonical, nameValue.Value, vm.wrapStatefulNativeArgs(module.Canonical, nameValue.Value, args), nil)
+				err = bridgedError(err)
 				if err == nil {
 					vm.push(result)
 					return ip, nil
@@ -984,7 +1001,9 @@ func (vm *VM) dispatchMethodCall(instruction Instruction, ip int, callTypeArgs [
 			if vm.moduleLoader == nil {
 				return 0, vm.runtimeError(instruction, "bytecode module loader is not configured")
 			}
+			vm.literalHandoff = literalArgs
 			result, err := vm.moduleLoader.CallModuleStaticMethod(class, nameValue.Value, vm.wrapStatefulNativeArgs("", "", args), vm)
+			vm.literalHandoff = nil
 			if err != nil {
 				return vm.propagateModuleError(instruction, ip, err)
 			}
@@ -1037,12 +1056,17 @@ func (vm *VM) dispatchMethodCall(instruction Instruction, ip int, callTypeArgs [
 			if vm.moduleLoader == nil {
 				return 0, vm.runtimeError(instruction, "bytecode module loader is not configured")
 			}
+			vm.literalHandoff = literalArgs
 			result, err := vm.moduleLoader.CallModuleClosure(closure, vm.wrapStatefulNativeArgs("", "", args), vm)
+			vm.literalHandoff = nil
 			if err != nil {
 				return vm.propagateModuleError(instruction, ip, err)
 			}
 			vm.push(result)
 			return ip, nil
+		}
+		if literalArgs != nil && int(closure.FunctionIndex) >= 0 && int(closure.FunctionIndex) < len(vm.curMod.Chunk.Functions) {
+			vm.typeLiteralArgs(vm.curMod.Chunk.Functions[closure.FunctionIndex], args, len(closure.Upvalues), literalArgs, nil)
 		}
 		// An async function invoked as a value/callback yields a Task, matching the evaluator and the direct-call path.
 		if !vm.syncMode && int(closure.FunctionIndex) >= 0 && int(closure.FunctionIndex) < len(vm.curMod.Chunk.Functions) && vm.curMod.Chunk.Functions[closure.FunctionIndex].Async {
@@ -1351,8 +1375,29 @@ func (vm *VM) methodCallNamed(instruction Instruction, ip int) (int, error) {
 	}
 	if literalArgs != nil {
 		vm.typeNamedLiteralArgs(receiver, nameValue.Value, args, names, literalArgs)
+		if crossModuleReceiver(receiver, vm.moduleName) {
+			vm.literalHandoff = literalArgs
+			defer func() { vm.literalHandoff = nil }()
+		}
 	}
 	return vm.dispatchNamedCall(instruction, ip, receiver, nameValue.Value, args, names)
+}
+
+// crossModuleReceiver reports a named-call receiver whose candidates live in another module's chunk.
+func crossModuleReceiver(receiver runtime.Value, module string) bool {
+	switch r := receiver.(type) {
+	case *runtime.Instance:
+		return r.Class != nil && r.Class.Module != module && !native.IsNativeModule(r.Class.Module)
+	case runtime.BytecodeClass:
+		return r.Module != module
+	case runtime.BytecodeClosure:
+		return r.Module != module
+	case runtime.BytecodeFunction:
+		return r.Module != module
+	case *runtime.Module:
+		return !native.IsNativeModule(r.Canonical)
+	}
+	return false
 }
 
 // orderCrossModuleNamedArgs orders named/positional args into the declared parameter order of a function that lives in another module.
@@ -1365,6 +1410,7 @@ func (vm *VM) OrderNamedArgs(index int64, paramOffset int, args []runtime.Value,
 	if index < 0 || int(index) >= len(vm.curMod.Chunk.Functions) {
 		return nil, fmt.Errorf("function index %d out of range", index)
 	}
+	vm.takeNamedLiterals([]int64{index}, paramOffset, args, names)
 	ordered, err := vm.orderRuntimeArguments(Instruction{}, vm.curMod.Chunk.Functions[index], args, names, paramOffset)
 	// The caller reports a binding fault at its own call site.
 	var fault *vmRuntimeError
@@ -1605,6 +1651,33 @@ func (vm *VM) dispatchNamedCall(instruction Instruction, ip int, receiver runtim
 		// order by declared parameter names and dispatch positionally;
 		// the callee's own binding fills trailing defaults.
 		if methodName == "__invoke" {
+			if bound, isFn := receiver.(runtime.Function); isFn && bound.PrimitiveMethod != "" {
+				ordered, found, berr := bindCatalogNamedArgs(bound.PrimitiveReceiver, bound.PrimitiveMethod, args, names)
+				if !found {
+					berr = errors.New(runtime.NamedArgsUnsupported)
+				}
+				if berr != nil {
+					return 0, vm.runtimeError(instruction, "%s", berr.Error())
+				}
+				result, cerr := vm.callDeferredValueMethod(instruction, bound.PrimitiveReceiver, bound.PrimitiveMethod, ordered)
+				if cerr != nil {
+					return vm.propagateModuleError(instruction, ip, cerr)
+				}
+				vm.push(result)
+				return ip, nil
+			}
+			if nativeValue, isFn := receiver.(runtime.Function); isFn && nativeValue.NativeKey != "" {
+				ordered, berr := native.BindNativeValueArgs(nativeValue.NativeKey, args, names)
+				if berr != nil {
+					return 0, vm.runtimeError(instruction, "%s", berr.Error())
+				}
+				result, cerr := vm.evalNativeCallWithNames(nativeValue.NativeKey, ordered, nil)
+				if cerr != nil {
+					return vm.propagateModuleError(instruction, ip, cerr)
+				}
+				vm.push(result)
+				return ip, nil
+			}
 			// A bridge wrapper over a home-chunk function binds names against the real signature, engaging a default for an omitted middle parameter that positional ordering cannot express.
 			if bridged, isFn := receiver.(runtime.Function); isFn && bridged.NativeNamed != nil {
 				result, cerr := bridged.NativeNamed(nil, args, names)

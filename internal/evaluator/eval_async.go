@@ -123,20 +123,10 @@ func asyncAll(call *ast.CallExpression, args []runtime.Value) (runtime.Value, er
 	}
 	out := runtime.NewTask()
 	go func() {
-		results := make([]runtime.Value, len(tasks))
-		for i, t := range tasks {
-			r := t.Await()
-			if r.Err != nil {
-				// Cancel all siblings so they stop wasting work.
-				for j, sibling := range tasks {
-					if j != i {
-						sibling.Cancel()
-					}
-				}
-				out.Complete(runtime.Null{}, r.Err)
-				return
-			}
-			results[i] = r.Value
+		results, err := runtime.AwaitAll(tasks)
+		if err != nil {
+			out.Complete(runtime.Null{}, err)
+			return
 		}
 		out.Complete(&runtime.List{Elements: results}, nil)
 	}()

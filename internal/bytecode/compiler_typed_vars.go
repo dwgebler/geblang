@@ -69,7 +69,7 @@ func isCollectionTypeRef(ref *ast.TypeRef) bool {
 	if ref.Operator != "" {
 		return false
 	}
-	if ref.ListAlias && len(ref.Arguments) == 0 {
+	if ref.ListAlias {
 		return true
 	}
 	if len(ref.Arguments) == 0 {

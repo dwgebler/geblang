@@ -613,6 +613,20 @@ func (e *Evaluator) evalMethodCall(receiver runtime.Value, name string, args []r
 				}
 			}
 			return runtime.NewInt64(-1), nil
+		case "lastIndexOf":
+			if len(args) != 1 {
+				return nil, fmt.Errorf("list.lastIndexOf expects one argument")
+			}
+			for i := len(value.Elements) - 1; i >= 0; i-- {
+				eq, err := e.valuesEqual(value.Elements[i], args[0])
+				if err != nil {
+					return nil, err
+				}
+				if eq {
+					return runtime.NewInt64(int64(i)), nil
+				}
+			}
+			return runtime.NewInt64(-1), nil
 		case "search":
 			if len(args) != 1 {
 				return nil, fmt.Errorf("list.search expects one argument")

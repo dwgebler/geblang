@@ -1,0 +1,7 @@
+# A constructor call inside an assignment target is checked like any other call.
+class Point {
+    int x = 0;
+    list<int> xs = [0];
+}
+
+Point(1).x = 2;

@@ -1,0 +1,137 @@
+type Ints = int[];
+type MaybeInt = ?int;
+
+func isType<T>(any value): bool { return value instanceof T; }
+func listOf<T>(any value): bool { return value instanceof list<T>; }
+func deepListOf<T>(any value): bool { return value instanceof list<list<T>>; }
+func arrayOf<T>(any value): bool { return value instanceof T[]; }
+func orString<T>(any value): bool { return value instanceof T | string; }
+func dictOf<T>(any value): bool { return value instanceof dict<string, T>; }
+func countRows(Ints[] rows): int { return rows.length(); }
+func countMaybe(MaybeInt[] values): int { return values.length(); }
+
+class Probe<T> {
+    bool built;
+    func Probe(any value) { this.built = value instanceof T[]; }
+    func holds(any value): bool { return value instanceof T; }
+}
+
+class SubProbe<T> extends Probe<T> {
+    func SubProbe(any value) { parent(value); }
+    func holdsRows(any value): bool { return value instanceof T[]; }
+}
+
+class Marker {}
+
+class Pair<T> {
+    T v;
+    func Pair(T v) { this.v = v; }
+}
+
+class Rack { Pair<string>[] items = []; }
+
+func countPairs(Pair<int>[] pairs): int { return pairs.length(); }
+func makePairs(): Pair<int>[] { return [Pair<int>(1)]; }
+
+func accepted(callable action): string {
+    try {
+        action();
+        return "accepted";
+    } catch (TypeError e) {
+        return "rejected";
+    }
+}
+
+export func directResults(): list<bool> {
+    any ints = [1, 2];
+    any words = ["a"];
+    int[] typed = [1];
+    list<int> spelled = [1];
+    return [
+        ints instanceof int[],
+        words instanceof int[],
+        typed instanceof int[],
+        spelled instanceof int[],
+        typed instanceof list<int>,
+        ints instanceof ?int[],
+        [[1]] instanceof list<int[]>,
+        ints instanceof int[] | string,
+        "s" instanceof int[] | string,
+        {"a": [1]} instanceof dict<string, int[]>,
+        [Marker()] instanceof Marker[],
+        ints instanceof Marker[],
+    ];
+}
+
+export func genericResults(): list<bool> {
+    return [
+        isType<int[]>([1, 2, 3]),
+        isType<int[]>(["a"]),
+        isType<string[]>([1]),
+        listOf<int>([1]),
+        listOf<int>(["a"]),
+        listOf<int[]>([[1]]),
+        listOf<int[]>([["a"]]),
+        deepListOf<int>([[1]]),
+        deepListOf<string>([[1]]),
+        arrayOf<int>([1]),
+        arrayOf<string>([1]),
+        arrayOf<int[]>([[1]]),
+        orString<int[]>([1]),
+        orString<int[]>("x"),
+        orString<int[]>(3),
+        dictOf<int[]>({"a": [1]}),
+        dictOf<int[]>({"a": ["z"]}),
+    ];
+}
+
+export func aliasResults(): list<any> {
+    any flat = [1];
+    any rows = [[1]];
+    return [
+        flat instanceof Ints[],
+        rows instanceof Ints[],
+        [1, null] instanceof MaybeInt[],
+        accepted(func(): void { countRows(flat); }),
+        countRows([[1], [2, 3]]),
+        countMaybe([1, null]),
+    ];
+}
+
+export func classResults(): list<bool> {
+    let probe = Probe<int[]>([[1]]);
+    let sub = SubProbe<int>([1]);
+    let closure = func(any value): bool { return isType<int[]>(value); };
+    return [
+        probe.built,
+        probe.holds([1]),
+        probe.holds(["a"]),
+        sub.built,
+        sub.holds(1),
+        sub.holdsRows([1]),
+        sub.holdsRows(["a"]),
+        closure([1]),
+        closure(["a"]),
+    ];
+}
+
+export func genericElementResults(): list<any> {
+    any good = [Pair<int>(1)];
+    any wrong = [Pair<string>("s")];
+    let rack = Rack();
+    rack.items = [Pair<string>("a")];
+    Pair<int>[] local = [Pair<int>(1), Pair<int>(2)];
+    return [
+        countPairs(local),
+        makePairs().length(),
+        rack.items.length(),
+        (good as Pair<int>[]).length(),
+        good instanceof Pair<int>[],
+        good instanceof Pair<string>[],
+        isType<Pair<int>[]>(good),
+        accepted(func(): void { countPairs(wrong); }),
+        accepted(func(): void { let cast = wrong as Pair<int>[]; }),
+        [[1]] instanceof list<int>[],
+        [1] instanceof list<int>[],
+    ];
+}

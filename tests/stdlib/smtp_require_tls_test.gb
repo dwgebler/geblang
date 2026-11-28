@@ -1,0 +1,68 @@
+/**
+ * @title SMTP requires TLS by default
+ * @summary requireTLS defaults to true: an unencrypted session to a remote
+ * host fails before sending, while loopback hosts are exempt. The option
+ * must be a bool and the mailer transport exposes it as withRequireTLS.
+ */
+import test;
+import smtp;
+import mailer;
+import sockets;
+import sys;
+
+int deliveries = 0;
+
+func plainSmtp(sockets.Socket conn): void {
+    conn.write("220 fake ESMTP\r\n");
+    bool inData = false;
+    for (raw in conn) {
+        let line = (raw as string).trimEnd();
+        if (inData) {
+            if (line == ".") {
+                inData = false;
+                deliveries += 1;
+                conn.write("250 queued\r\n");
+            }
+            continue;
+        }
+        let verb = line.split(" ")[0].upper();
+        if (verb == "DATA") {
+            inData = true;
+            conn.write("354 go ahead\r\n");
+        } else if (verb == "QUIT") {
+            conn.write("221 bye\r\n");
+            break;
+        } else {
+            conn.write("250 ok\r\n");
+        }
+    }
+    conn.close();
+}
+
+class SmtpRequireTlsTest extends test.Test {
+    @test
+    func loopbackIsExemptUnderTheDefaults(): void {
+        deliveries = 0;
+        let server = sockets.serve("127.0.0.1", 0, plainSmtp);
+        let port = (server.localAddr().split(":")[1] as string) as int;
+        let res = smtp.send({"host": "127.0.0.1", "port": port}, {"from": "a@example.com", "to": "b@example.com", "subject": "s", "text": "t"});
+        sys.sleep(50 as int);
+        server.close();
+        this.assertTrue(res["ok"] as bool);
+        this.assertEquals(1, deliveries);
+    }
+
+    @test
+    func requireTLSMustBeABool(): void {
+        this.assertThrows(func(): void {
+            smtp.send({"host": "127.0.0.1", "port": 1, "requireTLS": "no"}, {"from": "a@example.com", "to": "b@example.com", "subject": "s", "text": "t"});
+        }, "config.requireTLS must be bool");
+    }
+
+    @test
+    func transportExposesTheOption(): void {
+        let transport = mailer.smtpTransport("mail.example.com", 587, "u", "p");
+        this.assertEquals(true, transport.toDict()["requireTLS"]);
+        this.assertEquals(false, transport.withRequireTLS(false).toDict()["requireTLS"]);
+    }
+}

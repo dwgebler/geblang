@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.7.1
+
+- Test Explorer and the "Run all tests" code lens recognise every test class
+  `geblang test` runs, including subclasses of another test class in the same
+  file and classes with `@test` methods that extend an imported test suite.
+- `@test` methods of a class that does not extend a test class are no longer
+  listed under the test class above it.
+
 ## 1.7.0
 
 - Geblang 1.42.0 support, including image drawing, text, fonts and barcode

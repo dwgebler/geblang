@@ -49,6 +49,28 @@ let names = dir(math);          # ok: list a module's members
 let h = reflect.module("math"); # ok: introspect by name string
 ```
 
+A module's members are values, even though the module itself is not. Any
+function of a built-in module (`math.round`, `io.println`, `db.open`,
+`sys.onSignal`) and any class it exports (`http.Response`) can be stored,
+passed to another function or module, and called later. Calling the value
+behaves exactly like calling the member directly, including named arguments:
+
+```gb
+import io;
+import math;
+import collections;
+
+let round = math.round;
+io.println(round(value: 2.5));                      # 3
+io.println([1.0, 4.0, 9.0].map(math.sqrt));         # [1, 2, 3]
+let group = collections.groupBy;
+io.println(group([1, 2, 3], (int x) => x % 2));     # {0: [2], 1: [1, 3]}
+```
+
+`from X import Y` binds the same values. `ext.call` and `ext.callWithOptions`
+pass their named arguments on to the foreign function, so they accept named
+arguments only in a direct call.
+
 ## Selective imports
 
 `from X import Y` binds named symbols from a module into the current

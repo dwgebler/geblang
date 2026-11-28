@@ -12,7 +12,7 @@ class FromImportTest extends test.Test {
     @test
     func bindsSingleNativeFunction(): void {
         let h = passwordHash("hunter2");
-        this.assertTrue(h.startsWith("$2y$"));
+        this.assertTrue(h.startsWith("$argon2id$"));
     }
 
     @test

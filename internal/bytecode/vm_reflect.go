@@ -143,6 +143,11 @@ func (vm *VM) reflectNativeCall(fn string, args []runtime.Value) (runtime.Value,
 			values = append(values, entry)
 		}
 		return &runtime.List{Elements: values}, nil
+	case "isBuiltin":
+		if len(args) != 1 {
+			return nil, fmt.Errorf("reflect.isBuiltin expects class")
+		}
+		return reflectIsBuiltinValue(args[0])
 	case "parentClass":
 		if len(args) != 1 {
 			return nil, fmt.Errorf("reflect.parentClass expects class")
@@ -446,8 +451,10 @@ func (vm *VM) reflectLookupNativeCall(fn string, args []runtime.Value) (runtime.
 				if canonical == "" {
 					canonical = module.Name
 				}
-				if builtin, found := vm.builtinValue(canonical, exportName.Value); found {
-					return builtin, nil
+				if builtin, found := vm.nativeMemberValue(canonical, exportName.Value); found {
+					if _, isFn := builtin.(runtime.Function); isFn {
+						return builtin, nil
+					}
 				}
 			}
 			return runtime.Null{}, nil
@@ -1637,37 +1644,11 @@ func (vm *VM) reflectFieldsResult(target runtime.Value, metadata runtime.ClassMe
 			// Route through the class's home chunk so the field type strings match the class-value path (the runtime.Class.Fields fallback below loses them).
 			return vm.moduleLoader.FieldsForModuleClass(bc)
 		} else if len(instance.Class.Fields) > 0 {
-			entries := make([]runtime.Value, 0, len(instance.Class.Fields))
-			for _, field := range instance.Class.Fields {
-				fieldType := "any"
-				nullable := false
-				if field.Type != nil {
-					fieldType = field.Type.String()
-					nullable = field.Type.Nullable
-				}
-				dictEntries := map[string]runtime.DictEntry{
-					native.DictKey(runtime.String{Value: "name"}):       {Key: runtime.String{Value: "name"}, Value: runtime.String{Value: field.Name}},
-					native.DictKey(runtime.String{Value: "type"}):       {Key: runtime.String{Value: "type"}, Value: runtime.String{Value: fieldType}},
-					native.DictKey(runtime.String{Value: "nullable"}):   {Key: runtime.String{Value: "nullable"}, Value: runtime.Bool{Value: nullable}},
-					native.DictKey(runtime.String{Value: "hasDefault"}): {Key: runtime.String{Value: "hasDefault"}, Value: runtime.Bool{Value: field.Default != nil}},
-				}
-				// Cross-chunk reflection: decorators ride along as runtime metadata persisted at construction; render on the same shape as the bytecode-class path.
-				if len(field.DecoratorMeta) > 0 {
-					decValues := make([]runtime.Value, 0, len(field.DecoratorMeta))
-					for _, dec := range field.DecoratorMeta {
-						resolved, err := vm.resolveDecorator(dec, instance.Class.Module)
-						if err != nil {
-							return nil, err
-						}
-						decValues = append(decValues, decoratorMetadataDict(resolved))
-					}
-					key := runtime.String{Value: "decorators"}
-					dictEntries[native.DictKey(key)] = runtime.DictEntry{Key: key, Value: &runtime.List{Elements: decValues}}
-				}
-				entries = append(entries, runtime.DictFromEntries(dictEntries, nil))
-			}
-			return &runtime.List{Elements: entries}, nil
+			return vm.runtimeClassFieldEntries(instance.Class)
 		}
+	}
+	if class, ok := target.(*runtime.Class); ok && class != nil && len(class.Fields) > 0 {
+		return vm.runtimeClassFieldEntries(class)
 	}
 	// Pull type info from the chunk's class table when reachable
 	// (BytecodeClass / DecoratorTarget / string-name).
@@ -1709,15 +1690,17 @@ func (vm *VM) reflectFieldsResult(target runtime.Value, metadata runtime.ClassMe
 			if i < len(classInfo.FieldDocs) && classInfo.FieldDocs[i] != "" {
 				doc = runtime.String{Value: classInfo.FieldDocs[i]}
 			}
+			hasDefault := (i < len(classInfo.FieldDefaults) && classInfo.FieldDefaults[i] >= 0) ||
+				(i < len(classInfo.FieldDefaultFuncs) && classInfo.FieldDefaultFuncs[i] >= 0)
 			fieldDict := map[string]runtime.DictEntry{
 				native.DictKey(runtime.String{Value: "name"}):       {Key: runtime.String{Value: "name"}, Value: runtime.String{Value: name}},
 				native.DictKey(runtime.String{Value: "type"}):       {Key: runtime.String{Value: "type"}, Value: runtime.String{Value: fieldType}},
 				native.DictKey(runtime.String{Value: "nullable"}):   {Key: runtime.String{Value: "nullable"}, Value: runtime.Bool{Value: nullable}},
-				native.DictKey(runtime.String{Value: "hasDefault"}): {Key: runtime.String{Value: "hasDefault"}, Value: runtime.Bool{Value: false}},
+				native.DictKey(runtime.String{Value: "hasDefault"}): {Key: runtime.String{Value: "hasDefault"}, Value: runtime.Bool{Value: hasDefault}},
 				native.DictKey(runtime.String{Value: "doc"}):        {Key: runtime.String{Value: "doc"}, Value: doc},
 			}
+			decValues := []runtime.Value{}
 			if i < len(classInfo.FieldDecorators) {
-				decValues := make([]runtime.Value, 0, len(classInfo.FieldDecorators[i]))
 				for _, dec := range classInfo.FieldDecorators[i] {
 					resolved, err := vm.resolveDecorator(dec, vm.moduleName)
 					if err != nil {
@@ -1725,9 +1708,9 @@ func (vm *VM) reflectFieldsResult(target runtime.Value, metadata runtime.ClassMe
 					}
 					decValues = append(decValues, decoratorMetadataDict(resolved))
 				}
-				key := runtime.String{Value: "decorators"}
-				fieldDict[native.DictKey(key)] = runtime.DictEntry{Key: key, Value: &runtime.List{Elements: decValues}}
 			}
+			decoratorsKey := runtime.String{Value: "decorators"}
+			fieldDict[native.DictKey(decoratorsKey)] = runtime.DictEntry{Key: decoratorsKey, Value: &runtime.List{Elements: decValues}}
 			entries = append(entries, fieldEntry{name: name, dict: runtime.DictFromEntries(fieldDict, nil)})
 		}
 		// Sort alphabetically by name to match the evaluator's ordering.
@@ -1766,6 +1749,13 @@ func (vm *VM) resolveScopedClass(name, module string) runtime.Value {
 		}
 		if class, ok := vm.classValueInModule(prefix, name[dot+1:]); ok {
 			return class
+		}
+		if members, ok := vm.statefulNative.(nativeMemberValuer); ok {
+			if class, found := members.NativeMemberValue(prefix, name[dot+1:]); found {
+				if _, isClass := class.(*runtime.Class); isClass {
+					return class
+				}
+			}
 		}
 		return runtime.Null{}
 	}
@@ -2111,4 +2101,53 @@ func copyMetadataValue(value runtime.Value) runtime.Value {
 		return &runtime.List{Elements: elements}
 	}
 	return value
+}
+
+// runtimeClassFieldEntries renders reflect.fields for a class known only as a runtime.Class (built-in or cross-chunk).
+func (vm *VM) runtimeClassFieldEntries(class *runtime.Class) (runtime.Value, error) {
+	entries := make([]runtime.Value, 0, len(class.Fields))
+	for _, field := range class.Fields {
+		fieldType := "any"
+		nullable := false
+		if field.Type != nil {
+			fieldType = field.Type.String()
+			nullable = field.Type.Nullable
+		}
+		var doc runtime.Value = runtime.Null{}
+		if field.Doc != "" {
+			doc = runtime.String{Value: field.Doc}
+		}
+		decValues := make([]runtime.Value, 0, len(field.DecoratorMeta))
+		for _, dec := range field.DecoratorMeta {
+			resolved, err := vm.resolveDecorator(dec, class.Module)
+			if err != nil {
+				return nil, err
+			}
+			decValues = append(decValues, decoratorMetadataDict(resolved))
+		}
+		entries = append(entries, runtime.DictFromEntries(map[string]runtime.DictEntry{
+			native.DictKey(runtime.String{Value: "name"}):       {Key: runtime.String{Value: "name"}, Value: runtime.String{Value: field.Name}},
+			native.DictKey(runtime.String{Value: "type"}):       {Key: runtime.String{Value: "type"}, Value: runtime.String{Value: fieldType}},
+			native.DictKey(runtime.String{Value: "nullable"}):   {Key: runtime.String{Value: "nullable"}, Value: runtime.Bool{Value: nullable}},
+			native.DictKey(runtime.String{Value: "hasDefault"}): {Key: runtime.String{Value: "hasDefault"}, Value: runtime.Bool{Value: field.Default != nil}},
+			native.DictKey(runtime.String{Value: "doc"}):        {Key: runtime.String{Value: "doc"}, Value: doc},
+			native.DictKey(runtime.String{Value: "decorators"}): {Key: runtime.String{Value: "decorators"}, Value: &runtime.List{Elements: decValues}},
+		}, nil))
+	}
+	sort.SliceStable(entries, func(i, j int) bool {
+		a := entries[i].(runtime.Dict).EntryValue(native.DictKey(runtime.String{Value: "name"})).(runtime.String).Value
+		b := entries[j].(runtime.Dict).EntryValue(native.DictKey(runtime.String{Value: "name"})).(runtime.String).Value
+		return a < b
+	})
+	return &runtime.List{Elements: entries}, nil
+}
+
+func reflectIsBuiltinValue(value runtime.Value) (runtime.Value, error) {
+	switch class := value.(type) {
+	case *runtime.Class:
+		return runtime.Bool{Value: runtime.IsBuiltinClass(class)}, nil
+	case runtime.BytecodeClass, runtime.DecoratorTarget:
+		return runtime.Bool{Value: false}, nil
+	}
+	return nil, fmt.Errorf("reflect.isBuiltin expects class, got %s", value.TypeName())
 }

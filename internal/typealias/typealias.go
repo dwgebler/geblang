@@ -3,6 +3,7 @@ package typealias
 
 import (
 	"strings"
+	"unicode"
 
 	"geblang/internal/ast"
 	"geblang/internal/parser"
@@ -12,6 +13,16 @@ const maxDepth = 16
 
 // Lookup returns the target type source of an alias reference, or false when name is not an alias.
 type Lookup func(name string) (string, bool)
+
+// ApplyReferenceModifiers applies a reference's `?` and `[]` to its resolved target; `X[]` over a list, nullable or union X wraps it rather than merging flags.
+func ApplyReferenceModifiers(resolved, ref *ast.TypeRef) *ast.TypeRef {
+	if ref.ListAlias && (resolved.ListAlias || resolved.Nullable || resolved.Operator != "") {
+		return &ast.TypeRef{Token: ref.Token, Name: "list", Nullable: ref.Nullable, Arguments: []*ast.TypeRef{resolved}}
+	}
+	resolved.Nullable = resolved.Nullable || ref.Nullable
+	resolved.ListAlias = resolved.ListAlias || ref.ListAlias
+	return resolved
+}
 
 // Expand substitutes every alias reference in ref, recursively, leaving other names untouched.
 func Expand(ref *ast.TypeRef, lookup Lookup) *ast.TypeRef {
@@ -36,15 +47,13 @@ func expand(ref *ast.TypeRef, lookup Lookup, depth int) *ast.TypeRef {
 		if parsed, err := parser.ParseTypeRef(target); err == nil {
 			resolved := *expand(parsed, lookup, depth+1)
 			resolved.Token = ref.Token
-			resolved.Nullable = resolved.Nullable || ref.Nullable
-			resolved.ListAlias = resolved.ListAlias || ref.ListAlias
 			if len(resolved.Arguments) == 0 && len(ref.Arguments) > 0 && resolved.Operator == "" {
 				resolved.Arguments = make([]*ast.TypeRef, len(ref.Arguments))
 				for i, arg := range ref.Arguments {
 					resolved.Arguments[i] = expand(arg, lookup, depth)
 				}
 			}
-			return &resolved
+			return ApplyReferenceModifiers(&resolved, ref)
 		}
 	}
 	var args []*ast.TypeRef
@@ -65,12 +74,19 @@ func expand(ref *ast.TypeRef, lookup Lookup, depth int) *ast.TypeRef {
 	return &out
 }
 
+func namesAnyAlias(source string, lookup Lookup) bool {
+	for _, name := range strings.FieldsFunc(source, func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) && r != '_' }) {
+		if _, ok := lookup(name); ok {
+			return true
+		}
+	}
+	return false
+}
+
 // ExpandString expands aliases inside a type source string; unparsable input is returned unchanged.
 func ExpandString(source string, lookup Lookup) string {
-	if !strings.ContainsRune(source, '.') {
-		if _, ok := lookup(source); !ok {
-			return source
-		}
+	if !strings.ContainsRune(source, '.') && !namesAnyAlias(source, lookup) {
+		return source
 	}
 	ref, err := parser.ParseTypeRef(source)
 	if err != nil {
@@ -140,15 +156,13 @@ func (s *programScope) canonicalize(ref *ast.TypeRef, depth int) *ast.TypeRef {
 	} else if local, ok := s.local[strings.ToLower(ref.Name)]; ok {
 		resolved := *s.canonicalize(local, depth+1)
 		resolved.Token = ref.Token
-		resolved.Nullable = resolved.Nullable || ref.Nullable
-		resolved.ListAlias = resolved.ListAlias || ref.ListAlias
 		if len(resolved.Arguments) == 0 && len(ref.Arguments) > 0 && resolved.Operator == "" {
 			resolved.Arguments = make([]*ast.TypeRef, len(ref.Arguments))
 			for i, arg := range ref.Arguments {
 				resolved.Arguments[i] = s.canonicalize(arg, depth)
 			}
 		}
-		return &resolved
+		return ApplyReferenceModifiers(&resolved, ref)
 	} else if s.declared[ref.Name] {
 		if s.canonical != "" {
 			out.Name = s.canonical + "." + ref.Name

@@ -203,9 +203,16 @@ a named argument is typed only when every overload agrees on its parameter type.
 Only literals are typed this way: an `int` variable passed or assigned where a
 `float` is declared is a `TypeError`. Literals are not typed for a variadic
 parameter, an enum method's parameter, or a named argument to a generic `T`
-parameter. On the bytecode VM, a call to a closure value, or to a function,
-constructor, or method of another module (including a `parent` call into it),
-does not type the literal and rejects the `int`.
+parameter. Calls whose target is only known when the program runs (a closure
+value, or a function, constructor, method or `parent` call into another module)
+type literals the same way.
+
+A literal typed as `float` is rounded to the nearest float, so
+`float f = 9007199254740993;` stores 2^53, the nearest float. A literal outside
+float range is an error rather than infinity: `geblang check` and the compiler
+report `integer literal ... is too large for float`, and a call the checker
+cannot see through raises `TypeError` when it runs. Write the value as a float
+literal or cast explicitly when you mean it.
 
 Because `/` is true division, its result is a `decimal` (or `float`) even when it
 divides evenly, so `int n = a / b` is a compile-time error. Use `//` (floor
@@ -498,7 +505,10 @@ io.println("got a ${typeof(u)}");  # "got a User"
 and a generic class's recorded arguments. For example, `["bad"] as list<int>`
 raises `TypeError`, as does casting a `Box<string>` instance to `Box<int>`.
 Successful instance casts preserve identity. `?int[]` means a nullable list of
-integers; `list<?int>` permits null elements instead.
+integers; `list<?int>` permits null elements instead. `T[]` is the same type
+as `list<T>` everywhere a type is written, including `instanceof` and explicit
+type arguments: `isType<int[]>([1, 2])` and `[1] instanceof int[]` are true.
+The element keeps its own type arguments, so `Box<int>[]` is `list<Box<int>>`.
 
 Class identity includes its declaring module. Import aliases and re-exported
 classes retain that identity; an unrelated class with the same name does not
@@ -803,6 +813,36 @@ helpers; the value in memory is `bytes`.
 | Concatenation | `+` operator | `bytes.concat([a, b])` |
 | Conversion | `value as string` | `.toString()` (UTF-8 decode) / `.toHex()` / `.toBase64()` |
 
+## Built-in object types
+
+Some standard-library functions return objects that are neither classes you
+declare nor primitives: streams, buffers, readers and loggers. Each has a type
+name exported by its module, usable anywhere a type is written (variables,
+parameters, return types, fields, `instanceof` and casts):
+
+| Type | Returned by |
+|------|-------------|
+| `io.IOStream` | `io.memory`, `io.stdout`, `io.stderr`, `io.stdin` |
+| `io.IOBuffer` | `io.buffer` |
+| `io.IOCapture` | `io.captureStdout`, `io.captureStderr` |
+| `json.JsonReader`, `yaml.YamlReader`, `xml.XmlReader`, `csv.CsvReader` | each module's `reader` |
+| `log.Logger` | `log.stdout`, `log.stderr`, `log.file`, `log.toStream`, `log.custom`, `log.syslog` |
+
+```gb
+import io;
+import log;
+
+func save(io.IOStream out, log.Logger logger): void {
+    io.writeln(out, "saved");
+    logger.info("saved");
+}
+```
+
+A value of another kind fails the check like any other mismatch: assigning
+an `io.IOBuffer` to an `io.IOStream` is a `TypeError`. The `streams` module's
+wrappers (`streams.memory()` and friends) are a separate class,
+`streams.IOStream`, even though `typeof` names both `IOStream`.
+
 ## Type Aliases
 
 ```gb
@@ -814,7 +854,9 @@ type IntList = int[];
 Aliases document intent but do not create distinct runtime types. An alias
 means exactly its target everywhere a type is written, including `instanceof`
 and `as`, and an alias declared without type arguments can be given some:
-`type Rows = list;` makes `Rows<int>` mean `list<int>`.
+`type Rows = list;` makes `Rows<int>` mean `list<int>`. A `[]` suffix makes a
+list of the alias's target, so `IntList[]` is `list<int[]>` and, with
+`type MaybeInt = ?int;`, `MaybeInt[]` is `list<?int>`.
 
 An alias is private to the module that declares it. Use `export type` to make
 an alias available to importers (see Modules And Packages).

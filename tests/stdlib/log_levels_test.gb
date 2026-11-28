@@ -1,0 +1,75 @@
+/**
+ * @title Logger minimum levels
+ * @summary A {"level": ...} option on each logger constructor, setLevel and
+ * level() control which events a logger writes; debug < info < warn < error.
+ */
+import test;
+import log;
+import io;
+import streams;
+
+class Collect {
+    list<string> seen = [];
+
+    func handle(string level, string message, dict<string, any> fields): void {
+        this.seen.push(level + ":" + message);
+    }
+}
+
+class LogLevelsTest extends test.Test {
+    func lines(any memory): int {
+        return (memory.toString() as string).trim().split("\n").filter((string l) => l != "").length;
+    }
+
+    @test
+    func defaultWritesEverything(): void {
+        let memory = streams.memory();
+        log.Logger logger = log.toStream(memory);
+        this.assertEquals("debug", logger.level());
+        logger.debug("d");
+        logger.error("e");
+        this.assertEquals(2, this.lines(memory));
+    }
+
+    @test
+    func levelOptionDropsLowerEvents(): void {
+        let handler = Collect();
+        log.Logger logger = log.custom(handler, {"level": "warn"});
+        logger.debug("d");
+        logger.info("i");
+        logger.warn("w");
+        log.error(logger, "e");
+        this.assertEquals(["warn:w", "error:e"], handler.seen);
+    }
+
+    @test
+    func setLevelChangesALiveLogger(): void {
+        let handler = Collect();
+        log.Logger logger = log.custom(handler, {"level": "error"});
+        logger.info("before");
+        logger.setLevel("INFO");
+        this.assertEquals("info", logger.level());
+        logger.info("after");
+        this.assertEquals(["info:after"], handler.seen);
+    }
+
+    @test
+    func fileLoggerTakesOptions(): void {
+        let path = io.tempDir() + "/log_levels_test.log";
+        log.Logger logger = log.file(path, {"level": "info"});
+        logger.debug("dropped");
+        logger.info("kept");
+        logger.close();
+        let text = io.readText(path);
+        io.remove(path);
+        this.assertTrue(text.contains("kept"));
+        this.assertFalse(text.contains("dropped"));
+    }
+
+    @test
+    func unknownLevelsAreRejected(): void {
+        this.assertThrows(func(): void { log.stdout({"level": "loud"}); }, "options.level must be debug, info, warn or error");
+        log.Logger logger = log.toStream(streams.memory());
+        this.assertThrows(func(): void { logger.setLevel("trace"); }, "level must be debug, info, warn or error");
+    }
+}

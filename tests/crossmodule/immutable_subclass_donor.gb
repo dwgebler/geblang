@@ -1,0 +1,28 @@
+module immutable_subclass_donor;
+
+@immutable
+export class Shape {
+    string name;
+
+    func Shape(string name) {
+        this.name = name;
+    }
+}
+
+@immutable
+export class Marker {
+    int id = 0;
+}
+
+export class Square extends Shape {
+    int side;
+
+    func Square(int side) {
+        parent("square");
+        this.side = side;
+    }
+}
+
+export func square(int side): Square {
+    return Square(side);
+}

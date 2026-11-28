@@ -87,9 +87,12 @@ let response = await async.timeout(ahttp.get(url), 2000);
 ## Cancellation
 
 A task can be cancelled with `async.cancel(task)` or `task.cancel()`. After
-cancellation, `task.cancelled` is `true` and any `await` returns a sentinel
-error. Long-running work should check periodically (for example by `await`-ing
-short sleeps) to allow cancellation to take effect.
+cancellation, `task.cancelled` is `true` and awaiting the task raises
+`CancelledError` ("task cancelled", a `RuntimeError` subclass). Inside the
+task, the `await` it is blocked in, and any later one, raises the same error,
+so its `catch`, `finally` and `defer` blocks run. Code that never awaits runs
+to completion; await between steps of long work so cancellation can stop it.
+See [Cancellation](../09-async-generators.md#cancellation).
 
 ```gb
 let job = async.run(func(): int {

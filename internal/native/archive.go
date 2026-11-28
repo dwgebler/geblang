@@ -124,6 +124,7 @@ func archiveEntryDict(name string, data []byte, isDir bool, size int64) runtime.
 	put("data", runtime.Bytes{Value: data})
 	put("isDir", runtime.Bool{Value: isDir})
 	put("size", runtime.NewInt64(size))
+	put("safeName", runtime.Bool{Value: archiveNameIsSafe(name, isDir)})
 	return runtime.DictFromEntries(entries, nil)
 }
 

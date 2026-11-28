@@ -7,7 +7,7 @@ Import `reflect` for runtime metadata:
 - decorators: `decorators`, `hasDecorator`, `decorator`
 - functions: `function`, `parameters`, `returnType`, `returnClass`, `doc`, `docs`
 - classes: `class`, `fields`, `methods`, `staticMethods`, `parent`,
-  `parentClass`, `interfaces`, `constructors`, `typeBindings`
+  `parentClass`, `isBuiltin`, `interfaces`, `constructors`, `typeBindings`
 - interfaces: `interfaceMethods`, `interfaceParents`
 - modules: `module`, `exports`
 - method lookup: `method`, `staticMethod`
@@ -120,6 +120,11 @@ Optional lifecycle hooks are called when present:
 - `setup()` before each selected test method
 - `teardown()` after each selected test method
 
+Each test method runs on a newly constructed instance, so fields set by one
+test are not seen by another; `setupClass` and `teardownClass` run on their
+own instance and share state with the tests through `static` fields (see
+[Testing](../10-testing.md#setup-and-teardown)).
+
 Use `@tag("name")` to group tests and pass `{"tags": ["name"]}` to `test.run`
 to run only matching methods.
 
@@ -157,6 +162,10 @@ io.println(result["failed"]);
 let fast = test.run(MathTest, {"tags": ["fast"]});
 io.println(fast["total"]);
 ```
+
+`test.run()` accepts any class that extends `test.Test`, including one
+imported from another module and a local subclass of one; its methods run in
+the order described in [Which classes and methods run](../10-testing.md#which-classes-and-methods-run).
 
 `test.run()` returns a dictionary:
 
@@ -225,7 +234,7 @@ failure, and the test runner records the thrown error as a failed test.
 | `assertGreaterThanOrEqual(expected, actual)` | Ordered numeric or string comparison |
 | `assertLessThan(expected, actual)` | Ordered numeric or string comparison |
 | `assertLessThanOrEqual(expected, actual)` | Ordered numeric or string comparison |
-| `assertThrows(callable)` / `assertThrows(callable, substring)` | Fails unless the no-arg callable raises; the optional `substring` must appear in the error message |
+| `assertThrows(callable)` / `assertThrows(callable, substring)` | Fails unless the no-arg callable raises; the optional `substring` must appear in the thrown error's `Class: message` text (for example `ValueError: bad value`), never its stack trace |
 | `assertThrowsOf(callable, classOrName)` / `assertThrowsOf(callable, classOrName, substring)` | Fails unless the no-arg callable raises an error whose class matches (walking the parent chain); pass either a class value or a class name string |
 | `fail()` / `fail(message)` | Fails immediately |
 

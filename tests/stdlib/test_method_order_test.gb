@@ -1,0 +1,40 @@
+/**
+ * @title Test methods run in declaration order
+ * @summary A class's @test methods run in source order, then the methods it
+ * inherits, in their own class's source order. test.run accepts a class
+ * from another module, and a local subclass inherits its tests.
+ */
+import test;
+import test_method_order_donor as donor;
+
+class LocalOrdered extends donor.BaseSuite {
+    @test
+    func local(): void { donor.Trail.steps.push("local"); }
+}
+
+class TestMethodOrderTest extends test.Test {
+    @test
+    func ownThenInheritedInSourceOrder(): void {
+        for (int round in range(0, 5)) {
+            donor.Trail.steps = [];
+            let result = test.run(donor.OrderedSuite);
+            this.assertEquals(10, result["passed"]);
+            this.assertEquals(["mango", "banana", "kiwi", "cherry", "apricot", "fig", "date", "zucchini", "base.zebra", "base.apple"], donor.Trail.steps);
+        }
+    }
+
+    @test
+    func localSubclassOfImportedSuite(): void {
+        donor.Trail.steps = [];
+        let result = test.run(LocalOrdered);
+        this.assertEquals(3, result["passed"]);
+        this.assertEquals(["local", "base.zebra", "base.apple"], donor.Trail.steps);
+    }
+
+    @test
+    func importedSuiteFailuresAreReported(): void {
+        let result = test.run(donor.FailingSuite);
+        this.assertEquals([1, 1], [result["passed"], result["failed"]]);
+        this.assertContains((result["failures"] as list<any>)[0] as string, "fails");
+    }
+}

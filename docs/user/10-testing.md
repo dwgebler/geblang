@@ -6,6 +6,22 @@ and mark methods with the `@test` decorator. The CLI command `geblang test`
 discovers `*_test.gb` files, instantiates each test class, and runs every
 `@test` method.
 
+## Which classes and methods run
+
+`geblang test` runs every class declared in a test file that descends from
+`test.Test`, directly or through other classes. The parent can be in the same
+file or imported from another module (`import suites;` then
+`class OrderTest extends suites.DatabaseSuite`), so a shared base class can
+carry common tests and setup. A base class runs only where it is declared:
+an imported base is not run on its own by the files that extend it, while a
+base declared in the test file itself is run like any other test class.
+
+A class runs its own `@test` methods in the order they appear in the source,
+then the `@test` methods it inherits, in their declaring class's source
+order. Each still gets a fresh instance (see
+[Setup and teardown](#setup-and-teardown)), so the order is only visible in
+output and side effects outside the instance.
+
 Tests run on the bytecode VM by default, the same backend `geblang build`
 ships, so a test that passes cannot hide a VM-only regression. See "Which
 backend runs your tests" below for the runtime flag and the escape hatch for
@@ -188,6 +204,33 @@ class DatabaseTest extends test.Test {
     @test
     func selectsRows(): void {
         # ...
+    }
+}
+```
+
+Every `@test` method runs on a new instance of the class, constructed just
+before its `setup`, so fields set by one test are never seen by the next.
+Tests therefore do not depend on the order they run in. `setupClass` and
+`teardownClass` run on an instance of their own; to share something they
+prepare, such as a connection opened once for the whole class, keep it in a
+`static` field:
+
+```gb
+class SharedConnectionTest extends test.Test {
+    static ?db.Connection conn = null;
+
+    func setupClass(): void {
+        SharedConnectionTest.conn = db.Connection("sqlite", ":memory:");
+    }
+
+    func teardownClass(): void {
+        (SharedConnectionTest.conn as db.Connection).close();
+    }
+
+    @test
+    func queries(): void {
+        let conn = SharedConnectionTest.conn as db.Connection;
+        this.assertEquals(2, conn.queryOne("select 1 + 1 as n")["n"]);
     }
 }
 ```

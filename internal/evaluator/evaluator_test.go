@@ -4743,15 +4743,15 @@ import test;
 
 class MathTest extends test.Test {
     int value = 0;
-    int classSetup = 0;
-    int classTeardown = 0;
+    static int classSetup = 0;
+    static int classTeardown = 0;
 
     func setupClass(): void {
-        this.classSetup = this.classSetup + 1;
+        MathTest.classSetup = MathTest.classSetup + 1;
     }
 
     func teardownClass(): void {
-        this.classTeardown = this.classTeardown + 1;
+        MathTest.classTeardown = MathTest.classTeardown + 1;
     }
 
     func setup(): void {
@@ -4786,7 +4786,7 @@ class MathTest extends test.Test {
         this.assertLessThan(5, 4);
         this.assertLessThanOrEqual(4, 4);
         this.equal(this.value, 10);
-        this.equal(this.classSetup, 1);
+        this.equal(MathTest.classSetup - MathTest.classTeardown, 1);
     }
 
     @tag("slow")

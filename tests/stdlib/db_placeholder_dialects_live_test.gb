@@ -1,0 +1,66 @@
+/**
+ * @title Placeholder binding respects SQL dialect syntax
+ * @summary PostgreSQL :: casts, dollar-quoted strings and E'' escapes, and
+ *          MySQL # comments and backslash escapes, are left alone by the
+ *          placeholder binder, ?? sends a literal ? for PostgreSQL's
+ *          JSONB operators, and a list binds as a PostgreSQL array. Gated on
+ *          GEBLANG_PG_DSN / GEBLANG_MYSQL_DSN.
+ */
+import test;
+import sys;
+import db;
+
+class DbPlaceholderDialectsLiveTest extends test.Test {
+    func dsn(string name): string {
+        return sys.getenv(name) ?? "";
+    }
+
+    func first(db.Connection conn, string sql, any params): dict<string, any> {
+        return conn.query(sql, params).toList()[0] as dict<string, any>;
+    }
+
+    @test
+    func postgresSyntax(): void {
+        let dsn = this.dsn("GEBLANG_PG_DSN");
+        if (dsn == "") {
+            this.skip("GEBLANG_PG_DSN unset");
+            return;
+        }
+        let conn = db.Connection("postgres", dsn);
+        this.assertEquals(7, conn.query("select '7'::int as n").toList()[0]["n"]);
+        this.assertEquals(42, this.first(conn, "select :id::int + 1 as n", {"id": "41"})["n"]);
+        this.assertEquals(5, this.first(conn, "select ?::int as n", ["5"])["n"]);
+        this.assertEquals(" :not ", conn.query("select $tag$ :not $tag$ as s").toList()[0]["s"]);
+        this.assertEquals(" ? :x ", conn.query("select $$ ? :x $$ as s").toList()[0]["s"]);
+        this.assertEquals(9, this.first(conn, "select $1::int as n", ["9"])["n"]);
+        let path = this.first(conn, "select 'C:\\' as p, :x::text as x", {"x": "ok"});
+        this.assertEquals(["C:\\", "ok"], [path["p"], path["x"]]);
+        let escaped = this.first(conn, "select E'it\\'s :not' as s, :y::text as y", {"y": "ok"});
+        this.assertEquals(["it's :not", "ok"], [escaped["s"], escaped["y"]]);
+        let doc = "{\"a\": 1, \"b\": 2}";
+        let jsonb = this.first(conn, "select ?::jsonb ?? 'a' as has, ?::jsonb ??| array['x', 'b'] as any, ?::jsonb ??& array['a', 'z'] as every, '??' as text", [doc, doc, doc]);
+        this.assertEquals([true, true, false, "??"], [jsonb["has"], jsonb["any"], jsonb["every"], jsonb["text"]]);
+        this.assertEquals(3, conn.query("select count(*) as n from unnest(:ids::int[]) as t", {"ids": [4, 5, 6]}).toList()[0]["n"]);
+        this.assertEquals(true, this.first(conn, "select 2 = any(?) as hit", [[1, 2, 3]])["hit"]);
+        this.assertEquals(true, this.first(conn, "select 'b' = any(:names) as hit", {"names": ["a", "b"]})["hit"]);
+        this.assertEquals(true, this.first(conn, "select 2.50::numeric = any(:prices) as hit", {"prices": [1.25, 2.50]})["hit"]);
+        this.assertEquals(true, this.first(conn, "select '{\"t\": 1}'::jsonb ??| :keys as hit", {"keys": ["s", "t"]})["hit"]);
+        this.assertThrows(func(): void { conn.query("select 1 = any(:x)", {"x": [1, "a"]}); }, "mixes int and string");
+        conn.close();
+    }
+
+    @test
+    func mysqlSyntax(): void {
+        let dsn = this.dsn("GEBLANG_MYSQL_DSN");
+        if (dsn == "") {
+            this.skip("GEBLANG_MYSQL_DSN unset");
+            return;
+        }
+        let conn = db.Connection("mysql", dsn);
+        this.assertEquals("1", this.first(conn, "select :a as a # :skipped\n", {"a": "1"})["a"]);
+        let escaped = this.first(conn, "select 'it\\'s :not' as s, :b as b", {"b": "2"});
+        this.assertEquals(["it's :not", "2"], [escaped["s"], escaped["b"]]);
+        this.assertEquals(3, conn.query("select 3 as `:col`").toList()[0][":col"]);
+        conn.close();
+    }
+}

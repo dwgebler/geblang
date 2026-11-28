@@ -1,0 +1,4 @@
+# A statically typed argument that cannot match a native parameter is an error.
+import io;
+
+io.readText(5);

@@ -249,7 +249,8 @@ io.println(reflect.className(Dog));   # Dog
 
 `reflect.fields(class)` returns one dict per declared field, sorted by name,
 each with `name`, `type`, `nullable`, `hasDefault`, `doc`, `decorators`,
-`class` and `elementClass`. A docblock (a `##` line comment or a `/** ... */`
+`class` and `elementClass`. `hasDefault` is `true` when the field declares an
+initial value, literal or computed (`int count = 0;`). A docblock (a `##` line comment or a `/** ... */`
 block) written immediately before a field is surfaced as its `doc` string;
 fields without one report `doc` as `null`:
 
@@ -317,8 +318,9 @@ io.println(reflect.interfaces(Dog));   # ["Greeter"]
 `reflect.parentClass(class)` (1.41.3) returns the parent class itself,
 resolved in the module that declares the child, so it is the right class even
 when the parent was written through an import alias or another module declares
-a class with the same name. It returns `null` for a class with no parent and
-for built-in parents such as `Error`. Walk a hierarchy with it rather than
+a class with the same name. A parent exported by a built-in module, such as
+`test.Test`, is returned as that class. It returns `null` for a class with no
+parent and for the built-in error classes such as `Error`. Walk a hierarchy with it rather than
 `reflect.class(reflect.parent(c))`:
 
 ```gb
@@ -357,8 +359,31 @@ unexported classes all resolve even when the caller is another module:
   (the generic class `Box`).
 - `elementClass` is the element class for `list<Widget>`, `set<Widget>` and
   `Widget[]`.
-- Both are `null` for primitives, `dict`, unions, function types, native
-  module classes and type parameters.
+- Both are `null` for primitives, `dict`, unions, function types and type
+  parameters.
+- A class provided by a built-in module, such as `http.Request`, resolves like
+  any other class. Use `reflect.isBuiltin(cls)` to tell it from a class
+  declared in source, for example to skip classes that have no fields of
+  their own to describe:
+
+```gb
+import http;
+import reflect;
+
+func handle(http.Request req, Order order): void {}
+
+for (dict<string, any> p in reflect.parameters(handle)) {
+    let cls = p["class"];
+    if (cls != null && !reflect.isBuiltin(cls)) {
+        io.println(reflect.className(cls));   # Order
+    }
+}
+```
+
+`reflect.isBuiltin(cls)` is `true` for classes the runtime provides (built-in
+module classes such as `http.Request`, `http.Response` and `test.Test`) and
+`false` for every class declared in Geblang source, including classes in other
+modules and in the standard library's Geblang modules such as `pathlib.Path`.
 
 ```gb
 # in shapes.gb: export class Widget { string id; }
@@ -409,6 +434,10 @@ io.println(reflect.getField(d, "missing")); # null
 field that was not declared, which is what dynamic binding code (PATCH-style
 partial updates, deserializers) needs. A declared field keeps its type: a value
 of the wrong type throws `TypeError`, exactly as a normal assignment does.
+Unlike a normal assignment, `setField` ignores immutability: it writes to an
+instance of an `@immutable` class and to a locked set-once field. Treat it as
+an escape hatch for code that builds objects, not as a way to change values
+that callers rely on staying fixed.
 
 ```gb
 reflect.setField(d, "name", "Fido");

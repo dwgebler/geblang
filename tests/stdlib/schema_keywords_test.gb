@@ -1,0 +1,96 @@
+/**
+ * @title schema.validate enforces every documented keyword
+ * @summary minimum, maximum, minLength, maxLength, minItems, maxItems and
+ * nullable are enforced alongside type, required, properties, items and enum.
+ * Bounds apply only to values of their own kind, and every violation is
+ * reported.
+ */
+import test;
+import schema;
+import schema.validator as sv;
+
+class SchemaKeywordsTest extends test.Test {
+    func errorsOf(any value, dict<string, any> rules): list<string> {
+        return schema.validate(value, rules)["errors"] as list<string>;
+    }
+
+    @test
+    func numericBoundsAreInclusiveAcrossNumericTypes(): void {
+        dict<string, any> rules = {"type": "number", "minimum": 0, "maximum": 150};
+        this.assertEquals([], this.errorsOf(0, rules));
+        this.assertEquals([], this.errorsOf(150, rules));
+        this.assertEquals([], this.errorsOf(2.5, rules));
+        this.assertEquals(["$: -1 is below minimum 0"], this.errorsOf(-1, rules));
+        this.assertEquals(["$: 150.5 is above maximum 150"], this.errorsOf(150.5, rules));
+        this.assertEquals(["$: 151 is above maximum 150"], this.errorsOf(151.0f, rules));
+        this.assertEquals([], this.errorsOf(1, {"minimum": 0.5}));
+    }
+
+    @test
+    func stringLengthCountsCodePoints(): void {
+        dict<string, any> rules = {"type": "string", "minLength": 1, "maxLength": 3};
+        this.assertEquals([], this.errorsOf("abc", rules));
+        this.assertEquals([], this.errorsOf("\u{1F600}\u{1F600}", rules));
+        this.assertEquals(["$: length 0 is below minLength 1"], this.errorsOf("", rules));
+        this.assertEquals(["$: length 4 is above maxLength 3"], this.errorsOf("abcd", rules));
+    }
+
+    @test
+    func listBoundsCountItems(): void {
+        dict<string, any> rules = {"type": "array", "minItems": 1, "maxItems": 2};
+        this.assertEquals([], this.errorsOf([1, 2], rules));
+        this.assertEquals(["$: item count 0 is below minItems 1"], this.errorsOf([], rules));
+        this.assertEquals(["$: item count 3 is above maxItems 2"], this.errorsOf([1, 2, 3], rules));
+    }
+
+    @test
+    func boundsApplyOnlyToTheirOwnKind(): void {
+        this.assertEquals([], this.errorsOf("long text", {"maximum": 1}));
+        this.assertEquals([], this.errorsOf(99, {"maxLength": 1}));
+        this.assertEquals([], this.errorsOf(true, {"minimum": 5}));
+    }
+
+    @test
+    func nullableAllowsNull(): void {
+        this.assertEquals([], this.errorsOf(null, {"type": "string", "nullable": true}));
+        this.assertEquals(["$: expected string, got null"], this.errorsOf(null, {"type": "string"}));
+        this.assertEquals(["$: expected string, got null"], this.errorsOf(null, {"type": "string", "nullable": false}));
+    }
+
+    @test
+    func everyViolationIsReportedWithItsPath(): void {
+        dict<string, any> rules = {
+            "type": "object",
+            "required": ["name", "email"],
+            "properties": {
+                "name": {"type": "string", "minLength": 1},
+                "email": {"type": "string"},
+                "age": {"type": "number", "minimum": 0},
+                "tags": {"type": "array", "items": {"type": "string", "maxLength": 2}},
+            },
+        };
+        this.assertEquals(
+            [
+                "$.name: length 0 is below minLength 1",
+                "$.email: required field is missing",
+                "$.age: -1 is below minimum 0",
+                "$.tags[1]: length 3 is above maxLength 2",
+            ],
+            this.errorsOf({"name": "", "age": -1, "tags": ["ok", "bad"]}, rules)
+        );
+    }
+
+    @test
+    func malformedBoundsAreReported(): void {
+        this.assertEquals(["$: schema.minimum must be a number"], this.errorsOf(1, {"minimum": "zero"}));
+        this.assertEquals(["$: schema.maxLength must be a non-negative int"], this.errorsOf("x", {"maxLength": -1}));
+    }
+
+    @test
+    func validatorClassUsesTheSameKeywords(): void {
+        let v = sv.of({"type": "object", "properties": {"age": {"type": "number", "maximum": 150}}});
+        this.assertFalse(v.isValid({"age": 500}));
+        this.assertEquals(["$.age: 500 is above maximum 150"], v.errors({"age": 500}));
+        this.assertEquals(["500 is above maximum 150"], v.fieldErrors({"age": 500}, "age"));
+    }
+}

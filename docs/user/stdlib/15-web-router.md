@@ -51,6 +51,21 @@ not included; read them with `parseMultipart`.
 
 ## Routing And HTTP Helpers
 
+Route paths are segments separated by `/`; a segment starting with `:` is a
+parameter that matches any single segment and is available in
+`request["params"]`. A request path matches a route with the same number of
+segments, ignoring a trailing slash (`/users/7/` matches `/users/:id`).
+
+When several routes match, the most specific one wins, whatever order they
+were registered in: at the first segment where two routes differ, a fixed
+segment beats a parameter. So `/users/me` is chosen over `/users/:id` for
+`/users/me`, and `/a/b/:y` over `/a/:x/c` for `/a/b/c`. Routes that are
+equally specific keep their registration order.
+
+A path that matches routes only for other methods answers `405 Method Not
+Allowed` with an `Allow` header listing them (`Allow: DELETE, GET`); a path
+no route matches answers `404`.
+
 ```gb
 import http;
 import web.http as wh;

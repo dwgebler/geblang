@@ -1,0 +1,66 @@
+/**
+ * @title log destinations return Logger objects
+ * @summary log.stdout/stderr/file/toStream/custom/syslog return a Logger
+ * whose info/warn/error/debug/close methods match the log module functions,
+ * which accept the Logger too.
+ */
+import test;
+import log;
+import streams;
+import json;
+
+class Collector implements log.LogInterface {
+    list<string> levels;
+
+    func Collector() {
+        this.levels = [];
+    }
+
+    func handle(string level, string message, dict<string, any> fields): void {
+        this.levels.push(level + ":" + message);
+    }
+}
+
+class LogLoggerObjectTest extends test.Test {
+    func linesOf(any buffer): list<dict<string, any>> {
+        list<dict<string, any>> out = [];
+        for (line in (buffer.toString() as string).trim().split("\n")) {
+            out.push(json.parse(line) as dict<string, any>);
+        }
+        return out;
+    }
+
+    @test
+    func methodsWriteLikeTheFunctions(): void {
+        let buffer = streams.memory();
+        let logger = log.toStream(buffer);
+        this.assertEquals("Logger", "${typeof(logger)}");
+        logger.info("started", {"port": 8080});
+        logger.warn("slow");
+        log.error(logger, "via function", {"code": 1});
+        logger.debug("detail");
+        logger.close();
+        let lines = this.linesOf(buffer);
+        this.assertEquals(["info", "warn", "error", "debug"], lines.map((dict<string, any> l) => l["level"]));
+        this.assertEquals(8080, (lines[0]["fields"] as dict<string, any>)["port"]);
+        this.assertThrows(func(): void { logger.info("after close"); }, "unknown logger handle");
+    }
+
+    @test
+    func customHandlersReceiveMethodCalls(): void {
+        let sink = Collector();
+        let logger = log.custom(sink);
+        logger.info("a");
+        logger.error("b", {"x": 1});
+        this.assertEquals(["info:a", "error:b"], sink.levels);
+    }
+
+    @test
+    func methodArgumentsAreChecked(): void {
+        let logger = log.toStream(streams.memory());
+        any notText = 5;
+        this.assertThrows(func(): void { logger.info(notText); }, "Logger.info message must be string");
+        this.assertThrows(func(): void { logger.close(1); }, "Logger.close expects no arguments");
+        logger.close();
+    }
+}

@@ -1,0 +1,31 @@
+/**
+ * @title Each test method runs on a fresh instance
+ * @summary Fields set by one @test method are not visible to the next;
+ * setupClass state reaches the tests through static fields.
+ */
+import test;
+
+class TestInstanceIsolationTest extends test.Test {
+    int hits = 0;
+    static int classSetups = 0;
+
+    func setupClass(): void {
+        TestInstanceIsolationTest.classSetups = TestInstanceIsolationTest.classSetups + 1;
+    }
+
+    func setup(): void {
+        this.hits = this.hits + 1;
+    }
+
+    @test
+    func first(): void {
+        this.hits = this.hits + 10;
+        this.assertEquals(11, this.hits);
+    }
+
+    @test
+    func second(): void {
+        this.assertEquals(1, this.hits);
+        this.assertEquals(1, TestInstanceIsolationTest.classSetups);
+    }
+}

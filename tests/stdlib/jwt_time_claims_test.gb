@@ -1,0 +1,58 @@
+/**
+ * @title jwtVerify checks exp and nbf
+ * @summary A token is valid while now < exp + leeway and now >= nbf - leeway;
+ * outside that window, or with a non-numeric exp/nbf, jwtVerify returns null.
+ * opts.now fixes the clock and opts.leewaySeconds allows for skew.
+ */
+import test;
+import crypt;
+
+class JwtTimeClaimsTest extends test.Test {
+    func verdict(dict<string, any> claims, dict<string, any> opts): bool {
+        let token = crypt.jwtSign(claims, "secret");
+        return crypt.jwtVerify(token, "secret", opts) != null;
+    }
+
+    @test
+    func expiryBoundary(): void {
+        this.assertTrue(this.verdict({"exp": 1001}, {"now": 1000}));
+        this.assertFalse(this.verdict({"exp": 1000}, {"now": 1000}));
+        this.assertFalse(this.verdict({"exp": 999}, {"now": 1000}));
+    }
+
+    @test
+    func notBeforeBoundary(): void {
+        this.assertTrue(this.verdict({"nbf": 1000}, {"now": 1000}));
+        this.assertFalse(this.verdict({"nbf": 1001}, {"now": 1000}));
+    }
+
+    @test
+    func leewayWidensBothChecks(): void {
+        this.assertTrue(this.verdict({"exp": 995}, {"now": 1000, "leewaySeconds": 10}));
+        this.assertTrue(this.verdict({"nbf": 1005}, {"now": 1000, "leewaySeconds": 10}));
+        this.assertFalse(this.verdict({"exp": 985}, {"now": 1000, "leewaySeconds": 10}));
+    }
+
+    @test
+    func claimsMustBeNumericDates(): void {
+        this.assertFalse(this.verdict({"exp": "tomorrow"}, {"now": 1000}));
+        this.assertTrue(this.verdict({"exp": 1000.5}, {"now": 999}));
+        this.assertTrue(this.verdict({"sub": "no time claims"}, {"now": 1000}));
+    }
+
+    @test
+    func defaultClockAndOtherEntryPoints(): void {
+        let expired = crypt.jwtSign({"exp": 10}, "secret");
+        this.assertNull(crypt.jwtVerify(expired, "secret"));
+        let priv = crypt.generateEcKey("P-256");
+        let token = crypt.jwtSign({"exp": 10}, priv, {"alg": "ES256"});
+        this.assertNull(crypt.jwtVerifyES256(token, crypt.publicKey(priv)));
+    }
+
+    @test
+    func badOptionsAreRejected(): void {
+        let token = crypt.jwtSign({"sub": "x"}, "secret");
+        this.assertThrows(func(): void { crypt.jwtVerify(token, "secret", {"leewaySeconds": -1}); }, "leewaySeconds must be a non-negative int");
+        this.assertThrows(func(): void { crypt.jwtVerify(token, "secret", {"now": "noon"}); }, "opts.now must be an int");
+    }
+}

@@ -401,11 +401,51 @@ async function formatDocument(document: vscode.TextDocument): Promise<vscode.Tex
 
 // ---- Code lens provider ----
 
+const classDeclaration = /^(?:export\s+)?class\s+(\w+)\s+extends\s+([\w.]+)/;
+
+// testClassNames approximates the runner's discovery: a class extending test.Test, a same-file descendant of one, or any class declaring @test methods.
+function testClassNames(lines: string[]): Set<string> {
+    const parents = new Map<string, string>();
+    const withTests = new Set<string>();
+    let current = '';
+    for (const line of lines) {
+        const trimmed = line.trim();
+        const match = classDeclaration.exec(trimmed);
+        if (match) {
+            current = match[1];
+            parents.set(current, match[2]);
+        } else if (/^(?:export\s+)?class\s+\w+/.test(trimmed)) {
+            current = '';
+        } else if (trimmed === '@test' && current) {
+            withTests.add(current);
+        }
+    }
+    const names = new Set<string>(withTests);
+    const reaches = (name: string, seen: Set<string>): boolean => {
+        const parent = parents.get(name);
+        if (parent === undefined || seen.has(name)) {
+            return false;
+        }
+        if (parent === 'Test' || parent === 'test.Test') {
+            return true;
+        }
+        seen.add(name);
+        return reaches(parent, seen);
+    };
+    for (const name of parents.keys()) {
+        if (reaches(name, new Set())) {
+            names.add(name);
+        }
+    }
+    return names;
+}
+
 class GeblangCodeLensProvider implements vscode.CodeLensProvider {
     provideCodeLenses(document: vscode.TextDocument): vscode.CodeLens[] {
         const lenses: vscode.CodeLens[] = [];
         const text = document.getText();
         const lines = text.split('\n');
+        const testClasses = testClassNames(lines);
         let inTestClass = false;
         let testClassName = '';
         for (let i = 0; i < lines.length; i++) {
@@ -425,9 +465,8 @@ class GeblangCodeLensProvider implements vscode.CodeLensProvider {
                     command: 'workbench.action.debug.start',
                 }));
             }
-            // Test class boundary tracking.
-            const classMatch = /^class\s+(\w+)\s+extends\s+(?:test\.)?Test\b/.exec(trimmed);
-            if (classMatch) {
+            const classMatch = classDeclaration.exec(trimmed);
+            if (classMatch && testClasses.has(classMatch[1])) {
                 inTestClass = true;
                 testClassName = classMatch[1];
                 const range = new vscode.Range(i, 0, i, line.length);
@@ -502,13 +541,14 @@ async function discoverTestFiles(controller: vscode.TestController): Promise<voi
 async function indexTestFile(controller: vscode.TestController, uri: vscode.Uri): Promise<void> {
     const text = (await vscode.workspace.fs.readFile(uri)).toString();
     const lines = text.split('\n');
+    const testClasses = testClassNames(lines);
     const fileItem = controller.createTestItem(uri.toString(), path.basename(uri.fsPath), uri);
     let currentClass: vscode.TestItem | undefined;
     let pendingTest = false;
     for (let i = 0; i < lines.length; i++) {
         const trimmed = lines[i].trim();
-        const classMatch = /^class\s+(\w+)\s+extends\s+(?:test\.)?Test\b/.exec(trimmed);
-        if (classMatch) {
+        const classMatch = classDeclaration.exec(trimmed);
+        if (classMatch && testClasses.has(classMatch[1])) {
             currentClass = controller.createTestItem(
                 uri.toString() + '::' + classMatch[1],
                 classMatch[1],
@@ -516,6 +556,10 @@ async function indexTestFile(controller: vscode.TestController, uri: vscode.Uri)
             );
             currentClass.range = new vscode.Range(i, 0, i, lines[i].length);
             fileItem.children.add(currentClass);
+            continue;
+        }
+        if (/^(?:export\s+)?class\s+\w+/.test(trimmed)) {
+            currentClass = undefined;
             continue;
         }
         if (trimmed === '@test') {

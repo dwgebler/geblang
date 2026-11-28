@@ -56,7 +56,9 @@ class MathGcdBigIntTest extends test.Test {
 
     @test
     func rejectsNonIntegers(): void {
-        this.assertThrowsOf(func(): int { return math.gcd(1.5, 2); }, "RuntimeError", "math.gcd a expects an integer");
-        this.assertThrowsOf(func(): int { return math.lcm(2, "x"); }, "RuntimeError", "math.lcm b expects an integer");
+        any fraction = 1.5;
+        any text = "x";
+        this.assertThrowsOf(func(): int { return math.gcd(fraction, 2); }, "RuntimeError", "math.gcd a expects an integer");
+        this.assertThrowsOf(func(): int { return math.lcm(2, text); }, "RuntimeError", "math.lcm b expects an integer");
     }
 }

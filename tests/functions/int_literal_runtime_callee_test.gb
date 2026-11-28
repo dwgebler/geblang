@@ -1,11 +1,8 @@
-# @vm-divergence: int-literal-runtime-callee
 /**
- * @title Integer literals to runtime-resolved callees (evaluator semantics)
- * @summary The evaluator types an integer literal by a float/decimal parameter
- * even when the callee is only known at run time (a closure value or another
- * module's function, constructor, method, or static method). The VM types
- * literals at compile time, so these calls
- * still reject the int there; tracked in KNOWN_DIVERGENCES.md.
+ * @title Integer literals to runtime-resolved callees
+ * @summary An integer literal passed to a float/decimal parameter is typed by
+ * that parameter even when the callee is only known at run time: a closure
+ * value or another module's function, constructor, method, or static method.
  */
 import test;
 import int_literal_runtime_callee_donor as donor;

@@ -89,19 +89,23 @@ function that incorporates a salt and a cost factor.
 `crypt.passwordHash(password, opts?)` and `crypt.passwordVerify(password, hash)`
 produce and accept hashes that round-trip with PHP's
 `password_hash` / `password_verify`. The hash strings are also accepted by
-Node `bcryptjs`, Python `passlib`, and any other PHC-string-compatible library.
+`passlib`, `argon2-cffi`, `bcryptjs` and other PHC-string-compatible
+libraries.
 
 ```gb
-/* Defaults: bcrypt at cost 10, $2y$ prefix (PHP's default). */
+/* Default: argon2id (memory=65536 KiB, time=3, parallelism=4). */
 let hash = crypt.passwordHash("hunter2");
-io.println(hash);                       /* $2y$10$... */
+io.println(hash);                       /* $argon2id$v=19$m=65536,t=3,p=4$... */
 
 /* Verify a hash produced by PHP, geblang, or any other library: */
 io.println(crypt.passwordVerify("hunter2", hash));   /* true */
 ```
 
-`opts.algorithm` picks between `"bcrypt"` (default), `"argon2id"`, and
-`"argon2i"`. `opts.cost` tunes bcrypt; `opts.memory` / `opts.time` /
+`opts.algorithm` picks between `"argon2id"` (default), `"bcrypt"`, and
+`"argon2i"`. Choose `"bcrypt"` when another system that reads the hashes
+only understands bcrypt; it emits PHP's `$2y$` prefix. bcrypt only uses the
+first 72 bytes of a password, so instead of silently truncating, a longer
+password (counted in UTF-8 bytes) raises `ValueError`. `opts.cost` tunes bcrypt; `opts.memory` / `opts.time` /
 `opts.parallelism` / `opts.keyLength` / `opts.saltLength` tune the argon2
 variants (same shape as `crypt.argon2idHash`).
 
@@ -164,8 +168,8 @@ io.println(crypt.bcryptVerify("hunter2", hash));   # true
 let strongHash = crypt.bcryptHash("hunter2", 12);
 ```
 
-Bcrypt is well-supported but limited to 72-byte passwords and has lower
-memory-hardness than Argon2id. Prefer Argon2id for new code. Note that
+Bcrypt is well-supported but limited to 72-byte passwords (a longer password
+raises `ValueError`) and has lower memory-hardness than Argon2id. Prefer Argon2id for new code. Note that
 `crypt.bcryptHash` emits Go's `$2a$` prefix; use `crypt.passwordHash`
 (above) when you need PHP-style `$2y$` output for cross-language interop.
 
@@ -174,7 +178,8 @@ memory-hardness than Argon2id. Prefer Argon2id for new code. Note that
 `crypt.jwtSign(payload, key, opts?)` and `crypt.jwtVerify(token, key, opts?)`
 handle every supported algorithm through a single pair. The third `opts`
 argument is optional; when omitted, signing defaults to HS256 and verify
-trusts whatever algorithm the token header claims.
+accepts the algorithms that match the key's type (see "Algorithm-confusion
+defence" below).
 
 Supported algorithms: `HS256`, `HS384`, `HS512`, `RS256`, `RS384`, `RS512`,
 `ES256`, `ES384`, `ES512`, `EdDSA` (Ed25519), plus `none` (only when
@@ -307,18 +312,68 @@ each algorithm it tolerates:
 crypt.jwtVerify(token, secret, {"allowedAlgs": ["HS256", "none"]});
 ```
 
-Expiry checking is not automatic; verify `exp` yourself:
+#### Expiry and not-before
+
+`jwtVerify` checks the time claims as well as the signature. A token is valid
+while the current time is before `exp` and at or after `nbf`; outside that
+window it returns `null`, the same as for a bad signature. A claim that is
+present but not a number is rejected. Tokens without `exp` or `nbf` are not
+time-limited.
+
+Two options adjust the check:
+
+| Option | Default | Effect |
+|--------|---------|--------|
+| `leewaySeconds` | `0` | Accept tokens up to this many seconds past `exp` or before `nbf`, for clock skew between servers |
+| `now` | the current time | Unix seconds to check against, for tests |
 
 ```gb
-let payload = crypt.jwtVerify(token, secret, {"allowedAlgs": ["HS256"]});
+let payload = crypt.jwtVerify(token, secret, {"leewaySeconds": 30});
 if (payload == null) {
-    # reject
-} else if (payload["exp"] < datetime.nowUnix()) {
-    # expired
-} else {
-    # valid
+    # bad signature, wrong algorithm, expired or not yet valid
 }
 ```
+
+`jwtVerifyRS256` and `jwtVerifyES256` apply the same checks.
+
+#### Why verification failed
+
+`jwtVerify` returns `null` for every failure. When the reason matters, for
+example to ask the client to refresh an expired token but log a forged one,
+call `crypt.jwtVerifyDetailed(token, key, opts)`. It runs the same checks and
+takes the same options, and returns a dict:
+
+| Key | Value |
+|-----|-------|
+| `valid` | `true` when every check passed |
+| `payload` | the claims when `valid`, otherwise `null` |
+| `reason` | `null` when `valid`, otherwise one of the codes below |
+
+| `reason` | Meaning |
+|----------|---------|
+| `malformed` | Not three base64url segments, or the header or payload is not JSON |
+| `algorithm_not_allowed` | The header's `alg` is outside the allowed list (or unsupported) |
+| `key_not_found` | A JWK set has no key for the token's `kid` |
+| `bad_signature` | The signature does not match, or the key cannot verify this algorithm |
+| `expired` | The current time is at or after `exp` (plus leeway) |
+| `not_yet_valid` | The current time is before `nbf` (minus leeway) |
+| `invalid_claim` | `exp` or `nbf` is present but not a number |
+
+```gb
+let result = crypt.jwtVerifyDetailed(token, secret);
+if (result["valid"] as bool) {
+    let claims = result["payload"] as dict<string, any>;
+} else if (result["reason"] == "expired") {
+    # ask the client to refresh
+} else {
+    # reject, and log the reason
+}
+```
+
+The payload is withheld for every failure, including an expired token with a
+genuine signature, so claims cannot be trusted by accident.
+`crypt.jwtDecode` reads a token's claims without verifying it, for the rare
+case such as a refresh flow that must identify an expired token's subject.
 
 `crypt.jwtDecode(token)` decodes a JWT without verifying the signature. Use
 only for debugging or for inspecting the header:
@@ -877,9 +932,6 @@ func issueToken(string userId): string {
 func verifyToken(string token): ?string {
     let payload = crypt.jwtVerify(token, JWT_SECRET);
     if (payload == null) {
-        return null;
-    }
-    if (payload["exp"] < datetime.nowUnix()) {
         return null;
     }
     return payload["sub"] as string;

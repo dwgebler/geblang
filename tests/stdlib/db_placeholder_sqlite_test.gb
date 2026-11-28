@@ -1,0 +1,23 @@
+/**
+ * @title Placeholder binding with SQLite string and comment syntax
+ * @summary Standard SQL strings have no backslash escapes, so 'C:\' ends
+ *          the literal and the following :name still binds; placeholders
+ *          inside strings and comments are left alone.
+ */
+import test;
+import db;
+
+class DbPlaceholderSqliteTest extends test.Test {
+    @test
+    func standardStringsEndAtTheQuote(): void {
+        let conn = db.Connection("sqlite", ":memory:");
+        let row = conn.query("select 'C:\\' as p, :x as x", {"x": "ok"}).toList()[0];
+        this.assertEquals(["C:\\", "ok"], [row["p"], row["x"]]);
+        let quoted = conn.query("select 'a '':b'' c' as s, :y as y -- :z\n", {"y": "1"}).toList()[0];
+        this.assertEquals(["a ':b' c", "1"], [quoted["s"], quoted["y"]]);
+        let literal = conn.query("select '??' as t, ? as n", [5]).toList()[0];
+        this.assertEquals(["??", 5], [literal["t"], literal["n"]]);
+        this.assertThrows(func(): void { conn.query("select 1 where 1 in (:ids)", {"ids": [1, 2]}); }, "a list parameter needs PostgreSQL; with SQLite");
+        conn.close();
+    }
+}

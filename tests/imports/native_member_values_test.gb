@@ -1,0 +1,101 @@
+/**
+ * @title Native module members are values
+ * @summary Any native module function, pure or stateful, and any native class
+ * export can be stored, passed and called like the direct call, including
+ * named arguments, across module boundaries and from async tasks.
+ */
+import test;
+import async;
+import reflect;
+import math;
+import sys;
+import db;
+import http;
+import collections;
+import native_member_values_donor as donor;
+from collections import groupBy;
+from http import Request;
+
+class Holder {
+    callable fn;
+
+    func Holder(callable fn) {
+        this.fn = fn;
+    }
+
+    func run(any value): any {
+        return (this.fn)(value);
+    }
+}
+
+class NativeMemberValuesTest extends test.Test {
+    @test
+    func statefulFunctionsAreValues(): void {
+        let handler = sys.onSignal;
+        this.assertEquals("func", "${typeof(handler)}");
+        let open = db.open;
+        let conn = open("sqlite", ":memory:");
+        let query = db.query;
+        let rows = query(conn, "SELECT 1 + 1 AS n").toList();
+        this.assertEquals(2, (rows[0] as dict<string, any>)["n"]);
+        db.close(conn);
+    }
+
+    @test
+    func namedArgumentsBindLikeADirectCall(): void {
+        let round = math.round;
+        this.assertEquals(3, round(value: 2.5));
+        this.assertEquals(3, groupBy(values: [1, 2, 3], selector: (int x) => x).length());
+        this.assertThrows(func(): void { round(nope: 2.5); });
+    }
+
+    @test
+    func callbacksReachTheCallingRuntime(): void {
+        let group = collections.groupBy;
+        this.assertEquals({0: [2], 1: [1, 3]}, group([1, 2, 3], (int x) => x % 2));
+        this.assertEquals([1.0, 2.0, 3.0], [1.0, 4.0, 9.0].map(math.sqrt));
+        let sqrt = math.sqrt;
+        this.assertEquals(4.0, sqrt(...[16.0]));
+    }
+
+    @test
+    func classExportsAreValues(): void {
+        dict<string, any> classes = {"response": http.Response, "request": Request};
+        this.assertEquals("Response", "${typeof(classes["response"])}");
+        this.assertEquals("Request", "${typeof(classes["request"])}");
+        this.assertTrue(http.jsonResponse({"ok": true}) instanceof http.Response);
+    }
+
+    @test
+    func storedInFieldsAndCalledFromMethods(): void {
+        this.assertEquals(5.0, Holder(math.sqrt).run(25.0));
+        this.assertEquals(2, Holder(math.abs).run(-2));
+    }
+
+    @test
+    func crossModuleValuesKeepDirectCallBehaviour(): void {
+        this.assertEquals(3, donor.rounder(2.5));
+        this.assertEquals(3, donor.roundNamed(math.round));
+        this.assertEquals({true: [2], false: [1]}, donor.grouper([1, 2], (int x) => x % 2 == 0));
+        this.assertEquals(3.0, donor.callWith(math.sqrt, 9.0));
+        this.assertEquals("Response", "${typeof(donor.responseClass)}");
+    }
+
+    @test
+    func reflectFunctionResolvesEveryBuiltInFunction(): void {
+        let open = reflect.function("db.open");
+        let conn = open("sqlite", ":memory:");
+        db.close(conn);
+        this.assertEquals("func", "${typeof(reflect.function("sys.onSignal"))}");
+        let round = reflect.function("math.round");
+        this.assertEquals(3, round(value: 2.5));
+        this.assertNull(reflect.function("math.nope"));
+    }
+
+    @test
+    func asyncTasksCallNativeValues(): void {
+        let round = math.round;
+        let task = async.run(func(): any { return round(value: 7.6); });
+        this.assertEquals(8, async.await(task));
+    }
+}

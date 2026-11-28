@@ -31,7 +31,7 @@ var PrimitiveMethods = map[string][]string{
 		"clear", "concat", "contains", "containsBy", "copy", "deepCopy", "count", "difference",
 		"differenceBy", "extend", "fill", "filter", "find", "findLast", "first", "flatten",
 		"frequencies", "get", "groupBy", "indexBy", "indexOf", "insert",
-		"intersection", "intersectionBy", "isEmpty", "join", "last", "length",
+		"intersection", "intersectionBy", "isEmpty", "join", "last", "lastIndexOf", "length",
 		"lowerBound", "map", "maxBy", "minBy", "mode", "partition", "pop",
 		"prepend", "push", "reduce", "remove", "removeAt", "reverse", "reversed",
 		"search", "searchPattern",
@@ -71,6 +71,11 @@ var PrimitiveMethods = map[string][]string{
 	"bool": {"not", "toString"},
 }
 
+// PrimitiveFields are the read-only fields a primitive exposes without a call.
+var PrimitiveFields = map[string][]string{
+	"range": {"start", "end", "step"},
+}
+
 // PrimitiveConversionMethods are recognised on every primitive (the
 // conversion helpers dispatch before the per-type table). Some fail at
 // runtime for incompatible source types, but the name is always
@@ -82,4 +87,22 @@ var PrimitiveConversionMethods = []string{"toBool", "toDecimal", "toFloat", "toI
 func IsPrimitiveType(name string) bool {
 	_, ok := PrimitiveMethods[name]
 	return ok
+}
+
+// IsPrimitiveMethod reports whether typeName has a method called name, including the shared conversion methods.
+func IsPrimitiveMethod(typeName, name string) bool {
+	for _, m := range PrimitiveMethods[typeName] {
+		if m == name {
+			return true
+		}
+	}
+	if !IsPrimitiveType(typeName) {
+		return false
+	}
+	for _, m := range PrimitiveConversionMethods {
+		if m == name {
+			return true
+		}
+	}
+	return false
 }

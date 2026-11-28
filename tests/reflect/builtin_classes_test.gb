@@ -1,0 +1,52 @@
+/**
+ * @title Reflection reports built-in classes
+ * @summary reflect.parameters, returnClass and fields resolve built-in classes
+ * such as http.Request instead of null, through aliases and across modules;
+ * reflect.isBuiltin tells them from classes declared in source.
+ */
+import test;
+import reflect;
+import http;
+import http as web;
+import pathlib;
+import fields_defaults_donor as donor;
+
+class Envelope {
+    http.Request request;
+    list<web.Response> replies = [];
+}
+
+func handle(web.Request req, donor.Remote remote): http.Response {
+    return null as http.Response;
+}
+
+class BuiltinClassesTest extends test.Test {
+    @test
+    func signaturesResolveBuiltinClasses(): void {
+        let parameters = reflect.parameters(handle);
+        this.assertTrue(parameters[0]["class"] == http.Request);
+        this.assertTrue(parameters[1]["class"] == donor.Remote);
+        this.assertTrue(reflect.returnClass(handle)["class"] == http.Response);
+    }
+
+    @test
+    func fieldsResolveBuiltinClassAndElementClass(): void {
+        dict<string, any> byName = {};
+        for (dict<string, any> field in reflect.fields(Envelope)) {
+            byName[field["name"] as string] = field;
+        }
+        this.assertTrue((byName["request"] as dict<string, any>)["class"] == http.Request);
+        this.assertTrue((byName["replies"] as dict<string, any>)["elementClass"] == http.Response);
+    }
+
+    @test
+    func isBuiltinSeparatesRuntimeFromSourceClasses(): void {
+        this.assertTrue(reflect.isBuiltin(http.Request));
+        this.assertTrue(reflect.isBuiltin(test.Test));
+        this.assertFalse(reflect.isBuiltin(Envelope));
+        this.assertFalse(reflect.isBuiltin(donor.Remote));
+        this.assertFalse(reflect.isBuiltin(pathlib.Path));
+        this.assertFalse(reflect.isBuiltin(reflect.class(donor.Remote())));
+        this.assertThrows(func(): void { reflect.isBuiltin(5); }, "expects class");
+    }
+}

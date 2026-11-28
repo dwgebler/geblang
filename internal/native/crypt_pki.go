@@ -578,7 +578,7 @@ func registerCryptPKI(r *Registry) {
 		if !ok {
 			return nil, fmt.Errorf("crypt.jwtVerifyRS256 token must be string")
 		}
-		return jwtVerifyWithAlg(token.Value, args[1], []string{"RS256"}, "crypt.jwtVerifyRS256")
+		return jwtVerifyValue(jwtVerifyTimed(token.Value, args[1], []string{"RS256"}, "crypt.jwtVerifyRS256", jwtTimePolicy{now: time.Now().Unix()}))
 	})
 	r.Register("crypt", "jwtSignES256", func(args []runtime.Value) (runtime.Value, error) {
 		if len(args) != 2 {
@@ -594,7 +594,7 @@ func registerCryptPKI(r *Registry) {
 		if !ok {
 			return nil, fmt.Errorf("crypt.jwtVerifyES256 token must be string")
 		}
-		return jwtVerifyWithAlg(token.Value, args[1], []string{"ES256"}, "crypt.jwtVerifyES256")
+		return jwtVerifyValue(jwtVerifyTimed(token.Value, args[1], []string{"ES256"}, "crypt.jwtVerifyES256", jwtTimePolicy{now: time.Now().Unix()}))
 	})
 }
 
@@ -1073,21 +1073,22 @@ func jwtDefaultAllowedAlgs(key runtime.Value) []string {
 // token header may declare - this is the standard defence against
 // "alg confusion" attacks where a token claims `none` or an HMAC alg
 // while the caller expects an asymmetric scheme.
-func jwtVerifyWithAlg(token string, key runtime.Value, allowedAlgs []string, label string) (runtime.Value, error) {
+// jwtVerifyWithAlg checks a token's signature, returning its payload or the reason it failed.
+func jwtVerifyWithAlg(token string, key runtime.Value, allowedAlgs []string, label string) (runtime.Value, string, error) {
 	parts := strings.SplitN(token, ".", 3)
 	if len(parts) != 3 {
-		return runtime.Null{}, nil
+		return runtime.Null{}, "malformed", nil
 	}
 	headerBytes, err := base64.RawURLEncoding.DecodeString(parts[0])
 	if err != nil {
-		return runtime.Null{}, nil
+		return runtime.Null{}, "malformed", nil
 	}
 	var header struct {
 		Alg string `json:"alg"`
 		Kid string `json:"kid"`
 	}
 	if err := json.Unmarshal(headerBytes, &header); err != nil {
-		return runtime.Null{}, nil
+		return runtime.Null{}, "malformed", nil
 	}
 	// A dict key is a JWK or JWKS document: resolve the verification
 	// key (by kid when the token names one) and pin to its algorithm.
@@ -1095,7 +1096,7 @@ func jwtVerifyWithAlg(token string, key runtime.Value, allowedAlgs []string, lab
 	if jwksDict, ok := key.(runtime.Dict); ok {
 		resolved, found := jwkResolve(jwksDict, header.Kid)
 		if !found {
-			return runtime.Null{}, nil
+			return runtime.Null{}, "key_not_found", nil
 		}
 		jwkKey = resolved
 	}
@@ -1109,23 +1110,23 @@ func jwtVerifyWithAlg(token string, key runtime.Value, allowedAlgs []string, lab
 	if !jwtAlgIsAllowed(header.Alg, allowedAlgs) {
 		// Disallowed alg (including "none" by default): silent
 		// verification failure, same shape as a bad signature.
-		return runtime.Null{}, nil
+		return runtime.Null{}, "algorithm_not_allowed", nil
 	}
 	hashID, newHash, err := jwtHashForAlg(header.Alg)
 	if err != nil {
-		return runtime.Null{}, nil
+		return runtime.Null{}, "algorithm_not_allowed", nil
 	}
 	if header.Alg == "none" {
 		// Caller opted in to unsigned tokens; trust the claims.
 		// The third part must be empty per RFC 7519.
 		if parts[2] != "" {
-			return runtime.Null{}, nil
+			return runtime.Null{}, "malformed", nil
 		}
-		return jwtDecodePayload(parts[1])
+		return jwtPayloadOrMalformed(parts[1])
 	}
 	sigBytes, err := base64.RawURLEncoding.DecodeString(parts[2])
 	if err != nil {
-		return runtime.Null{}, nil
+		return runtime.Null{}, "malformed", nil
 	}
 	sigInput := parts[0] + "." + parts[1]
 	switch {
@@ -1133,49 +1134,49 @@ func jwtVerifyWithAlg(token string, key runtime.Value, allowedAlgs []string, lab
 		var secret []byte
 		if jwkKey != nil {
 			if jwkKey.secret == nil {
-				return runtime.Null{}, nil
+				return runtime.Null{}, "bad_signature", nil
 			}
 			secret = jwkKey.secret
 		} else {
 			s, err := jwtKeyBytes(key, label)
 			if err != nil {
-				return nil, err
+				return nil, "", err
 			}
 			secret = s
 		}
 		mac := hmac.New(newHash, secret)
 		mac.Write([]byte(sigInput))
 		if !hmac.Equal(sigBytes, mac.Sum(nil)) {
-			return runtime.Null{}, nil
+			return runtime.Null{}, "bad_signature", nil
 		}
 	case strings.HasPrefix(header.Alg, "RS"):
 		pub, err := jwtAsymmetricKey(key, jwkKey, label)
 		if err != nil {
-			return nil, err
+			return nil, "", err
 		}
 		rsaPub, ok := pub.(*rsa.PublicKey)
 		if !ok {
-			return runtime.Null{}, nil
+			return runtime.Null{}, "bad_signature", nil
 		}
 		h := newHash()
 		h.Write([]byte(sigInput))
 		if err := rsa.VerifyPKCS1v15(rsaPub, hashID, h.Sum(nil), sigBytes); err != nil {
-			return runtime.Null{}, nil
+			return runtime.Null{}, "bad_signature", nil
 		}
 	case strings.HasPrefix(header.Alg, "ES"):
 		if len(sigBytes) == 0 || len(sigBytes)%2 != 0 {
-			return runtime.Null{}, nil
+			return runtime.Null{}, "malformed", nil
 		}
 		pub, err := jwtAsymmetricKey(key, jwkKey, label)
 		if err != nil {
-			return nil, err
+			return nil, "", err
 		}
 		ecPub, ok := pub.(*ecdsa.PublicKey)
 		if !ok {
-			return runtime.Null{}, nil
+			return runtime.Null{}, "bad_signature", nil
 		}
 		if err := jwtCheckECCurveForAlg(header.Alg, ecPub.Curve, label); err != nil {
-			return runtime.Null{}, nil
+			return runtime.Null{}, "bad_signature", nil
 		}
 		h := newHash()
 		h.Write([]byte(sigInput))
@@ -1183,22 +1184,22 @@ func jwtVerifyWithAlg(token string, key runtime.Value, allowedAlgs []string, lab
 		rVal := new(big.Int).SetBytes(sigBytes[:half])
 		sVal := new(big.Int).SetBytes(sigBytes[half:])
 		if !ecdsa.Verify(ecPub, h.Sum(nil), rVal, sVal) {
-			return runtime.Null{}, nil
+			return runtime.Null{}, "bad_signature", nil
 		}
 	case header.Alg == "EdDSA":
 		pub, err := jwtAsymmetricKey(key, jwkKey, label)
 		if err != nil {
-			return nil, err
+			return nil, "", err
 		}
 		edPub, ok := pub.(ed25519.PublicKey)
 		if !ok {
-			return runtime.Null{}, nil
+			return runtime.Null{}, "bad_signature", nil
 		}
 		if !ed25519.Verify(edPub, []byte(sigInput), sigBytes) {
-			return runtime.Null{}, nil
+			return runtime.Null{}, "bad_signature", nil
 		}
 	}
-	return jwtDecodePayload(parts[1])
+	return jwtPayloadOrMalformed(parts[1])
 }
 
 // jwtAsymmetricKey yields the public key for the RS/ES/EdDSA verify
@@ -1406,4 +1407,98 @@ func jweUnwrapKey(alg string, key runtime.Value, encryptedKey []byte, label stri
 		return cek, nil
 	}
 	return nil, fmt.Errorf("%s unsupported alg %q", label, alg)
+}
+
+type jwtTimePolicy struct {
+	now    int64
+	leeway int64
+}
+
+// jwtTimeOpts reads leewaySeconds and now (unix seconds, for tests) from verify opts.
+func jwtTimeOpts(v runtime.Value, policy jwtTimePolicy, label string) (jwtTimePolicy, error) {
+	dict, ok := v.(runtime.Dict)
+	if !ok {
+		return policy, nil
+	}
+	if value, found := dictLookup(dict, "leewaySeconds"); found {
+		leeway, ok := AsInt64(value)
+		if !ok || leeway < 0 {
+			return policy, fmt.Errorf("%s opts.leewaySeconds must be a non-negative int", label)
+		}
+		policy.leeway = leeway
+	}
+	if value, found := dictLookup(dict, "now"); found {
+		now, ok := AsInt64(value)
+		if !ok {
+			return policy, fmt.Errorf("%s opts.now must be an int (unix seconds)", label)
+		}
+		policy.now = now
+	}
+	return policy, nil
+}
+
+// jwtVerifyTimed verifies the signature, then rejects a token outside its exp/nbf window; reason is empty when valid.
+func jwtVerifyTimed(token string, key runtime.Value, allowedAlgs []string, label string, policy jwtTimePolicy) (runtime.Value, string, error) {
+	payload, reason, err := jwtVerifyWithAlg(token, key, allowedAlgs, label)
+	if err != nil || reason != "" {
+		return runtime.Null{}, reason, err
+	}
+	claims, ok := payload.(runtime.Dict)
+	if !ok {
+		return payload, "", nil
+	}
+	if exp, found := dictLookup(claims, "exp"); found {
+		seconds, numeric := jwtNumericDate(exp)
+		if !numeric {
+			return runtime.Null{}, "invalid_claim", nil
+		}
+		if policy.now >= seconds+policy.leeway {
+			return runtime.Null{}, "expired", nil
+		}
+	}
+	if nbf, found := dictLookup(claims, "nbf"); found {
+		seconds, numeric := jwtNumericDate(nbf)
+		if !numeric {
+			return runtime.Null{}, "invalid_claim", nil
+		}
+		if policy.now < seconds-policy.leeway {
+			return runtime.Null{}, "not_yet_valid", nil
+		}
+	}
+	return payload, "", nil
+}
+
+// jwtPayloadOrMalformed decodes the payload segment, reporting an unreadable one as malformed.
+func jwtPayloadOrMalformed(segment string) (runtime.Value, string, error) {
+	payload, err := jwtDecodePayload(segment)
+	if err != nil {
+		return nil, "", err
+	}
+	if _, isNull := payload.(runtime.Null); isNull {
+		return payload, "malformed", nil
+	}
+	return payload, "", nil
+}
+
+// jwtVerifyValue is jwtVerify's contract: the payload, or null for any failure.
+func jwtVerifyValue(payload runtime.Value, _ string, err error) (runtime.Value, error) {
+	if err != nil {
+		return nil, err
+	}
+	return payload, nil
+}
+
+// jwtNumericDate reads an RFC 7519 NumericDate, truncating fractional seconds.
+func jwtNumericDate(v runtime.Value) (int64, bool) {
+	if seconds, ok := AsInt64(v); ok {
+		return seconds, true
+	}
+	switch n := v.(type) {
+	case runtime.Decimal:
+		whole := new(big.Int).Quo(n.Value.Num(), n.Value.Denom())
+		return whole.Int64(), whole.IsInt64()
+	case runtime.Float:
+		return int64(n.Value), true
+	}
+	return 0, false
 }

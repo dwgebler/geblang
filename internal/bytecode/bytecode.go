@@ -16,7 +16,7 @@ import (
 
 const (
 	Magic   = "GEBBC"
-	Version = uint16(110)
+	Version = uint16(113)
 )
 
 // Spread-call per-argument metadata: a named arg carries its name constant index, others use these sentinels.
@@ -366,6 +366,9 @@ const (
 	// OpLoadTypeParam {nameIndex, ownerIndex[, callee]} pushes the frame's binding of an in-scope type parameter as a value; callee=1 rejects a builtin binding about to be called.
 	OpLoadTypeParam
 	OpBindCollectionParams
+	// OpCallParentConstructorNamed {classIndex, argc, argNameIndex...} / OpCallParentMethodNamed {classIndex, nameIndex, argc, argNameIndex...} call a cross-module parent with named arguments, bound in the parent's home chunk; argNameIndex is -1 for a positional argument.
+	OpCallParentConstructorNamed
+	OpCallParentMethodNamed
 )
 
 // Method IDs carried by OpPrimMethod.

@@ -1,0 +1,5 @@
+module parent_class_native_donor;
+
+import test as t;
+
+export class SharedSuite extends t.Test {}

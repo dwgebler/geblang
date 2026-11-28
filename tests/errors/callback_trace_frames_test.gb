@@ -1,0 +1,87 @@
+/**
+ * @title Traces keep caller frames through native callbacks and return checks
+ * @summary An error thrown by a callback that a native function such as
+ * web.handle invokes is traced through the callback and every caller on both
+ * backends. A return-type TypeError is reported from inside the returning
+ * function, at its return statement.
+ */
+import test;
+import http;
+import web;
+from web import handle;
+
+func raw(any x): any {
+    return x;
+}
+
+func dispatch(any app): void {
+    web.handle(app, {"method": "GET", "path": "/"});
+}
+
+func importedDispatch(any app): void {
+    handle(app, {"method": "GET", "path": "/"});
+}
+
+func badReturn(): int {
+    return raw("text");
+}
+
+class Shop {
+    func total(): int {
+        return raw("none");
+    }
+}
+
+class CallbackTraceFramesTest extends test.Test {
+    func appThatThrows(): any {
+        let app = web.new();
+        web.get(app, "/", func(dict<string, any> request): dict<string, any> {
+            throw RuntimeError("boom");
+        });
+        return app;
+    }
+
+    func functionsOf(callable action): list<string> {
+        list<string> names = [];
+        try {
+            action();
+        } catch (Error e) {
+            for (frame in e.stackTrace().toList()) {
+                names.push((frame as dict<string, any>)["function"] as string);
+            }
+        }
+        return names;
+    }
+
+    @test
+    func nativeCallbackKeepsCallerFrames(): void {
+        let app = this.appThatThrows();
+        let names = this.functionsOf(func(): void { dispatch(app); });
+        this.assertEquals("<closure>", names[0]);
+        this.assertEquals("dispatch", names[1]);
+        this.assertContains(names, "CallbackTraceFramesTest.nativeCallbackKeepsCallerFrames");
+    }
+
+    @test
+    func importedNativeKeepsCallerFrames(): void {
+        let app = this.appThatThrows();
+        let names = this.functionsOf(func(): void { importedDispatch(app); });
+        this.assertEquals(["<closure>", "importedDispatch"], names.slice(0, 2));
+    }
+
+    @test
+    func callbackReturnTypeErrorKeepsCallbackFrame(): void {
+        let app = web.new();
+        web.get(app, "/", func(dict<string, any> request): dict<string, any> {
+            return http.jsonResponse({"ok": true});
+        });
+        let names = this.functionsOf(func(): void { dispatch(app); });
+        this.assertEquals(["<closure>", "dispatch"], names.slice(0, 2));
+    }
+
+    @test
+    func returnTypeErrorIsReportedFromTheReturningFunction(): void {
+        this.assertEquals("badReturn", this.functionsOf(func(): void { badReturn(); })[0]);
+        this.assertEquals("Shop.total", this.functionsOf(func(): void { Shop().total(); })[0]);
+    }
+}

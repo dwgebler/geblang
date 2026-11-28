@@ -1,0 +1,20 @@
+module native_object_types_donor;
+
+import io;
+import log;
+
+export class Sink {
+    log.Logger logger;
+
+    func Sink(log.Logger logger) {
+        this.logger = logger;
+    }
+
+    func write(string message): void {
+        this.logger.info(message);
+    }
+}
+
+export func readAll(io.IOStream stream): string {
+    return io.readAll(stream);
+}

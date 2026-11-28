@@ -32,7 +32,10 @@ let vars = dotenv.load(".env.local");
 ```
 
 `dotenv.apply(vars)` sets each key-value pair in a dict as a process
-environment variable using `sys.setenv`. Does not read any files.
+environment variable, skipping any variable that is already set, even to an
+empty string. Real environment variables therefore always win over a `.env`
+file, so a deployment's settings cannot be replaced by a stale file. Does not
+read any files.
 
 ```gb
 dotenv.apply({"PORT": "3000", "LOG_LEVEL": "debug"});
@@ -56,12 +59,15 @@ WELCOME_MESSAGE="Hello, world!"
 
 ### Layered environments
 
+Because `apply` never overwrites a variable, load the most specific file
+first; each later file only fills in what is still missing:
+
 ```gb
-# Apply defaults first, then override with local settings
-dotenv.loadAndApply(".env");
+# Local settings first, then shared defaults
 if (io.exists(".env.local")) {
     dotenv.loadAndApply(".env.local");
 }
+dotenv.loadAndApply(".env");
 ```
 
 ### Requiring variables

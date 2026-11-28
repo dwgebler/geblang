@@ -161,6 +161,7 @@ export class SmtpTransport {
             "password": password,
             "startTLS": true,
             "tls": false,
+            "requireTLS": true,
         };
     }
 
@@ -179,6 +180,12 @@ export class SmtpTransport {
         if (enabled) {
             this.config["startTLS"] = false;
         }
+        return this;
+    }
+
+    ## Whether to refuse sending over an unencrypted connection to a non-loopback host.
+    func withRequireTLS(bool enabled): SmtpTransport {
+        this.config["requireTLS"] = enabled;
         return this;
     }
 

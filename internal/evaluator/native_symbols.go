@@ -54,6 +54,9 @@ func NativeModuleSymbols() map[string]map[string]struct{} {
 		for member := range e.builtinModuleValue(name, "").Exports {
 			set[member] = struct{}{}
 		}
+		for _, kind := range native.NativeObjectTypes[name] {
+			set[kind] = struct{}{}
+		}
 	}
 
 	if set, ok := out["reflect"]; ok {

@@ -6,6 +6,7 @@ import (
 	"geblang/internal/ast"
 	"geblang/internal/native"
 	"geblang/internal/runtime"
+	"sort"
 	"strings"
 )
 
@@ -30,7 +31,7 @@ func (e *Evaluator) testRun(call *ast.CallExpression, args []runtime.Value) (run
 				methodFilter = append(methodFilter, name)
 			}
 		}
-		return e.vmDispatcher.RunTestClass(bytecodeClass.Index, tagFilter, methodFilter)
+		return e.vmDispatcher.RunTestClass(bytecodeClass, tagFilter, methodFilter)
 	}
 	class, ok := args[0].(*runtime.Class)
 	if !ok {
@@ -75,11 +76,19 @@ func (e *Evaluator) testRun(call *ast.CallExpression, args []runtime.Value) (run
 			if e.vmDispatcher != nil {
 				vmSnapshot = e.vmDispatcher.NativeSnapshot()
 			}
-			bodyErr := e.applyOptionalTestHook(instance, "setup")
-			if bodyErr == nil {
-				_, bodyErr = e.applyFunctionWithThis(method, nil, instance)
+			var bodyErr, teardownErr error
+			// Each test runs on its own instance so state never carries between tests.
+			testValue, constructErr := e.instantiateClass(class, nil)
+			if constructErr != nil {
+				bodyErr = fmt.Errorf("constructor: %w", constructErr)
+			} else {
+				testInstance := testValue.(*runtime.Instance)
+				bodyErr = e.applyOptionalTestHook(testInstance, "setup")
+				if bodyErr == nil {
+					_, bodyErr = e.applyFunctionWithThis(method, nil, testInstance)
+				}
+				teardownErr = e.applyOptionalTestHook(testInstance, "teardown")
 			}
-			teardownErr := e.applyOptionalTestHook(instance, "teardown")
 			e.natives.Restore(patchSnapshot)
 			runtime.RestoreMethodPatches(methodPatches)
 			if e.vmDispatcher != nil {
@@ -374,6 +383,7 @@ func decoratedMethods(class *runtime.Class, decorator string) []runtime.Function
 	methods := []runtime.Function{}
 	seen := map[string]bool{}
 	for current := class; current != nil; current = current.Parent {
+		own := []runtime.Function{}
 		for key, overloads := range current.Methods {
 			if seen[key] {
 				continue
@@ -383,11 +393,23 @@ func decoratedMethods(class *runtime.Class, decorator string) []runtime.Function
 					continue
 				}
 				seen[key] = true
-				methods = append(methods, method)
+				own = append(own, method)
 			}
 		}
+		sort.SliceStable(own, func(i, j int) bool { return methodSourceBefore(own[i], own[j]) })
+		methods = append(methods, own...)
 	}
 	return methods
+}
+
+func methodSourceBefore(a, b runtime.Function) bool {
+	if a.Body == nil || b.Body == nil {
+		return a.Name < b.Name
+	}
+	if a.Body.Token.Line != b.Body.Token.Line {
+		return a.Body.Token.Line < b.Body.Token.Line
+	}
+	return a.Body.Token.Column < b.Body.Token.Column
 }
 
 func hasDecorator(decorators []ast.Decorator, name string) bool {
@@ -448,7 +470,7 @@ func (e *Evaluator) assertThrowsOfImpl(args []runtime.Value) (runtime.Value, err
 	}
 	actualClass := extractErrorClass(err)
 	if !e.errorTypeMatches(actualClass, expectedClass) {
-		return nil, fmt.Errorf("expected %s, got %s: %s", expectedClass, actualClass, err.Error())
+		return nil, fmt.Errorf("expected %s, got %s", expectedClass, err.Error())
 	}
 	if expectedSub != "" && !strings.Contains(err.Error(), expectedSub) {
 		return nil, fmt.Errorf("expected error containing %q, got %q", expectedSub, err.Error())

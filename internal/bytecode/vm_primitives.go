@@ -671,6 +671,17 @@ func builtinPrimitiveMethod(receiver runtime.Value, name string, args []runtime.
 			return nil, native.UnknownMethodError(receiver.TypeName(), name)
 		}
 	case "lastIndexOf":
+		if list, isList := receiver.(*runtime.List); isList {
+			if len(args) != 1 {
+				return nil, fmt.Errorf("list.lastIndexOf expects one argument")
+			}
+			for i := len(list.Elements) - 1; i >= 0; i-- {
+				if valuesEqual(list.Elements[i], args[0]) {
+					return runtime.NewInt64(int64(i)), nil
+				}
+			}
+			return runtime.NewInt64(-1), nil
+		}
 		value, ok := receiver.(runtime.String)
 		if !ok {
 			return nil, native.UnknownMethodError(receiver.TypeName(), "lastIndexOf")
@@ -1906,14 +1917,7 @@ func (vm *VM) errorParent(class string) string {
 		}
 		return info.ParentName
 	}
-	switch class {
-	case "TimeoutError", "TlsError":
-		return "IOError"
-	case "RuntimeError", "TypeError", "ValueError", "IOError", "ParseError", "MatchError", "ImmutableError":
-		return "Error"
-	default:
-		return ""
-	}
+	return runtime.BuiltinErrorParent(class)
 }
 
 func (vm *VM) classExtendsBuiltinError(classInfo ClassInfo) bool {

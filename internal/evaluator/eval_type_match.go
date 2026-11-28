@@ -875,14 +875,9 @@ func typeRefAssignable(target, actual *ast.TypeRef) bool {
 	if !target.Nullable && actual.Nullable {
 		return false
 	}
+	target, actual = target.ListForm(), actual.ListForm()
 	targetName := target.Name
 	actualName := actual.Name
-	if target.ListAlias {
-		targetName = "list"
-	}
-	if actual.ListAlias {
-		actualName = "list"
-	}
 	if isCallableTypeName(targetName) && isCallableTypeName(actualName) {
 		return true
 	}
@@ -1153,11 +1148,10 @@ func matchValueToTypeRef(typeParams map[string]bool, value runtime.Value, typ *a
 			return false
 		}
 		var elemType *ast.TypeRef
-		if len(typ.Arguments) > 0 {
+		if typ.ListAlias {
+			elemType = typ.ListForm().Arguments[0]
+		} else if len(typ.Arguments) > 0 {
 			elemType = typ.Arguments[0]
-		} else if typ.ListAlias && typ.Name != "" && !strings.EqualFold(typ.Name, "list") {
-			// T[] syntax: element type is the Name field (e.g. int[] → element type is int)
-			elemType = &ast.TypeRef{Token: typ.Token, Name: typ.Name}
 		}
 		if elemType != nil && elemType.Name != "any" && !typeParams[strings.ToLower(elemType.Name)] {
 			lst := value.(*runtime.List)
@@ -1228,10 +1222,10 @@ func collectionMismatchSuffix(value runtime.Value, typ *ast.TypeRef) string {
 	switch v := value.(type) {
 	case *runtime.List:
 		var elemType *ast.TypeRef
-		if len(typ.Arguments) > 0 {
+		if typ.ListAlias {
+			elemType = typ.ListForm().Arguments[0]
+		} else if len(typ.Arguments) > 0 {
 			elemType = typ.Arguments[0]
-		} else if typ.ListAlias && typ.Name != "" && !strings.EqualFold(typ.Name, "list") {
-			elemType = &ast.TypeRef{Token: typ.Token, Name: typ.Name}
 		}
 		if elemType == nil {
 			return ""

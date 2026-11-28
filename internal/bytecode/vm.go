@@ -232,6 +232,10 @@ type ModuleLoader interface {
 	// carries the call site's positional explicit `<TypeArgs>` (nil when
 	// none); the home VM zips them against the class's type parameters.
 	ConstructModuleClass(class runtime.BytecodeClass, args []runtime.Value, typeArgs []string, caller *VM) (runtime.Value, error)
+	// ModuleChunk returns a loaded module's chunk, so a caller can read a cross-module parent's class metadata.
+	ModuleChunk(module string) (Chunk, bool)
+	// RunModuleTestClass runs test.run for a class on its home module's VM, where its class index is valid.
+	RunModuleTestClass(class runtime.BytecodeClass, tagFilter []string, methodFilter []string, caller *VM) (runtime.Value, error)
 	// ConstructModuleClassNamed selects the constructor overload and orders named/positional args in the class's home chunk (names[i] pairs with args[i], "" for positional).
 	ConstructModuleClassNamed(class runtime.BytecodeClass, args []runtime.Value, names []string, typeArgs []string, caller *VM) (runtime.Value, error)
 	// CallModuleOverloaded selects a positional overload of an exported overload set in its home chunk and calls it; displayName is the call-site-qualified name for selection errors.
@@ -337,6 +341,10 @@ type StatefulNativeCaller interface {
 // native, which owns the underlying handle state.
 type nativeObjectMethodCaller interface {
 	NativeObjectMethod(obj runtime.NativeObject, name string, args []runtime.Value) (runtime.Value, error)
+}
+
+type nativeMemberValuer interface {
+	NativeMemberValue(canonical, name string) (runtime.Value, bool)
 }
 
 type directPrintStatefulNative interface {
@@ -1877,6 +1885,12 @@ func (vm *VM) dispatchLoop(instructions []Instruction, inlineExitDepth int) erro
 				return err
 			}
 			ip = nextIP
+		case OpCallParentConstructorNamed, OpCallParentMethodNamed:
+			nextIP, err := vm.callParentNamed(*instruction, ip)
+			if err != nil {
+				return err
+			}
+			ip = nextIP
 		case OpGetStaticValue:
 			nextIP, err := vm.getStaticValue(*instruction, ip)
 			if err != nil {
@@ -1943,9 +1957,9 @@ func (vm *VM) dispatchLoop(instructions []Instruction, inlineExitDepth int) erro
 			if err != nil {
 				return err
 			}
-			v, ok := vm.builtinValue(canonical, name)
+			v, ok := vm.nativeMemberValue(canonical, name)
 			if !ok {
-				return vm.runtimeError(*instruction, "%s.%s is not a native function", canonical, name)
+				return vm.runtimeError(*instruction, "module %s has no export %s", canonical, name)
 			}
 			vm.push(v)
 		case OpJumpIfArgPresent:
@@ -2152,7 +2166,11 @@ func (vm *VM) dispatchLoop(instructions []Instruction, inlineExitDepth int) erro
 			if err != nil {
 				return vm.runtimeError(*instruction, "%s", err.Error())
 			}
-			vm.addDefer(deferredAction{kind: deferKindPrint, value: value})
+			action := deferredAction{kind: deferKindPrint, value: value, line: int(instruction.Line)}
+			if len(instruction.Operands) == 1 {
+				action.name = vm.constantValue(instruction.Operands[0]).(runtime.String).Value
+			}
+			vm.addDefer(action)
 		case OpDeferPrintln:
 			value, err := vm.pop()
 			if err != nil {
@@ -2426,6 +2444,11 @@ func (vm *VM) dispatchLoop(instructions []Instruction, inlineExitDepth int) erro
 			value, err := vm.pop()
 			if err != nil {
 				return vm.runtimeError(*instruction, "%s", err.Error())
+			}
+			if len(instruction.Operands) == 1 {
+				if _, isString := value.(runtime.String); !isString {
+					return vm.runtimeError(*instruction, "%s", vm.constantValue(instruction.Operands[0]).(runtime.String).Value)
+				}
 			}
 			text, err := vm.displayString(value)
 			if err != nil {
@@ -2757,7 +2780,7 @@ func (vm *VM) dispatchLoop(instructions []Instruction, inlineExitDepth int) erro
 				return vm.runtimeError(*instruction, "%s", err.Error())
 			}
 			if task, ok := value.(*runtime.Task); ok {
-				result := task.Await()
+				result := runtime.AwaitTask(task)
 				if result.Err != nil {
 					nextIP, throwErr := vm.throwRecoverableError(*instruction, ip, result.Err)
 					if throwErr != nil {
@@ -3374,24 +3397,11 @@ func (vm *VM) importFrom(instruction Instruction) error {
 		}
 		var value runtime.Value
 		if isNative {
-			key := native.Key(canonical, name)
-			fn := vm.natives.LookupKey(key)
-			if fn == nil && vm.statefulNative != nil {
-				value, err = vm.wrapStatefulNativeImport(canonical, name)
-				if err != nil {
-					return vm.callPropagate(instruction, err)
-				}
-			} else if fn != nil {
-				captured := fn
-				value = runtime.Function{
-					Name: canonical + "." + name,
-					Native: func(_ *runtime.Instance, args []runtime.Value) (runtime.Value, error) {
-						return captured(args)
-					},
-				}
-			} else {
+			v, ok := vm.nativeMemberValue(canonical, name)
+			if !ok {
 				return vm.runtimeError(instruction, "from %s import %s: %s is not exported", canonical, name, name)
 			}
+			value = v
 		} else {
 			v, ok := module.Exports[name]
 			if !ok {
@@ -3409,37 +3419,45 @@ func (vm *VM) importFrom(instruction Instruction) error {
 	return nil
 }
 
-// wrapStatefulNativeImport bridges from-imports of stateful native
-// modules (http, db, etc.) by routing each call back through the
-// statefulNative caller exposed on the VM.
-// builtinValue wraps a pure native builtin (canonical.name) as a first-class
-// callable value, matching the evaluator's nativeBuiltinValue. Gated on the
-// pure-native registry so both backends resolve the identical set.
+// nativeMemberValue resolves canonical.name on a native module as a value: a registry function locally, anything else through the stateful native.
+func (vm *VM) nativeMemberValue(canonical, name string) (runtime.Value, bool) {
+	if fn := vm.natives.LookupKey(native.Key(canonical, name)); fn != nil {
+		return runtime.Function{
+			Name:      canonical + "." + name,
+			NativeKey: canonical + "." + name,
+			Native: func(_ *runtime.Instance, args []runtime.Value) (runtime.Value, error) {
+				return fn(args)
+			},
+		}, true
+	}
+	if members, ok := vm.statefulNative.(nativeMemberValuer); ok {
+		return members.NativeMemberValue(canonical, name)
+	}
+	if caller := vm.statefulNative; caller != nil {
+		return runtime.Function{
+			Name:      canonical + "." + name,
+			NativeKey: canonical + "." + name,
+			Native: func(_ *runtime.Instance, args []runtime.Value) (runtime.Value, error) {
+				result, err := caller.CallBuiltin(canonical, name, args, nil)
+				return result, bridgedError(err)
+			},
+		}, true
+	}
+	return nil, false
+}
+
+// builtinValue wraps a registry native as a callable value, matching the evaluator's nativeBuiltinValue.
 func (vm *VM) builtinValue(canonical, name string) (runtime.Value, bool) {
 	fn := vm.natives.LookupKey(native.Key(canonical, name))
 	if fn == nil {
 		return nil, false
 	}
-	captured := fn
 	return runtime.Function{
 		Name: canonical + "." + name,
 		Native: func(_ *runtime.Instance, args []runtime.Value) (runtime.Value, error) {
-			return captured(args)
+			return fn(args)
 		},
 	}, true
-}
-
-func (vm *VM) wrapStatefulNativeImport(canonical, name string) (runtime.Value, error) {
-	caller := vm.statefulNative
-	if caller == nil {
-		return nil, fmt.Errorf("from %s import %s: stateful natives unavailable", canonical, name)
-	}
-	return runtime.Function{
-		Name: canonical + "." + name,
-		Native: func(_ *runtime.Instance, args []runtime.Value) (runtime.Value, error) {
-			return caller.CallBuiltin(canonical, name, args, nil)
-		},
-	}, nil
 }
 
 func (vm *VM) importModule(instruction Instruction) error {
@@ -3486,7 +3504,7 @@ func (vm *VM) throwRecoverableError(instruction Instruction, ip int, err error) 
 	// A vmThrownError carries an original typed throw from another VM; rethrow so catch matches.
 	var thrown vmThrownError
 	if errors.As(err, &thrown) && !thrown.err.IsFatal() {
-		captured := thrown.err
+		captured := vm.withBridgedCallerFrames(err, thrown.err, int(instruction.Line))
 		vm.pendingThrow = &captured
 		return vm.jumpToExceptionHandler(instruction, ip)
 	}
@@ -5957,6 +5975,9 @@ func (vm *VM) runDefers(instruction Instruction) error {
 func (vm *VM) runDeferredAction(instruction Instruction, action deferredAction) error {
 	switch action.kind {
 	case deferKindPrint:
+		if _, isString := action.value.(runtime.String); action.name != "" && !isString {
+			return vm.deferNativeError(instruction, action.line, errors.New(action.name))
+		}
 		text, err := vm.displayString(action.value)
 		if err != nil {
 			return vm.runtimeError(instruction, "deferred print: %v", err)
@@ -6087,6 +6108,28 @@ func (vm *VM) runDeferredAction(instruction Instruction, action deferredAction) 
 		}
 		args := action.args
 		names := action.names
+		if fn, isFn := action.value.(runtime.Function); isFn && fn.NativeKey != "" {
+			if action.spreadMask != nil {
+				spread, err := expandDeferredSpreadArgs(action, true)
+				if err != nil {
+					return vm.runtimeError(atDeferLine(instruction, action.line), "%v", err)
+				}
+				for i, f := range spread.fromSpread {
+					if f && spread.names[i] != "" {
+						return vm.runtimeError(atDeferLine(instruction, action.line), "spread argument must be a list")
+					}
+				}
+				args, names = spread.args, spread.names
+			}
+			ordered, err := native.BindNativeValueArgs(fn.NativeKey, args, names)
+			if err == nil {
+				_, err = vm.evalNativeCallWithNames(fn.NativeKey, ordered, nil)
+			}
+			if err != nil {
+				return vm.deferNativeError(instruction, action.line, err)
+			}
+			return nil
+		}
 		if action.spreadMask != nil {
 			spread, err := expandDeferredSpreadArgs(action, true)
 			if err != nil {
@@ -6365,13 +6408,7 @@ func (vm *VM) errorParentChain(classInfo ClassInfo) []string {
 // error class names (RuntimeError -> Error etc.). Empty when the input
 // has no static parent.
 func isBuiltinErrorChainParent(class string) string {
-	switch class {
-	case "TimeoutError", "TlsError":
-		return "IOError"
-	case "RuntimeError", "TypeError", "ValueError", "IOError", "ParseError", "MatchError", "ImmutableError":
-		return "Error"
-	}
-	return ""
+	return runtime.BuiltinErrorParent(class)
 }
 
 func (vm *VM) popString(instruction Instruction, message string) (string, error) {
@@ -6996,7 +7033,7 @@ func (vm *VM) callPropagate(instruction Instruction, err error) error {
 	}
 	var thrown vmThrownError
 	if errors.As(err, &thrown) {
-		return thrown
+		return vmThrownError{err: vm.withBridgedCallerFrames(err, thrown.err, int(instruction.Line))}
 	}
 	var typed vmTypedError
 	if errors.As(err, &typed) {
@@ -7044,6 +7081,38 @@ func (vm *VM) uncaughtThrowError(instruction Instruction, thrown runtime.Error) 
 		TopLevelLine: topLevel,
 	}
 	return &wrappedError{prefix: u.Render(), inner: vmThrownError{err: thrown}}
+}
+
+// bridgedCallError marks an error returned through the stateful-native bridge, whose callbacks run in their own VM call and capture only their own frames.
+type bridgedCallError struct {
+	inner error
+}
+
+func (e bridgedCallError) Error() string { return e.inner.Error() }
+func (e bridgedCallError) Unwrap() error { return e.inner }
+
+func bridgedError(err error) error {
+	if err == nil {
+		return nil
+	}
+	return bridgedCallError{inner: err}
+}
+
+func (vm *VM) withBridgedCallerFrames(err error, thrown runtime.Error, callLine int) runtime.Error {
+	var bridged bridgedCallError
+	if !errors.As(err, &bridged) || len(thrown.TraceFrames) == 0 {
+		return thrown
+	}
+	outer, topLevel := vm.snapshotContractFrames()
+	frames := append(append([]runtime.StackFrame{}, thrown.TraceFrames...), outer...)
+	if len(outer) > 0 {
+		frames[len(thrown.TraceFrames)].CallLine = callLine
+	} else {
+		topLevel = callLine
+	}
+	thrown.TraceFrames = frames
+	thrown.TopLevelLine = topLevel
+	return thrown
 }
 
 // wrappedError preserves Unwrap support so callers can recover the

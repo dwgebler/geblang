@@ -1202,8 +1202,11 @@ func (c *Compiler) compileDeferStatement(stmt *ast.SimpleStatement) error {
 		case "println":
 			c.emitAt(OpDeferPrintln, stmt.Token.Line, stmt.Token.Column)
 			return nil
-		case "print", "stdoutWrite":
+		case "print":
 			c.emitAt(OpDeferPrint, stmt.Token.Line, stmt.Token.Column)
+			return nil
+		case "stdoutWrite":
+			c.emitAt(OpDeferPrint, stmt.Token.Line, stmt.Token.Column, c.addConstant(runtime.String{Value: call.Callee.String() + " expects a string argument"}))
 			return nil
 		}
 	}

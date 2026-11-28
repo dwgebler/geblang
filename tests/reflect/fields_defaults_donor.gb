@@ -1,0 +1,6 @@
+module fields_defaults_donor;
+
+export class Remote {
+    int count = 3;
+    ?string label;
+}

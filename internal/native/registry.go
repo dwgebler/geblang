@@ -219,7 +219,7 @@ var pureBuiltins = map[string]map[string]struct{}{
 		"bcryptHash": {}, "bcryptVerify": {}, "argon2idHash": {}, "argon2idVerify": {},
 		"passwordHash": {}, "passwordVerify": {},
 		"base64Encode": {}, "base64Decode": {},
-		"jwtSign": {}, "jwtVerify": {}, "jwtDecode": {}, "jwk": {}, "jwks": {},
+		"jwtSign": {}, "jwtVerify": {}, "jwtVerifyDetailed": {}, "jwtDecode": {}, "jwk": {}, "jwks": {},
 		"generateRsaKey": {}, "generateEcKey": {}, "generateEd25519Key": {},
 		"publicKey": {}, "generateSelfSignedCert": {}, "generateCsr": {}, "parseCert": {}, "signCertificate": {}, "pkcs12Decode": {},
 		"verifyCertChain": {}, "asn1Decode": {}, "parseAndroidAttestation": {},
@@ -235,7 +235,7 @@ var pureBuiltins = map[string]map[string]struct{}{
 		"nowInstant": {}, "Instant": {}, "Duration": {}, "Zone": {},
 		"make": {}, "formatRFC3339": {}, "formatDate": {}, "formatTime": {},
 		"formatHTTP": {}, "partsInZone": {},
-		"parseRFC3339": {}, "weekdayName": {}, "monthName": {},
+		"parseRFC3339": {}, "weekdayName": {}, "monthName": {}, "sleep": {},
 	},
 	"random": {
 		"seed": {}, "next": {}, "intRange": {}, "float": {}, "bool": {},

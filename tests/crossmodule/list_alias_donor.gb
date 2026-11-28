@@ -1,0 +1,21 @@
+module list_alias_donor;
+
+export type Ints = int[];
+export type MaybeInt = ?int;
+
+export func isType<T>(any value): bool { return value instanceof T; }
+export func arrayOf<T>(any value): bool { return value instanceof T[]; }
+export func countRows(Ints[] rows): int { return rows.length(); }
+
+export class Probe<T> {
+    func Probe() {}
+    func holds(any value): bool { return value instanceof T; }
+    func holdsRows(any value): bool { return value instanceof T[]; }
+}
+
+export class Cell<T> {
+    T v;
+    func Cell(T v) { this.v = v; }
+}
+
+export func countCells(Cell<int>[] cells): int { return cells.length(); }

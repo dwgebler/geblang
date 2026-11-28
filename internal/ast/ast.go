@@ -78,6 +78,16 @@ func GeneratorElementType(t *TypeRef) *TypeRef {
 	return elem
 }
 
+// ListForm returns `T[]` as `list<T>`, keeping T's own type arguments; other refs are returned unchanged.
+func (t *TypeRef) ListForm() *TypeRef {
+	if t == nil || !t.ListAlias || t.Operator != "" {
+		return t
+	}
+	elem := *t
+	elem.ListAlias, elem.Nullable = false, false
+	return &TypeRef{Token: t.Token, Name: "list", Nullable: t.Nullable, Arguments: []*TypeRef{&elem}}
+}
+
 func (t *TypeRef) String() string {
 	if t == nil {
 		return ""

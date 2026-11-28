@@ -1,0 +1,5 @@
+module assert_throws_text_donor;
+
+export func fail(): void {
+    throw ValueError("donor failed");
+}

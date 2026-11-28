@@ -215,10 +215,29 @@ limit). `tarRead` needs no limit because an uncompressed tar is never larger
 than its input.
 
 Each reader returns a `list<dict<string, any>>` whose dicts
-carry `name` (string), `data` (bytes), `isDir` (bool), and
-`size` (int).  Each writer accepts the same shape; the `data`
-field may be a `string` or `bytes`. Tar writers sort entries by
-name so output is deterministic.
+carry `name` (string), `data` (bytes), `isDir` (bool), `size`
+(int) and `safeName` (bool). Each writer accepts the same shape
+(without `safeName`); the `data` field may be a `string` or
+`bytes`. Tar writers sort entries by name so output is
+deterministic.
+
+`name` is exactly what the archive stores, so a hostile archive can name an
+entry `../../etc/passwd` or `/tmp/x`. `safeName` is `false` for any name that
+`archive.extract` would reject: absolute paths, drive letters, backslashes,
+`..` segments, empty or non-canonical names. Check it before using `name` to
+build a filesystem path:
+
+```gb
+for (dict<string, any> e in archive.zipRead(raw)) {
+    if (!(e["safeName"] as bool)) {
+        continue;
+    }
+    io.writeBytes(outDir + "/" + (e["name"] as string), e["data"] as bytes);
+}
+```
+
+Writing entries yourself still follows symlinks already present under the
+destination; prefer `archive.extract` (below), which also refuses those.
 
 ```gb
 import archive;
@@ -244,8 +263,8 @@ let configEntries = archive.tarGzRead(tgz);
 
 `archive.open(path, format = "auto")` opens a zip, tar, or tar.gz file. The
 `ArchiveReader.next()` cursor returns an `ArchiveEntry` or `null` at EOF. An
-entry has `name`, `size`, and `isDir` fields and `readBytes(n)` and `close()`
-methods. Only one entry is active: `next()` closes the previous one, including
+entry has `name`, `size`, `isDir` and `safeName` fields (`safeName` as
+above) and `readBytes(n)` and `close()` methods. Only one entry is active: `next()` closes the previous one, including
 any unread data. Close the reader when finished. Zip input must be a seekable
 file. Tar and tar.gz advance sequentially. Auto detection reads the file
 header.

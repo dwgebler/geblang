@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
@@ -268,29 +269,35 @@ func stopWatchHandle(handle *watchHandle) error {
 }
 
 func (e *Evaluator) logStdout(call *ast.CallExpression, args []runtime.Value) (runtime.Value, error) {
-	if len(args) != 0 {
-		return nil, fmt.Errorf("%s expects no arguments", call.Callee.String())
+	level, err := logLevelOption(call, args, 0)
+	if err != nil {
+		return nil, err
 	}
-	return e.registerLogger(e.callOwner(call), &loggerHandle{target: "stdout", writer: e.stdout}), nil
+	return e.registerLeveledLogger(e.callOwner(call), &loggerHandle{target: "stdout", writer: e.stdout}, level), nil
 }
 
 func (e *Evaluator) logStderr(call *ast.CallExpression, args []runtime.Value) (runtime.Value, error) {
-	if len(args) != 0 {
-		return nil, fmt.Errorf("%s expects no arguments", call.Callee.String())
+	level, err := logLevelOption(call, args, 0)
+	if err != nil {
+		return nil, err
 	}
-	return e.registerLogger(e.callOwner(call), &loggerHandle{target: "stderr", writer: e.stderr}), nil
+	return e.registerLeveledLogger(e.callOwner(call), &loggerHandle{target: "stderr", writer: e.stderr}, level), nil
 }
 
 func (e *Evaluator) logFile(call *ast.CallExpression, args []runtime.Value) (runtime.Value, error) {
-	path, err := singleStringValue(call, args)
+	level, err := logLevelOption(call, args, 1)
 	if err != nil {
 		return nil, err
 	}
-	file, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o666)
+	path, ok := args[0].(runtime.String)
+	if !ok {
+		return nil, fmt.Errorf("%s path must be string", call.Callee.String())
+	}
+	file, err := os.OpenFile(path.Value, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o666)
 	if err != nil {
 		return nil, err
 	}
-	return e.registerLogger(e.callOwner(call), &loggerHandle{target: path, writer: file, closer: file}), nil
+	return e.registerLeveledLogger(e.callOwner(call), &loggerHandle{target: path.Value, writer: file, closer: file}, level), nil
 }
 
 // logToStream returns a logger that writes JSON log lines to the
@@ -301,8 +308,9 @@ func (e *Evaluator) logFile(call *ast.CallExpression, args []runtime.Value) (run
 // can back multiple loggers or remain open for non-log traffic
 // after the logger is discarded.
 func (e *Evaluator) logToStream(call *ast.CallExpression, args []runtime.Value) (runtime.Value, error) {
-	if len(args) != 1 {
-		return nil, fmt.Errorf("%s expects exactly one argument", call.Callee.String())
+	level, err := logLevelOption(call, args, 1)
+	if err != nil {
+		return nil, err
 	}
 	streamValue := args[0]
 	if inst, ok := streamValue.(*runtime.Instance); ok {
@@ -319,12 +327,13 @@ func (e *Evaluator) logToStream(call *ast.CallExpression, args []runtime.Value) 
 	if stream.writer == nil {
 		return nil, fmt.Errorf("%s stream is not writable", call.Callee.String())
 	}
-	return e.registerLogger(e.callOwner(call), &loggerHandle{target: stream.name, writer: stream.writer}), nil
+	return e.registerLeveledLogger(e.callOwner(call), &loggerHandle{target: stream.name, writer: stream.writer}, level), nil
 }
 
 func (e *Evaluator) logCustom(call *ast.CallExpression, args []runtime.Value) (runtime.Value, error) {
-	if len(args) != 1 {
-		return nil, fmt.Errorf("%s expects exactly one argument", call.Callee.String())
+	level, err := logLevelOption(call, args, 1)
+	if err != nil {
+		return nil, err
 	}
 	handler, ok := args[0].(*runtime.Instance)
 	if !ok {
@@ -333,7 +342,7 @@ func (e *Evaluator) logCustom(call *ast.CallExpression, args []runtime.Value) (r
 	if _, ok := lookupMethod(handler.Class, "handle"); !ok {
 		return nil, fmt.Errorf("%s handler must implement handle(level, message, fields)", call.Callee.String())
 	}
-	return e.registerLogger(e.callOwner(call), &loggerHandle{target: handler.Class.Name, handler: handler}), nil
+	return e.registerLeveledLogger(e.callOwner(call), &loggerHandle{target: handler.Class.Name, handler: handler}, level), nil
 }
 
 func (e *Evaluator) logInfo(call *ast.CallExpression, args []runtime.Value) (runtime.Value, error) {
@@ -369,6 +378,9 @@ func (e *Evaluator) logMessage(call *ast.CallExpression, args []runtime.Value, l
 	if err != nil {
 		return nil, err
 	}
+	if logLevelRanks[level] < int(logger.minLevel.Load()) {
+		return runtime.Null{}, nil
+	}
 	message, ok := args[1].(runtime.String)
 	if !ok {
 		return nil, fmt.Errorf("%s message must be string", call.Callee.String())
@@ -402,6 +414,9 @@ func (e *Evaluator) logMessage(call *ast.CallExpression, args []runtime.Value, l
 func (e *Evaluator) logShorthand(call *ast.CallExpression, args []runtime.Value, level string) (runtime.Value, error) {
 	if len(args) != 1 && len(args) != 2 {
 		return nil, fmt.Errorf("%s expects message and optional fields", call.Callee.String())
+	}
+	if threshold, ok := logLevelRanks[strings.ToLower(os.Getenv("GEBLANG_LOG_LEVEL"))]; ok && logLevelRanks[level] < threshold {
+		return runtime.Null{}, nil
 	}
 	message, ok := args[0].(runtime.String)
 	if !ok {
@@ -452,7 +467,53 @@ func (e *Evaluator) registerLogger(owner *Evaluator, logger *loggerHandle) runti
 	defer e.logMu.Unlock()
 	hid := e.newHandleIDFor(owner)
 	ensureMap(&e.loggers)[hid] = logger
-	return runtime.NewInt64(hid)
+	return runtime.NativeObject{Kind: "Logger", ID: hid}
+}
+
+// loggerMethod runs logger.info(...) and friends as the matching log module function with the logger first.
+func (e *Evaluator) loggerMethod(logger runtime.NativeObject, name string, args []runtime.Value) (runtime.Value, error) {
+	call := &ast.CallExpression{Callee: &ast.Identifier{Value: "Logger." + name}}
+	withLogger := append([]runtime.Value{logger}, args...)
+	switch name {
+	case "info", "warn", "error", "debug":
+		if len(args) < 1 || len(args) > 2 {
+			return nil, fmt.Errorf("Logger.%s expects message and optional fields", name)
+		}
+		if _, ok := args[0].(runtime.String); !ok {
+			return nil, fmt.Errorf("Logger.%s message must be string", name)
+		}
+		return e.logMessage(call, withLogger, name)
+	case "close":
+		if len(args) != 0 {
+			return nil, fmt.Errorf("Logger.close expects no arguments")
+		}
+		return e.logClose(call, withLogger)
+	case "setLevel":
+		if len(args) != 1 {
+			return nil, fmt.Errorf("Logger.setLevel expects a level name")
+		}
+		name, ok := args[0].(runtime.String)
+		rank, known := logLevelRanks[strings.ToLower(name.Value)]
+		if !ok || !known {
+			return nil, fmt.Errorf("Logger.setLevel level must be debug, info, warn or error")
+		}
+		handle, err := e.loggerHandle(logger)
+		if err != nil {
+			return nil, err
+		}
+		handle.minLevel.Store(int32(rank))
+		return runtime.Null{}, nil
+	case "level":
+		if len(args) != 0 {
+			return nil, fmt.Errorf("Logger.level expects no arguments")
+		}
+		handle, err := e.loggerHandle(logger)
+		if err != nil {
+			return nil, err
+		}
+		return runtime.String{Value: logLevelNames[handle.minLevel.Load()]}, nil
+	}
+	return nil, fmt.Errorf("Logger has no method %s", name)
 }
 
 func (e *Evaluator) loggerHandle(value runtime.Value) (*loggerHandle, error) {
@@ -470,9 +531,12 @@ func (e *Evaluator) loggerHandle(value runtime.Value) (*loggerHandle, error) {
 }
 
 func logHandleID(value runtime.Value) (int64, error) {
+	if logger, ok := value.(runtime.NativeObject); ok && logger.Kind == "Logger" {
+		return logger.ID, nil
+	}
 	id, ok := native.AsInt64(value)
 	if !ok {
-		return 0, fmt.Errorf("logger handle must be int")
+		return 0, fmt.Errorf("logger must be a Logger")
 	}
 	return id, nil
 }
@@ -493,4 +557,41 @@ func formatLogLine(ctx native.ConversionContext, level string, message string, f
 		return "", err
 	}
 	return string(data), nil
+}
+
+var logLevelRanks = map[string]int{"debug": 0, "info": 1, "warn": 2, "error": 3}
+
+var logLevelNames = []string{"debug", "info", "warn", "error"}
+
+func (e *Evaluator) registerLeveledLogger(owner *Evaluator, logger *loggerHandle, level int) runtime.Value {
+	logger.minLevel.Store(int32(level))
+	return e.registerLogger(owner, logger)
+}
+
+// logLevelOption reads the optional trailing {"level": name} dict that follows a constructor's fixed arguments.
+func logLevelOption(call *ast.CallExpression, args []runtime.Value, fixed int) (int, error) {
+	if len(args) == fixed {
+		return 0, nil
+	}
+	if len(args) != fixed+1 {
+		return 0, fmt.Errorf("%s expects %d argument(s) and an optional options dict", call.Callee.String(), fixed)
+	}
+	opts, ok := args[fixed].(runtime.Dict)
+	if !ok {
+		return 0, fmt.Errorf("%s options must be a dict", call.Callee.String())
+	}
+	return logLevelFromOptions(call, opts)
+}
+
+func logLevelFromOptions(call *ast.CallExpression, opts runtime.Dict) (int, error) {
+	value, found := dictField(opts, "level")
+	if !found {
+		return 0, nil
+	}
+	name, ok := value.(runtime.String)
+	rank, known := logLevelRanks[strings.ToLower(name.Value)]
+	if !ok || !known {
+		return 0, fmt.Errorf("%s options.level must be debug, info, warn or error", call.Callee.String())
+	}
+	return rank, nil
 }

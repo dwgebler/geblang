@@ -1,0 +1,17 @@
+module native_member_values_donor;
+
+import math;
+import collections;
+import http;
+
+export let rounder = math.round;
+export let grouper = collections.groupBy;
+export let responseClass = http.Response;
+
+export func callWith(callable fn, any value): any {
+    return fn(value);
+}
+
+export func roundNamed(callable fn): any {
+    return fn(value: 2.5);
+}

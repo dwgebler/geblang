@@ -593,7 +593,7 @@ introspection builtins.
 | `encoding` | base64, hex, URL encoding. |
 | `crypt` | AES, HMAC, SHA, bcrypt password hashing, JWT (`jwtSign(p, k, {alg})`). |
 | `secrets` | constant-time compare, random tokens, `requireEnv(name)` / `getEnv`. |
-| `dotenv` | `.env` files: `load`, `parse`, `apply`, `loadAndApply(path)` (overwrites existing variables). |
+| `dotenv` | `.env` files: `load`, `parse`, `apply`, `loadAndApply(path)` (never overwrites variables already set; load the most specific file first). |
 | `bytes` | hex/base64, `concat`, `slice`. |
 | `strings` | `compare`, `equalsFold`, `fromCodePoint`, splitting helpers. |
 | `re`, `pcre` | regex (Go engine / PCRE-style). |

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"geblang/internal/native"
 	"geblang/internal/runtime"
+	"sort"
 	"strings"
 )
 
@@ -73,11 +74,12 @@ func (vm *VM) assertThrowsOfImpl(args []runtime.Value) (runtime.Value, error) {
 		return nil, fmt.Errorf("expected callable to throw %s, but it returned normally", expectedClass)
 	}
 	actualClass := extractThrownErrorClass(err)
+	text := thrownErrorText(err)
 	if !vm.errorTypeMatchesClass(actualClass, expectedClass) {
-		return nil, fmt.Errorf("expected %s, got %s: %s", expectedClass, actualClass, err.Error())
+		return nil, fmt.Errorf("expected %s, got %s", expectedClass, text)
 	}
-	if expectedSub != "" && !strings.Contains(err.Error(), expectedSub) {
-		return nil, fmt.Errorf("expected error containing %q, got %q", expectedSub, err.Error())
+	if expectedSub != "" && !strings.Contains(text, expectedSub) {
+		return nil, fmt.Errorf("expected error containing %q, got %q", expectedSub, text)
 	}
 	return runtime.Null{}, nil
 }
@@ -90,6 +92,14 @@ func classNameFromArgValue(v runtime.Value) (string, error) {
 		return x.Name, nil
 	}
 	return "", fmt.Errorf("expected class value or class name string, got %s", v.TypeName())
+}
+
+// thrownErrorText is "Class: message" for a thrown error, without the uncaught header or trace, matching the evaluator.
+func thrownErrorText(err error) string {
+	if thrown, ok := boundaryFaultToError(err); ok {
+		return thrown.Class + ": " + thrown.Message
+	}
+	return err.Error()
 }
 
 func extractThrownErrorClass(err error) string {
@@ -158,8 +168,8 @@ func (vm *VM) assertThrowsImpl(args []runtime.Value) (runtime.Value, error) {
 	if err == nil {
 		return nil, fmt.Errorf("expected callable to throw, but it returned normally")
 	}
-	if expectedSub != "" && !strings.Contains(err.Error(), expectedSub) {
-		return nil, fmt.Errorf("expected error containing %q, got %q", expectedSub, err.Error())
+	if text := thrownErrorText(err); expectedSub != "" && !strings.Contains(text, expectedSub) {
+		return nil, fmt.Errorf("expected error containing %q, got %q", expectedSub, text)
 	}
 	return runtime.Null{}, nil
 }
@@ -183,7 +193,6 @@ func (vm *VM) CallInstanceMethod(instance *runtime.Instance, name string, args [
 	return vm.CallMethod(instance, name, args)
 }
 
-// RunTestClass runs all @test-decorated methods on a bytecode class and returns a result dict.
 // PatchNative installs a registry override so subsequent calls
 // to `module.name` dispatch through `fn` instead of the originally
 // registered native. Used by test.mock; the evaluator pairs this
@@ -218,7 +227,15 @@ func (vm *VM) invalidateNativeCache() {
 	}
 }
 
-func (vm *VM) RunTestClass(classIndex int64, tagFilter []string, methodFilter []string) (runtime.Value, error) {
+// RunTestClass runs all @test-decorated methods on a bytecode class and returns a result dict.
+func (vm *VM) RunTestClass(class runtime.BytecodeClass, tagFilter []string, methodFilter []string) (runtime.Value, error) {
+	if class.Module != vm.moduleName && vm.moduleLoader != nil {
+		return vm.moduleLoader.RunModuleTestClass(class, tagFilter, methodFilter, vm)
+	}
+	return vm.RunTestClassAt(class.Index, tagFilter, methodFilter)
+}
+
+func (vm *VM) RunTestClassAt(classIndex int64, tagFilter []string, methodFilter []string) (runtime.Value, error) {
 	if classIndex < 0 || int(classIndex) >= len(vm.chunk.Classes) {
 		return nil, fmt.Errorf("class index out of range")
 	}
@@ -246,9 +263,10 @@ func (vm *VM) RunTestClass(classIndex int64, tagFilter []string, methodFilter []
 	var testMethods []testMethod
 	seenMethods := map[string]bool{}
 
-	var collectMethods func(info ClassInfo)
-	collectMethods = func(info ClassInfo) {
-		for methodKey, indices := range info.Methods {
+	var collectMethods func(chunk Chunk, info ClassInfo)
+	collectMethods = func(chunk Chunk, info ClassInfo) {
+		for _, methodKey := range methodKeysInSourceOrder(chunk, info) {
+			indices := info.Methods[methodKey]
 			if seenMethods[methodKey] {
 				continue
 			}
@@ -280,8 +298,8 @@ func (vm *VM) RunTestClass(classIndex int64, tagFilter []string, methodFilter []
 			}
 			seenMethods[methodKey] = true
 			displayName := methodKey
-			if len(indices) > 0 && indices[0] >= 0 && int(indices[0]) < len(vm.chunk.Functions) {
-				if n := vm.chunk.Functions[indices[0]].Name; n != "" {
+			if len(indices) > 0 && indices[0] >= 0 && int(indices[0]) < len(chunk.Functions) {
+				if n := chunk.Functions[indices[0]].Name; n != "" {
 					// Function names are stored as "ClassName.methodname" - strip class prefix.
 					if dotIdx := strings.LastIndex(n, "."); dotIdx >= 0 {
 						displayName = n[dotIdx+1:]
@@ -307,11 +325,13 @@ func (vm *VM) RunTestClass(classIndex int64, tagFilter []string, methodFilter []
 			}
 			testMethods = append(testMethods, testMethod{callKey: methodKey, displayName: displayName, skip: skip, skipReason: skipReason})
 		}
-		if info.ParentIndex >= 0 && int(info.ParentIndex) < len(vm.chunk.Classes) {
-			collectMethods(vm.chunk.Classes[info.ParentIndex])
+		if info.ParentIndex >= 0 && int(info.ParentIndex) < len(chunk.Classes) {
+			collectMethods(chunk, chunk.Classes[info.ParentIndex])
+		} else if parentChunk, parentInfo, ok := vm.crossModuleParentClass(info); ok {
+			collectMethods(parentChunk, parentInfo)
 		}
 	}
-	collectMethods(classInfo)
+	collectMethods(vm.chunk, classInfo)
 
 	instanceValue, err := vm.ConstructClass(classIndex, nil)
 	if err != nil {
@@ -326,8 +346,8 @@ func (vm *VM) RunTestClass(classIndex int64, tagFilter []string, methodFilter []
 		return vm.HasInstanceMethod(instance, name)
 	}
 	// Enter test methods directly on this VM (not a runWrapper callVM) so they observe normal top-level state: async functions used as values wrap in a Task (the wrapper VM forces syncMode), and test.mock patches on this VM's registry are visible to the body.
-	callHook := func(name string) error {
-		_, err := vm.CallMethodFast(instance, name, nil)
+	callHook := func(target *runtime.Instance, name string) error {
+		_, err := vm.CallMethodFast(target, name, nil)
 		return err
 	}
 	bridge, _ := vm.statefulNative.(nativePatchController)
@@ -383,7 +403,7 @@ func (vm *VM) RunTestClass(classIndex int64, tagFilter []string, methodFilter []
 
 	setupFailed := false
 	if hasMethod("setupClass") {
-		if err := callHook("setupClass"); err != nil {
+		if err := callHook(instance, "setupClass"); err != nil {
 			err = normalizeTestError(err, topLevelLine)
 			setupFailed = true
 			failed = int64(len(testMethods))
@@ -404,16 +424,25 @@ func (vm *VM) RunTestClass(classIndex int64, tagFilter []string, methodFilter []
 				continue
 			}
 			restorePatches := snapshotPatches()
-			var bodyErr error
-			if hasMethod("setup") {
-				bodyErr = callHook("setup")
-			}
-			if bodyErr == nil {
-				_, bodyErr = vm.CallMethodFast(instance, m.callKey, nil)
-			}
-			var teardownErr error
-			if hasMethod("teardown") {
-				teardownErr = callHook("teardown")
+			var bodyErr, teardownErr error
+			// Each test runs on its own instance so state never carries between tests.
+			testValue, constructErr := vm.ConstructClass(classIndex, nil)
+			testInstance, isInstance := testValue.(*runtime.Instance)
+			if constructErr != nil || !isInstance {
+				if constructErr == nil {
+					constructErr = fmt.Errorf("ConstructClass did not return an instance")
+				}
+				bodyErr = fmt.Errorf("constructor: %w", constructErr)
+			} else {
+				if hasMethod("setup") {
+					bodyErr = callHook(testInstance, "setup")
+				}
+				if bodyErr == nil {
+					_, bodyErr = vm.CallMethodFast(testInstance, m.callKey, nil)
+				}
+				if hasMethod("teardown") {
+					teardownErr = callHook(testInstance, "teardown")
+				}
 			}
 			restorePatches()
 			if bodyErr != nil && teardownErr == nil {
@@ -446,7 +475,7 @@ func (vm *VM) RunTestClass(classIndex int64, tagFilter []string, methodFilter []
 	}
 
 	if hasMethod("teardownClass") {
-		if err := callHook("teardownClass"); err != nil {
+		if err := callHook(instance, "teardownClass"); err != nil {
 			err = normalizeTestError(err, topLevelLine)
 			failed++
 			failures = append(failures, runtime.String{Value: "teardownClass: " + err.Error()})
@@ -471,4 +500,54 @@ func (vm *VM) RunTestClass(classIndex int64, tagFilter []string, methodFilter []
 	setEntry(entries, "failures", &runtime.List{Elements: failures})
 	setEntry(entries, "tests", &runtime.List{Elements: tests})
 	return runtime.DictFromEntries(entries, nil), nil
+}
+
+func (vm *VM) crossModuleParentClass(info ClassInfo) (Chunk, ClassInfo, bool) {
+	if info.ParentIndex >= 0 || vm.moduleLoader == nil {
+		return Chunk{}, ClassInfo{}, false
+	}
+	module, className, ok := splitQualifiedClassName(info.ParentName)
+	if !ok {
+		return Chunk{}, ClassInfo{}, false
+	}
+	if _, err := vm.moduleLoader.LoadModule(module, module); err != nil {
+		return Chunk{}, ClassInfo{}, false
+	}
+	chunk, ok := vm.moduleLoader.ModuleChunk(module)
+	if !ok {
+		return Chunk{}, ClassInfo{}, false
+	}
+	for _, candidate := range chunk.Classes {
+		if candidate.Name == className {
+			return chunk, candidate, true
+		}
+	}
+	return Chunk{}, ClassInfo{}, false
+}
+
+func methodKeysInSourceOrder(chunk Chunk, info ClassInfo) []string {
+	keys := make([]string, 0, len(info.Methods))
+	for key := range info.Methods {
+		keys = append(keys, key)
+	}
+	position := func(key string) (int64, int64) {
+		indices := info.Methods[key]
+		if len(indices) == 0 || indices[0] < 0 || int(indices[0]) >= len(chunk.Functions) {
+			return 1 << 62, 0
+		}
+		fn := chunk.Functions[indices[0]]
+		return fn.DefLine, fn.DefColumn
+	}
+	sort.SliceStable(keys, func(i, j int) bool {
+		li, ci := position(keys[i])
+		lj, cj := position(keys[j])
+		if li != lj {
+			return li < lj
+		}
+		if ci != cj {
+			return ci < cj
+		}
+		return keys[i] < keys[j]
+	})
+	return keys
 }

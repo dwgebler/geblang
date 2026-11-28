@@ -30,9 +30,14 @@ func (vm *VM) instanceOf(instruction Instruction) error {
 		if bindings := vm.frames[len(vm.frames)-1].typeBindings; bindings != nil {
 			if bound, ok := bindings[target]; ok {
 				target = bound
+			} else if len(bindings) > 0 && strings.ContainsAny(target, "<|&[") {
+				if ref, err := parser.ParseTypeRef(target); err == nil {
+					target = typealias.Expand(ref, func(name string) (string, bool) { bound, ok := bindings[name]; return bound, ok }).String()
+				}
 			}
 		}
 	}
+	target = runtime.ExpandListAliasTypeName(target)
 	if module, name, isExact := parseExactInstanceofTarget(target); isExact {
 		if module == "" {
 			module = vm.moduleName
@@ -146,11 +151,115 @@ func (vm *VM) instanceOf(instruction Instruction) error {
 	// and dispatch element-aware matching. Tagged collections compare
 	// the recorded element types; untagged collections walk elements.
 	if base, args, ok := vmSplitGenericTypeName(target); ok {
+		if slices.ContainsFunc(args, nominalElementArg) {
+			matched, err := vm.collectionElementsAreInstances(instruction, value, base, args)
+			if err != nil {
+				return err
+			}
+			vm.push(runtime.Bool{Value: matched})
+			return nil
+		}
 		vm.push(runtime.Bool{Value: vmCollectionMatchesGeneric(value, base, args)})
 		return nil
 	}
 	vm.push(runtime.Bool{Value: value.TypeName() == target})
 	return nil
+}
+
+// nominalElementArg reports an element type that name comparison cannot decide: a module-qualified or parameterized name.
+func nominalElementArg(arg string) bool {
+	return strings.ContainsAny(arg, ".<")
+}
+
+// nominalTagSatisfies compares a declared element tag ignoring module qualifiers, as the evaluator does.
+func nominalTagSatisfies(tag, want string) bool {
+	if elementTagSatisfies(tag, want) {
+		return true
+	}
+	if strings.HasPrefix(tag, "?") && !elementArgAllowsNull(want) {
+		return false
+	}
+	have := runtime.ElementTagDisplay(strings.TrimPrefix(tag, "?"))
+	arms, ok := vmSplitTopLevelUnion(want)
+	if !ok {
+		arms = []string{want}
+	}
+	for _, arm := range arms {
+		if typeArgNamesEqual(have, strings.TrimPrefix(strings.TrimSpace(arm), "?")) {
+			return true
+		}
+	}
+	return false
+}
+
+func (vm *VM) collectionElementsAreInstances(instruction Instruction, value runtime.Value, base string, args []string) (bool, error) {
+	check := func(element runtime.Value, want string) (bool, error) {
+		if !nominalElementArg(want) {
+			return elementValueMatches(element, want), nil
+		}
+		vm.push(element)
+		vm.push(runtime.String{Value: want})
+		if err := vm.instanceOf(instruction); err != nil {
+			return false, err
+		}
+		result, err := vm.pop()
+		if err != nil {
+			return false, err
+		}
+		b, ok := result.(runtime.Bool)
+		return ok && b.Value, nil
+	}
+	if tags := runtime.CollectionElementTypes(value); len(tags) >= len(args) && len(args) > 0 {
+		if !strings.EqualFold(value.TypeName(), base) {
+			return false, nil
+		}
+		for i, arg := range args {
+			if !nominalTagSatisfies(tags[i], vm.canonicalTypeName(arg)) {
+				return false, nil
+			}
+		}
+		return true, nil
+	}
+	switch v := value.(type) {
+	case *runtime.List:
+		if base != "list" || len(args) != 1 {
+			return false, nil
+		}
+		for _, element := range v.Elements {
+			if ok, err := check(element, args[0]); err != nil || !ok {
+				return false, err
+			}
+		}
+		return true, nil
+	case runtime.Set:
+		if base != "set" || len(args) != 1 {
+			return false, nil
+		}
+		for _, entry := range v.Elements {
+			if ok, err := check(entry.Value, args[0]); err != nil || !ok {
+				return false, err
+			}
+		}
+		return true, nil
+	case runtime.Dict:
+		if base != "dict" || len(args) != 2 {
+			return false, nil
+		}
+		matched := true
+		var failure error
+		v.ForEachEntry(func(_ string, entry runtime.DictEntry) bool {
+			keyOK, err := check(entry.Key, args[0])
+			if err != nil || !keyOK {
+				matched, failure = false, err
+				return false
+			}
+			valueOK, err := check(entry.Value, args[1])
+			matched, failure = valueOK, err
+			return err == nil && valueOK
+		})
+		return matched, failure
+	}
+	return vmCollectionMatchesGeneric(value, base, args), nil
 }
 
 // instanceMatchesParameterizedClass: class chain contains base AND
@@ -1067,6 +1176,11 @@ func parseVMTypeSpecShape(typ string) vmTypeSpec {
 		spec.args = []vmTypeSpec{parseVMTypeSpec(strings.TrimPrefix(elem, "?"))}
 		return spec
 	}
+	if expanded := runtime.ExpandListAliasTypeName(raw); expanded != raw {
+		spec := parseVMTypeSpecShape(expanded)
+		spec.raw = raw
+		return spec
+	}
 	baseTyp, innerTyp, hasInner := parseTypeStr(raw)
 	base := strings.TrimSpace(baseTyp)
 	nullable := strings.HasPrefix(base, "?")
@@ -1761,6 +1875,9 @@ func (vm *VM) typeLiteralArgs(function FunctionInfo, args []runtime.Value, param
 		}
 		switch args[i].(type) {
 		case runtime.SmallInt, runtime.Int:
+			if target == "float" && !runtime.IntFitsFloat(args[i]) {
+				continue
+			}
 			if converted, err := castValue(args[i], target); err == nil {
 				args[i] = converted
 				count++
@@ -1772,20 +1889,32 @@ func (vm *VM) typeLiteralArgs(function FunctionInfo, args []runtime.Value, param
 
 // typeNamedLiteralArgs types int literals whose float/decimal parameter every overload of a local method agrees on.
 func (vm *VM) typeNamedLiteralArgs(receiver runtime.Value, method string, args []runtime.Value, names []string, literals []bool) {
-	instance, ok := receiver.(*runtime.Instance)
-	if !ok || instance.Class == nil || instance.Class.Module != vm.moduleName {
-		return
+	switch r := receiver.(type) {
+	case *runtime.Instance:
+		if r.Class == nil || r.Class.Module != vm.moduleName {
+			return
+		}
+		classInfo, ok := vm.classInfo(r.Class.Name)
+		if !ok {
+			return
+		}
+		if indices, ok := vm.lookupMethod(classInfo, method); ok {
+			vm.typeNamedLiterals(indices, 1, args, names, literals)
+		}
+	case runtime.BytecodeClosure:
+		if method == "__invoke" && r.Module == vm.moduleName {
+			vm.typeNamedLiterals([]int64{r.FunctionIndex}, len(r.Upvalues), args, names, literals)
+		}
 	}
-	classInfo, ok := vm.classInfo(instance.Class.Name)
-	if !ok {
-		return
-	}
-	indices, ok := vm.lookupMethod(classInfo, method)
-	if !ok || len(indices) == 0 {
+}
+
+// typeNamedLiterals types int-literal args (in call-site order) whose float/decimal parameter every candidate overload agrees on.
+func (vm *VM) typeNamedLiterals(indices []int64, paramOffset int, args []runtime.Value, names []string, literals []bool) {
+	if len(indices) == 0 {
 		return
 	}
 	for i := range args {
-		if i >= len(literals) || !literals[i] {
+		if i >= len(literals) || !literals[i] || i >= len(names) {
 			continue
 		}
 		agreed := ""
@@ -1794,7 +1923,7 @@ func (vm *VM) typeNamedLiteralArgs(receiver runtime.Value, method string, args [
 				agreed = ""
 				break
 			}
-			typ := namedArgParamType(vm.curMod.Chunk.Functions[index], names, i)
+			typ := namedArgParamTypeAt(vm.curMod.Chunk.Functions[index], names, i, paramOffset)
 			if typ != "" {
 				typ = strings.TrimPrefix(vm.expandTypeAliases(typ), "?")
 			}
@@ -1809,6 +1938,9 @@ func (vm *VM) typeNamedLiteralArgs(receiver runtime.Value, method string, args [
 		}
 		switch args[i].(type) {
 		case runtime.SmallInt, runtime.Int:
+			if agreed == "float" && !runtime.IntFitsFloat(args[i]) {
+				continue
+			}
 			if converted, err := castValue(args[i], agreed); err == nil {
 				args[i] = converted
 			}
@@ -1816,16 +1948,29 @@ func (vm *VM) typeNamedLiteralArgs(receiver runtime.Value, method string, args [
 	}
 }
 
+// takeNamedLiterals applies an adopted int-literal mask to a named call against this chunk's candidates.
+func (vm *VM) takeNamedLiterals(indices []int64, paramOffset int, args []runtime.Value, names []string) {
+	literals := vm.pendingLiteralArgs
+	vm.pendingLiteralArgs = nil
+	if literals != nil {
+		vm.typeNamedLiterals(indices, paramOffset, args, names, literals)
+	}
+}
+
 func namedArgParamType(function FunctionInfo, names []string, argIndex int) string {
+	return namedArgParamTypeAt(function, names, argIndex, 1)
+}
+
+func namedArgParamTypeAt(function FunctionInfo, names []string, argIndex int, paramOffset int) string {
 	if names[argIndex] != "" {
-		for p := 1; p < len(function.ParamNames) && p < len(function.ParamTypes); p++ {
+		for p := paramOffset; p < len(function.ParamNames) && p < len(function.ParamTypes); p++ {
 			if strings.EqualFold(function.ParamNames[p], names[argIndex]) {
 				return function.ParamTypes[p]
 			}
 		}
 		return ""
 	}
-	position := 1
+	position := paramOffset
 	for i := 0; i < argIndex; i++ {
 		if names[i] == "" {
 			position++
