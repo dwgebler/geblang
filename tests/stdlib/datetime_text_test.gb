@@ -1,0 +1,50 @@
+/**
+ * @title Instants and durations as text
+ * @summary Interpolation, `as string` and io output render an Instant as
+ * RFC 3339 and a Duration as "90s"; containers keep the inspection form.
+ * json/yaml/toml.stringify write an Instant as RFC 3339, and parseAs fills an
+ * Instant field from that string.
+ */
+import test;
+import json;
+import yaml;
+import toml;
+import datetime;
+import datetime as dt;
+
+class Event {
+    string name = "";
+    datetime.Instant at = datetime.Instant(0);
+}
+
+class AliasedEvent {
+    dt.Instant at = dt.Instant(0);
+}
+
+class DatetimeTextTest extends test.Test {
+    datetime.Instant at = datetime.Instant("2026-01-31T10:20:30.5Z");
+
+    @test
+    func stringUse(): void {
+        this.assertEquals("at 2026-01-31T10:20:30.5Z", "at ${this.at}");
+        this.assertEquals("2026-01-31T10:20:30.5Z", this.at as string);
+        this.assertEquals("90s", "${datetime.Duration(90)}");
+        this.assertEquals("[<datetime.Instant 1769854830.5>]", "${[this.at]}");
+    }
+
+    @test
+    func serialisation(): void {
+        dict<string, any> row = {"id": 1, "at": this.at};
+        this.assertEquals("{\"id\":1,\"at\":\"2026-01-31T10:20:30.5Z\"}", json.stringify(row));
+        this.assertEquals("id: 1\nat: \"2026-01-31T10:20:30.5Z\"", yaml.stringify(row));
+        this.assertEquals("id = 1\nat = \"2026-01-31T10:20:30.5Z\"", toml.stringify(row));
+    }
+
+    @test
+    func parseAsFillsInstantFields(): void {
+        let text = json.stringify({"name": "launch", "at": this.at});
+        let event = json.parseAs(text, Event);
+        this.assertTrue(event.at == this.at);
+        this.assertTrue(json.parseAs(text, AliasedEvent).at == this.at);
+    }
+}

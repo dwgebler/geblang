@@ -386,13 +386,13 @@ same numeric type. `round` rounds half away from zero:
 
 ```gb
 io.println((2.567).round(2));      # 2.57
-io.println((2.5).round());         # 3
-io.println((2.9).floor());         # 2
-io.println((2.1).ceil());          # 3
+io.println((2.5).round());         # 3.0
+io.println((2.9).floor());         # 2.0
+io.println((2.1).ceil());          # 3.0
 io.println((2.999).truncate(2));   # 2.99
 ```
 
-These work on `float` too (`(3.14159f).round(2)` -> `3.14f`).
+These work on `float` too (`(3.14159f).round(2)` is the float `3.14`).
 
 #### Mixed arithmetic
 
@@ -437,7 +437,7 @@ single step.
 import math;
 
 decimal pi4 = math.pi().toDecimal(4);   # 3.1416 (rounded, as a decimal)
-decimal exact = (7).toDecimal();         # 7 (no rounding)
+decimal exact = (7).toDecimal();         # 7.0 (no rounding)
 ```
 
 Casting a fractional decimal to `int` truncates toward zero. If exact integer
@@ -510,8 +510,10 @@ scores.delete("ada");    # in place
 Use `copy()` (or `sorted()` / `reversed()`) when you need a modified copy
 that leaves the original untouched.
 
-Use `collections.map`, `collections.filter`, and related helpers when you want
-to return a transformed collection rather than update the original.
+To build a transformed collection rather than update the original, use the
+list methods `xs.map(f)` and `xs.filter(p)`, which return new lists, or the
+`collections` module's helpers (`collections.map`, `collections.filter` and
+related functions) for other collection types and combinators.
 
 ### Spread in collection literals
 

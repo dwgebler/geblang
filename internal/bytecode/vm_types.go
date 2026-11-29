@@ -1662,6 +1662,9 @@ func castValue(value runtime.Value, target string) (runtime.Value, error) {
 			}
 			return runtime.String{Value: string(v.Value)}, nil
 		}
+		if text, ok := native.DateTimeText(value); ok {
+			return runtime.String{Value: text}, nil
+		}
 		return runtime.String{Value: value.Inspect()}, nil
 	case "int":
 		switch v := value.(type) {

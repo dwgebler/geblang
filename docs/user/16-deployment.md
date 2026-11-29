@@ -35,8 +35,10 @@ ENTRYPOINT ["/myapp"]
 A default `geblang build` binary embeds the running runtime, which links
 glibc dynamically, so it needs a base image that provides libc (the
 distroless `base-debian12` above, or `debian:bookworm-slim`), not `scratch`.
-A binary cross-built with `scripts/cross-build.sh` forces `CGO_ENABLED=0` and
-is fully static, so `FROM scratch` works for those.
+A binary cross-built with `scripts/cross-build.sh` (`CGO_ENABLED=0`) still
+links libc dynamically, because the foreign-function layer needs it, so it
+also needs a libc base image; `FROM scratch` does not work for any Geblang
+binary.
 
 The resulting image is typically 15-25 MB and starts in tens of
 milliseconds. There is no JVM warm-up, no interpreter fork, no source
@@ -131,30 +133,50 @@ Pipe stdout straight into your platform's log collector
 
 ### Tracing And Metrics
 
-The `metrics` module exposes counters, gauges, and histograms over a
-Prometheus-compatible scrape endpoint:
+The `metrics` module keeps counters, gauges, and histograms in the process.
+Declare each metric once, update it as requests arrive, and serve
+`metrics.toPrometheus()` (Prometheus text format) from an endpoint of your
+own for a Prometheus scraper to collect:
 
 ```gb
 import metrics;
-metrics.inc("http.requests");
-metrics.observe("http.latency_ms", 12.4);
+
+metrics.counter("http_requests_total");
+metrics.histogram("http_latency_ms");
+
+metrics.inc("http_requests_total");
+metrics.observe("http_latency_ms", 12.4);
+
+string exposition = metrics.toPrometheus();
 ```
+
+Use letters, digits and underscores in metric names; Prometheus rejects
+names containing `.`.
 
 For distributed tracing, the `trace` module emits OpenTelemetry spans:
 
 ```gb
 import trace;
-let span = trace.start("loadUser");
-try {
-    return loadUser(id);
-} finally {
-    trace.end(span);
+
+func loadUser(string id): dict<string, any> {
+    return {"id": id};
+}
+
+func findUser(string id): dict<string, any> {
+    let span = trace.start("loadUser");
+    try {
+        return loadUser(id);
+    } finally {
+        trace.end(span);
+    }
 }
 ```
 
-Both modules are pull-based: your service exposes the data and your
-observability stack scrapes it. There is no opinionated reporter to fight
-with.
+Spans are recorded in the process; `trace.exportOtlp(endpoint)` pushes them
+to an OpenTelemetry collector, and `trace.toOtlpJson()` gives the same
+payload for a transport of your own. Metrics work the other way: your
+service serves them and Prometheus pulls. Neither module starts a
+background reporter.
 
 ### Profiling
 
@@ -255,16 +277,17 @@ of:
    `http.newClient(...)`, you also create a fresh connection pool. Build
    the client once at startup and reuse it.
 4. **Synchronous I/O in async handlers.** A handler that calls
-   `io.readText` while serving a request blocks the goroutine. Use
-   `async.io.readText` (or `async.io.readBytes`) and await the result so
-   other requests progress.
+   `io.readText` while serving a request blocks that request's task. Import
+   `async.io as aio;` and await `aio.readText(path)` (or `aio.readBytes`)
+   so other requests progress.
 5. **Heavy work inside a class constructor.** Decorators and field
    defaults run for every instance. Cache shared state in `static`
    class members, or defer derived sequences with the lazy `streams`
    module so work happens on consumption, not construction.
 
-Benchmark micro-suspects with the `benchmarks/` harness or the stdlib
-`time.elapsed` helper:
+Benchmark suspect code with the stdlib `time.elapsed` helper, or with the
+benchmark harness in the `benchmarks/` directory of the Geblang source
+repository (run `make bench` from a checkout; see `benchmarks/README.md`):
 
 ```gb
 import time;
@@ -282,7 +305,8 @@ with `--repeats`) across geblang/python/php/node for comparison.
 ## Production Checklist
 
 - [ ] Binary built with `geblang build --out` (no source on the host).
-- [ ] `GOMAXPROCS` matches the container's allocated CPU.
+- [ ] CPU limits are set on the container; `GOMAXPROCS` follows them by
+      default, so set it only to use fewer threads than the allocation.
 - [ ] `GOMEMLIMIT` is set just below the container memory limit.
 - [ ] Source-run deployments only: bytecode cache warmed during the
       image build (built binaries bundle precompiled bytecode).
@@ -292,6 +316,6 @@ with `--repeats`) across geblang/python/php/node for comparison.
       reachable.
 - [ ] Graceful shutdown: a SIGTERM handler (`sys.onSignal`) calls
       `http.shutdown(server, 5000)` so in-flight requests finish, while
-      the main goroutine blocks in `http.wait(server)`.
+      the main program blocks in `http.wait(server)`.
 - [ ] Crash reports include the toolchain version (`geblang --version`;
       built binaries answer `--version` too).

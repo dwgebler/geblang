@@ -91,13 +91,23 @@ resolve both the root and the requested file, then require the file to start
 with the root. Because it follows symlinks, it catches escapes that a lexical
 `clean` would miss. It raises an error if the path does not exist.
 
+`path.rel` gives a portable check, because it handles both `/` and `\`
+separators and Windows volume names. The file is inside the root when the
+relative path neither is `..` nor starts with `..` followed by a separator:
+
 ```gb
-let root = path.real("public");
-let target = path.real(path.join("public", requested));
-if (target != root && !target.startsWith(root + "/")) {
-    # requested escaped the root; refuse it
+import path;
+
+func isInside(string root, string requested): bool {
+    let base = path.real(root);
+    let target = path.real(path.join(root, requested));
+    let rel = path.rel(base, target);
+    return rel != ".." && !rel.startsWith("../") && !rel.startsWith("..\\");
 }
 ```
+
+A comparison such as `target.startsWith(base + "/")` works only where `/` is
+the separator.
 
 ## Glob Matching
 
@@ -120,8 +130,18 @@ Supported wildcards:
 
 Recursive `**` walks the tree under the static prefix and matches the
 trailing segment against the suffix. The result is sorted for
-deterministic output. Use `io.walkDir` if you need entry metadata
-(size / modtime) rather than just paths:
+deterministic output.
+
+Unlike a shell or Python's `glob`, wildcards also match hidden names: `*`
+matches `.env` and `.git`, and `**/*.txt` finds `.hidden.txt`. Filter them
+out when they should not be included:
+
+```gb
+let visible = path.glob("config/*").filter((string p) => !path.base(p).startsWith("."));
+```
+
+Use `io.walkDir` if you need entry metadata (size / modtime) rather than just
+paths:
 
 ```gb
 for (entry in io.walkDir("src")) {
@@ -183,7 +203,7 @@ io.println(p.ext());
 | `parent()` | `Path` | Alias for `dir()` |
 | `ext()` | `string` | File extension including the dot |
 | `stem()` | `string` | Base name without extension |
-| `withExt(newExt)` | `Path` | Return a path with a different extension |
+| `withExt(newExt)` | `Path` | Return a path with a different extension, given with or without the dot (`"json"` or `".json"`); `""` removes it |
 | `join(string ...parts)` | `Path` | Append any number of segments |
 | `abs()` | `Path` | Absolute path |
 | `toString()` | `string` | Plain string path; interpolation (`"${p}"`) and `p as string` give the same text |

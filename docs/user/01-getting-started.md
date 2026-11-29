@@ -2,10 +2,21 @@
 
 ## Installation
 
-There are two ways to get the `geblang` toolchain. The official Docker image is
-the fastest start and needs nothing but Docker. Building from source gives you
-the fastest development loop, a binary on your `PATH`, and the option to build
-the VS Code extension.
+Install a pre-built binary, run the official Docker image, or build from source.
+The binary includes the standard library. Building from source also lets you
+develop the toolchain and build the VS Code extension.
+
+### Pre-built release binaries
+
+The [downloads page](https://geblang.com/downloads) links to the release archives
+for Linux, macOS and Windows. You can also choose an archive from the
+[GitHub releases](https://github.com/dwgebler/geblang/releases/latest).
+
+Choose your operating system and processor architecture, extract the archive,
+and put `geblang` (`geblang.exe` on Windows) on your `PATH`, following
+[the PATH instructions below](#add-geblang-to-your-path). For WSL, use a Linux
+archive and install it inside WSL. Go and a separate stdlib installation are
+not required. Verify the installation with `geblang --version`.
 
 ### Docker (official image)
 
@@ -102,7 +113,7 @@ build/stdlib/
 
 Use the Docker path when you do not want to install Go locally.
 
-#### Add Geblang to your PATH
+### Add Geblang to your PATH
 
 The `geblang` binary must be on your `PATH` for the VS Code extension, the
 REPL, and all other tooling to work.
@@ -111,6 +122,9 @@ The binary is self-contained: it embeds the standard library, so copying just
 the `geblang` file anywhere is enough - no extra files and no environment
 variables. (To develop against a stdlib checkout instead, point `GEBLANG_STDLIB`
 at it; see [Modules and Packages](07-modules-packages.md).)
+
+The copy commands below assume the current directory contains the extracted or
+locally built binary. For a Docker source build, use `build/geblang` instead.
 
 **Linux and macOS:**
 
@@ -142,14 +156,16 @@ call it from Linux automatically.
 
 **Windows (native):**
 
-With Go installed, build from PowerShell or Command Prompt:
+Copy the extracted `geblang.exe` to a directory on your `PATH` (for example, a
+`bin\` folder under your user profile that you have added to `%PATH%`).
+
+If building from source, use PowerShell or Command Prompt with Go installed:
 
 ```sh
 go build -o geblang.exe ./cmd/geblang
 ```
 
-Copy `geblang.exe` to a directory on your `PATH` (for example, a `bin\`
-folder under your user profile that you have already added to `%PATH%`).
+Then copy the resulting `geblang.exe` to that directory.
 
 Alternatively, `go install` places the binary directly in `%GOPATH%\bin`:
 
@@ -158,6 +174,38 @@ go install ./cmd/geblang
 ```
 
 If `%GOPATH%\bin` is on your `PATH` this is the simplest option on Windows.
+
+## Your first program
+
+Create a file named `hello.gb` containing:
+
+<!-- doctest:run -->
+```gb
+import io;
+
+io.println("Hello, world!");
+```
+
+Expected output:
+
+```text
+Hello, world!
+```
+
+Run it from the directory containing `hello.gb`:
+
+```sh
+geblang run hello.gb
+```
+
+The VM runs scripts by default. To run the same program on the evaluator, use:
+
+```sh
+geblang run --disable-vm hello.gb
+```
+
+Both commands produce the output above. With Docker, run
+`docker run --rm -v "$PWD":/app dwgebler/geblang hello.gb` from that directory.
 
 ## VS Code IDE Setup
 
@@ -253,6 +301,10 @@ Open VS Code Settings (`Ctrl+,` / `Cmd+,`) and search for `geblang`.
 `/usr/local/bin/geblang`. The extension knows to call it through `wsl.exe` when
 needed. Do not point it at a Windows path.
 
+For Remote WSL versus Windows-hosted setup, transport settings and separate
+language-server/debugger checks, see
+[WSL2 (Ubuntu on Windows)](14-vscode-extension.md#wsl2-ubuntu-on-windows).
+
 Example `settings.json` snippet:
 
 ```json
@@ -344,15 +396,17 @@ The REPL supports declarations, imports, multi-line input, history, and
 completion. REPL commands:
 
 ```text
-:help       show available commands
-:quit       exit
-:reset      clear all bindings and imports
-:load file  execute a .gb file into the session
-:vars       list current bindings
-:imports    list imported modules
-:stdlib     list all standard-library modules
-:mode       show current execution mode
-:history    show command history
+:help              show available commands
+:quit, :exit, :q   exit
+:reset             clear all bindings and imports
+:load file         execute a .gb file into the session
+:vars              list current bindings
+:imports           list imported modules
+:stdlib            list all standard-library modules
+:modules           list imports and loaded extensions
+:members <module>  list a module's members
+:mode              show current execution mode
+:history           show command history
 ```
 
 Expression results print automatically. Imported module names are constants for
@@ -373,7 +427,7 @@ imports using the same path rules used at runtime. Lint warnings (unused imports
 unreachable statements) are reported but do not fail the command unless
 `--strict` is used.
 
-As of 1.13.0, `check` also performs type-level checks:
+Type-level checks include:
 
 - Unknown type names in any annotation position (parameter, return, field,
   variable, generic argument, catch clause, or `as` cast) are errors:
@@ -402,10 +456,12 @@ geblang doc --out build/api.md src/
 
 ```sh
 geblang test examples/sample_test.gb
+geblang test --runtime=evaluator examples/sample_test.gb
 geblang test --tag fast examples
 ```
 
-Test discovery scans for `_test.gb` files when the path is a directory.
+Tests run on the VM by default; `--runtime=evaluator` selects the tree-walking
+evaluator. Test discovery scans for `_test.gb` files when the path is a directory.
 
 ```gb
 import test;

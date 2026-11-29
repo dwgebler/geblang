@@ -145,6 +145,9 @@ func (e *Evaluator) extLoad(call *ast.CallExpression, args []runtime.Value) (run
 	if err := cmd.Start(); err != nil {
 		cancel()
 		_ = os.RemoveAll(sockDir)
+		if classified, ok := processStartError(err).(runtime.ClassifiedError); ok {
+			return nil, runtime.ClassifiedError{Class: classified.Class, Message: fmt.Sprintf("ext.load %q: start: %s", name.Value, classified.Message)}
+		}
 		return nil, fmt.Errorf("ext.load %q: start: %w", name.Value, err)
 	}
 

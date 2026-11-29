@@ -892,7 +892,7 @@ io.println(detailed["error"]["offset"] > 0);
 	if err := bytecode.NewVM(chunk, &out).Run(); err != nil {
 		t.Fatalf("run: %v", err)
 	}
-	if out.String() != "Ada\n3\ntrue\n{\"a\":[true,null],\"b\":2}\ntrue\nfalse\ntrue\ntrue\nfalse\ntrue\ntrue\nfalse\ntrue\n" {
+	if out.String() != "Ada\n3\ntrue\n{\"b\":2,\"a\":[true,null]}\ntrue\nfalse\ntrue\ntrue\nfalse\ntrue\ntrue\nfalse\ntrue\n" {
 		t.Fatalf("output: got %q", out.String())
 	}
 }

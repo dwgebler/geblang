@@ -59,18 +59,76 @@ func registerYAML(r *Registry) {
 }
 
 func yamlStringifyCtx(ctx ConversionContext, args []runtime.Value) (runtime.Value, error) {
-	if len(args) != 1 {
-		return nil, fmt.Errorf("yaml.stringify expects exactly one argument")
+	if len(args) != 1 && len(args) != 2 {
+		return nil, fmt.Errorf("yaml.stringify expects a value and an optional options dict")
 	}
-	encoded, err := ValueToYAMLCtx(ctx, args[0])
+	if len(args) == 2 {
+		var err error
+		if ctx.SortKeys, err = stringifySortKeys(args[1], "yaml.stringify"); err != nil {
+			return nil, err
+		}
+	}
+	node, err := yamlNodeFor(ctx, args[0])
 	if err != nil {
 		return nil, err
 	}
-	data, err := yamllib.Marshal(encoded)
+	data, err := yamllib.Marshal(node)
 	if err != nil {
 		return nil, err
 	}
 	return runtime.String{Value: strings.TrimSuffix(string(data), "\n")}, nil
+}
+
+// yamlNodeFor builds an ordered node tree so mappings keep the dict's key order.
+func yamlNodeFor(ctx ConversionContext, value runtime.Value) (*yamllib.Node, error) {
+	switch v := value.(type) {
+	case *runtime.List:
+		node := &yamllib.Node{Kind: yamllib.SequenceNode}
+		for _, item := range v.Elements {
+			child, err := yamlNodeFor(ctx, item)
+			if err != nil {
+				return nil, err
+			}
+			node.Content = append(node.Content, child)
+		}
+		return node, nil
+	case runtime.Dict:
+		node := &yamllib.Node{Kind: yamllib.MappingNode}
+		keys, values, err := orderedStringEntries(ctx, v, "yaml.stringify")
+		if err != nil {
+			return nil, err
+		}
+		for i, key := range keys {
+			child, err := yamlNodeFor(ctx, values[i])
+			if err != nil {
+				return nil, err
+			}
+			keyNode := &yamllib.Node{}
+			if err := keyNode.Encode(key); err != nil {
+				return nil, err
+			}
+			node.Content = append(node.Content, keyNode, child)
+		}
+		return node, nil
+	case *runtime.Instance:
+		serialized, called, err := invokeInstanceSerialize(ctx, v)
+		if err != nil {
+			return nil, err
+		}
+		if called {
+			return yamlNodeFor(ctx, serialized)
+		}
+		return yamlNodeFor(ctx, publicFieldsDict(v))
+	}
+	scalar, err := ValueToYAMLCtx(ctx, value)
+	if err != nil {
+		return nil, err
+	}
+	node := &yamllib.Node{}
+	if err := node.Encode(scalar); err != nil {
+		return nil, err
+	}
+	return node, nil
 }
 
 func yamlParseAsCtx(ctx ConversionContext, args []runtime.Value) (runtime.Value, error) {

@@ -1,0 +1,8 @@
+module imported_parent_base;
+
+export class Base {
+    int value = 7;
+    func read(): int {
+        return this.value;
+    }
+}

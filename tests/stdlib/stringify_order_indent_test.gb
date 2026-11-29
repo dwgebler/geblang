@@ -1,0 +1,50 @@
+/**
+ * @title Stringify key order and JSON indentation
+ * @summary json, yaml and toml stringify keep a dict's insertion order, nested
+ * and inside class instances; {"sortKeys": true} sorts instead.
+ * json.stringify takes {"indent": n} or an indent string for pretty output.
+ */
+import test;
+import json;
+import yaml;
+import toml;
+
+class Settings {
+    string title = "t";
+    dict<string, any> limits = {"max": 9, "min": 1};
+}
+
+class StringifyOrderIndentTest extends test.Test {
+    dict<string, any> sample = {"b": 1, "a": {"d": 2, "c": 3}};
+
+    @test
+    func jsonKeepsInsertionOrder(): void {
+        this.assertEquals("{\"b\":1,\"a\":{\"d\":2,\"c\":3}}", json.stringify(this.sample));
+        this.assertEquals("{\"a\":{\"c\":3,\"d\":2},\"b\":1}", json.stringify(this.sample, {"sortKeys": true}));
+        this.assertEquals("{\"limits\":{\"max\":9,\"min\":1},\"title\":\"t\"}", json.stringify(Settings()));
+    }
+
+    @test
+    func jsonIndent(): void {
+        this.assertEquals("{\n  \"b\": 1,\n  \"a\": [\n    1\n  ]\n}", json.stringify({"b": 1, "a": [1]}, {"indent": 2}));
+        this.assertEquals("{\n\t\"x\": 1\n}", json.stringify({"x": 1}, {"indent": "\t"}));
+        this.assertEquals("{}", json.stringify({}, {"indent": 2}));
+        this.assertThrows(func(): void { json.stringify(1, {"indent": 99}); }, "options.indent");
+        this.assertThrows(func(): void { json.stringify(1, {"sortKeys": "yes"}); }, "options.sortKeys must be bool");
+    }
+
+    @test
+    func yamlAndTomlKeepInsertionOrder(): void {
+        this.assertEquals("b: 1\na:\n    d: 2\n    c: 3", yaml.stringify(this.sample));
+        this.assertEquals("a:\n    c: 3\n    d: 2\nb: 1", yaml.stringify(this.sample, {"sortKeys": true}));
+        this.assertEquals("b = 1\n\n[a]\n  d = 2\n  c = 3", toml.stringify(this.sample));
+        this.assertEquals("b = 1\n\n[a]\n  c = 3\n  d = 2", toml.stringify(this.sample, {"sortKeys": true}));
+        this.assertEquals(toml.parse(toml.stringify(this.sample)), this.sample);
+    }
+
+    @test
+    func roundTripsPreserveOrder(): void {
+        let text = "{\"zeta\":1,\"alpha\":2}";
+        this.assertEquals(text, json.stringify(json.parse(text)));
+    }
+}

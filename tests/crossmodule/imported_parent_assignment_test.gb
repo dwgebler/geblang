@@ -1,0 +1,9 @@
+import test;
+import imported_parent_probe;
+
+class ImportedParentAssignmentTest extends test.Test {
+    @test
+    func localDescendantsSatisfyTheImportedParentType(): void {
+        imported_parent_probe.verify();
+    }
+}

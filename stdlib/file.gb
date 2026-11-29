@@ -102,14 +102,14 @@ export class File {
         io.sync(this.handle);
     }
 
-    ## Acquires an exclusive advisory lock, blocking if needed.
-    func lock(): void {
-        io.lock(this.handle);
+    ## Acquires an advisory lock, blocking if needed; mode is "exclusive" or "shared".
+    func lock(string mode = "exclusive"): void {
+        io.lock(this.handle, mode);
     }
 
-    ## Attempts an exclusive advisory lock without blocking.
-    func tryLock(): bool {
-        return io.tryLock(this.handle);
+    ## Attempts an advisory lock without blocking; mode is "exclusive" or "shared".
+    func tryLock(string mode = "exclusive"): bool {
+        return io.tryLock(this.handle, mode);
     }
 
     ## Releases an advisory lock.

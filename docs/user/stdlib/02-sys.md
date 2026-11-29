@@ -22,7 +22,9 @@ io.println(sys.cwd());
 | Read/write files, make directories, chmod, temp files | `io` |
 | Join, clean, inspect, glob path strings | `path` / `pathlib` |
 | Current user, environment variables, cwd, process info | `sys` |
-| Run or manage subprocesses | `sys` or `process` |
+| Run a command and wait for its result | `process.run` (class-based) or `sys.run` / `sys.runWithOptions` (dict-based) |
+| Start a process and stream its stdin/stdout while it runs | `proc.spawn` ([Subprocess streaming](02a-proc.md)) |
+| Send signals to, or inspect, other processes | `process` |
 
 ## Process Information
 
@@ -35,7 +37,7 @@ io.println(sys.cwd());
 | `setGcPercent(percent)` | `int` | Sets the garbage collector's target (see below) and returns the previous one |
 | `hostname()` | `string` | Hostname |
 | `pid()` | `int` | Current process ID |
-| `goroutineId()` | `int` | Id of the current goroutine (see below) |
+| `goroutineId()` | `int` | Id of the task or request currently running (see below) |
 | `username()` | `string` | Current OS username |
 | `homedir()` | `string` | Current user's home directory |
 | `tmpdir()` | `string` | Host temporary directory |
@@ -81,13 +83,15 @@ The setting affects the whole process, so leave it alone in a server that
 shares its memory with other work. A negative value turns garbage
 collection off entirely.
 
-`sys.goroutineId()` returns the id of the goroutine that calls it. It is stable
-for the life of that goroutine and unique among goroutines running at the same
-time (an id may be reused only after the goroutine that held it has exited). It
-is an advanced primitive for building goroutine-local or request-scoped state:
-key a `store.Store` by the id, and clear that key when the goroutine's work
-finishes so a later goroutine reusing the id starts clean. Most code never needs
-it; prefer passing state explicitly or sharing through a `store.Store`.
+`sys.goroutineId()` identifies the thread of execution that calls it. Each
+async task, server request and callback such as a signal or watch handler runs
+on its own one (a Go goroutine; see [Async and generators](../09-async-generators.md)).
+The id is stable while that work runs and unique among work running at the same
+time; an id may be reused after the work that held it has finished. It is an
+advanced primitive for building task-local or request-scoped state: key a
+`store.Store` by the id, and clear that key when the work finishes so later work
+reusing the id starts clean. Most code never needs it; prefer passing state
+explicitly or sharing through a `store.Store`.
 
 ## Bundled Resources
 
@@ -191,7 +195,7 @@ captured stdout/stderr.
 |----------|---------|-------------|
 | `run(command, args)` | `dict` | Run a command with a list of arguments |
 | `shell(command)` | `dict` | Run a shell command through `/bin/sh -c` |
-| `runWithOptions(options)` | `dict` | Run with cwd/env/timeout options |
+| `runWithOptions(options)` | `dict` | Run with `cwd`, `env` and `timeoutMs` options |
 
 Result dictionary:
 
@@ -273,9 +277,9 @@ Use `sys.start` when you need to interact with a process while it runs.
 | `processReadStderr(proc)` | `string` | Read all remaining stderr |
 | `processReadStdoutN(proc, n)` | `string` | Read up to `n` bytes from stdout |
 | `processReadStderrN(proc, n)` | `string` | Read up to `n` bytes from stderr |
-| `processWait(proc)` | `int` | Wait for exit and return the code |
+| `processWait(proc)` | `int` | Wait for exit and return the code; `-1` when a signal ended the process |
 | `processKill(proc)` | `void` | Send SIGKILL |
-| `processSignal(proc, signal)` | `void` | Send `KILL`, `TERM`, `INT`, or `HUP` |
+| `processSignal(proc, signal)` | `void` | Send `KILL`, `TERM`, `INT`, or `HUP` (the `SIG` prefix is optional) |
 | `processPid(proc)` | `int` | Return the OS process ID |
 
 ```gb
@@ -292,6 +296,20 @@ io.println(code);
 `startWithOptions` accepts `command`, `args`, `cwd`, and `env`. It does not
 accept `timeoutMs`; manage long-running process lifecycle yourself with
 `processKill`, `processSignal`, or the object-oriented `process` module.
+
+A command that exits with a non-zero code is a normal result: `run` returns
+its `code`, and nothing is thrown. A process that cannot be started at all,
+because the executable does not exist or the working directory is missing,
+raises `IOError` from `run`, `start` and their `WithOptions` forms, as it does
+from `process.run` and `proc.spawn`:
+
+```gb
+try {
+    sys.run("convert", ["in.png", "out.jpg"]);
+} catch (IOError e) {
+    io.println("ImageMagick is not installed: " + e.message);
+}
+```
 
 ## Async Patterns
 
@@ -333,7 +351,7 @@ if (result.isOk()) {
 | Function | Returns | Description |
 |----------|---------|-------------|
 | `process.run(string cmd, list<string> args)` | `Result` | Run command and wait |
-| `process.run(string cmd, list<string> args, dict opts)` | `Result` | Same, with `cwd`, `env` and `timeout` options |
+| `process.run(string cmd, list<string> args, dict opts)` | `Result` | Same, with `cwd`, `env` and `timeoutMs` options |
 | `process.runWithOptions(opts)` | `Result` | Run with options dict |
 | `process.shell(cmd)` | `Result` | Run through the host shell |
 | `process.start(cmd, args...)` | `Process` | Start a live process |
@@ -370,7 +388,7 @@ let here = process.run("pwd", opts: {"cwd": "/tmp"});
 | `readStderrN(n)` | `string` | Read up to `n` bytes from stderr |
 | `wait()` | `int` | Wait for exit |
 | `kill()` | `void` | Send SIGKILL |
-| `signal(name)` | `void` | Send `KILL`, `TERM`, `INT`, or `HUP` |
+| `signal(name)` | `void` | Send `KILL`, `TERM`, `INT`, or `HUP` (the `SIG` prefix is optional) |
 | `pid()` | `int` | OS process ID |
 
 ```gb
@@ -478,7 +496,8 @@ Registering a handler replaces any previous handler for that signal;
 `sys.clearSignal(name)` restores default delivery.
 
 `sys.raise(name)` sends a signal to the current process - useful in
-tests and for re-raising after cleanup:
+tests and for re-raising after cleanup. Signal names are accepted with or
+without the `SIG` prefix everywhere, so `"TERM"` and `"SIGTERM"` are the same:
 
 ```gb
 import sys;
@@ -490,6 +509,8 @@ state.set("reloads", 0);
 sys.onSignal("SIGHUP", func(string name): void {
     state.update("reloads", func(any old): any { return (old as int) + 1; });
 });
+
+sys.raise("SIGHUP");   # runs the handler above
 ```
 
 A handler that returns normally resumes the program; one that calls

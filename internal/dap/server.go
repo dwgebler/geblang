@@ -117,45 +117,23 @@ type Server struct {
 	terminated    bool
 }
 
-// ServeTCP advertises "IP:PORT\n" to portOut, accepts one connection, serves DAP over it.
-func ServeTCP(portOut io.Writer, port int) error {
-	ln, err := net.Listen("tcp", fmt.Sprintf(":%d", port))
+// ServeTCP binds only the requested host so remote access is opt-in.
+func ServeTCP(portOut io.Writer, host string, port int) error {
+	ln, err := net.Listen("tcp", net.JoinHostPort(host, strconv.Itoa(port)))
 	if err != nil {
 		return fmt.Errorf("listen: %w", err)
 	}
-	port = ln.Addr().(*net.TCPAddr).Port
-	fmt.Fprintf(portOut, "%s:%d\n", tcpAdvertiseIP(), port)
+	defer func() { _ = ln.Close() }()
+	if _, err := fmt.Fprintln(portOut, ln.Addr().String()); err != nil {
+		return fmt.Errorf("announce: %w", err)
+	}
 	conn, err := ln.Accept()
-	ln.Close()
 	if err != nil {
 		return fmt.Errorf("accept: %w", err)
 	}
-	defer conn.Close()
+	_ = ln.Close()
+	defer func() { _ = conn.Close() }()
 	return Serve(conn, conn)
-}
-
-// tcpAdvertiseIP returns the first non-loopback IPv4 (reachable from a WSL2 host), else 127.0.0.1.
-func tcpAdvertiseIP() string {
-	ifaces, _ := net.Interfaces()
-	for _, iface := range ifaces {
-		if iface.Flags&net.FlagUp == 0 || iface.Flags&net.FlagLoopback != 0 {
-			continue
-		}
-		addrs, _ := iface.Addrs()
-		for _, addr := range addrs {
-			var ip net.IP
-			switch v := addr.(type) {
-			case *net.IPNet:
-				ip = v.IP
-			case *net.IPAddr:
-				ip = v.IP
-			}
-			if ip4 := ip.To4(); ip4 != nil {
-				return ip4.String()
-			}
-		}
-	}
-	return "127.0.0.1"
 }
 
 // Serve runs the DAP protocol loop on r/w until the session ends.

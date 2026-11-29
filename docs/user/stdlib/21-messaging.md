@@ -72,8 +72,28 @@ q.consume(func(any msg): void {
 });
 ```
 
-The callable runs synchronously inside the consume loop; spawn a
-task with `async.run` if you need parallel processing.
+The callable runs synchronously inside the consume loop, one message at a
+time. The message is acknowledged when the callable returns, so a handler that
+hands the work to `async.run` and returns has already acknowledged it. For
+parallel processing, run several consumers on separate handles instead.
+
+### Failures and redelivery
+
+- **Handler throws:** the message is not acknowledged and the error propagates
+  out of `consume`, which stops. Catch errors inside the handler to keep
+  consuming, or wrap the `consume` call to restart it.
+- **Stopping:** `consume` runs until the handle is closed (RabbitMQ, STOMP,
+  Kafka) or the handler throws (SQS loops until then). Use
+  [`consumeUntil(handler, shouldStop)`](#managed-consumption) for a loop you
+  can stop cleanly.
+- **Unacknowledged messages:** a message from `receive` or a failed handler
+  that is never acknowledged is redelivered by the broker's own rules. RabbitMQ
+  and STOMP redeliver once the connection closes; SQS makes it visible again
+  when its visibility timeout expires; Kafka resumes from the last committed
+  offset when a consumer in the same group restarts.
+- **No reject:** there is no `nack` or `reject` call. To give up on a message,
+  acknowledge it and record or republish it yourself, for example to a
+  dead-letter queue.
 
 ## Topics (pub/sub)
 

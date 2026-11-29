@@ -30,51 +30,23 @@ import (
 // only correct for a buffer state the user has already moved past.
 const diagnosticDebounce = 200 * time.Millisecond
 
-// ServeTCP listens on the given TCP port on all interfaces, writes "IP:PORT\n"
-// to portOut, accepts one connection, then serves LSP over it. Pass port 0 to
-// bind to a random available port. Listening on all interfaces and advertising
-// the non-loopback IP lets Windows-side callers reach the server when it runs
-// inside WSL2 (WSL2 loopback != Windows loopback).
-func ServeTCP(portOut io.Writer, port int) error {
-	ln, err := net.Listen("tcp", fmt.Sprintf(":%d", port))
+// ServeTCP binds only the requested host so remote access is opt-in.
+func ServeTCP(portOut io.Writer, host string, port int) error {
+	ln, err := net.Listen("tcp", net.JoinHostPort(host, strconv.Itoa(port)))
 	if err != nil {
 		return fmt.Errorf("listen: %w", err)
 	}
-	port = ln.Addr().(*net.TCPAddr).Port
-	fmt.Fprintf(portOut, "%s:%d\n", tcpAdvertiseIP(), port)
+	defer func() { _ = ln.Close() }()
+	if _, err := fmt.Fprintln(portOut, ln.Addr().String()); err != nil {
+		return fmt.Errorf("announce: %w", err)
+	}
 	conn, err := ln.Accept()
-	ln.Close()
 	if err != nil {
 		return fmt.Errorf("accept: %w", err)
 	}
-	defer conn.Close()
+	_ = ln.Close()
+	defer func() { _ = conn.Close() }()
 	return Serve(conn, conn)
-}
-
-// tcpAdvertiseIP returns the first non-loopback IPv4 address on an up
-// interface, which is the address reachable from a Windows host when the
-// process is running inside WSL2. Falls back to 127.0.0.1.
-func tcpAdvertiseIP() string {
-	ifaces, _ := net.Interfaces()
-	for _, iface := range ifaces {
-		if iface.Flags&net.FlagUp == 0 || iface.Flags&net.FlagLoopback != 0 {
-			continue
-		}
-		addrs, _ := iface.Addrs()
-		for _, addr := range addrs {
-			var ip net.IP
-			switch v := addr.(type) {
-			case *net.IPNet:
-				ip = v.IP
-			case *net.IPAddr:
-				ip = v.IP
-			}
-			if ip4 := ip.To4(); ip4 != nil {
-				return ip4.String()
-			}
-		}
-	}
-	return "127.0.0.1"
 }
 
 // Serve runs the LSP protocol loop on r/w until the session ends.
@@ -411,7 +383,10 @@ func (s *server) hover(params TextDocumentPositionParams) any {
 	if !ok {
 		return nil
 	}
-	content := s.moduleHover(uriToPath(params.TextDocument.URI), source, params.Position.Line, params.Position.Character)
+	content := primitiveMemberHover(source, params.Position.Line, params.Position.Character)
+	if content == "" {
+		content = s.moduleHover(uriToPath(params.TextDocument.URI), source, params.Position.Line, params.Position.Character)
+	}
 	if content == "" {
 		content = hoverContent(source, params.Position.Line, params.Position.Character)
 	}

@@ -13,14 +13,16 @@ Import `json`:
 - `tryParse(text)` - parse without throwing; returns a result dict
   `{"ok": bool, "value": any, "error": any}` (on failure `ok` is
   `false`, `value` is `null`, and `error` describes the problem)
-- `stringify(value)` - serialize to JSON string (accepts dicts, lists,
-  scalars, and user-defined class instances; classes can override with
-  `__serialize()`)
+- `stringify(value, opts = {})` - serialize to JSON string (accepts dicts,
+  lists, scalars, and user-defined class instances; classes can override with
+  `__serialize()`). `opts.indent` pretty-prints and `opts.sortKeys` sorts
+  dict keys; see [Key order and formatting](#key-order-and-formatting)
 - `write(value, stream)` - write JSON to an open writable stream, returning the byte count
 - `validate(text)` - returns `bool` (`true` when valid)
 - `validateDetailed(text)` - returns `{"valid": bool, "error": string|null}` with detail
 - `reader(source)` - streaming reader (see below)
-- `stream(source, handler)` - streaming with a callback
+- `stream(source, handler)` - dispatch events to a handler object and return
+  the event count (see [Push streaming](#push-streaming))
 
 ```gb
 import json;
@@ -144,12 +146,68 @@ while (rows.hasNext()) {
 }
 ```
 
+### Key order and formatting
+
+`json.stringify`, `yaml.stringify` and `toml.stringify` write a dict's keys
+in its insertion order, the same order the dict prints and iterates in, at
+every level of nesting. Pass `{"sortKeys": true}` to sort them instead, for
+output that does not depend on how a dict was built (stable diffs, hashes,
+caches). A class instance writes its public fields sorted by name.
+
+`json.stringify(value, {"indent": 2})` pretty-prints with that many spaces
+per level (0 to 16); a string value such as `"\t"` is used as the indent
+itself. Without `indent` the output is compact:
+
+<!-- doctest:run -->
+```gb
+import json;
+import io;
+
+let user = {"name": "Ada", "roles": ["admin", "dev"], "active": true};
+io.println(json.stringify(user));
+io.println(json.stringify(user, {"sortKeys": true}));
+io.println(json.stringify(user, {"indent": 2}));
+```
+
+```text
+{"name":"Ada","roles":["admin","dev"],"active":true}
+{"active":true,"name":"Ada","roles":["admin","dev"]}
+{
+  "name": "Ada",
+  "roles": [
+    "admin",
+    "dev"
+  ],
+  "active": true
+}
+```
+
+YAML output is always block style, and TOML writes a table's plain keys
+before its sub-tables, as the format requires; within those rules both keep
+insertion order.
+
+### Parsed numbers
+
+Parsed without a target class, numbers become:
+
+| Format | Whole number | Any other number |
+|--------|--------------|------------------|
+| JSON | `int` (any size) | `decimal` (`1.5`, and `1e3` as `1000.0`) |
+| YAML | `int` | `float` |
+| TOML | `int` | `float` |
+
+JSON never produces a `float`, so arithmetic on parsed JSON numbers is exact
+decimal arithmetic. Use `parseAs` with a typed field, or a cast, when a
+specific type is needed.
+
 ## YAML
 
 Import `yaml`:
 
 - `parse(text)`, `parseAs(text, ClassRef)`, `tryParse(text)` (returns a
-  `{"ok", "value", "error"}` result dict; see JSON above), `stringify(value)`
+  `{"ok", "value", "error"}` result dict; see JSON above),
+  `stringify(value, opts = {})` (`opts.sortKeys`; see
+  [Key order and formatting](#key-order-and-formatting))
 - `validate(text)` - returns `bool`; `validateDetailed(text)` - returns detail dict
 - `reader(source)`, `stream(source, handler)`
 
@@ -166,7 +224,9 @@ io.println(cfg["server"]["port"] as string);   # 8080
 Import `toml`:
 
 - `parse(text)`, `parseAs(text, ClassRef)`, `tryParse(text)` (returns a
-  `{"ok", "value", "error"}` result dict; see JSON above), `stringify(value)`
+  `{"ok", "value", "error"}` result dict; see JSON above),
+  `stringify(value, opts = {})` (`opts.sortKeys`; see
+  [Key order and formatting](#key-order-and-formatting))
 - `validate(text)` - returns `bool`; `validateDetailed(text)` - returns detail dict
 
 TOML is typically configuration-sized and does not expose a streaming reader.
@@ -175,7 +235,7 @@ TOML is typically configuration-sized and does not expose a streaming reader.
 import toml;
 import io;
 
-let cfg = toml.parse('[database]\nurl = "postgres://localhost/app"\n');
+let cfg = toml.parse("[database]\nurl = \"postgres://localhost/app\"\n");
 io.println(cfg["database"]["url"]);
 ```
 
@@ -331,7 +391,7 @@ Import `csv` for both in-memory parsing and streaming.
 | `csv.parseDict(text, options?)` | `list<dict<string, string>>` | Parses CSV text using the first row as headers; returns a list of dicts keyed by header name. Same options. |
 | `csv.stringify(rows, options?)` | `string` | Serialises a list-of-lists OR a list-of-dicts into CSV text. For a list of dicts, the first dict's keys become the header row; missing keys in later dicts produce empty cells. Options: `delimiter`. |
 | `csv.reader(source)` | `CsvReader` | Returns an incremental pull reader over a file / bytes / string source. Use `.hasNext()`, `.next()`, `.close()`. |
-| `csv.stream(source, handler)` | `void` | Push-based streaming with one callback per row. |
+| `csv.stream(source, handler)` | `int` | Dispatches header, row, and error events to a handler object; returns the event count. See [Push streaming](#push-streaming). |
 
 ```gb
 import csv;
@@ -346,18 +406,12 @@ io.println(dicts[0]["age"]); # 37
 
 # Custom delimiter + trimSpace.
 let semi = csv.parse("a; b; c\n1; 2; 3", {"delimiter": ";", "trimSpace": true});
-
-# Large file - streaming.
-csv.stream(io.open("large.csv", "r"), func(list<string> row): void {
-    io.println(row[0]);
-});
 ```
 
 ## MessagePack (1.6.0)
 
 The `msgpack` module encodes Geblang values to MessagePack 5 bytes
-and back. The codec is hand-rolled (no Go dependency) and covers
-the common cases: nil, bool, signed integers, float, str, bin,
+and back. It supports nil, bool, signed integers, float, str, bin,
 array, and map. Ext types and the timestamp extension are not
 supported.
 
@@ -403,9 +457,74 @@ recover the typed Decimal.
 - The timestamp extension (ext type -1) is not recognised.
 - `int` values whose magnitude exceeds 64 bits raise on encode.
 
+## Push streaming
+
+`json.stream(source, handler)`, `yaml.stream(source, handler)`,
+`xml.stream(source, handler)`, and `csv.stream(source, handler)` synchronously
+dispatch parser events to methods on a handler object. A function callback
+is not accepted. Implement the matching interface with these methods:
+
+| Interface | Handler methods |
+|-----------|-----------------|
+| `json.JsonStreamInterface` | `onStartObject()`, `onEndObject()`, `onStartArray()`, `onEndArray()`, `onKey(key)`, `onValue(value)`, `onError(error)` |
+| `yaml.YamlStreamInterface` | `onStartMap()`, `onEndMap()`, `onStartList()`, `onEndList()`, `onKey(key)`, `onValue(value)`, `onError(error)` |
+| `xml.XmlStreamInterface` | `onStartElement(name, attributes)`, `onEndElement(name)`, `onText(text)`, `onComment(text)`, `onError(error)` |
+| `csv.CsvStreamInterface` | `onHeader(columns)`, `onRow(row)`, `onError(error)` |
+
+JSON keys are strings; scalar values use the format's parsed value types.
+XML names and text are strings, and attributes are a dictionary of strings.
+CSV columns and rows are `list<string>`; the first record is the header,
+not a data-row event.
+
+All four functions return an `int` counting events dispatched, including
+structure, header, and error events. A parse error is delivered to
+`onError` as a dictionary with diagnostic fields such as `message`, then
+parsing stops. If `onError` returns normally, `stream` returns the count;
+throw from the handler to propagate a failure to the caller. Other handler
+exceptions also propagate.
+
+The source can be text, bytes, or an open readable I/O handle. A string
+is input content, not a file path. Open files explicitly and close the
+borrowed handle yourself. The parser releases its internal reader when
+finished. For task-returning variants, see [async.stream](06-async-io.md#asyncstream).
+
+This complete CSV example prints the header and data row. Its count of two
+includes the header:
+
+<!-- doctest:run -->
+```gb
+import csv;
+import io;
+
+class CsvPrinter implements csv.CsvStreamInterface {
+    func onHeader(list<string> columns): void {
+        io.println("header: " + columns[0] + "," + columns[1]);
+    }
+
+    func onRow(list<string> row): void {
+        io.println(row[0] + " is " + row[1]);
+    }
+
+    func onError(any error): void {
+        throw RuntimeError(error["message"] as string);
+    }
+}
+
+let source = io.memory("name,age\nAda,37\n");
+defer io.close(source);
+int count = csv.stream(source, CsvPrinter());
+io.println(count);
+```
+
+```text
+header: name,age
+Ada is 37
+2
+```
+
 ## Streaming readers
 
-`json.reader`, `yaml.reader`, and `xml.reader` return a token/event stream
+`json.reader`, `yaml.reader`, `xml.reader`, and `csv.reader` return a token/event stream
 for large or unbounded documents. Each call to `next()` returns an event dict
 `{"type": string, "value": any}` or `null` at EOF. The reader also exposes
 `hasNext()` and `close()`.
@@ -413,6 +532,9 @@ for large or unbounded documents. Each call to `next()` returns an event dict
 Event types for JSON: `startObject`, `endObject`, `startArray`, `endArray`,
 `key`, `value`, `error`. Structure events (`startObject` etc.) have `null`
 as their value; `key` carries a string; `value` carries the parsed scalar.
+
+For CSV, `header` and `row` events carry a `list<string>`; an `error` event
+carries a diagnostic dictionary. The first record produces `header`.
 
 ```gb
 import json;
@@ -505,29 +627,12 @@ if (result["valid"] as bool) {
   root `$`, for example `$.age: -1 is below minimum 0`,
   `$.name: length 0 is below minLength 1` or `$.roles[2]: expected string, got int`.
 
-### Common schema keywords
+### Schema keywords
 
-| Keyword         | Applies to      | Description                                         |
-|-----------------|-----------------|-----------------------------------------------------|
-| `type`          | any             | `"string"`, `"number"`, `"bool"`, `"object"`, `"array"`, `"null"` |
-| `required`      | object          | list of required property names                     |
-| `properties`    | object          | map of property name to sub-schema                   |
-| `items`         | array           | sub-schema applied to each element                  |
-| `minimum`       | number          | inclusive lower bound                               |
-| `maximum`       | number          | inclusive upper bound                               |
-| `minLength`     | string          | minimum character count                             |
-| `maxLength`     | string          | maximum character count                             |
-| `minItems`      | array           | minimum element count                               |
-| `maxItems`      | array           | maximum element count                               |
-| `enum`          | any             | value must be one of the listed values              |
-| `nullable`      | any             | allow `null` in addition to the declared type       |
-
-A bound keyword applies only to values of its own kind, as in JSON Schema:
-`minimum` on a string or `maxLength` on a number is ignored. `minLength` and
-`maxLength` count characters the same way `string.length()` does. A bound
-that is not a number (or, for the length and item keywords, not a
-non-negative int) is reported as an error such as
-`$: schema.minimum must be a number`.
+The full list of keywords (`type`, `required`, `properties`, `items`,
+`enum`, `nullable` and the `minimum`/`maximum`, `minLength`/`maxLength` and
+`minItems`/`maxItems` bounds) and how bounds apply is in
+[Schema](16-data-stores/04-schema.md#supported-schema-keys).
 
 Pair `schema.validate` with `json.parse` or `yaml.parse` to validate
 untrusted external input:

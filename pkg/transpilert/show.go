@@ -55,6 +55,16 @@ func render(v any, nested bool) string {
 		return x.String()
 	case []byte:
 		return hexEncode(x)
+	case DateTimeInstant:
+		if nested {
+			return "<datetime.Instant " + dtFormatSecondsNanos(x.Unix, x.Nanos) + ">"
+		}
+		return x.ToString()
+	case DateTimeDuration:
+		if nested {
+			return "<datetime.Duration " + dtFormatSecondsNanos(x.Seconds, x.Nanos) + "s>"
+		}
+		return x.ToString()
 	}
 	return renderReflect(reflect.ValueOf(v), nested)
 }

@@ -16,6 +16,13 @@ io.println("calculation has started");
 io.println(await task);
 ```
 
+Each task runs independently of the code that started it, in parallel on any
+available CPU core; the runtime schedules many tasks over a small pool of
+operating-system threads (Go goroutines). A blocking call, such as a file read
+or `time.sleep`, pauses only its own task. Server request handlers and
+callbacks such as `watch.start` handlers run the same way, so the
+[shared-state rules](#sharing-mutable-state-safely) below apply to them too.
+
 Tasks can also be inspected:
 
 ```gb
@@ -157,7 +164,7 @@ the others as soon as one fails, whatever its position in the list.
 ## Structured Concurrency (`async.scope`)
 
 `async.run` starts a task and hands you a handle; awaiting it is then your job,
-and the task keeps running on its own goroutine even if the function that
+and the task keeps running even if the function that
 started it has already returned. That flexibility is useful, but when you fan
 work out it leaves three questions open: who waits for all of it, what happens
 if one task fails, and what stops a task from outliving the work it was meant
@@ -232,7 +239,7 @@ captured state for each request. Router and framework applications instead
 share their application graph so services and connection pools persist; shared
 mutable values must use `store.Store` or another concurrency-safe handle. PHP
 discards the whole process state after every request, but a Geblang server is
-long-lived, so a task you spawn keeps running on its goroutine until it
+long-lived, so a task you spawn keeps running until it
 finishes. `async.scope` gives a block of parallel work the tidy "everything is
 done when this returns" guarantee: wait for the tasks, stop them all if one
 fails, and never let them outlive the scope.
@@ -390,7 +397,7 @@ let templateTask = aio.readText("templates/page.html");
 io.println("both reads have started");
 
 let config = await configTask;
-let template = await templateTask;
+let page = await templateTask;
 ```
 
 If the second operation depends on the first result, await between them:
@@ -410,10 +417,9 @@ Async modules currently include:
 - `async.net`: TCP/UDP socket operations.
 - `async.stream`: JSON, YAML, XML, and CSV streaming parser work.
 
-These APIs return `Task` values. Their current implementation runs host I/O work
-outside the caller's flow; the roadmap target is a shared event-loop scheduler
-that can power higher-throughput networking engines without changing these
-public module APIs.
+These APIs return `Task` values: each call starts the I/O in its own task, and
+`await` returns the result. See [Async I/O](stdlib/06-async-io.md) for
+signatures.
 
 Example socket workflow:
 
@@ -535,8 +541,8 @@ let upTo = func(int max): generator<int> {
 
 ### Manual stepping
 
-Generators can be stepped by hand instead of (or mixed with) `for-in`
-(1.19.0). `next()` advances and returns the next value, or `null` once
+Generators can be stepped by hand instead of (or mixed with) `for-in`.
+`next()` advances and returns the next value, or `null` once
 the generator is exhausted; `done()` reports exhaustion without
 consuming a value (it peeks ahead, and the peeked value is returned by
 the following `next()`); `close()` ends iteration early and releases
@@ -612,7 +618,7 @@ collection before iteration. Async tasks allow other work to continue while a
 result is pending. For a large remote dataset, an API should usually combine
 both ideas: fetch or read chunks asynchronously, then yield records lazily.
 
-## Channels (1.7.0)
+## Channels
 
 Typed message-passing between tasks. `import async.channel`
 exposes the `Channel<T>` class.
@@ -641,9 +647,9 @@ lets up to that many values sit pending before sends block.
 | Method | Returns | Description |
 |--------|---------|-------------|
 | `send(value)` | `void` | Sends value; blocks if the buffer is full. Throws on send-after-close. |
-| `recv()` | `T?` | Receives the next value; blocks until one is available. Returns `null` once the channel is closed and drained. |
+| `recv()` | `?T` | Receives the next value; blocks until one is available. Returns `null` once the channel is closed and drained. |
 | `trySend(value)` | `bool` | Non-blocking send. Returns `true` if completed, `false` if it would have blocked. Throws on send-after-close. |
-| `tryRecv()` | `T?` | Non-blocking receive. Returns the next value or `null` if none is immediately available. Pair with `isClosed()` to distinguish "no value pending" from "closed and drained". |
+| `tryRecv()` | `?T` | Non-blocking receive. Returns the next value or `null` if none is immediately available. Pair with `isClosed()` to distinguish "no value pending" from "closed and drained". |
 | `close()` | `void` | Halts further sends and lets recvs drain to the end. Double-close throws. |
 | `isClosed()` | `bool` | Reports closed state. Cheap atomic load. |
 
@@ -694,14 +700,14 @@ for (v in c) {
 work without blocking. Pair with `isClosed()` to decide whether to
 keep polling.
 
-### Sentinel caveat
+### Sending null on a channel
 
-`recv()` returns `null` on a closed-drained channel. If you send
+`recv()` returns `null` once a channel is closed and empty. If you send
 real `null` values, consumers cannot distinguish them from the
 end-of-channel signal. Either avoid sending null or wrap your
 values in a small dict / class.
 
-### `select` statement (1.7.0)
+### `select` statement
 
 `select` waits on multiple channel operations at once and runs
 the case whose op becomes ready first. Cases are recv-with-
@@ -737,12 +743,12 @@ When several cases are simultaneously ready, the chosen one is
 pseudo-random (Go's `reflect.Select` semantics) so producers and
 consumers cannot starve each other through ordering.
 
-## Synchronisation Primitives (1.6.0)
+## Synchronisation Primitives
 
-Tasks spawned via `async.run` execute as real goroutines, so when
-multiple tasks coordinate over shared state the standard
-synchronisation primitives apply. They live in two sub-modules
-that wrap Go's `sync` and `sync/atomic` packages.
+Tasks spawned via `async.run` run in parallel, so when multiple tasks
+coordinate over shared state the standard synchronisation primitives apply:
+locks, wait groups and atomic values. They live in two sub-modules,
+`async.sync` and `async.atomic`.
 
 ### `async.sync`: locks, semaphores, wait groups
 
@@ -786,22 +792,37 @@ if (counter.compareAndSwap(1, 42)) {
 
 **Counting completed tasks**:
 
+<!-- doctest:run -->
 ```gb
 import async;
+import async.atomic as atomic;
 import async.sync as sync;
+import io;
+
+let total = atomic.AtomicInt(0);
+
+func doWork(int item): void {
+    total.add(item);
+}
 
 let wg = sync.WaitGroup();
-for (let int i = 0; i < n; i++) {
+for (int i = 1; i <= 10; i++) {
+    let item = i;   # a fresh binding for each task
     wg.add(1);
     async.run(func(): void {
         try {
-            doWork(i);
+            doWork(item);
         } finally {
             wg.done();
         }
     });
 }
 wg.wait();
+io.println(total.load());
+```
+
+```text
+55
 ```
 
 **Bounded concurrency**:
@@ -812,10 +833,11 @@ import async.sync as sync;
 
 let throttle = sync.Semaphore(10);   # at most 10 in flight
 for (url in urls) {
+    let target = url;   # a fresh binding for each task
     async.run(func(): void {
         throttle.acquire();
         try {
-            fetch(url);
+            fetch(target);
         } finally {
             throttle.release();
         }
@@ -837,7 +859,7 @@ io.println(hits.load());
 
 ### Sharing mutable state safely
 
-Because tasks run as real goroutines, two tasks (or a task and the main
+Because tasks run in parallel, two tasks (or a task and the main
 flow) that touch the **same mutable value** at the same time are a data
 race - exactly as in any threaded language. A class instance, list, dict,
 or set has no built-in locking, so concurrent writes (or a write racing a
@@ -846,7 +868,8 @@ read) have undefined behaviour and can abort the program.
 ```gb
 # WRONG: many tasks mutating one shared object with no synchronisation.
 class Counter {
-    int n;
+    int n = 0;
+
     func bump(): void {
         this.n = this.n + 1;
     }

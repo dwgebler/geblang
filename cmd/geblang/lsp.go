@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"strconv"
+	"strings"
 
 	"geblang/internal/lsp"
 )
@@ -11,10 +12,19 @@ import (
 func runLsp(args []string) {
 	tcp := false
 	port := 0
+	host := "127.0.0.1"
 	filtered := args[:0:0]
 	for i := 0; i < len(args); i++ {
 		switch args[i] {
 		case "--tcp":
+			tcp = true
+		case "--host":
+			i++
+			if i >= len(args) || args[i] == "" || strings.HasPrefix(args[i], "--") {
+				fmt.Fprintln(os.Stderr, "lsp: --host requires an address")
+				os.Exit(2)
+			}
+			host = args[i]
 			tcp = true
 		case "--port":
 			i++
@@ -35,15 +45,11 @@ func runLsp(args []string) {
 	}
 	args = filtered
 	if len(args) > 0 && (args[0] == "--help" || args[0] == "-h") {
-		fmt.Fprintln(os.Stdout, "usage: geblang lsp [--tcp] [--port N]")
-		fmt.Fprintln(os.Stdout, "Starts an LSP language server on stdin/stdout.")
-		fmt.Fprintln(os.Stdout, "With --tcp: listens on a TCP port and prints the address to stdout.")
-		fmt.Fprintln(os.Stdout, "With --port N: binds to port N instead of a random port (implies --tcp).")
-		fmt.Fprintln(os.Stdout, "Intended to be launched by an IDE (e.g. VS Code) language client.")
+		printHelp(os.Stdout, "lsp")
 		return
 	}
 	if tcp {
-		if err := lsp.ServeTCP(os.Stdout, port); err != nil {
+		if err := lsp.ServeTCP(os.Stdout, host, port); err != nil {
 			fmt.Fprintln(os.Stderr, "lsp:", err)
 			os.Exit(1)
 		}

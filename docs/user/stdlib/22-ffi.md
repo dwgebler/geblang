@@ -7,7 +7,7 @@ in-process so calls have no IPC overhead - what `crypt.sha256`
 costs, an FFI call costs.
 
 FFI is the lower-latency counterpart to the subprocess-based
-[`ext` protocol](env-ext.html). Pick FFI for tight numeric
+[`ext` protocol](19-env-ext.md). Pick FFI for tight numeric
 loops and library bindings where every microsecond matters; pick
 `ext` for long-running services or untrusted code that must run
 isolated from the script.
@@ -155,7 +155,6 @@ release call fires automatically at scope exit:
 
 ```gb
 import ffi;
-import io;
 
 let sqlite = ffi.dlopen("libsqlite3.so.0");
 let open = sqlite.symbol("sqlite3_open", [ffi.CSTRING, ffi.PTR], ffi.INT32);

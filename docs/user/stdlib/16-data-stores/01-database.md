@@ -254,6 +254,52 @@ parameters", so a positional array is written as a list inside that list:
 type; a list parameter there raises an error, and the query needs one
 placeholder per element (`IN (?, ?, ?)`).
 
+## Column Values
+
+Each row is a dict from column name to value. Values are converted from the
+column's declared type, the same way on every driver unless noted:
+
+| Column type | Geblang value |
+|-------------|---------------|
+| integers | `int`, exact at any size |
+| `numeric`, `decimal` | `decimal` (PostgreSQL, MySQL). SQLite stores these with numeric affinity, so they arrive as stored, usually `float` or `int` |
+| `real`, `float`, `double` | `float` |
+| `boolean` | `bool` on PostgreSQL and SQLite. MySQL stores `BOOLEAN` as `TINYINT(1)`, which its driver reports as an ordinary integer, so MySQL booleans arrive as `int` `0`/`1`; compare with `== 1` |
+| `date`, `datetime`, `timestamp`, `timestamptz` | `datetime.Instant`, keeping fractional seconds. A `date` is midnight UTC; a timestamp without a zone is read as UTC |
+| `bytea`, `blob`, `binary`, `varbinary` | `bytes` |
+| text types, and types without a mapping (`json`, `uuid`, arrays, `time`, `interval`) | `string` |
+| `NULL` | `null` |
+
+A value that does not fit its column's type, such as MySQL's zero date
+`0000-00-00`, keeps the text the driver returned.
+
+Parameters convert the other way: a `datetime.Instant` binds as a timestamp,
+so a value read from one query can be passed straight to another.
+
+<!-- doctest:run -->
+```gb
+import db;
+import io;
+import datetime;
+
+let conn = db.connect("sqlite", ":memory:");
+conn.exec("create table events (name text, at datetime, done boolean)");
+conn.exec(
+    "insert into events values (?, ?, ?)",
+    "launch",
+    datetime.Instant("2026-01-31T10:20:30.5Z"),
+    true
+);
+let row = conn.query("select * from events").toList()[0];
+io.println(row["at"]);
+io.println([typeof(row["at"]), row["done"]]);
+```
+
+```text
+2026-01-31T10:20:30.5Z
+[datetime.Instant, true]
+```
+
 ## `db.Connection`
 
 `db.Connection(driver, connectionString)` or `db.Connection(options)` opens a
@@ -275,13 +321,14 @@ SQL connection pool and returns a connection object.
 | `migrate(migrations)` | `dict` | Apply idempotent migrations |
 | `close()` | `void` | Close the connection pool |
 
+<!-- doctest:run -->
 ```gb
 import io;
 import db;
 
 let conn = db.Connection({
     "driver": "sqlite",
-    "path": "/tmp/app.sqlite",
+    "path": ":memory:",
 });
 defer conn.close();
 
@@ -299,6 +346,13 @@ while (rows.next()) {
     io.println(row["name"]);
 }
 ```
+
+```text
+Ada
+```
+
+Use a file path such as `/var/lib/app/app.sqlite` in place of `:memory:` for a
+database that outlives the process.
 
 ### Deadlines and pool contention
 

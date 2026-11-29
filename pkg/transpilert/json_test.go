@@ -5,11 +5,11 @@ import (
 	"testing"
 )
 
-func TestJSONStringifySortsKeysNoSpaces(t *testing.T) {
+func TestJSONStringifyKeepsInsertionOrderNoSpaces(t *testing.T) {
 	d := NewOrderedDict[string, any]()
 	d.Set("b", int64(2))
 	d.Set("a", int64(1))
-	if got := JSONStringify(d); got != `{"a":1,"b":2}` {
+	if got := JSONStringify(d); got != `{"b":2,"a":1}` {
 		t.Errorf("JSONStringify = %q", got)
 	}
 }

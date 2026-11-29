@@ -1,9 +1,8 @@
 /**
- * @title json.stringify key ordering (1.5.5)
- * @summary The encoder uses Dict.Order when valid and skips the
- * alphabetical sort when keys are already non-decreasing. Output
- * for non-alphabetical inputs is still alphabetical (sort fires
- * on the fallback path).
+ * @title json.stringify key ordering
+ * @summary Keys are written in the dict's insertion order; with
+ * {"sortKeys": true} they are sorted, through both the already-sorted fast
+ * path and the sorting fallback.
  */
 import test;
 import json;
@@ -17,9 +16,16 @@ class JsonStringifyOrderTest extends test.Test {
     }
 
     @test
-    func nonAlphabeticalSorts(): void {
+    func nonAlphabeticalKeepsInsertionOrder(): void {
         let d = {"zeta": 1, "alpha": 2};
-        this.assertEquals("{\"alpha\":2,\"zeta\":1}", json.stringify(d));
+        this.assertEquals("{\"zeta\":1,\"alpha\":2}", json.stringify(d));
+    }
+
+    @test
+    func sortKeysSortsNonAlphabetical(): void {
+        let d = {"zeta": 1, "alpha": 2};
+        this.assertEquals("{\"alpha\":2,\"zeta\":1}", json.stringify(d, {"sortKeys": true}));
+        this.assertEquals("{\"alpha\":1,\"beta\":2}", json.stringify({"alpha": 1, "beta": 2}, {"sortKeys": true}));
     }
 
     @test
@@ -29,9 +35,10 @@ class JsonStringifyOrderTest extends test.Test {
     }
 
     @test
-    func parseStringifyUnsortedInputBecomesSorted(): void {
+    func parseStringifyKeepsUnsortedInput(): void {
         let unsorted = "{\"c\":3,\"a\":1,\"b\":2}";
-        this.assertEquals("{\"a\":1,\"b\":2,\"c\":3}", json.stringify(json.parse(unsorted)));
+        this.assertEquals(unsorted, json.stringify(json.parse(unsorted)));
+        this.assertEquals("{\"a\":1,\"b\":2,\"c\":3}", json.stringify(json.parse(unsorted), {"sortKeys": true}));
     }
 
     @test

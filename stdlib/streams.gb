@@ -303,9 +303,27 @@ export func stderr(): IOStream {
     return IOStream(io.stderr());
 }
 
-## Reads everything from `src` (anything with a `__read(int)`
-## method) until EOF and returns the accumulated string.
+## Wraps a native io handle in an IOStream so the helpers accept io.open/io.memory results.
+func adapt(any value): any {
+    if (value instanceof int) {
+        return IOStream(value);
+    }
+    try {
+        reflect.method(value, "__close");
+        return value;
+    } catch (RuntimeError e) {
+        string kind = reflect.className(value) as string;
+        if (kind == "IOStream" || kind == "IOCapture") {
+            return IOStream(value);
+        }
+        throw TypeError("streams: expected an io handle or an object with __read/__write methods, got " + kind);
+    }
+}
+
+## Reads everything from `src` (an io handle, or anything with a
+## `__read(int)` method) until EOF and returns the accumulated string.
 export func readAll(any src, int chunk = 4096): string {
+    src = adapt(src);
     let sb = strings.StringBuilder();
     while (true) {
         string part = src.__read(chunk);
@@ -378,7 +396,7 @@ export class LimitedStream {
 
     func LimitedStream(any source, int maxBytes, bool closeUnderlying) {
         if (maxBytes < 0) { throw ValueError("streams.limit: maxBytes must be nonnegative"); }
-        this.source = source;
+        this.source = adapt(source);
         this.remaining = maxBytes;
         this.closeUnderlying = closeUnderlying;
         this.closed = false;
@@ -425,7 +443,7 @@ export class BufferedStream {
 
     func BufferedStream(any source, int size, bool closeUnderlying) {
         if (size <= 0) { throw ValueError("streams.buffer: size must be positive"); }
-        this.source = source;
+        this.source = adapt(source);
         this.size = size;
         this.closeUnderlying = closeUnderlying;
         this.closed = false;
@@ -497,8 +515,8 @@ export class TeeStream {
     bool failed;
 
     func TeeStream(any source, any sink, bool closeUnderlying) {
-        this.source = source;
-        this.sink = sink;
+        this.source = adapt(source);
+        this.sink = adapt(sink);
         this.closeUnderlying = closeUnderlying;
         this.closed = false;
         this.failed = false;
@@ -541,6 +559,8 @@ export func tee(any source, any sink, bool closeUnderlying = true): TeeStream {
 
 export func copyN(any src, any dst, int maxBytes, int chunk = 8192): int {
     if (maxBytes < 0 || chunk <= 0) { throw ValueError("streams.copyN: invalid size"); }
+    src = adapt(src);
+    dst = adapt(dst);
     int total = 0;
     while (total < maxBytes) {
         int count = chunk;
@@ -554,6 +574,8 @@ export func copyN(any src, any dst, int maxBytes, int chunk = 8192): int {
 
 export func copy(any src, any dst, int chunk = 4096): int {
     if (chunk <= 0) { throw ValueError("streams.copy: chunk must be positive"); }
+    src = adapt(src);
+    dst = adapt(dst);
     int total = 0;
     while (true) {
         bytes part = readChunk(src, chunk);

@@ -1,0 +1,25 @@
+/**
+ * @title HTTP client calls take request headers
+ * @summary http.get, http.post and http.postJson accept an optional headers
+ * dict as their last argument.
+ */
+import test;
+import http;
+import sys;
+
+class HttpClientHeadersTest extends test.Test {
+    @test
+    func headersReachTheServer(): void {
+        let server = http.listen("127.0.0.1:0", func(dict<string, any> request): dict<string, any> {
+            let headers = request["headers"] as dict<string, any>;
+            return {"status": 200, "body": "token=${headers["X-Token"] ?? "none"}"};
+        });
+        string base = "http://" + http.serverAddr(server) + "/";
+        sys.sleep(20);
+        this.assertEquals("token=g", http.get(base, {"X-Token": "g"}).text());
+        this.assertEquals("token=p", http.post(base, "body", {"X-Token": "p"}).text());
+        this.assertEquals("token=j", http.postJson(base, {"a": 1}, {"X-Token": "j"}).text());
+        this.assertEquals("token=none", http.get(base).text());
+        http.shutdown(server);
+    }
+}

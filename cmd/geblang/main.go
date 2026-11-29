@@ -96,6 +96,10 @@ func main() {
 			if a == "--no-pager" {
 				noPager = true
 			}
+			if a == "--help" || a == "-h" {
+				printHelp(os.Stdout, "licenses")
+				return
+			}
 		}
 		writePaged(os.Stdout, licenseText, noPager)
 		return
@@ -357,7 +361,7 @@ func printUsage(writer io.Writer) {
 	fmt.Fprintln(writer, "  geblang run <script.gb> [args...]  explicit alias for the bare script form")
 	fmt.Fprintln(writer, "  geblang worker --entry <module>   run a durable job worker or queue operator command")
 	fmt.Fprintln(writer, "  geblang --disable-vm <script.gb>   run a script with the tree-walking evaluator")
-	fmt.Fprintln(writer, "  geblang --vm-strict <script.gb>    run a script with the VM only, failing instead of falling back")
+	_, _ = fmt.Fprintln(writer, "  geblang --vm-strict <script.gb>    run a script with the VM only (alias: --vm), failing instead of falling back")
 	fmt.Fprintln(writer, "  geblang --trace-exec <script.gb>   print which engine handled the script")
 	fmt.Fprintln(writer, "  geblang --no-assert <script.gb>    elide assert(...) calls (arguments are not evaluated)")
 	fmt.Fprintln(writer, "  geblang --allow-ffi <path-or-glob> <script.gb>  enable FFI access to matching libraries (repeatable)")
@@ -371,7 +375,7 @@ func printUsage(writer io.Writer) {
 	fmt.Fprintln(writer, "Project workflow:")
 	fmt.Fprintln(writer, "  geblang init [--name n] [--source d]  scaffold a geblang.yaml manifest in the current directory")
 	fmt.Fprintln(writer, "  geblang install [git-url[@ver]]    install a package or all manifest dependencies")
-	fmt.Fprintln(writer, "  geblang build --entry m --out p [--no-assert] [--native]  bundle the project into a single self-contained binary")
+	_, _ = fmt.Fprintln(writer, "  geblang build --entry m --out p [--no-assert] [--native]  bundle the project into a single self-contained binary (more options: geblang help build)")
 	fmt.Fprintln(writer, "  geblang fmt <file.gb> [...]        format files in place (use --stdin for piped input)")
 	fmt.Fprintln(writer, "  geblang check [--strict] <path>    parse + lint without executing")
 	fmt.Fprintln(writer, "  geblang test [--tag n] [-v] <p>    discover and run *_test.gb files")
@@ -404,7 +408,7 @@ func printHelp(writer io.Writer, topic string) bool {
 		fmt.Fprintln(writer)
 		fmt.Fprintln(writer, "Run geblang with no arguments to start the REPL.")
 		fmt.Fprintln(writer, "Use `geblang help <topic>` or `geblang <command> --help` for command details.")
-		fmt.Fprintln(writer, "Topics: repl, run, module, build, install, fmt, lsp, dap, test, check, init, doctor, doc, cache, completion")
+		fmt.Fprintln(writer, "Topics: repl, run, module, worker, build, install, resolve, bind, fmt, lsp, dap, test, check, init, doctor, doc, cache, completion, licenses")
 		return true
 	case "repl":
 		fmt.Fprintln(writer, "usage: geblang repl [--disable-vm|--vm-strict|--trace-exec]")
@@ -421,6 +425,7 @@ func printHelp(writer io.Writer, topic string) bool {
 		fmt.Fprintln(writer)
 		fmt.Fprintln(writer, "Runs a script. VM execution is attempted by default and falls back to the evaluator when needed.")
 		fmt.Fprintln(writer, "The `run` verb is optional; `geblang app.gb` and `geblang run app.gb` are equivalent.")
+		_, _ = fmt.Fprintln(writer, "--vm is an alias of --vm-strict.")
 		fmt.Fprintln(writer, "`--allow-ffi <path-or-glob>` grants FFI access to matching libraries and may be repeated.")
 		fmt.Fprintln(writer, "`--profile <report>` samples the program's call stacks about once a millisecond and, when it exits,")
 		fmt.Fprintln(writer, "writes a report of where the time went to <report> and folded stacks (for flame graphs) beside it.")
@@ -501,35 +506,50 @@ func printHelp(writer io.Writer, topic string) bool {
 		fmt.Fprintln(writer, "  geblang install https://github.com/acme/tools.git@v1.2.0 acme.tools")
 		return true
 	case "fmt":
-		fmt.Fprintln(writer, "usage: geblang fmt <file.gb> [...]")
+		_, _ = fmt.Fprintln(writer, "usage: geblang fmt [--clean] [--strip-comments] <file.gb> [...] | geblang fmt [...] --stdin")
 		fmt.Fprintln(writer)
 		fmt.Fprintln(writer, "Formats Geblang source files in place using canonical style:")
 		fmt.Fprintln(writer, "  4-space indentation, braces on the same line, blank lines between top-level declarations.")
 		fmt.Fprintln(writer, "Files with syntax errors are reported and left unchanged.")
+		_, _ = fmt.Fprintln(writer, "--clean           drop redundant parentheses and flatten multi-line chains")
+		_, _ = fmt.Fprintln(writer, "--strip-comments  remove comments")
+		_, _ = fmt.Fprintln(writer, "--stdin (or -)    read stdin and write stdout; takes no file arguments")
 		fmt.Fprintln(writer)
 		fmt.Fprintln(writer, "Examples:")
 		fmt.Fprintln(writer, "  geblang fmt src/main.gb")
 		fmt.Fprintln(writer, "  geblang fmt src/*.gb")
 		return true
 	case "lsp":
-		fmt.Fprintln(writer, "usage: geblang lsp")
+		_, _ = fmt.Fprintln(writer, "usage: geblang lsp [--tcp] [--port N] [--host <addr>]")
 		fmt.Fprintln(writer)
 		fmt.Fprintln(writer, "Starts a Language Server Protocol (LSP) server on stdin/stdout.")
 		fmt.Fprintln(writer, "The server publishes parse and semantic diagnostics on open/change.")
 		fmt.Fprintln(writer, "Intended to be launched by an IDE extension (e.g. vscode-geblang).")
 		fmt.Fprintln(writer)
+		_, _ = fmt.Fprintln(writer, "--tcp          listen on 127.0.0.1 and print the address to stdout")
+		_, _ = fmt.Fprintln(writer, "--port N       bind port N (default: 0, a random port); implies --tcp")
+		_, _ = fmt.Fprintln(writer, "--host <addr>  bind this host instead of 127.0.0.1; implies --tcp")
+		_, _ = fmt.Fprintln(writer, "Remote clients are unauthenticated; use a trusted interface or tunnel.")
+		_, _ = fmt.Fprintln(writer)
 		fmt.Fprintln(writer, "Examples:")
 		fmt.Fprintln(writer, "  geblang lsp")
+		_, _ = fmt.Fprintln(writer, "  geblang lsp --tcp")
 		return true
 	case "dap":
-		fmt.Fprintln(writer, "usage: geblang dap")
+		_, _ = fmt.Fprintln(writer, "usage: geblang dap [--tcp] [--port N] [--host <addr>]")
 		fmt.Fprintln(writer)
 		fmt.Fprintln(writer, "Starts a Debug Adapter Protocol (DAP) server on stdin/stdout.")
 		fmt.Fprintln(writer, "Supports breakpoints, step over/into/out, and variable inspection.")
 		fmt.Fprintln(writer, "Intended to be launched by an IDE debug configuration (e.g. vscode-geblang).")
 		fmt.Fprintln(writer)
+		_, _ = fmt.Fprintln(writer, "--tcp          listen on 127.0.0.1 and print the address to stdout")
+		_, _ = fmt.Fprintln(writer, "--port N       bind port N (default: 0, a random port); implies --tcp")
+		_, _ = fmt.Fprintln(writer, "--host <addr>  bind this host instead of 127.0.0.1; implies --tcp")
+		_, _ = fmt.Fprintln(writer, "Remote clients are unauthenticated; use a trusted interface or tunnel.")
+		_, _ = fmt.Fprintln(writer)
 		fmt.Fprintln(writer, "Examples:")
 		fmt.Fprintln(writer, "  geblang dap")
+		_, _ = fmt.Fprintln(writer, "  geblang dap --tcp")
 		return true
 	case "module", "-m":
 		fmt.Fprintln(writer, "usage: geblang [--disable-vm|--vm-strict|--trace-exec] [--allow-ffi <path-or-glob>] -m <module> [args...]")
@@ -592,6 +612,17 @@ func printHelp(writer io.Writer, topic string) bool {
 		fmt.Fprintln(writer, "Examples:")
 		fmt.Fprintln(writer, "  geblang init --name acme.api")
 		fmt.Fprintln(writer, "  geblang init --name acme.api --source src")
+		return true
+	case "licenses":
+		_, _ = fmt.Fprintln(writer, "usage: geblang licenses [--no-pager]")
+		_, _ = fmt.Fprintln(writer)
+		_, _ = fmt.Fprintln(writer, "Prints the third-party attribution notices for this toolchain.")
+		_, _ = fmt.Fprintln(writer, "On a terminal the text is paged through $PAGER (then less -R, then more);")
+		_, _ = fmt.Fprintln(writer, "piped or redirected output is plain. --no-pager forces plain output.")
+		_, _ = fmt.Fprintln(writer)
+		_, _ = fmt.Fprintln(writer, "Examples:")
+		_, _ = fmt.Fprintln(writer, "  geblang licenses")
+		_, _ = fmt.Fprintln(writer, "  geblang licenses > NOTICES.txt")
 		return true
 	case "completion":
 		fmt.Fprintln(writer, "usage: geblang completion bash")

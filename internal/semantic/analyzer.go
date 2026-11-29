@@ -1583,6 +1583,10 @@ func (a *Analyzer) checkClassMethodCall(call *ast.CallExpression) {
 	isMethod, present := members[strings.ToLower(selector.Name.Value)]
 	if !present || !isMethod {
 		if isSelfReceiver(selector.Object) {
+			// A subclass may declare a method that shadows the field, so this is advisory.
+			if present {
+				a.warningAt(selector.Name.Token, "%s.%s is a field, not a method; call the value it holds with (%s)(...)", receiverType.name, selector.Name.Value, selector.String())
+			}
 			return
 		}
 		if present {
@@ -3853,9 +3857,8 @@ func (a *Analyzer) isAssignableType(target, actual string) bool {
 	if _, ok := a.classes[target]; ok {
 		return a.classExtends(actual, target)
 	}
-	// An imported interface (shapes.Shape) is not in this module's tables;
-	// a local class or enum that declares it implements it.
-	if strings.Contains(target, ".") && (a.classImplements(actual, target) || a.enumImplements(actual, target)) {
+	// Qualified parents remain provable when imported source is unavailable.
+	if strings.Contains(target, ".") && (a.classExtends(actual, target) || a.classImplements(actual, target) || a.enumImplements(actual, target)) {
 		return true
 	}
 	// A bare class name from another module (an inherited field's declared type) cannot be judged here.

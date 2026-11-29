@@ -6,7 +6,9 @@ class JsonSafetyTest extends test.Test {
     func rejectsMixedKeysAfterUnsortedKeys(): void {
         dict<any, any> value = {"z": 1, "a": 2, 3: "bad"};
         this.assertThrows(func(): void { json.stringify(value); });
-        this.assertEquals('{"a":2,"z":1}', json.stringify({"z": 1, "a": 2}));
+        this.assertThrows(func(): void { json.stringify(value, {"sortKeys": true}); });
+        this.assertEquals('{"z":1,"a":2}', json.stringify({"z": 1, "a": 2}));
+        this.assertEquals('{"a":2,"z":1}', json.stringify({"z": 1, "a": 2}, {"sortKeys": true}));
     }
 
     @test

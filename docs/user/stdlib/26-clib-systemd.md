@@ -114,7 +114,7 @@ import async;
 async.run(func(): void {
     while (true) {
         systemd.watchdog();
-        async.sleep(10000);
+        await async.sleep(10000);
     }
 });
 ```

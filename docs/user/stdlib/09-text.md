@@ -14,7 +14,7 @@ value - the original is unchanged.
 | `isBlank()` | `bool` | `true` when empty or only whitespace |
 | `get(index)` | `?string` | Single character at `index` (negative = from end), or `null` when out of range |
 | `chars()` | `list<string>` | All characters as a list |
-| `codePointAt(index)` | `int` | Unicode code point at `index`, or `null` if out of range (the "ord" of one character) |
+| `codePointAt(index)` | `?int` | Unicode code point at `index`, or `null` if out of range (the "ord" of one character) |
 | `codePoints()` | `list<int>` | All Unicode code points as a list |
 | `graphemes()` | `list<string>` | Grapheme clusters (user-perceived characters) |
 | `graphemeLength()` | `int` | Number of grapheme clusters |
@@ -39,11 +39,6 @@ A user-perceived character (a "grapheme cluster") can be several code points:
 a base letter plus combining marks, or an emoji built from a ZWJ sequence.
 Use the `graphemes` methods (UAX #29 segmentation) when you mean
 what the reader sees, for example display width, truncation, or cursor steps.
-
-Code-point indexing (`s[i]`), `substring` / `slice`, and `length()` cache rune
-information for strings longer than 256 bytes, making repeated access
-amortized O(1). Strings at or below 256 bytes are rescanned per call, limiting
-each scan to at most 256 bytes.
 
 ```gb
 import io;
@@ -276,7 +271,8 @@ io.println(b as string);  # résumé
 
 ## String Factories: `string`
 
-Import `string`. The module is a small namespace for static / factory functions that don't belong on a string instance (you can't ask a non-existent string for its codepoint). Everything else string-related is an instance method - see [String Methods](#string-methods) above.
+The `string` module needs no import, because its functions are statics of the
+`string` type; `import string;` is accepted too. The module is a small namespace for static / factory functions that don't belong on a string instance (you can't ask a non-existent string for its codepoint). Everything else string-related is an instance method - see [String Methods](#string-methods) above.
 
 | Function | Returns | Description |
 |----------|---------|-------------|
@@ -750,10 +746,39 @@ let tmpl = template.Template("<ul>{{range .todos}}<li>{{.title}}</li>{{end}}</ul
 io.println(tmpl.render({"todos": [{"title": "ship"}, {"title": "rest"}]}));
 ```
 
-Auto-escaping means untrusted data is safe to interpolate directly; the engine
-escapes `<`, `>`, `&`, quotes, and URL/script context as needed. To emit
-pre-trusted HTML verbatim, mark it with the engine's standard mechanisms rather
-than disabling escaping.
+### Template source and HTML data
+
+Keep template source under application control. Auto-escaping applies to
+interpolated data, with escaping appropriate to its HTML, attribute, URL, or
+script context. Markup written directly in the template source is emitted
+as markup.
+
+The `template` module has no API for marking a data string as trusted HTML.
+Even a string returned by `encoding.sanitizeHtml` remains ordinary string
+data and is escaped when interpolated. Put application-owned markup in the
+template itself; pass variable content as data instead of concatenating it
+into the source.
+
+<!-- doctest:run -->
+```gb
+import encoding;
+import io;
+import template;
+
+let content = "<em>hello</em>";
+io.println(template.renderString("<div>{{.content}}</div>", {"content": content}));
+io.println(template.renderString("<div><em>{{.content}}</em></div>", {"content": "hello"}));
+let cleaned = encoding.sanitizeHtml(content);
+io.println(template.renderString("<div>{{.content}}</div>", {"content": cleaned}));
+```
+
+```text
+<div>&lt;em&gt;hello&lt;/em&gt;</div>
+<div><em>hello</em></div>
+<div>&lt;em&gt;hello&lt;/em&gt;</div>
+```
+
+### Directory-backed templates
 
 A directory-backed engine keeps templates on disk:
 

@@ -371,7 +371,7 @@ func localeFormatDate(args []runtime.Value) (runtime.Value, error) {
 		return nil, fmt.Errorf("locale.formatDate: invalid zone %q: %w", zone.Value, err)
 	}
 	data := localeData(tag)
-	formatted, err := localeDatePattern(time.Unix(instant.Unix, 0).In(location), data, style.Value)
+	formatted, err := localeDatePattern(instantTime(instant).In(location), data, style.Value)
 	if err != nil {
 		return nil, err
 	}

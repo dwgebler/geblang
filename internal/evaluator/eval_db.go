@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"geblang/internal/ast"
+	"geblang/internal/native"
 	"geblang/internal/runtime"
 	"math/big"
 	neturl "net/url"
@@ -724,10 +725,10 @@ func sqlRowsToRuntime(rows *sql.Rows) (runtime.Value, error) {
 	if err != nil {
 		return nil, err
 	}
-	textCols := sqlTextColumns(rows)
+	kinds := sqlColumnKinds(rows)
 	out := []runtime.Value{}
 	for rows.Next() {
-		row, err := scanSQLRow(rows, columns, textCols)
+		row, err := scanSQLRow(rows, columns, kinds)
 		if err != nil {
 			return nil, err
 		}
@@ -739,23 +740,88 @@ func sqlRowsToRuntime(rows *sql.Rows) (runtime.Value, error) {
 	return &runtime.List{Elements: out}, nil
 }
 
-// sqlTextColumns marks columns whose []byte scan values are text, not
-// binary (MySQL returns TEXT/VARCHAR/DECIMAL/DATETIME as []byte); only
-// BLOB/BINARY-typed columns stay bytes.
-func sqlTextColumns(rows *sql.Rows) []bool {
+type sqlColumnKind int
+
+const (
+	sqlColumnText sqlColumnKind = iota
+	sqlColumnBytes
+	sqlColumnDecimal
+	sqlColumnInstant
+	sqlColumnBool
+)
+
+// sqlColumnKinds classifies columns by declared type; drivers scan many types (MySQL text, decimals, dates) as []byte.
+func sqlColumnKinds(rows *sql.Rows) []sqlColumnKind {
 	types, err := rows.ColumnTypes()
 	if err != nil {
 		return nil
 	}
-	out := make([]bool, len(types))
+	out := make([]sqlColumnKind, len(types))
 	for i, t := range types {
 		name := strings.ToUpper(t.DatabaseTypeName())
-		out[i] = !strings.Contains(name, "BLOB") && !strings.Contains(name, "BINARY")
+		if paren := strings.IndexByte(name, '('); paren >= 0 {
+			name = strings.TrimSpace(name[:paren])
+		}
+		switch {
+		case strings.Contains(name, "BLOB"), strings.Contains(name, "BINARY"), name == "BYTEA":
+			out[i] = sqlColumnBytes
+		case name == "NUMERIC", name == "DECIMAL":
+			out[i] = sqlColumnDecimal
+		case name == "DATE", name == "DATETIME", name == "TIMESTAMP", name == "TIMESTAMPTZ":
+			out[i] = sqlColumnInstant
+		case name == "BOOLEAN", name == "BOOL":
+			out[i] = sqlColumnBool
+		}
 	}
 	return out
 }
 
-func scanSQLRow(rows *sql.Rows, columns []string, textCols []bool) (runtime.Value, error) {
+// sqlKindValue converts a scanned value by column kind, leaving it as scanned when it does not fit the kind.
+func sqlKindValue(raw any, kind sqlColumnKind) any {
+	switch kind {
+	case sqlColumnBytes:
+		if s, ok := raw.(string); ok {
+			return []byte(s)
+		}
+		return raw
+	case sqlColumnDecimal:
+		if text, ok := sqlText(raw); ok {
+			if rat, ok := new(big.Rat).SetString(text); ok {
+				return runtime.Decimal{Value: rat}
+			}
+			return text
+		}
+	case sqlColumnInstant:
+		if text, ok := sqlText(raw); ok {
+			for _, layout := range []string{"2006-01-02 15:04:05.999999999", "2006-01-02"} {
+				if t, err := time.ParseInLocation(layout, text, time.UTC); err == nil {
+					return t
+				}
+			}
+			return text
+		}
+	case sqlColumnBool:
+		if n, ok := raw.(int64); ok && (n == 0 || n == 1) {
+			return n == 1
+		}
+	}
+	if b, ok := raw.([]byte); ok && kind != sqlColumnBytes {
+		return string(b)
+	}
+	return raw
+}
+
+func sqlText(raw any) (string, bool) {
+	switch v := raw.(type) {
+	case string:
+		return v, true
+	case []byte:
+		return string(v), true
+	}
+	return "", false
+}
+
+func scanSQLRow(rows *sql.Rows, columns []string, kinds []sqlColumnKind) (runtime.Value, error) {
 	raw := make([]any, len(columns))
 	dest := make([]any, len(columns))
 	for i := range raw {
@@ -766,10 +832,15 @@ func scanSQLRow(rows *sql.Rows, columns []string, textCols []bool) (runtime.Valu
 	}
 	entries := map[string]runtime.DictEntry{}
 	for i, column := range columns {
-		if b, ok := raw[i].([]byte); ok && i < len(textCols) && textCols[i] {
-			raw[i] = string(b)
+		kind := sqlColumnText
+		if i < len(kinds) {
+			kind = kinds[i]
 		}
-		value, err := sqlValueToRuntime(raw[i])
+		if converted, ok := sqlKindValue(raw[i], kind).(runtime.Value); ok {
+			putDict(entries, column, converted)
+			continue
+		}
+		value, err := sqlValueToRuntime(sqlKindValue(raw[i], kind))
 		if err != nil {
 			return nil, err
 		}
@@ -1473,6 +1544,8 @@ func dbArg(value runtime.Value) (any, error) {
 		return value.Value, nil
 	case runtime.Bytes:
 		return value.Value, nil
+	case runtime.DateTimeInstant:
+		return time.Unix(value.Unix, value.Nanos).UTC(), nil
 	default:
 		return nil, fmt.Errorf("unsupported database argument type %s", value.TypeName())
 	}
@@ -1513,7 +1586,7 @@ func sqlValueToRuntime(value any) (runtime.Value, error) {
 	case []byte:
 		return runtime.Bytes{Value: value}, nil
 	case time.Time:
-		return runtime.String{Value: value.UTC().Format(time.RFC3339Nano)}, nil
+		return native.InstantFromTime(value), nil
 	default:
 		return nil, fmt.Errorf("unsupported database value type %T", value)
 	}

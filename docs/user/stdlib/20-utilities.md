@@ -1,7 +1,10 @@
 # Utility modules
 
-These modules are written in Geblang and distributed under `stdlib/`. Import
-them like any other module - the runtime resolves them by name.
+Small general-purpose modules that do not belong to a larger area:
+immutability (`freeze`), deep copies (`clone`), dict-like objects (`maps`),
+explicit success and optional values (`result`, `option`), seeded random
+numbers (`random`) and function composition (`functools`). Some are native and
+some are written in Geblang under `stdlib/`; all are imported by name.
 
 ---
 
@@ -120,6 +123,10 @@ Point p = Point(3, 4);
 io.println(p.x);   # 3
 p.x = 99;          # throws ImmutableError: cannot modify frozen instance of Point
 ```
+
+A subclass of an `@immutable` class is immutable too, including when the
+parent is declared in another module; see
+[Immutable Classes](../06-classes-interfaces.md#immutable-classes).
 
 Use the *wither* pattern to produce modified copies from immutable classes:
 
@@ -321,8 +328,8 @@ import option;
 import io;
 
 func findUser(int id): option.Option<string> {
-    dict<int, string> db = {1: "Ada", 2: "Grace"};
-    return option.ofNullable(db.get(id));
+    dict<int, string> names = {1: "Ada", 2: "Grace"};
+    return option.ofNullable(names.get(id));
 }
 
 let user = findUser(1);
@@ -340,69 +347,9 @@ enters option-aware code.
 
 ## schema.Validator - Reusable Validators
 
-Import: `import schema.validator as sv;`
-
-`Validator` wraps a schema dict into a reusable object with structured error
-reporting, built on top of the native `schema.validate` function. Create a
-validator once and call it repeatedly for different values.
-
-See the [schema module reference](07-data-formats.md#schema-validation) for the
-full list of supported schema keywords (`type`, `required`, `properties`,
-`items`, `minimum`, `maximum`, `minLength`, `maxLength`, `enum`, etc.).
-
-### Constructors
-
-| Function | Returns | Description |
-|----------|---------|-------------|
-| `sv.of(schemaDict)` | `Validator` | Create a reusable validator from a schema dict |
-| `sv.validate(value, schemaDict)` | `dict` | One-shot validate without a Validator instance |
-
-### Methods
-
-| Method | Returns | Description |
-|--------|---------|-------------|
-| `validate(value)` | `dict` | Raw `{valid: bool, errors: list<string>}` result |
-| `isValid(value)` | `bool` | `true` when validation passes |
-| `errors(value)` | `list<string>` | All validation error messages |
-| `fieldErrors(value, field)` | `list<string>` | Errors for one top-level field, named without the `$.` prefix, with the path removed from each message |
-
-### Example
-
-<!-- doctest:run -->
-```gb
-import schema.validator as sv;
-import io;
-
-let userSchema = sv.of({
-    "type": "object",
-    "required": ["name", "email"],
-    "properties": {
-        "name":  {"type": "string", "minLength": 1},
-        "email": {"type": "string"},
-        "age":   {"type": "number", "minimum": 0},
-    },
-});
-
-let valid = {"name": "Ada", "email": "ada@example.com", "age": 37};
-io.println(userSchema.isValid(valid));
-
-let bad = {"name": "", "age": -1};
-io.println(userSchema.isValid(bad));
-io.println(userSchema.errors(bad));
-io.println(userSchema.fieldErrors(bad, "name"));
-```
-
-Output:
-
-```text
-true
-false
-["$.name: length 0 is below minLength 1", "$.email: required field is missing", "$.age: -1 is below minimum 0"]
-["length 0 is below minLength 1"]
-```
-
-In a request handler, check `isValid` first and return error details from
-`errors()` or `fieldErrors()` when validation fails.
+`schema.validator` wraps a schema dict in a reusable validator object. It is
+documented with the rest of schema validation in
+[Schema](16-data-stores/04-schema.md#schemavalidator).
 
 ---
 

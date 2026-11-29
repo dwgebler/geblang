@@ -17,14 +17,54 @@ func TestSourceFlagsMethodCallOfCallableField(t *testing.T) {
 	src := "class Reg {\n    callable make;\n    func Reg(callable make) { this.make = make; }\n    func run(): any { return this.make(1); }\n}\n" +
 		"Reg r = Reg(func(int x): int { return x; });\n(r.make)(1);\nr.make(2);\n"
 	_, diags := Source(file, src, classCheckOpts(dir))
-	var got []string
+	var errs, warns []string
 	for _, d := range diags {
-		if d.Rule == "semantic" && strings.Contains(d.Message, "is a field, not a method") {
-			got = append(got, d.Message)
+		if d.Rule != "semantic" || !strings.Contains(d.Message, "is a field, not a method") {
+			continue
+		}
+		if d.Severity == SeverityWarning {
+			warns = append(warns, d.Message)
+		} else {
+			errs = append(errs, d.Message)
 		}
 	}
-	if len(got) != 1 || !strings.Contains(got[0], "Reg.make is a field, not a method; call the value it holds with (r.make)(...)") {
-		t.Fatalf("diagnostics: %v (all: %+v)", got, diags)
+	if len(errs) != 1 || !strings.Contains(errs[0], "Reg.make is a field, not a method; call the value it holds with (r.make)(...)") {
+		t.Fatalf("errors: %v (all: %+v)", errs, diags)
+	}
+	// A subclass may declare a method make, so this.make(...) is only a warning.
+	if len(warns) != 1 || !strings.Contains(warns[0], "call the value it holds with (this.make)(...)") {
+		t.Fatalf("warnings: %v (all: %+v)", warns, diags)
+	}
+}
+
+func TestSourceSelfFieldCallWarnsUnlessCalledAsValue(t *testing.T) {
+	dir := t.TempDir()
+	file := filepath.Join(dir, "main.gb")
+	cases := map[string]struct {
+		src  string
+		warn bool
+	}{
+		"field called as method": {"class H {\n    any fn;\n    func H(any fn) { this.fn = fn; }\n    func run(int x): any { return this.fn(x); }\n}\n", true},
+		"inherited field":        {"class B {\n    any fn;\n    func B(any fn) { this.fn = fn; }\n}\nclass H extends B {\n    func H(any fn) { parent(fn); }\n    func run(int x): any { return this.fn(x); }\n}\n", true},
+		"parenthesized value":    {"class H {\n    any fn;\n    func H(any fn) { this.fn = fn; }\n    func run(int x): any { return (this.fn)(x); }\n}\n", false},
+		"method of same name":    {"class H {\n    func fn(int x): int { return x; }\n    func run(int x): any { return this.fn(x); }\n}\n", false},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			_, diags := Source(file, tc.src, classCheckOpts(dir))
+			warned := false
+			for _, d := range diags {
+				if d.Severity == SeverityError {
+					t.Fatalf("unexpected error: %+v", d)
+				}
+				if strings.Contains(d.Message, "is a field, not a method") {
+					warned = true
+				}
+			}
+			if warned != tc.warn {
+				t.Fatalf("warned=%v, want %v: %+v", warned, tc.warn, diags)
+			}
+		})
 	}
 }
 

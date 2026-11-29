@@ -341,7 +341,7 @@ reported as ambiguous.
 
 ## Pipe Operator
 
-`x |> f(...)` desugars to a call where `x` is injected as the first
+`x |> f(...)` is shorthand for a call where `x` is passed as the first
 positional argument: `f(x, ...)`. The pipe is left-associative, so
 chains read left-to-right as a transformation pipeline.
 
@@ -412,7 +412,8 @@ func wrap(string a, string b, string c): string {
 let f = wrap(_, "-", _);  # a function of two arguments
 io.println(f("L", "R"));  # L-R
 
-let openTmp = open(dir: "/tmp", mode: _);
+let around = wrap(a: "[", b: _, c: "]");  # a named hole
+io.println(around("x"));  # [x]
 ```
 
 The non-hole arguments are evaluated once, when the partial is created. The
@@ -464,8 +465,10 @@ Overload resolution rules:
 
 1. A call must match exactly one overload by argument count and compatible
    parameter types.
-2. If no overload matches, or more than one overload matches, a runtime error is
-   raised.
+2. If no overload matches, or more than one overload matches, the call is
+   rejected. When the argument types are visible in the source, `geblang check`
+   and `geblang run` report it before the program starts; a value arriving
+   through `any` raises the error at runtime.
 3. The `any` type matches any value, so an `any` overload makes every other
    overload of the same arity ambiguous: `describe("hello")` would match both
    `describe(string)` and `describe(any)` and raise "ambiguous overload". The
@@ -677,6 +680,8 @@ Decorators attach metadata and can also be callable wrappers when their names
 resolve to functions:
 
 ```gb
+import log;
+
 func logged(any next): any {
     return func(string name): string {
         log.info("enter");

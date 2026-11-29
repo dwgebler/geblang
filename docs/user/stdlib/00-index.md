@@ -40,131 +40,131 @@ examples.
 
 Core runtime and host integration:
 
-- [I/O And Filesystem](io.html): standard streams, text and binary file helpers,
+- [I/O And Filesystem](01-io.md): standard streams, text and binary file helpers,
   file handles, directories, and filesystem operations.
-- [System, Environment, And Processes](sys.html): environment variables,
+- [System, Environment, And Processes](02-sys.md): environment variables,
   process metadata, permissions, temp files, subprocesses, and shell integration.
-- [Subprocess Streaming](proc.html): `proc.spawn` with concurrent stdin /
+- [Subprocess Streaming](02a-proc.md): `proc.spawn` with concurrent stdin /
   stdout / stderr streams, signals, and PTY support.
-- [Paths](path.html): path manipulation and object-oriented path helpers
+- [Paths](03-path.md): path manipulation and object-oriented path helpers
   (functional `path` plus the class-based `pathlib`).
-- [Watch](watch.html): filesystem watching.
+- [Watch](04-watch.md): filesystem watching.
 
 Concurrency and streaming:
 
-- [Async](async.html): tasks, `await`, scheduling helpers, and async program
+- [Async](05-async.md): tasks, `await`, scheduling helpers, and async program
   structure.
-- [Async I/O](async-io.html): async file, HTTP, stream, socket, and parser
+- [Async I/O](06-async-io.md): async file, HTTP, stream, socket, and parser
   helpers for event-loop-style programs.
 
 Data and transformation:
 
-- [Data Formats](data-formats.html): JSON, YAML, TOML, XML, CSV, serde, and
+- [Data Formats](07-data-formats.md): JSON, YAML, TOML, XML, CSV, serde, and
   stream interfaces.
-- [Collections](collections.html): list, dict, set, range, and higher-level
+- [Collections](08-collections.md): list, dict, set, range, and higher-level
   collection algorithms.
-- [Text, Regex, Markdown, And Templates](text.html): strings, regex, markdown
+- [Text, Regex, Markdown, And Templates](09-text.md): strings, regex, markdown
   rendering/parsing, and template helpers.
-- [HTML](html.html): lenient HTML5 parsing and CSS-selector queries for
+- [HTML](36-html.md): lenient HTML5 parsing and CSS-selector queries for
   scraping and data extraction.
-- [Bytes, Encoding, And Compression](bytes.html): bytes, base encodings,
+- [Bytes, Encoding, And Compression](10-bytes.md): bytes, base encodings,
   checksums, hashes, and compression.
-- [Math, Dates, And UUIDs](math-datetime.html): numeric helpers, time values,
+- [Math, Dates, And UUIDs](11-math-datetime.md): numeric helpers, time values,
   durations, zones, and UUID generation/parsing.
 - [Money](38-money.md): exact currency values, explicit rounding and total-preserving allocation.
-- [Localization And Translation](localization.html): explicit-locale number,
+- [Localization And Translation](37-localization.md): explicit-locale number,
   currency, and date formatting, collation, and message catalogs.
-- [Security](security.html): secrets, cryptographic helpers, passwords,
+- [Security](12-security.md): secrets, cryptographic helpers, passwords,
   certificates, keys, and CSRs.
 
 Application building:
 
-- [CLI](cli.html): command-line arguments, prompts, masked input, terminal
+- [CLI](13-cli.md): command-line arguments, prompts, masked input, terminal
   output, progress UI, and command helpers.
-- [HTTP, Networking, And WebSockets](http-net.html): HTTP client/server,
+- [HTTP, Networking, And WebSockets](14-http-net.md): HTTP client/server,
   sockets, networking helpers, WebSocket client/server support, and SSE
   primitives.
-- [TCP/TLS Sockets](sockets.html): `sockets.dial` / `sockets.serve` for
+- [TCP/TLS Sockets](14a-sockets.md): `sockets.dial` / `sockets.serve` for
   stream-protocol-shaped TCP and TLS clients and servers.
-- [SSH Client](ssh.html): connect with password / key / agent auth, run
+- [SSH Client](14b-ssh.md): connect with password / key / agent auth, run
   commands, stream sessions, transfer files via SFTP, and forward ports.
-- [Mailer And SMTP](mailer-smtp.html): mail messages, MIME parsing,
+- [Mailer And SMTP](15-mailer-smtp.md): mail messages, MIME parsing,
   attachments, and SMTP delivery.
-- [Web Modules](web-router.html): request/response wrappers, routing,
+- [Web Modules](15-web-router.md): request/response wrappers, routing,
   decorators, middleware, sessions, cache/auth/form helpers, SSE, and web
   testing support.
 
 Infrastructure and data stores:
 
-- [Data Stores](data-stores.html): overview for persistence, cache,
+- [Data Stores](16-data-stores.md): overview for persistence, cache,
   configuration, and schema validation.
-- [Database](data-stores/database.html): PDO-style database wrapper with SQLite,
+- [Database](16-data-stores/01-database.md): PDO-style database wrapper with SQLite,
   PostgreSQL, and MySQL connection examples.
-- [Redis](data-stores/redis.html): Redis strings, hashes, lists, sets, expiry,
+- [Redis](16-data-stores/02-redis.md): Redis strings, hashes, lists, sets, expiry,
   counters, and connection handling.
-- [Config](data-stores/config.html): layered configuration loading and dotted
+- [Config](16-data-stores/03-config.md): layered configuration loading and dotted
   path access.
-- [Schema](data-stores/schema.html): validation primitives and schema helpers.
+- [Schema](16-data-stores/04-schema.md): validation primitives and schema helpers.
 
 Operations, introspection, and extension:
 
-- [Logging](logging.html): structured logging to stdout, stderr, files,
+- [Logging](17a-logging.md): structured logging to stdout, stderr, files,
   streams, syslog, or custom handlers.
-- [Observability](observability.html): metrics, tracing, and profiling.
-- [Reflection And Testing](reflect-test.html): runtime metadata, docblocks,
+- [Observability](17-observability.md): metrics, tracing, and profiling.
+- [Reflection And Testing](18-reflect-test.md): runtime metadata, docblocks,
   decorators, function/class/module reflection, and class-based testing.
-- [Environment and Extensions](env-ext.html): dotenv, external extension
+- [Environment and Extensions](19-env-ext.md): dotenv, external extension
   processes, extension protocol calls, and binary frame handling.
-- [Foreign Function Interface](ffi.html): in-process calls into C-ABI shared
+- [Foreign Function Interface](22-ffi.md): in-process calls into C-ABI shared
   libraries (libtorch, libsqlite, libcurl, ...) with capability gating.
-- [LLM](llm.html): provider-agnostic client for chat completions, embeddings,
+- [LLM](23-llm.md): provider-agnostic client for chat completions, embeddings,
   image analysis, and image generation across OpenAI, Anthropic, and AWS
   Bedrock.
-- [Vector Search and RAG](vectorstore-rag.html): in-memory and SQLite-backed
+- [Vector Search and RAG](24-vectorstore-rag.md): in-memory and SQLite-backed
   vector stores with similarity search, plus retrieval-augmented-generation
   helpers (chunking, indexing, retrieval, prompt-context assembly).
-- [Local Models](onnx-transformers.html): offline WordPiece tokenization, ONNX
+- [Local Models](25-onnx-transformers.md): offline WordPiece tokenization, ONNX
   model inference, and on-device sentence-transformer embeddings (experimental;
   needs ONNX Runtime and the `--allow-onnx` flag).
-- [Headless Browser](browser.html): drive a headless Chrome over the DevTools
+- [Headless Browser](26-browser.md): drive a headless Chrome over the DevTools
   Protocol for functional testing and scripted control - navigate, interact,
   read, screenshot, cookies, request interception (experimental; needs Chrome
   and the `--allow-browser` flag).
-- [Zstd Compression](clib-zstd.html): fast Zstandard compression and
+- [Zstd Compression](25-clib-zstd.md): fast Zstandard compression and
   decompression via libzstd, with FFI capability gating.
-- [systemd Integration](clib-systemd.html): sd_notify readiness protocol
+- [systemd Integration](26-clib-systemd.md): sd_notify readiness protocol
   (READY, WATCHDOG, STATUS) and structured journald logging. Linux only.
-- [File Type and MIME Detection](clib-magic.html): content-based file type
+- [File Type and MIME Detection](28-clib-magic.md): content-based file type
   and MIME detection via libmagic, accurate even when extensions are missing.
-- [Terminal UI](clib-curses.html): full-screen terminal UI via libncurses -
+- [Terminal UI](29-clib-curses.md): full-screen terminal UI via libncurses -
   window init, cursor movement, keyboard input, and colour/attribute control.
-- [Image](image.html): portable native raster-image module (PNG, JPEG, GIF,
+- [Image](27-image.md): portable native raster-image module (PNG, JPEG, GIF,
   WebP decode; PNG/JPEG/GIF encode); load, create, resize, crop, rotate, draw
   shapes and text, composite, and encode with no system library required.
-- [Barcodes and QR Codes](barcode.html): QR, Data Matrix, Aztec, PDF417,
+- [Barcodes and QR Codes](39-barcode.md): QR, Data Matrix, Aztec, PDF417,
   Code 128/39/93, EAN, UPC-A, ITF and Codabar rendered as images.
-- [ndarray](ndarray.html): N-dimensional numeric arrays - elementwise
+- [ndarray](30-ndarray.md): N-dimensional numeric arrays - elementwise
   arithmetic with broadcasting, zero-copy views, reductions, linear algebra,
   and seeded random generation.
-- [dataframe](dataframe.html): columnar data frames - typed columns with null
+- [dataframe](31-dataframe.md): columnar data frames - typed columns with null
   masks, expression filtering, grouping and joins, and CSV/JSON/SQL IO; numeric
   columns bridge to ndarray.
-- [stats](stats.html): probability distributions as objects - pdf, cdf, ppf,
+- [stats](32-stats.md): probability distributions as objects - pdf, cdf, ppf,
   moments, and seeded sampling for 12 distributions (normal, uniform,
   exponential, gamma, beta, chiSquared, studentT, f, lognormal, weibull,
   binomial, poisson) - plus hypothesis tests, confidence intervals, and
   linear regression.
-- [physics](physics.html): physical constants as zero-argument functions (speed
+- [physics](33-physics.md): physical constants as zero-argument functions (speed
   of light, gravitational constant, Planck, Boltzmann, Avogadro, and more) and
   `convert` for unit conversion across length, mass, time, and temperature.
-- [complex](complex.html): complex number type with constructors (`of`,
+- [complex](34-complex.md): complex number type with constructors (`of`,
   `fromPolar`), a full method set (`re`, `im`, `abs`, `arg`, `conj`, `neg`,
   `exp`, `sqrt`, arithmetic), and operator overloads (`+`, `-`, `*`, `/`, `**`,
   unary `-`, `==`).
-- [geo](geo.html): geodetic calculations on the sphere - great-circle distance
+- [geo](35-geo.md): geodetic calculations on the sphere - great-circle distance
   (Haversine), initial bearing, midpoint, and destination point. Coordinates in
   decimal degrees; distance unit is km by default.
-- [Utility Modules](utilities.html): miscellaneous result, option, and helper
+- [Utility Modules](20-utilities.md): miscellaneous result, option, and helper
   modules that do not fit one larger category.
 
 Generated source API pages are available under the API section of the site. They

@@ -1,0 +1,21 @@
+import reflect;
+import test;
+import web.router as rt;
+
+class ReflectMultiDotNamesTest extends test.Test {
+    @test
+    func unknownMultiDotFunctionIsNull(): void {
+        this.assertNull(reflect.function("web.router.fromApp"));
+        this.assertNull(reflect.function("a.b.c"));
+    }
+
+    @test
+    func canonicalMultiDotClassResolves(): void {
+        this.assertEquals("Request", reflect.className(reflect.class("web.http.Request")));
+    }
+
+    @test
+    func aliasedFunctionStillResolves(): void {
+        this.assertNotNull(reflect.function("rt.fromApp"));
+    }
+}

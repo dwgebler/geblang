@@ -20,6 +20,27 @@ import (
 	"geblang/internal/runtime"
 )
 
+func TestParityImportedParentAssignment(t *testing.T) {
+	dir := t.TempDir()
+	var probe string
+	for _, name := range []string{"imported_parent_base", "imported_parent_probe"} {
+		source, err := os.ReadFile("../../tests/crossmodule/" + name + ".gb")
+		if err != nil {
+			t.Fatal(err)
+		}
+		writeModule(t, dir, name, string(source))
+		if name == "imported_parent_probe" {
+			probe = strings.Replace(string(source), "module imported_parent_probe;", "", 1)
+		}
+	}
+	t.Run("entry", func(t *testing.T) {
+		runParityModulesDir(t, dir, probe+"\nverify();", "")
+	})
+	t.Run("imported", func(t *testing.T) {
+		runParityModulesDir(t, dir, "import imported_parent_probe; imported_parent_probe.verify();", "")
+	})
+}
+
 func TestParityEntryDecoratorReferencesFromImportedReflection(t *testing.T) {
 	dir := t.TempDir()
 	donor, err := os.ReadFile("../../tests/reflect/entry_decorator_inspector.gb")
@@ -5497,7 +5518,8 @@ func TestParityJSONSafety(t *testing.T) {
  io.println(json.validate("[".repeat(600)+"0"+"]".repeat(600)));
  let child = [1]; io.println(json.stringify([child, child]));
  io.println(json.stringify({"z":1,"a":2}));
- `, "rejected\nrejected\nrejected\ndepth\nfalse\n[[1],[1]]\n{\"a\":2,\"z\":1}\n")
+ io.println(json.stringify({"z":1,"a":2}, {"sortKeys": true}));
+ `, "rejected\nrejected\nrejected\ndepth\nfalse\n[[1],[1]]\n{\"z\":1,\"a\":2}\n{\"a\":2,\"z\":1}\n")
 }
 
 func TestParityReleasedFramePreservesEscapedCaptures(t *testing.T) {
@@ -6061,6 +6083,21 @@ io.println(cron.nextAfter("0 0 1 * 1", 1704067200, {"dayMatch": "and"}));
 io.println(jobs.TimeoutError("cancel") instanceof IOError);
 conn.close();
 `, "true\n2\ncompleted\n1\ntrue\n1704672000\n1711929600\nfalse\n")
+}
+
+func TestParityJobsImmediateWorkSurvivesClockRollback(t *testing.T) {
+	source, err := os.ReadFile("../../tests/stdlib/jobs_clock_probe.gb")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Run("single_file", func(t *testing.T) {
+		runParityWithStdlib(t, strings.Replace(string(source), "module jobs_clock_probe;", "", 1)+"\nverify();", "")
+	})
+	t.Run("imported", func(t *testing.T) {
+		dir := t.TempDir()
+		writeModule(t, dir, "jobs_clock_probe", string(source))
+		runParityModulesDir(t, dir, "import jobs_clock_probe; jobs_clock_probe.verify();", "")
+	})
 }
 
 func TestParityCallableInstanceofAliasesAndInheritedInvoke(t *testing.T) {

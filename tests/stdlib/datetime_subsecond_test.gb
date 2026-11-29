@@ -1,0 +1,64 @@
+/**
+ * @title Sub-second datetime values
+ * @summary datetime.Instant and datetime.Duration keep fractions of a second:
+ * RFC 3339 strings with a fraction, fromUnixMillis/fromUnixNanos, exact diff,
+ * add and sub, comparison and printing. Whole-second values are unchanged.
+ */
+import test;
+import datetime;
+import datetime_subsecond_donor as donor;
+
+class DatetimeSubsecondTest extends test.Test {
+    @test
+    func fractionalInstants(): void {
+        let a = datetime.Instant("2026-01-31T10:20:30.123456789Z");
+        this.assertEquals("2026-01-31T10:20:30.123456789Z", a.toString());
+        this.assertEquals(1769854830, a.unix());
+        this.assertEquals(1769854830123, a.toUnixMillis());
+        this.assertEquals(1769854830123456789, a.toUnixNanos());
+        this.assertEquals(123456789, a.parts()["nanos"]);
+        this.assertEquals("2026-01-31T10:20:30.5Z", datetime.fromUnixMillis(1769854830500).toString());
+        this.assertEquals("1970-01-01T00:00:00.000000005Z", datetime.fromUnixNanos(5).toString());
+        this.assertEquals("[<datetime.Instant 1769854830.5>]", "${[datetime.fromUnixMillis(1769854830500)]}");
+    }
+
+    @test
+    func wholeSecondValuesAreUnchanged(): void {
+        let w = datetime.Instant(100);
+        this.assertEquals("1970-01-01T00:01:40Z", w.toString());
+        this.assertEquals("[<datetime.Instant 100>]", "${[w]}");
+        this.assertFalse(w.parts().contains("nanos"));
+        this.assertEquals("90s", datetime.Duration(90).toString());
+        this.assertEquals({"days": 0, "hours": 0, "minutes": 1, "seconds": 30}, datetime.Duration(90).toDict());
+    }
+
+    @test
+    func exactArithmeticAndComparison(): void {
+        let a = datetime.fromUnixMillis(1000);
+        let b = datetime.fromUnixMillis(1250);
+        this.assertTrue(a.isBefore(b));
+        this.assertFalse(a.equals(b));
+        let span = a.diff(b);
+        this.assertEquals("0.25s", span.toString());
+        this.assertEquals(250, span.inMillis());
+        this.assertEquals(0, span.seconds());
+        this.assertTrue(a.add(span) == b);
+        this.assertTrue(b.sub(span) == a);
+        this.assertEquals(-250, span.negate().inMillis());
+        this.assertEquals("0.25s", span.negate().abs().toString());
+    }
+
+    @test
+    func negativeInstantsFloorTheirSeconds(): void {
+        let before = datetime.fromUnixMillis(-1500);
+        this.assertEquals("1969-12-31T23:59:58.5Z", before.toString());
+        this.assertEquals(-2, before.unix());
+        this.assertEquals(-1500, before.toUnixMillis());
+    }
+
+    @test
+    func crossModuleInstants(): void {
+        let start = datetime.fromUnixMillis(1000);
+        this.assertEquals(1250, donor.later(start, 250).toUnixMillis());
+    }
+}

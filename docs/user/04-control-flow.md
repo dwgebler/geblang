@@ -1,5 +1,9 @@
 # Control flow
 
+Many short examples in this chapter are fragments that use placeholder values
+such as `score`, `items` or `person`. Declare them first (for example,
+`int score = 75;`) to run a fragment as a script.
+
 ## Conditionals
 
 Conditions must be `bool`.
@@ -30,7 +34,7 @@ while (i < 10) {
     i++;
 }
 
-for (let int i = 0; i < 3; i++) {
+for (int i = 0; i < 3; i++) {
     io.println(i);
 }
 
@@ -58,7 +62,7 @@ index itself matters:
 ```gb
 list<string> names = ["Ada", "Grace", "Linus"];
 
-for (let int i = 0; i < names.length(); i++) {
+for (int i = 0; i < names.length(); i++) {
     io.println("${i}: ${names[i]}");
 }
 ```
@@ -100,7 +104,9 @@ directly:
   can shorten it. The same rule applies to list comprehensions.
 - A **dict** yields insertion-ordered `[key, value]` pairs. Two binders
   destructure them: `for (k, v in d) { ... }`.
-- A **set** yields its elements in the same sorted order as `set.toList()`.
+- A **set** yields its elements in the same order as `set.toList()`. The order
+  is fixed but follows each element's text form, not its numeric value:
+  `{30, 4, 100}` iterates as `100`, `30`, `4`.
 - A **string** yields single-character strings, matching `.chars()`.
 
 ```gb
@@ -137,14 +143,15 @@ for (i in collections.range(10, 0, -2)) {
 on range literals for the common case; use `collections.range` when you need
 lazy evaluation or runtime-constructed sequences.
 
-Three eager integer-range builtins exist. `range(int start, int end)` (or
+Two eager integer-range builtins exist. `range(int start, int end)` (or
 `range(int start, int end, int step)`) builds an
 *inclusive* list (`range(0, 3)` is `[0, 1, 2, 3]`). `zrange` is the *exclusive*,
 Python-style counterpart: `zrange(0, 3)` is `[0, 1, 2]`, and the one-arg form
 `zrange(n)` ranges from 0 (`zrange(5)` is `[0, 1, 2, 3, 4]`). Both accept an
 optional step and infer a negative step when `start > end`. The `a..b` and
-`a..<b` operators are the inclusive and exclusive range-literal equivalents;
-`collections.range` is the lazy exclusive form.
+`a..<b` operators are the inclusive and exclusive range-literal equivalents.
+`collections.range` is not a builtin but a module function that produces the
+same exclusive range lazily.
 
 ## Range methods and properties
 
@@ -291,6 +298,7 @@ asks for it, so it suits large or unbounded sources:
 
 ```gb
 import collections;
+import io;
 
 let squares = (n * n for n in collections.range(1, 1000000) if n % 2 == 0);
 io.println(squares.next());   # 4

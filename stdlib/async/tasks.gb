@@ -2,6 +2,7 @@ module async.tasks;
 
 import async;
 import async.sync as sync;
+import async.atomic as atomic;
 import random;
 
 /* High-level task combinators over the async core, for callers who do not want to wire up channels or manual task plumbing. */
@@ -14,6 +15,8 @@ export func map(list<any> items, callable fn, ?dict<string, any> opts = null): l
         bound = sync.Semaphore(limit);
     }
     let gate = bound;
+    /* Set before a failing item frees its slot, so later slot holders skip their work. */
+    let failed = atomic.AtomicBool(false);
     list<any> tasks = [];
     for (item in items) {
         let captured = item;
@@ -21,7 +24,13 @@ export func map(list<any> items, callable fn, ?dict<string, any> opts = null): l
             if (gate != null) {
                 gate.acquire();
                 try {
+                    if (failed.load()) {
+                        return null;
+                    }
                     return fn(captured);
+                } catch (Error e) {
+                    failed.store(true);
+                    throw e;
                 } finally {
                     gate.release();
                 }

@@ -1,0 +1,43 @@
+module imported_parent_probe;
+import imported_parent_base as parentmod;
+
+export class Middle extends parentmod.Base {}
+
+export class Leaf extends Middle {
+    func own(): int {
+        parentmod.Base value = this;
+        return value.read();
+    }
+}
+
+class Holder {
+    parentmod.Base value;
+    func Holder(parentmod.Base value) {
+        this.value = value;
+    }
+}
+
+func identity(parentmod.Base value): parentmod.Base {
+    return value;
+}
+
+func choose(bool leaf): parentmod.Base {
+    return leaf ? Leaf() : Middle();
+}
+
+export func verify(): void {
+    parentmod.Base direct = Middle();
+    parentmod.Base inherited = Leaf();
+    parentmod.Base conditional = true ? Leaf() : Middle();
+    list<parentmod.Base> values = [Middle(), Leaf()];
+    let holder = Holder(Leaf());
+
+    assert(direct.read() == 7);
+    assert(inherited.read() == 7);
+    assert(conditional.read() == 7);
+    assert(values[1].read() == 7);
+    assert(holder.value.read() == 7);
+    assert(identity(value: Leaf()).read() == 7);
+    assert(choose(true).read() == 7);
+    assert(Leaf().own() == 7);
+}

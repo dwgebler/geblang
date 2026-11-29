@@ -18,6 +18,14 @@ let response = http.get("https://example.com");
 io.println(response["status"]);
 ```
 
+`http.get(url, headers)`, `http.post(url, body, headers)` and
+`http.postJson(url, value, headers)` take an optional last argument of request
+headers, a dict or an `http.Headers` value:
+
+```gb
+let me = http.get("https://api.example.com/me", {"Authorization": "Bearer " + token});
+```
+
 Every client call has a 30 second timeout by default and raises
 `TimeoutError` when it expires. A response body larger than 64 MiB
 (67108864 bytes) raises `IOError` instead of being buffered. Change either
@@ -50,6 +58,13 @@ r.isClientError();  # 4xx
 r.isServerError();  # 5xx
 r.isNotFound();     # 404
 ```
+
+The client follows redirects automatically, up to 10 in a row; a longer
+chain, or a loop, raises `IOError` ("stopped after 10 redirects"). The
+returned `Response` is the final one, and `r.url()` gives its address. A
+`301`, `302` or `303` repeats the request as a `GET` without a body, while
+`307` and `308` repeat the original method and body. There is currently no
+option to stop at the first response.
 
 For a single call like `http.get`, a request that never reaches the server
 (DNS failure, connection refused, reset) is raised as an `IOError` (catch it
@@ -149,7 +164,6 @@ omitted means unbounded), and both are awaitable.
 When every request is a plain GET, pass the URLs directly:
 
 ```gb
-import async;
 import http;
 
 let pages = await http.getAll(["https://example.com/page/1", "https://example.com/page/2", "https://example.com/page/3"], {"limit": 4});
@@ -481,7 +495,6 @@ let resp = client.request({
 that can write and flush chunks while the request remains open:
 
 ```gb
-import http;
 import sys;
 import web.sse as sse;
 
@@ -808,8 +821,8 @@ GEBLANG_DEBUG=1 geblang server.gb
 `http.shutdown(server, timeoutMs = 5000)` stops accepting new
 connections and lets in-flight requests finish within the deadline.
 `http.wait(server)` blocks until the server stops serving, however
-that happens - so a signal handler can drain a server the main
-goroutine is waiting on:
+that happens - so a signal handler can drain a server the main program is
+waiting on:
 
 ```gb
 let server = http.listen(":8080", handler);
@@ -833,8 +846,8 @@ http.listen(":8080", handler, {"onError": func(string msg): void {
 }});
 ```
 
-The callback receives one message string per failure and runs on the
-connection's goroutine; its return value is ignored. Errors from genuine
+The callback receives one message string per failure and runs in the task that
+serves the connection; its return value is ignored. Errors from genuine
 listener startup (bad address, missing certificate) are still returned from
 `http.serve` / `http.listen` and surface as ordinary catchable Geblang errors.
 
@@ -852,7 +865,10 @@ For task-returning socket calls, import `async.net`.
 `net.serve` accepts the same `maxConcurrent` / `queueSize` /
 `onOverload` opts as `http.listen`. On overload, the listener closes
 the accepted socket immediately (the same effect for `reject` and
-`drop`). Poll counters with `net.serverStats(handle)`.
+`drop`). `net.serve` returns `{"handle": int, "localAddr": string}`; pass the
+`handle` to `net.serverStats(handle)` to poll counters and to
+`net.closeListener(handle)` to stop the server. `localAddr` reports the bound
+address, useful with port `0`.
 
 `net.serve` closes each connection when its handler returns or throws, so a
 handler does not have to close it, and a handler error is logged to stderr.

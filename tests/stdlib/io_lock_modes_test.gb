@@ -1,0 +1,58 @@
+/**
+ * @title Advisory lock modes
+ * @summary io.lock and io.tryLock take an optional mode, "exclusive" (default)
+ * or "shared": shared locks coexist, an exclusive lock excludes both kinds.
+ * The file.File wrapper forwards the mode.
+ */
+import test;
+import io;
+import file;
+
+class IoLockModesTest extends test.Test {
+    string path = "";
+
+    func setup(): void {
+        this.path = io.tempDir() + "/io_lock_modes_test.txt";
+        io.writeText(this.path, "x");
+    }
+
+    func teardown(): void {
+        io.remove(this.path);
+    }
+
+    @test
+    func sharedLocksCoexistAndExcludeExclusive(): void {
+        let a = io.open(this.path, "r");
+        let b = io.open(this.path, "r");
+        io.lock(a, "shared");
+        this.assertTrue(io.tryLock(b, "shared"));
+        io.unlock(b);
+        this.assertFalse(io.tryLock(b));
+        io.unlock(a);
+        this.assertTrue(io.tryLock(b, "exclusive"));
+        this.assertFalse(io.tryLock(a, "shared"));
+        io.unlock(b);
+        io.close(a);
+        io.close(b);
+    }
+
+    @test
+    func unknownModeIsRejected(): void {
+        let a = io.open(this.path, "r");
+        this.assertThrows(func(): void { io.lock(a, "both"); }, "mode must be \"exclusive\" or \"shared\"");
+        io.close(a);
+    }
+
+    @test
+    func fileWrapperForwardsMode(): void {
+        let first = file.open(this.path);
+        let second = file.open(this.path);
+        first.lock("shared");
+        this.assertTrue(second.tryLock("shared"));
+        second.unlock();
+        this.assertFalse(second.tryLock());
+        first.unlock();
+        first.close();
+        second.close();
+    }
+}

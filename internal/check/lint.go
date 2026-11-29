@@ -78,6 +78,9 @@ func lintProgram(file, source string, program *ast.Program) []Diagnostic {
 			if id, ok := expr.(*ast.Identifier); ok {
 				markUsed(id.Value)
 			}
+			if name, ok := reflectLookupName(expr, imports); ok {
+				markUsed(name)
+			}
 		},
 		typeRef: markType,
 		block: func(block *ast.BlockStatement) {
@@ -99,6 +102,36 @@ func lintProgram(file, source string, program *ast.Program) []Diagnostic {
 		}
 	}
 	return append(diagnostics, unreachable...)
+}
+
+// reflectLookupName returns the "mod.member" literal passed to reflect.function/class/module,
+// whose first segment names an import that the lookup needs at runtime.
+func reflectLookupName(expr ast.Expression, imports map[string]*lintImport) (string, bool) {
+	call, ok := expr.(*ast.CallExpression)
+	if !ok || len(call.Arguments) == 0 || call.Arguments[0].Name != nil {
+		return "", false
+	}
+	selector, ok := call.Callee.(*ast.SelectorExpression)
+	if !ok || selector.Name == nil {
+		return "", false
+	}
+	switch selector.Name.Value {
+	case "function", "class", "module":
+	default:
+		return "", false
+	}
+	object, ok := selector.Object.(*ast.Identifier)
+	if !ok {
+		return "", false
+	}
+	if imp, found := imports[strings.ToLower(object.Value)]; !found || imp.module != "reflect" {
+		return "", false
+	}
+	literal, ok := call.Arguments[0].Value.(*ast.StringLiteral)
+	if !ok {
+		return "", false
+	}
+	return literal.Value, true
 }
 
 var (

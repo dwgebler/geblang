@@ -211,11 +211,11 @@ func registerDatetime(r *Registry) {
 				}
 				return runtime.DateTimeInstant{Unix: value.Value.Int64()}, nil
 			case runtime.String:
-				parsed, err := time.Parse(time.RFC3339, value.Value)
+				parsed, err := time.Parse(time.RFC3339Nano, value.Value)
 				if err != nil {
 					return nil, fmt.Errorf("datetime.Instant: %v", err)
 				}
-				return runtime.DateTimeInstant{Unix: parsed.Unix()}, nil
+				return instantFromTime(parsed), nil
 			default:
 				return nil, fmt.Errorf("datetime.Instant expects int, string, or datetime.Instant")
 			}
@@ -233,6 +233,20 @@ func registerDatetime(r *Registry) {
 		default:
 			return nil, fmt.Errorf("datetime.Instant expects 0 args (now), 1 (unix/string/Instant), or 3-6 (year, month, day[, hour, minute, second])")
 		}
+	})
+	r.Register("datetime", "fromUnixMillis", func(args []runtime.Value) (runtime.Value, error) {
+		ms, err := singleInt64(args, "datetime.fromUnixMillis")
+		if err != nil {
+			return nil, err
+		}
+		return instantPlus(runtime.DateTimeInstant{}, 0, ms*1_000_000), nil
+	})
+	r.Register("datetime", "fromUnixNanos", func(args []runtime.Value) (runtime.Value, error) {
+		ns, err := singleInt64(args, "datetime.fromUnixNanos")
+		if err != nil {
+			return nil, err
+		}
+		return instantPlus(runtime.DateTimeInstant{}, 0, ns), nil
 	})
 	r.Register("datetime", "Duration", func(args []runtime.Value) (runtime.Value, error) {
 		seconds, err := singleInt64(args, "datetime.Duration")
@@ -346,22 +360,22 @@ func DateTimeInstantMethod(receiver runtime.DateTimeInstant, name string, args [
 		if len(args) != 0 {
 			return nil, fmt.Errorf("datetime.Instant.toUnixMillis expects no arguments")
 		}
-		return runtime.NewInt64(receiver.Unix * 1000), nil
+		return runtime.NewInt64(receiver.Unix*1000 + receiver.Nanos/1_000_000), nil
 	case "toUnixNanos":
 		if len(args) != 0 {
 			return nil, fmt.Errorf("datetime.Instant.toUnixNanos expects no arguments")
 		}
-		return runtime.NewInt64(receiver.Unix * 1_000_000_000), nil
+		return runtime.NewInt64(receiver.Unix*1_000_000_000 + receiver.Nanos), nil
 	case "toString", "formatRFC3339", "toUtc":
 		if len(args) != 0 {
 			return nil, fmt.Errorf("datetime.Instant.%s expects no arguments", name)
 		}
-		return runtime.String{Value: time.Unix(receiver.Unix, 0).UTC().Format(time.RFC3339)}, nil
+		return runtime.String{Value: instantTime(receiver).Format(time.RFC3339Nano)}, nil
 	case "formatHTTP":
 		if len(args) != 0 {
 			return nil, fmt.Errorf("datetime.Instant.formatHTTP expects no arguments")
 		}
-		return runtime.String{Value: time.Unix(receiver.Unix, 0).UTC().Format(nethttp.TimeFormat)}, nil
+		return runtime.String{Value: instantTime(receiver).UTC().Format(nethttp.TimeFormat)}, nil
 	case "format":
 		if len(args) != 1 {
 			return nil, fmt.Errorf("datetime.Instant.format expects layout")
@@ -374,7 +388,7 @@ func DateTimeInstantMethod(receiver runtime.DateTimeInstant, name string, args [
 		if err != nil {
 			return nil, fmt.Errorf("datetime.Instant.format: %v", err)
 		}
-		return runtime.String{Value: time.Unix(receiver.Unix, 0).UTC().Format(goLayout)}, nil
+		return runtime.String{Value: instantTime(receiver).UTC().Format(goLayout)}, nil
 	case "toLocal":
 		if len(args) != 1 {
 			return nil, fmt.Errorf("datetime.Instant.toLocal expects timezone")
@@ -383,7 +397,7 @@ func DateTimeInstantMethod(receiver runtime.DateTimeInstant, name string, args [
 		if err != nil {
 			return nil, fmt.Errorf("datetime.Instant.toLocal: %v", err)
 		}
-		return runtime.String{Value: time.Unix(receiver.Unix, 0).In(location).Format(time.RFC3339)}, nil
+		return runtime.String{Value: instantTime(receiver).In(location).Format(time.RFC3339Nano)}, nil
 	case "add":
 		if len(args) != 1 {
 			return nil, fmt.Errorf("datetime.Instant.add expects datetime.Duration")
@@ -392,31 +406,31 @@ func DateTimeInstantMethod(receiver runtime.DateTimeInstant, name string, args [
 		if !ok {
 			return nil, fmt.Errorf("datetime.Instant.add expects datetime.Duration")
 		}
-		return runtime.DateTimeInstant{Unix: receiver.Unix + duration.Seconds}, nil
+		return instantPlus(receiver, duration.Seconds, duration.Nanos), nil
 	case "addSeconds":
 		seconds, err := singleInt64(args, "datetime.Instant.addSeconds")
 		if err != nil {
 			return nil, err
 		}
-		return runtime.DateTimeInstant{Unix: receiver.Unix + seconds}, nil
+		return instantPlus(receiver, seconds, 0), nil
 	case "addDays":
 		days, err := singleInt64(args, "datetime.Instant.addDays")
 		if err != nil {
 			return nil, err
 		}
-		return runtime.DateTimeInstant{Unix: time.Unix(receiver.Unix, 0).UTC().AddDate(0, 0, int(days)).Unix()}, nil
+		return instantFromTime(instantTime(receiver).AddDate(0, 0, int(days))), nil
 	case "addMonths":
 		months, err := singleInt64(args, "datetime.Instant.addMonths")
 		if err != nil {
 			return nil, err
 		}
-		return runtime.DateTimeInstant{Unix: time.Unix(receiver.Unix, 0).UTC().AddDate(0, int(months), 0).Unix()}, nil
+		return instantFromTime(instantTime(receiver).AddDate(0, int(months), 0)), nil
 	case "addYears":
 		years, err := singleInt64(args, "datetime.Instant.addYears")
 		if err != nil {
 			return nil, err
 		}
-		return runtime.DateTimeInstant{Unix: time.Unix(receiver.Unix, 0).UTC().AddDate(int(years), 0, 0).Unix()}, nil
+		return instantFromTime(instantTime(receiver).AddDate(int(years), 0, 0)), nil
 	case "diff":
 		if len(args) != 1 {
 			return nil, fmt.Errorf("datetime.Instant.diff expects datetime.Instant")
@@ -425,11 +439,7 @@ func DateTimeInstantMethod(receiver runtime.DateTimeInstant, name string, args [
 		if !ok {
 			return nil, fmt.Errorf("datetime.Instant.diff expects datetime.Instant")
 		}
-		delta := other.Unix - receiver.Unix
-		if delta < 0 {
-			delta = -delta
-		}
-		return runtime.DateTimeDuration{Seconds: delta}, nil
+		return durationAbs(durationOf(other.Unix-receiver.Unix, other.Nanos-receiver.Nanos)), nil
 	case "sub":
 		if len(args) != 1 {
 			return nil, fmt.Errorf("datetime.Instant.sub expects datetime.Duration")
@@ -438,7 +448,7 @@ func DateTimeInstantMethod(receiver runtime.DateTimeInstant, name string, args [
 		if !ok {
 			return nil, fmt.Errorf("datetime.Instant.sub expects datetime.Duration")
 		}
-		return runtime.DateTimeInstant{Unix: receiver.Unix - duration.Seconds}, nil
+		return instantPlus(receiver, -duration.Seconds, -duration.Nanos), nil
 	case "isBefore", "isAfter", "equals":
 		if len(args) != 1 {
 			return nil, fmt.Errorf("datetime.Instant.%s expects datetime.Instant", name)
@@ -449,11 +459,11 @@ func DateTimeInstantMethod(receiver runtime.DateTimeInstant, name string, args [
 		}
 		switch name {
 		case "isBefore":
-			return runtime.Bool{Value: receiver.Unix < other.Unix}, nil
+			return runtime.Bool{Value: instantBefore(receiver, other)}, nil
 		case "isAfter":
-			return runtime.Bool{Value: receiver.Unix > other.Unix}, nil
+			return runtime.Bool{Value: instantBefore(other, receiver)}, nil
 		default:
-			return runtime.Bool{Value: receiver.Unix == other.Unix}, nil
+			return runtime.Bool{Value: receiver == other}, nil
 		}
 	case "inZone":
 		if len(args) != 1 {
@@ -463,17 +473,17 @@ func DateTimeInstantMethod(receiver runtime.DateTimeInstant, name string, args [
 		if err != nil {
 			return nil, fmt.Errorf("datetime.Instant.inZone: %v", err)
 		}
-		return timePartsDictWithZone(time.Unix(receiver.Unix, 0).In(location), location.String()), nil
+		return withNanosPart(timePartsDictWithZone(instantTime(receiver).In(location), location.String()), receiver.Nanos), nil
 	case "parts":
 		if len(args) != 0 {
 			return nil, fmt.Errorf("datetime.Instant.parts expects no arguments")
 		}
-		return timePartsDict(time.Unix(receiver.Unix, 0).UTC()), nil
+		return withNanosPart(timePartsDict(instantTime(receiver)), receiver.Nanos), nil
 	case "year", "month", "day", "hour", "minute", "second", "weekday", "dayOfYear", "isWeekend":
 		if len(args) != 0 {
 			return nil, fmt.Errorf("datetime.Instant.%s expects no arguments", name)
 		}
-		t := time.Unix(receiver.Unix, 0).UTC()
+		t := instantTime(receiver)
 		switch name {
 		case "year":
 			return runtime.NewInt64(int64(t.Year())), nil
@@ -506,31 +516,30 @@ func DateTimeDurationMethod(receiver runtime.DateTimeDuration, name string, args
 		if len(args) != 0 {
 			return nil, fmt.Errorf("datetime.Duration.%s expects no arguments", name)
 		}
-		return runtime.NewInt64(receiver.Seconds), nil
+		neg, sec, _ := durationMagnitude(receiver)
+		return runtime.NewInt64(signed(neg, sec)), nil
 	case "inMillis":
 		if len(args) != 0 {
 			return nil, fmt.Errorf("datetime.Duration.inMillis expects no arguments")
 		}
-		return runtime.NewInt64(receiver.Seconds * 1000), nil
+		neg, sec, nanos := durationMagnitude(receiver)
+		return runtime.NewInt64(signed(neg, sec*1000+nanos/1_000_000)), nil
 	case "inNanos":
 		if len(args) != 0 {
 			return nil, fmt.Errorf("datetime.Duration.inNanos expects no arguments")
 		}
-		return runtime.NewInt64(receiver.Seconds * 1_000_000_000), nil
+		neg, sec, nanos := durationMagnitude(receiver)
+		return runtime.NewInt64(signed(neg, sec*1_000_000_000+nanos)), nil
 	case "abs":
 		if len(args) != 0 {
 			return nil, fmt.Errorf("datetime.Duration.abs expects no arguments")
 		}
-		s := receiver.Seconds
-		if s < 0 {
-			s = -s
-		}
-		return runtime.DateTimeDuration{Seconds: s}, nil
+		return durationAbs(receiver), nil
 	case "negate":
 		if len(args) != 0 {
 			return nil, fmt.Errorf("datetime.Duration.negate expects no arguments")
 		}
-		return runtime.DateTimeDuration{Seconds: -receiver.Seconds}, nil
+		return durationOf(-receiver.Seconds, -receiver.Nanos), nil
 	case "add", "sub":
 		if len(args) != 1 {
 			return nil, fmt.Errorf("datetime.Duration.%s expects datetime.Duration", name)
@@ -540,19 +549,20 @@ func DateTimeDurationMethod(receiver runtime.DateTimeDuration, name string, args
 			return nil, fmt.Errorf("datetime.Duration.%s expects datetime.Duration", name)
 		}
 		if name == "add" {
-			return runtime.DateTimeDuration{Seconds: receiver.Seconds + other.Seconds}, nil
+			return durationOf(receiver.Seconds+other.Seconds, receiver.Nanos+other.Nanos), nil
 		}
-		return runtime.DateTimeDuration{Seconds: receiver.Seconds - other.Seconds}, nil
+		return durationOf(receiver.Seconds-other.Seconds, receiver.Nanos-other.Nanos), nil
 	case "toDict":
 		if len(args) != 0 {
 			return nil, fmt.Errorf("datetime.Duration.toDict expects no arguments")
 		}
-		return durationPartsDict(receiver.Seconds), nil
+		_, sec, nanos := durationMagnitude(receiver)
+		return withNanosPart(durationPartsDict(sec).(runtime.Dict), nanos), nil
 	case "toString":
 		if len(args) != 0 {
 			return nil, fmt.Errorf("datetime.Duration.toString expects no arguments")
 		}
-		return runtime.String{Value: fmt.Sprintf("%ds", receiver.Seconds)}, nil
+		return runtime.String{Value: runtime.FormatSecondsNanos(receiver.Seconds, receiver.Nanos) + "s"}, nil
 	default:
 		return nil, fmt.Errorf("datetime.Duration has no method %s", name)
 	}
@@ -587,7 +597,7 @@ func DateTimeZoneMethod(receiver runtime.DateTimeZone, name string, args []runti
 		if err != nil {
 			return nil, fmt.Errorf("datetime.Zone.offsetAt: %v", err)
 		}
-		_, offset := time.Unix(instant.Unix, 0).In(location).Zone()
+		_, offset := instantTime(instant).In(location).Zone()
 		return runtime.NewInt64(int64(offset)), nil
 	default:
 		return nil, fmt.Errorf("datetime.Zone has no method %s", name)
@@ -682,4 +692,75 @@ func timePartsDictWithZone(value time.Time, zone string) runtime.Dict {
 	zoneKey := runtime.String{Value: "zone"}
 	entries[DictKey(zoneKey)] = runtime.DictEntry{Key: zoneKey, Value: runtime.String{Value: zone}}
 	return runtime.DictFromEntries(entries, nil)
+}
+
+func instantTime(i runtime.DateTimeInstant) time.Time {
+	return time.Unix(i.Unix, i.Nanos).UTC()
+}
+
+func instantFromTime(t time.Time) runtime.DateTimeInstant {
+	return runtime.DateTimeInstant{Unix: t.Unix(), Nanos: int64(t.Nanosecond())}
+}
+
+// InstantFromTime converts a Go time to a datetime.Instant, keeping its fractional seconds.
+func InstantFromTime(t time.Time) runtime.DateTimeInstant {
+	return instantFromTime(t)
+}
+
+func instantPlus(i runtime.DateTimeInstant, seconds, nanos int64) runtime.DateTimeInstant {
+	s, n := runtime.NormalizeSecondsNanos(i.Unix+seconds, i.Nanos+nanos)
+	return runtime.DateTimeInstant{Unix: s, Nanos: n}
+}
+
+func instantBefore(a, b runtime.DateTimeInstant) bool {
+	return a.Unix < b.Unix || (a.Unix == b.Unix && a.Nanos < b.Nanos)
+}
+
+func durationOf(seconds, nanos int64) runtime.DateTimeDuration {
+	s, n := runtime.NormalizeSecondsNanos(seconds, nanos)
+	return runtime.DateTimeDuration{Seconds: s, Nanos: n}
+}
+
+// durationMagnitude splits a duration into its sign and absolute seconds and nanos.
+func durationMagnitude(d runtime.DateTimeDuration) (bool, int64, int64) {
+	if d.Seconds >= 0 {
+		return false, d.Seconds, d.Nanos
+	}
+	if d.Nanos == 0 {
+		return true, -d.Seconds, 0
+	}
+	return true, -(d.Seconds + 1), 1_000_000_000 - d.Nanos
+}
+
+func durationAbs(d runtime.DateTimeDuration) runtime.DateTimeDuration {
+	_, s, n := durationMagnitude(d)
+	return runtime.DateTimeDuration{Seconds: s, Nanos: n}
+}
+
+func signed(negative bool, value int64) int64 {
+	if negative {
+		return -value
+	}
+	return value
+}
+
+// withNanosPart adds a "nanos" entry to a parts dict only when there is a fraction, so whole-second parts are unchanged.
+func withNanosPart(parts runtime.Dict, nanos int64) runtime.Dict {
+	if nanos == 0 {
+		return parts
+	}
+	key := runtime.String{Value: "nanos"}
+	parts.PutEntry(DictKey(key), runtime.DictEntry{Key: key, Value: runtime.NewInt64(nanos)})
+	return parts
+}
+
+// DateTimeText is the string form of a datetime value for interpolation and `as string`: RFC 3339 for an Instant, "90s" for a Duration.
+func DateTimeText(value runtime.Value) (string, bool) {
+	switch v := value.(type) {
+	case runtime.DateTimeInstant:
+		return instantTime(v).Format(time.RFC3339Nano), true
+	case runtime.DateTimeDuration:
+		return runtime.FormatSecondsNanos(v.Seconds, v.Nanos) + "s", true
+	}
+	return "", false
 }

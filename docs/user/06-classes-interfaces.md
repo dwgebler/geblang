@@ -622,8 +622,10 @@ This is the main way to model "multiple inheritance" style contracts in
 Geblang: one concrete parent class for implementation inheritance, many
 interfaces for capabilities.
 
-Interfaces are structural contracts for application boundaries. They work well
-for repositories, renderers, cache stores, middleware, and test doubles.
+Interfaces are named contracts: a class satisfies one only by declaring
+`implements`, never by happening to have matching methods. They work well for
+application boundaries such as repositories, renderers, cache stores,
+middleware, and test doubles.
 
 ```gb
 interface CacheStore {
@@ -768,18 +770,28 @@ logging, caching, retry, or timing. A function brought in with
 aspects can be shared across a codebase (`from aspects import retry;` then
 `@retry(3)`). A dotted name such as `@aspects.retry` is always metadata.
 
+<!-- doctest:run -->
 ```gb
-func log(callable fn): callable {
+import io;
+
+func logCalls(callable fn): callable {
     return func(any ... args): any {
-        io.println("calling", reflect.className(fn));
+        io.println("calling with ${args}");
         return fn(...args);
     };
 }
 
-@log
+@logCalls
 func greet(string name): string {
     return "hi, " + name;
 }
+
+io.println(greet("Ada"));
+```
+
+```text
+calling with ["Ada"]
+hi, Ada
 ```
 
 Calling `greet("Ada")` invokes the wrapped value: the log line prints
@@ -791,27 +803,47 @@ The same rule applies to **class decorators**. A class decorator
 receives the class value at definition time and decides what to
 return. Two useful shapes:
 
+<!-- doctest:run -->
 ```gb
+import io;
+import reflect;
+
 /* Register-in-place. Side effect, return the class unchanged. */
 dict<string, any> services = {};
+
 func service(any cls): any {
     services[reflect.className(cls)] = cls;
     return cls;
 }
 
 @service
-class Auth { ... }
+class Auth {}
 
 /* Wrap. Return a callable that becomes the new constructor. */
 func audited(any cls): any {
-    return func(...args): any {
-        io.println("constructing", reflect.className(cls));
+    return func(any ... args): any {
+        io.println("constructing ${reflect.className(cls)}");
         return cls(...args);
     };
 }
 
 @audited
-class Order { ... }
+class Order {
+    string id;
+
+    func Order(string id) {
+        this.id = id;
+    }
+}
+
+io.println(services.keys());
+io.println(Order("A-1").id);
+```
+
+```text
+["Auth"]
+constructing Order
+A-1
 ```
 
 Inside a wrap closure, calling the captured `cls(args)` constructs
@@ -826,8 +858,15 @@ original class name:
 
 ```gb
 class JsonRepository {
-    func JsonRepository(string conn) { ... }
-    func find(string id): User { ... }
+    string conn;
+
+    func JsonRepository(string conn) {
+        this.conn = conn;
+    }
+
+    func find(string id): string {
+        return "user " + id;
+    }
 }
 
 func storage(any cls): any {
@@ -842,7 +881,7 @@ class UserRepository {
 let ur = UserRepository("postgres://...");
 io.println(ur instanceof UserRepository);  /* true */
 io.println(ur instanceof JsonRepository);  /* true */
-ur.find("ada");                            /* JsonRepository's find runs */
+io.println(ur.find("ada"));                /* user ada: JsonRepository's find runs */
 ```
 
 The instance is structurally a JsonRepository (its methods + fields)
@@ -861,7 +900,9 @@ configuration-by-annotation:
 ```gb
 @Get("/users/{id}")
 @Summary("Fetch one user")
-func getUser(string id): User { ... }
+func getUser(string id): string {
+    return id;
+}
 ```
 
 `@Get` and `@Summary` are not functions; nothing happens at definition
@@ -918,7 +959,7 @@ A field decorator whose name does **not** resolve to a function is
 treated as **pure metadata**: the runtime never executes it, but
 frameworks read it back via reflection to drive
 configuration-by-annotation. This is the form used by libraries
-like Gebweb for validation rules, serialisation filters, OpenAPI
+for validation rules, serialisation filters, OpenAPI
 hints, and similar concerns:
 
 ```gb
@@ -967,15 +1008,17 @@ read them back.
 
 ```gb
 class DbConn {
-    func DbConn(@Param("db.url") string url) { ... }
+    string url;
+
+    func DbConn(@Param("db.url") string url) {
+        this.url = url;
+    }
 }
 
 @Get("/users/{id}")
-func show(
-    @PathParam("id") string id,
-    @QueryParam("limit") int limit = 10,
-    @Header("X-Api-Key") string apiKey
-): User { ... }
+func show(@PathParam("id") string id, @QueryParam("limit") int limit = 10, @Header("X-Api-Key") string apiKey = ""): string {
+    return id;
+}
 ```
 
 Same arg rules as field decorators: literals, literal list/dict/set
@@ -1007,7 +1050,7 @@ rule, every parameter list.
 
 | Call | Returns |
 | --- | --- |
-| `reflect.decorators(target)` | List of `{name, args, namedArgs, line, column}` dicts. |
+| `reflect.decorators(target)` | List of decorator dicts with keys `name`, `args`, `namedArgs`, `target` (`"class"`, `"function"`, `"field"`, `"parameter"`, ...), `position`, `overload`, `line` and `column`. |
 | `reflect.hasDecorator(target, name)` | Bool. `true` when at least one decorator with that name is present. |
 | `reflect.decorator(target, name)` | First decorator dict with that name, or `null`. |
 | `reflect.fields(class)` | List of field dicts; each has a `decorators` key when at least one annotation is present. |
@@ -1019,7 +1062,7 @@ not `"Assert"` with a sub-key.
 
 ### Type and function arguments
 
-Since 1.44.0 a decorator argument can also name a type or be a function:
+A decorator argument can also name a type or be a function:
 
 - a class, interface or enum, written bare (`User`), module-qualified
   (`models.User`) or brought in with `from ... import`;
@@ -1425,7 +1468,7 @@ fresh `let x = ...;` re-introduces the name with a new lifetime.
 Destructors that throw during a sweep print the error to stderr but do not
 crash the sweep.
 
-## Iterator Protocol (`__iter`, `__done`, `__next`) (1.0.6)
+## Iterator Protocol (`__iter`, `__done`, `__next`)
 
 A class becomes usable in `for (x in obj)` by implementing the iterator
 protocol. Two methods drive each step:
@@ -1656,6 +1699,8 @@ An enum can be backed by a distinct scalar value. Backing types are limited to
 `string` and `int`, and every case in a backed enum must declare a unique
 literal value:
 
+Cases may be separated by commas or semicolons; both forms are accepted.
+
 ```gb
 enum Status: string {
     Active = "active",
@@ -1757,7 +1802,7 @@ Status.Active instanceof Describable;  # true
 
 ### Enum static surface
 
-Two operations are available on the enum type itself:
+The enum type itself provides these lookups:
 
 - `EnumName.values()` returns a `list` of the simple (nullary) variants, in
   declaration order.

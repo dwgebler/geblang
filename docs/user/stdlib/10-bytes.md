@@ -2,7 +2,8 @@
 
 ## Bytes
 
-Import `bytes`:
+The `bytes` module needs no import, because its functions are statics of the
+`bytes` type; `import bytes;` is accepted too. Functions:
 
 - `fromString(text)`, `toString(bytes)`
 - `rawString(bytes)` returns a byte-preserving string without UTF-8 validation
@@ -36,11 +37,10 @@ io.println(png.startsWith(bytes.fromHex("89504e47")));  # true
 io.println(png.indexOf(0x0d));                          # 4
 ```
 
-`b.contains(n)` tests for a single BYTE VALUE (an int 0-255), not a
-sub-sequence: `bytes.fromString("hi").contains(104)` is `true`
-because `0x68` (`h`) appears. To search for a byte sub-sequence,
-convert with `toString` and use string `contains`, or compare
-slices.
+`b.contains(x)` takes either form: an int tests for a single byte value
+(`bytes.fromString("hi").contains(104)` is `true` because `0x68`, `h`,
+appears), and a `bytes` value searches for that sub-sequence
+(`bytes.fromString("hello").contains(bytes.fromString("ell"))` is `true`).
 
 ```gb
 import bytes;
@@ -53,9 +53,23 @@ io.println(bytes.toString(data));
 
 ## Encoding
 
-Import `encoding` for transport encodings and HTML/URL escaping. The guiding
-rule: `encoding.*` is **text-oriented** (works in `string`s), while the
-`bytes.*` methods are **binary-oriented** (work in `bytes`).
+Import `encoding` for transport encodings and HTML/URL escaping. Base encoders
+accept a `string` or `bytes` and return encoded text as a `string`. Decoders
+take that encoded text, but their result type depends on the function:
+
+| Decoder | Result | Use for |
+|---------|--------|---------|
+| `encoding.base64Decode(text)` | `string` | Base64-encoded text |
+| `encoding.base64UrlDecode(text)` | `string` | URL-safe Base64-encoded text |
+| `bytes.fromBase64(text)` | `bytes` | Arbitrary Base64-encoded binary data |
+| `bytes.fromBase64Url(text)` | `bytes` | Arbitrary URL-safe Base64-encoded binary data |
+| `encoding.base32Decode(text)` | `bytes` | Base32 data, including binary payloads |
+| `encoding.base58Decode(text)` | `bytes` | Base58 data, including binary payloads |
+
+Choose by the result you need rather than the module name. To interpret decoded
+bytes as text, call `bytes.toString(data)` or `data.toString()` explicitly;
+that conversion requires valid UTF-8. HTML and URL escaping functions below
+take and return strings.
 
 Base64:
 
@@ -76,7 +90,7 @@ For binary payloads, decode through the `bytes` module so the result stays
 binary: `bytes.fromBase64(s)` and `bytes.fromBase64Url(s)` (the inverses of
 `b.toBase64()` / `b.toBase64Url()`).
 
-Other base encodings (binary-oriented - decoders return `bytes`):
+Base32 and Base58 (decoders return `bytes`):
 
 - `base32Encode(value)`, `base32Decode(text)` - RFC 4648 standard alphabet,
   accepts padded or unpadded input on decode.
@@ -93,6 +107,35 @@ import encoding;
 
 let totpSecret = encoding.base32Encode(secrets.randomBytes(20));
 let walletId   = encoding.base58Encode(secrets.randomBytes(16));
+```
+
+This complete example round-trips binary data through all four encodings
+without converting the decoded payload to a string:
+
+<!-- doctest:run -->
+```gb
+import bytes;
+import encoding;
+import io;
+
+let payload = bytes.fromHex("00ff8041");
+io.println(bytes.fromBase64(encoding.base64Encode(payload)).toHex());
+io.println(bytes.fromBase64Url(encoding.base64UrlEncode(payload)).toHex());
+io.println(encoding.base32Decode(encoding.base32Encode(payload)).toHex());
+io.println(encoding.base58Decode(encoding.base58Encode(payload)).toHex());
+io.println(encoding.base64Decode(encoding.base64Encode("hello")));
+io.println(encoding.base64UrlDecode(encoding.base64UrlEncode("hello")));
+io.println(encoding.base32Decode(encoding.base32Encode("hello")).toString());
+```
+
+```text
+00ff8041
+00ff8041
+00ff8041
+00ff8041
+hello
+hello
+hello
 ```
 
 URL and HTML escaping (all string -> string):

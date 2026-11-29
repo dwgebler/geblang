@@ -522,6 +522,11 @@ let leafPem = crypt.signCertificate({
 });
 ```
 
+The certificate's serial number is random. `serialBits` (default 128) sets its
+size: the serial is below 2^`serialBits`, and values below 32 fall back to 128.
+RFC 5280 limits serial numbers to 20 bytes, so keep `serialBits` at 159 or less
+for certificates that other tools must accept.
+
 `isCA: true` issues an intermediate CA certificate (sets `BasicConstraints
 isCA=true` and adds `KeyUsageCertSign`). The default is a leaf certificate
 suitable for server / client authentication.
@@ -674,7 +679,6 @@ nonce and ciphertext.
 
 ```gb
 import crypt;
-import bytes;
 import secrets;
 import io;
 
@@ -857,7 +861,6 @@ leak information about how many bytes matched.
 
 ```gb
 import secrets;
-import crypt;
 
 const API_KEY = secrets.requireEnv("API_KEY");
 

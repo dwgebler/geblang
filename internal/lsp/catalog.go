@@ -13,6 +13,7 @@ var (
 	globalBuiltins      = native.GlobalBuiltins
 	testBaseMethods     = native.TestBaseMethods
 	primitiveMethods    = native.CatalogPrimitiveMethods
+	primitiveFields     = native.PrimitiveFields
 	primitiveTypeNames  = native.PrimitiveTypeNames
 	stdlibCatalog       = native.StdlibCatalog
 	moduleNames         = native.CatalogModuleNames
@@ -20,3 +21,20 @@ var (
 	globalBuiltinDoc    = native.GlobalBuiltinDoc
 	splitQualifiedClass = native.SplitQualifiedClass
 )
+
+func isPrimitiveField(typ, name string) bool {
+	for _, field := range primitiveFields[typ] {
+		if field == name {
+			return true
+		}
+	}
+	return false
+}
+
+func primitiveMemberDetail(typ, name string, doc functionDoc) string {
+	if isPrimitiveField(typ, name) {
+		return name + ": " + doc.Result
+	}
+	doc.Name = name
+	return doc.Signature()
+}

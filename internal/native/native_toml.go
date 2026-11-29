@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"fmt"
 	"geblang/internal/runtime"
+	"reflect"
+	"strconv"
 	"strings"
 
 	tomllib "github.com/BurntSushi/toml"
@@ -60,16 +62,33 @@ func registerTOML(r *Registry) {
 }
 
 func tomlStringifyCtx(ctx ConversionContext, args []runtime.Value) (runtime.Value, error) {
-	if len(args) != 1 {
-		return nil, fmt.Errorf("toml.stringify expects exactly one argument")
+	if len(args) != 1 && len(args) != 2 {
+		return nil, fmt.Errorf("toml.stringify expects a value and an optional options dict")
 	}
-	encoded, err := ValueToTOMLCtx(ctx, args[0])
+	if len(args) == 2 {
+		var err error
+		if ctx.SortKeys, err = stringifySortKeys(args[1], "toml.stringify"); err != nil {
+			return nil, err
+		}
+	}
+	value := args[0]
+	if instance, ok := value.(*runtime.Instance); ok {
+		serialized, called, err := invokeInstanceSerialize(ctx, instance)
+		if err != nil {
+			return nil, err
+		}
+		if called {
+			value = serialized
+		} else {
+			value = publicFieldsDict(instance)
+		}
+	}
+	if _, ok := value.(runtime.Dict); !ok {
+		return nil, fmt.Errorf("toml.stringify expects a dict at top level")
+	}
+	top, err := tomlOrderedValue(ctx, value)
 	if err != nil {
 		return nil, err
-	}
-	top, ok := encoded.(map[string]any)
-	if !ok {
-		return nil, fmt.Errorf("toml.stringify expects a dict at top level")
 	}
 	var out bytes.Buffer
 	if err := tomllib.NewEncoder(&out).Encode(top); err != nil {
@@ -88,4 +107,57 @@ func tomlParseAsCtx(ctx ConversionContext, args []runtime.Value) (runtime.Value,
 		return nil, fmt.Errorf("%s", parseErr.Message)
 	}
 	return deserializeIntoClassCtx(ctx, class, value)
+}
+
+// tomlOrderedValue turns dicts into generated structs, whose field order the TOML encoder keeps.
+func tomlOrderedValue(ctx ConversionContext, value runtime.Value) (any, error) {
+	switch v := value.(type) {
+	case *runtime.List:
+		items := make([]any, 0, len(v.Elements))
+		for _, item := range v.Elements {
+			converted, err := tomlOrderedValue(ctx, item)
+			if err != nil {
+				return nil, err
+			}
+			items = append(items, converted)
+		}
+		return items, nil
+	case runtime.Dict:
+		keys, values, err := orderedStringEntries(ctx, v, "toml.stringify")
+		if err != nil {
+			return nil, err
+		}
+		fields := make([]reflect.StructField, len(keys))
+		converted := make([]any, len(keys))
+		for i, key := range keys {
+			if strings.Contains(key, ",") {
+				return ValueToTOMLCtx(ctx, value)
+			}
+			if converted[i], err = tomlOrderedValue(ctx, values[i]); err != nil {
+				return nil, err
+			}
+			fields[i] = reflect.StructField{
+				Name: "F" + strconv.Itoa(i),
+				Type: reflect.TypeOf((*any)(nil)).Elem(),
+				Tag:  reflect.StructTag("toml:" + strconv.Quote(key)),
+			}
+		}
+		out := reflect.New(reflect.StructOf(fields)).Elem()
+		for i, item := range converted {
+			if item != nil {
+				out.Field(i).Set(reflect.ValueOf(item))
+			}
+		}
+		return out.Interface(), nil
+	case *runtime.Instance:
+		serialized, called, err := invokeInstanceSerialize(ctx, v)
+		if err != nil {
+			return nil, err
+		}
+		if called {
+			return tomlOrderedValue(ctx, serialized)
+		}
+		return tomlOrderedValue(ctx, publicFieldsDict(v))
+	}
+	return ValueToTOMLCtx(ctx, value)
 }

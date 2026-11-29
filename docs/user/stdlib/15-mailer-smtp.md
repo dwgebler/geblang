@@ -12,7 +12,6 @@ using SMTP underneath.
 ## Quick Start
 
 ```gb
-import io;
 import mailer;
 
 let message = mailer.Message("Welcome")
@@ -80,7 +79,8 @@ import mailer;
 let report = mailer.Attachment("report.txt", "daily summary")
     .withContentType("text/plain");
 
-let image = mailer.Attachment("logo.png", bytes.fromBase64("..."))
+# A 1x1 transparent PNG; real code would read the file with io.readBytes.
+let image = mailer.Attachment("logo.png", bytes.fromBase64("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII="))
     .withContentType("image/png")
     .asInline("logo");
 ```

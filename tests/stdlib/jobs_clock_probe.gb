@@ -1,0 +1,169 @@
+module jobs_clock_probe;
+import db;
+import jobs;
+import store;
+
+export class ClockQueue extends jobs.Queue {
+    store.Store clock;
+    func ClockQueue(db.Connection conn, store.Store clock, dict<string, any> opts) {
+        parent(conn, opts);
+        this.clock = clock;
+    }
+    func _now(db.Transaction tx): int {
+        return this.clock.get("now") as int;
+    }
+}
+
+export class ChildClockQueue extends ClockQueue {
+    func ChildClockQueue(db.Connection conn, store.Store clock, dict<string, any> opts) {
+        parent(conn, clock, opts);
+    }
+}
+
+func selectedQueues(bool child): void {
+    let conn = db.Connection("sqlite", ":memory:");
+    defer conn.close();
+    let clock = store.Store();
+    clock.set("now", 1704067200000);
+    dict<string, any> opts = {
+        "namespace": "clock",
+        "onEvent": func(dict<string, any> event): void {
+            if (event["event"] == "job.completed" && event["queue"] == "high") {
+                clock.set("now", 1704067199000);
+            }
+        },
+    };
+    jobs.Queue queue = child ? ChildClockQueue(conn, clock, opts) : ClockQueue(conn, clock, opts);
+    let effects = store.Store();
+    queue.register("work", func(jobs.Job job): void {
+        string order = (effects.get("order") ?? "") as string;
+        effects.set("order", order + job.queue + ",");
+    });
+    let report = queue.enqueue("work", {}, {"queue": "reports"});
+    queue.enqueue("work", {}, {"queue": "high"});
+    queue.enqueue("work", {}, {"queue": "reports", "delayMs": 0});
+    queue.enqueue("work", {}, {"queue": "reports", "runAtMs": 1704067200000});
+    let delayed = queue.enqueue("work", {}, {"queue": "reports", "delayMs": 1});
+    let scheduled = queue.enqueue("work", {}, {"queue": "reports", "runAtMs": 1704067200001});
+    let other = queue.enqueue("work", {}, {"queue": "other"});
+
+    let result = jobs.Worker(queue, {"drainOnce": true, "queues": ["high", "reports"]}).run();
+
+    assert(result.drained);
+    assert(result.completed == 4);
+    assert(effects.get("order") == "high,reports,reports,reports,");
+    assert(queue.get(report).status == "completed");
+    assert(queue.get(report).runAtMs == 1704067200000);
+    assert(queue.get(delayed).status == "pending");
+    assert(queue.get(scheduled).status == "pending");
+    assert(queue.get(other).status == "pending");
+    let stats = queue.stats();
+    assert(stats.pending == 3);
+    assert(stats.ready == 1);
+    assert(stats.delayed == 2);
+    assert(stats.oldestReadyAgeMs == 0);
+}
+
+func automaticRetries(int delay): void {
+    let conn = db.Connection("sqlite", ":memory:");
+    defer conn.close();
+    let clock = store.Store();
+    clock.set("now", 1704067200000);
+    let queue = ClockQueue(conn, clock, {"namespace": "retry", "onEvent": func(dict<string, any> event): void {
+        if (event["event"] == "job.retry") {
+            clock.set("now", 1704067199000);
+        }
+    }});
+    queue.register("work", func(jobs.Job job): void {
+        if (job.attempt == 1) {
+            throw RuntimeError("retry");
+        }
+    }, {"maxAttempts": 2, "backoffMs": [delay]});
+    let id = queue.enqueue("work", {});
+
+    let result = jobs.Worker(queue, {"drainOnce": true}).run();
+
+    assert(result.retry == 1);
+    assert(result.started == (delay == 0 ? 2 : 1));
+    assert(queue.get(id).status == (delay == 0 ? "completed" : "pending"));
+    assert(queue.stats().ready == 0);
+    assert(queue.stats().delayed == (delay == 0 ? 0 : 1));
+}
+
+func migratedRetry(): void {
+    let conn = db.Connection("sqlite", ":memory:");
+    defer conn.close();
+    conn.exec(
+        "CREATE TABLE legacy_jobs (id TEXT PRIMARY KEY, name TEXT, payload_json TEXT, status TEXT, attempts INTEGER, run_at TEXT, created_at TEXT, priority TEXT, dedupe_key TEXT, last_error TEXT)"
+    );
+    conn.exec(
+        "INSERT INTO legacy_jobs VALUES ('one', 'work', '{}', 'pending', 1, '2099-01-01T00:00:00Z', '2024-01-01T00:00:00Z', 'default', NULL, NULL)"
+    );
+    jobs.migrateLegacy(conn, {
+        "sourceTable": "legacy_jobs",
+        "namespace": "legacy",
+        "tablePrefix": "clock_migrated",
+        "dryRun": false,
+        "stopped": true,
+        "policies": {"work": {"maxAttempts": 5, "backoffMs": [0]}},
+    });
+    let clock = store.Store();
+    clock.set("now", 1704067200000);
+    let queue = ClockQueue(conn, clock, {"namespace": "legacy", "tablePrefix": "clock_migrated", "onEvent": func(dict<string, any> event): void {
+        if (event["event"] == "job.retry") {
+            clock.incr("now", -1000);
+        }
+    }});
+    queue.register("work", func(jobs.Job job): void {
+        if (job.attempt == 2) {
+            throw RuntimeError("retry migrated job");
+        }
+    });
+
+    assert(queue.stats().ready == 0);
+    assert(queue.stats().delayed == 1);
+    assert(jobs.Worker(queue, {"drainOnce": true}).run().started == 0);
+    assert(queue.get("one").status == "pending");
+    clock.set("now", queue.get("one").runAtMs);
+    let result = jobs.Worker(queue, {"drainOnce": true}).run();
+
+    assert(result.completed == 1);
+    assert(result.started == 2);
+    assert(result.retry == 1);
+    assert(queue.get("one").attempts == 3);
+}
+
+func manualRetry(): void {
+    let conn = db.Connection("sqlite", ":memory:");
+    defer conn.close();
+    let clock = store.Store();
+    clock.set("now", 1704067200000);
+    let queue = ClockQueue(conn, clock, {"namespace": "manual"});
+    let effects = store.Store();
+    queue.register("work", func(jobs.Job job): void {
+        if (effects.incr("runs") == 1) {
+            throw RuntimeError("retry manually");
+        }
+    }, {"maxAttempts": 1, "backoffMs": [1000]});
+    let id = queue.enqueue("work", {});
+    assert(jobs.Worker(queue, {"drainOnce": true}).run().failed == 1);
+    clock.set("now", 1704067210000);
+    assert(queue.retry(id));
+    clock.set("now", 1704067199000);
+    assert(queue.stats().ready == 1);
+
+    let result = jobs.Worker(queue, {"drainOnce": true}).run();
+
+    assert(result.completed == 1);
+    assert(queue.get(id).sequence == 2);
+    assert(queue.get(id).attempts == 1);
+}
+
+export func verify(): void {
+    selectedQueues(false);
+    selectedQueues(true);
+    automaticRetries(0);
+    automaticRetries(1000);
+    migratedRetry();
+    manualRetry();
+}

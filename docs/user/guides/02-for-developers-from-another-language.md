@@ -373,6 +373,52 @@ io.println("value is ${x}");    /* value is 42 */
 io.println('value is ${x}');    /* value is ${x} - literal text */
 ```
 
+**A whole `float` prints without `.0`; a whole `decimal` keeps it**
+`io.println(4.0f)` prints `4`, while `io.println(4.0)` (a `decimal` literal)
+prints `4.0`. Format explicitly when the output must look the same.
+
+**Constructors are not inherited**
+A subclass without its own constructor gets a no-argument one, so
+`class Plain extends Animal {}` cannot be built as `Plain("x")`, even when
+`Animal` has `func Animal(string name)`. Declare the constructor and forward
+with `parent(name)`:
+
+```gb
+class Animal {
+    string name;
+    func Animal(string name) {
+        this.name = name;
+    }
+}
+
+class Dog extends Animal {
+    func Dog(string name) {
+        parent(name);
+    }
+}
+```
+
+**Call a callable stored in a field as `(this.fn)(x)`**
+`this.fn(x)` looks for a method named `fn`, not a field. Parenthesize the field
+to call the value it holds (`geblang check` warns when it sees `this.fn(x)` on a
+field):
+
+```gb
+import io;
+
+class Transformer {
+    any fn;
+    func Transformer(any fn) {
+        this.fn = fn;
+    }
+    func apply(int x): int {
+        return (this.fn)(x);
+    }
+}
+
+io.println(Transformer((int x) => x * 2).apply(3));   /* 6 */
+```
+
 **`list.push(x)` mutates in place and returns the receiver**
 Since 1.16.0, list mutators (`push`, `removeAt`, etc.) modify the list in place
 and return the receiver. Use the list methods `.sorted()`, `.reversed()`, or

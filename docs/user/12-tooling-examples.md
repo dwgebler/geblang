@@ -1,8 +1,78 @@
 # Tooling and examples
 
+## Command reference
+
+Every `geblang` command, with where it is documented. `geblang help <command>`
+(or `geblang <command> --help`) prints each command's flags.
+
+| Command | Purpose | Documented in |
+|---------|---------|---------------|
+| `geblang <script.gb>`, `geblang run` | Run a script; runtime flags such as `--disable-vm`, `--vm-strict`, `--allow-ffi`, `--profile` | [Running Scripts](01-getting-started.md#running-scripts) |
+| `geblang -m <module>` | Run a module's exported `main()` | [Module Invocation](#module-invocation) |
+| `geblang repl` | Interactive session | [REPL](01-getting-started.md#repl) |
+| `geblang check` | Parse, type-check and lint without running | [Static Checks](#static-checks) |
+| `geblang test` | Discover and run `*_test.gb` files | [Testing](10-testing.md) |
+| `geblang fmt` | Format source files | [Formatting and runtime options](#formatting-and-runtime-options) |
+| `geblang doc` | Extract API documentation from doc comments | [Source API Documentation](#source-api-documentation) |
+| `geblang build` | Bundle a project into a standalone executable | [Bundling](13-bundling.md#running-geblang-build) |
+| `geblang init` | Create a `geblang.yaml` manifest | [Package Manifest](07-modules-packages.md#package-manifest) |
+| `geblang install` | Install a package or all manifest dependencies | [Dependencies](07-modules-packages.md#dependencies) |
+| `geblang resolve` | Show how a module name resolves | [Explain module resolution](07-modules-packages.md#explain-module-resolution) |
+| `geblang bind` | Generate an FFI wrapper module from a manifest | [Generating bindings](stdlib/22-ffi.md#generating-bindings-geblang-bind) |
+| `geblang worker` | Run a durable job worker | [Worker entry points](#worker-entry-points) |
+| `geblang lsp`, `geblang dap` | Language server and debug adapter | [IDE server transports](#ide-server-transports) |
+| `geblang doctor` | Report toolchain and environment problems | [Cache And Diagnostics](01-getting-started.md#cache-and-diagnostics) |
+| `geblang cache clean`, `geblang cache stats` | Manage the bytecode cache | [Cache And Diagnostics](01-getting-started.md#cache-and-diagnostics) |
+| `geblang completion bash` | Print a bash completion script | [Shell Completion](#shell-completion) |
+| `geblang licenses` | Print third-party notices | [Third-Party Notices](#third-party-notices) |
+| `geblang --version`, `geblang help` | Version and help | [Command Help](#command-help) |
+
+## Formatting and runtime options
+
+`geblang fmt file.gb [...]` formats files in place. `--clean` drops redundant
+parentheses and flattens multi-line chains; `--strip-comments` removes comments.
+Use `--stdin` (or `-`) to read source from stdin and write formatted source to
+stdout, without file arguments:
+
+```sh
+geblang fmt --clean src/main.gb
+geblang fmt --strip-comments --stdin < src/main.gb
+```
+
+`--vm` is an alias of `--vm-strict`: both require VM execution instead of
+falling back to the evaluator. See `geblang help run` for runtime options.
+
+## IDE server transports
+
+`geblang lsp` starts the language server and `geblang dap` starts the debug
+adapter. Both use stdin/stdout by default. Both accept these TCP options:
+
+| Option | Effect |
+|--------|--------|
+| `--tcp` | Listen on `127.0.0.1` and print the bound address to stdout. |
+| `--port N` | Bind port N; `0` (the default) chooses an available port. Implies `--tcp`. |
+| `--host <addr>` | Bind this host instead of `127.0.0.1`. Implies `--tcp`. |
+
+```sh
+geblang lsp --tcp
+geblang dap --host 127.0.0.1 --port 4711
+```
+
+Each server accepts one client connection. TCP clients are unauthenticated;
+the debug adapter can evaluate code. Bind another interface only deliberately,
+using a trusted interface or tunnel. IPv6 addresses are printed as `[host]:port`.
+
+The VS Code extension uses TCP when launching the servers through WSL from
+Windows. Its `geblang.serverHost` setting defaults to `127.0.0.1`, using WSL
+localhost forwarding. If forwarding is disabled, set it to the WSL interface
+address reachable from Windows. Verify the connection from Windows after
+changing the setting.
+
 ## Command-Line Tools
 
-Use `args` or `cli` for command-line interfaces:
+Use `cli.parseArgs` for a script's options, or the `cli.command` builders
+when you want generated help text; see
+[choosing an argument parser](stdlib/13-cli.md#choosing-an-argument-parser):
 
 ```gb
 import cli;
@@ -205,7 +275,8 @@ error as well:
 
 ```sh
 $ geblang check app.gb
-app.gb:1:1: error[type]: unknown bytecode function notAThing
+app.gb:1:1: error[semantic]: unknown function "notAThing"
+app.gb: error[type]: line 1:1: unknown bytecode function notAThing
 ```
 
 A bare type name in an annotation - parameter, return, field, variable, generic
@@ -244,21 +315,23 @@ the toolchain:
   warning does not affect the exit code; pass `--strict` to make warnings exit
   non-zero in CI.
 
-One warning rule bridges the two execution backends. Geblang runs on a tree-
-walking evaluator (`geblang test`) and a bytecode VM (`geblang run`, `geblang
-build`). When a construct runs on the evaluator but the bytecode VM cannot
-build it yet, `geblang check` reports a `vm-unsupported` warning instead of an
-error:
+One warning rule bridges the two execution backends. Geblang runs on a
+bytecode VM (`geblang run`, `geblang test`, `geblang build`) and keeps a
+tree-walking evaluator as a compatibility path (`--disable-vm`,
+`geblang test --runtime=evaluator`). When a construct runs on the evaluator
+but the bytecode VM cannot build it yet, `geblang check` reports a
+`vm-unsupported` warning instead of an error:
 
 ```sh
 $ geblang check app.gb
 app.gb: warning[vm-unsupported]: bytecode compiler does not support <construct> yet
 ```
 
-The code is valid and runs under the evaluator, so this is not an error; the
-warning tells you `geblang run` / `geblang build` need `--disable-vm` for that
-file until the VM gains support. This keeps `geblang check` in agreement with
-`geblang test` while still surfacing what would block a release build.
+The code is valid and runs under the evaluator, so this is not an error. The
+warning tells you that until the VM gains support, the file needs
+`--disable-vm` for `geblang run` and `geblang build`, and
+`geblang test --runtime=evaluator` (or a documented `# @vm-divergence`
+annotation) for its tests.
 
 A `match` over an enum that omits a variant and has no `default` is reported as
 `match-nonexhaustive`, naming the missing variants:
@@ -286,12 +359,20 @@ Starting work with `async.run(...)`, or calling an `async` function, without
 `await` is not reported: that is the fire-and-forget form, and the task still
 runs.
 
-## Introspection Builtins
+## Bare Builtins
 
-Two builtins help inspect values at runtime, on both execution backends:
+These functions are available without an import, on both execution backends:
 
-- `dir(value)` returns the sorted list of method names callable on a value.
-- `dump(value)` returns a type-annotated debug string for a value.
+| Builtin | Purpose |
+|---------|---------|
+| `typeof(value)` | The value's type, as a type value. See [Reflection](17-reflection.md). |
+| `range(start, end[, step])` | An inclusive list of integers: `range(0, 3)` is `[0, 1, 2, 3]`. See [Control flow](04-control-flow.md). |
+| `zrange(start, end[, step])`, `zrange(n)` | The exclusive form: `zrange(0, 3)` is `[0, 1, 2]`; `zrange(n)` starts at 0. |
+| `assert(condition[, message])` | Raise `AssertionError` when `condition` is false. See [Errors](08-errors.md#the-assert-builtin). |
+| `parent(args)` | Call the parent class's constructor from a constructor. See [Classes](06-classes-interfaces.md). |
+| `dir(value)` | The sorted list of method names callable on a value. |
+| `dump(value)` | A type-annotated debug string for a value. |
+| `embed(path)` | Read a file at compile time into a string or bytes constant. See [Compile-Time File Embedding](13-bundling.md#compile-time-file-embedding). |
 
 ```gb
 import io;
@@ -304,7 +385,6 @@ io.println(dump([1, "x"]));   # list[int(1), string("x")]
 `dir()` with no argument lists the names in the current scope and is available
 only in the REPL/evaluator.
 
-`embed(path)` is the other builtin function available without an import; it reads a file at compile time into a string or bytes constant and is documented in chapter 13, [Compile-Time File Embedding](13-bundling.md#compile-time-file-embedding).
 
 ## Module Invocation
 

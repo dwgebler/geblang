@@ -57,6 +57,19 @@ SECRET_KEY=abc123
 WELCOME_MESSAGE="Hello, world!"
 ```
 
+The rules, the same for `parse`, `load` and `loadAndApply`:
+
+- One `KEY=value` per line. Blank lines and lines starting with `#` are
+  skipped, and an `export ` prefix is accepted (`export PORT=8080`).
+- Spaces around the key and an unquoted value are trimmed; the value is
+  everything after the first `=`, so `URL=a=b` gives `a=b`.
+- In an unquoted value, a space followed by `#` starts a comment:
+  `DEBUG=false # local only` gives `false`, while `TAG=a#b` keeps `a#b`.
+- A double-quoted value keeps `#` and spaces and turns `\n` into a newline.
+- A single-quoted value is taken literally: no escapes, no comments.
+- `${OTHER}` and `$OTHER` are not expanded; the text is kept as written.
+- `KEY=` gives the empty string.
+
 ### Layered environments
 
 Because `apply` never overwrites a variable, load the most specific file
@@ -77,7 +90,7 @@ Use `secrets.requireEnv` when a variable must exist:
 ```gb
 import secrets;
 
-let db = secrets.requireEnv("DATABASE_URL");   # throws if missing
+let dbUrl = secrets.requireEnv("DATABASE_URL");   # throws if missing
 ```
 
 ---
@@ -122,7 +135,7 @@ extension protocol. This is how you integrate Python libraries, Go binaries,
 Node helpers, or any other runtime without building them into the VM.
 
 For in-process calls into C-ABI shared libraries (libtorch, libsqlite,
-libcurl, ...), see [Foreign Function Interface](ffi.html). FFI has lower
+libcurl, ...), see [Foreign Function Interface](22-ffi.md). FFI has lower
 per-call latency than `ext` because it skips the IPC round-trip, but it
 also runs the library in the script's process, so trust requirements are
 higher.

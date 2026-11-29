@@ -150,7 +150,7 @@ func TestPrintHelpShowsTopLevelCommands(t *testing.T) {
 		"geblang --allow-ffi <path-or-glob>",
 		"geblang help [topic]",
 		"Use `geblang help <topic>` or `geblang <command> --help`",
-		"Topics: repl, run, module, build, install, fmt, lsp, dap, test, check, init, doctor, doc, cache, completion",
+		"Topics: repl, run, module, worker, build, install, resolve, bind, fmt, lsp, dap, test, check, init, doctor, doc, cache, completion, licenses",
 	} {
 		if !strings.Contains(output, want) {
 			t.Fatalf("help output missing %q: %q", want, output)
@@ -160,15 +160,16 @@ func TestPrintHelpShowsTopLevelCommands(t *testing.T) {
 
 func TestPrintHelpShowsTopicDetails(t *testing.T) {
 	tests := map[string]string{
-		"repl":   "usage: geblang repl",
-		"run":    "VM execution is attempted by default",
-		"module": "invokes its exported main",
-		"test":   "geblang test --tag integration tests/",
-		"check":  "--json writes a structured report",
-		"init":   "minimal geblang.yaml",
-		"doctor": "--json writes a structured report",
-		"doc":    "Generates source API documentation",
-		"cache":  "--json writes structured cache stats",
+		"repl":     "usage: geblang repl",
+		"run":      "VM execution is attempted by default",
+		"module":   "invokes its exported main",
+		"test":     "geblang test --tag integration tests/",
+		"check":    "--json writes a structured report",
+		"init":     "minimal geblang.yaml",
+		"doctor":   "--json writes a structured report",
+		"doc":      "Generates source API documentation",
+		"licenses": "usage: geblang licenses [--no-pager]",
+		"cache":    "--json writes structured cache stats",
 	}
 	for topic, want := range tests {
 		var out bytes.Buffer

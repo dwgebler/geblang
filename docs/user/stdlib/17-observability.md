@@ -19,9 +19,15 @@ handler, and logging patterns.
 
 ## Metrics
 
-Import `metrics` for process-local counters and gauges. Metric names are
-free-form strings; use dot-separated names by convention:
-`"http.requests"`, `"jobs.completed"`, `"db.pool.open"`.
+Import `metrics` for process-local counters and gauges. Metrics are shared by
+the whole process and safe to update from any number of concurrent tasks and
+request handlers, so they are the place to count work done in parallel,
+where a plain module-level variable would race.
+
+Metric names are free-form strings. Dot-separated names
+(`"jobs.completed"`) read well in `snapshot()`, but if the metrics are
+exported with `toPrometheus()`, use letters, digits and underscores
+(`"http_requests_total"`), because Prometheus rejects names containing `.`.
 
 ### Recording Values
 
@@ -213,7 +219,7 @@ let result = trace.exportOtlp("http://localhost:4318", {
     "headers":     {"Authorization": "Bearer ..."},
 });
 if (!result["ok"]) {
-    log.error(stderr, "OTLP export failed", {"status": result["status"]});
+    log.error("OTLP export failed", {"status": result["status"]});
 }
 ```
 

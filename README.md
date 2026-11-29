@@ -65,7 +65,7 @@ struggle to support.
 - Decorators / aspect-oriented programming: decorators can be either callable wrappers or pure metadata (a mix of PHP attributes and Python decorators).
 - async/await and generators backed by goroutines (true concurrency, not a single-threaded event loop), with structured task groups and `async.race` / `async.all` / `async.timeout`.
 - Pattern matching (`match`) and destructuring.
-- Functional helpers on collections: `xs.map(f)`, `xs.filter(p)`, `xs.reduce(init, f)`, `xs.sortBy(key)`, `collections.maxBy` / `groupBy` / `chunk`.
+- Functional helpers on collections: `xs.map(f)`, `xs.filter(p)`, `xs.reduce(f, init)`, `xs.sortBy(key)`, `collections.maxBy` / `groupBy` / `chunk`.
 - Runtime reflection over classes, functions, fields, decorators, and modules.
 - Context managers (`with`), immutability (`@immutable`), null-coalescing (`??`), nullable types (`?T`), string interpolation.
 - A large standard library oriented towards (but not limited to) web development and APIs.
@@ -98,8 +98,9 @@ make docker-build       # produces ./build/{geblang,stdlib} via Docker
 ```
 
 After `make docker-build`, the binary at `./build/geblang` runs
-standalone; if you relocate it away from the bundled `stdlib/`,
-set `GEBLANG_STDLIB` to point at the moved directory.
+standalone from any location: the standard library is embedded in it.
+Set `GEBLANG_STDLIB` only to load the standard library from a directory
+instead.
 
 ## Example
 
@@ -354,6 +355,8 @@ for (Shape s in shapes) {
 Enums can also be backed by scalar values:
 
 ```gb
+import io;
+
 enum Status: string { Active = "active"; Closed = "closed"; }
 
 io.println(Status.Active.value);      # active

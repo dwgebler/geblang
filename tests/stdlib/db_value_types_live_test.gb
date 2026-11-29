@@ -1,0 +1,44 @@
+/**
+ * @title Database column values on PostgreSQL and MySQL
+ * @summary numeric/decimal columns are decimal, PostgreSQL bytea is bytes,
+ * date/timestamp columns are datetime.Instant keeping microseconds, and MySQL
+ * booleans stay int 0/1. Gated on GEBLANG_PG_DSN / GEBLANG_MYSQL_DSN.
+ */
+import test;
+import db;
+import sys;
+import datetime;
+
+class DbValueTypesLiveTest extends test.Test {
+    @test
+    func postgres(): void {
+        let dsn = sys.getenv("GEBLANG_PG_DSN") ?? "";
+        if (dsn == "") {
+            this.skip("GEBLANG_PG_DSN not set");
+        }
+        let conn = db.connect("postgres", dsn);
+        let row = conn.query("select 1.50::numeric as num, '\\xff00'::bytea as bin, '2026-01-31 10:20:30.123456'::timestamp as ts, '2026-01-31'::date as d, true as b").toList()[0] as dict<string, any>;
+        this.assertEquals("decimal", typeof(row["num"]));
+        this.assertTrue((row["num"] as decimal) == 1.5);
+        this.assertEquals("bytes", typeof(row["bin"]));
+        this.assertEquals(2, (row["bin"] as bytes).length());
+        this.assertEquals("2026-01-31T10:20:30.123456Z", (row["ts"] as datetime.Instant).toString());
+        this.assertEquals("2026-01-31T00:00:00Z", (row["d"] as datetime.Instant).toString());
+        this.assertEquals(true, row["b"]);
+        conn.close();
+    }
+
+    @test
+    func mysql(): void {
+        let dsn = sys.getenv("GEBLANG_MYSQL_DSN") ?? "";
+        if (dsn == "") {
+            this.skip("GEBLANG_MYSQL_DSN not set");
+        }
+        let conn = db.connect("mysql", dsn);
+        let row = conn.query("select cast(1.50 as decimal(5,2)) as num, cast('2026-01-31 10:20:30.123456' as datetime(6)) as ts, true as b").toList()[0] as dict<string, any>;
+        this.assertEquals("decimal", typeof(row["num"]));
+        this.assertEquals("2026-01-31T10:20:30.123456Z", (row["ts"] as datetime.Instant).toString());
+        this.assertEquals(1, row["b"]);
+        conn.close();
+    }
+}

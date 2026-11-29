@@ -1,12 +1,13 @@
 # Durable jobs and workers
 
-`import jobs` provides a SQL queue, bounded workers and persistent UTC schedules.
-SQLite, PostgreSQL (`postgres` or `pgx`) and MySQL 8 are supported. The queue uses
-short transactions and renewable, token-fenced leases. Server-database control
-transactions use READ COMMITTED to avoid InnoDB range-lock deadlocks between
-competing consumers; caller-owned enqueueIn transactions keep their own isolation. Delivery is at least once:
-make external effects idempotent, for example by recording `job.id` alongside a
-business update in one transaction.
+`import jobs` runs background work that survives restarts: a producer stores a
+job in a SQL table, and a worker process claims and runs it, retrying on
+failure. It also runs recurring jobs on persistent UTC schedules. SQLite,
+PostgreSQL (`postgres` or `pgx`) and MySQL 8 are supported.
+
+Delivery is at least once: a job can run more than once, for example after a
+worker crash, so make external effects idempotent, for example by recording
+`job.id` alongside a business update in one transaction.
 
 ## A producer and worker
 
@@ -24,6 +25,13 @@ queue.register("report", func(jobs.Job job): void {
 queue.enqueue("report", {"account": "a-123"});
 let result = jobs.Worker(queue, {"drainOnce": true}).run();
 ```
+
+The queue uses short transactions and renewable, token-fenced leases: when a
+worker dies, its job returns to the queue once the lease expires, or fails if
+it has no attempts left. Server-database
+control transactions use READ COMMITTED to avoid InnoDB range-lock deadlocks
+between competing consumers; caller-owned `enqueueIn` transactions keep their
+own isolation.
 
 Producers need no handler registration. Consumers register handlers before
 starting; registration then closes. Unknown job names fail permanently.
@@ -46,6 +54,11 @@ schema versions and incomplete migrations fail startup.
 Choose delay or absolute time, not both. A dedupe key is scoped by namespace
 and job name. While equivalent work is active, publication returns its existing
 ID without replacing its payload; terminal completion releases the reservation.
+
+Immediate publications, zero-delay automatic retries and manual retries remain
+ready if the database clock moves backward. Delayed retries and future
+`delayMs`/`runAtMs` publications still wait for the database clock. Ready-job age
+is never negative after a clock adjustment.
 
 `enqueueIn(tx, name, payload, opts)` participates in a caller-owned transaction
 created by the exact connection passed to Queue. Commit or rollback the business

@@ -1,0 +1,67 @@
+import io;
+import path;
+import streams;
+import test;
+
+class TaggedStream extends streams.IOStream {
+    func TaggedStream(any handle) {
+        parent(handle);
+    }
+}
+
+class StreamsIoInteropTest extends test.Test {
+    @test
+    func ioFunctionsAcceptStreamsWrapper(): void {
+        let w = streams.memory("ab");
+        io.write(w, "c");
+        io.writeln(w, "d");
+        this.assertEquals("abcd\n", io.toString(w));
+        this.assertEquals("xy", io.read(streams.memory("xyz"), 2));
+    }
+
+    @test
+    func ioFunctionsAcceptWrapperSubclass(): void {
+        this.assertEquals("sub", io.readAll(TaggedStream(io.memory("sub"))));
+    }
+
+    @test
+    func copyAcceptsNativeMemoryStreams(): void {
+        let out = streams.memory();
+        this.assertEquals(5, streams.copy(io.memory("hello"), out));
+        this.assertEquals("hello", out.toString());
+
+        let native = io.memory();
+        this.assertEquals(4, streams.copyN(streams.memory("abcdef"), native, 4));
+        this.assertEquals("abcd", io.toString(native));
+    }
+
+    @test
+    func copyAcceptsFileHandles(): void {
+        let dir = io.tempDir("geb-streams-interop-*");
+        defer io.remove(dir);
+        let file = path.join(dir, "in.txt");
+        io.writeText(file, "from file");
+        let handle = io.open(file, "r");
+        let out = streams.memory();
+        streams.copy(handle, out);
+        io.close(handle);
+        this.assertEquals("from file", out.toString());
+    }
+
+    @test
+    func adaptersAcceptNativeHandles(): void {
+        this.assertEquals("all", streams.readAll(io.memory("all")));
+        this.assertEquals("abc", streams.limit(io.memory("abcdef"), 3).read(10));
+        this.assertEquals("buf", streams.buffer(io.memory("buf")).read(10));
+        let sink = io.memory();
+        this.assertEquals("tee", streams.tee(io.memory("tee"), sink).read(10));
+        this.assertEquals("tee", io.toString(sink));
+    }
+
+    @test
+    func nonStreamValueRaisesTypeError(): void {
+        this.assertThrows(func(): void {
+            streams.copy({"a": 1}, streams.memory());
+        }, "TypeError");
+    }
+}

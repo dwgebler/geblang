@@ -13,6 +13,14 @@ import (
 )
 
 func (e *Evaluator) builtinModules() map[string]map[string]builtinFunc {
+	modules := e.builtinModuleTable()
+	for name, fn := range modules["io"] {
+		modules["io"][name] = unwrapStreamArgs(fn)
+	}
+	return modules
+}
+
+func (e *Evaluator) builtinModuleTable() map[string]map[string]builtinFunc {
 	return map[string]map[string]builtinFunc{
 		"io": {
 			"print": func(call *ast.CallExpression, args []runtime.Value) (runtime.Value, error) {
@@ -768,32 +776,34 @@ func (e *Evaluator) builtinModules() map[string]map[string]builtinFunc {
 			"stripText":  e.registryBuiltin("markdown", "stripText"),
 		},
 		"datetime": {
-			"nowUnix":       e.registryBuiltin("datetime", "nowUnix"),
-			"unix":          e.registryBuiltin("datetime", "unix"),
-			"parse":         e.registryBuiltin("datetime", "parse"),
-			"format":        e.registryBuiltin("datetime", "format"),
-			"addSeconds":    e.registryBuiltin("datetime", "addSeconds"),
-			"addDays":       e.registryBuiltin("datetime", "addDays"),
-			"addMonths":     e.registryBuiltin("datetime", "addMonths"),
-			"addYears":      e.registryBuiltin("datetime", "addYears"),
-			"diff":          e.registryBuiltin("datetime", "diff"),
-			"toLocal":       e.registryBuiltin("datetime", "toLocal"),
-			"toUtc":         e.registryBuiltin("datetime", "toUtc"),
-			"now":           e.registryBuiltin("datetime", "now"),
-			"nowInstant":    e.registryBuiltin("datetime", "nowInstant"),
-			"Instant":       e.registryBuiltin("datetime", "Instant"),
-			"Duration":      e.registryBuiltin("datetime", "Duration"),
-			"Zone":          e.registryBuiltin("datetime", "Zone"),
-			"sleep":         sysSleep,
-			"make":          e.registryBuiltin("datetime", "make"),
-			"formatRFC3339": e.registryBuiltin("datetime", "formatRFC3339"),
-			"formatDate":    e.registryBuiltin("datetime", "formatDate"),
-			"formatTime":    e.registryBuiltin("datetime", "formatTime"),
-			"formatHTTP":    e.registryBuiltin("datetime", "formatHTTP"),
-			"parseRFC3339":  e.registryBuiltin("datetime", "parseRFC3339"),
-			"partsInZone":   e.registryBuiltin("datetime", "partsInZone"),
-			"weekdayName":   e.registryBuiltin("datetime", "weekdayName"),
-			"monthName":     e.registryBuiltin("datetime", "monthName"),
+			"nowUnix":        e.registryBuiltin("datetime", "nowUnix"),
+			"unix":           e.registryBuiltin("datetime", "unix"),
+			"parse":          e.registryBuiltin("datetime", "parse"),
+			"format":         e.registryBuiltin("datetime", "format"),
+			"addSeconds":     e.registryBuiltin("datetime", "addSeconds"),
+			"addDays":        e.registryBuiltin("datetime", "addDays"),
+			"addMonths":      e.registryBuiltin("datetime", "addMonths"),
+			"addYears":       e.registryBuiltin("datetime", "addYears"),
+			"diff":           e.registryBuiltin("datetime", "diff"),
+			"toLocal":        e.registryBuiltin("datetime", "toLocal"),
+			"toUtc":          e.registryBuiltin("datetime", "toUtc"),
+			"now":            e.registryBuiltin("datetime", "now"),
+			"nowInstant":     e.registryBuiltin("datetime", "nowInstant"),
+			"Instant":        e.registryBuiltin("datetime", "Instant"),
+			"fromUnixMillis": e.registryBuiltin("datetime", "fromUnixMillis"),
+			"fromUnixNanos":  e.registryBuiltin("datetime", "fromUnixNanos"),
+			"Duration":       e.registryBuiltin("datetime", "Duration"),
+			"Zone":           e.registryBuiltin("datetime", "Zone"),
+			"sleep":          sysSleep,
+			"make":           e.registryBuiltin("datetime", "make"),
+			"formatRFC3339":  e.registryBuiltin("datetime", "formatRFC3339"),
+			"formatDate":     e.registryBuiltin("datetime", "formatDate"),
+			"formatTime":     e.registryBuiltin("datetime", "formatTime"),
+			"formatHTTP":     e.registryBuiltin("datetime", "formatHTTP"),
+			"parseRFC3339":   e.registryBuiltin("datetime", "parseRFC3339"),
+			"partsInZone":    e.registryBuiltin("datetime", "partsInZone"),
+			"weekdayName":    e.registryBuiltin("datetime", "weekdayName"),
+			"monthName":      e.registryBuiltin("datetime", "monthName"),
 		},
 		"uuid": {
 			"v1":            e.registryBuiltin("uuid", "v1"),
@@ -1280,4 +1290,38 @@ func (e *Evaluator) builtinModules() map[string]map[string]builtinFunc {
 			"deep": e.registryBuiltin("clone", "deep"),
 		},
 	}
+}
+
+// unwrapStreamArgs lets io functions take a streams.IOStream wrapper in place of its handle.
+func unwrapStreamArgs(fn builtinFunc) builtinFunc {
+	return func(call *ast.CallExpression, args []runtime.Value) (runtime.Value, error) {
+		var unwrapped []runtime.Value
+		for i, arg := range args {
+			handle, ok := streamWrapperHandle(arg)
+			if !ok {
+				continue
+			}
+			if unwrapped == nil {
+				unwrapped = append([]runtime.Value(nil), args...)
+			}
+			unwrapped[i] = handle
+		}
+		if unwrapped != nil {
+			args = unwrapped
+		}
+		return fn(call, args)
+	}
+}
+
+func streamWrapperHandle(value runtime.Value) (runtime.Value, bool) {
+	instance, ok := value.(*runtime.Instance)
+	if !ok {
+		return nil, false
+	}
+	for class := instance.Class; class != nil; class = class.Parent {
+		if class.Name == "IOStream" && (class.Module == "streams" || class.DefinitionModule == "streams") {
+			return instance.GetField("handle")
+		}
+	}
+	return nil, false
 }

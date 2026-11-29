@@ -518,12 +518,26 @@ export class Queue {
         return id;
     }
 
+    func _ready(): string {
+        /* Recorded attempts distinguish zero-delay retries from legacy schedules. */
+        string items = this.prefix + "_items";
+        return "(run_at_ms <= ? OR (attempts = 0 AND (run_at_ms <= created_at_ms OR sequence > 0)) OR (attempts > 0 AND next_delay_ms = 0 AND EXISTS (SELECT 1 FROM "
+            + this.prefix
+            + "_attempts AS previous_attempt WHERE previous_attempt.job_id = "
+            + items
+            + ".id AND previous_attempt.sequence = "
+            + items
+            + ".sequence AND previous_attempt.outcome = 'retry' AND previous_attempt.finished_at_ms = "
+            + items
+            + ".run_at_ms)))";
+    }
+
     func _claim(list<string> queues, list<string> names, string owner, int leaseMs): ?dict<string, any> {
         let tx = this._begin();
         try {
             int now = this._now(tx);
             for (queue in queues) {
-                string sql = "SELECT * FROM " + this.prefix + "_items WHERE namespace = ? AND status = 'pending' AND queue_name = ? AND run_at_ms <= ?";
+                string sql = "SELECT * FROM " + this.prefix + "_items WHERE namespace = ? AND status = 'pending' AND queue_name = ? AND " + this._ready();
                 list<any> args = [this.namespace, queue, now];
                 if (names.length() > 0) {
                     sql += " AND name IN (";
@@ -724,10 +738,11 @@ export class Queue {
                     result.cancelled = n;
                 }
             }
-            let ready = tx.query("SELECT COUNT(*) AS n, MIN(run_at_ms) AS oldest FROM " + this.prefix + "_items WHERE namespace = ? AND status = 'pending' AND run_at_ms <= ?", this.namespace, now).all()[0];
+            let ready = tx.query("SELECT COUNT(*) AS n, MIN(run_at_ms) AS oldest FROM " + this.prefix + "_items WHERE namespace = ? AND status = 'pending' AND " + this._ready(), this.namespace, now).all()[0];
             result.ready = ready["n"] as int;
             result.delayed = result.pending - result.ready;
-            result.oldestReadyAgeMs = ready["oldest"] == null ? 0 : now - (ready["oldest"] as int);
+            int age = ready["oldest"] == null ? 0 : now - (ready["oldest"] as int);
+            result.oldestReadyAgeMs = age > 0 ? age : 0;
             tx.commit();
             return result;
         } catch (Error e) {

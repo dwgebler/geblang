@@ -61,6 +61,8 @@ users.unique("country");
 Expression methods: comparisons `gt lt gte lte eq ne` (against a value
 or another expression), logic `and_ or_ not`, arithmetic
 `add sub mul div` (string `add` concatenates), and `isNull()`.
+`df.lit(value)` makes a constant expression, for an operand that is not a
+column: `df.lit(100).sub(df.col("score"))`.
 
 The comparison and arithmetic operators build the same expressions, so
 filters and derivations read like Polars:

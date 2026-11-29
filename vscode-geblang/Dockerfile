@@ -9,11 +9,13 @@ RUN npm install
 # Copy source and compile/bundle
 COPY tsconfig.json build.mjs ./
 COPY src/ ./src/
+COPY tests/ ./tests/
 COPY syntaxes/ ./syntaxes/
 COPY snippets/ ./snippets/
 COPY language-configuration.json gebweb-template-configuration.json README.md CHANGELOG.md LICENSE .vscodeignore ./
 COPY images/ ./images/
 RUN npm run typecheck
+RUN npm test
 RUN npm run compile
 
 # Package as VSIX; no node_modules needed since everything is bundled

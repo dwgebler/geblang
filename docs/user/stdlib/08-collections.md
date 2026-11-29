@@ -1,5 +1,18 @@
 # Collections
 
+## Choosing a collection or stream
+
+| Surface | Use it for |
+|---------|------------|
+| Built-in `list`, `dict`, and `set` | In-memory data and direct collection operations. List transforms such as `map` and `filter` produce their results immediately. |
+| `collections` functions | Algorithms called as functions, including graph traversal and lazy iterable helpers. |
+| `seq.Stream<T>` via `seq.stream(source)` | New fluent pipelines over iterable values. Most transforms are lazy; `sorted` and `sortedBy` immediately consume and buffer their input. Build a fresh pipeline for another traversal. |
+| `streams.Stream` via `streams.of(source)` | The earlier iterable pipeline API, with a smaller set of operations. Reuse depends on whether its underlying source is reusable; a generator source can be consumed. |
+| `streams.IOStream` via `streams.open` or `streams.memory` | Reading and writing text or bytes through an I/O handle. This is an I/O abstraction, separate from the two value-pipeline classes. |
+
+For new value pipelines, prefer [`seq.Stream`](#seqstreamt-190). For file,
+buffer, and socket I/O, see the [stream protocol](01-io.md#stream-protocol-streams-module).
+
 ## Counting Collections
 
 Use `length()` to get the size of a built-in collection:
@@ -99,6 +112,7 @@ insertion instead.
 | `contains(value)` | `bool` | `true` when `value` is in the list |
 | `indexOf(value)` | `int` | First index of `value`, or `-1` if absent |
 | `lastIndexOf(value)` | `int` | Last index of `value`, or `-1` if absent |
+| `toList()` | `list<T>` | The receiver itself; mutations through the result affect the original list |
 | `search(value)` | `list<int>` | Every index whose element equals `value`, or where the callable `value` returns true |
 | `searchPattern(pattern)` | `list<int>` | Every index whose string element matches `pattern` |
 
@@ -271,6 +285,30 @@ io.println(words);          # []
 | `join(separator)` | `string` | Elements joined into a string with `separator` |
 | `flatten()` | `list<any>` | Flatten one level of nesting |
 | `unique()` | `list<T>` | New list with duplicate values removed |
+| `difference(other)` | `list<T>` | New list of elements not present in `other`; preserves receiver order and duplicates |
+| `intersection(other)` | `list<T>` | New list of elements also present in `other`; preserves receiver order and duplicates |
+
+`difference` and `intersection` take another list and leave both inputs
+unchanged. They test membership rather than subtracting duplicate counts.
+`toList()` returns an alias; use `copy()` for a shallow snapshot.
+
+<!-- doctest:run -->
+```gb
+import io;
+
+list<int> values = [3, 1, 3, 2];
+io.println(values.difference([2]));
+io.println(values.intersection([3, 2]));
+let alias = values.toList();
+alias.push(4);
+io.println(values);
+```
+
+```text
+[3, 1, 3]
+[3, 3, 2]
+[3, 1, 3, 2, 4]
+```
 
 ```gb
 import io;
@@ -397,6 +435,56 @@ for (i, v in ["a", "b", "c"].enumerate()) {
 }
 ```
 
+### Fold argument order
+
+The callback always receives `(accumulator, element)`, but its position in
+the call differs between APIs:
+
+| Surface | Call order |
+|---------|------------|
+| List method | `values.reduce(fn, initial)` |
+| `collections` function | `collections.reduce(values, fn, initial)` |
+| `streams.Stream` | `streams.of(values).reduce(initial, fn)` |
+| `seq.Stream` | `seq.stream(values).reduce(initial, fn)` |
+
+All four fold left to right and return `initial` for empty input. Here each
+call computes `10 - 1 - 2 - 3`:
+
+<!-- doctest:run -->
+```gb
+import collections;
+import io;
+import seq;
+import streams;
+
+func subtract(int accumulator, int value): int {
+    return accumulator - value;
+}
+
+list<int> values = [1, 2, 3];
+io.println(values.reduce(subtract, 10));
+io.println(collections.reduce(values, subtract, 10));
+io.println(streams.of(values).reduce(10, subtract));
+io.println(seq.stream(values).reduce(10, subtract));
+
+list<int> empty = [];
+io.println(empty.reduce(subtract, 10));
+io.println(collections.reduce(empty, subtract, 10));
+io.println(streams.of(empty).reduce(10, subtract));
+io.println(seq.stream(empty).reduce(10, subtract));
+```
+
+```text
+4
+4
+4
+4
+10
+10
+10
+10
+```
+
 ### Keyed Functional Helpers
 
 These methods take a key/predicate function and operate on lists directly. Each
@@ -474,13 +562,13 @@ io.println(parts[0]);  # [2, 4]
 io.println(parts[1]);  # [1, 3, 5]
 
 list<string> letters = ["a", "b", "c"];
-io.println(nums.slice(0, 3).zip(letters)); # [[1, a], [2, b], [3, c]]
+io.println(nums.slice(0, 3).zip(letters)); # [[1, "a"], [2, "b"], [3, "c"]]
 
 io.println(nums.windowed(2));     # [[1, 2], [2, 3], [3, 4], [4, 5]]
 io.println(nums.windowed(2, 2));  # [[1, 2], [3, 4]]
 
 let zipped = nums.slice(0, 3).zip(letters);
-io.println(zipped.unzip());       # [[1, 2, 3], [a, b, c]]
+io.println(zipped.unzip());       # [[1, 2, 3], ["a", "b", "c"]]
 ```
 
 ---
@@ -517,7 +605,7 @@ io.println(d.hasKey("a"));   # true
 io.println(d.hasKey("z"));   # false
 io.println(d.keys());        # ["a", "b", "c"]
 io.println(d.values());      # [1, 2, 3]
-io.println(d.items());       # [[a, 1], [b, 2], [c, 3]]
+io.println(d.items());       # [["a", 1], ["b", 2], ["c", 3]]
 ```
 
 ### Mutation
@@ -588,6 +676,21 @@ io.println(stock.pick(["plum", "kiwi"]));             # {"plum": 7}
 io.println(stock.omit(["pear"]));                     # {"apple": 3, "plum": 7}
 io.println({"a": 1, "b": 2}.invert());                # {1: "a", 2: "b"}
 ```
+
+### Graph methods
+
+An adjacency dictionary maps node keys to lists of neighboring nodes. These
+methods read the graph without changing it:
+
+| Method | Returns | Description |
+|--------|---------|-------------|
+| `bfs(start)` | `list<K>` | Nodes reachable from `start`, in breadth-first order |
+| `dfs(start)` | `list<K>` | Nodes reachable from `start`, in depth-first order |
+| `shortestPath(start, end)` | `list<K>\|null` | Shortest unweighted path, including both endpoints; `null` when unreachable |
+| `topologicalSort()` | `list<K>` | Topological ordering; raises an error if the graph contains a cycle |
+
+These are the method forms of the [graph functions](#collections-module).
+Neighbor-list order determines traversal order when several nodes are reachable.
 
 ---
 
@@ -758,7 +861,10 @@ Graph and tree algorithms:
 - `shortestPath(graph, start, end)` - unweighted BFS shortest path; returns node list or `null`
 
 `graph` is a `dict` mapping each node to its list of neighbors (adjacency list).
+Each function also has a dictionary method form with the graph argument
+omitted, such as `graph.bfs(start)`.
 
+<!-- doctest:run -->
 ```gb
 import collections;
 import io;
@@ -774,6 +880,23 @@ io.println("${collections.bfs(graph, "a")}");              # ["a", "b", "c", "d"
 io.println("${collections.dfs(graph, "a")}");              # ["a", "b", "d", "c"]
 io.println("${collections.topologicalSort(graph)}");       # ["a", "b", "c", "d"]
 io.println("${collections.shortestPath(graph, "a", "d")}"); # ["a", "b", "d"]
+io.println(graph.bfs("a") == collections.bfs(graph, "a"));
+io.println(graph.dfs("a") == collections.dfs(graph, "a"));
+io.println(graph.topologicalSort() == collections.topologicalSort(graph));
+io.println(graph.shortestPath("a", "d") == collections.shortestPath(graph, "a", "d"));
+io.println(graph.shortestPath("d", "a"));
+```
+
+```text
+["a", "b", "c", "d"]
+["a", "b", "d", "c"]
+["a", "b", "c", "d"]
+["a", "b", "d"]
+true
+true
+true
+true
+null
 ```
 
 Lazy helpers:
@@ -855,23 +978,31 @@ let firstThreeMultiplesOf7 = streams.of(collections.range(1, 100))
 io.println(firstThreeMultiplesOf7);  # [7, 14, 21]
 ```
 
-Use a C-style `for` loop when you need the counter as an index:
+For loops that need an element index, see [control flow](../04-control-flow.md).
 
-```gb
-let users = [
-    {"name": "Ada", "score": 10},
-    {"name": "Grace", "score": 12},
-];
+## Sharing mutable collections
 
-for (let int i = 0; i < users.length(); i++) {
-    io.println("${i}: ${users[i]["name"]}");
-}
-```
+`deque.Deque`, `lrucache.LruCache`, and `priorityq.PriorityQueue` do not
+synchronize access to their mutable fields. Keep each instance local to one
+task or request, or give one owner exclusive access and communicate with it
+through channels. A shared LRU cache also mutates on reads: `get` changes
+recency and statistics, and expiry checks can remove entries.
+
+Use [`store.Store`](05-async.md#sharing-state-safely-storestore) for a shared
+mutable map across tasks or requests. It copies values in and out and
+provides atomic operations such as `incr`, `getOrSet`, and `update`.
+Separate `get` and `set` calls do not form an atomic read-modify-write;
+use `update` when another task could write between them. Storing a queue or
+cache object in a Store does not synchronize accesses through existing
+references to that object, and Store does not supply their queue or eviction
+policies.
 
 ## `deque.Deque<T>` (1.6.0)
 
 A double-ended queue with amortised O(1) push / pop at both ends.
 Backed by a ring buffer that doubles in capacity when full.
+
+For concurrent use, see [Sharing mutable collections](#sharing-mutable-collections).
 
 ```gb
 import deque;
@@ -949,6 +1080,8 @@ A least-recently-used cache backed by a doubly-linked list and a
 dict for O(1) `get`, `put`, and eviction. Optional time-to-live
 expires entries lazily on access.
 
+For concurrent use, see [Sharing mutable collections](#sharing-mutable-collections).
+
 ```gb
 import lrucache;
 import io;
@@ -1023,6 +1156,8 @@ log.info("cache hit ratio: " + (ratio as string));
 
 A binary min-heap-backed priority queue. The smallest-by-order
 element is always at the head; `pop()` and `peek()` return it.
+
+For concurrent use, see [Sharing mutable collections](#sharing-mutable-collections).
 
 ```gb
 import priorityq;
@@ -1111,10 +1246,12 @@ io.println(topK([5, 2, 9, 1, 7, 3, 8, 4, 6], 3));   # [7, 8, 9]
 
 `seq.stream(source)` wraps any iterable (list, set, range, or
 generator) in a lazy, single-use fluent pipeline. Intermediate
-operations build a generator chain and run nothing; a terminal
-operation pulls values through the whole pipeline once, so no
-intermediate lists are materialised. This makes long chains and
-huge or infinite sources cheap.
+operations such as `map`, `filter`, and `take` build a generator chain
+without consuming input. A terminal operation pulls values through that
+chain without intermediate lists. `sorted` and `sortedBy` are exceptions:
+they immediately consume and buffer all upstream values. Use lazy transforms
+and bounded terminal operations for huge or infinite sources; sorting needs
+finite input.
 
 ```gb
 import seq;
@@ -1136,9 +1273,31 @@ constructor behind `seq.stream`.
 
 **Intermediate** (lazy, return a new `Stream`): `map(fn)`,
 `filter(fn)`, `flatMap(fn)`, `take(n)`, `drop(n)`, `takeWhile(fn)`,
-`dropWhile(fn)`, `distinct()`, `peek(fn)`, `sorted(compare?)`,
-`sortedBy(keySelector, descending?)`. `sorted` / `sortedBy` buffer the
-pipeline (they must see every element before yielding).
+`dropWhile(fn)`, `distinct()`, `peek(fn)`.
+
+**Buffering** (immediately consume input, return a new `Stream`):
+`sorted(compare?)`, `sortedBy(keySelector, descending?)`. Upstream callbacks
+run during the sorting call, before a later terminal operation:
+
+<!-- doctest:run -->
+```gb
+import io;
+import seq;
+
+let pipeline = seq.stream([3, 1]).peek(func(any value): void {
+    io.println(value);
+});
+let ordered = pipeline.sorted();
+io.println("sorting complete");
+io.println(ordered.toList());
+```
+
+```text
+3
+1
+sorting complete
+[1, 3]
+```
 
 **Terminal** (consume the pipeline): `toList()`, `toSet()`,
 `forEach(fn)`, `count()`, `reduce(initial, fn)`, `first()`,

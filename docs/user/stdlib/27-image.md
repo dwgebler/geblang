@@ -30,7 +30,7 @@ img.rect(10, 10, 80, 40, {"fill": "#3366ff"})
 img.save("out.png", "png");
 ```
 
-For QR codes and barcodes, see the [barcode](barcode.html) module, which
+For QR codes and barcodes, see the [barcode](39-barcode.md) module, which
 returns ordinary `Image` values.
 
 ## Factories

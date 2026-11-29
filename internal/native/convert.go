@@ -45,8 +45,10 @@ type ConversionContext struct {
 	ClassDeserializer ClassDeserializerFunc
 	ClassFields       ClassFieldsFunc
 	StreamWriter      func(runtime.Value, []byte) (int, error)
-	jsonStream        *jsonStreamState
-	jsonPath          []unsafe.Pointer
+	// SortKeys writes dict keys in sorted order instead of insertion order.
+	SortKeys   bool
+	jsonStream *jsonStreamState
+	jsonPath   []unsafe.Pointer
 }
 
 const maxJSONDepth = 512
@@ -519,6 +521,13 @@ func encodeJSONValueInto(ctx ConversionContext, buf *bytes.Buffer, value runtime
 			buf.WriteByte('}')
 			return nil
 		}
+		if !ctx.SortKeys {
+			if err := encodeJSONDictInOrder(ctx, buf, v); err != nil {
+				return err
+			}
+			buf.WriteByte('}')
+			return nil
+		}
 		// Direct-encode fast path: when the entries iterate in
 		// non-decreasing key order (always true for parsed JSON that
 		// came from a prior alphabetical stringify), emit them without
@@ -575,20 +584,71 @@ func encodeJSONValueInto(ctx ConversionContext, buf *bytes.Buffer, value runtime
 		buf.WriteByte('}')
 		return nil
 	case *runtime.Instance:
-		converted, err := instanceToSerializable(ctx, v, func(x runtime.Value) (any, error) { return ValueToJSONCtx(ctx, x) })
-		if err != nil {
-			return err
-		}
-		encoder := json.NewEncoder(buf)
-		encoder.SetEscapeHTML(false)
-		if err := encoder.Encode(converted); err != nil {
-			return err
-		}
-		buf.Truncate(buf.Len() - 1)
-		return nil
+		return encodeJSONInstance(ctx, buf, v)
+	case runtime.DateTimeInstant:
+		return encodeJSONString(buf, instantTime(v).Format(time.RFC3339Nano))
 	default:
 		return fmt.Errorf("json.stringify does not support %s", v.TypeName())
 	}
+}
+
+func encodeJSONDictInOrder(ctx ConversionContext, buf *bytes.Buffer, v runtime.Dict) error {
+	var encodeErr error
+	i := 0
+	v.ForEachEntry(func(_ string, entry runtime.DictEntry) bool {
+		key, isStr := entry.Key.(runtime.String)
+		if !isStr {
+			encodeErr = fmt.Errorf("json.stringify only supports dicts with string keys")
+			return false
+		}
+		if i > 0 {
+			buf.WriteByte(',')
+		}
+		i++
+		if encodeErr = encodeJSONString(buf, key.Value); encodeErr != nil {
+			return false
+		}
+		buf.WriteByte(':')
+		encodeErr = encodeJSONValueInto(ctx, buf, entry.Value)
+		return encodeErr == nil
+	})
+	return encodeErr
+}
+
+// encodeJSONInstance writes __serialize's result, or the public fields sorted by name.
+func encodeJSONInstance(ctx ConversionContext, buf *bytes.Buffer, instance *runtime.Instance) error {
+	if instance == nil {
+		buf.WriteString("null")
+		return nil
+	}
+	if value, called, err := invokeInstanceSerialize(ctx, instance); err != nil {
+		return err
+	} else if called {
+		return encodeJSONValueInto(ctx, buf, value)
+	}
+	fields := instance.SnapshotFields()
+	names := make([]string, 0, len(fields))
+	for name := range fields {
+		if !strings.HasPrefix(name, "_") {
+			names = append(names, name)
+		}
+	}
+	sort.Strings(names)
+	buf.WriteByte('{')
+	for i, name := range names {
+		if i > 0 {
+			buf.WriteByte(',')
+		}
+		if err := encodeJSONString(buf, name); err != nil {
+			return err
+		}
+		buf.WriteByte(':')
+		if err := encodeJSONValueInto(ctx, buf, fields[name]); err != nil {
+			return err
+		}
+	}
+	buf.WriteByte('}')
+	return nil
 }
 
 // encodeJSONString writes a JSON-quoted string directly into buf.
@@ -741,6 +801,8 @@ func ValueToJSONCtx(ctx ConversionContext, value runtime.Value) (any, error) {
 		return items, nil
 	case *runtime.Instance:
 		return instanceToSerializable(ctx, value, func(x runtime.Value) (any, error) { return ValueToJSONCtx(ctx, x) })
+	case runtime.DateTimeInstant:
+		return instantTime(value).Format(time.RFC3339Nano), nil
 	default:
 		return nil, fmt.Errorf("json.stringify does not support %s", value.TypeName())
 	}
@@ -856,6 +918,8 @@ func ValueToTOMLCtx(ctx ConversionContext, value runtime.Value) (any, error) {
 		return items, nil
 	case *runtime.Instance:
 		return instanceToSerializable(ctx, value, func(x runtime.Value) (any, error) { return ValueToTOMLCtx(ctx, x) })
+	case runtime.DateTimeInstant:
+		return instantTime(value).Format(time.RFC3339Nano), nil
 	default:
 		return nil, fmt.Errorf("toml.stringify does not support %s", value.TypeName())
 	}
@@ -915,6 +979,8 @@ func ValueToYAMLCtx(ctx ConversionContext, value runtime.Value) (any, error) {
 		return items, nil
 	case *runtime.Instance:
 		return instanceToSerializable(ctx, value, func(x runtime.Value) (any, error) { return ValueToYAMLCtx(ctx, x) })
+	case runtime.DateTimeInstant:
+		return instantTime(value).Format(time.RFC3339Nano), nil
 	default:
 		return nil, fmt.Errorf("yaml.stringify does not support %s", value.TypeName())
 	}
@@ -1058,4 +1124,53 @@ func ParseLineNumberFromMessage(message string) int64 {
 		return 0
 	}
 	return line
+}
+
+// orderedStringEntries returns a dict's string keys and values in insertion order, or sorted when ctx.SortKeys is set.
+func orderedStringEntries(ctx ConversionContext, dict runtime.Dict, label string) ([]string, []runtime.Value, error) {
+	keys := make([]string, 0, dict.Len())
+	byKey := make(map[string]runtime.Value, dict.Len())
+	var keyErr error
+	dict.ForEachEntry(func(_ string, entry runtime.DictEntry) bool {
+		key, ok := entry.Key.(runtime.String)
+		if !ok {
+			keyErr = fmt.Errorf("%s only supports dicts with string keys", label)
+			return false
+		}
+		keys = append(keys, key.Value)
+		byKey[key.Value] = entry.Value
+		return true
+	})
+	if keyErr != nil {
+		return nil, nil, keyErr
+	}
+	if ctx.SortKeys {
+		sort.Strings(keys)
+	}
+	values := make([]runtime.Value, len(keys))
+	for i, key := range keys {
+		values[i] = byKey[key]
+	}
+	return keys, values, nil
+}
+
+// publicFieldsDict holds an instance's public fields, sorted by name, as a dict.
+func publicFieldsDict(instance *runtime.Instance) runtime.Dict {
+	fields := instance.SnapshotFields()
+	names := make([]string, 0, len(fields))
+	for name := range fields {
+		if !strings.HasPrefix(name, "_") {
+			names = append(names, name)
+		}
+	}
+	sort.Strings(names)
+	entries := make(map[string]runtime.DictEntry, len(names))
+	order := make([]string, 0, len(names))
+	for _, name := range names {
+		key := runtime.String{Value: name}
+		dk := DictKey(key)
+		entries[dk] = runtime.DictEntry{Key: key, Value: fields[name]}
+		order = append(order, dk)
+	}
+	return runtime.DictFromEntries(entries, &order)
 }

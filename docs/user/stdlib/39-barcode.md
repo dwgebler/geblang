@@ -1,6 +1,6 @@
 # Barcodes and QR Codes (`barcode`)
 
-Generates QR codes and other barcodes as [`image.Image`](image.html)
+Generates QR codes and other barcodes as [`image.Image`](27-image.md)
 values. No system library is required. Because the result is an ordinary
 image, it can be saved, resized, drawn on, or pasted onto another image.
 
@@ -69,7 +69,7 @@ When `width` or `height` is given, the code is drawn at the largest whole
 `scale` that fits and centred on a canvas of exactly that size, so
 modules stay crisp. A size too small to hold the code throws
 `RuntimeError`, as does a result larger than 16384 pixels on a side. Colors use the same forms as the
-[image module](image.html#colors); `"transparent"` is allowed as a
+[image module](27-image.md#colors); `"transparent"` is allowed as a
 background.
 
 Format-specific options:

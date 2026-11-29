@@ -10,6 +10,7 @@ import {
     TransportKind,
 } from 'vscode-languageclient/node';
 import { activateGebweb } from './gebweb';
+import { buildInvocation, resolveExecutablePath, toWslPath, usesWsl } from './execution';
 
 let client: LanguageClient | undefined;
 let lspProcess: cp.ChildProcess | undefined;
@@ -30,31 +31,6 @@ function geblangExecutablePath(): string {
 
 function executionMode(): string {
     return vscode.workspace.getConfiguration('geblang').get<string>('executionMode', 'auto');
-}
-
-// \\wsl.localhost\<distro>\home\... (or legacy \\wsl$\) -> /home/...
-function wslUncToPosix(p: string): string | undefined {
-    const match = /^\\\\wsl(?:\$|\.localhost)?\\[^\\]+\\(.+)$/.exec(p);
-    return match ? '/' + match[1].replace(/\\/g, '/') : undefined;
-}
-
-function resolveExecutablePath(raw: string): string {
-    return wslUncToPosix(raw) ?? raw;
-}
-
-// Windows-side file path (WSL UNC or C:\ drive) to its in-WSL form, for arguments passed into wsl.exe.
-function toWslPath(p: string): string {
-    const unc = wslUncToPosix(p);
-    if (unc) {
-        return unc;
-    }
-    const drive = /^([a-zA-Z]):[\\/]?(.*)$/.exec(p);
-    if (drive) {
-        const rest = drive[2].replace(/\\/g, '/');
-        const mount = `/mnt/${drive[1].toLowerCase()}`;
-        return rest ? `${mount}/${rest}` : mount;
-    }
-    return p;
 }
 
 // LSP runs inside WSL: strip the wsl authority+distro URI prefix outbound, restore it inbound so returned locations open on the Windows host.
@@ -80,14 +56,7 @@ function protocol2CodeUri(value: string): vscode.Uri {
 }
 
 function shouldUseWsl(exe: string): boolean {
-    const mode = executionMode();
-    if (mode === 'wsl') {
-        return true;
-    }
-    if (mode === 'native') {
-        return false;
-    }
-    return process.platform === 'win32' && exe.startsWith('/');
+    return usesWsl(exe, executionMode(), process.platform);
 }
 
 function spawnArgs(subcommand: string, overrideExecutable?: string): { command: string; args: string[] } {
@@ -98,13 +67,10 @@ function spawnArgs(subcommand: string, overrideExecutable?: string): { command: 
     return { command: exe, args: [subcommand] };
 }
 
-// Spawn a geblang subcommand with --tcp and return the address it prints to
-// stdout. The server prints "IP:PORT\n" so that the caller connects to the
-// correct interface - important for WSL2 where the server's 127.0.0.1 is not
-// the same loopback as the Windows host's 127.0.0.1.
 function spawnTcpServer(command: string, args: string[]): Promise<{ host: string; port: number; childProcess: cp.ChildProcess }> {
     return new Promise((resolve, reject) => {
-        const childProcess = cp.spawn(command, [...args, '--tcp'], { stdio: ['ignore', 'pipe', 'pipe'] });
+        const serverHost = vscode.workspace.getConfiguration('geblang').get<string>('serverHost', '127.0.0.1');
+        const childProcess = cp.spawn(command, [...args, '--tcp', '--host', serverHost], { stdio: ['ignore', 'pipe', 'pipe'] });
         let buf = '';
         childProcess.stdout!.on('data', (chunk: Buffer) => {
             buf += chunk.toString();
@@ -113,7 +79,7 @@ function spawnTcpServer(command: string, args: string[]): Promise<{ host: string
                 const addr = buf.slice(0, nl).trim();
                 const lastColon = addr.lastIndexOf(':');
                 if (lastColon !== -1) {
-                    const host = addr.slice(0, lastColon);
+                    const host = addr.slice(0, lastColon).replace(/^\[(.*)\]$/, '$1');
                     const port = parseInt(addr.slice(lastColon + 1), 10);
                     if (!isNaN(port)) {
                         resolve({ host, port, childProcess });
@@ -236,7 +202,7 @@ export function activate(context: vscode.ExtensionContext): void {
         vscode.commands.registerCommand('geblang.runFile', () => runCurrentFile()),
         vscode.commands.registerCommand('geblang.openRepl', () => openRepl()),
         vscode.commands.registerCommand('geblang.runDoctor', () => runInTerminal('doctor', ['doctor'])),
-        vscode.commands.registerCommand('geblang.buildProject', () => runInTerminal('build', ['build'])),
+        vscode.commands.registerCommand('geblang.buildProject', () => buildProject()),
         vscode.commands.registerCommand('geblang.cleanCache', () => runInTerminal('cache clean', ['cache', 'clean'])),
         vscode.commands.registerCommand('geblang.restartLanguageServer', async () => {
             // Kill the running LSP subprocess and start a fresh one. Useful
@@ -301,7 +267,7 @@ export function activate(context: vscode.ExtensionContext): void {
     // ---- Restart LSP and refresh status bar when config changes ----
     context.subscriptions.push(
         vscode.workspace.onDidChangeConfiguration(async e => {
-            if (!e.affectsConfiguration('geblang.executablePath') && !e.affectsConfiguration('geblang.executionMode')) {
+            if (!e.affectsConfiguration('geblang.executablePath') && !e.affectsConfiguration('geblang.executionMode') && !e.affectsConfiguration('geblang.serverHost')) {
                 return;
             }
             updateStatusBar();
@@ -344,6 +310,49 @@ function openRepl(): void {
         terminal.sendText(quote(exe));
     }
     terminal.show();
+}
+
+async function buildProject(): Promise<void> {
+    const folders = vscode.workspace.workspaceFolders;
+    if (!folders || folders.length === 0) {
+        vscode.window.showErrorMessage('Geblang: open a workspace folder to build.');
+        return;
+    }
+    const folder = folders.length === 1 ? folders[0] : await vscode.window.showWorkspaceFolderPick({
+        placeHolder: 'Select the package folder to build',
+    });
+    if (!folder) {
+        return;
+    }
+    const entry = await vscode.window.showInputBox({
+        title: 'Build Project: entry module',
+        prompt: 'Module exporting main(), relative to the selected package (for example, app.main)',
+        placeHolder: 'app.main',
+        validateInput: value => value.trim() ? undefined : 'Enter an entry module.',
+    });
+    if (entry === undefined) {
+        return;
+    }
+    const exe = geblangExecutablePath();
+    const useWsl = shouldUseWsl(exe);
+    const output = await vscode.window.showInputBox({
+        title: 'Build Project: output path',
+        prompt: 'Executable path, relative to the package folder or absolute in the build environment',
+        value: process.platform === 'win32' && !useWsl ? 'build/app.exe' : 'build/app',
+        validateInput: value => value.trim() ? undefined : 'Enter an output path.',
+    });
+    if (output === undefined) {
+        return;
+    }
+    try {
+        const invocation = buildInvocation(exe, folder.uri.fsPath, entry, output, useWsl);
+        const execution = new vscode.ProcessExecution(invocation.command, invocation.args, { cwd: invocation.cwd });
+        const task = new vscode.Task({ type: 'geblang', task: 'build' }, folder, 'Build Project', 'Geblang', execution);
+        task.group = vscode.TaskGroup.Build;
+        await vscode.tasks.executeTask(task);
+    } catch (error) {
+        vscode.window.showErrorMessage(`Geblang: build failed to start: ${error instanceof Error ? error.message : String(error)}`);
+    }
 }
 
 function runInTerminal(label: string, args: string[]): void {

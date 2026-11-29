@@ -4,6 +4,7 @@ import (
 	"math/big"
 	"strconv"
 	"strings"
+	"time"
 
 	"geblang/internal/runtime"
 )
@@ -14,6 +15,15 @@ func ConvertParsedNumbers(value runtime.Value, declared string) runtime.Value {
 	switch declared {
 	case "int", "float", "decimal":
 		return convertParsedNumber(value, declared)
+	}
+	// The declared name may carry an import alias (dt.Instant), which cannot be resolved here.
+	if declared == "Instant" || strings.HasSuffix(declared, ".Instant") {
+		if text, ok := value.(runtime.String); ok {
+			if parsed, err := time.Parse(time.RFC3339Nano, text.Value); err == nil {
+				return instantFromTime(parsed)
+			}
+		}
+		return value
 	}
 	if strings.HasSuffix(declared, "[]") {
 		return convertParsedList(value, strings.TrimSuffix(declared, "[]"))

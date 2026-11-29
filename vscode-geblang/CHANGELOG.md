@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.7.2
+
+- Build Project prompts for the entry module and output path, and builds in the selected workspace folder, including Windows-to-WSL paths.
+
+- Bind WSL language and debug servers to loopback by default. Use `geblang.serverHost` to select another interface explicitly.
+
 ## 1.7.1
 
 - Test Explorer and the "Run all tests" code lens recognise every test class

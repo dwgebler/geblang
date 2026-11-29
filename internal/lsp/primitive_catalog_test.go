@@ -28,6 +28,16 @@ func TestCatalogCoversPrimitiveMethods(t *testing.T) {
 	}
 }
 
+func TestCatalogCoversPrimitiveFields(t *testing.T) {
+	for typeName, fields := range native.PrimitiveFields {
+		for _, field := range fields {
+			if _, ok := primitiveMethods[typeName][field]; !ok {
+				t.Errorf("primitive field missing from LSP catalog: %s.%s", typeName, field)
+			}
+		}
+	}
+}
+
 // A catalogued primitive method must exist, or completion offers a call that fails.
 func TestCatalogHasNoPhantomPrimitiveMethods(t *testing.T) {
 	phantom := []string{}

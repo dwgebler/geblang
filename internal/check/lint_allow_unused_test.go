@@ -49,3 +49,16 @@ func TestAllowUnusedImportsTagLeavesOtherLintRulesActive(t *testing.T) {
 		t.Fatalf("expected the unreachable warning to remain, got %+v", diags)
 	}
 }
+
+func TestReflectNameLookupCountsAsImportUse(t *testing.T) {
+	source := "import math;\nimport web.router as rt;\nimport json;\nimport reflect as r;\nlet f = r.function(\"math.sqrt\");\nlet c = r.function(\"rt.fromApp\");\nlet s = \"json.parse\";\n"
+
+	diags := lintDiagnostics(t, source)
+
+	if hasDiag(diags, "unused-import", "import math is not used") || hasDiag(diags, "unused-import", "import web.router is not used") {
+		t.Fatalf("reflect lookups should count as uses: %+v", diags)
+	}
+	if !hasDiag(diags, "unused-import", "import json is not used") {
+		t.Fatalf("a plain string must not count as a use: %+v", diags)
+	}
+}

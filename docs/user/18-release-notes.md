@@ -11,6 +11,32 @@
 
 ### Fixed
 
+- Static checking recognizes locally declared descendants of a qualified
+  imported parent when cross-module class information is unavailable.
+- Immediate jobs and zero-delay or manual retries remain ready when the database
+  clock moves backward. Workers no longer finish draining with that work left
+  pending; delayed work keeps its schedule and ready-job age stays nonnegative.
+- LSP and DAP TCP servers bind to loopback by default. `--host` selects another
+  interface explicitly. CLI help now lists their TCP options, all formatter
+  options and the `--vm` alias.
+- The `io` handle functions accept a `streams.IOStream` (for example from
+  `streams.memory()`) in place of its handle, and the `streams` helpers
+  (`readAll`, `copy`, `copyN`, `limit`, `buffer`, `tee`) accept native `io`
+  handles. Other values raise `TypeError` instead of an internal reflection
+  error.
+- `geblang check` warns when `this.x(...)` names a field rather than a method;
+  call the stored value with `(this.x)(...)`.
+- `geblang check` no longer reports an import as unused when it is reached only
+  through a `reflect.function`, `reflect.class` or `reflect.module` name lookup.
+- On the VM, `reflect.function` and `reflect.class` with a name containing
+  more than one dot (`"web.http.Request"`) no longer fail to compile: a
+  function lookup returns `null` and a canonical class name resolves, as on the
+  evaluator.
+- Editor completion describes the low-level `async.sync`, `async.atomic` and
+  `async.channel` handle functions instead of labelling them internal.
+- `geblang help` lists every help topic, including `worker`, `resolve`, `bind`
+  and the new `licenses` topic (`geblang licenses --help`), and the build
+  summary line points to `geblang help build` for the full option list.
 - `pathlib.Path.isFile()` is true only for regular files. Devices, sockets and
   FIFOs were previously reported as files.
 - `schema.validate` and `schema.validator` enforce `minimum`, `maximum`,
@@ -48,6 +74,41 @@
   `null` as for a bad signature. Previously only the signature was checked.
   `opts.leewaySeconds` allows for clock skew and `opts.now` fixes the clock
   in tests.
+- Database rows convert by column type: `numeric`/`decimal` columns are
+  `decimal` (they were strings on PostgreSQL and MySQL), PostgreSQL `bytea`
+  is `bytes` (it was a string), date and timestamp columns are
+  `datetime.Instant` with their fractional seconds (they were strings), and
+  SQLite `BOOLEAN` columns are `bool`. MySQL booleans remain `int`. A
+  `datetime.Instant` can be passed as a query parameter.
+- An `Instant` used as text (interpolation, `as string`, printing,
+  templates) is its RFC 3339 form, and a `Duration` its `toString()` form;
+  values inside a printed list or dict keep the inspection form.
+  `json`/`yaml`/`toml.stringify` write an `Instant` as RFC 3339 (they
+  rejected it), and `parseAs` reads one back into an `Instant` field.
+- `datetime.Instant` and `datetime.Duration` keep fractions of a second
+  down to the nanosecond: an RFC 3339 string with a fraction keeps it, the
+  new `datetime.fromUnixMillis` and `fromUnixNanos` build sub-second
+  instants, and `diff`, `add`, `sub` and comparisons are exact.
+  `toUnixMillis()`/`toUnixNanos()` include the fraction, and `toString()`
+  shows it when present. Whole-second values behave and print as before.
+- A process that cannot be started (missing executable, missing working
+  directory) raises `IOError` from `sys.run`, `sys.start`, `process.run`,
+  `proc.spawn` and `ext.load`; it raised `RuntimeError`.
+- A task cancelled while waiting in `Semaphore.acquire()` stops with
+  `CancelledError`; it kept waiting and later took the permit, so the
+  permit leaked. `async.tasks.map` with a `concurrency` cap no longer starts
+  queued items after one has failed.
+- `json.stringify`, `yaml.stringify` and `toml.stringify` write dict keys in
+  insertion order, nested dicts included; they sorted them alphabetically.
+  Pass `{"sortKeys": true}` for the previous sorted output. Every JSON
+  producer follows the same order, including HTTP JSON responses and log
+  fields.
+- `json.stringify(value, {"indent": 2})` pretty-prints JSON (a space count
+  from 0 to 16, or an indent string such as `"\t"`).
+- `io.lock(handle, "shared")` works again: the optional lock mode
+  (`"exclusive"` or `"shared"`), and the optional headers argument of
+  `http.get`, `http.post` and `http.postJson`, were rejected by built-in
+  argument checking. `file.File.lock` and `tryLock` now take the mode too.
 - `reflect.parameters`, `reflect.returnClass` and `reflect.fields` resolve a
   class from a built-in module, such as `http.Request`, in their `class` and
   `elementClass` entries; they reported `null`. Code that treats every

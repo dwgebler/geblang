@@ -44,7 +44,7 @@ if (client.auth("secret")) {
 | `del(key)` | `int` | Delete one key |
 | `exists(key)` | `bool` | Return whether a key exists |
 | `expire(key, seconds)` | `bool` | Set a TTL |
-| `ttl(key)` | `int` | Return TTL seconds, or Redis negative sentinel values |
+| `ttl(key)` | `int` | Remaining time to live in seconds, or a negative status code (see below) |
 | `incr(key)` | `int` | Increment an integer counter |
 | `lpush(key, value)` / `rpush(key, value)` | `int` | Push to a list |
 | `lpop(key)` / `rpop(key)` | `any` | Pop from a list |
@@ -59,7 +59,7 @@ if (client.auth("secret")) {
 | `close()` | `void` | Close the TCP connection |
 
 `ttl(key)` returns the remaining time-to-live in seconds, or one of Redis's
-negative sentinels: `-2` if the key does not exist, and `-1` if the key exists
+negative status codes: `-2` if the key does not exist, and `-1` if the key exists
 but has no expiry set.
 
 ## Binary values

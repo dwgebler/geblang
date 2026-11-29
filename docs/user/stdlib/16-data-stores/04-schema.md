@@ -41,13 +41,28 @@ io.println(result["errors"]);
 
 ## Supported Schema Keys
 
-| Key | Description |
-|-----|-------------|
-| `type` | Expected type name. Use Geblang names such as `string`, `int`, `bool`, `dict`, `list`, or aliases `object`, `array`, and `number` |
-| `enum` | List of allowed scalar values |
-| `properties` | Dictionary of property schemas for object/dictionary values |
-| `required` | List of required property names when validating an object |
-| `items` | Schema for each item in a list |
+| Key | Applies to | Description |
+|-----|------------|-------------|
+| `type` | any | Expected type: a Geblang name (`string`, `int`, `float`, `decimal`, `bool`, `dict`, `list`), `null`, or the aliases `object` (dict), `array` (list) and `number` (any numeric type) |
+| `enum` | any | List of allowed values |
+| `nullable` | any | Also accept `null` in addition to the declared type |
+| `properties` | dict | Dictionary of property schemas |
+| `required` | dict | List of property names that must be present |
+| `items` | list | Schema applied to each element |
+| `minimum` | number | Inclusive lower bound |
+| `maximum` | number | Inclusive upper bound |
+| `minLength` | string | Minimum character count |
+| `maxLength` | string | Maximum character count |
+| `minItems` | list | Minimum element count |
+| `maxItems` | list | Maximum element count |
+
+A bound keyword applies only to values of its own kind, as in JSON Schema:
+`minimum` on a string or `maxLength` on a number is ignored. `minLength` and
+`maxLength` count characters the same way `string.length()` does. A bound
+that is not a number (or, for the length and item keywords, not a
+non-negative int) is reported as an error such as
+`$: schema.minimum must be a number`. A `type` name that is not listed above
+matches nothing.
 
 Examples:
 
@@ -103,9 +118,46 @@ io.println(validator.errors({"age": 36}));
 | `Validator.validate(value)` | `dict` | Validate and return `{valid, errors}` |
 | `Validator.isValid(value)` | `bool` | Return only whether validation passed |
 | `Validator.errors(value)` | `list<string>` | Return all validation errors |
-| `Validator.fieldErrors(value, field)` | `list<string>` | Return errors whose path starts with `$.field` |
+| `Validator.fieldErrors(value, field)` | `list<string>` | Errors for one top-level field, named without the `$.` prefix, with the path removed from each message |
 
-`fieldErrors` is useful in form handling:
+A complete example with several failing fields:
+
+<!-- doctest:run -->
+```gb
+import schema.validator as sv;
+import io;
+
+let userSchema = sv.of({
+    "type": "object",
+    "required": ["name", "email"],
+    "properties": {
+        "name":  {"type": "string", "minLength": 1},
+        "email": {"type": "string"},
+        "age":   {"type": "number", "minimum": 0},
+    },
+});
+
+let valid = {"name": "Ada", "email": "ada@example.com", "age": 37};
+io.println(userSchema.isValid(valid));
+
+let bad = {"name": "", "age": -1};
+io.println(userSchema.isValid(bad));
+io.println(userSchema.errors(bad));
+io.println(userSchema.fieldErrors(bad, "name"));
+```
+
+Output:
+
+```text
+true
+false
+["$.name: length 0 is below minLength 1", "$.email: required field is missing", "$.age: -1 is below minimum 0"]
+["length 0 is below minLength 1"]
+```
+
+In a request handler, check `isValid` first and return error details from
+`errors()` or `fieldErrors()` when validation fails. `fieldErrors` is useful in
+form handling:
 
 ```gb
 let errs = validator.fieldErrors({"age": "old"}, "age");

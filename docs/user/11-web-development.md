@@ -8,6 +8,23 @@ response, session, cache, and rendering primitives that framework authors can
 compose. Applications can use those primitives directly, and larger frameworks
 can layer conventions on top.
 
+Examples after the first section share this setup. Paste it above a fragment
+to run it:
+
+```gb
+import web.auth as auth;
+import web.http as wh;
+import web.router as router;
+import web.session as session;
+
+let app = router.newRouter();
+let api = router.group(app, "/api");
+let admin = router.group(app, "/admin");
+let editor = router.group(app, "/editor");
+let sessionStore = session.fileSessionStore("/tmp/app-sessions", 3600);
+string secret = "change-me";
+```
+
 ## Native Web Module
 
 ```gb
@@ -122,8 +139,8 @@ router.use(api, func(dict<string, any> request, dict<string, any> response): dic
 
 ## Concurrency And Shared State
 
-Geblang serves each request on its own lightweight goroutine, so requests run
-in parallel. This is what lets a Geblang server stay responsive under load, but
+Geblang serves each request in its own task, so requests run in parallel (see
+[Async and generators](09-async-generators.md)). This is what lets a Geblang server stay responsive under load, but
 it means you have to be deliberate about state that more than one request can
 touch at the same time.
 
@@ -369,25 +386,18 @@ router.get(app, "/page", func(dict<string, any> request): dict<string, any> {
 });
 ```
 
-For larger apps, keep templates as files and render them through the `template`
-module or a thin application wrapper. Geblang deliberately avoids requiring a
-custom template language for SSR.
+`ctx.render` uses the `template` module's syntax: `{{.title}}` inserts a value,
+with HTML escaping. See [Templates](stdlib/09-text.md#templates-template) for
+conditionals, loops, pipelines and escaping rules. For larger apps, keep
+templates as files and render them through the `template` module or a thin
+application wrapper.
 
-## Decorator Direction
+## Decorator Routing
 
-Decorator-driven routing and middleware let framework code register handlers
-from metadata:
-
-```gb
-@route("GET", "/users/:id")
-@loginRequired
-func showUser(dict<string, any> request): dict<string, any> {
-    ...
-}
-```
-
-Framework code should scan decorator metadata with `reflect` and register
-routes/middleware without new syntax.
+`web.router` can register a controller's routes and guards from decorator
+metadata, as an alternative to calling `router.get` and `router.before` for
+each route. The decorators are metadata only; `mount` and `mountWithOptions`
+read them with `reflect`.
 
 The building blocks are:
 
@@ -404,6 +414,7 @@ Example controller shape:
 
 ```gb
 import web.http as wh;
+import web.router as router;
 import web.session as session;
 
 let sessions = session.fileSessionStore("/tmp/app-sessions", 3600);
@@ -424,21 +435,26 @@ let api = router.group(app, "/api");
 router.mountWithOptions(api, UserController(), {"sessionStore": sessions});
 ```
 
-The goal is not to make decorators mandatory. Direct registration remains the
-lowest-level API and the best fit for small scripts.
+Decorators are optional. Direct registration remains the lowest-level API and
+the best fit for small scripts.
 
-`mountWithOptions` currently understands:
+`mountWithOptions` honours these decorators. Names are matched
+case-insensitively:
 
-- Route decorators: `@route("GET", "/path")`, plus verb aliases such as
-  `@get("/path")`, `@post("/path")`, `@put`, `@patch`, `@delete`, and
-  `@options` where supported by the parser/runtime path in use.
-- Auth decorators with a `sessionStore` option: `@loginRequired`,
-  `@requireAuth`, `@isGranted("role")`, `@requireRole("role")`, and
-  `@requirePermission("permission")`.
-- Named middleware decorators through the `middleware` option map.
-- Class-level prefix decorators such as `@prefix("/api")` are represented in
-  metadata, but grouping with `router.group` is the most explicit and portable
-  option today.
+| Decorator | Where | Effect |
+|-----------|-------|--------|
+| `@route("GET", "/path")` | method | Registers the method for that verb and path. |
+| `@get`, `@post`, `@put`, `@patch`, `@delete`, `@options` (`"/path"`) | method | Shorthand for `@route` with that verb. A method may carry several. |
+| `@prefix("/api")` (also `@routePrefix`, `@group`, `@controller`) | class | Prefixes every route in the controller, like `router.group`. |
+| `@loginRequired`, `@requireAuth` | class or method | `auth.requireAuth(sessionStore)`; needs the `sessionStore` option. |
+| `@isGranted("role")`, `@requireRole("role")` | class or method | `auth.requireRole(sessionStore, role)`; needs `sessionStore`. |
+| `@requirePermission("perm")` | class or method | `auth.requirePermission(sessionStore, perm)`; needs `sessionStore`. |
+| Any other name | class or method | Looked up in the `middleware` option map (a middleware value), then the `policies` map (a factory called with the decorator dict); ignored when absent from both. |
+| `@before("name")`, `@after("name")` / `@middleware("name")` | class | Runs the `middleware` map entry `name` before or after each handler. |
+| `@before`, `@after` / `@middleware` | method | Registers the method itself as router-wide before or after middleware. |
+
+`mount(router, controller)` is `mountWithOptions` with no options, so it
+registers routes and prefixes only.
 
 For custom policy decorators with arguments, a framework layer can read
 `reflect.decorators` directly and register the route however it wants. The

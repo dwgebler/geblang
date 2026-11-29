@@ -2,7 +2,7 @@
   "name": "vscode-geblang",
   "displayName": "Geblang",
   "description": "Geblang language support: highlighting, diagnostics, completion, formatting, testing and debugging",
-  "version": "1.7.1",
+  "version": "1.7.2",
   "publisher": "geblang",
   "license": "MIT",
   "icon": "images/icon.png",
@@ -270,6 +270,13 @@
           "default": "auto",
           "markdownDescription": "How the extension launches `geblang`. `auto` uses native execution except for Linux/WSL paths on Windows, `native` always runs the configured executable directly, and `wsl` runs it through `wsl.exe`."
         },
+        "geblang.serverHost": {
+          "type": "string",
+          "scope": "machine",
+          "default": "127.0.0.1",
+          "minLength": 1,
+          "markdownDescription": "Bind address for LSP and DAP TCP servers launched through WSL. Use the WSL interface address if localhost forwarding is disabled. Remote clients are unauthenticated; use a trusted interface or tunnel."
+        },
         "geblang.format.clean": {
           "type": "boolean",
           "default": false,
@@ -296,7 +303,8 @@
   "scripts": {
     "compile": "node build.mjs",
     "watch": "node build.mjs --watch",
-    "typecheck": "tsc -p ./ --noEmit"
+    "typecheck": "tsc -p ./ --noEmit",
+    "test": "node --test tests/execution.test.mjs"
   },
   "devDependencies": {
     "@types/vscode": "^1.80.0",

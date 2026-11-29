@@ -1,0 +1,9 @@
+import test;
+import jobs_clock_probe;
+
+class JobsClockTest extends test.Test {
+    @test
+    func immediateWorkSurvivesDatabaseClockRollback(): void {
+        jobs_clock_probe.verify();
+    }
+}

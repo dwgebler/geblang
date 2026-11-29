@@ -1,0 +1,53 @@
+/**
+ * @title Cancelling a task that waits for a semaphore permit
+ * @summary A cancelled task blocked in Semaphore.acquire stops with
+ * CancelledError and never takes the permit later; tasks.map with a
+ * concurrency cap starts no further items once one has failed.
+ */
+import test;
+import async;
+import async.sync as sync;
+import async.tasks as tasks;
+import async.atomic as atomic;
+import sys;
+
+class TaskCancelSlotWaitTest extends test.Test {
+    @test
+    func cancelledWaiterDoesNotTakeThePermit(): void {
+        let gate = sync.Semaphore(1);
+        gate.acquire();
+        let waiter = async.run(func(): string {
+            gate.acquire();
+            return "acquired";
+        });
+        sys.sleep(30);
+        async.cancel(waiter);
+        this.assertThrowsOf(func(): void { await waiter; }, "CancelledError");
+        gate.release();
+        sys.sleep(30);
+        this.assertTrue(gate.tryAcquire());
+    }
+
+    @test
+    func mapStartsNothingAfterAFailure(): void {
+        for (int round in range(1, 5)) {
+            let failedYet = atomic.AtomicBool(false);
+            let ranAfter = atomic.AtomicInt(0);
+            this.assertThrowsOf(func(): void {
+                tasks.map([1, 2, 3, 4, 5, 6], func(int n): int {
+                    if (failedYet.load()) {
+                        ranAfter.add(1);
+                    }
+                    if (n == 1) {
+                        failedYet.store(true);
+                        throw ValueError("boom");
+                    }
+                    sys.sleep(10);
+                    return n;
+                }, {"concurrency": 1});
+            }, "ValueError");
+            sys.sleep(100);
+            this.assertEquals(0, ranAfter.load());
+        }
+    }
+}

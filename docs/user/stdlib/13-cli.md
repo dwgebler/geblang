@@ -26,9 +26,67 @@ if (opts["verbose"] as bool) {
 }
 ```
 
+### Choosing an argument parser
+
+| API | Use it when |
+|-----|-------------|
+| `cli.parseArgs(argv, spec)` | The default for scripts: a spec dict in, a result dict out, including `validate` callbacks. |
+| `cli.command` builders | You want a reusable command object with chained option definitions and generated help text. See [below](#clicommand---command-builders). |
+| `args.parse(argv, spec)` | You want the native parser without the `cli` module; same spec and result, but no `validate` callbacks. |
+
+### Option spec
+
+Each key of the spec dict is an option name (`--name` on the command line),
+and its value is a dict of settings:
+
+| Key | Default | Meaning |
+|-----|---------|---------|
+| `type` | `"string"` | `"string"`, `"int"`, `"float"` or `"bool"`. A `bool` option takes no value: `--verbose` sets it to `true`. |
+| `short` | none | One-letter alias, written `-n`. |
+| `default` | zero value | Value when the option is absent. |
+| `required` | `false` | Report an error when the option is absent. |
+| `help` | `""` | Description shown by `cli.help`. |
+| `min`, `max`, `choices`, `validate` | none | Checks on the parsed value; see [Validation rules](#nullable-input-and-typed-prompts) below. |
+
+Values may be written `--name value` or `--name=value`. Everything after `--`
+is positional, even when it starts with `-`.
+
+### Result
+
+`parseArgs` never throws for bad input. It returns a dict with one entry per
+option, the positional arguments as a list under `"_"`, and `"error"`: `null`
+on success, otherwise a message describing the first problem found (a
+missing required option, an unknown option, a value that does not parse, or a
+failed check). Check `error` before using the values:
+
+<!-- doctest:run -->
+```gb
+import cli;
+import io;
+
+let spec = {
+    "name": {"type": "string", "short": "n", "required": true},
+    "count": {"type": "int", "default": 1, "max": 5},
+};
+let ok = cli.parseArgs(["-n", "Ada", "--count=3", "notes.txt"], spec);
+io.println(ok);
+let bad = cli.parseArgs(["--count", "9"], spec);
+io.println(bad["error"]);
+```
+
+```text
+{"_": ["notes.txt"], "count": 3, "error": null, "name": "Ada"}
+required option --name is missing
+```
+
+When `error` is set, the other entries are unreliable: a missing option holds
+its zero value (`""`, `0`, `false`), a value that does not parse holds the
+zero value too, and a value that fails a check keeps what was typed.
+
 `cli.help(name, spec)` returns usage text for the program `name`, derived from
 the spec. The low-level `args.parse(argv, spec)` and `args.help(name, spec)`
-functions provide the same interface without the interactive features.
+functions take the same spec and return the same result, without the
+interactive features or the `validate` callback.
 
 ## Interactive prompts
 
@@ -385,6 +443,18 @@ bar.finish("done");
 | `set(value)` | Set the current count to `value` and redraw. |
 | `updateLabel(label)` | Change the trailing label and redraw. |
 | `finish(finalMessage = "")` | Clear the line; optionally print a final message. |
+
+### Low-level drawing functions
+
+`Spinner` and `ProgressBar` are built on four `cli` functions that draw one
+frame to stderr. Use them directly only when you manage the loop yourself:
+
+| Function | Description |
+|----------|-------------|
+| `cli.spinnerTick(frameIndex, message)` | Draw spinner frame `frameIndex` next to `message`; returns the next frame index. |
+| `cli.spinnerStop(finalMessage = "")` | Clear the spinner line, optionally printing a final message. |
+| `cli.progressRender(current, total, width = 30, label = "")` | Draw a progress bar for `current` of `total`. |
+| `cli.progressFinish(finalMessage = "")` | Clear the progress line, optionally printing a final message. |
 
 ## `cli.color` - ANSI terminal styling
 

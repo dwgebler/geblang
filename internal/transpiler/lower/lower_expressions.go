@@ -1492,7 +1492,9 @@ func (l *Lowerer) lowerCast(e *ast.CastExpression) {
 	fromAny := source != nil && source.Kind == types.KindAny
 	switch target.Kind {
 	case types.KindString:
-		if fromAny {
+		datetimeHandle := source != nil && source.Kind == types.KindClass &&
+			(source.Name == types.DateTimeInstantName || source.Name == types.DateTimeDurationName)
+		if fromAny || datetimeHandle {
 			l.emitAsHelper("AsString", e.Value)
 			return
 		}

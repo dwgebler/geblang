@@ -171,20 +171,27 @@ and `class`.
 
 ## Built-In Error Classes
 
-| Class | Description |
-|-------|-------------|
-| `Error` | Base class for all errors |
-| `RuntimeError` | General runtime failures |
-| `TypeError` | Runtime type mismatches, including operands, casts, typed boundaries, and index types |
-| `ValueError` | Invalid values, including malformed conversions and out-of-range indices |
-| `IOError` | File and network I/O errors |
-| `ParseError` | Parsing failures |
-| `MatchError` | Non-exhaustive match |
-| `AssertionError` | Failed `assert(...)` (1.6.0) |
-| `ImmutableError` | Mutation of a frozen value (whole-class `@immutable`, `@dataclass(frozen: true)`, or a set-once field after construction) (1.12.0) |
-| `FatalError` | Unrecoverable fault; never caught (1.7.0) |
+| Class | Parent | Description |
+|-------|--------|-------------|
+| `Error` | none | Base class for all catchable errors |
+| `RuntimeError` | `Error` | General runtime failures |
+| `TypeError` | `Error` | Runtime type mismatches, including operands, casts, typed boundaries, and index types |
+| `ValueError` | `Error` | Invalid values, including malformed conversions and out-of-range indices |
+| `IOError` | `Error` | File, network and operating-system failures, including a process that cannot be started |
+| `TimeoutError` | `IOError` | An operation passed its time limit, such as an HTTP client call |
+| `TlsError` | `IOError` | A TLS handshake or certificate failure |
+| `ParseError` | `Error` | Parsing failures |
+| `MatchError` | `Error` | Non-exhaustive match |
+| `AssertionError` | `Error` | Failed `assert(...)` |
+| `ImmutableError` | `Error` | Mutation of a frozen value (whole-class `@immutable`, `@dataclass(frozen: true)`, or a set-once field after construction) |
+| `PermissionError` | `Error` | A capability the program was not granted, such as FFI or process control without its `--allow-*` flag |
+| `CancelledError` | `RuntimeError` | Awaiting, or running inside, a task that was cancelled |
+| `FatalError` | none | Unrecoverable fault; never caught |
 
-## Catchable Errors vs FatalError (1.7.0)
+A `catch` clause matches the named class and everything under it, so
+`catch (IOError e)` also catches `TimeoutError` and `TlsError`.
+
+## Catchable Errors vs FatalError
 
 Errors come in two tiers:
 
@@ -193,8 +200,8 @@ Errors come in two tiers:
   error classes). This includes *implicit* runtime faults: division by
   zero, index out of range, key-not-found, conversion failures like
   `"abc".toInt()`, and null access. They are caught by `try`/`catch`
-  identically on the evaluator (`geblang test`) and the bytecode VM
-  (`geblang run` / `geblang build`).
+  the same way by `geblang run`, `geblang test` and `geblang build`
+  binaries.
 
 ```gb
 try {
@@ -224,7 +231,7 @@ signal, file-watch or server callback, that failure is raised as a
 awaits or consumes it, instead of stopping the whole program. Please report
 such errors; they indicate an interpreter bug.
 
-## The `assert` Builtin (1.6.0)
+## The `assert` Builtin
 
 `assert(cond)` and `assert(cond, message)` are top-level builtins that
 throw `AssertionError` when `cond` is `false`. They are the idiomatic
@@ -264,7 +271,7 @@ try {
 ### Disabling at runtime
 
 Both `geblang <script>` and `geblang build` accept a `--no-assert`
-flag that elides every `assert(...)` call site at compile time. With
+flag that removes every `assert(...)` call at compile time. With
 the flag set, **the condition and the message are not evaluated**, so
 the call has truly zero runtime cost (and any side effects inside the
 arguments are lost - assertions should never have side effects).
@@ -381,7 +388,7 @@ stack-overflow and other unrecoverable conditions surface as
 
 An error that escapes to the top level prints a classed header followed
 by one line per stack frame, identically on the evaluator and the
-bytecode VM (1.19.0):
+bytecode VM:
 
 ```
 uncaught ValueError: x too big: 7

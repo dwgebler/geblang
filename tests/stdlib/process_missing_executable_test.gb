@@ -1,0 +1,32 @@
+/**
+ * @title A process that cannot start raises IOError
+ * @summary A missing executable or an unusable working directory is an
+ * operating-system failure: sys.run, sys.start, process.run and proc.spawn
+ * raise IOError instead of returning a result.
+ */
+import test;
+import sys;
+import process;
+import proc;
+
+class ProcessMissingExecutableTest extends test.Test {
+    @test
+    func missingExecutableIsAnIOError(): void {
+        this.assertThrowsOf(func(): void { sys.run("geblang-no-such-binary", []); }, "IOError");
+        this.assertThrowsOf(func(): void { sys.start("geblang-no-such-binary", []); }, "IOError");
+        this.assertThrowsOf(func(): void { process.run("geblang-no-such-binary", []); }, "IOError");
+        this.assertThrowsOf(func(): void { proc.spawn("geblang-no-such-binary"); }, "IOError");
+    }
+
+    @test
+    func badWorkingDirectoryIsAnIOError(): void {
+        this.assertThrowsOf(func(): void {
+            sys.runWithOptions({"command": "sh", "args": ["-c", "true"], "cwd": "/geblang/no/such/dir"});
+        }, "IOError");
+    }
+
+    @test
+    func aFailingCommandStillReturnsItsCode(): void {
+        this.assertEquals(3, sys.run("sh", ["-c", "exit 3"])["code"]);
+    }
+}

@@ -234,6 +234,20 @@ func findDefinition(source, name string) int {
 	return -1
 }
 
+func primitiveMemberHover(source string, line, char int) string {
+	qualifier := selectorQualifier(source, line, char)
+	if qualifier == "" {
+		return ""
+	}
+	typ := receiverTypeAt(source, Position{Line: line, Character: char}, qualifier)
+	name := wordAtPosition(source, line, char)
+	doc, ok := primitiveMethods[typ][name]
+	if !ok {
+		return ""
+	}
+	return "```geblang\n" + primitiveMemberDetail(typ, name, doc) + "\n```\n\n" + doc.Doc
+}
+
 // hoverContent returns a markdown hover string for the word at the given position.
 func hoverContent(source string, line, char int) string {
 	word := wordAtPosition(source, line, char)

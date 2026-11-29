@@ -115,8 +115,8 @@ an optional `places`, default 0, and rounds half away from zero for
 `|a - b| <= max(relTol * max(|a|, |b|), absTol)`. The relative tolerance
 scales with the values, so comparing against zero needs an `absTol`:
 `(0.1f + 0.2f).isCloseTo(0.3f)` is `true`, `(0.0f).isCloseTo(1e-12f)` is
-`false` and `(0.0f).isCloseTo(1e-12f, 0, 1e-9)` is `true`. Primitive
-methods take positional arguments only. `decimal`
+`false` and `(0.0f).isCloseTo(1e-12f, absTol: 1e-9)` is `true`. Primitive
+methods take named arguments like any other call. `decimal`
 additionally has `format(scale)` and `toString(scale)` for
 fixed-scale rendering (a `decimal` is an exact value with no stored
 scale, so the default display shows up to 10 places with trailing zeros
@@ -185,27 +185,21 @@ exact types from silent precision loss:
 
 An integer literal written where a `float` or `decimal` is expected takes that
 type: `float f = 3;` stores the `float` `3`, and `return 2;` in a function
-declared `decimal` returns the `decimal` `2.0`. The same applies to a
-field assignment or default (`this.total = 0;` or `decimal total = 0;` on a
-`decimal` field, static fields included) and to an argument for a `float` or
-`decimal` parameter, positional or named in any order (`half(3)`,
-`half(k: 2, x: 3)`), including `parent(...)` and `parent.method(...)` calls, and
-to a parameter whose type is a generic `T` bound to `float` or `decimal`
-(`Box<float>(1)`, or `T` bound through an `extends Box<float>` clause). A
-negated literal such as `-1`, and a conditional whose branches are both literals
-(`on ? 1 : 2`), count as literals; a field default must be a plain or negated
-literal. Each branch of a conditional or `??` is typed on its own, so in
-`decimal total = paid ? amount : 0;` or `total = saved ?? 0;` only the literal
-branch converts, and an `int` variable in another branch is rejected as it would
-be on its own. When an overload takes an `int`, the `int` overload is chosen, and when
-several overloads need converting, the one needing the fewest conversions wins;
-a named argument is typed only when every overload agrees on its parameter type.
-Only literals are typed this way: an `int` variable passed or assigned where a
-`float` is declared is a `TypeError`. Literals are not typed for a variadic
-parameter, an enum method's parameter, or a named argument to a generic `T`
-parameter. Calls whose target is only known when the program runs (a closure
-value, or a function, constructor, method or `parent` call into another module)
-type literals the same way.
+declared `decimal` returns the `decimal` `2.0`. Only literals convert this way;
+an `int` variable assigned or passed where a `float` is declared is a
+`TypeError`.
+
+The details:
+
+| Situation | Behaviour |
+|-----------|-----------|
+| Where it applies | Declarations, `return`, field assignments and defaults (static fields too), and arguments to a `float`/`decimal` parameter, positional or named (`half(3)`, `half(k: 2, x: 3)`), including `parent(...)` and `parent.method(...)` |
+| Generic parameters | A `T` bound to `float` or `decimal` (`Box<float>(1)`, or through `extends Box<float>`) converts positional literals; a named argument to a `T` parameter does not |
+| What counts as a literal | `3`, a negated literal such as `-1`, and a conditional whose branches are both literals (`on ? 1 : 2`); a field default must be a plain or negated literal |
+| Mixed branches | Each branch of `?:` or `??` is typed on its own: in `decimal total = paid ? amount : 0;` only the `0` converts, and an `int` variable branch is rejected |
+| Overloads | An `int` overload wins when present; otherwise the overload needing the fewest conversions wins. A named argument converts only when every overload agrees on its type |
+| Not converted | Variadic parameters and enum method parameters |
+| Dynamic call targets | Closures and cross-module functions, constructors, methods and `parent` calls convert literals the same way |
 
 A literal typed as `float` is rounded to the nearest float, so
 `float f = 9007199254740993;` stores 2^53, the nearest float. A literal outside
@@ -593,14 +587,14 @@ name remains the canonical identifier for the kind. There is no
 
 The element-type bindings on `list<T>`, `dict<K,V>`, and `set<T>`
 are **preserved when the value flows through a typed declaration or
-parameter boundary** (since 1.0.2). The runtime attaches a reified
+parameter boundary**. The runtime attaches a reified
 tag that downstream `reflect.typeBindings` and `instanceof` checks
 can read:
 
 ```gb
 import reflect;
 
-let list<int> xs = [1, 2, 3];
+list<int> xs = [1, 2, 3];
 reflect.typeBindings(xs);    # {"T": "int"}
 xs instanceof list<int>;     # true
 xs instanceof list<string>;  # false
@@ -621,7 +615,7 @@ tagged ones, so both cases below hold:
 
 ```gb
 [1, "f", true] instanceof list<string | bool | int>;  # true
-xs instanceof list<int | string>;                   # true (since 1.5.1)
+xs instanceof list<int | string>;                   # true
 ```
 
 `dict<K,V>` exposes the tag as `{"K": "...", "V": "..."}`;
@@ -657,12 +651,12 @@ list<int> bad  = raw(["a", "b"]);    # TypeError: type error: cannot assign list
 When the mismatch is visible in the source, as in `sumInts(["a", "b"])` or
 `list<int> bad = ["a", "b"]`, the analyzer reports it before the program runs.
 
-The error message names the function (or variable) and describes both the
-expected and actual element types, e.g.:
+The error message names the function (or variable), the expected type and
+the first element that does not fit:
 
 ```
-sumInts expects list<int> for parameter 'items', got list<string>
-type error: cannot assign list<string> to list<int>
+sumInts expects list<int> for parameter 'items', got list (element at index 0 is string)
+type error: cannot assign list to list<int> (element at index 0 is string)
 ```
 
 If you need a custom error message you can inspect elements yourself before
@@ -732,7 +726,7 @@ let both = bytes.concat(raw, hex);             # join two byte sequences
 |--------|---------|-------------|
 | `length()` | `int` | Number of bytes (also available as the `.length` property) |
 | `isEmpty()` | `bool` | True when length is zero |
-| `get(int index)` | `int` | Byte value at position (0-255) |
+| `get(int index)` | `?int` | Byte value at position (0-255); negative indexes count from the end; `null` when out of range |
 | `contains(needle)` | `bool` | True if the byte value or byte sequence `needle` appears anywhere |
 | `toString()` | `string` | Decode as UTF-8; throws on invalid bytes |
 | `toHex()` | `string` | Lowercase hex representation |
@@ -795,12 +789,13 @@ import bytes;
 import io;
 
 let resp = http.get("https://example.com/data.bin");
-let body = bytes.fromString(resp["body"]);   # or use bodyBytes() on Response
+bytes body = resp.bytes();   # the raw body; resp.text() decodes it as UTF-8
 io.println(body.length());
 ```
 
-**Binary file I/O**: read/write binary files using the `io` module's binary
-helpers; the value in memory is `bytes`.
+**Binary file I/O**: read and write binary files with `io.readBytes(path)`,
+`io.writeBytes(path, data)` and `io.appendBytes(path, data)`; the value in
+memory is `bytes`. See [I/O](stdlib/01-io.md).
 
 ### bytes vs string summary
 
@@ -809,8 +804,8 @@ helpers; the value in memory is `bytes`.
 | Content | Valid UTF-8 text | Raw octets, any content |
 | Literal syntax | `"hello"` or `'hello'` | No literal; use `bytes.fromString` / `bytes.fromHex` |
 | Length | Characters (Unicode) | Octets |
-| Indexing | Not directly - use `.chars()` | `.get(i)` returns `int` (0-255) |
-| Concatenation | `+` operator | `bytes.concat([a, b])` |
+| Indexing | Not directly - use `.chars()` | `.get(i)` returns `?int` (0-255, or `null` out of range) |
+| Concatenation | `+` operator | `bytes.concat(a, b)` |
 | Conversion | `value as string` | `.toString()` (UTF-8 decode) / `.toHex()` / `.toBase64()` |
 
 ## Built-in object types
@@ -874,6 +869,28 @@ let xs = (1..5).toList();     # [1, 2, 3, 4, 5]
 list<int> ys = (1..5).toList();
 ```
 
+Ranges expose read-only `start`, `end`, and `step` fields, without parentheses.
+`end` is the written bound: included by `..` and excluded by `..<`.
+
+<!-- doctest:run -->
+```gb
+import io;
+
+range inclusive = 1..5;
+range exclusive = 1..<5;
+io.println([inclusive.start, inclusive.end, inclusive.step]);
+io.println([exclusive.start, exclusive.end, exclusive.step]);
+io.println(inclusive.toList());
+io.println(exclusive.toList());
+```
+
+```text
+[1, 5, 1]
+[1, 5, 1]
+[1, 2, 3, 4, 5]
+[1, 2, 3, 4]
+```
+
 For convenience, the top-level `range(int start, int end)` builtin (or
 `range(int start, int end, int step)`)
 returns the list directly without an intermediate `Range`:
@@ -892,7 +909,7 @@ of single-character entries:
 
 ```gb
 let letters = 'a'..'e';          # ["a", "b", "c", "d", "e"]
-let digits  = '0'..<'5';         # ["0", "1", "2", "3"]
+let digits  = '0'..<'5';         # ["0", "1", "2", "3", "4"]
 list<string> alphabet = 'a'..'z';   # works in a typed declaration too
 ```
 
@@ -960,8 +977,8 @@ a string with `TypeError`, reporting `expects int for parameter 'value'` rather
 than the unbound name `T`. Nested parameter types and element diagnostics also
 use the resolved bindings, such as `list<int>`.
 
-Call-site bindings also project through to instances the body constructs
-(1.16.0). A generic function returning a generic class reports the
+Call-site bindings also project through to instances the body constructs.
+A generic function returning a generic class reports the
 concrete types, whether T was inferred from an argument or passed
 explicitly:
 
@@ -1015,7 +1032,7 @@ io.println(t.isCorrectType(42));        # false
 ### Type parameters as values
 
 Inside generic code, a type parameter can be used anywhere a class reference
-is accepted (1.46.0). `T` evaluates to whatever it is bound to at runtime, so a
+is accepted. `T` evaluates to whatever it is bound to at runtime, so a
 generic helper can hand it to `json.parseAs`, `reflect`, or construct it:
 
 ```gb
@@ -1202,7 +1219,7 @@ Box<Base> b = Box<Sub>();   # static error: cannot assign Box<Sub> to Box<Base>
 
 func consume(Box<Base> b): void {}
 
-consume(Box<Sub>());        # runtime error: consume expects Box<Base> for parameter 'b'
+consume(Box<Sub>());        # static error: no matching overload for consume: got (Box<Sub>), expected (Box<Base>)
 ```
 
 This is the standard invariance rule. Without it, a function declared with
@@ -1327,8 +1344,7 @@ Without the constraint, calling methods on `T` is a type error because the
 compiler cannot verify that the method exists.
 
 Union constraints (`|`) mean the type must satisfy at least one branch.
-Intersection constraints (`&`, or a comma after `implements`) mean it must
-satisfy all of them:
+Intersection constraints (`&`) mean it must satisfy all of them:
 
 ```gb
 # T must implement Swimmer OR Runner
@@ -1336,9 +1352,10 @@ func move<T implements Swimmer | Runner>(T item): void {}
 
 # T must implement both Printable AND Persistable
 func persist<T implements Printable & Persistable>(T item): void {}
-
-func archive<T implements Printable & Persistable>(T item): void {}
 ```
+
+`<T implements Printable, Persistable>` is accepted as a shorthand for the
+`&` form; `geblang fmt` rewrites it to `&`.
 
 Constraint branches are not limited to interfaces. A primitive name
 (`string`, `int`, `float`, `bool`, `decimal`, `bytes`) is satisfied by that
@@ -1355,8 +1372,9 @@ pick(true);    # TypeError: type bool does not satisfy constraint string|int for
 ```
 
 When the constraint is not an interface, the `implements` keyword can be
-dropped - the bare form reads more naturally and means the same thing, on
-functions and classes alike:
+dropped: `<T string | int>` means the same as `<T implements string | int>`,
+on functions and classes alike. `geblang fmt` writes the `implements` form,
+which the examples here use:
 
 ```gb
 func pick<T implements string | int>(T v): T {

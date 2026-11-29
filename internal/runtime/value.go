@@ -147,19 +147,53 @@ type Bytes struct {
 func (v Bytes) TypeName() string { return "bytes" }
 func (v Bytes) Inspect() string  { return hex.EncodeToString(v.Value) }
 
+// DateTimeInstant is Unix seconds plus Nanos in [0, 1e9), so a negative instant floors its seconds.
 type DateTimeInstant struct {
-	Unix int64
+	Unix  int64
+	Nanos int64
 }
 
 func (v DateTimeInstant) TypeName() string { return "datetime.Instant" }
-func (v DateTimeInstant) Inspect() string  { return fmt.Sprintf("<datetime.Instant %d>", v.Unix) }
+func (v DateTimeInstant) Inspect() string {
+	return "<datetime.Instant " + FormatSecondsNanos(v.Unix, v.Nanos) + ">"
+}
 
+// DateTimeDuration uses the same floored seconds-plus-nanos form as DateTimeInstant.
 type DateTimeDuration struct {
 	Seconds int64
+	Nanos   int64
 }
 
 func (v DateTimeDuration) TypeName() string { return "datetime.Duration" }
-func (v DateTimeDuration) Inspect() string  { return fmt.Sprintf("<datetime.Duration %ds>", v.Seconds) }
+func (v DateTimeDuration) Inspect() string {
+	return "<datetime.Duration " + FormatSecondsNanos(v.Seconds, v.Nanos) + "s>"
+}
+
+// NormalizeSecondsNanos carries nanos into seconds so the result has nanos in [0, 1e9).
+func NormalizeSecondsNanos(seconds, nanos int64) (int64, int64) {
+	seconds += nanos / 1_000_000_000
+	nanos %= 1_000_000_000
+	if nanos < 0 {
+		nanos += 1_000_000_000
+		seconds--
+	}
+	return seconds, nanos
+}
+
+// FormatSecondsNanos renders floored seconds and nanos as a signed decimal with trailing zeros trimmed.
+func FormatSecondsNanos(seconds, nanos int64) string {
+	if nanos == 0 {
+		return strconv.FormatInt(seconds, 10)
+	}
+	sign := ""
+	if seconds < 0 {
+		sign = "-"
+		seconds = -(seconds + 1)
+		nanos = 1_000_000_000 - nanos
+	}
+	frac := strings.TrimRight(fmt.Sprintf("%09d", nanos), "0")
+	return sign + strconv.FormatInt(seconds, 10) + "." + frac
+}
 
 type DateTimeZone struct {
 	Name string

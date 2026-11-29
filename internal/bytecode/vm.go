@@ -691,6 +691,9 @@ func (vm *VM) pushForeignDunder(instruction Instruction, ip int, instance *runti
 
 // displayString renders a value for println/print via __string when defined, else Inspect.
 func (vm *VM) displayString(value runtime.Value) (string, error) {
+	if text, ok := native.DateTimeText(value); ok {
+		return text, nil
+	}
 	if instance, ok := value.(*runtime.Instance); ok {
 		if result, handled, err := vm.invokeInstanceMethod(instance, "__string", nil); err != nil {
 			return "", err

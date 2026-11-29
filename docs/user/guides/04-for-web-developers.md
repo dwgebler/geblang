@@ -216,8 +216,8 @@ See [stdlib/14-http-net.md](../stdlib/14-http-net.md) for the full client refere
 
 ### HTTP server
 
-`http.listen(addr, handler)` starts a server on a background goroutine and
-returns a handle immediately. `http.serve` is the blocking variant.
+`http.listen(addr, handler)` starts a server in the background and returns a
+handle immediately. `http.serve` is the blocking variant.
 
 The handler receives a plain `dict<string, any>` by default. Declare the
 parameter as `Request` to get typed accessors; the router dispatches both forms
@@ -591,7 +591,6 @@ of `Response` values in the same order as the input:
 ```gb
 import io;
 import http;
-import async;
 
 let server = http.listen(
     "127.0.0.1:0",
@@ -641,7 +640,7 @@ See [stdlib/14-http-net.md](../stdlib/14-http-net.md#parallel-requests) and
 
 ### Concurrent request handling and shared state
 
-The server spawns a goroutine per request. Handlers running concurrently share
+The server runs each request in its own task, in parallel. Handlers running concurrently share
 whatever the handler closure captured, so any mutable value accessed from more
 than one request needs protection.
 

@@ -103,13 +103,13 @@ func TestSQLValueToRuntimeScanTypes(t *testing.T) {
 		t.Fatalf("sqlValueToRuntime(bytes) type = %s, want bytes", got.TypeName())
 	}
 
-	ts := time.Date(2026, 6, 6, 12, 0, 0, 0, time.UTC)
+	ts := time.Date(2026, 6, 6, 12, 0, 0, 250_000_000, time.UTC)
 	got, err = sqlValueToRuntime(ts)
 	if err != nil {
 		t.Fatalf("sqlValueToRuntime(time) error: %v", err)
 	}
-	if got.TypeName() != "string" || got.Inspect() != "2026-06-06T12:00:00Z" {
-		t.Fatalf("sqlValueToRuntime(time) = %v", got.Inspect())
+	if instant, ok := got.(runtime.DateTimeInstant); !ok || instant.Unix != ts.Unix() || instant.Nanos != 250_000_000 {
+		t.Fatalf("sqlValueToRuntime(time) = %v, want the instant with its fraction", got.Inspect())
 	}
 
 	if _, err := sqlValueToRuntime(struct{}{}); err == nil {

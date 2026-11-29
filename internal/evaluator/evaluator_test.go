@@ -2489,7 +2489,7 @@ io.println(detailed["error"]["offset"] > 0);
 		t.Fatalf("eval error: %v", err)
 	}
 
-	want := "Ada\n7\ntrue\n{\"name\":\"Ada\",\"ok\":true}\ntrue\nfalse\ntrue\ntrue\nfalse\ntrue\ntrue\nfalse\ntrue\n"
+	want := "Ada\n7\ntrue\n{\"ok\":true,\"name\":\"Ada\"}\ntrue\nfalse\ntrue\ntrue\nfalse\ntrue\ntrue\nfalse\ntrue\n"
 	if out.String() != want {
 		t.Fatalf("output: got %q, want %q", out.String(), want)
 	}
@@ -6144,16 +6144,20 @@ func TestEvaluatorReportsUncaughtThrow(t *testing.T) {
 
 func TestEvaluatorRunsAsyncFunctionAndAwait(t *testing.T) {
 	input := `import async;
+import async.channel as chan;
 import io;
 
+let gate = chan.make(1);
+
 async func double(int x): int {
-    await async.sleep(1);
+    chan.recv(gate);
     return x * 2;
 }
 
 let task = double(21);
 io.println(typeof(task));
 io.println(task.done as string);
+chan.send(gate, 1);
 io.println(await task);
 io.println(task.done() as string);
 io.println(task.await());

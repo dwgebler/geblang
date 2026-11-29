@@ -6,7 +6,6 @@ import (
 	"math"
 	"math/big"
 	"reflect"
-	"sort"
 	"strconv"
 	"strings"
 )
@@ -39,6 +38,8 @@ func encodeJSON(b *strings.Builder, v any) {
 		}
 	case string:
 		encodeJSONString(b, x)
+	case DateTimeInstant:
+		encodeJSONString(b, x.ToString())
 	case int64:
 		b.WriteString(strconv.FormatInt(x, 10))
 	case int:
@@ -112,8 +113,8 @@ func encodeJSONReflect(b *strings.Builder, rv reflect.Value) {
 	}
 }
 
-// encodeOrderedDict emits an *OrderedDict's entries with string keys sorted
-// alphabetically; reports false if rv is not an ordered dict.
+// encodeOrderedDict emits an *OrderedDict's entries in insertion order, as the
+// interpreter does; reports false if rv is not an ordered dict.
 func encodeOrderedDict(b *strings.Builder, rv reflect.Value) bool {
 	if !strings.HasPrefix(rv.Type().Elem().Name(), "OrderedDict[") {
 		return false
@@ -137,7 +138,6 @@ func encodeOrderedDict(b *strings.Builder, rv reflect.Value) bool {
 		}
 		pairs[i] = pair{ks, vals.Index(i).Interface()}
 	}
-	sort.SliceStable(pairs, func(i, j int) bool { return pairs[i].k < pairs[j].k })
 	b.WriteByte('{')
 	for i, p := range pairs {
 		if i > 0 {

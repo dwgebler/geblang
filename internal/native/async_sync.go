@@ -176,8 +176,17 @@ func registerAsyncSyncSemaphore(r *Registry) {
 		if err != nil {
 			return nil, err
 		}
-		<-ch
-		return runtime.Null{}, nil
+		current := runtime.CurrentTask()
+		if current == nil {
+			<-ch
+			return runtime.Null{}, nil
+		}
+		select {
+		case <-ch:
+			return runtime.Null{}, nil
+		case <-current.CancelChan():
+			return nil, runtime.ErrTaskCancelled
+		}
 	})
 	r.Register("async.sync", "semaphoreRelease", func(args []runtime.Value) (runtime.Value, error) {
 		ch, err := lookupSemaphore(args, "async.sync.semaphoreRelease")

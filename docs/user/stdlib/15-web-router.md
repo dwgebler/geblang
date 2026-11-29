@@ -16,6 +16,15 @@ level web application support by responsibility:
 - `web.websocket`: WebSocket upgrades, clients, and typed connection helpers.
 - `web.testing`: a small dispatch client and response predicates for route tests.
 
+Fragments on this page assume this setup:
+
+```gb
+import web.http as wh;
+import web.router as router;
+
+let app = router.newRouter();
+```
+
 ## Native `web`
 
 - `new()`
@@ -24,6 +33,11 @@ level web application support by responsibility:
 - `handle(app, request)`
 - `withHeader(response, name, value)`
 - `parseMultipart(request)`
+- `serveFileMarker(descriptor)`, `serveFilePath(marker)`: the low-level file
+  markers behind [`web.http.serveFile`](#serving-files). `serveFileMarker`
+  wraps a file descriptor dict in a value the HTTP writer recognises and a
+  request body cannot forge; `serveFilePath` reads its path back, or returns
+  `""` for any other value. Use `serveFile` instead in applications.
 
 `web.parseMultipart(request)` decodes a `multipart/form-data` request body.
 The request dict needs a `headers` entry whose `Content-Type` carries the
@@ -88,7 +102,22 @@ Use `web.http` for request builders and response helpers such as `request`,
 `requestWithBody`, `context`, `jsonResponse`, `jsonStatus`, `jsonCreated`,
 `jsonError`, `html`, `render`, `redirect`, `serveFile`, `normalize`,
 `statusCode`, `body`, `header`, `withHeader`, `withCookieOptions`, and
-`deleteCookie`.
+`deleteCookie`. These shortcuts return response dicts:
+
+| Function | Response |
+|----------|----------|
+| `noContent()` | `204 No Content` with an empty body. |
+| `badRequest(body)` | `400` with `body`. |
+| `unauthorized(body)` | `401` with `body`. |
+| `forbidden(body)` | `403` with `body`. |
+| `notFound(body)` | `404` with `body`. |
+| `redirectStatus(location, status)` | A redirect with an explicit status, such as `301` or `307`; `redirect` uses `302`. |
+| `withCookie(response, name, value)` | `response` plus a simple `Set-Cookie` header; use `withCookieOptions` for attributes. |
+| `hasHeader(response, name)` | `true` when the response has the header; names match case-insensitively. |
+| `validateForm(request, rules)` | Validates the request's form body against schema rules; see [Validation](#validation). |
+
+`web.router.fromApp(app)` wraps an existing native `web.new()` app as a router,
+so routes registered either way share one app.
 
 ### Serving files
 
@@ -106,7 +135,7 @@ semantics a static file server would:
 - A missing or unreadable file returns `404` (the path is never disclosed).
 
 ```gb
-router.get(app, "/downloads/{name}", func(dict<string, any> request): dict<string, any> {
+router.get(app, "/downloads/:name", func(dict<string, any> request): dict<string, any> {
     let name = ((request["params"] as dict<string, any>)["name"]) as string;
     return wh.serveFile("./downloads/" + name, {"contentType": "application/pdf"});
 });
@@ -224,7 +253,9 @@ Use `validation.json(request, rules)` for JSON APIs,
 `validation.form(request, rules)` for form posts, and
 `validation.validate(data, rules)` for already parsed dictionaries. The helper
 rule builders cover common cases: `object`, `stringField`, `intField`,
-`numberField`, `boolField`, `arrayOf`, and `enumOf`.
+`numberField`, `boolField`, `arrayOf`, and `enumOf`. `errorResponse(result)`
+answers `422 Unprocessable Entity`; `errorResponseStatus(result,
+status)` builds the same JSON error body with a status you choose.
 
 ## Forms
 
@@ -248,8 +279,17 @@ router.post(app, "/settings", func(dict<string, any> request): dict<string, any>
 ```
 
 Use `forms.bind(request)` to read form data without validation,
-`forms.fieldErrors(result, field)` for all field errors, and
+`forms.fieldErrors(result, field)` for all field errors,
+`forms.hasFieldError(result, field)` to test for any, and
 `forms.withCsrf`/`forms.verifyCsrf`/`forms.csrfField` for CSRF workflows.
+
+Redirect helpers save a flash message to the session store and redirect:
+
+| Function | Flash category |
+|----------|----------------|
+| `redirectSuccess(sessionStore, request, location, message, options)` | `"success"` |
+| `redirectError(sessionStore, request, location, message, options)` | `"error"` |
+| `redirectWithFlash(sessionStore, request, location, category, message, options)` | `category` |
 
 ## Middleware
 
@@ -368,6 +408,18 @@ store requires the session-id cookie to match the 64-character lowercase-hex id
 shape it generates before deriving a filesystem path from it; a cookie that
 doesn't match is treated as no session rather than read or deleted.
 
+Other session and auth helpers:
+
+| Function | Purpose |
+|----------|---------|
+| `session.flashes(sessionStore, request)` | The queued flash messages, as a list. |
+| `session.clearFlashes(sessionStore, response, request, options)` | Removes the flash messages and saves the session; returns the response. |
+| `session.withSession(response, data, secret, options)` | Stores `data` in a signed cookie instead of a server-side store. |
+| `session.clearSession(response)` | Clears that signed session cookie. |
+| `auth.logout(sessionStore, response, request)` | Clears the current user from the session. |
+| `auth.csrfToken(secret)` | A new signed CSRF token. |
+| `auth.clearCsrf(response)` | Clears the CSRF cookie. |
+
 ### Cache: `web.cache`
 
 Import `web.cache` to cache expensive lookups between requests. Three store
@@ -416,7 +468,7 @@ For Redis or database stores, pass a client handle from the appropriate module:
 import redis;
 import web.cache as cache;
 
-let client = redis.connect("redis://127.0.0.1:6379");
+let client = redis.connect("127.0.0.1:6379");
 let store = cache.redisCacheStore(client, "myapp:", 3600);
 ```
 
@@ -469,3 +521,7 @@ let response = client.get("/api/users");
 
 io.println(webtest.hasStatus(response, 200));
 ```
+
+Alongside `hasStatus`, `webtest.hasHeader(response, name, value)` is `true` when
+a header has exactly that value, and `webtest.hasBody(response, body)` when the
+body equals `body`.

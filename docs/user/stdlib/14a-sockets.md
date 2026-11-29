@@ -13,9 +13,10 @@ import io;
 import sockets;
 
 let client = sockets.dial("example.com", 80);
-client.writeln("GET / HTTP/1.0");
-client.writeln("Host: example.com");
-client.writeln("");
+# HTTP lines end in \r\n; writeln would send a bare \n.
+client.write("GET / HTTP/1.0\r\n");
+client.write("Host: example.com\r\n");
+client.write("\r\n");
 io.println(client.readAll());
 client.close();
 ```
@@ -59,27 +60,26 @@ server.close();
 ```
 
 `sockets.serve(host, port, handler)` binds a listener and dispatches
-each accepted connection to `handler(socket)`. The handler runs in a
-child evaluator with the original closure (mutations to module-level
-globals propagate; local captures don't, same caveat as `watch.start`).
+each accepted connection to `handler(socket)`. Each connection's handler runs
+concurrently with the others; changes it makes to module-level state or to
+captured local variables are visible to the code that started the server, so
+guard shared state with a lock (see `async.sync`).
 
 The handler receives a typed `Socket` (the same type `sockets.dial`
 returns): `read` / `readLine` / `write` / `writeln` / `close`, the
 `for (line in conn)` line iterator, plus `localAddr()` / `remoteAddr()`.
 The connection is closed when the handler returns or throws.
 
-`server.close()` stops accepting and joins the goroutine so the next
-read of module-level state from the parent happens-after the last
-handler invocation. Use this as the synchronisation barrier instead
+`server.close()` stops accepting and waits for the accept loop to finish, so
+code that reads module-level state after it sees every change the last handler
+made. Use this as the synchronisation barrier instead
 of `sys.sleep`.
 
 ## TLS
 
 ```gb
 let conn = sockets.dial("api.example.com", 443, {"tls": true});
-conn.writeln("GET / HTTP/1.0");
-conn.writeln("Host: api.example.com");
-conn.writeln("");
+conn.write("GET / HTTP/1.0\r\nHost: api.example.com\r\n\r\n");
 io.println(conn.readAll());
 conn.close();
 ```

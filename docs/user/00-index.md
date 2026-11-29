@@ -7,9 +7,6 @@ of those languages while making static typing, generics, async programming,
 runtime metadata and modern tooling part of the core language and standard
 developer experience.
 
-> See [Gebweb](https://github.com/dwgebler/gebweb) for the accompanying web and
-> API framework built on top of Geblang.
-
 To that end, Geblang combines features that will feel familiar to developers
 from both ecosystems.
 
@@ -107,7 +104,7 @@ release.
 ### Coming From PHP
 
 PHP developers will find Geblang's syntax familiar: semicolons, curly braces,
-`class`/`extends`/`implements`, `foreach`, `match`, closures, and a rich
+`class`/`extends`/`implements`, `for (x in xs)` loops, `match`, closures, and a rich
 built-in standard library. The key differences are all additions:
 
 | Feature              | PHP                                       | Geblang |
@@ -181,7 +178,7 @@ trade looks like this:
 | Dependencies | `node_modules`, transitive sprawl, supply-chain surface | Batteries-included stdlib (HTTP server/client with TLS and LetsEncrypt, database, Redis, JSON/YAML/XML/CSV, crypto, templating, queues); packages exist but most services need few or none |
 | Type-checked config and data | Zod/io-ts schemas duplicated alongside the types | The type IS the schema; reflection-driven binding and validation read the real signatures |
 | Deployment | Runtime + lockfile + node_modules or a bundler step | `geblang build` emits one self-contained executable |
-| Web framework | Express/Fastify/Nest, assembled from packages | Gebweb ships alongside: typed controllers, DI, validation, OpenAPI from your signatures |
+| Web stack | Express/Fastify/Nest, assembled from packages | HTTP server, router, middleware, sessions and templates in the standard library; frameworks build on reflection metadata |
 
 The short version: if a service's job is to terminate HTTP, validate
 and transform typed payloads, talk to databases and other services,
@@ -190,7 +187,7 @@ TypeScript promised, enforced at runtime, with true parallelism and a
 one-binary deployment - and without the event-loop discipline, the
 schema-duplication libraries, or the `node_modules` tree. TypeScript
 remains the right call when you need the browser ecosystem or
-isomorphic front/back code; Geblang aims at the server side of that
+code shared between front end and back end; Geblang aims at the server side of that
 line.
 
 ## Quick Example
@@ -270,8 +267,9 @@ those interpreters on realistic application code without attempting
 to match the JIT.
 
 Indicative numbers from a development machine, measured against an
-earlier release (the absolute values will vary release to release and
-machine to machine; medians of repeated runs):
+earlier release (medians of repeated runs; absolute values vary between
+releases and machines). The table shows 9 of the suite's 14 cases; `make bench`
+runs them all:
 
 | Benchmark          | Geblang | Python | PHP    | Node   |
 |--------------------|---------|--------|--------|--------|
@@ -297,8 +295,8 @@ collection benchmark Node posts here.
 allocation-heavy patterns the VM has been tuned for: building lists
 with `.push`, chaining `.map` / `.filter` / `.reduce`, and
 concatenating string literals into a builder in tight loops. All
-three sit level with CPython and PHP and well ahead of Node;
-`string_concat` ties PHP outright.
+three are close to CPython and PHP and ahead of Node; `string_concat` is
+within a few milliseconds of PHP.
 
 `json_roundtrip` parses a 1 MB JSON payload and stringifies it back
 200 times. The token-driven parser and direct encoder outperform
@@ -336,6 +334,14 @@ across every core:
 import async;
 import io;
 
+func heavyWork(int seed): int {
+    int total = 0;
+    for (int i = 0; i < 1000000; i++) {
+        total = (total + i * seed) % 1000003;
+    }
+    return total;
+}
+
 let tasks = [
     async.run(func(): int { return heavyWork(1); }),
     async.run(func(): int { return heavyWork(2); }),
@@ -365,46 +371,61 @@ What that means against the neighbours:
 Generators, channels (`async.channel`'s `Channel<T>`), `select`, worker pools, and
 structured fan-out (`async.all`, `http.fetchAll` with a concurrency
 cap) are all built on the same primitives, and the test runner,
-profiler, and web framework understand them natively. The async
+profiler, and HTTP server understand them natively. The async
 chapter covers the full surface.
 
 ## Manual Chapters
 
-- Getting started: running scripts, checking code, REPL basics, bytecode cache.
-- Syntax basics: comments, declarations, expressions, strings, collections.
-- Types: primitive types, nullability, casts, type aliases, generics, type
-  values.
-- Control flow: conditionals, loops, pattern matching, defer.
-- Functions and callables: defaults, named arguments, variadic parameters,
-  anonymous functions, closures, decorators.
-- Classes and interfaces: constructors, inheritance, static members, magic
-  methods, interfaces, enums.
-- Modules and packages: imports, exports, manifests, source stdlib.
-- Errors: throwing, catching, built-in error classes, stack traces.
-- Async and generators: tasks, await, lazy generators, iterable type hints.
-- Testing: writing `*_test.gb` files with `test.Test`, `@test`/`@tag`,
-  built-in assertions, `geblang test` runner, CI integration.
-- Standard library reference: native modules and bundled source modules.
-- Web development: HTTP, routing, middleware, sessions, cache, SSR helpers.
-- Reflection: `typeof`, `.type`, `instanceof`, reified generics, and the
-  `reflect` module for inspecting classes, functions, decorators, and modules
-  at runtime.
-- Tooling and examples: CLI commands, tests, docs, Docker builds.
-- Bundling and standalone executables: `geblang build`, bundle format, package
-  layout, first-run extraction, limitations.
-- VS Code extension: building and installing the extension, syntax highlighting,
-  live diagnostics, step debugging, launch configurations.
-- Internals: pipeline overview, lexer, parser, AST, semantic analyzer, runtime
-  values, bytecode format, compiler, VM, evaluator, module system, native and
-  source stdlib, CLI structure.
+- [Getting started](01-getting-started.md): installing, running scripts,
+  checking code, REPL basics, bytecode cache.
+- [Syntax basics](02-syntax-basics.md): comments, declarations, expressions,
+  strings, collections.
+- [Types](03-types.md): primitive types, nullability, casts, type aliases,
+  generics, type values.
+- [Control flow](04-control-flow.md): conditionals, loops, pattern matching,
+  defer.
+- [Functions and callables](05-functions-callables.md): defaults, named
+  arguments, variadic parameters, anonymous functions, closures, decorators.
+- [Classes, interfaces and enums](06-classes-interfaces.md): constructors,
+  inheritance, static members, magic methods, interfaces, enums.
+- [Modules and packages](07-modules-packages.md): imports, exports, manifests,
+  source stdlib.
+- [Errors](08-errors.md): throwing, catching, built-in error classes, stack
+  traces.
+- [Async and generators](09-async-generators.md): tasks, await, lazy
+  generators, channels, iterable type hints.
+- [Testing](10-testing.md): writing `*_test.gb` files with `test.Test`,
+  `@test`/`@tag`, built-in assertions, the `geblang test` runner, CI
+  integration.
+- [Web development](11-web-development.md): HTTP, routing, middleware,
+  sessions, cache, SSR helpers.
+- [Tooling and examples](12-tooling-examples.md): CLI commands, tests, docs,
+  Docker builds.
+- [Bundling and standalone executables](13-bundling.md): `geblang build`,
+  bundle format, package layout, first-run extraction, limitations.
+- [VS Code extension](14-vscode-extension.md): installing the extension,
+  syntax highlighting, live diagnostics, step debugging, launch configurations.
+- [Internals](15-internals.md): pipeline overview, lexer, parser, AST,
+  semantic analyzer, runtime values, bytecode format, compiler, VM, evaluator,
+  module system, native and source stdlib, CLI structure.
+- [Deployment and performance tuning](16-deployment.md): shipping a single
+  binary, runtime settings, observability, common bottlenecks, production
+  checklist.
+- [Reflection](17-reflection.md): `typeof`, `.type`, `instanceof`, reified
+  generics, and the `reflect` module for inspecting classes, functions,
+  decorators, and modules at runtime.
+- [Release notes](18-release-notes.md): changes in each release, with older
+  entries in the [archive](18-release-notes-archive.md).
+- [Standard library reference](stdlib/00-index.md): native modules and bundled
+  source modules.
 
 ## Status
 
 Geblang is at version 1.47.1 and under active development, with
 regular minor releases since 1.0 (see the release notes chapter for
-the full history). The bytecode VM is the default execution path; the
-tree-walking evaluator backs the test runner and acts as a
-compatibility path. The two backends are held to byte-identical
+the full history). The bytecode VM is the default execution path,
+including for `geblang test`; the tree-walking evaluator is a
+compatibility path (`--disable-vm`, `geblang test --runtime=evaluator`). The two backends are held to byte-identical
 output by a parity test suite and a generative fuzzer, so programs
 behave the same whichever engine runs them. Use `--trace-exec` to see
 which engine ran a script.
@@ -426,5 +447,3 @@ lives at [AGENTS.md](AGENTS.md). It's denser than this manual,
 focused on syntax, idioms, and common pitfalls, and intended to
 be read once at the start of a session. Point your agent at that
 file before asking it to edit Geblang code.
-
-- [Durable jobs and workers](stdlib/40-jobs.md)

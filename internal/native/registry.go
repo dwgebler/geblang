@@ -232,7 +232,7 @@ var pureBuiltins = map[string]map[string]struct{}{
 		"nowUnix": {}, "unix": {}, "parse": {}, "format": {}, "addSeconds": {},
 		"addDays": {}, "addMonths": {}, "addYears": {}, "diff": {},
 		"toLocal": {}, "toUtc": {}, "now": {},
-		"nowInstant": {}, "Instant": {}, "Duration": {}, "Zone": {},
+		"nowInstant": {}, "Instant": {}, "Duration": {}, "Zone": {}, "fromUnixMillis": {}, "fromUnixNanos": {},
 		"make": {}, "formatRFC3339": {}, "formatDate": {}, "formatTime": {},
 		"formatHTTP": {}, "partsInZone": {},
 		"parseRFC3339": {}, "weekdayName": {}, "monthName": {}, "sleep": {},

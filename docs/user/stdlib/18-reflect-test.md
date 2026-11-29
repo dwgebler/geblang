@@ -80,6 +80,7 @@ function, class, interface, or instance, or `null` when the target carries no re
 location (native builtins). Useful for diagnostics, code-generation, and
 framework error messages that want to point back at the user's source.
 
+<!-- doctest:run -->
 ```gb
 import io;
 import reflect;
@@ -95,9 +96,18 @@ class Service {
     }
 }
 
-io.println(reflect.location(handler));   # {column: 1, line: 4, module: ""}
-io.println(reflect.location(Service));   # {column: 1, line: 8, module: ""}
-io.println(reflect.location(Service(1))); # {column: 1, line: 8, module: ""}
+io.println(reflect.location(handler));
+io.println(reflect.location(Service));
+io.println(reflect.location(Service(1)));
+```
+
+Run as a file on its own, this prints the declaration lines of `handler` and
+`Service`; an instance reports its class's location:
+
+```text
+{"column": 1, "line": 4, "module": ""}
+{"column": 1, "line": 8, "module": ""}
+{"column": 1, "line": 8, "module": ""}
 ```
 
 The `module` field is the canonical module name as imported (empty for the
@@ -247,13 +257,13 @@ import test;
 class UserTest extends test.Test {
     @test
     func profileShape(): void {
-        let profile = {"name": "Ada", "roles": ["admin", "editor"]};
+        let user = {"name": "Ada", "roles": ["admin", "editor"]};
 
-        this.assertEquals("Ada", profile["name"]);
-        this.assertContains(profile, "roles");
-        this.assertContains(profile["roles"], "admin");
-        this.assertNotContains(profile["roles"], "guest");
-        this.assertGreaterThan(1, profile["roles"].length());
+        this.assertEquals("Ada", user["name"]);
+        this.assertContains(user, "roles");
+        this.assertContains(user["roles"], "admin");
+        this.assertNotContains(user["roles"], "guest");
+        this.assertGreaterThan(1, user["roles"].length());
     }
 }
 ```

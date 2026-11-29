@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"strconv"
+	"strings"
 
 	"geblang/internal/dap"
 )
@@ -11,10 +12,19 @@ import (
 func runDap(args []string) {
 	tcp := false
 	port := 0
+	host := "127.0.0.1"
 	filtered := args[:0:0]
 	for i := 0; i < len(args); i++ {
 		switch args[i] {
 		case "--tcp":
+			tcp = true
+		case "--host":
+			i++
+			if i >= len(args) || args[i] == "" || strings.HasPrefix(args[i], "--") {
+				fmt.Fprintln(os.Stderr, "dap: --host requires an address")
+				os.Exit(2)
+			}
+			host = args[i]
 			tcp = true
 		case "--port":
 			i++
@@ -35,15 +45,11 @@ func runDap(args []string) {
 	}
 	args = filtered
 	if len(args) > 0 && (args[0] == "--help" || args[0] == "-h") {
-		fmt.Fprintln(os.Stdout, "usage: geblang dap [--tcp] [--port N]")
-		fmt.Fprintln(os.Stdout, "Starts a DAP debug adapter server on stdin/stdout.")
-		fmt.Fprintln(os.Stdout, "With --tcp: listens on a TCP port and prints the address to stdout.")
-		fmt.Fprintln(os.Stdout, "With --port N: binds to port N instead of a random port (implies --tcp).")
-		fmt.Fprintln(os.Stdout, "Intended to be launched by an IDE (e.g. VS Code) debug configuration.")
+		printHelp(os.Stdout, "dap")
 		return
 	}
 	if tcp {
-		if err := dap.ServeTCP(os.Stdout, port); err != nil {
+		if err := dap.ServeTCP(os.Stdout, host, port); err != nil {
 			fmt.Fprintln(os.Stderr, "dap:", err)
 			os.Exit(1)
 		}

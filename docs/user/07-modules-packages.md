@@ -14,10 +14,11 @@ Imported module bindings are constants and cannot be reassigned, so importing
 the same module twice under the same name is idempotent.
 
 Imports are required: using a module as a selector base without importing it
-is a semantic error on both runtimes (1.19.0). Before 1.19.0 the bytecode
-runtime resolved built-in modules without an import while the evaluator
-rejected them at runtime; the static error makes the two agree and surfaces
-the missing import in `geblang check`.
+is a semantic error, reported by `geblang check` and before a program runs.
+The exceptions are `string` and `bytes`, which share their names with primitive
+types: their functions (`string.fromCodePoint`, `bytes.fromHex`, ...) are
+statics of the type and work with or without `import string;` /
+`import bytes;`.
 
 ```gb
 io.println(math.sqrt(4.0));   /* error[semantic]: module "math" is used
@@ -82,16 +83,19 @@ from crypt import passwordHash;
 from crypt import passwordHash, passwordVerify;
 from crypt import passwordVerify as verify;
 from bytes import toHex as hex;
+import bytes;
 import io;
 
 let h = passwordHash("hunter2");
 io.println(verify("hunter2", h));   # true
+io.println(passwordVerify("x", h)); # false
 io.println(hex(bytes.fromString("hi")));  # "6869"
 ```
 
 The form is module-as-source, not module-as-binding: `from crypt
 import passwordHash` does not bind `crypt` itself. Use `import
-crypt;` alongside if you need both the namespace and a hoisted name.
+crypt;` alongside if you need both the namespace and a directly imported name, as the
+example does for `bytes`.
 
 A class imported this way can be used directly as a parent: `from
 shapes import Shape; class Circle extends Shape { ... }` works the same
@@ -432,7 +436,7 @@ applies: two requests or async tasks mutating the same module global at the same
 time race, and a contended write can be lost. For state that is shared and
 mutated across concurrent tasks or requests, use an explicit concurrency-safe
 holder such as `store.Store` (see the async chapter). An instance can hold state
-for one owner, but sharing a mutable instance across goroutines still requires
+for one owner, but sharing a mutable instance across concurrent tasks still requires
 synchronisation:
 
 ```gb
@@ -448,15 +452,12 @@ class Counter {
 }
 ```
 
-The bytecode backend commits reassigned module-global slots when a
-cross-module call returns, including a call that throws (assignments made
-before the throw are kept, matching the evaluator). A synchronous re-entrant
-call into the same module (through a callback, on one goroutine) sees the outer
-call's pending assignments. An async task runs on its own goroutine and sees a
-committed snapshot, not the live globals, so writes from a task are not
-guaranteed to be observed by the caller. Do not use module globals for
-concurrent or transactional coordination; use an explicit concurrency-safe
-state object (for example `store.Store`).
+Assignments made by a call are kept even when the call throws. A callback that
+re-enters the same module during a call sees that call's assignments. An async
+task may not see the caller's latest assignments, and the caller is not
+guaranteed to see the task's writes. Do not use module globals for concurrent or
+transactional coordination; use an explicit concurrency-safe state object (for
+example `store.Store`).
 
 ### Init Blocks
 
@@ -588,10 +589,8 @@ local files. For other names, resolution preserves these existing stages:
 3. A direct dotted path relative to the current working directory.
 
 Each candidate base tries `.gb` before `/init.gb`; the first existing file
-wins. Dependency entries are traversed by alphabetical key, depth first.
-Before 1.41.0, colliding dependency providers could be selected in an unstable
-order. Other precedence rules are unchanged. Use `resolve --explain` below to
-inspect the actual candidates for your invocation.
+wins. Dependency entries are traversed by alphabetical key, depth first. Use
+`resolve --explain` below to inspect the actual candidates for your invocation.
 
 ### Dependencies
 
@@ -664,7 +663,7 @@ dependencies:
     commit: 9f2c1ab4e8d7b6...
 ```
 
-## Workspaces (1.41.0)
+## Workspaces
 
 A module is a source file; a package groups modules under one manifest. A
 workspace explicitly lists related packages, each with its own manifest,
@@ -743,7 +742,7 @@ Plain `geblang install` keeps its existing scope: the nearest package's direct
 Git dependencies. Workspaces do not introduce shared version constraints or
 automatically override external packages with local members.
 
-## Explain module resolution (1.41.0)
+## Explain module resolution
 
 ```sh
 geblang resolve app.main
@@ -766,14 +765,10 @@ The evaluator, VM, checker, bundler and language server use the shared resolver.
 
 ## Source Stdlib
 
-Geblang ships source modules under `stdlib/` as normal `.gb` modules. Current
-source modules include:
-
-- `config`
-- `cli.command`
-- `testing.assertions`
-- `web.router`
-- `redis`
+Geblang ships many modules as Geblang source under `stdlib/`, written as
+normal `.gb` modules; examples include `config`, `cli.command`,
+`testing.assertions`, `web.router` and `redis`. See the
+[standard library reference](stdlib/00-index.md) for the full list.
 
 The binary embeds these source modules and falls back to that embedded copy
 when no stdlib is found on disk, so a standalone `geblang` resolves them with no
@@ -819,7 +814,7 @@ a non-built-in is an error. Resolution for ordinary (non-reserved) names is
 unchanged: your own modules resolve from the program and package paths first,
 then bundled stdlib, then `GEBLANG_PATH`.
 
-### Native + stdlib dual-name modules (1.6.0)
+### Native + stdlib dual-name modules
 
 When a stdlib `.gb` module and a native module share the same canonical
 name (e.g. `async.sync` ships as both a Go-side native primitive set

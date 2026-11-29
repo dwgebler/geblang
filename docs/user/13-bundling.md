@@ -9,21 +9,21 @@ machine that built it. No Geblang installation, no stdlib directory, and no
 
 A Geblang bundle is a standard executable with a zip archive appended to it.
 
-```
-┌──────────────────────────────────────────────────┐
-│  geblang interpreter binary (ELF/Mach-O/PE)      │
-├──────────────────────────────────────────────────┤
-│  zip archive                                      │
-│    BUNDLE.json          manifest                  │
-│    src/app/main.gb      source files              │
-│    src/app/main.gbc     precompiled bytecode      │
-│    stdlib/collections.gb  bundled source stdlib   │
-│    stdlib/collections.gbc                         │
-│    ...                                            │
-├──────────────────────────────────────────────────┤
-│  8-byte zip size (little-endian uint64)           │
-│  4-byte magic: GEBX                               │
-└──────────────────────────────────────────────────┘
+```text
++----------------------------------------------------+
+|  geblang interpreter binary (ELF/Mach-O/PE)        |
++----------------------------------------------------+
+|  zip archive                                       |
+|    BUNDLE.json            manifest                 |
+|    src/app/main.gb        source files             |
+|    src/app/main.gbc       precompiled bytecode     |
+|    stdlib/collections.gb  bundled source stdlib    |
+|    stdlib/collections.gbc                          |
+|    ...                                             |
++----------------------------------------------------+
+|  8-byte zip size (little-endian uint64)            |
+|  4-byte magic: GEBX                                |
++----------------------------------------------------+
 ```
 
 At startup the interpreter checks whether a 12-byte trailer is present and
@@ -277,9 +277,10 @@ directly:
 
 ### Capabilities in built binaries
 
-Privileged capabilities - FFI, local ONNX inference, and process control - are
-off by default and are normally turned on with a launch flag (`--allow-ffi`,
-`--allow-onnx`, `--allow-process-control`, `--allow-browser`). A built binary has no launch-flag
+Privileged capabilities - FFI, local ONNX inference, process control and
+headless-browser automation - are off by default and are normally turned on
+with a launch flag (`--allow-ffi`, `--allow-onnx`, `--allow-process-control`,
+`--allow-browser`). A built binary has no launch-flag
 step, so it carries its capabilities baked in at build time and just runs.
 
 Declare them in `geblang.yaml`, the reproducible source of truth:
@@ -320,30 +321,17 @@ also available at runtime through the built-in `--geblang-notices` flag (below).
 same applies to binaries produced by `gebweb build`, which delegates to
 `geblang build`.
 
-### Standard flags and program arguments
+### Program arguments
 
-Every built binary recognises a few runtime flags, but only when one is the
-**first argument**:
-
-- `--geblang-help` prints the binary's usage.
-- `--geblang-version` prints `<app> <version>`, then the Geblang runtime
-  version and the name and version of each bundled dependency package, one per
-  line.
-- `--geblang-notices` prints the embedded third-party notices.
-
-If your entry `main` takes arguments, everything else is your program's,
-including `--help`, `--version` and a literal `--`. If `main` takes no
-arguments, `--help`, `-h`, `--version` and `--notices` are accepted as
-short forms of the runtime flags.
-
-Otherwise, pass arguments the same way you would to any other binary:
+Pass arguments the same way you would to any other binary:
 
 ```sh
 ./dist/myapp --port 8080 --verbose
 ```
 
-The argument list is forwarded to the entry module's `main` function via
-`sys.args()`.
+The argument list is forwarded to the entry module's `main` function and is
+available through `sys.args()`. A few runtime flags are reserved when they are
+the first argument; see [Standard Flags Of Built Binaries](#standard-flags-of-built-binaries).
 
 ## Docker Output
 
@@ -374,6 +362,21 @@ platform, embed the bundle into a runtime compiled for that target instead:
 running one. Because the runtime is pure Go with no cgo it cross-compiles to any
 supported target with the Go toolchain, and the bundle itself is platform-
 independent, so any host can produce a binary for any target.
+
+"Pure Go" means no C compiler is needed to build the runtime, not that the
+binary has no system dependencies. To load shared libraries at runtime (for
+FFI, ONNX and the `clib` modules), the binary uses the operating system's own
+dynamic loader:
+
+| Target | Runtime requirement |
+|--------|---------------------|
+| Linux | glibc: the dynamic loader, `libc.so.6`, `libdl.so.2` and `libpthread.so.0`. Debian, Ubuntu, Fedora and similar distributions qualify; musl-based images such as Alpine, and `scratch`, do not. The `--docker` output uses a distroless base that includes glibc. |
+| macOS | The system libraries every macOS program links; nothing to install. |
+| Windows | The standard Windows system DLLs; nothing to install. |
+
+Optional features need more on the target: FFI, `clib.*` and ONNX need the
+shared libraries they load, and browser automation needs a Chrome or Chromium
+executable.
 
 The shipped helper `scripts/cross-build.sh` does both steps (cross-compile the
 runtime, then embed the bundle) from a source checkout; the Go toolchain is the
@@ -411,7 +414,7 @@ them run unchanged:
 ## Standard Flags Of Built Binaries
 
 Every built binary answers a small set of runtime flags, recognised only
-when they are the FIRST argument:
+when they are the first argument:
 
 | Flag | Effect |
 |---|---|
@@ -570,9 +573,13 @@ import http;
 import web;
 
 export func register(any app): void {
-    web.get(app, "/", func(dict<string, any> request): dict<string, any> {
-        return http.jsonResponse({"status": "ok"});
-    });
+    web.get(
+        app,
+        "/",
+        func(dict<string, any> request): http.Response {
+            return http.jsonResponse({"status": "ok"});
+        }
+    );
 }
 ```
 
@@ -592,7 +599,7 @@ export func main(list<string> args): void {
     io.println("Listening on :" + port);
     http.serve(
         "127.0.0.1:" + port,
-        func(dict<string, any> request): dict<string, any> { return web.handle(app, request); }
+        func(dict<string, any> request): http.Response { return web.handle(app, request); }
     );
 }
 ```

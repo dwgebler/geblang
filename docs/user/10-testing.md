@@ -395,7 +395,7 @@ printed.
 
 Tests that exercise code which writes to stdout, stderr, or reads
 from stdin can intercept those streams in-process. The capture
-helpers are evaluator-local; they do not touch the real terminal.
+helpers are in-process on both runtimes; they do not touch the real terminal.
 
 ```gb
 import io;

@@ -1,6 +1,6 @@
 # Subprocess streaming
 
-The `proc` module (1.1.0) spawns a child process and returns
+The `proc` module spawns a child process and returns
 immediately, exposing `stdout`, `stderr`, and `stdin` as
 stream-shaped values (see `streams.IOStream`). Use it when you
 need to start a long-running process, pipe data in, or read
@@ -23,15 +23,33 @@ io.println("exit " + (code as string));
 `proc.spawn(command, args = [], opts = {}): Process`
 
 Starts the process and returns a `Process` value. The
-constructor is non-blocking; the child runs concurrently.
+constructor is non-blocking; the child runs concurrently. A process that cannot be started (the executable does
+not exist, or the working directory is missing) raises `IOError`.
 
 | `opts` key | Type | Description |
 |------------|------|-------------|
 | `pty` | `bool` | When true, attach a pseudo-terminal. `stdin` and `stdout` share the master fd; `stderr` is `null`. |
 | `cwd` | `string` | Set the child's working directory. |
-| `env` | `dict<string, string>` | Replace the child's environment. |
+| `env` | `dict<string, string>` | Replace the child's environment (see below). |
 
-The returned `Process` has:
+Unlike `process.run` and `sys.runWithOptions`, which merge `env` into the
+current environment, `proc.spawn` gives the child only the variables in `env`:
+`{"env": {"X": "1"}}` leaves the child without `PATH` or `HOME`. Spread the
+current environment to add or override variables instead:
+
+```gb
+import io;
+import proc;
+import sys;
+
+let p = proc.spawn("sh", ["-c", 'echo "x=$X"'], {"env": {...sys.environ(), "X": "1"}});
+io.print(p.stdout.readAll());   # x=1
+p.wait();
+```
+
+The returned `proc.Process` has the members below. It is a different class from
+the `process.Process` that `process.start` returns, although the two share
+method names such as `wait`, `kill` and `signal`:
 
 | Member | Type | Description |
 |--------|------|-------------|

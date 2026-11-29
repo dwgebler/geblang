@@ -193,13 +193,13 @@ type httpFetchStreamHandle struct {
 // sweep, so an abandoned Rows is collected with its cached rows.
 type dbRowsHandle struct {
 	// owner and id locate the handle's weak entry in owner.dbRows.
-	owner    *Evaluator
-	id       int64
-	cancel   context.CancelFunc
-	rows     *sql.Rows
-	columns  []string
-	textCols []bool
-	current  runtime.Value
+	owner   *Evaluator
+	id      int64
+	cancel  context.CancelFunc
+	rows    *sql.Rows
+	columns []string
+	kinds   []sqlColumnKind
+	current runtime.Value
 	// cache backs all/get/first random access; empty and unused until one
 	// of those is called, so a plain next()/row() scan stays O(1) memory.
 	cache      []runtime.Value
@@ -717,6 +717,9 @@ func (e *Evaluator) invokeInstanceMethod(instance *runtime.Instance, method stri
 // displayString renders a value for interpolation/println via __string when
 // defined (VM-owned instances dispatch through the bridge), else Inspect.
 func (e *Evaluator) displayString(value runtime.Value) (string, error) {
+	if text, ok := native.DateTimeText(value); ok {
+		return text, nil
+	}
 	instance, ok := value.(*runtime.Instance)
 	if !ok {
 		return value.Inspect(), nil

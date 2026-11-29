@@ -126,9 +126,9 @@ let rev = c.forwardRemote(9090, "localhost:3000");
 rev.close();
 ```
 
-Tunnels run an accept-loop goroutine on the appropriate side.
-`close()` stops the loop and joins so the next call from the
-parent goroutine happens-after the last forwarded byte.
+Tunnels run an accept loop in the background on the appropriate side.
+`close()` stops the loop and waits for it, so code after `close()` runs only
+once the last byte has been forwarded.
 
 ## When to use ssh vs proc vs sockets
 

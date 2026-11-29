@@ -111,11 +111,15 @@ func (s *server) signatureHelp(params SignatureHelpParams) SignatureHelp {
 	if !ok {
 		return SignatureHelp{}
 	}
+	receiverType := receiverTypeAt(source, params.Position, module)
+	if isPrimitiveField(receiverType, name) {
+		return SignatureHelp{}
+	}
 	// First try a class-method lookup: if `module` actually names a
 	// typed local variable (`http.Request req; req.header(...)`),
 	// resolve via the catalogued class methods. lookupFunction
 	// otherwise falls back to module-level functions.
-	if fn, ok := lookupClassMethod(source, module, name); ok {
+	if fn, ok := lookupClassMethod(receiverType, name); ok {
 		return SignatureHelp{
 			Signatures: []SignatureInformation{{
 				Label:         fn.Signature(),
@@ -155,20 +159,17 @@ func (s *server) signatureHelp(params SignatureHelpParams) SignatureHelp {
 	}
 }
 
-// lookupClassMethod resolves <varName>.<method> via the file's
-// typed-variable table and the catalogued class method tables.
-// Returns false when varName is not a typed stdlib-class local.
-func lookupClassMethod(source, varName, method string) (functionDoc, bool) {
-	if varName == "" || method == "" {
-		return functionDoc{}, false
-	}
-	types := fileVarTypes(source)
-	typ, ok := types[varName]
-	if !ok {
+// lookupClassMethod resolves methods for a declared primitive or stdlib class type.
+func lookupClassMethod(typ, method string) (functionDoc, bool) {
+	if typ == "" || method == "" {
 		return functionDoc{}, false
 	}
 	if methods, primitive := primitiveMethods[typ]; primitive {
+		if isPrimitiveField(typ, method) {
+			return functionDoc{}, false
+		}
 		fn, found := methods[method]
+		fn.Name = method
 		return fn, found
 	}
 	methods := lookupClassMethods(typ)
@@ -649,14 +650,30 @@ func primitiveMethodCompletionItems(typ string) []CompletionItem {
 	items := make([]CompletionItem, 0, len(names))
 	for _, name := range names {
 		method := methods[name]
+		kind := completionKindFunction
+		if isPrimitiveField(typ, name) {
+			kind = completionKindField
+		}
 		items = append(items, CompletionItem{
 			Label:         name,
-			Kind:          completionKindFunction,
-			Detail:        method.Signature(),
+			Kind:          kind,
+			Detail:        primitiveMemberDetail(typ, name, method),
 			Documentation: method.Doc,
 		})
 	}
 	return items
+}
+
+// Resolve scope first so unrelated declarations cannot override module members.
+func receiverTypeAt(source string, pos Position, name string) string {
+	if name == "" {
+		return ""
+	}
+	declaration, ok := localDefinition(source, pos.Line, pos.Character, name, "")
+	if !ok {
+		return ""
+	}
+	return fileVarTypes(splitLine(source, declaration.Start.Line))[name]
 }
 
 // fileVarTypes walks the source for `<primitiveType> <name>`-shape

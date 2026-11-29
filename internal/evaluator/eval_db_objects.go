@@ -354,7 +354,7 @@ func (e *Evaluator) registerDBRowsContext(owner *Evaluator, rows *sql.Rows, canc
 		}
 		return nil, fmt.Errorf("Rows class is not initialized")
 	}
-	h := &dbRowsHandle{owner: e, rows: rows, cancel: cancel, columns: columns, textCols: sqlTextColumns(rows)}
+	h := &dbRowsHandle{owner: e, rows: rows, cancel: cancel, columns: columns, kinds: sqlColumnKinds(rows)}
 	e.dbMu.Lock()
 	h.id = e.newHandleIDFor(owner)
 	ensureMap(&e.dbRows)[h.id] = weak.Make(h)
@@ -436,7 +436,7 @@ func dbRowsAdvance(rows *dbRowsHandle) (bool, error) {
 		}
 		return false, nil
 	}
-	row, err := scanSQLRow(rows.rows, rows.columns, rows.textCols)
+	row, err := scanSQLRow(rows.rows, rows.columns, rows.kinds)
 	if err != nil {
 		rows.current = nil
 		rows.exhausted = true

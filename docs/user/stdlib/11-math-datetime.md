@@ -32,7 +32,7 @@ io.println(math.floor(2.9));    # 2
 io.println(math.ceil(2.1));     # 3
 io.println(math.round(2.5));    # 3
 io.println(math.round(2.4));    # 2
-io.println(math.trunc(-2.9f));  # -2.0 (float)
+io.println(math.trunc(-2.9f));  # -2 (a float; whole floats print without ".0")
 
 # floor/ceil/round also accept decimal
 decimal price = 4.0 / 3.0;
@@ -114,21 +114,21 @@ io.println(math.sign(3.5f));  # 1
 `math.sqrt(n)`, `math.cbrt(n)` - square root and cube root, return `float`:
 
 ```gb
-io.println(math.sqrt(16.0f));    # 4.0
-io.println(math.cbrt(27.0f));    # 3.0
+io.println(math.sqrt(16.0f));    # 4
+io.println(math.cbrt(27.0f));    # 3
 ```
 
 `math.pow(base, exponent)` - raise to a power, returns `float`:
 
 ```gb
-io.println(math.pow(2.0f, 10.0f));   # 1024.0
-io.println(math.pow(9.0f, 0.5f));    # 3.0
+io.println(math.pow(2.0f, 10.0f));   # 1024
+io.println(math.pow(9.0f, 0.5f));    # 3
 ```
 
 `math.hypot(a, b)` - length of the hypotenuse, returns `float`:
 
 ```gb
-io.println(math.hypot(3.0f, 4.0f));   # 5.0
+io.println(math.hypot(3.0f, 4.0f));   # 5
 ```
 
 ### Trigonometry
@@ -136,12 +136,12 @@ io.println(math.hypot(3.0f, 4.0f));   # 5.0
 All trig functions work in radians and return `float`:
 
 ```gb
-io.println(math.sin(math.pi() / 2.0f));   # 1.0
-io.println(math.cos(0.0f));               # 1.0
+io.println(math.sin(math.pi() / 2.0f));   # 1
+io.println(math.cos(0.0f));               # 1
 io.println(math.tan(math.pi() / 4.0f));   # ~1.0
 
 io.println(math.asin(1.0f));              # ~1.5707963...  (π/2)
-io.println(math.acos(1.0f));              # 0.0
+io.println(math.acos(1.0f));              # 0
 io.println(math.atan(1.0f));              # ~0.7853...      (π/4)
 io.println(math.atan2(1.0f, 1.0f));       # ~0.7853...      (π/4)
 ```
@@ -151,10 +151,10 @@ Convert degrees to radians and back:
 ```gb
 let deg = 90.0f;
 let rad = deg * math.pi() / 180.0f;
-io.println(math.sin(rad));   # 1.0
+io.println(math.sin(rad));   # 1
 
 let back = rad * 180.0f / math.pi();
-io.println(back);   # 90.0
+io.println(back);   # 90
 ```
 
 ### Logarithms and exponentials
@@ -163,9 +163,9 @@ io.println(back);   # 90.0
 `math.exp(n)` - all accept numeric and return `float`:
 
 ```gb
-io.println(math.log(math.e()));    # 1.0
-io.println(math.log2(8.0f));       # 3.0
-io.println(math.log10(1000.0f));   # 3.0
+io.println(math.log(math.e()));    # 1
+io.println(math.log2(8.0f));       # 3
+io.println(math.log10(1000.0f));   # 3
 io.println(math.exp(1.0f));        # ~2.71828...
 ```
 
@@ -270,7 +270,7 @@ All take `float` arguments and return `float`. `gamma(n)` satisfies
 followed by `x`.
 
 ```gb
-io.println(math.gamma(5.0f));   # 24.0  (== 4!)
+io.println(math.gamma(5.0f));   # 24  (== 4!)
 io.println(math.erf(1.0f));     # ~0.8427
 io.println(math.erfc(1.0f));    # ~0.1573  (1 - erf(1))
 io.println(math.j0(1.0f));      # ~0.7652
@@ -403,16 +403,36 @@ let calTime  = datetime.Instant(2025, 12, 25, 9, 30); # ... + hour, minute (seco
 let fromUnix = datetime.Instant(1735128600);          # from Unix seconds
 let fromStr  = datetime.Instant("2025-12-25T09:30:00Z");  # from an RFC3339 string
 let copy     = datetime.Instant(now);                 # copy of another Instant
+let fromMs   = datetime.fromUnixMillis(1735119000250);   # from Unix milliseconds
+let fromNs   = datetime.fromUnixNanos(1735119000250000000);  # from Unix nanoseconds
 ```
 
 The calendar-component form (3 to 6 ints: `year, month, day`, optionally
-followed by `hour`, `minute` and `second`) is interpreted in **UTC** and uses Go-style normalization, identical
-to `datetime.make`: out-of-range fields roll over rather than erroring. For
-example, month 13 becomes January of the next year:
+followed by `hour`, `minute` and `second`) is interpreted in **UTC**.
+Out-of-range components roll into adjacent months, days, or years rather than
+being rejected or clamped. Month 13 becomes January of the next year; day 0
+is the last day of the previous month. Excess days continue into the next
+month, and excess hours, minutes, and seconds carry into larger units.
+`datetime.make` applies the same rules.
 
+<!-- doctest:run -->
 ```gb
-let rolled = datetime.Instant(2024, 13, 1);
-io.println("${rolled.year()} ${rolled.month()}");   # 2025 1
+import datetime;
+import io;
+
+io.println(datetime.Instant(2024, 13, 1).formatRFC3339());
+io.println(datetime.Instant(2025, 2, 31).formatRFC3339());
+io.println(datetime.Instant(2025, 3, 0).formatRFC3339());
+io.println(datetime.Instant(2025, 1, 1, 25, 0, 0).formatRFC3339());
+io.println(datetime.unix(datetime.make(2025, 2, 31)));
+```
+
+```text
+2025-01-01T00:00:00Z
+2025-03-03T00:00:00Z
+2025-02-28T00:00:00Z
+2025-01-02T01:00:00Z
+2025-03-03T00:00:00Z
 ```
 
 Because an `Instant` is immutable, passing one to `datetime.Instant(other)`
@@ -594,6 +614,14 @@ i.addMonths(1);
 i.addYears(1);
 ```
 
+`addMonths` and `addYears` keep the day of the month and let an impossible
+date roll over into the next month: 31 January plus one month is 3 March
+(31 February normalised), and 29 February 2024 plus one year is 1 March 2025.
+The Unix-seconds `datetime.addMonths` and `addYears` behave the same way. To
+stay at the end of the shorter month instead (31 January plus one month is
+28 February), use `datetime.period.Period`, described under
+[Calendar periods and recurrence](#calendar-periods-and-recurrence).
+
 **Unix accessors:**
 
 ```gb
@@ -650,6 +678,62 @@ let reminder = nextMonday(datetime.Instant());
 io.println(reminder.formatRFC3339());
 ```
 
+### Fractions of a second
+
+An `Instant` and a `Duration` keep fractions of a second down to the
+nanosecond. A fraction comes from an RFC 3339 string that has one, from
+`datetime.fromUnixMillis` or `datetime.fromUnixNanos`, from database
+timestamp columns, and from arithmetic on such values. `datetime.Instant()`
+and `nowInstant()` give the current time in whole seconds, and every
+whole-second value prints exactly as it always has.
+
+<!-- doctest:run -->
+```gb
+import datetime;
+import io;
+
+let start = datetime.Instant("2026-01-31T10:20:30.125Z");
+let end = datetime.fromUnixMillis(start.toUnixMillis() + 1500);
+let took = start.diff(end);
+
+io.println(end);
+io.println([end]);
+io.println([start.unix(), start.toUnixMillis()]);
+io.println([took.toString(), took.inMillis(), took.seconds()]);
+```
+
+```text
+2026-01-31T10:20:31.625Z
+[<datetime.Instant 1769854831.625>]
+[1769854830, 1769854830125]
+["1.5s", 1500, 1]
+```
+
+- `unix()` and `toUnix()` give whole seconds, rounding a fraction down;
+  `toUnixMillis()` and `toUnixNanos()` include it.
+- `toString()`, `formatRFC3339()` and `toLocal()` add the fraction, with
+  trailing zeros trimmed, only when there is one.
+- Comparisons (`isBefore`, `isAfter`, `equals`, `==`) and `diff`, `add` and
+  `sub` are exact.
+- On a `Duration`, `seconds()`, `inSeconds()` and `inMillis()` truncate
+  toward zero, and `inNanos()` is exact.
+- `parts()`, `inZone()` and `Duration.toDict()` add a `nanos` entry only
+  when there is a fraction.
+
+### Instants as text
+
+Wherever an `Instant` becomes text, it is its RFC 3339 form:
+interpolation (`"${instant}"`), `instant as string`, `io.println(instant)`,
+and template output. A `Duration` becomes its `toString()` form, such as
+`90s`. Inside a printed list or dict, values keep their inspection form
+(`<datetime.Instant 1769854830.5>`), which shows the exact Unix value.
+
+`json.stringify`, `yaml.stringify` and `toml.stringify` write an `Instant`
+as its RFC 3339 string, and `parseAs` turns such a string back into an
+`Instant` for a field or constructor parameter declared `datetime.Instant`.
+A `Duration` cannot be serialised; store `inMillis()` or `toString()`
+instead.
+
 ### The `Duration` class
 
 `datetime.Duration(seconds)` wraps a number of seconds. Use it with
@@ -701,7 +785,7 @@ io.println(tz.offset());         # current offset in seconds (accounts for DST n
 
 let now = datetime.Instant();
 let offset = tz.offsetAt(now);   # offset in seconds, e.g. -28800 (UTC-8)
-io.println(offset / 3600);       # -8
+io.println(offset / 3600);       # -8.0 (`/` gives a decimal; `//` gives the int -8)
 ```
 
 `Zone.offset()` is the offset at the current moment; `Zone.offsetAt(instant)`
@@ -786,8 +870,10 @@ io.println(period.Period(0, 1).addTo(lastJanuary).formatRFC3339());
 
 `Period(years = 0, months = 0, days = 0)` adds calendar fields in that order
 in the requested IANA zone (UTC by default). Years and months clamp dates at
-the end of a shorter target month. This is deliberately different from the
-existing `Instant.addMonths` and `addYears` normalization rule. A calendar day
+the end of a shorter target month: 31 January 2025 plus one month becomes
+28 February. In contrast, `Instant.addMonths` and `addYears` carry excess
+days into the following month, so `datetime.Instant(2025, 1, 31).addMonths(1)` becomes
+3 March. A calendar day
 can last 23 or 25 hours across daylight saving transitions. A nonexistent
 local time resolves to the first valid instant after the gap; a repeated time
 uses the earlier occurrence.

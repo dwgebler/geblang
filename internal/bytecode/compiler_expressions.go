@@ -2339,8 +2339,17 @@ func (c *Compiler) compileReflectQualifiedLookup(expr *ast.CallExpression, name 
 		return 0, fmt.Errorf("reflect.%s name must be a string literal in bytecode", name)
 	}
 	moduleName, exportName, ok := strings.Cut(nameLiteral.Value, ".")
-	if !ok || moduleName == "" || exportName == "" || strings.Contains(exportName, ".") {
+	if !ok || moduleName == "" || exportName == "" {
 		return 0, fmt.Errorf("reflect.%s bytecode qualified name must be module.export", name)
+	}
+	// Multi-dot names match the evaluator: canonical classes resolve at runtime, functions are unknown.
+	if strings.Contains(exportName, ".") {
+		if name == "class" {
+			c.emitConstant(runtime.String{Value: nameLiteral.Value}, expr.Token.Line, expr.Token.Column)
+			return 1, nil
+		}
+		c.emitConstant(runtime.Null{}, expr.Token.Line, expr.Token.Column)
+		return 0, nil
 	}
 	resolved, ok := c.resolveName(moduleName)
 	if !ok {

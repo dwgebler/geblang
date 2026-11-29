@@ -3,6 +3,7 @@ package evaluator
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"geblang/internal/ast"
 	"geblang/internal/modules"
@@ -10,6 +11,7 @@ import (
 	"geblang/internal/runtime"
 	"geblang/internal/version"
 	"io"
+	"io/fs"
 	"os"
 	"os/exec"
 	"strings"
@@ -377,7 +379,7 @@ func runProcessSpec(spec processSpec) (runtime.Value, error) {
 		if exitErr, ok := err.(*exec.ExitError); ok {
 			exitCode = int64(exitErr.ExitCode())
 		} else {
-			return nil, err
+			return nil, processStartError(err)
 		}
 	}
 	entries := map[string]runtime.DictEntry{}
@@ -595,7 +597,7 @@ func (e *Evaluator) startProcessSpec(owner *Evaluator, spec processSpec) (runtim
 		if cancel != nil {
 			cancel()
 		}
-		return nil, err
+		return nil, processStartError(err)
 	}
 	e.processMu.Lock()
 	defer e.processMu.Unlock()
@@ -926,7 +928,7 @@ func (e *Evaluator) procSpawn(call *ast.CallExpression, args []runtime.Value) (r
 	if usePTY {
 		ptyFile, err := pty.Start(cmd)
 		if err != nil {
-			return nil, err
+			return nil, processStartError(err)
 		}
 		handle.stdin = ptyFile
 		handle.stdout = ptyFile
@@ -962,7 +964,7 @@ func (e *Evaluator) procSpawn(call *ast.CallExpression, args []runtime.Value) (r
 		}
 		if err := cmd.Start(); err != nil {
 			_ = stdin.Close()
-			return nil, err
+			return nil, processStartError(err)
 		}
 		handle.stdin = stdin
 		handle.stdout = stdout
@@ -1096,4 +1098,14 @@ func sysSleep(call *ast.CallExpression, args []runtime.Value) (runtime.Value, er
 		time.Sleep(time.Duration(ms) * time.Millisecond)
 	}
 	return runtime.Null{}, nil
+}
+
+// processStartError reports a process that could not be started (missing executable, bad working directory) as an IOError.
+func processStartError(err error) error {
+	var execErr *exec.Error
+	var pathErr *fs.PathError
+	if errors.As(err, &execErr) || errors.As(err, &pathErr) {
+		return runtime.ClassifiedError{Class: "IOError", Message: err.Error()}
+	}
+	return err
 }

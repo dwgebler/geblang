@@ -1,0 +1,40 @@
+import io;
+import datetime;
+
+/* Sub-second instants and durations: fixed values keep output identical on
+   the evaluator, the VM and the native build. */
+
+let a = datetime.Instant("2026-01-31T10:20:30.123456789Z");
+let b = datetime.fromUnixMillis(1769854830500);
+io.println(a.toString());
+io.println(a.toUnixMillis());
+io.println(a.toUnixNanos());
+io.println(a.unix());
+io.println(b.toString());
+io.println(a.isBefore(b));
+io.println(a.equals(datetime.Instant("2026-01-31T10:20:30.123456789Z")));
+io.println(a.format("%Y-%m-%d %H:%M:%S"));
+
+let span = a.diff(b);
+io.println(span.toString());
+io.println(span.inMillis());
+io.println(span.inSeconds());
+io.println(span.inNanos());
+io.println(span.toDict());
+io.println(a.add(span).toString());
+io.println(b.sub(span).toString());
+io.println(a.addDays(1).toString());
+io.println(span.negate().toString());
+io.println(span.negate().inMillis());
+
+let before = datetime.fromUnixNanos(-1500000000);
+io.println(before.toString());
+io.println(before.unix());
+io.println(a.parts());
+
+/* String use and serialisation render an Instant as RFC 3339 text. */
+import json;
+io.println("at ${a}");
+io.println(a as string);
+io.println("took ${span}");
+io.println(json.stringify({"at": a}));

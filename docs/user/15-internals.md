@@ -340,7 +340,8 @@ opaque wrappers for domain-specific native values. They carry type names like
 
 ### Chunk
 
-A `Chunk` is the compiled form of one source file or module:
+A `Chunk` is the compiled form of one source file or module. The listing is a
+simplified subset of the real struct in `internal/bytecode/bytecode.go`:
 
 ```go
 type Chunk struct {
@@ -376,9 +377,9 @@ are rare.
 
 ### Opcodes
 
-The `Op` type is a `byte`. There are around 150 opcodes (many are
-performance-specialised variants of a more general opcode). Representative
-examples:
+The `Op` type is a `byte`, so the instruction set has room for at most 256
+opcodes; most of the existing ones are performance-specialised variants of
+a more general opcode. Representative examples:
 
 | Opcode | Action |
 |--------|--------|
@@ -405,6 +406,8 @@ examples:
 | `OpDefineClass` | register a class descriptor in the global table |
 
 ### FunctionInfo
+
+A simplified subset of the real struct:
 
 ```go
 type FunctionInfo struct {
@@ -1130,11 +1133,27 @@ The typical path for adding a language feature is:
 6. Implement the feature in `internal/evaluator/evaluator.go`.
 7. Add opcode(s) to `internal/bytecode/bytecode.go`.
 8. Emit the opcodes in `internal/bytecode/compiler.go`.
-9. Handle the opcodes in `internal/bytecode/vm.go`.
-10. Add parity tests in `internal/bytecode/parity_test.go` to verify that the
-    evaluator and VM produce the same result, plus a Geblang-level test under
-    `tests/`.
-11. Update documentation in `docs/user/` and add examples in `examples/`.
+9. Handle the opcodes in `internal/bytecode/vm.go`. If a new opcode has
+   operands that index the constant pool, list them in `isConstantOperand` so
+   `shiftInstructionOperands` relocates them when chunks are merged.
+10. If the encoded chunk format changes, bump `Version` in
+    `internal/bytecode/bytecode.go` so stale `.gbc` cache files are rejected
+    instead of misread.
+11. Teach `internal/formatter` the new syntax, so `geblang fmt` preserves it.
+12. Add new keywords to the TextMate grammar
+    (`vscode-geblang/syntaxes/geblang.tmLanguage.json`);
+    `TestGrammarKeywordsMatchTokenKeywords` fails until it matches
+    `token.Keywords()`.
+13. Add new stdlib functions and their signatures to the editor catalog
+    (`internal/native/catalog.go`); the catalog guard tests fail when an engine
+    symbol is missing.
+14. In the transpiler (`internal/transpiler/lower`), either lower the construct
+    or report a diagnostic for it; it must never emit invalid Go.
+15. Add parity tests in a new `internal/bytecode/*_parity_test.go` file to
+    verify that the evaluator and VM produce the same result, plus a
+    Geblang-level test under `tests/`. Extend the generator in
+    `fuzz_parity_test.go` when the construct could diverge between backends.
+16. Update documentation in `docs/user/` and add examples in `examples/`.
 
 A feature may be prototyped in the evaluator first, but it is not finished until
 both backends implement it and the parity (and fuzz) tests agree. Backend

@@ -4,8 +4,8 @@ Reflection lets a program inspect its own types, classes, functions, and
 metadata at runtime. Geblang's reflection surface is built into the language
 (`typeof`, the `.type` shorthand, `instanceof`) and the `reflect` module.
 Everything described here works at runtime and behaves identically on both
-execution backends (the evaluator used by `geblang test` and the bytecode VM
-used by `geblang run` and `geblang build`).
+execution backends (the bytecode VM, which `geblang run`, `geblang test` and
+`geblang build` use, and the tree-walking evaluator behind `--disable-vm`).
 
 Reflection is what makes Geblang's metadata-driven features possible: decorators
 are inspectable rather than erased, generics are reified, and frameworks can
@@ -16,9 +16,13 @@ typed handler parameters without any framework syntax in the language itself.
 import reflect;
 ```
 
-The import is optional (1.16.0): an unshadowed bare `reflect.X(...)`
-dispatches ambiently on both backends. Importing it explicitly remains
-the documented style.
+Like every module, `reflect` must be imported before use.
+
+Name lookups such as `reflect.function("math.sqrt")` and
+`reflect.class("http.Request")` resolve the first segment against the
+program's imports, so the named module must be imported too; without the
+import the lookup returns `null`. `geblang check` counts such a lookup as a
+use of the import.
 
 ## Type introspection
 
@@ -140,7 +144,7 @@ io.println(reflect.className(byName));   # Dog
 io.println(reflect.className(byValue));  # Dog
 ```
 
-A class name string is resolved as follows (1.41.3):
+A class name string is resolved as follows:
 
 - A bare name (`"Dog"`) finds a class in the calling module first (its own
   classes and `from` imports), then in the entry script, then in the other
@@ -189,7 +193,7 @@ let request = reflect.class("http.Request");
 io.println(reflect.className(request));   # Request
 ```
 
-`reflect.function` also resolves a native module's functions (1.16.0). The
+`reflect.function` also resolves a native module's functions. The
 result is a first-class callable, the same value `math.sqrt` produces as an
 expression. Unknown members return `null`:
 
@@ -213,9 +217,17 @@ Given a class value (from `reflect.class`, an instance, or a class name used
 directly), these calls report its structure. Field and method listings cover the
 class's own declared members; inherited members live on the parent class, which
 you can reach with `reflect.parent`. `reflect.fields` can also include inherited
-fields (see below).
+fields (see below). The examples in this section and in
+[Instances and fields](#instances-and-fields) build on these declarations:
 
 ```gb
+import io;
+import reflect;
+
+interface Greeter {
+    func greet(): string;
+}
+
 @immutable
 class Animal {
     string name;
@@ -255,12 +267,12 @@ block) written immediately before a field is surfaced as its `doc` string;
 fields without one report `doc` as `null`:
 
 ```gb
-class Dog {
+class Pet {
     /** the breed, or null if unknown */
     ?string breed;
 }
 
-io.println(reflect.fields(Dog));
+io.println(reflect.fields(Pet));
 # [{"class": null, "decorators": [], "doc": "the breed, or null if unknown", "elementClass": null, "hasDefault": false, "name": "breed", "nullable": true, "type": "?string"}]
 ```
 
@@ -268,7 +280,7 @@ io.println(reflect.fields(Dog));
 [parameter metadata](#parameter-metadata); a field's type is resolved in the
 module that declares the field.
 
-`reflect.fields(class, inherited: true)` (1.41.3) also lists inherited fields:
+`reflect.fields(class, inherited: true)` also lists inherited fields:
 the class's own fields first, then each ancestor's, nearest first, each group
 sorted by name. A field redeclared lower in the chain appears once, from the
 class that redeclares it. Every entry gains `declaringClass`, the class that
@@ -315,7 +327,7 @@ io.println(reflect.parent(Animal));    # null
 io.println(reflect.interfaces(Dog));   # ["Greeter"]
 ```
 
-`reflect.parentClass(class)` (1.41.3) returns the parent class itself,
+`reflect.parentClass(class)` returns the parent class itself,
 resolved in the module that declares the child, so it is the right class even
 when the parent was written through an import alias or another module declares
 a class with the same name. A parent exported by a built-in module, such as
@@ -351,7 +363,7 @@ io.println(reflect.parameters(handler));
 io.println(reflect.returnType(handler));   # string
 ```
 
-`class` and `elementClass` (1.41.3) give the class the type names, resolved in
+`class` and `elementClass` give the class the type names, resolved in
 the module that declares the function, so import aliases, `from` imports and
 unexported classes all resolve even when the caller is another module:
 
@@ -368,7 +380,10 @@ unexported classes all resolve even when the caller is another module:
 
 ```gb
 import http;
+import io;
 import reflect;
+
+class Order {}
 
 func handle(http.Request req, Order order): void {}
 
@@ -400,7 +415,7 @@ A framework that binds request bodies or builds schemas should read `class`
 rather than calling `reflect.class(p["type"])`: the alias `geo` only exists in
 the module that imported it.
 
-`reflect.returnClass(function)` (1.41.3) returns `{class, elementClass}` for the
+`reflect.returnClass(function)` returns `{class, elementClass}` for the
 declared return type, resolved the same way.
 
 The same shape is produced for class fields (`reflect.fields`), constructors
@@ -529,8 +544,9 @@ Field docblocks are surfaced separately, through the `doc` key of each
 `reflect.module("name")` resolves an imported module by name. `reflect.exports`,
 `reflect.location`, and friends accept the resulting module value.
 
-`reflect.exports(module)` lists the names a user module exports (functions and
-classes):
+`reflect.exports(module)` lists, sorted, the names a user module exports:
+functions, classes, enums, interfaces and `let` values. Type aliases are not
+listed:
 
 ```gb
 # in mymod.gb:
@@ -550,15 +566,15 @@ io.println(reflect.exports(m));   # ["Thing", "add", "sub"]
 or interface declaration as `{module, line, column}`, or `null` when no position was
 recorded:
 
-Function literals and capturing closures report the position of their `func`
-token. Bound, static and inherited method values report the original method's
-declaring module and position, including when reflected from another module.
-Native functions without source metadata return `null`.
-
 ```gb
 let cls = reflect.class("Thing");
 io.println(reflect.location(cls)["line"]);   # the line Thing was declared on
 ```
+
+Function literals and capturing closures report the position of their `func`
+token. Bound, static and inherited method values report the original method's
+declaring module and position, including when reflected from another module.
+Native functions without source metadata return `null`.
 
 ## dir: the lightweight companion
 
@@ -568,7 +584,7 @@ modules:
 
 ```gb
 io.println(dir([1, 2, 3]).contains("push"));   # true
-io.println(reflect.methods("hi").contains("upper"));   # true
+io.println(dir("hi").contains("upper"));        # true
 ```
 
 `reflect.methods` and `dir` overlap for listing callable members; reach for

@@ -370,6 +370,8 @@ func (b *NativeBridge) registerDatetimeDefaults() {
 	// lowerDateTime*Method. now/nowInstant are non-deterministic but build/run.
 	b.Register("datetime", "Instant", transpilertCall("NewDateTimeInstant", DateTimeInstantType()))
 	b.Register("datetime", "nowInstant", transpilertCall("NewDateTimeInstantNow", DateTimeInstantType()))
+	b.Register("datetime", "fromUnixMillis", transpilertCall("DateTimeFromUnixMillis", DateTimeInstantType()))
+	b.Register("datetime", "fromUnixNanos", transpilertCall("DateTimeFromUnixNanos", DateTimeInstantType()))
 	b.Register("datetime", "Duration", transpilertCall("NewDateTimeDuration", DateTimeDurationType()))
 	b.Register("datetime", "Zone", transpilertCall("NewDateTimeZone", DateTimeZoneType()))
 	b.Register("datetime", "diff", transpilertCall("DatetimeDiff",

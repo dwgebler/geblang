@@ -1,0 +1,38 @@
+/**
+ * @title Database column values map to Geblang types
+ * @summary SQLite: blobs are bytes, BOOLEAN columns bool, DATE/DATETIME
+ * columns datetime.Instant (with any fraction), and Instant parameters bind.
+ * PostgreSQL and MySQL are covered by db_value_types_live_test.gb.
+ */
+import test;
+import db;
+import datetime;
+
+class DbValueTypesTest extends test.Test {
+    @test
+    func sqliteColumnTypes(): void {
+        let conn = db.connect("sqlite", ":memory:");
+        conn.exec("create table t (b boolean, d date, ts datetime, raw blob, n integer, r real)");
+        conn.exec("insert into t values (1, '2026-01-31', '2026-01-31 10:20:30', x'00ff', null, 2.5)");
+        let row = conn.query("select * from t").toList()[0] as dict<string, any>;
+        this.assertEquals(true, row["b"]);
+        this.assertTrue(row["d"] instanceof datetime.Instant);
+        this.assertEquals("2026-01-31T00:00:00Z", (row["d"] as datetime.Instant).toString());
+        this.assertEquals("2026-01-31T10:20:30Z", (row["ts"] as datetime.Instant).toString());
+        this.assertEquals("bytes", typeof(row["raw"]));
+        this.assertEquals(null, row["n"]);
+        this.assertEquals(2.5f, row["r"]);
+        conn.close();
+    }
+
+    @test
+    func instantParametersRoundTrip(): void {
+        let conn = db.connect("sqlite", ":memory:");
+        conn.exec("create table e (at datetime)");
+        let at = datetime.Instant("2026-01-31T10:20:30.25Z");
+        conn.exec("insert into e values (?)", at);
+        let back = conn.query("select at from e").toList()[0]["at"] as datetime.Instant;
+        this.assertTrue(back == at);
+        conn.close();
+    }
+}
