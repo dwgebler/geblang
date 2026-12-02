@@ -74,21 +74,39 @@ func TestServeHandlerErrorDebugOptsMode(t *testing.T) {
 	}
 }
 
-func TestServeDebugEnabledEnvSwitch(t *testing.T) {
+func TestEnvDebugEnabledSwitch(t *testing.T) {
 	t.Setenv("GEBLANG_DEBUG", "1")
-	if !serveDebugEnabled(false) {
-		t.Fatal("GEBLANG_DEBUG=1 must enable debug")
+	if !envDebugEnabled() {
+		t.Fatal("GEBLANG_DEBUG=1 must enable trace logging")
 	}
 	t.Setenv("GEBLANG_DEBUG", "0")
-	if serveDebugEnabled(false) {
-		t.Fatal("GEBLANG_DEBUG=0 must not enable debug")
+	if envDebugEnabled() {
+		t.Fatal("GEBLANG_DEBUG=0 must not enable trace logging")
 	}
 	t.Setenv("GEBLANG_DEBUG", "")
-	if serveDebugEnabled(false) {
-		t.Fatal("empty GEBLANG_DEBUG must not enable debug")
+	if envDebugEnabled() {
+		t.Fatal("empty GEBLANG_DEBUG must not enable trace logging")
 	}
-	if !serveDebugEnabled(true) {
-		t.Fatal("opts debug must enable regardless of env")
+}
+
+// GEBLANG_DEBUG must never put a stack trace in a remote 500 body; only opts.debug does.
+func TestServeHandlerErrorEnvDebugLogsLocallyOnly(t *testing.T) {
+	e := New(io.Discard)
+	var errBuf bytes.Buffer
+	e.stderr = &errBuf
+	server := httptest.NewServer(e.httpHandler(throwingHandler(), nil, nil, 0, false, false, handlerLimits{logTraces: true}))
+	defer server.Close()
+	resp, err := http.Get(server.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	body, _ := io.ReadAll(resp.Body)
+	if string(body) != "Internal Server Error\n" {
+		t.Fatalf("env debug must keep the body generic, got %q", body)
+	}
+	if !strings.Contains(errBuf.String(), "at explode (line 5)") {
+		t.Fatalf("env debug must log the trace locally, got %q", errBuf.String())
 	}
 }
 

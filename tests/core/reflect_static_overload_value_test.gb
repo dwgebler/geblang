@@ -1,0 +1,56 @@
+/**
+ * @title reflect.staticMethod of an overloaded static
+ * @summary The value renders as `<func name>`, selects the overload per
+ * call, and reports a miss as "no matching overload for Class.name"
+ * naming the class it was reflected from.
+ */
+import test;
+import reflect;
+
+class A {
+    static func s(int x): string { return "i"; }
+    static func s(string x): string { return "s"; }
+}
+
+class B extends A {}
+
+class C extends A {
+    static func s(bool b): string { return "b"; }
+}
+
+class ReflectStaticOverloadValueTest extends test.Test {
+    func failure(callable f): string {
+        try {
+            f();
+        } catch (Error e) {
+            return "${e.class}: ${e.message}";
+        }
+        return "no error";
+    }
+
+    @test
+    func rendersAndSelects(): void {
+        any v = reflect.staticMethod(A, "s");
+        any c = reflect.staticMethod(C, "s");
+        this.assertEquals("<func s>", "${v}");
+        this.assertEquals("<func s>", "${c}");
+        this.assertEquals("func", typeof(v));
+        this.assertEquals(["i", "s", "i"], [v(1), v("a"), v(x: 2)]);
+        this.assertEquals(["b", "i", "s"], [c(true), c(1), c("z")]);
+    }
+
+    @test
+    func noMatchNamesDeclaringClass(): void {
+        any a = [1];
+        this.assertEquals("RuntimeError: no matching overload for A.s", this.failure(func(): void { let v = reflect.staticMethod(A, "s"); v(a); }));
+        this.assertEquals("RuntimeError: no matching overload for B.s", this.failure(func(): void { let v = reflect.staticMethod(B, "s"); v(a); }));
+        this.assertEquals("RuntimeError: no matching overload for C.s", this.failure(func(): void { let v = reflect.staticMethod(C, "s"); v(a); }));
+    }
+
+    @test
+    func identity(): void {
+        this.assertTrue(reflect.staticMethod(A, "s") is reflect.staticMethod(A, "s"));
+        this.assertTrue(A.s is A.s);
+        this.assertFalse(A.s is reflect.staticMethod(A, "s"));
+    }
+}

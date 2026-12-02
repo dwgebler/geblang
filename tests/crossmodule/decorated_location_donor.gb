@@ -1,0 +1,30 @@
+module decorated_location_donor;
+
+import reflect;
+
+/** Replaces a one-int function with a lambda that scales its result. */
+export func wrap(any fn): any {
+    return (int x) => fn(x) * 10;
+}
+
+/** Where the lambda `wrap` returns was written. */
+export any wrapperAt = reflect.location(wrap(func(int x): int { return x; }));
+
+/** A decorated free function. */
+@wrap
+export func scaled(int x): int { return x; }
+
+/** A class with decorated members. */
+export class Gauge {
+    @wrap
+    func read(int x): int { return x; }
+
+    @wrap
+    static func make(int x): int { return x; }
+}
+
+/** reflect.location of the decorated function, taken inside its module. */
+export func scaledAt(): any { return reflect.location(scaled); }
+
+/** reflect.location of the class, taken inside its module. */
+export func gaugeAt(): any { return reflect.location(Gauge); }

@@ -1,0 +1,57 @@
+/**
+ * @title Type parameters inside import-aliased generic signatures
+ * @summary A method of a generic class whose parameter or return type is a
+ * generic class written through an import alias, such as `bx.Crate<T>`,
+ * accepts the matching instance once `T` is bound, in the declaring module,
+ * across modules and through a subclass, and still rejects a same-named
+ * class from another module.
+ */
+import test;
+import qualified_generics_boxes as bx;
+import qualified_generics_goods as goods;
+import aliased_generic_signature_donor as donor;
+import aliased_generic_signature_crates as other;
+
+class LocalShelf<T> {
+    func pack(list<T> items): bx.Crate<T> {
+        let crate = bx.Crate<T>();
+        for (item in items) {
+            crate.add(item);
+        }
+        return crate;
+    }
+
+    func count(bx.Crate<T> crate): int {
+        return crate.contents.length();
+    }
+}
+
+class AliasedGenericSignatureCrossModuleTest extends test.Test {
+    @test
+    func sameModuleReturnAndParameter(): void {
+        let shelf = LocalShelf<goods.Apple>();
+        let crate = shelf.pack([goods.Apple(), goods.Apple()]);
+        this.assertEquals(2, shelf.count(crate));
+    }
+
+    @test
+    func crossModuleReturnAndParameter(): void {
+        let shelf = donor.Shelf<goods.Apple>();
+        let crate = shelf.pack([goods.Apple()]);
+        this.assertEquals(1, shelf.count(crate));
+    }
+
+    @test
+    func inheritedMethodsOnASubclass(): void {
+        let shelf = donor.FruitShelf<goods.Apple>();
+        this.assertEquals(3, shelf.count(shelf.pack([goods.Apple(), goods.Apple(), goods.Apple()])));
+    }
+
+    @test
+    func aSameNamedClassFromAnotherModuleIsRejected(): void {
+        let local = LocalShelf<goods.Apple>();
+        let crossModule = donor.Shelf<goods.Apple>();
+        this.assertThrows(func(): void { local.count(other.Crate<goods.Apple>()); }, "TypeError");
+        this.assertThrows(func(): void { crossModule.count(other.Crate<goods.Apple>()); }, "TypeError");
+    }
+}

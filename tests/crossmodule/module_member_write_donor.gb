@@ -1,0 +1,8 @@
+module module_member_write_donor;
+
+export let count = 0;
+
+export func bump(int step): int {
+    count += step;
+    return count;
+}

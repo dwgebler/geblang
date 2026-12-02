@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"net"
 	neturl "net/url"
 	"path/filepath"
 	"runtime"
@@ -18,6 +17,7 @@ import (
 
 	"geblang/internal/check"
 	"geblang/internal/formatter"
+	"geblang/internal/idehost"
 	"geblang/internal/modules"
 	"geblang/internal/version"
 	"geblang/internal/wslpath"
@@ -32,9 +32,9 @@ const diagnosticDebounce = 200 * time.Millisecond
 
 // ServeTCP binds only the requested host so remote access is opt-in.
 func ServeTCP(portOut io.Writer, host string, port int) error {
-	ln, err := net.Listen("tcp", net.JoinHostPort(host, strconv.Itoa(port)))
+	ln, err := idehost.Listen(host, port)
 	if err != nil {
-		return fmt.Errorf("listen: %w", err)
+		return err
 	}
 	defer func() { _ = ln.Close() }()
 	if _, err := fmt.Fprintln(portOut, ln.Addr().String()); err != nil {
@@ -68,8 +68,8 @@ type server struct {
 	w              io.Writer
 	mu             sync.Mutex
 	seq            int
-	docs           map[string]string      // uri → source text
-	diagTimers     map[string]*time.Timer // uri → pending debounced diagnostic timer
+	docs           map[string]string      // uri -> source text
+	diagTimers     map[string]*time.Timer // uri -> pending debounced diagnostic timer
 	workspaceRoots []string               // file-system paths from initialize.workspaceFolders / rootUri
 	moduleCache    *check.ModuleCache
 	workspace      *workspaceIndex
@@ -500,7 +500,7 @@ func (s *server) scheduleDiagnostics(uri, source string, version int) {
 
 func (s *server) publishDiagnostics(uri, source string, version int) {
 	diags := s.analyze(uri, source)
-	// LSP §3.17 PublishDiagnosticsParams.diagnostics is an array - it
+	// LSP section 3.17 PublishDiagnosticsParams.diagnostics is an array - it
 	// must never be JSON `null`. analyze() can return a nil slice when
 	// nothing was found, and encoding/json marshals nil slices to
 	// `null`, which VS Code interprets as "no update" rather than
@@ -514,7 +514,7 @@ func (s *server) publishDiagnostics(uri, source string, version int) {
 		"uri":         uri,
 		"diagnostics": diags,
 	}
-	// Per LSP §3.17, the version on PublishDiagnostics lets the client
+	// Per LSP section 3.17, the version on PublishDiagnostics lets the client
 	// discard results that no longer match its buffer state. Always
 	// include it so VS Code can drop stale notifications produced by an
 	// analysis that started against earlier content.

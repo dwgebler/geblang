@@ -520,7 +520,8 @@ func double(int x): int { return x * 2; }
 ```
 
 Decorators are callable wrappers when the name resolves to a
-function, otherwise inspectable metadata (`reflect.decorators`).
+function by its exact name (case included; dotted names never resolve),
+otherwise inspectable metadata (`reflect.decorators`).
 
 Decorator arguments are literals (including lists and dicts of literals), class
 / interface / enum references, or function literals and arrows (1.44.0):

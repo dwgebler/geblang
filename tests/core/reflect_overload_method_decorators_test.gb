@@ -1,0 +1,74 @@
+/**
+ * @title Decorators of an overloaded method value
+ * @summary reflect.decorators on an overloaded method or static, however it
+ * is reached, lists the first overload's decorators: the overload that
+ * reflect.parameters describes.
+ */
+import test;
+import reflect;
+
+func tagA(any f): any { return f; }
+func tagB(any f): any { return f; }
+func tagS(any f): any { return f; }
+
+class A {
+    @tagA
+    func m(int x): string { return "i"; }
+
+    @tagB
+    func m(string x): string { return "s"; }
+
+    @tagA
+    static func s(int x): string { return "i"; }
+
+    @tagS
+    static func s(string x): string { return "s"; }
+}
+
+class Inherits extends A {}
+
+class Adds extends A {
+    @tagS
+    func m(bool b): string { return "b"; }
+}
+
+class Undecorated {
+    func m(int x): string { return "i"; }
+
+    @tagB
+    func m(string x): string { return "s"; }
+}
+
+func names(list<any> decorators): list<string> {
+    return decorators.map(func(any d): string { return "${d["name"]}/${d["overload"]}"; });
+}
+
+class ReflectOverloadMethodDecoratorsTest extends test.Test {
+    @test
+    func firstOverloadEverywhere(): void {
+        A obj = A();
+        this.assertEquals(["tagA/0"], names(reflect.decorators(reflect.method(obj, "m"))));
+        this.assertEquals(["tagA/0"], names(reflect.decorators(reflect.method(A, "m"))));
+        this.assertEquals(["tagA/0"], names(reflect.decorators(obj.m)));
+        this.assertEquals(["tagA/0"], names(reflect.decorators(reflect.staticMethod(A, "s"))));
+        this.assertEquals(["tagA/0"], names(reflect.decorators(A.s)));
+        this.assertFalse(reflect.hasDecorator(reflect.method(obj, "m"), "tagB"));
+    }
+
+    @test
+    func subclasses(): void {
+        this.assertEquals(["tagA/0"], names(reflect.decorators(reflect.method(Inherits(), "m"))));
+        this.assertEquals(["tagA/0"], names(reflect.decorators(reflect.method(Inherits, "m"))));
+        this.assertEquals(["tagS/0"], names(reflect.decorators(reflect.method(Adds(), "m"))));
+        this.assertEquals(["tagS/0"], names(reflect.decorators(reflect.method(Adds, "m"))));
+        this.assertEquals(["tagS/0"], names(reflect.decorators(Adds().m)));
+    }
+
+    @test
+    func undecoratedFirstOverload(): void {
+        this.assertEquals([], names(reflect.decorators(reflect.method(Undecorated(), "m"))));
+        this.assertEquals([], names(reflect.decorators(reflect.method(Undecorated, "m"))));
+        this.assertEquals([], names(reflect.decorators(Undecorated().m)));
+        this.assertFalse(reflect.hasDecorator(reflect.method(Undecorated, "m"), "tagB"));
+    }
+}

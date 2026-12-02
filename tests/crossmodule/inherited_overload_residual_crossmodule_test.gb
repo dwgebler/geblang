@@ -1,0 +1,66 @@
+/**
+ * @title Inherited overloads across modules: literal conversions and errors
+ * @summary With overloads split between a class and its imported parent,
+ *          the overload needing the fewest int-literal conversions wins,
+ *          an override of the parent's only matching overload leaves the
+ *          subclass's precise parameter error, and no-match errors name
+ *          the receiver's class.
+ */
+import test;
+import inherited_overload_residual_donor as donor;
+
+class Child extends donor.Base {
+    func pair(float x, float y): string {
+        return "child pair";
+    }
+    func only(int x): string {
+        return "child only";
+    }
+    func part(int x): string {
+        return "child part int";
+    }
+}
+
+class Plain extends donor.Base {}
+
+class InheritedOverloadResidualCrossmoduleTest extends test.Test {
+    func message(func f): string {
+        try {
+            f();
+        } catch (Error e) {
+            return e.message;
+        }
+        return "no error";
+    }
+
+    @test
+    func fewestLiteralConversionsWins(): void {
+        any child = Child();
+        this.assertEquals("base pair", child.pair(1, 2));
+        this.assertEquals("child pair", child.pair(1, 2.5f));
+    }
+
+    @test
+    func overriddenParentOverloadLeavesPreciseError(): void {
+        any child = Child();
+        this.assertEquals("Child.only expects int for parameter 'x', got string", this.message(func(): any {
+            return child.only("x");
+        }));
+        this.assertEquals("Child.only expects int for parameter 'x', got string", this.message(func(): any {
+            return child.only(x: "x");
+        }));
+        this.assertEquals("base part string", child.part("s"));
+    }
+
+    @test
+    func noMatchNamesTheReceiver(): void {
+        any child = Child();
+        any plain = Plain();
+        this.assertEquals("no matching overload for Child.part", this.message(func(): any {
+            return child.part(true);
+        }));
+        this.assertEquals("no matching overload for Plain.one", this.message(func(): any {
+            return plain.one(1.5f);
+        }));
+    }
+}

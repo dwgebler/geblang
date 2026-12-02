@@ -3,6 +3,8 @@
  * @summary In-process cache store: set / get / has / delete round-trip.
  */
 import test;
+import json;
+import time;
 import web.cache as cache;
 
 class MemoryCacheStoreTest extends test.Test {
@@ -17,5 +19,23 @@ class MemoryCacheStoreTest extends test.Test {
         this.assertTrue(s.delete("k"));
         this.assertTrue(s.get("k") == null);
         this.assertFalse(s.has("k"));
+    }
+
+    @test
+    func expiryRunsOnTheMonotonicClock(): void {
+        for (capacity in [0, 4]) {
+            let s = cache.memoryCacheStore(1, capacity);
+            int before = time.monotonic();
+            s.set("k", "v");
+            if (capacity == 0) {
+                let payload = json.parse(s.store.get("k") as string) as dict<string, any>;
+                int expiresAt = payload["expiresAt"] as int;
+                this.assertTrue(expiresAt >= before + 1000 && expiresAt <= time.monotonic() + 1000);
+            }
+            time.sleep(200);
+            this.assertEquals("v", s.get("k"));
+            time.sleep(900);
+            this.assertTrue(s.get("k") == null);
+        }
     }
 }

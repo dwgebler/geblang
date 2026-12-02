@@ -1,0 +1,36 @@
+module enum_method_decorators_donor;
+
+export list<string> order = [];
+
+export func plusOne(any next): any {
+    return func(int x): int { return next(x) + 1; };
+}
+
+export func note(any next, string label): any {
+    order.push(label);
+    return next;
+}
+
+export func bumpAsync(any next): any {
+    return func(int x): any { return next(x) + 1; };
+}
+
+export interface Scaled {
+    func factor(): int;
+
+    func scaledBy(int x): int { return x * this.factor(); }
+}
+
+export enum Level implements Scaled {
+    Low, High;
+
+    @plusOne
+    func lift(int x): int { return x + this.factor(); }
+
+    @note("factor")
+    @Doc("scale")
+    func factor(): int { return this.variant == "Low" ? 1 : 10; }
+
+    @bumpAsync
+    async func later(int x): int { return x * this.factor(); }
+}

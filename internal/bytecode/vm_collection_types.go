@@ -16,8 +16,13 @@ func (vm *VM) collectionTypeRef(name string) *ast.TypeRef {
 	if ref, ok := vm.collectionTypeRefs[key]; ok {
 		return ref
 	}
-	ref, _ := parser.ParseTypeRef(vm.expandTypeAliases(name))
-	vm.resolveCollectionNominals(ref)
+	var ref *ast.TypeRef
+	if expanded := vm.expandTypeAliases(name); expanded == name && vm.typeSpec(name).collectionRef != nil {
+		ref = vm.typeSpec(name).collectionRef
+	} else {
+		ref, _ = parser.ParseTypeRef(expanded)
+		vm.resolveCollectionNominals(ref)
+	}
 	if vm.collectionTypeRefs == nil {
 		vm.collectionTypeRefs = map[typeAliasKey]*ast.TypeRef{}
 	}
@@ -202,7 +207,7 @@ func (vm *VM) bindCollectionParameters(instruction Instruction) error {
 	return nil
 }
 
-func (vm *VM) bindClassStaticCollections(instruction Instruction, class ClassInfo) error {
+func (vm *VM) bindClassStaticCollections(instruction Instruction, class *ClassInfo) error {
 	var names []string
 	for name := range class.StaticValues {
 		spec := vm.typeSpec(class.StaticTypes[name])
@@ -289,10 +294,7 @@ func (vm *VM) prepareDecoratedCollectionArguments(signature runtime.Value, args 
 		receiverCount = 1
 	}
 	if receiverCount > 0 {
-		receiver := vm.forwardThis
-		if receiver == nil && host != nil {
-			receiver = host.forwardThis
-		}
+		receiver := vm.forwardedReceiver(host, function)
 		if receiver == nil {
 			return nil, fmt.Errorf("method receiver is not available")
 		}

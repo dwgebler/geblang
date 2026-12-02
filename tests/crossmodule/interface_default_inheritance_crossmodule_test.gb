@@ -1,0 +1,58 @@
+/**
+ * @title Interface defaults inherited across modules
+ * @summary Default methods of an imported interface's ancestors reach a
+ *          local implementer, including through a local interface that
+ *          extends an imported one; a local sub-interface's default
+ *          overrides the imported parent's. An imported module may also
+ *          extend a class declared later in that module.
+ */
+import test;
+import interface_default_inheritance_donor as donor;
+
+interface Local extends donor.Named {
+    func extra(): string {
+        return "extra " + this.hi();
+    }
+}
+
+interface LocalOver extends donor.Titled {
+    func name(): string {
+        return "local";
+    }
+}
+
+class Direct implements donor.Titled {}
+
+class ViaLocal implements Local {}
+
+class Overriding implements LocalOver {}
+
+class Both implements donor.Named, donor.Titled {}
+
+class Sub extends Direct {}
+
+class Imported extends donor.Person {}
+
+class InterfaceDefaultInheritanceCrossmoduleTest extends test.Test {
+    @test
+    func importedAncestorDefaults(): void {
+        this.assertEquals("hi titled", donor.Person().hi());
+        this.assertEquals("hi titled", Direct().hi());
+        this.assertEquals("title", Direct().title());
+        this.assertEquals("hi titled", Sub().hi());
+        this.assertEquals("hi titled", Imported().hi());
+        this.assertEquals("hi titled", Both().hi());
+    }
+
+    @test
+    func localInterfaceOverImported(): void {
+        this.assertEquals("extra hi named", ViaLocal().extra());
+        this.assertEquals("hi local", Overriding().hi());
+        this.assertEquals("title", Overriding().title());
+    }
+
+    @test
+    func importedForwardExtends(): void {
+        this.assertEquals("hi titled", donor.Late().hi());
+    }
+}

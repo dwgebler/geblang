@@ -1,0 +1,102 @@
+/**
+ * @title Integer literals passed to function values
+ * @summary An integer literal argument widens to a float or decimal parameter
+ * when the function is called through a value, an imported function, an
+ * overload set or a callback handed to another module, as a direct call does.
+ */
+import test;
+import value_literal_widening_donor as donor;
+
+func local(float x): float {
+    return x * 2;
+}
+
+func localPick(float x): string {
+    return "float ${x}";
+}
+
+func localPick(string x): string {
+    return "string ${x}";
+}
+
+func localTwo(string s, float x): string {
+    return "${s}${x}";
+}
+
+async func localAsync(float x): float {
+    return x * 5;
+}
+
+class Loc {
+    static func stat(float x): float {
+        return x * 4;
+    }
+}
+
+class ValueLiteralWideningTest extends test.Test {
+    @test
+    func importedFunctionValues(): void {
+        let tw = donor.twice;
+        this.assertEquals(6.0 as float, tw(3));
+        let hf = donor.half;
+        this.assertEquals(1.5, hf(3));
+        let al = donor.aliased;
+        this.assertEquals(4.0 as float, al(3));
+        let pk = donor.pick;
+        this.assertEquals("float 3", pk(3));
+        this.assertEquals("string s", pk("s"));
+        let two = donor.two;
+        this.assertEquals("da3", two(x: 3, s: "a"));
+        let st = donor.Box.stat;
+        this.assertEquals(12.0 as float, st(3));
+        let mk = donor.maker();
+        this.assertEquals(4.0 as float, mk(3));
+        let at = donor.asyncTwice;
+        this.assertEquals(6.0 as float, at(3).await());
+        this.assertEquals(6.0 as float, tw(true ? 3 : 4));
+        float total = 0 as float;
+        for (int i = 0; i < 20; i++) {
+            total = total + tw(1);
+        }
+        this.assertEquals(40.0 as float, total);
+    }
+
+    @test
+    func localFunctionValues(): void {
+        let f = local;
+        this.assertEquals(6.0 as float, f(3));
+        this.assertEquals(6.0 as float, f(x: 3));
+        let p = localPick;
+        this.assertEquals("float 3", p(3));
+        let s = Loc.stat;
+        this.assertEquals(12.0 as float, s(3));
+    }
+
+    @test
+    func callbacksHandedToAnotherModule(): void {
+        this.assertEquals(10.0 as float, donor.apply(local));
+        this.assertEquals("float 5", donor.apply(localPick));
+        this.assertEquals(10.0 as float, donor.apply(donor.twice));
+        this.assertEquals(20.0 as float, donor.apply(Loc.stat));
+        this.assertEquals(25.0 as float, donor.apply(localAsync).await());
+        this.assertEquals(5.0 as float, donor.apply(func(float x): float { return x; }));
+        this.assertEquals("z5", donor.applyTwo(localTwo));
+        this.assertEquals(
+            "z!5",
+            donor.applyTwo(func(string s, float x): string { return s + "!${x}"; })
+        );
+    }
+
+    @test
+    func nonLiteralsAreNotWidened(): void {
+        let tw = donor.twice;
+        int n = 3;
+        string caught = "";
+        try {
+            tw(n);
+        } catch (Error e) {
+            caught = e.message;
+        }
+        this.assertEquals("twice expects float for parameter 'x', got int", caught);
+    }
+}

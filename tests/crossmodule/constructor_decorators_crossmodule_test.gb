@@ -1,0 +1,79 @@
+/**
+ * @title Constructor decorators across modules
+ * @summary A decorated constructor wraps construction the same way when its
+ *          class is imported, subclassed, reached through parent(...) or
+ *          inherited from another module, and when the decorator itself is
+ *          imported.
+ */
+import test;
+import constructor_decorators_donor as donor;
+from constructor_decorators_donor import traced, Base, Plain;
+
+func local(any f): any {
+    return func(any ...args): any {
+        donor.events.push("local ${args}");
+        return f(...args);
+    };
+}
+
+class Child extends Base {
+    func Child(int c) { donor.events.push("Child body"); }
+}
+
+class Explicit extends donor.Sized {
+    func Explicit() {
+        parent(9);
+        donor.events.push("Explicit body");
+    }
+}
+
+class Wrapped extends Plain {
+    @local
+    func Wrapped(int c) { donor.events.push("Wrapped body"); }
+}
+
+class Bare extends Base {}
+
+class Own {
+    int v = 0;
+
+    @traced
+    func Own(int v) { this.v = v; }
+}
+
+class ConstructorDecoratorsCrossModuleTest extends test.Test {
+    func setUp(): void { donor.events.clear(); }
+
+    @test
+    func importedClassConstructsThroughItsDecorator(): void {
+        this.assertEquals(1, Base().b);
+        this.assertEquals(["Root()", "traced []", "Base()"], donor.drain());
+        this.assertEquals(5, donor.Sized(size: 5).size);
+        this.assertEquals(["traced [5]", "Root()", "Sized(int)"], donor.drain());
+    }
+
+    @test
+    func localSubclassReachesTheImportedDecoratedParent(): void {
+        Child(3);
+        this.assertEquals(["Root()", "traced []", "Base()", "Child body"], donor.drain());
+        Explicit();
+        this.assertEquals(["traced [9]", "Root()", "Sized(int)", "Explicit body"], donor.drain());
+        Bare();
+        this.assertEquals(["Root()", "traced []", "Base()"], donor.drain());
+    }
+
+    @test
+    func localDecoratedConstructorRunsTheImportedParentFirst(): void {
+        Wrapped(4);
+        this.assertEquals(["Plain()", "local [4]", "Wrapped body"], donor.drain());
+    }
+
+    @test
+    func importedDecoratorAndClassValuesApply(): void {
+        this.assertEquals(7, Own(7).v);
+        this.assertEquals(["traced [7]"], donor.drain());
+        any cls = donor.Sized;
+        this.assertEquals(2, cls(2).size);
+        this.assertEquals(["traced [2]", "Root()", "Sized(int)"], donor.drain());
+    }
+}

@@ -1,0 +1,76 @@
+/**
+ * @title Imported interface fields are inherited through interface extends
+ * @summary Fields of an imported interface's ancestors, and of imported
+ *          ancestors of a local sub-interface, reach the implementing class
+ *          with their declared types and appear in reflect.fields.
+ */
+import test;
+import reflect;
+import interface_field_inheritance_donor as donor;
+
+interface LocalSub extends donor.Titled {
+    string extra;
+}
+
+interface AlsoNamed {
+    string tag;
+}
+
+class Direct implements donor.Titled {
+    func Direct() {
+        this.tag = "d";
+        this.title = "t";
+    }
+}
+
+class ViaLocal implements LocalSub, AlsoNamed {
+    func ViaLocal() {
+        this.tag = "v";
+        this.title = "t";
+        this.extra = "e";
+    }
+}
+
+class Counter implements donor.Deep {
+    func Counter(any n) {
+        this.n = n;
+    }
+
+    func setBadge(any badge): void {
+        this.badge = badge;
+    }
+}
+
+class InterfaceFieldInheritanceCrossmoduleTest extends test.Test {
+    func fieldNames(any cls): list<string> {
+        return reflect.fields(cls).map(func(any f): string { return f["name"] + ":" + f["type"]; });
+    }
+
+    @test
+    func importedParentFieldsReachTheClass(): void {
+        this.assertEquals("dt", Direct().tag + Direct().title);
+        this.assertEquals("vte", ViaLocal().tag + ViaLocal().title + ViaLocal().extra);
+        this.assertEquals(["tag:string", "title:string"], this.fieldNames(Direct));
+        this.assertEquals(["extra:string", "tag:string", "title:string"], this.fieldNames(ViaLocal));
+        this.assertEquals(["badge:Badge", "n:int", "tag:string", "title:string"], this.fieldNames(Counter));
+    }
+
+    @test
+    func importedFieldsKeepTheirTypes(): void {
+        let c = Counter(2);
+        c.setBadge(donor.Badge());
+        this.assertEquals(2, c.n);
+        try {
+            Counter("x");
+            this.fail("expected a TypeError");
+        } catch (TypeError e) {
+            this.assertEquals("cannot assign string to int field Counter.n", e.message);
+        }
+        try {
+            c.setBadge(Direct());
+            this.fail("expected a TypeError");
+        } catch (TypeError e) {
+            this.assertEquals("cannot assign Direct to Badge field Counter.badge", e.message);
+        }
+    }
+}

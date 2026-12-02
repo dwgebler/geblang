@@ -1,0 +1,19 @@
+import io;
+import sys;
+import bench_parent_donor;
+
+class Child extends bench_parent_donor.Base {
+    func Child(int v) {
+        parent(v);
+    }
+}
+
+let args = sys.args();
+int n = args.length() > 0 ? args[0].toInt() : 500000;
+
+let c = Child(3);
+int total = 0;
+for (int i = 0; i < n; i++) {
+    total = total + c.add(1);
+}
+io.println(total);

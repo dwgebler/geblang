@@ -1,0 +1,75 @@
+module imported_named_check_donor;
+
+export class Box {
+    int size;
+    string tag;
+
+    func Box(int size, string tag = "t") {
+        this.size = size;
+        this.tag = tag;
+    }
+
+    func Box(string label) {
+        this.size = label.length();
+        this.tag = label;
+    }
+
+    func show(): string {
+        return "Box(${this.size}, ${this.tag})";
+    }
+}
+
+export class Pair<T> {
+    T left;
+    T right;
+
+    func Pair(T left, T right) {
+        this.left = left;
+        this.right = right;
+    }
+
+    func show(): string {
+        return "Pair(${this.left}, ${this.right})";
+    }
+}
+
+export func make(int x, string label = "a"): string {
+    return "${label}${x}";
+}
+
+export func make(bool flag): string {
+    return "flag ${flag}";
+}
+
+export func scale(float factor, Box box): string {
+    return "${factor}x${box.size}";
+}
+
+export func total(string label, int... values): string {
+    int sum = 0;
+    for (int v in values) {
+        sum += v;
+    }
+    return "${label}=${sum}";
+}
+
+export func first<T>(list<T> items, T fallback): T {
+    if (items.length() == 0) {
+        return fallback;
+    }
+    return items[0];
+}
+
+export func maybe(?string name = null, int|string key = 0): string {
+    return "${name}/${key}";
+}
+
+/** Replaces the function with a wrapper whose parameter is named count. */
+export func renamed(any next): any {
+    return func(int count): int { return next(count) * 2; };
+}
+
+@renamed
+export func wrapped(int n): int {
+    return n;
+}

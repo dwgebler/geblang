@@ -1,0 +1,42 @@
+/**
+ * @title reflect.class rejects non-class values
+ * @summary A value that is not a class, an instance or a name string raises
+ * the same error on both runtimes.
+ */
+import reflect;
+import test;
+
+func helper(): int { return 1; }
+
+class ReflectClassInvalidArgumentTest extends test.Test {
+    func messageFor(any value): string {
+        try {
+            reflect.class(value);
+        } catch (RuntimeError e) {
+            return e.message;
+        }
+        return "no error";
+    }
+
+    @test
+    func intArgument(): void {
+        this.assertEquals("reflect.class expects class, instance, or name string, got int", this.messageFor(1));
+    }
+
+    @test
+    func collectionArguments(): void {
+        this.assertEquals("reflect.class expects class, instance, or name string, got list", this.messageFor([1]));
+        this.assertEquals("reflect.class expects class, instance, or name string, got dict", this.messageFor({"a": 1}));
+    }
+
+    @test
+    func nullAndFunctionArguments(): void {
+        this.assertEquals("reflect.class expects class, instance, or name string, got null", this.messageFor(null));
+        this.assertEquals("reflect.class expects class, instance, or name string, got func", this.messageFor(helper));
+    }
+
+    @test
+    func errorClass(): void {
+        this.assertThrowsOf(func(): void { reflect.class(true); }, "RuntimeError", "got bool");
+    }
+}

@@ -1,0 +1,103 @@
+module bridge_host_state_donor;
+import bridge_host_state_apply_donor as applier;
+
+let saved = [];
+let fns = [];
+let latest = [];
+
+class Wrap {
+    any n;
+
+    func Wrap(any n) {
+        this.n = n;
+    }
+
+    func call(any a, any b): any {
+        return (this.n)(a, b);
+    }
+}
+
+export func keep(any next): any {
+    saved.push(next);
+    return next;
+}
+
+export func wrap(any next): any {
+    return Wrap(next).call;
+}
+
+export func stash(any f): void {
+    fns.push(f);
+}
+
+export func invokeSaved(int x): any {
+    return saved[0](x);
+}
+
+export async func direct(any go, any done): void {
+    go.recv();
+    try {
+        done.send("got ${saved[0](1)}");
+    } catch (Error e) {
+        done.send("err");
+    }
+}
+
+export async func hosted(any go, any done): void {
+    go.recv();
+    try {
+        done.send("got ${applier.apply(fns[0], 1)}");
+    } catch (Error e) {
+        done.send("err");
+    }
+}
+
+export async func directOnce(): string {
+    try {
+        return "got ${saved[0](1)}";
+    } catch (Error e) {
+        return "err";
+    }
+}
+
+export async func hostedOnce(): string {
+    try {
+        return "got ${applier.apply(fns[0], 1)}";
+    } catch (Error e) {
+        return "err";
+    }
+}
+
+export func stashLatest(any f): void {
+    if (latest.length() == 0) {
+        latest.push(f);
+    } else {
+        latest[0] = f;
+    }
+}
+
+export async func stashedCall(any go, any done): void {
+    go.recv();
+    try {
+        done.send("got ${latest[0](1)}");
+    } catch (Error e) {
+        done.send("err");
+    }
+}
+
+export async func stashedNamedCall(any go, any done): void {
+    go.recv();
+    try {
+        done.send("got ${latest[0](x: 1)}");
+    } catch (Error e) {
+        done.send("err");
+    }
+}
+
+export async func stashedOnce(): string {
+    try {
+        return "got ${latest[0](1)}";
+    } catch (Error e) {
+        return "err";
+    }
+}

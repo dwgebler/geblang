@@ -1,0 +1,11 @@
+module inherited_overloads_mid_donor;
+
+import inherited_overloads_donor as base;
+
+export class Mid extends base.Formatter {
+    func format(bool b): string { return "bool:${b}"; }
+}
+
+export class Remote extends Mid {
+    func format(string s): string { return "remote:" + s; }
+}

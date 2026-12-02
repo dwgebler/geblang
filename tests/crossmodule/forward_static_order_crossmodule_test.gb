@@ -1,0 +1,18 @@
+/**
+ * @title Imported modules run static initialisers in source order
+ * @summary A module whose class extends a later class initialises statics
+ *          in declaration order when imported.
+ */
+import test;
+import forward_static_order_donor as donor;
+
+class Local extends donor.Late {}
+
+class ForwardStaticOrderCrossmoduleTest extends test.Test {
+    @test
+    func importedStaticsFollowDeclarationOrder(): void {
+        this.assertEquals(["Late", "Base", "Other"], donor.order);
+        this.assertEquals("LateBase", donor.Late.tag + donor.Base.tag);
+        this.assertTrue(Local() instanceof donor.Base);
+    }
+}

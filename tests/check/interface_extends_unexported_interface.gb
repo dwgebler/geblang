@@ -1,0 +1,7 @@
+/**
+ * @category Tests
+ * @summary geblang check MUST reject an interface extending one its module does not export.
+ */
+import donors.link_visibility_donor as donor;
+
+interface Local extends donor.Secret {}

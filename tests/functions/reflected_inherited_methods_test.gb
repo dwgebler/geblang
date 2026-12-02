@@ -18,11 +18,11 @@ class ReflectedChild extends ReflectedBase {
 
 class ReflectedMethodOwnershipTest extends test.Test {
     @test
-    func ownOverloadsRemainLocalAndMissingMethodsReachTheParent(): void {
+    func reflectedMethodsReachInheritedOverloads(): void {
         let child = ReflectedChild();
         let method = reflect.method(child, "value");
         this.assertEquals("child", method("x"));
-        this.assertThrows(func(): void { method(7); });
+        this.assertEquals("base", method(7));
         this.assertEquals("inherited", reflect.method(child, "inherited")());
     }
 }

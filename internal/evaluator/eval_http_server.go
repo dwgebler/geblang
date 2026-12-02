@@ -122,10 +122,14 @@ func (e *Evaluator) httpServe(call *ast.CallExpression, args []runtime.Value) (r
 	if err != nil {
 		return nil, err
 	}
-	limits := handlerLimits{bodyTimeout: timeouts.body, writeTimeout: timeouts.write, ws: wsOpts, blocklist: blocklist}
+	maxConns, err := parseMaxConnections(serverOpts, call.Callee.String())
+	if err != nil {
+		return nil, err
+	}
+	limits := handlerLimits{bodyTimeout: timeouts.body, writeTimeout: timeouts.write, ws: wsOpts, blocklist: blocklist, logTraces: envDebugEnabled()}
 	server := &http.Server{
 		Addr:     addr.Value,
-		Handler:  e.httpHandler(handler, pool, tp, maxBody, serveDebugEnabled(debug), share, limits),
+		Handler:  e.httpHandler(handler, pool, tp, maxBody, debug, share, limits),
 		ErrorLog: errLog,
 	}
 	timeouts.apply(server)
@@ -140,7 +144,7 @@ func (e *Evaluator) httpServe(call *ast.CallExpression, args []runtime.Value) (r
 	if err != nil {
 		return nil, err
 	}
-	listener = withIPBlocklist(listener, blocklist)
+	listener = withConnLimit(withIPBlocklist(listener, blocklist), maxConns)
 	if tlsCfg != nil {
 		server.TLSConfig = tlsCfg
 		err = server.ServeTLS(listener, "", "")
@@ -209,13 +213,17 @@ func (e *Evaluator) httpListen(call *ast.CallExpression, args []runtime.Value) (
 	if err != nil {
 		return nil, err
 	}
-	limits := handlerLimits{bodyTimeout: timeouts.body, writeTimeout: timeouts.write, ws: wsOpts, blocklist: blocklist}
+	maxConns, err := parseMaxConnections(serverOpts, call.Callee.String())
+	if err != nil {
+		return nil, err
+	}
+	limits := handlerLimits{bodyTimeout: timeouts.body, writeTimeout: timeouts.write, ws: wsOpts, blocklist: blocklist, logTraces: envDebugEnabled()}
 	listener, err := net.Listen("tcp", addr.Value)
 	if err != nil {
 		return nil, err
 	}
-	listener = withIPBlocklist(listener, blocklist)
-	server := &http.Server{Handler: e.httpHandler(handler, pool, tp, maxBody, serveDebugEnabled(debug), share, limits), ErrorLog: errLog}
+	listener = withConnLimit(withIPBlocklist(listener, blocklist), maxConns)
+	server := &http.Server{Handler: e.httpHandler(handler, pool, tp, maxBody, debug, share, limits), ErrorLog: errLog}
 	timeouts.apply(server)
 	handle := &httpServerHandle{server: server, listener: listener, done: make(chan error, 1), pool: pool, certPEM: certPEM}
 	e.httpServerMu.Lock()
@@ -478,6 +486,7 @@ type handlerLimits struct {
 	writeTimeout time.Duration
 	ws           wsOptions
 	blocklist    *ipSet
+	logTraces    bool
 }
 
 func (e *Evaluator) httpHandler(handler runtime.Function, pool *concurrent.Pool, tp *trustedProxies, maxBody int64, debug bool, shareHandler bool, limits handlerLimits) http.Handler {
@@ -496,6 +505,29 @@ func (e *Evaluator) httpHandler(handler runtime.Function, pool *concurrent.Pool,
 				return
 			}
 			r.Body = http.MaxBytesReader(w, r.Body, maxBody)
+		}
+		// The slot is taken before the body is read so maxConcurrent also bounds buffered request bodies.
+		if pool != nil && !pool.IsUnbounded() {
+			if err := pool.Acquire(r.Context()); err != nil {
+				switch pool.Policy() {
+				case concurrent.Drop:
+					if hijacker, ok := w.(http.Hijacker); ok {
+						if conn, _, hErr := hijacker.Hijack(); hErr == nil {
+							_ = conn.Close()
+							return
+						}
+					}
+					w.WriteHeader(http.StatusServiceUnavailable)
+				default:
+					// Closing skips the net/http drain of an unread body, which a slow client could stall.
+					if r.ContentLength != 0 {
+						w.Header().Set("Connection", "close")
+					}
+					http.Error(w, "server at capacity", http.StatusServiceUnavailable)
+				}
+				return
+			}
+			defer pool.Release()
 		}
 		// The deadline covers only this read, so streaming responses and upgraded connections are not cut off.
 		readDeadline := http.NewResponseController(w)
@@ -521,31 +553,15 @@ func (e *Evaluator) httpHandler(handler runtime.Function, pool *concurrent.Pool,
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
-		// The slot is taken after the body arrives so slow uploads cannot hold every slot.
-		if pool != nil && !pool.IsUnbounded() {
-			if err := pool.Acquire(r.Context()); err != nil {
-				switch pool.Policy() {
-				case concurrent.Drop:
-					if hijacker, ok := w.(http.Hijacker); ok {
-						if conn, _, hErr := hijacker.Hijack(); hErr == nil {
-							_ = conn.Close()
-							return
-						}
-					}
-					w.WriteHeader(http.StatusServiceUnavailable)
-				default:
-					http.Error(w, "server at capacity", http.StatusServiceUnavailable)
-				}
-				return
-			}
-			defer pool.Release()
-		}
 		response, err := e.callHTTPHandler(handler, r, body, tp, shareHandler)
 		if err != nil {
 			headline, rendered := serveErrorParts(err)
 			if debug {
 				fmt.Fprintln(e.stderr, rendered)
 				http.Error(w, rendered, http.StatusInternalServerError)
+			} else if limits.logTraces {
+				fmt.Fprintln(e.stderr, rendered)
+				http.Error(w, "Internal Server Error", http.StatusInternalServerError)
 			} else {
 				fmt.Fprintf(e.stderr, "http.serve: handler error: %s\n", headline)
 				http.Error(w, "Internal Server Error", http.StatusInternalServerError)
@@ -657,7 +673,7 @@ func parseMaxBodyBytes(opts runtime.Value, label string) (int64, error) {
 
 const (
 	defaultReadHeaderTimeout = 10 * time.Second
-	defaultReadBodyTimeout   = 60 * time.Second
+	defaultReadBodyTimeout   = 15 * time.Second
 	defaultIdleTimeout       = 120 * time.Second
 	defaultWriteTimeout      = 60 * time.Second
 )
@@ -794,11 +810,8 @@ func parseShareHandler(opts runtime.Value, label string) (bool, error) {
 	return b.Value, nil
 }
 
-// serveDebugEnabled folds the opts.debug flag with the GEBLANG_DEBUG env switch.
-func serveDebugEnabled(optDebug bool) bool {
-	if optDebug {
-		return true
-	}
+// envDebugEnabled reports GEBLANG_DEBUG, which only adds traces to the server log, never to responses.
+func envDebugEnabled() bool {
 	v := os.Getenv("GEBLANG_DEBUG")
 	return v != "" && v != "0"
 }
@@ -909,6 +922,11 @@ func firstForwardedValue(v string) string {
 	return strings.TrimSpace(v)
 }
 
+// forwardedList joins repeated header lines into one list, as RFC 9110 defines them, so a proxy-appended line is not ignored.
+func forwardedList(request *http.Request, name string) string {
+	return strings.Join(request.Header.Values(name), ",")
+}
+
 // resolveRequestMeta returns scheme, host, and client IP, honouring
 // X-Forwarded-{Proto,Host,For} only when the immediate peer is a trusted
 // proxy. Otherwise the socket values are authoritative (anti-spoofing).
@@ -922,13 +940,13 @@ func resolveRequestMeta(request *http.Request, tp *trustedProxies) (scheme, host
 	if !tp.trusts(net.ParseIP(clientIP)) {
 		return scheme, host, clientIP
 	}
-	if xfp := firstForwardedValue(request.Header.Get("X-Forwarded-Proto")); xfp != "" {
+	if xfp := firstForwardedValue(forwardedList(request, "X-Forwarded-Proto")); xfp != "" {
 		scheme = strings.ToLower(xfp)
 	}
-	if xfh := firstForwardedValue(request.Header.Get("X-Forwarded-Host")); xfh != "" {
+	if xfh := firstForwardedValue(forwardedList(request, "X-Forwarded-Host")); xfh != "" {
 		host = xfh
 	}
-	if xff := request.Header.Get("X-Forwarded-For"); xff != "" {
+	if xff := forwardedList(request, "X-Forwarded-For"); xff != "" {
 		clientIP = clientIPFromForwarded(xff, clientIP, tp)
 	}
 	return scheme, host, clientIP
@@ -1221,7 +1239,7 @@ func handlerWantsRequestObject(handler runtime.Function) bool {
 
 func (e *Evaluator) writeHTTPResponse(w http.ResponseWriter, r *http.Request, response runtime.Value, limits handlerLimits) {
 	if handler, ok := streamResponseHandler(response); ok {
-		e.writeHTTPStreamResponse(w, response, handler)
+		e.writeHTTPStreamResponse(w, response, handler, limits.writeTimeout)
 		return
 	}
 	if handler, ok := websocketResponseHandler(response); ok {
@@ -1270,6 +1288,14 @@ func (p *progressWriter) finish() {
 	_ = p.rc.Flush()
 	_ = p.rc.SetWriteDeadline(time.Time{})
 }
+
+// FlushError gives streamed writes the same progress deadline; ResponseController and http.streamFlush use it.
+func (p *progressWriter) FlushError() error {
+	_ = p.rc.SetWriteDeadline(time.Now().Add(p.timeout))
+	return p.rc.Flush()
+}
+
+func (p *progressWriter) Flush() { _ = p.FlushError() }
 
 func (p *progressWriter) Unwrap() http.ResponseWriter { return p.ResponseWriter }
 
@@ -1425,7 +1451,12 @@ func (e *Evaluator) writeWebSocketResponse(w http.ResponseWriter, r *http.Reques
 	}
 }
 
-func (e *Evaluator) writeHTTPStreamResponse(w http.ResponseWriter, response runtime.Value, handler runtime.Function) {
+func (e *Evaluator) writeHTTPStreamResponse(w http.ResponseWriter, response runtime.Value, handler runtime.Function, writeTimeout time.Duration) {
+	if writeTimeout > 0 {
+		pw := &progressWriter{ResponseWriter: w, rc: http.NewResponseController(w), timeout: writeTimeout}
+		defer pw.finish()
+		w = pw
+	}
 	status := http.StatusOK
 	if dict, ok := response.(runtime.Dict); ok {
 		if value, ok := dictField(dict, "status"); ok {

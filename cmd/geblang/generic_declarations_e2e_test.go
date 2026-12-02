@@ -59,7 +59,7 @@ func TestGenericDeclarationsAcrossCachedAndBuiltPaths(t *testing.T) {
 		`[1]`,
 		`["s"]`,
 		`1`,
-		`<closure> expects list<T> return, got list<string>`,
+		`<closure> expects list<int> return, got list<string>`,
 		`type error: cannot assign list to int[] (element at index 0 is string)`,
 	}, "\n") + "\n"
 	for _, check := range []struct {

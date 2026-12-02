@@ -1,0 +1,8 @@
+module test_class_unknown_method_donor;
+import test;
+
+export class DonorSuite extends test.Test {
+    func helper(): int {
+        return 1;
+    }
+}

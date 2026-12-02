@@ -1,0 +1,69 @@
+/**
+ * @title Unknown methods on test classes name the test class
+ * @summary Calling a missing method on a class that extends test.Test,
+ * directly or through a base declared in another module, reports
+ * "unknown method Class.name" for positional and named arguments, method
+ * values and dynamic static calls.
+ */
+import test;
+import test_class_unknown_method_donor as donor;
+
+class DirectSuite extends test.Test {
+    @test
+    func positional(): void {
+        this.assertThrows(func(): void { this.nope(1); }, "unknown method DirectSuite.nope");
+    }
+
+    @test
+    func named(): void {
+        this.assertThrows(func(): void { this.nope(x: 1); }, "unknown method DirectSuite.nope");
+    }
+
+    @test
+    func methodValue(): void {
+        this.assertThrows(func(): void { let f = this.nope; f(1); }, "DirectSuite has no field nope");
+    }
+
+    @test
+    func dynamicStatic(): void {
+        any cls = DirectSuite;
+        this.assertThrows(func(): void { cls.nope(1); }, "unknown static method DirectSuite.nope");
+    }
+
+    @test
+    func assertionsStillInherited(): void {
+        this.assertEquals(1, 1);
+    }
+}
+
+class ImportedBaseSuite extends donor.DonorSuite {
+    @test
+    func positional(): void {
+        this.assertThrows(func(): void { this.nope(1); }, "unknown method ImportedBaseSuite.nope");
+    }
+
+    @test
+    func named(): void {
+        this.assertThrows(func(): void { this.nope(x: 1); }, "unknown method ImportedBaseSuite.nope");
+    }
+
+    @test
+    func methodValue(): void {
+        this.assertThrows(func(): void { let f = this.nope; f(1); }, "ImportedBaseSuite has no field nope");
+    }
+
+    @test
+    func inheritedHelper(): void {
+        this.assertEquals(1, this.helper());
+    }
+}
+
+class LocalMiddle extends donor.DonorSuite {
+}
+
+class GrandchildSuite extends LocalMiddle {
+    @test
+    func deep(): void {
+        this.assertThrows(func(): void { this.nope(1); }, "unknown method GrandchildSuite.nope");
+    }
+}

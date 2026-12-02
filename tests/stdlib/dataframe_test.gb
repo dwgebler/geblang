@@ -133,12 +133,14 @@ class DataFrameTest extends test.Test {
 
     @test
     func errorsAreCatchable(): void {
+        bool thrown = false;
         try {
             this.sample().filter(df.col("missing").gt(1));
-            this.fail("unknown column must throw");
         } catch (RuntimeError e) {
+            thrown = true;
             this.assertTrue(e.message.contains("unknown column"));
         }
+        this.assertTrue(thrown);
         try {
             this.sample().groupBy("country").agg({"name": "mean"});
             this.fail("mean of a string column must throw");

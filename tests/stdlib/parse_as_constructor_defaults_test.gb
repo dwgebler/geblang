@@ -1,0 +1,243 @@
+/**
+ * @title parseAs fills defaulted constructor parameters
+ * @summary json, yaml and toml parseAs bind keys to constructor parameters by
+ * their declared names, use a parameter's default when its key is absent,
+ * spread a list into a variadic parameter, and still report a missing
+ * required parameter.
+ */
+import test;
+import json;
+import yaml;
+import toml;
+import async.tasks as task;
+
+func computedRetries(): int {
+    return 2 * 3;
+}
+
+class Endpoint {
+    string host;
+    int port;
+    int retries;
+    ?string label;
+    list<string> tags;
+
+    func Endpoint(string host, int port = 8080, int retries = computedRetries(), ?string label = null, list<string> tags = []) {
+        this.host = host;
+        this.port = port;
+        this.retries = retries;
+        this.label = label;
+        this.tags = tags;
+    }
+}
+
+class Account {
+    int userId;
+    string displayName;
+
+    func Account(int userId, string displayName = "anon") {
+        this.userId = userId;
+        this.displayName = displayName;
+    }
+}
+
+class Leading {
+    int a;
+    int b;
+
+    func Leading(int a = 1, int b = 2) {
+        this.a = a;
+        this.b = b;
+    }
+}
+
+class Range {
+    int low;
+    int high;
+
+    func Range(int low, int high = low + 10) {
+        this.low = low;
+        this.high = high;
+    }
+}
+
+class Series {
+    string name;
+    list<int> points;
+
+    func Series(string name, int ... points) {
+        this.name = name;
+        this.points = points;
+    }
+}
+
+class Overloaded {
+    int value;
+
+    func Overloaded(int value, int scale = 10) {
+        this.value = value * scale;
+    }
+
+    func Overloaded(string text) {
+        this.value = -1;
+    }
+}
+
+class Strict {
+    ?string note;
+
+    func Strict(?string note) {
+        this.note = note;
+    }
+}
+
+class Shape {
+    string kind;
+
+    func Shape(string kind = "shape") {
+        this.kind = kind;
+    }
+}
+
+class Circle extends Shape {
+    int radius;
+
+    func Circle(int radius = 1) {
+        parent("circle");
+        this.radius = radius;
+    }
+}
+
+class Factory {
+    int n;
+
+    func Factory(int n = 99) {
+        this.n = n;
+    }
+
+    static func __deserialize(any data): Factory {
+        return Factory(5);
+    }
+}
+
+class ParseAsConstructorDefaultsTest extends test.Test {
+    @test
+    func absentKeysUseParameterDefaults(): void {
+        Endpoint e = json.parseAs("{\"host\": \"h\"}", Endpoint);
+        this.assertEquals("h", e.host);
+        this.assertEquals(8080, e.port);
+        this.assertEquals(6, e.retries);
+        this.assertNull(e.label);
+        this.assertEquals([], e.tags);
+        Endpoint given = json.parseAs(
+            "{\"host\": \"h\", \"retries\": 1, \"label\": \"x\", \"tags\": [\"t\"]}",
+            Endpoint
+        );
+        this.assertEquals(8080, given.port);
+        this.assertEquals(1, given.retries);
+        this.assertEquals("x", given.label);
+        this.assertEquals(["t"], given.tags);
+    }
+
+    @test
+    func defaultContainersAreFreshPerInstance(): void {
+        Endpoint a = json.parseAs("{\"host\": \"a\"}", Endpoint);
+        Endpoint b = json.parseAs("{\"host\": \"b\"}", Endpoint);
+        a.tags.push("only-a");
+        this.assertEquals([], b.tags);
+    }
+
+    @test
+    func keysMatchDeclaredParameterNames(): void {
+        Account a = json.parseAs("{\"userId\": 3}", Account);
+        this.assertEquals(3, a.userId);
+        this.assertEquals("anon", a.displayName);
+    }
+
+    @test
+    func leadingDefaultBeforeAGivenKey(): void {
+        Leading l = json.parseAs("{\"b\": 5}", Leading);
+        this.assertEquals(1, l.a);
+        this.assertEquals(5, l.b);
+        Leading empty = json.parseAs("{}", Leading);
+        this.assertEquals(2, empty.b);
+    }
+
+    @test
+    func defaultSeesEarlierParameters(): void {
+        Range r = json.parseAs("{\"low\": 5}", Range);
+        this.assertEquals(15, r.high);
+    }
+
+    @test
+    func variadicParameterSpreadsAList(): void {
+        Series s = json.parseAs("{\"name\": \"s\", \"points\": [1, 2, 3]}", Series);
+        this.assertEquals([1, 2, 3], s.points);
+        Series none = json.parseAs("{\"name\": \"n\"}", Series);
+        this.assertEquals([], none.points);
+    }
+
+    @test
+    func firstConstructorBindsTheKeys(): void {
+        Overloaded o = json.parseAs("{\"value\": 4}", Overloaded);
+        this.assertEquals(40, o.value);
+    }
+
+    @test
+    func subclassConstructorDefaults(): void {
+        Circle c = json.parseAs("{}", Circle);
+        this.assertEquals(1, c.radius);
+        this.assertEquals("circle", c.kind);
+        Shape s = json.parseAs("{}", Shape);
+        this.assertEquals("shape", s.kind);
+    }
+
+    @test
+    func deserializeFactoryStillWins(): void {
+        Factory f = json.parseAs("{}", Factory);
+        this.assertEquals(5, f.n);
+    }
+
+    @test
+    func missingRequiredParameterStillFails(): void {
+        let message = "";
+        try {
+            json.parseAs("{\"port\": 1}", Endpoint);
+        } catch (Error e) {
+            message = e.message;
+        }
+        this.assertEquals("deserialize Endpoint: missing field \"host\"", message);
+        let nullable = "";
+        try {
+            json.parseAs("{}", Strict);
+        } catch (Error e) {
+            nullable = e.message;
+        }
+        this.assertEquals("deserialize Strict: missing field \"note\"", nullable);
+    }
+
+    @test
+    func yamlAndTomlUseTheSameDefaults(): void {
+        Endpoint y = yaml.parseAs("host: y\nport: 1\n", Endpoint);
+        this.assertEquals(1, y.port);
+        this.assertEquals(6, y.retries);
+        Endpoint t = toml.parseAs("host = \"t\"\n", Endpoint);
+        this.assertEquals(8080, t.port);
+        this.assertEquals([], t.tags);
+    }
+
+    @test
+    func concurrentParsesFillDefaults(): void {
+        let texts = [
+            "{\"host\": \"a\"}",
+            "{\"host\": \"b\", \"port\": 1}",
+            "{\"host\": \"c\"}",
+            "{\"host\": \"d\", \"retries\": 0}",
+        ];
+        let out = task.map(texts, func(string s): int {
+            Endpoint e = json.parseAs(s, Endpoint);
+            return e.port + e.retries;
+        }, {"concurrency": 4});
+        this.assertEquals([8086, 7, 8086, 8080], out);
+    }
+}

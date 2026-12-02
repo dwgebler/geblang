@@ -1,0 +1,44 @@
+/**
+ * @title Decorated overload wrappers across modules
+ * @summary An imported decorated overload runs its decorator's wrapper, so
+ *          the wrapper's parameter check applies to every call form.
+ */
+import test;
+import reflect;
+import decorated_overload_wrapper_donor as D;
+from decorated_overload_wrapper_donor import Svc, SubSvc, top;
+
+class DecoratedOverloadWrapperCrossmoduleTest extends test.Test {
+    func failure(callable f): string {
+        try {
+            f();
+        } catch (Error e) {
+            return "${e.class}: ${e.message}";
+        }
+        return "no error";
+    }
+
+    @test
+    func wrapperRuns(): void {
+        this.assertEquals(6, Svc().over(3));
+        this.assertEquals(8, SubSvc().over(4));
+        this.assertEquals(10, Svc.make(5));
+        this.assertEquals(12, top(6));
+        this.assertEquals(14, D.top(7));
+    }
+
+    @test
+    func wrapperRejects(): void {
+        string want = "TypeError: <closure> expects int for parameter 'x', got string";
+        this.assertEquals(want, this.failure(func(): void { Svc().over("z"); }));
+        this.assertEquals(want, this.failure(func(): void { SubSvc().over("z"); }));
+        this.assertEquals(want, this.failure(func(): void { let m = Svc().over; m("z"); }));
+        this.assertEquals(want, this.failure(func(): void { let m = reflect.method(SubSvc(), "over"); m("z"); }));
+        this.assertEquals(want, this.failure(func(): void { Svc.make("z"); }));
+        this.assertEquals(want, this.failure(func(): void { SubSvc.make("z"); }));
+        this.assertEquals(want, this.failure(func(): void { let m = Svc.make; m("z"); }));
+        this.assertEquals(want, this.failure(func(): void { top("z"); }));
+        this.assertEquals(want, this.failure(func(): void { D.top("z"); }));
+        this.assertEquals(want, this.failure(func(): void { let f = D.top; f("z"); }));
+    }
+}

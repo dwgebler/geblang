@@ -6,7 +6,7 @@ import (
 	"geblang/pkg/transpilert"
 )
 
-func gbRange(start, end, step int64, auto bool) []int64 {
+func gbRange(start, end, step int64, auto bool) *transpilert.List[int64] {
 	if auto {
 		if start > end {
 			step = -1
@@ -27,20 +27,20 @@ func gbRange(start, end, step int64, auto bool) []int64 {
 			out = append(out, i)
 		}
 	}
-	return out
+	return transpilert.NewList(out)
 }
 
 func main() {
-	for _, x := range gbRange(int64(0), int64(3), 0, true) {
+	for _, x := range gbRange(int64(0), int64(3), 0, true).Items() {
 		fmt.Println(transpilert.Show(x))
 	}
-	for _, y := range gbRange(int64(2), int64(6), 0, true) {
+	for _, y := range gbRange(int64(2), int64(6), 0, true).Items() {
 		fmt.Println(transpilert.Show(y))
 	}
-	for _, z := range gbRange(int64(10), int64(0), int64(-3), false) {
+	for _, z := range gbRange(int64(10), int64(0), int64(-3), false).Items() {
 		fmt.Println(transpilert.Show(z))
 	}
-	for _, w := range gbRange(int64(5), int64(1), 0, true) {
+	for _, w := range gbRange(int64(5), int64(1), 0, true).Items() {
 		fmt.Println(transpilert.Show(w))
 	}
 }

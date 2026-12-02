@@ -1,0 +1,11 @@
+module load_order_child_donor;
+
+import load_order_log_donor as log;
+
+init {
+    log.record("child init");
+}
+
+import load_order_grandchild_donor as grandchild;
+
+export func ping(): string { return grandchild.name(); }

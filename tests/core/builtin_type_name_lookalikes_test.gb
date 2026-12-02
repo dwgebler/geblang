@@ -1,0 +1,69 @@
+/**
+ * @title Names that resemble built-in types stay usable
+ * @summary Built-in type names cannot be redeclared, but capitalised class,
+ * interface and enum names, aliases with other names, and ordinary type
+ * parameters leave the built-in types untouched.
+ */
+import test;
+
+type Strings = list<string>;
+type Number = int|float;
+
+class Range {
+    int low;
+    func Range(int low) { this.low = low; }
+}
+
+class String {
+    func shout(string s): string { return s.upper(); }
+}
+
+interface List {
+    func size(): int;
+}
+
+class Pair implements List {
+    func size(): int { return 2; }
+}
+
+enum Bool { Yes, No }
+
+class Box<T> {
+    T value;
+    func Box(T value) { this.value = value; }
+    func convert<U>(): any { return this.value as U; }
+}
+
+func castTo<T>(any value): any { return value as T; }
+
+func label(string s): string { return s + "!"; }
+
+class BuiltinTypeNameLookalikesTest extends test.Test {
+    @test
+    func capitalisedDeclarationsDoNotShadowBuiltins(): void {
+        this.assertEquals(3, Range(3).low);
+        this.assertEquals("HI", String().shout("hi"));
+        this.assertEquals(2, Pair().size());
+        this.assertEquals(true, Pair() instanceof List);
+        this.assertEquals("Bool.Yes", "${Bool.Yes}");
+        this.assertEquals("ok!", label("ok"));
+        this.assertEquals(true, 1..3 instanceof range);
+        this.assertEquals(true, [1] instanceof list);
+    }
+
+    @test
+    func aliasesWithOtherNamesKeepBuiltinMeaning(): void {
+        Strings names = ["a", "b"];
+        Number n = 2;
+        this.assertEquals(["a", "b"], names);
+        this.assertEquals(2, n);
+        this.assertEquals("string", typeof(names[0]) as string);
+    }
+
+    @test
+    func typeParametersBindPerCall(): void {
+        this.assertEquals(false, castTo<bool>(0));
+        this.assertEquals("7", castTo<string>(7));
+        this.assertEquals("5", Box<int>(5).convert<string>());
+    }
+}

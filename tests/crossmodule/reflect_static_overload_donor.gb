@@ -1,0 +1,7 @@
+module reflect_static_overload_donor;
+
+/** A class with an overloaded static method reflected from another module. */
+export class Maker {
+    static func make(string s): string { return "s:" + s; }
+    static func make(int n): string { return "i:${n}"; }
+}

@@ -127,7 +127,7 @@ func (s *cloneState) cloneEnvironment(env *Environment) *Environment {
 	// The memo above breaks recursion before any re-entry into this
 	// environment, so visiting under the read lock cannot self-deadlock.
 	env.ForEachBinding(func(name string, binding Binding) {
-		cloned.setLocked(name, Binding{Value: s.cloneValue(binding.Value), Constant: binding.Constant})
+		cloned.setLocked(name, Binding{Value: s.cloneValue(binding.Value), Constant: binding.Constant, Imported: binding.Imported, ImportSource: binding.ImportSource})
 	})
 	return cloned
 }
@@ -273,6 +273,11 @@ func (s *cloneState) cloneValue(value Value) Value {
 		return s.cloneInterface(value)
 	case *Instance:
 		return s.cloneInstance(value)
+	case *ImportedVar:
+		ref := *value
+		ref.Env = s.cloneEnvironment(value.Env)
+		ref.Initial = s.cloneValue(value.Initial)
+		return &ref
 	default:
 		return value
 	}
@@ -294,8 +299,9 @@ func (s *cloneState) cloneModule(module *Module) *Module {
 	if cloned, ok := s.modules[module]; ok {
 		return cloned
 	}
-	cloned := &Module{Name: module.Name, Canonical: module.Canonical, Exports: map[string]Value{}}
+	cloned := &Module{Name: module.Name, Canonical: module.Canonical, Exports: map[string]Value{}, Vars: module.Vars}
 	s.modules[module] = cloned
+	cloned.Env = s.cloneEnvironment(module.Env)
 	for name, value := range module.Exports {
 		cloned.Exports[name] = s.cloneValue(value)
 	}
@@ -317,6 +323,7 @@ func (s *cloneState) cloneClass(class *Class) *Class {
 		DefinitionLine:       class.DefinitionLine,
 		DefinitionColumn:     class.DefinitionColumn,
 		ParentArguments:      append([]string(nil), class.ParentArguments...),
+		ImplementsArguments:  append([][]string(nil), class.ImplementsArguments...),
 		TypeParameters:       append([]string(nil), class.TypeParameters...),
 		TypeParamConstraints: cloneTypeParamConstraints(class.TypeParamConstraints),
 		Fields:               append([]Field(nil), class.Fields...),
@@ -345,7 +352,7 @@ func (s *cloneState) cloneClass(class *Class) *Class {
 	for name, metadata := range class.StaticMetadata {
 		cloned.StaticMetadata[name] = append([]FunctionMetadata(nil), metadata...)
 	}
-	for name, value := range class.StaticValues {
+	for name, value := range class.StaticValuesSnapshot() {
 		cloned.StaticValues[name] = s.cloneValue(value)
 	}
 	for i, constructor := range class.Constructors {
@@ -362,8 +369,10 @@ func (s *cloneState) cloneInterface(iface *Interface) *Interface {
 	if cloned, ok := s.ifaces[iface]; ok {
 		return cloned
 	}
-	cloned := &Interface{Name: iface.Name, Doc: iface.Doc, Module: iface.Module, DefinitionPath: iface.DefinitionPath, TypeParameters: append([]string(nil), iface.TypeParameters...), Methods: append([]*ast.FunctionSignature(nil), iface.Methods...)}
+	cloned := &Interface{Name: iface.Name, Doc: iface.Doc, Module: iface.Module, DefinitionPath: iface.DefinitionPath, DefinitionLine: iface.DefinitionLine, DefinitionColumn: iface.DefinitionColumn, TypeParameters: append([]string(nil), iface.TypeParameters...), Methods: append([]*ast.FunctionSignature(nil), iface.Methods...), Defaults: append([]*ast.FunctionStatement(nil), iface.Defaults...), Fields: append([]*ast.DeclarationStatement(nil), iface.Fields...)}
 	s.ifaces[iface] = cloned
+	cloned.Env = s.cloneEnvironment(iface.Env)
+	cloned.ParentArguments = append([][]string(nil), iface.ParentArguments...)
 	cloned.Parents = make([]*Interface, len(iface.Parents))
 	for i, parent := range iface.Parents {
 		cloned.Parents[i] = s.cloneInterface(parent)

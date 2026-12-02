@@ -153,7 +153,7 @@ func parseZip(data []byte) (*Bundle, error) {
 }
 
 // Write serialises files into a zip archive and appends the 12-byte trailer to w.
-// files maps zip-internal path → file bytes.
+// files maps zip-internal path -> file bytes.
 func Write(w io.Writer, manifest Manifest, files map[string][]byte) error {
 	var buf bytes.Buffer
 	zw := zip.NewWriter(&buf)

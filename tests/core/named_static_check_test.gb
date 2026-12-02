@@ -1,0 +1,38 @@
+/**
+ * @title Named calls to inherited static overloads
+ * @summary A named-argument call on a class that declares a static overload
+ *          compiles when only an inherited overload takes the named
+ *          parameters, with defaults, mixed arguments and subclasses.
+ */
+import test;
+
+class Base {
+    static func pick(int x): string { return "int"; }
+    static func join(int x, string sep = "-"): string { return "${x}${sep}"; }
+}
+
+class Mid extends Base {
+    static func pick(bool flag): string { return "bool"; }
+    static func join(bool flag): string { return "flag"; }
+}
+
+class Leaf extends Mid {}
+
+class NamedStaticCheckTest extends test.Test {
+    @test
+    func namedCallsReachTheInheritedOverload(): void {
+        any iv = 1;
+        this.assertEquals("int", Mid.pick(x: iv));
+        this.assertEquals("int", Mid.pick(x: 2));
+        this.assertEquals("bool", Mid.pick(flag: true));
+        this.assertEquals("int", Leaf.pick(x: iv));
+    }
+
+    @test
+    func defaultsAndMixedArguments(): void {
+        any iv = 4;
+        this.assertEquals("3-", Mid.join(x: 3));
+        this.assertEquals("3+", Mid.join(3, sep: "+"));
+        this.assertEquals("4*", Leaf.join(sep: "*", x: iv));
+    }
+}

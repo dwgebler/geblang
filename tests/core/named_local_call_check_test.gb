@@ -1,0 +1,79 @@
+/**
+ * @title Named calls to same-module functions and constructors
+ * @summary Named-argument calls to functions and constructors declared in the
+ *          same module bind by name across overloads, defaults, variadics and
+ *          generics; a name that binds to no overload is rejected before the
+ *          program runs, so only an any-typed callee reaches the runtime miss.
+ */
+import test;
+
+func make(int x, string label = "a"): string {
+    return "${label}${x}";
+}
+
+func make(bool flag): string {
+    return "flag ${flag}";
+}
+
+func total(string label, int... values): string {
+    int sum = 0;
+    for (int v in values) {
+        sum += v;
+    }
+    return "${label}=${sum}";
+}
+
+func first<T>(list<T> items, T fallback): T {
+    if (items.length() == 0) {
+        return fallback;
+    }
+    return items[0];
+}
+
+class Box {
+    int size;
+    string tag;
+
+    func Box(int size, string tag = "t") {
+        this.size = size;
+        this.tag = tag;
+    }
+
+    func Box(string label) {
+        this.size = label.length();
+        this.tag = label;
+    }
+
+    func show(): string {
+        return "Box(${this.size}, ${this.tag})";
+    }
+}
+
+class NamedLocalCallCheckTest extends test.Test {
+    @test
+    func functionsBindByName(): void {
+        any iv = 5;
+        this.assertEquals("a1", make(x: 1));
+        this.assertEquals("b2", make(label: "b", x: 2));
+        this.assertEquals("c3", make(3, label: "c"));
+        this.assertEquals("flag false", make(flag: false));
+        this.assertEquals("a5", make(x: iv));
+        this.assertEquals("n=0", total(label: "n"));
+        this.assertEquals(7, first(fallback: 7, items: []));
+    }
+
+    @test
+    func constructorsBindByName(): void {
+        this.assertEquals("Box(2, t)", Box(size: 2).show());
+        this.assertEquals("Box(4, k)", Box(tag: "k", size: 4).show());
+        this.assertEquals("Box(3, abc)", Box(label: "abc").show());
+    }
+
+    @test
+    func anyTypedCalleeReachesTheRuntimeMiss(): void {
+        any build = Box;
+        any call = total;
+        this.assertThrows(func(): void { build(sise: 2); });
+        this.assertThrows(func(): void { call(lable: "x"); });
+    }
+}

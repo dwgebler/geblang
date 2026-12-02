@@ -1,0 +1,48 @@
+/**
+ * @title Compile-time resolved calls honour overrides from importing modules
+ * @summary A method call an exported class makes through this or a typed
+ * parameter dispatches to an override declared in another module, and static
+ * calls and instanceof tests on that class behave the same from both sides.
+ */
+import test;
+import call_resolution_donor as donor;
+
+class Circle extends donor.Shape {
+    func area(): int { return 3; }
+}
+
+class Big extends donor.Square {
+    func Big() { parent(10); }
+}
+
+class Shape {}
+
+class CallResolutionCrossModuleTest extends test.Test {
+    @test
+    func typedParameterCallsReachImporterOverrides(): void {
+        this.assertEquals(1, donor.measure(donor.Shape()));
+        this.assertEquals(3, donor.measure(Circle()));
+        this.assertEquals(100, donor.measure(Big()));
+    }
+
+    @test
+    func thisCallsReachImporterOverrides(): void {
+        this.assertEquals("area=1", donor.Shape().report());
+        this.assertEquals("area=3", Circle().report());
+        this.assertEquals("area=100", Big().report());
+    }
+
+    @test
+    func staticCallsThroughEitherModule(): void {
+        this.assertEquals(7, donor.Shape.unit(7));
+        this.assertEquals(8, Circle.unit(8));
+    }
+
+    @test
+    func instanceofKeepsModuleIdentity(): void {
+        this.assertTrue(donor.isShape(Circle()));
+        this.assertFalse(donor.isShape(Shape()));
+        this.assertFalse(Circle() instanceof Shape);
+        this.assertTrue(Shape() instanceof Shape);
+    }
+}

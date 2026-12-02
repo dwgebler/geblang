@@ -17,7 +17,7 @@ import (
 //	"short":    single-character alias, e.g. "v"
 //	"default":  default value
 //	"help":     description text
-//	"required": bool — error if the flag is absent and has no default
+//	"required": bool - error if the flag is absent and has no default
 //
 // Result dict keys: flag names with their parsed values, "_" for positional
 // args (list of strings), and "error" (null or an error message string).

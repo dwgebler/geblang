@@ -1,0 +1,16 @@
+/**
+ * @category Tests
+ * @summary geblang check MUST flag an enum that implements `Holder<int>`
+ *          where `Holder<string>` is declared.
+ */
+interface Holder<T> {
+    func get(): T;
+}
+
+enum Digit implements Holder<int> {
+    One;
+
+    func get(): int { return 1; }
+}
+
+Holder<string> held = Digit.One;

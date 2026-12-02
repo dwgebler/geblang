@@ -27,7 +27,7 @@ func (this *Greeter) hello() string {
 var __decorators_Greeter = []*transpilert.OrderedDict[string, any]{func() *transpilert.OrderedDict[string, any] {
 	__d := transpilert.NewOrderedDict[string, any]()
 	__d.Set("name", "service")
-	__d.Set("args", []any{"greeter"})
+	__d.Set("args", transpilert.NewList([]any{"greeter"}))
 	return __d
 }()}
 

@@ -1,0 +1,29 @@
+module sharing.app.store;
+
+/* Collections passed to, stored in, or returned from another module stay the caller's own. */
+
+let registry = {"seen": 0};
+
+export func append(list<int> xs, int v): list<int> {
+    xs.push(v);
+    return xs;
+}
+
+export func widen(list<any> xs): list<any> {
+    registry["seen"] = xs.length();
+    return xs;
+}
+
+export func seen(): int {
+    return registry["seen"];
+}
+
+export func tagAll(dict<string, any> d) {
+    for (k in d.keys()) {
+        d[k] = 0;
+    }
+}
+
+export func counters(): dict<string, int> {
+    return registry;
+}

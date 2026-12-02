@@ -1,0 +1,21 @@
+module aliased_generic_user_donor;
+
+from aliased_generic_holder_donor import Holder as DH;
+
+export class TextHolder implements DH<string> {
+    func TextHolder() {}
+    func get(): string { return "d"; }
+}
+
+export enum Digit implements DH<int> {
+    One;
+    func get(): int { return 1; }
+}
+
+export func acceptsInt(DH<int> h): string { return "accepted"; }
+
+export func isText(any v): bool { return v instanceof DH<string>; }
+
+export func kind(any v): string {
+    return match (v) { case DH<int> h => "int"; case DH<string> h => "string"; default => "none"; };
+}

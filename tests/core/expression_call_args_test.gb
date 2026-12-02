@@ -1,0 +1,90 @@
+/**
+ * @title Call arguments are checked in every expression position
+ * @summary A call whose generic or element-typed argument does not fit is
+ *          rejected the same way whether it is a statement, a `let`
+ *          initialiser, another call's argument, a return value, a
+ *          condition, an interpolation, a method or constructor argument or
+ *          a closure body. `geblang check` reports the static form of each.
+ */
+import test;
+
+class Box<T> {
+    T v;
+
+    func Box(T v) {
+        this.v = v;
+    }
+}
+
+class Wrap {
+    string label;
+
+    func Wrap(Box<string> b) {
+        this.label = b.v;
+    }
+}
+
+class Svc {
+    func take(int n): int {
+        return n;
+    }
+}
+
+func f(Box<string> b): int {
+    return 1;
+}
+
+func strs(list<string> xs): int {
+    return xs.length();
+}
+
+func dyn(any v): any {
+    return v;
+}
+
+func returned(any v): int {
+    return f(dyn(v));
+}
+
+class ExpressionCallArgsTest extends test.Test {
+    @test
+    func mismatchesAreRejectedEverywhere(): void {
+        any wrong = dyn(Box<int>(1));
+        any ints = dyn([1, 2]);
+        this.assertThrows(func(): void {
+            let n = f(wrong);
+        });
+        this.assertThrows(func(): void {
+            let n = strs([f(wrong)] as list<string>);
+        });
+        this.assertThrows(func(): void {
+            returned(wrong);
+        });
+        this.assertThrows(func(): void {
+            if (f(wrong) > 0) {
+            }
+        });
+        this.assertThrows(func(): void {
+            let s = "${f(wrong)}";
+        });
+        this.assertThrows(func(): void {
+            let n = Svc().take(strs(ints));
+        });
+        this.assertThrows(func(): void {
+            let w = Wrap(wrong);
+        });
+        let closure = func(): int {
+            return strs(ints);
+        };
+        this.assertThrows(closure);
+    }
+
+    @test
+    func matchingArgumentsAreAccepted(): void {
+        let n = f(Box<string>("s"));
+        this.assertEquals(1, n);
+        this.assertEquals(2, Svc().take(strs(["a", "b"])));
+        this.assertEquals("w", Wrap(Box<string>("w")).label);
+        this.assertEquals("1", "${f(Box<string>("x"))}");
+    }
+}

@@ -4,44 +4,58 @@ package main
 import (
 	"fmt"
 	"geblang/pkg/transpilert"
+	"os"
 )
 
+func gbUncaught() {
+	r := recover()
+	if r == nil {
+		return
+	}
+	if e, ok := r.(*transpilert.Error); ok {
+		fmt.Fprintln(os.Stderr, e.Render())
+		os.Exit(1)
+	}
+	panic(r)
+}
+
 func main() {
-	xs := []int64{1, 2, 3, 4, 5}
-	evens := func() []int64 {
+	defer gbUncaught()
+	xs := transpilert.NewList([]int64{1, 2, 3, 4, 5})
+	evens := func() *transpilert.List[int64] {
 		__dt1 := []int64{}
-		for _, x := range xs {
+		for _, x := range xs.Items() {
 			if transpilert.ModInt(x, 2) == 0 {
 				__dt1 = append(__dt1, x)
 			}
 		}
-		return __dt1
+		return transpilert.NewList(__dt1)
 	}()
-	fmt.Println(transpilert.Show(int64(len(evens))))
-	fmt.Println(transpilert.Show(evens[0]))
-	fmt.Println(transpilert.Show(evens[1]))
-	pairs := func() []int64 {
+	fmt.Println(transpilert.Show(int64(evens.Len())))
+	fmt.Println(transpilert.Show(evens.At(0)))
+	fmt.Println(transpilert.Show(evens.At(1)))
+	pairs := func() *transpilert.List[int64] {
 		__dt2 := []int64{}
-		for _, a := range []int64{1, 2} {
-			for _, b := range []int64{10, 20} {
+		for _, a := range transpilert.NewList([]int64{1, 2}).Items() {
+			for _, b := range transpilert.NewList([]int64{10, 20}).Items() {
 				__dt2 = append(__dt2, (a * b))
 			}
 		}
-		return __dt2
+		return transpilert.NewList(__dt2)
 	}()
-	fmt.Println(transpilert.Show(int64(len(pairs))))
-	fmt.Println(transpilert.Show(pairs[3]))
-	squares := func() []int64 {
+	fmt.Println(transpilert.Show(int64(pairs.Len())))
+	fmt.Println(transpilert.Show(pairs.At(3)))
+	squares := func() *transpilert.List[int64] {
 		__dt3 := []int64{}
-		for _, x := range xs {
+		for _, x := range xs.Items() {
 			if x > 2 {
 				__dt3 = append(__dt3, (x * x))
 			}
 		}
-		return __dt3
+		return transpilert.NewList(__dt3)
 	}()
-	fmt.Println(transpilert.Show(int64(len(squares))))
-	fmt.Println(transpilert.Show(squares[2]))
+	fmt.Println(transpilert.Show(int64(squares.Len())))
+	fmt.Println(transpilert.Show(squares.At(2)))
 	var d *transpilert.OrderedDict[string, int64] = func() *transpilert.OrderedDict[string, int64] {
 		__d := transpilert.NewOrderedDict[string, int64]()
 		__d.Set("a", 1)
@@ -58,13 +72,13 @@ func main() {
 		return __dt4
 	}()
 	fmt.Println(transpilert.Show(func() bool { _, __ok := byVal.Get(1); return __ok }()))
-	fmt.Println(transpilert.Show(func() string { __v, _ := byVal.Get(2); return __v }()))
+	fmt.Println(transpilert.Show(byVal.GetAny(2)))
 	m := func() *transpilert.OrderedDict[int64, int64] {
 		__dt5 := transpilert.NewOrderedDict[int64, int64]()
-		for _, x := range []int64{1, 2, 3} {
+		for _, x := range transpilert.NewList([]int64{1, 2, 3}).Items() {
 			__dt5.Set(x, (x * x))
 		}
 		return __dt5
 	}()
-	fmt.Println(transpilert.Show(func() int64 { __v, _ := m.Get(3); return __v }()))
+	fmt.Println(transpilert.Show(m.GetAny(3)))
 }

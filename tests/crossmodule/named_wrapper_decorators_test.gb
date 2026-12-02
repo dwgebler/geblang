@@ -1,0 +1,55 @@
+/**
+ * @title Decorators returning named nested functions across modules
+ * @summary A decorator imported from another module may return a named
+ * nested function; it wraps functions, methods, inherited methods and static
+ * methods, with or without decorator arguments.
+ */
+import test;
+import named_wrapper_decorators_donor as d;
+from named_wrapper_decorators_donor import plusOne, times;
+
+@plusOne
+func local(int x): int { return x; }
+
+@times(3)
+func tripled(int x): int { return x + 1; }
+
+class Derived extends d.Base {}
+
+class Own {
+    @plusOne
+    func twice(int x): int { return x * 2; }
+
+    @times(2)
+    static func half(int x): int { return x // 2; }
+}
+
+class SubOwn extends Own {}
+
+class NamedWrapperDecoratorsTest extends test.Test {
+    @test
+    func wrapsFunctions(): void {
+        this.assertEquals(2, local(1));
+        this.assertEquals(6, tripled(1));
+        this.assertEquals(8, d.donorDecorated(7));
+    }
+
+    @test
+    func wrapsOwnAndInheritedMethods(): void {
+        this.assertEquals(11, d.Base().value(1));
+        this.assertEquals(11, Derived().value(1));
+        this.assertEquals(7, Own().twice(3));
+        this.assertEquals(7, SubOwn().twice(3));
+    }
+
+    @test
+    func wrapsStaticMethods(): void {
+        this.assertEquals(10, Own.half(10));
+    }
+
+    @test
+    func wrapsMethodValues(): void {
+        let bound = Own().twice;
+        this.assertEquals(9, bound(4));
+    }
+}

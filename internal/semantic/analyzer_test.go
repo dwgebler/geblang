@@ -429,7 +429,7 @@ any ambiguous = parse("ok");
 }
 
 func TestFlowSensitiveGuardPattern(t *testing.T) {
-	// if (x == null) { return; } — after the guard, x is non-null
+	// if (x == null) { return; } - after the guard, x is non-null
 	input := `func greet(?string name): string {
     if (name == null) { return "anon"; }
     string result = name;
@@ -1104,7 +1104,7 @@ let int n = take(b);
 	diagnostics := analyzeInput(t, input)
 	found := false
 	for _, d := range diagnostics {
-		if strings.Contains(d.Message, "no matching overload for take") {
+		if strings.Contains(d.Message, "take expects Box<Animal> for argument 1, got Box<Dog>") {
 			found = true
 		}
 	}
@@ -1621,7 +1621,7 @@ func TestAnalyzerAcceptsUnionParameterCalls(t *testing.T) {
 		{"member argument in return", "func u(string|int v): int { return 1; }\nfunc f(): int { return u(\"x\"); }\n", ""},
 		{"other member", "func u(string|int v): int { return 1; }\nfunc f(): int { return u(2); }\n", ""},
 		{"nullable member", "func u(?string|int v): int { return 1; }\nfunc f(): int { return u(null); }\n", ""},
-		{"non-member rejected", "func u(string|int v): int { return 1; }\nfunc f(): int { return u(true); }\n", "no matching overload for u returning int"},
+		{"non-member rejected", "func u(string|int v): int { return 1; }\nfunc f(): int { return u(true); }\n", "no matching overload for u: got (bool), expected (string | int)"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

@@ -1,0 +1,20 @@
+module magic_set_then_get_donor;
+
+export class Fixed {
+    func __set(string n, any v): void {}
+    func __get(string n): any { return 3; }
+}
+
+export class Bag {
+    dict<string, any> store = {};
+
+    func __set(string n, any v): void { this.store[n] = v; }
+    func __get(string n): any { return this.store[n] ?? -1; }
+}
+
+export class SubBag extends Bag {}
+
+export func roundTrip(any target): any {
+    target.x = 5;
+    return target.x;
+}

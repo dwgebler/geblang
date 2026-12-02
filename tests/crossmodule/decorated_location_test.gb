@@ -1,0 +1,34 @@
+/**
+ * @title reflect.location of decorated values across modules
+ * @summary A decorated function or member imported from another module
+ *          reports where its decorator's replacement was written, by
+ *          qualified name, `from` import, bound method, static method value
+ *          and `reflect.method`, and the donor's own reflection reports the
+ *          same positions.
+ */
+import test;
+import reflect;
+import decorated_location_donor as D;
+from decorated_location_donor import scaled, Gauge;
+
+class DecoratedLocationCrossmoduleTest extends test.Test {
+    @test
+    func importedFunction(): void {
+        any v = scaled;
+        this.assertEquals(D.wrapperAt, reflect.location(D.scaled));
+        this.assertEquals(D.wrapperAt, reflect.location(scaled));
+        this.assertEquals(D.wrapperAt, reflect.location(v));
+        this.assertEquals(D.wrapperAt, D.scaledAt());
+        this.assertEquals(20, scaled(2));
+    }
+
+    @test
+    func importedMembers(): void {
+        this.assertEquals(D.wrapperAt, reflect.location(Gauge().read));
+        this.assertEquals(D.wrapperAt, reflect.location(Gauge.make));
+        this.assertEquals(D.wrapperAt, reflect.location(reflect.method(Gauge, "read")));
+        this.assertEquals(D.wrapperAt, reflect.location(reflect.staticMethod(Gauge, "make")));
+        this.assertEquals(18, D.gaugeAt()["line"]);
+        this.assertEquals("decorated_location_donor", D.gaugeAt()["module"]);
+    }
+}

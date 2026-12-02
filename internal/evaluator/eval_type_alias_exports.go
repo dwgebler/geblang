@@ -106,7 +106,8 @@ func (e *Evaluator) resolveAliasedTypeValue(ref *ast.TypeRef, env *runtime.Envir
 	}
 	prefix, member, qualified := cutLastDot(target.Name)
 	if !qualified {
-		return nil, false
+		value, exists := env.Get(target.Name)
+		return value, exists && isTypeValue(value)
 	}
 	module := e.moduleForPrefix(prefix, env)
 	if module == nil {

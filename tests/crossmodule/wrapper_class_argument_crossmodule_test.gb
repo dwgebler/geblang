@@ -1,0 +1,54 @@
+/**
+ * @title Class values passed into another module's parent constructor
+ * @summary A class declared in the calling file keeps its identity when it is
+ * passed to a parent constructor, a parent method or a decorated function in
+ * another module, so reflection there sees its own fields and decorators.
+ */
+import test;
+import wrapper_class_argument_donor as donor;
+
+class Account {
+    @Id
+    int id = 0;
+    string owner = "";
+}
+
+class AccountInspector extends donor.Inspector<Account> {
+    func AccountInspector() {
+        parent(Account);
+    }
+
+    func again(): string {
+        return parent.inspect(Account);
+    }
+}
+
+class NamedAccountInspector extends donor.NamedInspector {
+    func NamedAccountInspector() {
+        parent(cls: Account);
+    }
+}
+
+class WrapperClassArgumentCrossModuleTest extends test.Test {
+    @test
+    func directConstruction(): void {
+        this.assertEquals("Account id:1,owner:0", donor.Inspector<Account>(Account).seen);
+    }
+
+    @test
+    func parentConstructorAndParentMethod(): void {
+        let inspector = AccountInspector();
+        this.assertEquals("Account id:1,owner:0", inspector.seen);
+        this.assertEquals("Account id:1,owner:0", inspector.again());
+    }
+
+    @test
+    func namedParentConstructorArgument(): void {
+        this.assertEquals("Account id:1,owner:0", NamedAccountInspector().seen);
+    }
+
+    @test
+    func decoratedFunctionInAnotherModule(): void {
+        this.assertEquals("traced Account id:1,owner:0", donor.tracedDescribe(Account));
+    }
+}

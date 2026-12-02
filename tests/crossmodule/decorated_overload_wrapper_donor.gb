@@ -1,0 +1,31 @@
+module decorated_overload_wrapper_donor;
+
+/** Replaces the function with a wrapper that only accepts int. */
+export func doubler(any next): any {
+    return func(int x): int { return next(x) * 2; };
+}
+
+/** Decorated overloads whose wrapper rejects the string overload's argument. */
+export class Svc {
+    @doubler
+    func over(int x): int { return x; }
+
+    @doubler
+    func over(string s): int { return 7; }
+
+    @doubler
+    static func make(int x): int { return x; }
+
+    @doubler
+    static func make(string s): int { return 7; }
+}
+
+/** A subclass that inherits the decorated overloads. */
+export class SubSvc extends Svc {}
+
+/** A decorated overloaded top-level function. */
+@doubler
+export func top(int x): int { return x; }
+
+@doubler
+export func top(string s): int { return 7; }

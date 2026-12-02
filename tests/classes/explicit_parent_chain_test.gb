@@ -1,0 +1,129 @@
+/**
+ * @title Explicit parent calls keep the automatic parent chain
+ * @summary A constructor reached through parent(...) that does not call
+ *          parent() itself still runs its own automatic parent
+ *          constructor first, so every ancestor runs once in order.
+ */
+import test;
+
+list<string> events = [];
+
+func tag(any f): any {
+    return func(any ...a): any { return f(...a); };
+}
+
+class G {
+    func G() { events.push("G()"); }
+}
+
+class P extends G {
+    func P() { events.push("P()"); }
+    func P(int x) { events.push("P(int)"); }
+}
+
+class S extends P {
+    func S() { parent(); events.push("S body"); }
+}
+
+class SArgs extends P {
+    func SArgs() { parent(3); events.push("SArgs body"); }
+}
+
+class SDecorated extends P {
+    @tag
+    func SDecorated() { parent(); events.push("SDecorated body"); }
+}
+
+class PD extends G {
+    @tag
+    func PD() { events.push("PD()"); }
+}
+
+class SToDecorated extends PD {
+    func SToDecorated() { parent(); events.push("SToDecorated body"); }
+}
+
+class Mid extends P {}
+
+class SThroughInherited extends Mid {
+    func SThroughInherited() { parent(); events.push("SThroughInherited body"); }
+}
+
+class PExplicit extends G {
+    func PExplicit() { parent(); events.push("PExplicit()"); }
+}
+
+class SToExplicit extends PExplicit {
+    func SToExplicit() { parent(); events.push("SToExplicit body"); }
+}
+
+class Leaf extends S {
+    func Leaf() { events.push("Leaf body"); }
+}
+
+class E1 extends Error {
+    func E1() { events.push("E1()"); }
+}
+
+class E2 extends E1 {
+    func E2() { events.push("E2()"); }
+}
+
+class E3 extends E1 {
+    func E3() { parent(); events.push("E3()"); }
+}
+
+func drain(): list<string> {
+    list<string> out = events.copy();
+    events.clear();
+    return out;
+}
+
+class ExplicitParentChainTest extends test.Test {
+    func setUp(): void { events.clear(); }
+
+    @test
+    func explicitParentRunsTheGrandparent(): void {
+        S();
+        this.assertEquals(["G()", "P()", "S body"], drain());
+        SArgs();
+        this.assertEquals(["G()", "P(int)", "SArgs body"], drain());
+    }
+
+    @test
+    func decoratedConstructorsOnEitherSide(): void {
+        SDecorated();
+        this.assertEquals(["G()", "P()", "SDecorated body"], drain());
+        SToDecorated();
+        this.assertEquals(["G()", "PD()", "SToDecorated body"], drain());
+    }
+
+    @test
+    func throughAnInheritedConstructor(): void {
+        SThroughInherited();
+        this.assertEquals(["G()", "P()", "SThroughInherited body"], drain());
+    }
+
+    @test
+    func parentThatCallsParentRunsTheGrandparentOnce(): void {
+        SToExplicit();
+        this.assertEquals(["G()", "PExplicit()", "SToExplicit body"], drain());
+    }
+
+    @test
+    func automaticParentIntoExplicitParent(): void {
+        Leaf();
+        this.assertEquals(["G()", "P()", "S body", "Leaf body"], drain());
+        any cls = S;
+        cls();
+        this.assertEquals(["G()", "P()", "S body"], drain());
+    }
+
+    @test
+    func userErrorSubclasses(): void {
+        E2();
+        this.assertEquals(["E1()", "E2()"], drain());
+        E3();
+        this.assertEquals(["E1()", "E3()"], drain());
+    }
+}

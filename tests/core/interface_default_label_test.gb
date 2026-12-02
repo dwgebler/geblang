@@ -1,0 +1,59 @@
+/**
+ * @title Interface defaults name the implementing class
+ * @summary A default method reports parameter and return errors, and its
+ *          stack frames, under the class that implements the interface,
+ *          including through an interface hierarchy and for a subclass.
+ */
+import test;
+
+interface Holder<T> {
+    func back(any x): T {
+        return x;
+    }
+}
+
+interface Doer {
+    func typed(int x): int {
+        return x * 2;
+    }
+    func thrower(): int {
+        throw Error("thrown");
+    }
+    func viaHelper(): int {
+        return this.thrower();
+    }
+}
+
+interface SubDoer extends Doer {}
+
+class IntH implements Holder<int> {}
+
+class Here implements Doer {}
+
+class Deep implements SubDoer {}
+
+class Below extends Deep {}
+
+func failure(callable f): string {
+    try {
+        f();
+    } catch (Error e) {
+        list<string> names = [];
+        for (frame in e.stackTrace().toList()) {
+            names.push(frame["function"]);
+        }
+        return e.message + " @ " + names.join(",");
+    }
+    return "no error";
+}
+
+class InterfaceDefaultLabelTest extends test.Test {
+    @test
+    func errorsAndFramesNameTheImplementer(): void {
+        any s = "s";
+        this.assertEquals("Here.typed expects int for parameter 'x', got string", failure(func(): void { Here().typed(s); }).split(" @ ")[0]);
+        this.assertEquals("Deep.typed expects int for parameter 'x', got string", failure(func(): void { Below().typed(s); }).split(" @ ")[0]);
+        this.assertTrue(failure(func(): void { IntH().back(s); }).startsWith("IntH.back expects int return, got string @ IntH.back,"));
+        this.assertTrue(failure(func(): void { Deep().viaHelper(); }).startsWith("thrown @ Deep.thrower,Deep.viaHelper,"));
+    }
+}

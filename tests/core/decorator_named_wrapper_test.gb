@@ -1,0 +1,99 @@
+/**
+ * @title Decorators may return named nested functions and method values
+ * @summary A decorator's result may be a named nested function (capturing
+ * locals, itself decorated, or stacked with other decorators), a closure, a
+ * top-level function, a static method or a bound method value.
+ */
+import test;
+
+func plusOne(any next): any {
+    func inner(int x): int { return next(x) + 1; }
+    return inner;
+}
+
+func offset(any next, int amount): any {
+    let extra = amount;
+    func shifted(int x): int { return next(x) + extra; }
+    return shifted;
+}
+
+func doubled(any next): any {
+    return func(int x): int { return next(x) * 2; };
+}
+
+func viaDecoratedInner(any next): any {
+    @doubled
+    func inner(int x): int { return next(x) + 1; }
+    return inner;
+}
+
+class Adder {
+    any next;
+    func Adder(any next) { this.next = next; }
+    func call(int x): int { return (this.next)(x) + 100; }
+    static func fixed(int x): int { return x + 50; }
+}
+
+func viaBound(any next): any { return Adder(next).call; }
+func viaStatic(any next): any { return Adder.fixed; }
+
+@plusOne
+func one(int x): int { return x; }
+
+@offset(5)
+func shifted(int x): int { return x; }
+
+@plusOne
+@doubled
+func stacked(int x): int { return x; }
+
+@viaDecoratedInner
+func nestedDecorated(int x): int { return x; }
+
+@viaBound
+func bound(int x): int { return x; }
+
+@viaStatic
+func replaced(int x): int { return x; }
+
+class Calc {
+    @plusOne
+    func times(int x): int { return x * 10; }
+
+    @offset(3)
+    static func twice(int x): int { return x * 2; }
+}
+
+class SubCalc extends Calc {}
+
+func outer(): int {
+    @plusOne
+    func local(int x): int { return x * 3; }
+    return local(2);
+}
+
+class DecoratorNamedWrapperTest extends test.Test {
+    @test
+    func functionPositions(): void {
+        this.assertEquals(2, one(1));
+        this.assertEquals(6, shifted(1));
+        this.assertEquals(3, stacked(1));
+        this.assertEquals(4, nestedDecorated(1));
+        this.assertEquals(101, bound(1));
+        this.assertEquals(51, replaced(1));
+    }
+
+    @test
+    func methodPositions(): void {
+        this.assertEquals(11, Calc().times(1));
+        this.assertEquals(11, SubCalc().times(1));
+        this.assertEquals(7, Calc.twice(2));
+        let method = Calc().times;
+        this.assertEquals(21, method(2));
+    }
+
+    @test
+    func nestedFunctionPosition(): void {
+        this.assertEquals(7, outer());
+    }
+}

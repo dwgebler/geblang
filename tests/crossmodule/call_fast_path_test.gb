@@ -1,0 +1,115 @@
+/**
+ * @title Repeated cross-module calls
+ * @summary Calls through a module alias and methods on an imported class keep
+ * argument typing, module-global writes, re-entry, errors and async behaviour
+ * when the same call site runs many times.
+ */
+import test;
+import call_fast_path_donor as donor;
+
+class Local extends donor.Box {
+    func Local(int v) { parent(v); }
+    func get(int x): int { return x - 1; }
+}
+
+async func work(int n): int {
+    let b = donor.Box(n);
+    int s = 0;
+    for (int i = 0; i < 50; i++) {
+        s = s + donor.get(i) + b.get(i);
+    }
+    return s;
+}
+
+class CallFastPathTest extends test.Test {
+    @test
+    func repeatedFunctionCalls(): void {
+        int total = 0;
+        for (int i = 0; i < 100; i++) {
+            total = total + donor.get(i);
+        }
+        this.assertEquals(5050, total);
+        this.assertEquals(6.0 as float, donor.twice(3));
+        this.assertEquals(6, donor.total([1, 2, 3]));
+        this.assertEquals(12, donor.apply(func(int v): int { return v * 3; }, 4));
+    }
+
+    @test
+    func moduleGlobalWritesPersist(): void {
+        donor.reset();
+        for (int i = 0; i < 10; i++) {
+            donor.bump();
+        }
+        let b = donor.Box(1);
+        b.incr();
+        this.assertEquals(11, donor.count());
+        this.assertEquals(14, donor.reenter(func(): int { return donor.bump(); }));
+        this.assertEquals(12, donor.count());
+    }
+
+    @test
+    func errorsAndAsync(): void {
+        string caught = "";
+        try {
+            donor.boom(7);
+        } catch (ValueError e) {
+            caught = e.message;
+        }
+        this.assertEquals("boom 7", caught);
+        try {
+            donor.get("x" as any);
+        } catch (TypeError e) {
+            caught = e.message;
+        }
+        this.assertEquals("get expects int for parameter 'a', got string", caught);
+        this.assertEquals(42, await donor.later(21));
+    }
+
+    @test
+    func repeatedMethodCalls(): void {
+        let b = donor.Box(3);
+        let o = donor.Other();
+        int total = 0;
+        for (int i = 0; i < 100; i++) {
+            total = total + b.get(i) + o.get(i);
+        }
+        this.assertEquals(300 + 4950 + 495000, total);
+        this.assertEquals(6.0 as float, b.scaled(2));
+        this.assertEquals(7, b.add(4));
+        this.assertEquals("n3", b.add("n"));
+        this.assertEquals(2.0 as float, donor.Holder<float>(1).put(2));
+        string caught = "";
+        try {
+            b.fail(9);
+        } catch (ValueError e) {
+            caught = e.message;
+        }
+        this.assertEquals("box 9", caught);
+        try {
+            b.get("y" as any);
+        } catch (TypeError e) {
+            caught = e.message;
+        }
+        this.assertEquals("Box.get expects int for parameter 'x', got string", caught);
+    }
+
+    @test
+    func subclassOfImportedClass(): void {
+        let l = Local(5);
+        int total = 0;
+        for (int i = 0; i < 10; i++) {
+            total = total + l.get(i) + l.add(i);
+        }
+        this.assertEquals(35 + 95, total);
+    }
+
+    @test
+    func concurrentTasks(): void {
+        let tasks = [work(1), work(2), work(3), work(4)];
+        int sum = 0;
+        for (t in tasks) {
+            sum = sum + await t;
+        }
+        this.assertEquals(10500, sum);
+    }
+}

@@ -662,7 +662,7 @@ func TestSourceFlagsInvariantGenericArgMismatch(t *testing.T) {
 		"let subs = Container<Sub>();\n" +
 		"consume(subs);\n"
 	_, diags := Source(file, src, classCheckOpts(dir))
-	if !hasDiag(diags, "semantic", "no matching overload for consume") {
+	if !hasDiag(diags, "semantic", "consume expects Container<Base> for argument 1, got Container<Sub>; generic class type arguments are invariant") {
 		t.Fatalf("expected invariant-generic arg mismatch error, got %+v", diags)
 	}
 }
@@ -868,5 +868,17 @@ func TestSourceCrossModuleFlagsUnexportedMembers(t *testing.T) {
 	}
 	if hasDiag(diags, "import", "util has no exported member shown") {
 		t.Errorf("exported function flagged: %+v", diags)
+	}
+}
+
+func TestCompileDiagnosticTakesPositionFromMessagePrefix(t *testing.T) {
+	gap := bytecode.NewParityError(errors.New("line 8:17: bytecode compiler does not support some.thing yet"))
+	d, _ := compileDiagnostic("f.gb", gap)
+	if d.Line != 8 || d.Column != 17 || d.Message != "bytecode compiler does not support some.thing yet" {
+		t.Fatalf("vm-unsupported position not taken from the message: %+v", d)
+	}
+	d, _ = compileDiagnostic("f.gb", errors.New("line 3:4: unknown bytecode name x"))
+	if d.Line != 3 || d.Column != 4 || d.Message != "unknown bytecode name x" {
+		t.Fatalf("type error position not taken from the message: %+v", d)
 	}
 }

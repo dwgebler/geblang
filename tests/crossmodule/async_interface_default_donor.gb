@@ -1,0 +1,35 @@
+module async_interface_default_donor;
+import async;
+
+export class Base {
+    func add(int n): int {
+        return n + 1;
+    }
+}
+
+export interface Greeter {
+    func greet(int n): string {
+        return "hi ${n}";
+    }
+}
+
+export interface Named {
+    func label(): string;
+    func tag(): string {
+        return "<" + this.label() + ">";
+    }
+}
+
+export class DonorHello implements Greeter {}
+
+export func viaTask(int n): string {
+    return async.run(func(): string { return DonorHello().greet(n); }).await();
+}
+
+export func viaGenerator(): any {
+    yield DonorHello().greet(9);
+}
+
+export func runAny(any o): string {
+    return async.run(func(): string { return o.greet(11); }).await();
+}

@@ -1,0 +1,137 @@
+/**
+ * @title An async decorated callable's wrapper gives its value
+ * @summary Awaiting an async function or method whose decorator returns an
+ *          async wrapper (a bound method, closure, nested function or static
+ *          method) gives the wrapper's final value, not a nested Task.
+ */
+import test;
+import reflect;
+
+class AsyncBound {
+    any next;
+
+    func AsyncBound(any next) { this.next = next; }
+
+    async func call(int x): int { return await (this.next)(x) + 1; }
+}
+
+class SyncBound {
+    any next;
+
+    func SyncBound(any next) { this.next = next; }
+
+    func call(int x): int { return await (this.next)(x) + 2; }
+}
+
+class Replacement {
+    static async func wrap(int x): int { return x * 100; }
+}
+
+func boundAsync(any next): any { return AsyncBound(next).call; }
+
+func boundSync(any next): any { return SyncBound(next).call; }
+
+func closureAsync(any next): any { return async (int x) => (await next(x)) + 3; }
+
+func nestedAsync(any next): any {
+    async func inner(int x): int { return await next(x) + 4; }
+    return inner;
+}
+
+func staticAsync(any next): any { return Replacement.wrap; }
+
+class Account {
+    int base = 10;
+
+    @boundAsync
+    async func am(int x): int { return x + this.base; }
+
+    @boundAsync
+    func sm(int x): int { return x + this.base; }
+
+    @boundSync
+    async func as2(int x): int { return x + this.base; }
+
+    @closureAsync
+    async func ca(int x): int { return x + this.base; }
+
+    @nestedAsync
+    async func na(int x): int { return x + this.base; }
+
+    @staticAsync
+    async func sa(int x): int { return x; }
+
+    @boundAsync
+    static async func st(int x): int { return x + 1000; }
+
+    @boundAsync
+    async func boom(int x): int { throw ValueError("bad ${x}"); }
+
+    async func plain(int x): int { return x + this.base; }
+}
+
+class Savings extends Account {
+    func Savings() { this.base = 50; }
+}
+
+@boundAsync
+async func top(int x): int { return x + 500; }
+
+func nested(int x): int {
+    @boundAsync
+    async func n(int y): int { return y * 2; }
+    return await n(x);
+}
+
+async func awaitInTask(Account a): int { return await a.am(3); }
+
+class AsyncDecoratorWrapperTest extends test.Test {
+    @test
+    func asyncWrapperShapes(): void {
+        let a = Savings();
+        this.assertEquals(12, await Account().am(1));
+        this.assertEquals(52, await a.am(1));
+        this.assertEquals(52, await a.sm(1));
+        this.assertEquals(53, await a.as2(1));
+        this.assertEquals(54, await a.ca(1));
+        this.assertEquals(55, await a.na(1));
+        this.assertEquals(100, await a.sa(1));
+        this.assertEquals(1002, await Account.st(1));
+        this.assertEquals(502, await top(1));
+        this.assertEquals(7, nested(3));
+    }
+
+    @test
+    func insideAnotherTask(): void {
+        this.assertEquals(54, await awaitInTask(Savings()));
+    }
+
+    @test
+    func decoratedValues(): void {
+        let a = Savings();
+        let mv = a.am;
+        let sv = Account.st;
+        let rm = reflect.method(a, "am");
+        let ru = reflect.method(Account, "am");
+        this.assertEquals(53, await mv(2));
+        this.assertEquals(1003, await sv(2));
+        this.assertEquals(54, await rm(3));
+        this.assertEquals(55, await ru(a, 4));
+    }
+
+    @test
+    func reflectedAsyncMethodIsOneTask(): void {
+        let rp = reflect.method(Savings(), "plain");
+        this.assertEquals(59, await rp(9));
+    }
+
+    @test
+    func wrapperErrorsReachTheCaller(): void {
+        try {
+            await Savings().boom(7);
+            this.fail("expected ValueError");
+        } catch (ValueError e) {
+            this.assertEquals("bad 7", e.message);
+        }
+    }
+}

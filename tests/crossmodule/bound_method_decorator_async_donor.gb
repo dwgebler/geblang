@@ -1,0 +1,62 @@
+module bound_method_decorator_async_donor;
+
+export class AsyncInner {
+    any next;
+
+    func AsyncInner(any next) { this.next = next; }
+
+    func call(int x): any {
+        async func inner(): int { return (this.next)(x) + 1000; }
+        return inner();
+    }
+}
+
+export class GenInner {
+    any next;
+
+    func GenInner(any next) { this.next = next; }
+
+    func call(int x): any {
+        func inner(): any {
+            yield 0;
+            yield (this.next)(x);
+        }
+        return inner();
+    }
+}
+
+export class GenWrap {
+    any next;
+
+    func GenWrap(any next) { this.next = next; }
+
+    func call(int x): any {
+        for (v in (this.next)(x)) { yield v * 2; }
+    }
+}
+
+export class AsyncWrap {
+    any next;
+
+    func AsyncWrap(any next) { this.next = next; }
+
+    async func call(int x): int { return (this.next)(x) + 100; }
+}
+
+export func asyncInner(any next): any { return AsyncInner(next).call; }
+
+export func genInner(any next): any { return GenInner(next).call; }
+
+export func genWrap(any next): any { return GenWrap(next).call; }
+
+export func asyncWrap(any next): any { return AsyncWrap(next).call; }
+
+export class Decorated {
+    int base = 300;
+
+    @asyncInner
+    func viaAsync(int x): int { return x + this.base; }
+
+    @genInner
+    func viaGen(int x): int { return x + this.base; }
+}

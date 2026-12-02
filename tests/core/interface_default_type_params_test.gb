@@ -1,0 +1,101 @@
+/**
+ * @title Interface defaults resolve type parameters through the implementer
+ * @summary Inside an interface default method, the interface's type
+ *          parameter takes its binding from the implementing class's
+ *          implements clause. Unbound (a raw implementer), `v as T` casts
+ *          like any and `v instanceof T` is true for any non-null value;
+ *          bound, both check against the bound type.
+ */
+import test;
+
+class Item {}
+
+interface Holder<T> {
+    func hold(any v): any {
+        return v as T;
+    }
+    func accepts(any v): bool {
+        return v instanceof T;
+    }
+    func typed(T v): any {
+        return v;
+    }
+    func own<U>(any v): any {
+        return v as U;
+    }
+}
+
+class Raw<T> implements Holder<T> {}
+
+class IntHolder implements Holder<int> {}
+
+class Renamed<Z> implements Holder<Z> {}
+
+class Second<A, B> implements Holder<B> {}
+
+class Clash<T> implements Holder<int> {}
+
+class RawChild<Q> extends Raw<Q> {}
+
+class InterfaceDefaultTypeParamsTest extends test.Test {
+    @test
+    func rawImplementerCastsAsAny(): void {
+        let item = Item();
+        this.assertTrue(Raw().hold(item) == item);
+        this.assertTrue(Renamed().hold(item) == item);
+        this.assertTrue(RawChild().hold(item) == item);
+        this.assertTrue(Raw().typed(item) == item);
+    }
+
+    @test
+    func boundImplementerChecks(): void {
+        this.assertThrows(func(): void {
+            Raw<int>().hold(Item());
+        });
+        this.assertThrows(func(): void {
+            IntHolder().hold(Item());
+        });
+        this.assertThrows(func(): void {
+            Renamed<int>().hold(Item());
+        });
+        this.assertThrows(func(): void {
+            Second<Item, int>().hold(Item());
+        });
+        this.assertThrows(func(): void {
+            Clash<Item>().hold(Item());
+        });
+        this.assertThrows(func(): void {
+            RawChild<int>().hold(Item());
+        });
+        this.assertThrows(func(): void {
+            IntHolder().typed(Item());
+        });
+        this.assertEquals(5, IntHolder().hold(5));
+        this.assertTrue(Second<int, Item>().hold(Item()) instanceof Item);
+    }
+
+    @test
+    func boundCastNamesTheBoundType(): void {
+        try {
+            IntHolder().hold(Item());
+            this.fail("expected a TypeError");
+        } catch (TypeError e) {
+            this.assertEquals("cannot cast Item to int", e.message);
+        }
+    }
+
+    @test
+    func instanceofFollowsTheBinding(): void {
+        this.assertTrue(Raw().accepts(Item()));
+        this.assertFalse(Raw().accepts(null));
+        this.assertFalse(IntHolder().accepts(Item()));
+        this.assertTrue(IntHolder().accepts(5));
+    }
+
+    @test
+    func methodTypeParameterStaysStrict(): void {
+        this.assertThrows(func(): void {
+            Raw().own(Item());
+        });
+    }
+}

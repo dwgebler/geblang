@@ -1,0 +1,40 @@
+/**
+ * @title Enum method values across modules
+ * @summary Method values read off local and imported enum variants bind
+ * own methods and imported interface defaults, and stay bound when another
+ * module calls them.
+ */
+import test;
+import enum_imported_defaults_base_donor as base;
+import enum_imported_defaults_mid_donor as mid;
+
+enum Local implements base.Sub {
+    A;
+
+    func kind(): string { return "L"; }
+}
+
+class EnumMethodValuesCrossmoduleTest extends test.Test {
+    @test
+    func importedDefaultValues(): void {
+        let typed = Local.A.typed;
+        this.assertEquals("<func typed>", "${typed}");
+        this.assertEquals("typed:1:L", typed(1));
+        this.assertEquals("typed-2-L", typed(n: 2, sep: "-"));
+    }
+
+    @test
+    func importedEnumValues(): void {
+        let own = mid.Remote.R.own;
+        this.assertEquals("<func own>", "${own}");
+        this.assertEquals(3, own(a: 1));
+        let sub = mid.Remote.R.sub;
+        this.assertEquals("sub z R", sub(s: "z"));
+    }
+
+    @test
+    func valuesCalledFromAnotherModule(): void {
+        this.assertEquals("typed:8:L", mid.callValue(Local.A.typed));
+        this.assertEquals("typed:8:R", mid.callValue(mid.Remote.R.typed));
+    }
+}

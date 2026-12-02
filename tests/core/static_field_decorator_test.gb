@@ -1,0 +1,80 @@
+/**
+ * @title Static field decorators are write barriers
+ * @summary A callable decorator on a static field runs on every write to
+ *          it: its literal or computed initialiser (in member order), plain
+ *          and compound assignment, writes from static and instance
+ *          methods, through a subclass, and through a class held in an
+ *          `any` value. Stacked decorators run bottom-up and take literal
+ *          arguments, a decorator's error raises at the write, and a
+ *          non-callable (metadata) decorator leaves writes unchanged.
+ */
+import test;
+
+func twice(int v): int { return v * 2; }
+func plus(int n, int v): int { return v + n; }
+func atMost(int max, int v): int {
+    if (v > max) {
+        throw ValueError("too big");
+    }
+    return v;
+}
+func five(): int { return 5; }
+
+class Settings {
+    @twice static int level = 1;
+    @plus(10) @twice static int computed = five();
+    @atMost(100) static int capped = 1;
+    @Meta.note static int meta = 4;
+    @twice static int unset;
+
+    static func bump(): void {
+        Settings.level += 1;
+    }
+
+    func setLevel(int v): void {
+        Settings.level = v;
+    }
+}
+
+class Child extends Settings {}
+
+class StaticFieldDecoratorTest extends test.Test {
+    @test
+    func initialisersRunTheBarrier(): void {
+        this.assertEquals(20, Settings.computed);
+        this.assertEquals(4, Settings.meta);
+        this.assertNull(Settings.unset);
+    }
+
+    @test
+    func everyWriteRunsTheBarrier(): void {
+        Settings.level = 3;
+        this.assertEquals(6, Settings.level);
+        Settings.level += 1;
+        this.assertEquals(14, Settings.level);
+        Settings.bump();
+        this.assertEquals(30, Settings.level);
+        Settings().setLevel(10);
+        this.assertEquals(20, Settings.level);
+        Child.level = 4;
+        this.assertEquals(8, Settings.level);
+        any cls = Settings;
+        cls.level = 6;
+        this.assertEquals(12, Settings.level);
+        Settings.unset = 2;
+        this.assertEquals(4, Settings.unset);
+    }
+
+    @test
+    func metadataDecoratorsDoNotRun(): void {
+        Settings.meta = 9;
+        this.assertEquals(9, Settings.meta);
+    }
+
+    @test
+    func decoratorErrorsRaiseAtTheWrite(): void {
+        Settings.capped = 50;
+        this.assertThrowsOf(() => { Settings.capped = 500; }, "ValueError");
+        this.assertEquals(50, Settings.capped);
+    }
+}

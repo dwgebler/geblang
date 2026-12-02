@@ -1,0 +1,59 @@
+/**
+ * @title Integer literal widening across modules
+ * @summary An integer literal passed to a float or decimal parameter widens the
+ * same way when the receiver is an importer's subclass, a deeper subclass, an
+ * override, an interface default, a named call or an inherited static.
+ */
+import test;
+import literal_widening_donor as donor;
+
+class Local extends donor.Shape {}
+
+class Deeper extends Local {}
+
+class Override extends donor.Shape {
+    func scale(float k): string { return "override(" + parent.scale(k) + ")"; }
+    func grow(float k): string { return "own ${k}"; }
+}
+
+class Mine extends donor.Square {}
+
+class Own implements donor.Growable {}
+
+class LiteralWideningCrossModuleTest extends test.Test {
+    @test
+    func donorFunctionOnImporterSubclass(): void {
+        string want = "scale 2|mix 1 2|exact 3.0|grow 4|int 5|float 6 7";
+        this.assertEquals(want, donor.scaled(donor.Shape()));
+        this.assertEquals(want, donor.scaled(Local()));
+        this.assertEquals(want, donor.scaled(Deeper()));
+        this.assertEquals(want, donor.scaled(Mine()));
+        this.assertEquals("override(scale 2)|mix 1 2|exact 3.0|own 4|int 5|float 6 7", donor.scaled(Override()));
+    }
+
+    @test
+    func donorNamedCallOnImporterSubclass(): void {
+        this.assertEquals("scale 2|mix 1 3|grow 4", donor.scaledNamed(Local()));
+        this.assertEquals("override(scale 2)|mix 1 3|own 4", donor.scaledNamed(Override()));
+        this.assertEquals("A-B", donor.paired(Local()));
+        this.assertEquals("A-B", donor.paired(Deeper()));
+    }
+
+    @test
+    func interfaceDefaultAndMethodValue(): void {
+        this.assertEquals("grow 5", donor.grown(Local()));
+        this.assertEquals("grow 5", donor.grown(Own()));
+        this.assertEquals("scale 6", donor.scaledValue(Deeper()));
+    }
+
+    @test
+    func importerCallsInheritedMembers(): void {
+        this.assertEquals("scale 2", Local().scale(2));
+        this.assertEquals("mix 1 3", Deeper().mix(k: 3, a: 1));
+        this.assertEquals("grow 4", Own().grow(k: 4));
+        this.assertEquals("grow 4", Own().grow(4));
+        this.assertEquals("make 2", Mine.make(2));
+        this.assertEquals("make 3", Mine.make(k: 3));
+        this.assertEquals("float 6 7", Mine().pick(6, 7));
+    }
+}

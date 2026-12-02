@@ -1,0 +1,22 @@
+module static_self_reference_donor;
+
+func six(): int { return 6; }
+
+func viaHelper(): int { return Cfg.a * 10; }
+
+export class Late extends Cfg {
+    static any y = Late.a;
+    static int z = Late.lit + 2;
+}
+
+export class Cfg {
+    static int a = six();
+    static any early = Cfg.late;
+    static int b = Cfg.a + 1;
+    static int fromHelper = viaHelper();
+    static int fromStatic = Cfg.make();
+    static int late = six() + 100;
+    static int lit = 3;
+
+    static func make(): int { return Cfg.lit + Cfg.a; }
+}

@@ -33,6 +33,14 @@ type VM struct {
 	// lock-free; the bridge boundary is the only race surface the
 	// detector flags.
 	globalsMu sync.Mutex
+	// decoratorMu guards decorator-map writes against workers copying this VM's live decorator state.
+	decoratorMu sync.Mutex
+	// pendingDecorations holds top-level functions whose source-order decorators have not run yet.
+	pendingDecorations map[int64]bool
+	// decoratorSnapshot caches the live decorator state handed to workers; any decorator-map write clears it.
+	decoratorSnapshot *FunctionDecoratorState
+	// ifaceSnapshot caches the interface-default tables handed to workers; decoratorMu guards it with the tables.
+	ifaceSnapshot *InterfaceFallbackState
 	// dirtyGlobals tracks which global slots a sub-VM has written so the
 	// wrap-bridge write-back can copy only the touched slots back to the
 	// parent rather than slicecopying the entire backing array (which
@@ -45,7 +53,7 @@ type VM struct {
 	persistGlobals bool
 	globalsOwner   *VM
 	// activation changes when a VM's call ends or it is reset, so a late write-back can tell its target has moved on.
-	activation      uint64
+	activation      atomic.Uint64
 	writeBackChain  []globalsTarget
 	isolatedGlobals bool
 	// Cached bound-method closures re-registered every reset; taking the bound method per call allocates.
@@ -53,6 +61,9 @@ type VM struct {
 	classDeserializerFn native.ClassDeserializerFunc
 	// classFieldsCache memoises conversion field metadata per "module.Class"; chunks are immutable once loaded.
 	classFieldsCache map[string][]native.ClassFieldInfo
+	// rowMapMu serializes db row-mapper metadata reads, which arrive from any goroutine running a db call.
+	rowMapMu    sync.Mutex
+	rowMapCache sync.Map
 	// bridgeActive is set once a wrap-bridge worker is, or could become,
 	// alive against this VM's globals. While false, setGlobalVM /
 	// setGlobal can write without taking globalsMu because no concurrent
@@ -71,6 +82,8 @@ type VM struct {
 	// constantsExtra holds wrapper-call values addressed as constants at
 	// indices >= len(chunk.Constants), so the constant pool stays shared.
 	constantsExtra []runtime.Value
+	// wrapperArgPrefix counts the leading constants that are a wrapper call's arguments.
+	wrapperArgPrefix int
 	// wrapperBase identifies the parent instruction slice this wrapper
 	// VM's instructions were derived from (pool-reuse identity check).
 	wrapperBase []Instruction
@@ -100,6 +113,7 @@ type VM struct {
 	reentryHost   *VM
 	reentryActive bool
 	reentryDepth  int
+	reentrySaved  []forwardState
 	// profileTick is the profiling tick this VM last sampled at; profileParent is the worker that invoked this one on the same goroutine (the reentry host, or a method wrapper's invoker), read only by the profiler.
 	profileTick     uint64
 	profileRootTick uint64
@@ -109,18 +123,26 @@ type VM struct {
 	classIndex      map[string]int
 	natives         *native.Registry
 	// nil entries fall through to evalNativeCall (statefuls / errors.is).
-	nativeCache          []native.Function
-	nativeCacheGen       uint64
-	syncMode             bool // when true, async functions are called synchronously
-	decoratedFuncs       map[int64]runtime.Value
-	decoratedClasses     map[int64]runtime.Value
-	decoratorsApplied    bool
+	nativeCache       []native.Function
+	nativeCacheGen    uint64
+	syncMode          bool // when true, async functions are called synchronously
+	decoratedFuncs    map[int64]runtime.Value
+	decoratedClasses  map[int64]runtime.Value
+	decoratorsApplied bool
+	// classDeclTracking enables the declared-before-use class check on VMs that can observe a module top level still running.
+	classDeclTracking bool
+	// decoratingClasses holds classes whose decorators are running; the class name binds only afterwards, as on the evaluator.
+	decoratingClasses    map[int64]bool
 	applyingDecorators   bool
 	rawFunctionCalls     map[int64]bool
 	methodReceiverFuncs  map[int64]bool
 	interfaceFallbacks   map[int64]map[string]crossModuleDefault
 	interfaceExtraFields map[int64][]extraField
-	forwardThis          *runtime.Instance
+	constructPlans       []*constructPlan
+	constructPlansLoader ModuleLoader
+	constructPlansModule string
+	forwardThis          runtime.Value
+	forwardOwner         receiverOwner
 	generatorExecution   bool
 	generatorYield       chan vmGeneratorItem
 	generatorDone        <-chan struct{}
@@ -129,6 +151,8 @@ type VM struct {
 	identityTags         map[string][]string
 	canonicalTypeCache   map[typeAliasKey]string
 	castTypeRefs         map[string]*ast.TypeRef
+	castUnqualified      map[*ast.TypeRef]bool
+	signatureTypeRefs    map[signatureRefKey]*ast.TypeRef
 	collectionTypeRefs   map[typeAliasKey]*ast.TypeRef
 	typeAliasCache       map[typeAliasKey]typeAliasEntry
 	typeAssertSpecs      map[int64]vmTypeSpec
@@ -146,10 +170,13 @@ type VM struct {
 	pendingLiteralArgs  []bool
 	typeArgHandoff      []string
 	// literalHandoff carries a cross-module call's int-literal mask to the callee's home VM (see AdoptLiteralArgs).
-	literalHandoff   []bool
-	fieldTypes       map[fieldTypeKey]*fieldTypeList
-	fieldTypesClass  *runtime.Class
-	fieldTypesFields *fieldTypeList
+	literalHandoff []bool
+	// staticLabelHandoff names the class an inherited static was called on, for the declaring module's overload errors.
+	staticLabelHandoff string
+	pendingStaticLabel string
+	fieldTypes         map[fieldTypeKey]*fieldTypeList
+	fieldTypesClass    *runtime.Class
+	fieldTypesFields   *fieldTypeList
 	// destructibleInstances tracks instances of classes that declare
 	// `func ~ClassName()`. The sweep in Cleanup() invokes their
 	// destructors in reverse-creation order. `del x` removes the
@@ -168,7 +195,7 @@ type VM struct {
 	// `strings.ToLower(name)` inside vm.classInfo runs once per call
 	// in the dispatch loop - cache the resolved ClassInfo so the
 	// hot path is a single direct read.
-	classInfoNameCache map[string]ClassInfo
+	classInfoNameCache map[string]*ClassInfo
 	// fieldDecoratorFree caches classes whose whole local chain declares no field decorators.
 	fieldDecoratorFree map[string]bool
 	typeRefSpecs       map[*ast.TypeRef]vmTypeSpec
@@ -185,6 +212,8 @@ type VM struct {
 	methodLookupName     string
 	methodLookupIndices  []int64
 	methodLookupValid    bool
+	methodSites          *methodSiteCache
+	hostedMethods        *hostedMethodCache
 	fieldLookupClass     *runtime.Class
 	fieldLookupName      string
 	fieldLookupOnClass   bool
@@ -215,6 +244,13 @@ type VM struct {
 	// False when chunk has no decorators/async/generators; lets
 	// vm.call skip the three per-call probes for those features.
 	requiresCallSitePolymorphism bool
+	// frameLabels renames a function while it runs as an interface default for another module's implementer.
+	frameLabels map[string]string
+	// adoptedStamp names the contents globals were last adopted from, kept while this VM writes them.
+	adoptedStamp uint64
+	leases       []moduleLease
+	importSites  *importSiteCache
+	leaseSites   *leaseSiteCache
 }
 
 // scopedHandlerLoader runs a cross-module isolated handler with an explicit native caller for its request scope.
@@ -233,7 +269,7 @@ type ModuleLoader interface {
 	// none); the home VM zips them against the class's type parameters.
 	ConstructModuleClass(class runtime.BytecodeClass, args []runtime.Value, typeArgs []string, caller *VM) (runtime.Value, error)
 	// ModuleChunk returns a loaded module's chunk, so a caller can read a cross-module parent's class metadata.
-	ModuleChunk(module string) (Chunk, bool)
+	ModuleChunk(module string) (*Chunk, bool)
 	// RunModuleTestClass runs test.run for a class on its home module's VM, where its class index is valid.
 	RunModuleTestClass(class runtime.BytecodeClass, tagFilter []string, methodFilter []string, caller *VM) (runtime.Value, error)
 	// ConstructModuleClassNamed selects the constructor overload and orders named/positional args in the class's home chunk (names[i] pairs with args[i], "" for positional).
@@ -250,6 +286,10 @@ type ModuleLoader interface {
 	CallModuleMethodNamed(module string, className string, methodName string, instance *runtime.Instance, args []runtime.Value, names []string, caller *VM) (runtime.Value, error)
 	// CallModuleMethodValue dispatches a bound method/static value pinned to funcIndex (first overload) on its home worker; instance is the receiver, nil for a static. Applies the decorator wrapper with the receiver bound.
 	CallModuleMethodValue(module string, funcIndex int64, instance *runtime.Instance, args []runtime.Value, names []string, caller *VM) (runtime.Value, error)
+	// CallModuleMethodValueAs is CallModuleMethodValue labelling the function's frames and errors with receiverClass (an inherited interface default).
+	CallModuleMethodValueAs(module string, funcIndex int64, receiverClass string, instance *runtime.Instance, args []runtime.Value, names []string, caller *VM) (runtime.Value, error)
+	// ResolveMethodValue finds className's method or inherited interface default in its home module, following parents across modules.
+	ResolveMethodValue(module, className, name string, caller *VM) (runtime.BytecodeFunction, bool)
 	// CallModuleDestructor fires a cross-module instance's `func ~Class()` in its home chunk on a home worker; caller adopts any destructibles the destructor builds (re-drain).
 	CallModuleDestructor(module string, className string, instance *runtime.Instance, caller *VM) error
 	// ModuleMethodParamNames exposes a cross-module method's declared
@@ -261,6 +301,8 @@ type ModuleLoader interface {
 	OrderModuleFunctionNamedArgs(module string, index int64, paramOffset int, args []runtime.Value, names []string, caller *VM) ([]runtime.Value, error)
 	// ModuleFunctionInfo exposes a cross-module function's declaration, whose index refers to its home chunk.
 	ModuleFunctionInfo(module string, index int64) (FunctionInfo, error)
+	// DecoratedLocation reports where the value a decorator put in place of the declaration at line:column of module was defined.
+	DecoratedLocation(module string, line, column int64, caller *VM) (string, int64, int64, bool)
 	// CallModuleStaticMethodNamed calls a static method of a class in another module, binding named arguments against its home signature.
 	CallModuleStaticMethodNamed(class runtime.BytecodeClass, methodName string, args []runtime.Value, names []string, caller *VM) (runtime.Value, error)
 	// ApplyModuleFieldDecorators runs a field's write-barrier decorators in the home module of className, for an assignment made elsewhere.
@@ -274,6 +316,8 @@ type ModuleLoader interface {
 	// subclass declared in another chunk.
 	CallInheritedConstructorInModule(module string, className string, instance *runtime.Instance, caller *VM) error
 	CallParentInModule(module string, className string, methodName string, instance *runtime.Instance, args []runtime.Value, caller *VM) (runtime.Value, error)
+	// MethodOverloadApplies reports whether a method (or static method) visible on className in module, including overloads it inherits across further modules, accepts args without literal conversion.
+	MethodOverloadApplies(module string, className string, methodName string, static bool, args []runtime.Value) bool
 	// CallModuleOverloadedSpread selects and runs one of a module's overloads indices for a spread call, in its home chunk.
 	CallModuleOverloadedSpread(module string, indices []int64, name string, args []runtime.Value, names []string, fromSpread []bool, caller *VM) (runtime.Value, error)
 	// CallParentInModuleNamed is CallParentInModule with named-argument metadata, bound against the parent's signature in its home chunk.
@@ -302,6 +346,8 @@ type ModuleLoader interface {
 	// to a VM bound to it. Used when a stdlib module receives a
 	// class value originating from the user's main program.
 	DeserializeModuleClass(class runtime.BytecodeClass, value runtime.Value, typeArgs []string) (runtime.Value, error)
+	// RowMapFieldsForModuleClass computes db row-mapping metadata for a class on an exclusive VM bound to its chunk.
+	RowMapFieldsForModuleClass(class runtime.BytecodeClass) ([]native.RowMapField, error)
 	// ConstructorsForModuleClass returns `reflect.constructors(class)`
 	// for a class declared in another chunk. The loader dispatches to
 	// a VM bound to the right chunk so the metadata reflects the
@@ -356,6 +402,7 @@ type FunctionDecoratorState struct {
 	decoratedClasses    map[int64]runtime.Value
 	applied             bool
 	methodReceiverFuncs map[int64]bool
+	pending             map[int64]bool
 }
 
 const DefaultMaxCallDepth = 10000
@@ -375,9 +422,11 @@ type callFrame struct {
 	returnBindings        map[string]string
 	callLine              int // callLine is the frame's entry call site; stable across tail reuse.
 	// tailRepeat/tailCallLine track self-tail-call frame reuse for the [xN] trace collapse.
-	tailRepeat       int
-	tailCallLine     int
-	negateReturn     bool
+	tailRepeat   int
+	tailCallLine int
+	negateReturn bool
+	// ownBridgedReturn unwraps a returned bridge wrapper of this module, as a loader-run method value would.
+	ownBridgedReturn bool
 	isErrorClass     bool
 	isImmutableClass bool
 	// Set-once `@immutable` fields this constructor frame locks on its instance
@@ -707,7 +756,15 @@ func (vm *VM) displayString(value runtime.Value) (string, error) {
 	return value.Inspect(), nil
 }
 
+// entryChunkAdopter is a loader that learns the entry chunk from the VM running it when the embedder registered none.
+type entryChunkAdopter interface {
+	AdoptEntryChunk(chunk Chunk)
+}
+
 func (vm *VM) Run() (err error) {
+	if adopter, ok := vm.moduleLoader.(entryChunkAdopter); ok && vm.moduleName == "" {
+		adopter.AdoptEntryChunk(vm.chunk)
+	}
 	if !vm.runSuppressCleanup {
 		// Mirror the evaluator's behaviour: after a script finishes
 		// (success, exit, or runtime error) drain the destructor
@@ -718,14 +775,24 @@ func (vm *VM) Run() (err error) {
 				err = cleanupErr
 			}
 		}()
-		if err := vm.ensureCallableDecorators(); err != nil {
-			return err
+		if !vm.decoratorsApplied && !vm.applyingDecorators {
+			vm.decoratorMu.Lock()
+			vm.classDeclTracking = true
+			vm.decoratorMu.Unlock()
+			if err := vm.applyCallableDecorators(true); err != nil {
+				return err
+			}
 		}
 	}
 	inlineExitDepth := vm.runInlineExitDepth
 	oldInDispatch := vm.inDispatchLoop
 	vm.inDispatchLoop = true
-	defer func() { vm.inDispatchLoop = oldInDispatch }()
+	defer func() {
+		vm.inDispatchLoop = oldInDispatch
+		if !oldInDispatch && len(vm.leases) > 0 {
+			vm.releaseLeases()
+		}
+	}()
 	// Hoist instructions so the dispatch loop reads from a stable pointer.
 	instructions := vm.curMod.Chunk.Instructions
 	// A runtime fault returned by the dispatch loop is routed to the
@@ -793,7 +860,7 @@ func (vm *VM) dispatchLoop(instructions []Instruction, inlineExitDepth int) erro
 			case runtime.BytecodeClass:
 				if dec, exists := vm.decoratedClasses[x.Index]; exists {
 					vm.push(dec)
-				} else if x.Module == "" && vm.moduleName != "" {
+				} else if x.Module == "" && vm.moduleName != "" && !vm.isWrapperArgConstant(index) {
 					// Class-as-value constants bake an empty module; stamp the running one so a sub-module (bundle/import) resolves it to this chunk.
 					x.Module = vm.moduleName
 					vm.push(x)
@@ -829,7 +896,8 @@ func (vm *VM) dispatchLoop(instructions []Instruction, inlineExitDepth int) erro
 			}
 			var target []runtime.VMValue
 			var offset int
-			if instruction.Op == OpAppendStringConst {
+			isGlobal := instruction.Op == OpAppendGlobalStringConst
+			if !isGlobal {
 				target = vm.localsStack
 				offset = vm.currentFrameBP
 			} else {
@@ -841,7 +909,10 @@ func (vm *VM) dispatchLoop(instructions []Instruction, inlineExitDepth int) erro
 				return vm.runtimeError(*instruction, "slot out of range")
 			}
 			cur := target[idx]
-			if cur.Kind == runtime.VMKindBoxed {
+			if cur.Kind == runtime.VMKindBoxed && !(isGlobal && vm.bridgeActive.Load()) {
+				if isGlobal {
+					vm.markGlobalWritten(idx)
+				}
 				if acc, ok := cur.Boxed.(*runtime.StringAccumulator); ok {
 					acc.B.WriteString(litVal.Value)
 					materialised := runtime.VMValue{Kind: runtime.VMKindBoxed, Boxed: acc.Materialize()}
@@ -873,7 +944,8 @@ func (vm *VM) dispatchLoop(instructions []Instruction, inlineExitDepth int) erro
 			}
 			var target []runtime.VMValue
 			var offset int
-			if instruction.Op == OpAppendStringConstStmt {
+			isGlobal := instruction.Op == OpAppendGlobalStringConstStmt
+			if !isGlobal {
 				target = vm.localsStack
 				offset = vm.currentFrameBP
 			} else {
@@ -885,7 +957,10 @@ func (vm *VM) dispatchLoop(instructions []Instruction, inlineExitDepth int) erro
 				return vm.runtimeError(*instruction, "slot out of range")
 			}
 			cur := target[idx]
-			if cur.Kind == runtime.VMKindBoxed {
+			if cur.Kind == runtime.VMKindBoxed && !(isGlobal && vm.bridgeActive.Load()) {
+				if isGlobal {
+					vm.markGlobalWritten(idx)
+				}
 				if acc, ok := cur.Boxed.(*runtime.StringAccumulator); ok {
 					acc.B.WriteString(litVal.Value)
 					continue
@@ -1127,6 +1202,7 @@ func (vm *VM) dispatchLoop(instructions []Instruction, inlineExitDepth int) erro
 					if (cur.I64^nv)&(delta^nv) >= 0 {
 						vm.curGlobals[slot] = runtime.VMValueSmallInt(nv)
 						vm.globalsStamp = 0
+						vm.markGlobalWritten(int(slot))
 						vm.pushVM(cur)
 						continue
 					}
@@ -1431,10 +1507,7 @@ func (vm *VM) dispatchLoop(instructions []Instruction, inlineExitDepth int) erro
 				if cur.Kind != runtime.VMKindBoxed {
 					vm.curGlobals[slot] = value
 					vm.globalsStamp = 0
-					if vm.persistGlobals && int(slot) < len(vm.dirtyGlobals) && !vm.dirtyGlobals[slot] {
-						vm.dirtyGlobals[slot] = true
-						vm.dirtySlots = append(vm.dirtySlots, int(slot))
-					}
+					vm.markGlobalWritten(int(slot))
 					vm.pushVM(value)
 					continue
 				}
@@ -1734,6 +1807,10 @@ func (vm *VM) dispatchLoop(instructions []Instruction, inlineExitDepth int) erro
 			if err := vm.instanceOf(*instruction); err != nil {
 				return err
 			}
+		case OpInstanceOfLocal:
+			if err := vm.instanceOfLocal(instruction); err != nil {
+				return err
+			}
 		case OpCast:
 			if code := instruction.Operands[1]; code > 0 && code < int64(len(castCodeKinds)) {
 				if n := len(vm.stack); n > 0 && vm.stack[n-1].Kind == castCodeKinds[code] && (len(vm.frames) == 0 || len(vm.frames[len(vm.frames)-1].typeBindings) == 0) {
@@ -1765,6 +1842,24 @@ func (vm *VM) dispatchLoop(instructions []Instruction, inlineExitDepth int) erro
 			ip = nextIP
 		case OpCallResolvedMethod:
 			nextIP, err := vm.callResolvedMethod(*instruction, ip)
+			if err != nil {
+				return err
+			}
+			ip = nextIP
+		case OpCallGuardedMethod:
+			nextIP, err := vm.callGuardedMethod(instruction, ip)
+			if err != nil {
+				return err
+			}
+			ip = nextIP
+		case OpCallImported:
+			nextIP, err := vm.callImported(instruction, ip)
+			if err != nil {
+				return err
+			}
+			ip = nextIP
+		case OpCallResolvedStatic:
+			nextIP, err := vm.callResolvedStatic(instruction, ip)
 			if err != nil {
 				return err
 			}
@@ -1842,21 +1937,33 @@ func (vm *VM) dispatchLoop(instructions []Instruction, inlineExitDepth int) erro
 			}
 			classIndex := instruction.Operands[0]
 			if classIndex >= 0 && int(classIndex) < len(vm.curMod.Chunk.Classes) {
-				classInfo := vm.curMod.Chunk.Classes[classIndex]
-				if err := vm.bindClassStaticCollections(*instruction, classInfo); err != nil {
+				classInfo := &vm.curMod.Chunk.Classes[classIndex]
+				if err := vm.bindClassStaticCollections(*instruction, &*classInfo); err != nil {
 					return err
 				}
-				classValue, decorated, err := vm.applyCallableDecoratorsForClass(classIndex, classInfo)
-				if err != nil {
+				if err := vm.checkCrossModuleLinkKinds(*instruction, &*classInfo); err != nil {
 					return err
 				}
-				if decorated {
-					vm.unshareCallMaps()
-					vm.decoratedClasses[classIndex] = classValue
-				}
-				if err := vm.resolveCrossModuleInterfaceMembers(*instruction, classIndex, classInfo); err != nil {
+				if err := vm.resolveCrossModuleInterfaceMembers(*instruction, classIndex, &*classInfo); err != nil {
 					return err
 				}
+				if classInfo.DeclMarker > 0 {
+					if err := vm.setGlobal(classInfo.DeclMarker-1, runtime.Bool{Value: true}); err != nil {
+						return vm.runtimeError(*instruction, "%s", err.Error())
+					}
+				}
+			}
+		case OpDecorateFunction:
+			if err := vm.decorateInSourceOrder(instruction.Operands[0]); err != nil {
+				return err
+			}
+		case OpDecorateClass:
+			if err := vm.decorateClass(instruction.Operands[0]); err != nil {
+				return err
+			}
+		case OpCheckClassDeclared:
+			if err := vm.classDeclaredError(instruction.Operands[0]); err != nil {
+				return vm.runtimeError(*instruction, "%s", err.Error())
 			}
 		case OpConstructClass:
 			nextIP, err := vm.constructClass(*instruction, ip)
@@ -2073,6 +2180,16 @@ func (vm *VM) dispatchLoop(instructions []Instruction, inlineExitDepth int) erro
 					for k, v := range outer {
 						capturedBindings[k] = v
 					}
+				}
+			}
+			if fn.SourceOrderDecorated && upvalueCount == 0 {
+				if len(vm.pendingDecorations) > 0 && vm.pendingDecorations[funcIndex] {
+					vm.push(vm.bytecodeFunctionValue(funcIndex, true))
+					continue
+				}
+				if decorated, ok := vm.decoratedFuncs[funcIndex]; ok {
+					vm.push(decorated)
+					continue
 				}
 			}
 			var identity *runtime.FunctionIdentity
@@ -2547,7 +2664,7 @@ func (vm *VM) dispatchLoop(instructions []Instruction, inlineExitDepth int) erro
 			frameIdx := len(vm.frames) - 1
 			slot := &vm.frames[frameIdx]
 			if meta := slot.meta; meta != nil && meta.returnSpec != nil && !(meta.returnSpec.kind == vmTypeInt && valueVM.Kind == runtime.VMKindSmallInt) && (!vm.matchVMValueToTypeSpecWith(meta.typeParams, slot.returnCheckBindings(), valueVM, *meta.returnSpec) || !vm.bindVMCollection(valueVM, *meta.returnSpec, meta.typeParams, slot.typeBindings)) {
-				return vm.typedFault(*instruction, "TypeError", fmt.Sprintf("%s expects %s return, got %s", slot.functionName, vm.expandTypeAliases(meta.returnSpec.raw), vm.descriptiveRuntimeTypeName(valueVM.ToValue())))
+				return vm.typedFault(*instruction, "TypeError", fmt.Sprintf("%s expects %s return, got %s", slot.functionName, vm.boundReturnTypeName(meta.returnSpec.raw, slot.returnCheckBindings()), vm.descriptiveRuntimeTypeName(valueVM.ToValue())))
 			}
 			returnIP := slot.returnIP
 			returnOverride := slot.returnOverride
@@ -2558,6 +2675,9 @@ func (vm *VM) dispatchLoop(instructions []Instruction, inlineExitDepth int) erro
 			constraintInstance := slot.constraintInstance
 			isDestructibleConstructor := slot.isDestructibleConstructor
 			negateReturn := slot.negateReturn
+			if slot.ownBridgedReturn && valueVM.Kind == runtime.VMKindBoxed {
+				valueVM = runtime.VMValueFromValue(vm.OwnBridgedValue(valueVM.Boxed))
+			}
 			vm.popLocalsStackFrame(slot)
 			*slot = callFrame{}
 			vm.frames = vm.frames[:frameIdx]
@@ -2602,7 +2722,7 @@ func (vm *VM) dispatchLoop(instructions []Instruction, inlineExitDepth int) erro
 					}
 					var parents []string
 					if classInfo, ok := vm.classInfo(inst.Class.Name); ok {
-						parents = vm.errorParentChain(classInfo)
+						parents = vm.errorParentChain(&*classInfo)
 					}
 					value = runtime.Error{Class: inst.Class.Name, Message: msg, Fields: fields, Parents: parents}
 				}
@@ -2701,7 +2821,7 @@ func (vm *VM) dispatchLoop(instructions []Instruction, inlineExitDepth int) erro
 			fn := vm.curMod.Chunk.Functions[funcIndex]
 			if hasNamed {
 				fa, fnames := dropUnknownSpreadNames(args, names, fromSpread, fn.ParamNames)
-				args, err = vm.orderRuntimeArguments(*instruction, fn, fa, fnames, 0)
+				args, err = vm.orderRuntimeArguments(*instruction, &fn, fa, fnames, 0)
 				if err != nil {
 					return err
 				}
@@ -2720,6 +2840,9 @@ func (vm *VM) dispatchLoop(instructions []Instruction, inlineExitDepth int) erro
 			if classIndex < 0 || int(classIndex) >= len(vm.curMod.Chunk.Classes) {
 				return vm.runtimeError(*instruction, "class index out of range")
 			}
+			if err := vm.classDeclaredError(classIndex); err != nil {
+				return vm.runtimeError(*instruction, "%s", err.Error())
+			}
 			if len(instruction.Operands) != 2+argc {
 				return vm.runtimeError(*instruction, "construct-class-spread argument metadata mismatch")
 			}
@@ -2728,7 +2851,7 @@ func (vm *VM) dispatchLoop(instructions []Instruction, inlineExitDepth int) erro
 				return err
 			}
 			if classInfo := vm.curMod.Chunk.Classes[classIndex]; hasNamed && len(classInfo.ConstructorIndices) > 1 {
-				if _, args, err = vm.selectSpreadOverload(*instruction, classInfo.Name, classInfo.ConstructorIndices, args, names, fromSpread, 1); err != nil {
+				if _, args, err = vm.selectSpreadOverload(*instruction, plainOverload(classInfo.Name), classInfo.ConstructorIndices, args, names, fromSpread, 1); err != nil {
 					return err
 				}
 			} else if hasNamed {
@@ -2741,7 +2864,7 @@ func (vm *VM) dispatchLoop(instructions []Instruction, inlineExitDepth int) erro
 					ctorParams = ctorParams[1:] // skip the receiver slot
 				}
 				fa, fnames := dropUnknownSpreadNames(args, names, fromSpread, ctorParams)
-				args, err = vm.orderRuntimeArguments(*instruction, ctor, fa, fnames, 1)
+				args, err = vm.orderRuntimeArguments(*instruction, &ctor, fa, fnames, 1)
 				if err != nil {
 					return err
 				}
@@ -2795,6 +2918,12 @@ func (vm *VM) dispatchLoop(instructions []Instruction, inlineExitDepth int) erro
 				} else {
 					vm.push(result.Value)
 				}
+			} else if cancelErr := runtime.AwaitPlainValue(); cancelErr != nil {
+				nextIP, throwErr := vm.throwRecoverableError(*instruction, ip, cancelErr)
+				if throwErr != nil {
+					return throwErr
+				}
+				ip = nextIP
 			} else {
 				vm.push(value)
 			}
@@ -2877,14 +3006,13 @@ func (vm *VM) dispatchLoop(instructions []Instruction, inlineExitDepth int) erro
 				}
 			}
 		case OpPlantIntLiteralArgs:
-			mask := []bool{}
-			for _, position := range instruction.Operands[1:] {
-				for int64(len(mask)) <= position {
-					mask = append(mask, false)
-				}
-				mask[position] = true
+			vm.pendingLiteralArgs = intLiteralMask(instruction.Operands[1:])
+		case OpCheckInterfaceParent:
+			if err := vm.checkInterfaceParent(*instruction); err != nil {
+				return err
 			}
-			vm.pendingLiteralArgs = mask
+		case OpPlantBranchLiteralArgs:
+			vm.pendingLiteralArgs = vm.branchLiteralMask(instruction.Operands)
 		case OpPlantCallTypeArgs:
 			if len(instruction.Operands) < 1 {
 				return vm.runtimeError(*instruction, "OpPlantCallTypeArgs: missing operands")
@@ -3016,7 +3144,7 @@ func (vm *VM) callPrefixOperatorMethod(instruction Instruction, ip int, value ru
 	if !ok {
 		return vm.pushForeignDunder(instruction, ip, instance, methodName, nil)
 	}
-	functionIndex, err := vm.selectRuntimeFunction(instruction, methodName, indices, nil, 1)
+	functionIndex, err := vm.selectRuntimeFunction(instruction, plainOverload(methodName), indices, nil, 1)
 	if err != nil {
 		return 0, true, err
 	}
@@ -3092,7 +3220,7 @@ func (vm *VM) compare(instruction Instruction, ip int) (int, error) {
 				vm.push(result)
 				return ip, nil
 			}
-			functionIndex, err := vm.selectRuntimeFunction(instruction, at.name, indices, []runtime.Value{at.arg}, 1)
+			functionIndex, err := vm.selectRuntimeFunction(instruction, plainOverload(at.name), indices, []runtime.Value{at.arg}, 1)
 			if err != nil {
 				return 0, err
 			}
@@ -3171,7 +3299,7 @@ func (vm *VM) equal(instruction Instruction, ip int) (int, error) {
 			return 0, vm.runtimeError(instruction, "unknown class %s", instance.Class.Name)
 		}
 		if indices, ok := vm.lookupMethod(classInfo, "__eq"); ok {
-			functionIndex, err := vm.selectRuntimeFunction(instruction, "__eq", indices, []runtime.Value{right}, 1)
+			functionIndex, err := vm.selectRuntimeFunction(instruction, plainOverload("__eq"), indices, []runtime.Value{right}, 1)
 			if err != nil {
 				return 0, err
 			}
@@ -3335,7 +3463,7 @@ func (vm *VM) identical(instruction Instruction) error {
 	if err != nil {
 		return vm.callPropagate(instruction, err)
 	}
-	vm.push(runtime.Bool{Value: runtime.ValuesIdentical(left, right)})
+	vm.push(runtime.Bool{Value: runtime.ValuesIdentical(bridgeIdentity(left), bridgeIdentity(right))})
 	return nil
 }
 
@@ -3414,6 +3542,13 @@ func (vm *VM) importFrom(instruction Instruction) error {
 				return vm.runtimeError(instruction, "from %s import %s: %s is not exported", canonical, name, name)
 			}
 			value = v
+			if varSlot, isVar := module.Vars[name]; isVar {
+				current, _ := vm.moduleExport(module, name)
+				if current == nil {
+					current = v
+				}
+				value = &runtime.ImportedVar{Module: module.Canonical, Name: name, Slot: varSlot, Env: module.Env, Initial: current}
+			}
 		}
 		if err := vm.setGlobal(slot, value); err != nil {
 			return err
@@ -3486,7 +3621,7 @@ func (vm *VM) importModule(instruction Instruction) error {
 		}
 		return vm.callPropagate(instruction, err)
 	}
-	return vm.setGlobal(instruction.Operands[2], module)
+	return vm.setGlobal(instruction.Operands[2], module.BoundAs(alias))
 }
 
 func (vm *VM) throw(instruction Instruction, ip int) (int, error) {
@@ -3896,7 +4031,11 @@ func (vm *VM) appendStringConstSlow(instruction Instruction, ip int, lit runtime
 		}
 		cur = value
 	} else {
-		cur = vm.curGlobals[slot]
+		value, err := vm.getGlobalVM(slot)
+		if err != nil {
+			return ip, vm.runtimeError(instruction, "%s", err.Error())
+		}
+		cur = value
 	}
 	vm.pushVM(cur)
 	vm.pushVM(runtime.VMValueFromValue(lit))
@@ -3912,8 +4051,8 @@ func (vm *VM) appendStringConstSlow(instruction Instruction, ip int, lit runtime
 		if err := vm.setLocalVM(slot, result); err != nil {
 			return ip, vm.runtimeError(instruction, "%s", err.Error())
 		}
-	} else {
-		vm.curGlobals[slot] = result
+	} else if err := vm.setGlobalVM(slot, result); err != nil {
+		return ip, vm.runtimeError(instruction, "%s", err.Error())
 	}
 	if push {
 		vm.pushVM(result)
@@ -4199,6 +4338,9 @@ func (vm *VM) appendListSlot(instruction Instruction) error {
 			return vm.callPropagate(instruction, err)
 		}
 	case OpAppendGlobalList:
+		if vm.slotHoldsImportedVar(slot) {
+			break
+		}
 		if err := vm.setGlobal(slot, list); err != nil {
 			return vm.callPropagate(instruction, err)
 		}
@@ -4347,7 +4489,7 @@ func (vm *VM) callBinaryOperatorMethod(instruction Instruction, ip int, left run
 	if !ok {
 		return vm.pushForeignDunder(instruction, ip, instance, methodName, []runtime.Value{right})
 	}
-	functionIndex, err := vm.selectRuntimeFunction(instruction, methodName, indices, []runtime.Value{right}, 1)
+	functionIndex, err := vm.selectRuntimeFunction(instruction, plainOverload(methodName), indices, []runtime.Value{right}, 1)
 	if err != nil {
 		return 0, true, err
 	}
@@ -5300,7 +5442,7 @@ func (vm *VM) execDel(instruction Instruction) error {
 			instance.Destroyed = true
 			vm.removeDestructible(instance)
 			// Run inline on the host VM so the destructor's static-field writes persist; the wrapper path keeps static writes call-local.
-			if _, err := vm.callBytecodeInline(classInfo.DestructorIndex, []runtime.Value{instance}); err != nil {
+			if _, err := vm.CallDestructor(classInfo.DestructorIndex, instance, true); err != nil {
 				if fault, ok := boundaryFaultToError(err); ok {
 					return vm.uncaughtThrowError(instruction, vm.mergeBoundaryFrames(fault, int(instruction.Line)))
 				}
@@ -5317,8 +5459,9 @@ func (vm *VM) execDel(instruction Instruction) error {
 			vm.localsStack[idx] = runtime.VMValue{}
 		}
 	case 1:
-		vm.curGlobals[slot] = runtime.VMValueNull
-		vm.globalsStamp = 0
+		if err := vm.setGlobalVM(slot, runtime.VMValueNull); err != nil {
+			return err
+		}
 	}
 	return nil
 }
@@ -5908,7 +6051,7 @@ func (vm *VM) constructDeferred(instruction Instruction, action deferredAction, 
 	}
 	ctors := vm.curMod.Chunk.Classes[class.Index].ConstructorIndices
 	if len(ctors) > 1 && slices.Contains(spread.fromSpread, true) {
-		_, ordered, err := vm.selectSpreadOverload(instruction, class.Name, ctors, spread.args, spread.names, spread.fromSpread, 1)
+		_, ordered, err := vm.selectSpreadOverload(instruction, plainOverload(class.Name), ctors, spread.args, spread.names, spread.fromSpread, 1)
 		if err != nil {
 			return nil, err
 		}
@@ -6046,7 +6189,7 @@ func (vm *VM) runDeferredAction(instruction Instruction, action deferredAction) 
 			if spread.hasNamed {
 				fn := vm.curMod.Chunk.Functions[action.funcIdx]
 				fa, fnames := dropUnknownSpreadNames(spread.args, spread.names, spread.fromSpread, fn.ParamNames)
-				ordered, oerr := vm.orderRuntimeArguments(instruction, fn, fa, fnames, 0)
+				ordered, oerr := vm.orderRuntimeArguments(instruction, &fn, fa, fnames, 0)
 				if oerr != nil {
 					return oerr
 				}
@@ -6260,6 +6403,11 @@ func (vm *VM) constantsLen() int {
 	return len(vm.curMod.Chunk.Constants) + len(vm.constantsExtra)
 }
 
+// isWrapperArgConstant reports a constant that is a runtime argument handed to a wrapper call, not a compiled literal.
+func (vm *VM) isWrapperArgConstant(index int64) bool {
+	return int(index) >= len(vm.curMod.Chunk.Constants) || int(index) < vm.wrapperArgPrefix
+}
+
 func (vm *VM) constantValue(index int64) runtime.Value {
 	if base := vm.curMod.Chunk.Constants; int(index) < len(base) {
 		return base[index]
@@ -6371,47 +6519,59 @@ func dictKeyFor(value runtime.Value) string {
 	return native.DictKey(value)
 }
 
-// errorParentChain returns the parent chain for an error-derived
-// ClassInfo, immediate parent first, the built-in chain (RuntimeError
-// -> Error) terminating at the root. Used at error-value construction
-// to capture the chain so cross-module instanceof checks work without
-// requiring access to the originating chunk.
-func (vm *VM) errorParentChain(classInfo ClassInfo) []string {
-	var parents []string
-	visited := map[string]bool{}
-	current := classInfo
-	for {
-		if current.ParentName == "" {
-			break
-		}
-		if visited[current.ParentName] {
-			break
-		}
-		visited[current.ParentName] = true
-		parents = append(parents, current.ParentName)
-		if classIndex, ok := vm.curMod.classIndex[strings.ToLower(current.ParentName)]; ok && int(classIndex) < len(vm.curMod.Chunk.Classes) {
-			current = vm.curMod.Chunk.Classes[classIndex]
-			continue
-		}
-		// Cross-chunk or built-in parent - extend via the static
-		// built-in chain.
-		for next := isBuiltinErrorChainParent(current.ParentName); next != ""; next = isBuiltinErrorChainParent(next) {
-			if visited[next] {
-				break
-			}
-			visited[next] = true
-			parents = append(parents, next)
-		}
-		break
-	}
+// errorParentChain records an error class's ancestors, immediate parent first, so catch and instanceof resolve without the declaring chunks.
+func (vm *VM) errorParentChain(classInfo *ClassInfo) []string {
+	parents, _, _ := vm.errorAncestry(classInfo)
 	return parents
 }
 
-// isBuiltinErrorChainParent returns the static parent name for built-in
-// error class names (RuntimeError -> Error etc.). Empty when the input
-// has no static parent.
-func isBuiltinErrorChainParent(class string) string {
-	return runtime.BuiltinErrorParent(class)
+// errorAncestry walks classInfo's ancestors across modules; settled is false when an ancestor's module could not be resolved.
+func (vm *VM) errorAncestry(classInfo *ClassInfo) (parents []string, isError bool, settled bool) {
+	chunk := &vm.curMod.Chunk
+	// The depth bound stops a malformed cyclic chain.
+	for current, depth := classInfo, 0; current.ParentName != "" && depth < 256; depth++ {
+		parents = append(parents, current.ParentName)
+		if current.ParentIndex >= 0 && int(current.ParentIndex) < len(chunk.Classes) {
+			current = &chunk.Classes[current.ParentIndex]
+			continue
+		}
+		if isBuiltinErrorClass(current.ParentName) {
+			for next := runtime.BuiltinErrorParent(current.ParentName); next != ""; next = runtime.BuiltinErrorParent(next) {
+				parents = append(parents, next)
+			}
+			return parents, true, true
+		}
+		module, name, ok := splitQualifiedClassName(current.ParentName)
+		if !ok {
+			return parents, false, true
+		}
+		info, foreign, found := vm.foreignClassInfo(module, name)
+		if !found {
+			return parents, false, false
+		}
+		current, chunk = info, foreign
+	}
+	return parents, false, true
+}
+
+// foreignClassInfo returns module's declaration of class and the chunk its indices refer to, loading the module if needed.
+func (vm *VM) foreignClassInfo(module, class string) (*ClassInfo, *Chunk, bool) {
+	if vm.moduleLoader == nil {
+		return nil, nil, false
+	}
+	if _, err := vm.moduleLoader.LoadModule(module, module); err != nil {
+		return nil, nil, false
+	}
+	chunk, ok := vm.moduleLoader.ModuleChunk(module)
+	if !ok || chunk == nil {
+		return nil, nil, false
+	}
+	for i := range chunk.Classes {
+		if chunk.Classes[i].Name == class {
+			return &chunk.Classes[i], chunk, true
+		}
+	}
+	return nil, nil, false
 }
 
 func (vm *VM) popString(instruction Instruction, message string) (string, error) {
@@ -6571,7 +6731,7 @@ func (vm *VM) bitwiseInfix(instruction Instruction, ip int) (int, error) {
 					return 0, vm.runtimeError(instruction, "unknown class %s", instance.Class.Name)
 				}
 				if indices, ok := vm.lookupMethod(classInfo, methodName); ok {
-					functionIndex, err := vm.selectRuntimeFunction(instruction, methodName, indices, []runtime.Value{right}, 1)
+					functionIndex, err := vm.selectRuntimeFunction(instruction, plainOverload(methodName), indices, []runtime.Value{right}, 1)
 					if err != nil {
 						return 0, err
 					}
@@ -6627,7 +6787,7 @@ func (vm *VM) bitwiseNot(instruction Instruction, ip int) (int, error) {
 				return 0, vm.runtimeError(instruction, "unknown class %s", instance.Class.Name)
 			}
 			if indices, ok := vm.lookupMethod(classInfo, "__bitnot"); ok {
-				functionIndex, err := vm.selectRuntimeFunction(instruction, "__bitnot", indices, nil, 1)
+				functionIndex, err := vm.selectRuntimeFunction(instruction, plainOverload("__bitnot"), indices, nil, 1)
 				if err != nil {
 					return 0, err
 				}
@@ -6652,24 +6812,7 @@ func (vm *VM) bitwiseNot(instruction Instruction, ip int) (int, error) {
 }
 
 func (vm *VM) setGlobal(slot int64, value runtime.Value) error {
-	if int(slot) >= len(vm.curGlobals) {
-		vm.globalsStamp = 0
-		if err := ensureSlot(&vm.globals, slot, "global"); err != nil {
-			return err
-		}
-		vm.curGlobals = vm.globals
-	}
-	if !vm.bridgeActive.Load() {
-		vm.curGlobals[slot] = runtime.VMValueFromValue(value)
-		vm.globalsStamp = 0
-		return nil
-	}
-	vm.globalsMu.Lock()
-	vm.curGlobals[slot] = runtime.VMValueFromValue(value)
-	vm.globalsStamp = 0
-	vm.markGlobalDirtyLocked(int(slot))
-	vm.globalsMu.Unlock()
-	return nil
+	return vm.setGlobalVM(slot, runtime.VMValueFromValue(value))
 }
 
 func (vm *VM) setGlobalVM(slot int64, value runtime.VMValue) error {
@@ -6684,10 +6827,7 @@ func (vm *VM) setGlobalVM(slot int64, value runtime.VMValue) error {
 	if !vm.bridgeActive.Load() {
 		vm.curGlobals[slot] = value
 		vm.globalsStamp = 0
-		if vm.persistGlobals && int(slot) < len(vm.dirtyGlobals) && !vm.dirtyGlobals[slot] {
-			vm.dirtyGlobals[slot] = true
-			vm.dirtySlots = append(vm.dirtySlots, int(slot))
-		}
+		vm.markGlobalWritten(int(slot))
 		return nil
 	}
 	vm.globalsMu.Lock()
@@ -6696,6 +6836,13 @@ func (vm *VM) setGlobalVM(slot int64, value runtime.VMValue) error {
 	vm.markGlobalDirtyLocked(int(slot))
 	vm.globalsMu.Unlock()
 	return nil
+}
+
+// markGlobalWritten records a lock-free global write for loader write-back.
+func (vm *VM) markGlobalWritten(slot int) {
+	if vm.persistGlobals {
+		vm.markGlobalDirtyLocked(slot)
+	}
 }
 
 // markGlobalDirtyLocked records that slot has been written and grows the
@@ -6739,11 +6886,14 @@ func (vm *VM) getGlobal(slot int64) (runtime.Value, error) {
 		return nil, vm.undefinedGlobalError(slot)
 	}
 	if value.Kind == runtime.VMKindBoxed {
-		if acc, ok := value.Boxed.(*runtime.StringAccumulator); ok {
-			s := acc.Materialize()
+		switch boxed := value.Boxed.(type) {
+		case *runtime.StringAccumulator:
+			s := boxed.Materialize()
 			vm.curGlobals[slot] = runtime.VMValue{Kind: runtime.VMKindBoxed, Boxed: s}
 			vm.globalsStamp = 0
 			return s, nil
+		case *runtime.ImportedVar:
+			return vm.importedVarValue(boxed), nil
 		}
 	}
 	return value.ToValue(), nil
@@ -6762,11 +6912,14 @@ func (vm *VM) getGlobalVM(slot int64) (runtime.VMValue, error) {
 		return runtime.VMValueNull, vm.undefinedGlobalError(slot)
 	}
 	if value.Kind == runtime.VMKindBoxed {
-		if acc, ok := value.Boxed.(*runtime.StringAccumulator); ok {
-			materialized := runtime.VMValue{Kind: runtime.VMKindBoxed, Boxed: acc.Materialize()}
+		switch boxed := value.Boxed.(type) {
+		case *runtime.StringAccumulator:
+			materialized := runtime.VMValue{Kind: runtime.VMKindBoxed, Boxed: boxed.Materialize()}
 			vm.curGlobals[slot] = materialized
 			vm.globalsStamp = 0
 			return materialized, nil
+		case *runtime.ImportedVar:
+			return runtime.VMValueFromValue(vm.importedVarValue(boxed)), nil
 		}
 	}
 	return value, nil

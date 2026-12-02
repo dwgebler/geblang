@@ -1,0 +1,58 @@
+/**
+ * @title Union parameters of methods are checked at the call site
+ * @summary Instance and static methods with union, nullable union and
+ *          alias-of-union parameters accept every branch positionally and by
+ *          name; a mismatching argument is rejected before the program runs,
+ *          so only an any-typed argument reaches the run-time TypeError.
+ */
+import test;
+
+type Key = int | string;
+
+class Keyed {
+    func m(int | string k): string {
+        return "m ${k}";
+    }
+
+    func n(?Key k): string {
+        return "n ${k}";
+    }
+
+    static func s(float | string k): string {
+        return "s ${typeof(k)}";
+    }
+}
+
+class UnionMethodParamCheckTest extends test.Test {
+    @test
+    func everyBranchIsAccepted(): void {
+        Keyed k = Keyed();
+        this.assertEquals("m 1", k.m(1));
+        this.assertEquals("m x", k.m(k: "x"));
+        this.assertEquals("n null", k.n(null));
+        this.assertEquals("n 2", k.n(k: 2));
+        this.assertEquals("s float", Keyed.s(2));
+        this.assertEquals("s string", Keyed.s(k: "v"));
+    }
+
+    @test
+    func anyTypedMismatchFailsAtRunTime(): void {
+        any flag = true;
+        Keyed k = Keyed();
+        list<string> messages = [];
+        try {
+            k.m(flag);
+        } catch (TypeError e) {
+            messages.push(e.message);
+        }
+        try {
+            Keyed.s(k: flag);
+        } catch (TypeError e) {
+            messages.push(e.message);
+        }
+        this.assertEquals([
+            "Keyed.m expects int | string for parameter 'k', got bool",
+            "Keyed.s expects float | string for parameter 'k', got bool",
+        ], messages);
+    }
+}

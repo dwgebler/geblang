@@ -1,0 +1,9 @@
+module link_visibility_donor;
+
+class Hidden {}
+
+interface Secret {}
+
+export class Shown {}
+
+export type Leak = Hidden;

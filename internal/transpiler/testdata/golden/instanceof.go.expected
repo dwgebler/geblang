@@ -58,7 +58,9 @@ func (__v Color) String() string {
 	return "Color.?"
 }
 
-func ColorValues() []Color { return []Color{ColorRed, ColorGreen, ColorBlue} }
+func ColorValues() *transpilert.List[Color] {
+	return transpilert.NewList([]Color{ColorRed, ColorGreen, ColorBlue})
+}
 
 func ColorFromName(__s string) *Color {
 	switch __s {

@@ -1,0 +1,61 @@
+/**
+ * @title Union parameters of imported functions, constructors and methods
+ * @summary Calls to another module's functions, constructors and methods are
+ *          checked against union, nullable union and alias-of-union parameter
+ *          types, positionally and by name, so every accepted form compiles
+ *          and runs; only an any-typed argument reaches the run-time TypeError.
+ */
+import test;
+import imported_union_check_donor;
+import imported_union_check_donor as u;
+from imported_union_check_donor import maybe, pick, Slot;
+
+class ImportedUnionCheckTest extends test.Test {
+    @test
+    func functionsAcceptEveryUnionBranch(): void {
+        this.assertEquals("null/1", imported_union_check_donor.maybe(null, 1));
+        this.assertEquals("n/k", u.maybe("n", "k"));
+        this.assertEquals("null/k", maybe(key: "k"));
+        this.assertEquals("pick 1", u.pick(1));
+        this.assertEquals("pick s", pick(k: "s"));
+        this.assertEquals("hidden 2", u.hidden(2));
+        this.assertEquals("optional null", u.optional(null));
+        this.assertEquals("optional x", u.optional("x"));
+        this.assertEquals("ratio float", u.ratio(1));
+        this.assertEquals("ratio string", u.ratio("r"));
+    }
+
+    @test
+    func constructorsAndMethodsAcceptEveryUnionBranch(): void {
+        Slot slot = Slot(1);
+        this.assertEquals("1:3", slot.put(3));
+        this.assertEquals("1:k", slot.put(k: "k"));
+        this.assertEquals("id#7", u.Slot(id: "id").keyed(7));
+    }
+
+    @test
+    func anyTypedArgumentsFailAtRunTime(): void {
+        any flag = true;
+        list<string> messages = [];
+        try {
+            u.maybe(key: flag);
+        } catch (TypeError e) {
+            messages.push(e.message);
+        }
+        try {
+            pick(flag);
+        } catch (TypeError e) {
+            messages.push(e.message);
+        }
+        try {
+            Slot(1).put(flag);
+        } catch (TypeError e) {
+            messages.push(e.message);
+        }
+        this.assertEquals([
+            "maybe expects int | string for parameter 'key', got bool",
+            "pick expects int | string for parameter 'k', got bool",
+            "Slot.put expects int | string for parameter 'k', got bool",
+        ], messages);
+    }
+}

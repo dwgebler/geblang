@@ -1,0 +1,52 @@
+/**
+ * @title Error classes take at most one message argument
+ * @summary A user error class without its own constructor accepts zero or
+ *          one message argument. Passing more raises a RuntimeError, whether
+ *          the class is called through a class value or with spread
+ *          arguments, and whether or not an ancestor declares a constructor.
+ */
+import test;
+
+class Simple extends Error {}
+
+class WithDefault extends Error {
+    func WithDefault() { parent("default"); }
+}
+
+class InheritsDefault extends WithDefault {}
+
+class ErrorMessageArityTest extends test.Test {
+    func construct(any cls, list<any> args): string {
+        try {
+            return cls(...args).message;
+        } catch (RuntimeError e) {
+            return "raised: " + e.message;
+        }
+        return "";
+    }
+
+    @test
+    func acceptsZeroOrOneMessage(): void {
+        this.assertEquals("", this.construct(Simple, []));
+        this.assertEquals("one", this.construct(Simple, ["one"]));
+        this.assertEquals("default", this.construct(InheritsDefault, []));
+        this.assertEquals("one", this.construct(InheritsDefault, ["one"]));
+    }
+
+    @test
+    func rejectsASecondArgument(): void {
+        this.assertEquals("raised: Simple expects zero or one argument", this.construct(Simple, ["a", "b"]));
+        this.assertEquals("raised: InheritsDefault expects zero or one argument", this.construct(InheritsDefault, ["a", "b"]));
+    }
+
+    @test
+    func rejectsASecondArgumentThroughAClassValue(): void {
+        any cls = Simple;
+        try {
+            cls("a", "b");
+            this.fail("expected RuntimeError");
+        } catch (RuntimeError e) {
+            this.assertEquals("Simple expects zero or one argument", e.message);
+        }
+    }
+}

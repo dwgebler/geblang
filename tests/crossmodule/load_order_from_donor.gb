@@ -1,0 +1,9 @@
+module load_order_from_donor;
+
+import load_order_log_donor as log;
+
+init {
+    log.record("from init");
+}
+
+export func fromTag(): string { return "tagged"; }

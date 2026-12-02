@@ -53,7 +53,12 @@ func Transpile(input Input, opts Options) (Output, []Diagnostic, error) {
 		mod.RegisterUserModule(bindingName, canonical)
 	}
 
-	var diags []Diagnostic
+	declared, diags := qualifyImportedTypes(input, canonicals)
+	for canonical, names := range declared {
+		for name := range names {
+			mod.RegisterModuleType(canonical, name)
+		}
+	}
 	for _, canonical := range canonicals {
 		if err := desugar.Arrows(input.Modules[canonical]); err != nil {
 			d := Diagnostic{Severity: SeverityError, File: canonical, Message: err.Error()}
@@ -87,17 +92,14 @@ func Transpile(input Input, opts Options) (Output, []Diagnostic, error) {
 		prereg.PreregisterModuleReturns(input.Modules[canonical], prefix)
 	}
 
-	entryProg, hasEntry := input.Modules[opts.EntryModule]
-	if hasEntry {
-		l := lower.NewLowerer(mod, bridge, input.Sources[opts.EntryModule])
-		l.SetCanonical(opts.EntryModule)
-		l.SetExprTypes(resolveExprTypes(entryProg))
-		l.LowerProgram(entryProg)
-		diags = appendLowerErrors(diags, l.Errors())
-	}
-
-	for _, canonical := range canonicals {
+	// Imported modules lower first so their classes' members are registered before a caller uses them.
+	for _, canonical := range dependencyOrder(input, canonicals, opts.EntryModule) {
 		if canonical == opts.EntryModule {
+			l := lower.NewLowerer(mod, bridge, input.Sources[canonical])
+			l.SetCanonical(canonical)
+			l.SetExprTypes(resolveExprTypes(input.Modules[canonical]))
+			l.LowerProgram(input.Modules[canonical])
+			diags = appendLowerErrors(diags, l.Errors())
 			continue
 		}
 		prefix, ok := mod.UserModulePrefix(lastSegment(canonical))
@@ -125,6 +127,46 @@ func Transpile(input Input, opts Options) (Output, []Diagnostic, error) {
 	out.Files["main/main.go"] = formatted
 
 	return out, diags, nil
+}
+
+// dependencyOrder lists modules with every imported source module before its importer and the entry last.
+func dependencyOrder(input Input, canonicals []string, entry string) []string {
+	var order []string
+	state := map[string]int{}
+	var visit func(string)
+	visit = func(canonical string) {
+		if state[canonical] != 0 {
+			return
+		}
+		state[canonical] = 1
+		if prog := input.Modules[canonical]; prog != nil {
+			for _, stmt := range prog.Statements {
+				var path []string
+				switch s := stmt.(type) {
+				case *ast.ImportStatement:
+					path = s.Path
+				case *ast.FromImportStatement:
+					path = s.Path
+				}
+				if dep := strings.Join(path, "."); dep != entry {
+					if _, ok := input.Modules[dep]; ok {
+						visit(dep)
+					}
+				}
+			}
+		}
+		state[canonical] = 2
+		order = append(order, canonical)
+	}
+	for _, canonical := range canonicals {
+		if canonical != entry {
+			visit(canonical)
+		}
+	}
+	if _, ok := input.Modules[entry]; ok {
+		order = append(order, entry)
+	}
+	return order
 }
 
 func appendLowerErrors(diags []Diagnostic, errs []lower.Error) []Diagnostic {

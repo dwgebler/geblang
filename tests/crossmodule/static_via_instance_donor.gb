@@ -1,0 +1,11 @@
+module static_via_instance_donor;
+
+export class Settings {
+    static int level = 1;
+
+    static func bump(): int { return Settings.level + 1; }
+
+    func readOwn(): any { return (this as any).level; }
+}
+
+export class LocalSettings extends Settings {}

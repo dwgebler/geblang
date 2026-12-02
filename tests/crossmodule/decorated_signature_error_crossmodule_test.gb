@@ -1,0 +1,65 @@
+/**
+ * @title Argument errors name the decorated member across modules
+ * @summary Imported decorated members, their subclasses, and local members
+ *          using an imported decorator name the decorated member when given
+ *          a wrong argument type.
+ */
+import test;
+import reflect;
+import decorated_signature_error_donor as donor;
+from decorated_signature_error_donor import loose, top, Box;
+
+class Kid extends Box {}
+
+class Local {
+    @loose
+    func two(string label): string { return label; }
+
+    @loose
+    async func three(string label): string { return label; }
+}
+
+@loose
+func localTop(string label): string { return label; }
+
+func failure(func f): string {
+    try {
+        f();
+    } catch (Error e) {
+        return e.message;
+    }
+    return "no error";
+}
+
+class DecoratedSignatureErrorCrossmoduleTest extends test.Test {
+    @test
+    func importedMembers(): void {
+        any x = 1;
+        this.assertEquals("Box.one expects string for parameter 'label', got int", failure(func(): void { Box.one(x); }));
+        this.assertEquals("Box.two expects string for parameter 'label', got int", failure(func(): void { Box().two(x); }));
+        this.assertEquals("Box.two expects string for parameter 'label', got int", failure(func(): void { Kid().two(x); }));
+        this.assertEquals("Box.one expects string for parameter 'label', got int", failure(func(): void { Kid.one(x); }));
+        this.assertEquals("Box.three expects string for parameter 'label', got int", failure(func(): void { await Box().three(x); }));
+        this.assertEquals("Tone.em expects string for parameter 'label', got int", failure(func(): void { donor.Tone.Low.em(x); }));
+        this.assertEquals("top expects string for parameter 'label', got int", failure(func(): void { top(x); }));
+        this.assertEquals("top expects string for parameter 'label', got int", failure(func(): void { donor.top(x); }));
+    }
+
+    @test
+    func localMembersWithImportedDecorator(): void {
+        any x = 1;
+        this.assertEquals("Local.two expects string for parameter 'label', got int", failure(func(): void { Local().two(x); }));
+        this.assertEquals("Local.three expects string for parameter 'label', got int", failure(func(): void { await Local().three(x); }));
+        this.assertEquals("localTop expects string for parameter 'label', got int", failure(func(): void { localTop(x); }));
+    }
+
+    @test
+    func valuesAndReflection(): void {
+        any x = 1;
+        let two = Kid().two;
+        this.assertEquals("Box.two expects string for parameter 'label', got int", failure(func(): void { two(x); }));
+        this.assertEquals("Box.two expects string for parameter 'label', got int", failure(func(): void { reflect.method(Kid(), "two")(x); }));
+        this.assertEquals("Box.one expects string for parameter 'label', got int", failure(func(): void { reflect.staticMethod(Kid, "one")(x); }));
+        this.assertEquals("top expects string for parameter 'label', got int", failure(func(): void { reflect.function("top")(x); }));
+    }
+}

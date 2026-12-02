@@ -14,7 +14,7 @@ func main() {
 		__d.Set("active", true)
 		return __d
 	}())))
-	fmt.Println(transpilert.Show(transpilert.JSONStringify([]int64{1, 2, 3})))
+	fmt.Println(transpilert.Show(transpilert.JSONStringify(transpilert.NewList([]int64{1, 2, 3}))))
 	fmt.Println(transpilert.Show(transpilert.JSONStringify(func() *transpilert.OrderedDict[string, int64] {
 		__d := transpilert.NewOrderedDict[string, int64]()
 		__d.Set("b", 2)
@@ -25,7 +25,7 @@ func main() {
 	fmt.Println(transpilert.Show(transpilert.JSONStringify("hi \"there\"\n")))
 	fmt.Println(transpilert.Show(transpilert.JSONStringify(42)))
 	fmt.Println(transpilert.Show(transpilert.JSONStringify(true)))
-	names := []string{"x", "y"}
+	names := transpilert.NewList([]string{"x", "y"})
 	fmt.Println(transpilert.Show(transpilert.JSONStringify(names)))
 	fmt.Println(transpilert.Show(transpilert.JSONValidate("{\"a\":1}")))
 	fmt.Println(transpilert.Show(transpilert.JSONValidate("{bad")))

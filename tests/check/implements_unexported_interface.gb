@@ -1,0 +1,7 @@
+/**
+ * @category Tests
+ * @summary geblang check MUST reject implementing an interface its module does not export.
+ */
+import donors.link_visibility_donor as donor;
+
+class Local implements donor.Secret {}

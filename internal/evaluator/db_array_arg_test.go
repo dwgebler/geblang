@@ -19,7 +19,7 @@ func TestDBArgForBindsListsAsPostgresArrays(t *testing.T) {
 		{list(runtime.String{Value: "a"}), []string{"a"}},
 		{list(runtime.Float{Value: 0.5}), []float64{0.5}},
 		{list(runtime.Bool{Value: true}), []bool{true}},
-		{list(runtime.Decimal{Value: big.NewRat(5, 2)}), []string{"2.5000000000"}},
+		{list(runtime.Decimal{Value: big.NewRat(5, 2)}), []string{"2.5"}},
 		{list(), []string{}},
 	}
 	for _, c := range cases {

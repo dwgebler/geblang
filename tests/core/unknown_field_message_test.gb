@@ -1,0 +1,54 @@
+/**
+ * @title Unknown fields report one message
+ * @summary Reading, writing, compound-assigning or incrementing a field an
+ *          instance does not have raises `RuntimeError` "C has no field
+ *          name", for an instance of the class or a subclass, inside its own
+ *          methods and through an `any` receiver.
+ */
+import test;
+
+class Plain {
+    int x = 1;
+
+    func touch(string which): void {
+        any self = this;
+        if (which == "inc") {
+            self.missing++;
+        } else {
+            self.missing = 1;
+        }
+    }
+}
+
+class Child extends Plain {}
+
+func failure(any fn): string {
+    try {
+        fn();
+    } catch (RuntimeError e) {
+        return e.message;
+    }
+    return "no error";
+}
+
+class UnknownFieldMessageTest extends test.Test {
+    @test
+    func everyAccessNamesTheClass(): void {
+        any p = Plain();
+        this.assertEquals("Plain has no field nope", failure(() => p.nope));
+        this.assertEquals("Plain has no field nope", failure(() => { p.nope = 1; }));
+        this.assertEquals("Plain has no field nope", failure(() => { p.nope += 1; }));
+        this.assertEquals("Plain has no field nope", failure(() => { p.nope ??= 1; }));
+        this.assertEquals("Plain has no field nope", failure(() => { p.nope++; }));
+        this.assertEquals("Plain has no field nope", failure(() => { --p.nope; }));
+    }
+
+    @test
+    func subclassesAndMethods(): void {
+        any c = Child();
+        this.assertEquals("Child has no field nope", failure(() => c.nope));
+        this.assertEquals("Child has no field nope", failure(() => { c.nope -= 1; }));
+        this.assertEquals("Plain has no field missing", failure(() => { Plain().touch("inc"); }));
+        this.assertEquals("Child has no field missing", failure(() => { Child().touch("set"); }));
+    }
+}

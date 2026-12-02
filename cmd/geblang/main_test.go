@@ -2518,7 +2518,7 @@ io.println("fast");
 func TestBuildProducesSelfContainedExecutable(t *testing.T) {
 	// Build a real geblang binary to use as the bundle base.
 	// Calling runBuild() directly would embed the test binary, which re-runs
-	// all tests when spawned — causing an infinite recursive loop.
+	// all tests when spawned - causing an infinite recursive loop.
 	gebBin := filepath.Join(t.TempDir(), "geblang")
 	buildOut, err := exec.Command("go", "build", "-o", gebBin, ".").CombinedOutput()
 	if err != nil {

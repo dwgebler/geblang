@@ -1,0 +1,70 @@
+/**
+ * @title An assignment to a decorated field yields the stored value
+ * @summary The value of `=`, a compound assignment and prefix ++/-- on a
+ *          field or static field with a callable decorator is the value the
+ *          decorator stored; postfix ++/-- yields the previously stored
+ *          value. This holds in methods, static methods, through a
+ *          subclass and through receivers held in `any`.
+ */
+import test;
+
+func twice(int v): int { return v * 2; }
+func plus(int n, int v): int { return v + n; }
+
+class Gauge {
+    @twice int level;
+    @plus(1) @twice int stacked;
+    @twice static int shared;
+
+    func set(int v): int {
+        return this.level = v;
+    }
+
+    func add(int v): int {
+        return this.level += v;
+    }
+
+    static func setShared(int v): int {
+        return Gauge.shared = v;
+    }
+}
+
+class SubGauge extends Gauge {}
+
+class DecoratedFieldAssignValueTest extends test.Test {
+    @test
+    func instanceFieldAssignments(): void {
+        let g = Gauge();
+        this.assertEquals(2, g.level = 1);
+        this.assertEquals(6, g.level += 1);
+        this.assertEquals(14, ++g.level);
+        this.assertEquals(14, g.level++);
+        this.assertEquals(30, g.level);
+        this.assertEquals(58, --g.level);
+        this.assertEquals(58, g.level--);
+        this.assertEquals(9, g.stacked = 4);
+        this.assertEquals(17, g.stacked -= 1);
+    }
+
+    @test
+    func staticFieldAssignments(): void {
+        this.assertEquals(10, Gauge.shared = 5);
+        this.assertEquals(22, Gauge.shared += 1);
+        this.assertEquals(46, ++Gauge.shared);
+        this.assertEquals(46, Gauge.shared--);
+        this.assertEquals(90, Gauge.shared);
+    }
+
+    @test
+    func methodsSubclassesAndAnyReceivers(): void {
+        let s = SubGauge();
+        this.assertEquals(6, s.set(3));
+        this.assertEquals(14, s.add(1));
+        this.assertEquals(4, Gauge.setShared(2));
+        any held = s;
+        any cls = SubGauge;
+        this.assertEquals(2, held.level = 1);
+        this.assertEquals(6, cls.shared = 3);
+        this.assertEquals(24, SubGauge.shared *= 2);
+    }
+}

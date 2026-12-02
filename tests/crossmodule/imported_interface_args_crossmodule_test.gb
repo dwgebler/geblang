@@ -1,0 +1,61 @@
+/**
+ * @title Imported generic interfaces bound by local declarations
+ * @summary A local class or local interface that binds an imported generic
+ *          interface through a qualified, aliased or from-imported name is
+ *          checked against the declared type arguments, and a matching
+ *          binding through a local interface that extends the imported one
+ *          is accepted.
+ */
+import test;
+import generic_interface_args_donor as gd;
+from generic_interface_args_donor import Source, Named, dyn;
+
+interface Labelled<B> extends gd.Named<B> {}
+
+class FromInt implements Source<int> {
+    func take(): int { return 1; }
+}
+
+class LabelledText implements Labelled<string> {
+    func take(): string { return "l"; }
+}
+
+class LabelledInt implements Labelled<int> {
+    func take(): int { return 3; }
+}
+
+class SubLabelled extends LabelledInt {}
+
+func text(): gd.TextSource {
+    return LabelledText();
+}
+
+class ImportedInterfaceArgsCrossModuleTest extends test.Test {
+    @test
+    func fromImportedInterfaceArguments(): void {
+        Source<int> ok = FromInt();
+        this.assertEquals(1, ok.take());
+        this.assertThrows(func(): void {
+            Source<string> bad = dyn(FromInt());
+        });
+        this.assertThrows(func(): void {
+            gd.Source<string> bad = dyn(FromInt());
+        });
+    }
+
+    @test
+    func localInterfaceExtendingAnImportedOne(): void {
+        this.assertEquals("l", text().take());
+        Named<int> named = LabelledInt();
+        this.assertEquals(3, named.take());
+        gd.Source<int> source = SubLabelled();
+        this.assertEquals(3, source.take());
+        this.assertThrows(func(): void {
+            gd.TextSource bad = dyn(LabelledInt());
+        });
+        this.assertThrows(func(): void {
+            Source<string> bad = dyn(SubLabelled());
+        });
+        this.assertEquals([true, false], [LabelledText() instanceof gd.TextSource, LabelledInt() instanceof gd.TextSource]);
+    }
+}

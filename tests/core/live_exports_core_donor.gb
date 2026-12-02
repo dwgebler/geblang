@@ -1,0 +1,14 @@
+module live_exports_core_donor;
+
+export int count = 0;
+export list<string> entries = [];
+
+export func record(string entry): void {
+    count += 1;
+    entries.push(entry);
+}
+
+export func clear(): void {
+    count = 0;
+    entries = [];
+}

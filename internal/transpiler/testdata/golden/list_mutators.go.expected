@@ -4,14 +4,26 @@ package main
 import (
 	"fmt"
 	"geblang/pkg/transpilert"
-	"slices"
+	"os"
 )
 
-func showInts(xs []int64) {
+func gbUncaught() {
+	r := recover()
+	if r == nil {
+		return
+	}
+	if e, ok := r.(*transpilert.Error); ok {
+		fmt.Fprintln(os.Stderr, e.Render())
+		os.Exit(1)
+	}
+	panic(r)
+}
+
+func showInts(xs *transpilert.List[int64]) {
 	var out string = ""
-	for i := int64(0); i < int64(len(xs)); i++ {
-		out = (out + fmt.Sprintf("%v", xs[int(i)]))
-		if i < (int64(len(xs)) - 1) {
+	for i := int64(0); i < int64(xs.Len()); i++ {
+		out = (out + fmt.Sprintf("%v", xs.At(int(i))))
+		if i < (int64(xs.Len()) - 1) {
 			out = (out + ",")
 		}
 	}
@@ -19,22 +31,22 @@ func showInts(xs []int64) {
 }
 
 type Bag struct {
-	items []int64
+	items *transpilert.List[int64]
 }
 
 func NewBag() *Bag {
 	this := &Bag{}
-	this.items = []int64{}
+	this.items = transpilert.NewList([]int64{})
 	return this
 }
 
 func (this *Bag) add(v int64) {
-	func(__p *[]int64) []int64 { *__p = append(*__p, v); return *__p }(&this.items)
+	this.items.Push(v)
 }
 
 func (this *Bag) total() int64 {
 	var sum int64 = 0
-	for _, n := range this.items {
+	for _, n := range this.items.Items() {
 		sum = (sum + n)
 	}
 	return sum
@@ -47,64 +59,32 @@ var __methods_Bag = []string{"add", "total"}
 var __fields_Bag = []string{"items"}
 
 func main() {
-	var acc []int64 = []int64{}
+	defer gbUncaught()
+	var acc *transpilert.List[int64] = transpilert.NewList([]int64{})
 	for i := int64(1); i <= 4; i++ {
-		func(__p *[]int64) []int64 { *__p = append(*__p, (i * i)); return *__p }(&acc)
+		acc.Push((i * i))
 	}
 	showInts(acc)
-	func(__p *[]int64) []int64 {
-		if len(*__p) > 0 {
-			*__p = (*__p)[:len(*__p)-1]
-		}
-		return *__p
-	}(&acc)
+	acc.Pop()
 	showInts(acc)
-	func(__p *[]int64) []int64 { *__p = append([]int64{0}, (*__p)...); return *__p }(&acc)
+	acc.Prepend(0)
 	showInts(acc)
-	func(__p *[]int64) []int64 {
-		__i := int(2)
-		if __i < 0 {
-			__i = len(*__p) + __i
-		}
-		if __i < 0 {
-			__i = 0
-		}
-		if __i > len(*__p) {
-			__i = len(*__p)
-		}
-		*__p = slices.Insert(*__p, __i, 99)
-		return *__p
-	}(&acc)
+	acc.Insert(2, 99)
 	showInts(acc)
-	func(__p *[]int64) []int64 {
-		__i := int(0)
-		if __i < 0 {
-			__i += len(*__p)
-		}
-		if __i < 0 || __i >= len(*__p) {
-			panic("list index out of range")
-		}
-		*__p = slices.Delete(*__p, __i, __i+1)
-		return *__p
-	}(&acc)
+	acc.RemoveAt(0)
 	showInts(acc)
-	func(__p *[]int64) []int64 {
-		if __i := slices.Index(*__p, 99); __i >= 0 {
-			*__p = slices.Delete(*__p, __i, __i+1)
-		}
-		return *__p
-	}(&acc)
+	transpilert.ListRemove(acc, 99)
 	showInts(acc)
-	func(__p *[]int64) []int64 { slices.Reverse(*__p); return *__p }(&acc)
+	acc.Reverse()
 	showInts(acc)
-	func(__p *[]int64) []int64 { slices.Sort(*__p); return *__p }(&acc)
+	transpilert.ListSort(acc)
 	showInts(acc)
 	var bag *Bag = NewBag()
 	bag.add(3)
 	bag.add(7)
 	bag.add(5)
 	fmt.Println(transpilert.Show(bag.total()))
-	y := func(__p *[]int64) []int64 { *__p = append(*__p, 42); return *__p }(&acc)
+	y := acc.Push(42)
 	showInts(acc)
-	fmt.Println(transpilert.Show(int64(len(y))))
+	fmt.Println(transpilert.Show(int64(y.Len())))
 }

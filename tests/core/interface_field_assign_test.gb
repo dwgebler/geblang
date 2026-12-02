@@ -1,0 +1,62 @@
+/**
+ * @title Interface fields are assignable from outside the class
+ * @summary Fields an interface provides, directly or through interface
+ *          extends, behave like class-declared fields for outside writes,
+ *          compound assignment, typed writes and reflection.
+ */
+import test;
+import reflect;
+
+interface Named {
+    string tag;
+}
+
+interface Counted extends Named {
+    int n;
+}
+
+class Direct implements Named {}
+
+class Deep implements Counted {}
+
+class SubDeep extends Deep {}
+
+class InterfaceFieldAssignTest extends test.Test {
+    @test
+    func directFieldWrites(): void {
+        let d = Direct();
+        d.tag = "a";
+        this.assertEquals("a", d.tag);
+    }
+
+    @test
+    func inheritedFieldWritesAndCompound(): void {
+        let e = Deep();
+        e.tag = "b";
+        e.n = 1;
+        e.n += 4;
+        this.assertEquals("b5", e.tag + "${e.n}");
+        let s = SubDeep();
+        s.n = 3;
+        s.n *= 2;
+        this.assertEquals(6, s.n);
+    }
+
+    @test
+    func writesKeepDeclaredType(): void {
+        let e = Deep();
+        any bad = "x";
+        try {
+            e.n = bad;
+            this.fail("expected a TypeError");
+        } catch (TypeError err) {
+            this.assertEquals("cannot assign string to int field Deep.n", err.message);
+        }
+    }
+
+    @test
+    func reflectionListsTheFields(): void {
+        let names = reflect.fields(Deep).map(func(any f): string { return f["name"] + ":" + f["type"]; });
+        this.assertEquals(["n:int", "tag:string"], names);
+    }
+}

@@ -1,0 +1,35 @@
+module alias_extends_base_donor;
+
+export class Base {
+    string name = "b";
+    func Base(string n) {
+        this.name = n;
+    }
+    func hello(): string {
+        return "hi " + this.name;
+    }
+}
+
+export interface Greeter {
+    func greet(): string;
+    func wave(): string {
+        return "wave";
+    }
+}
+
+export class Box<T> {
+    T v;
+    func Box(T v) {
+        this.v = v;
+    }
+    func get(): T {
+        return this.v;
+    }
+    func put(T x): void {
+        this.v = x;
+    }
+}
+
+export func isBase(any v): bool {
+    return v instanceof Base;
+}

@@ -3,16 +3,32 @@ module web.sse;
 import http;
 import web.http as wh;
 
+# SSE ends a field at CRLF, CR or LF, so every form must become a new field line.
+func splitLines(string text): list<string> {
+    return text.replace("\r\n", "\n").replace("\r", "\n").split("\n");
+}
+
 func appendDataLines(string frame, string data): string {
-    for (line in data.split("\n")) {
+    for (line in splitLines(data)) {
         frame = frame + "data: " + (line as string) + "\n";
     }
     return frame;
 }
 
-## Formats a raw SSE comment frame.
+func singleLineField(string field, string value): string {
+    if (value.contains("\n") || value.contains("\r")) {
+        throw ValueError("SSE ${field} must not contain CR or LF");
+    }
+    return value;
+}
+
+## Formats an SSE comment frame; each line of the text becomes its own comment line.
 export func comment(string text): string {
-    return ": " + text + "\n\n";
+    string frame = "";
+    for (line in splitLines(text)) {
+        frame = frame + ": " + (line as string) + "\n";
+    }
+    return frame + "\n";
 }
 
 ## Formats an SSE retry frame in milliseconds.
@@ -25,14 +41,14 @@ export func data(string body): string {
     return appendDataLines("", body) + "\n";
 }
 
-## Formats an SSE message with event, id, retry, and data fields.
+## Formats an SSE message with event, id, retry, and data fields. A name or id containing CR or LF throws ValueError.
 export func event(string name, string body, dict<string, any> options): string {
     string frame = "";
     if (options.hasKey("id")) {
-        frame = frame + "id: " + (options["id"] as string) + "\n";
+        frame = frame + "id: " + singleLineField("id", options["id"] as string) + "\n";
     }
     if (!name.isEmpty()) {
-        frame = frame + "event: " + name + "\n";
+        frame = frame + "event: " + singleLineField("event name", name) + "\n";
     }
     if (options.hasKey("retry")) {
         frame = frame + "retry: " + (options["retry"] as int) + "\n";

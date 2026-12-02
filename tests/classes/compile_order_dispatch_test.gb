@@ -1,0 +1,80 @@
+/**
+ * @title Method calls see overrides declared later in the file
+ * @summary A method call compiled before an override, an overload or a
+ * subclass is declared still dispatches to the method the receiver's class
+ * defines in the full program.
+ */
+import test;
+
+class Shape {
+    func name(): string {
+        return "shape";
+    }
+    func scale(float f): string {
+        return "shape float";
+    }
+    func describe(): string {
+        return "a " + this.name();
+    }
+    func viaOther(Shape other): string {
+        return other.name();
+    }
+    func pick(int x): string {
+        return "int";
+    }
+    func route(any v): string {
+        Shape other = Shape();
+        return other.pick(v);
+    }
+    func pick(string s): string {
+        return "string";
+    }
+}
+
+func nameOf(Shape s): string {
+    return s.name();
+}
+
+func scaleOf(Shape s): string {
+    return s.scale(1);
+}
+
+class Square extends Shape {
+    func name(): string {
+        return "square";
+    }
+    func scale(int x): string {
+        return "square int";
+    }
+}
+
+class Tile extends Square {}
+
+class CompileOrderDispatchTest extends test.Test {
+    @test
+    func overrideDeclaredAfterTypedCaller(): void {
+        Shape s = Square();
+        this.assertEquals("square", nameOf(Square()));
+        this.assertEquals("square", nameOf(Tile()));
+        this.assertEquals("shape", nameOf(Shape()));
+        this.assertEquals("square", s.name());
+    }
+
+    @test
+    func overrideDeclaredAfterCallInClassBody(): void {
+        this.assertEquals("a square", Square().describe());
+        this.assertEquals("square", Shape().viaOther(Tile()));
+    }
+
+    @test
+    func overloadAddedBySubclassDeclaredLater(): void {
+        this.assertEquals("square int", scaleOf(Square()));
+        this.assertEquals("shape float", scaleOf(Shape()));
+    }
+
+    @test
+    func overloadsDeclaredLaterInClassBody(): void {
+        this.assertEquals("string", Shape().route("s"));
+        this.assertEquals("int", Shape().route(1));
+    }
+}

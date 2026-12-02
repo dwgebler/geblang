@@ -1,0 +1,17 @@
+import io;
+import sys;
+
+class MathOps {
+    static func next(int x): int {
+        return x + 1;
+    }
+}
+
+let args = sys.args();
+int n = args.length() > 0 ? args[0].toInt() : 1000000;
+
+int total = 0;
+for (int i = 0; i < n; i++) {
+    total = total + MathOps.next(1);
+}
+io.println(total);

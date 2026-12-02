@@ -51,7 +51,7 @@ type extHandle struct {
 	nextReqID int64
 }
 
-// — evaluator fields wired in evaluator.go —
+// - evaluator fields wired in evaluator.go -
 // extMu     sync.Mutex
 // nextExtID int64
 // extConns  map[int64]*extHandle
@@ -108,7 +108,7 @@ func (e *Evaluator) extBuiltins() map[string]builtinFunc {
 	}
 }
 
-// ext.load("name") — managed extension, config from geblang.yaml
+// ext.load("name") - managed extension, config from geblang.yaml
 func (e *Evaluator) extLoad(call *ast.CallExpression, args []runtime.Value) (runtime.Value, error) {
 	if len(args) != 1 {
 		return nil, fmt.Errorf("ext.load expects an extension name")
@@ -176,7 +176,7 @@ func (e *Evaluator) extLoad(call *ast.CallExpression, args []runtime.Value) (run
 	return e.registerExtHandle(e.callOwner(call), h), nil
 }
 
-// ext.connect(address) — pre-started extension
+// ext.connect(address) - pre-started extension
 func (e *Evaluator) extConnect(call *ast.CallExpression, args []runtime.Value) (runtime.Value, error) {
 	if len(args) != 1 {
 		return nil, fmt.Errorf("ext.connect expects an address (unix socket path or host:port)")
@@ -245,7 +245,7 @@ func (e *Evaluator) extCallInternal(call *ast.CallExpression, args []runtime.Val
 	positional := []runtime.Value{}
 	named := map[string]runtime.Value{}
 	if call != nil {
-		// Reconstruct named args from AST — same pattern as other builtins.
+		// Reconstruct named args from AST - same pattern as other builtins.
 		argIdx := 2 // skip conn and fn name
 		for i, callArg := range call.Arguments {
 			if i < 2 {
@@ -415,7 +415,7 @@ func isUnixSocketAddress(address string) bool {
 		strings.HasSuffix(address, ".sock")
 }
 
-// — frame I/O —
+// - frame I/O -
 
 const (
 	frameTypeJSON   byte = 0x00
@@ -479,7 +479,7 @@ func extReadFrameWithLimit(r io.Reader, limit int64) (byte, []byte, error) {
 	return ftype, data, nil
 }
 
-// — handshake —
+// - handshake -
 
 func extHandshake(h *extHandle) error {
 	ftype, data, err := extReadFrame(h.conn)
@@ -508,7 +508,7 @@ func extHandshake(h *extHandle) error {
 	return nil
 }
 
-// — value marshaling —
+// - value marshaling -
 
 // extMarshalCall builds the JSON request frame and collects binary slots.
 func extMarshalCall(id int64, fn string, positional []runtime.Value, named map[string]runtime.Value) ([]byte, [][]byte, error) {
@@ -696,7 +696,7 @@ func extHandleVal(id int64) runtime.Value {
 	return runtime.DictFromEntries(entries, nil)
 }
 
-// — response reading —
+// - response reading -
 
 func extReadResponse(conn net.Conn, reqID int64, fnName string, maxResponseBytes int64) (runtime.Value, error) {
 	// Read JSON frame.
@@ -755,7 +755,7 @@ func extReadResponse(conn net.Conn, reqID int64, fnName string, maxResponseBytes
 	return extUnmarshalValue(raw, binarySlots)
 }
 
-// — helpers —
+// - helpers -
 
 func waitForUnixSocket(path string, timeout time.Duration) (net.Conn, error) {
 	deadline := time.Now().Add(timeout)

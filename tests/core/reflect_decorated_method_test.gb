@@ -1,0 +1,104 @@
+/**
+ * @title reflect.method of a decorated method
+ * @summary A reflected decorated method, bound, unbound or static, calls
+ *          through the decorator chain like a direct call and reports the
+ *          method's declared parameters, return type and doc.
+ */
+import test;
+import reflect;
+
+func twice(func f): func { return func(any ...args): any { return f(...args) * 2; }; }
+
+func plus1(func f): func { return func(any ...args): any { return f(...args) + 1; }; }
+
+class Base {
+    int k = 0;
+
+    /** Adds a and b. */
+    @twice
+    func dec(int a, int b = 3): int { return a + b + this.k; }
+
+    @twice @plus1
+    func stacked(int a): int { return a + this.k; }
+
+    @twice
+    async func later(int a): int { return a + this.k; }
+
+    @twice
+    static func sdec(int a): int { return a; }
+
+    @twice
+    func over(int a): int { return a + this.k; }
+
+    @twice
+    func over(string a): int { return a.length(); }
+
+    @twice
+    static func sover(int a): int { return a; }
+
+    @twice
+    static func sover(string a): int { return a.length(); }
+}
+
+class Kid extends Base {
+    func Kid() { this.k = 100; }
+}
+
+class Override extends Base {
+    @plus1
+    func dec(int a, int b = 3): int { return a - b; }
+}
+
+enum Mode {
+    On, Off;
+
+    @twice
+    func m(int a): int { return a; }
+}
+
+func signature(any f): list<any> {
+    return [reflect.parameters(f).map(func(any p): string { return "${p["name"]}:${p["type"]}:${p["hasDefault"]}"; }), reflect.returnType(f)];
+}
+
+class ReflectDecoratedMethodTest extends test.Test {
+    @test
+    func boundCallsThroughTheChain(): void {
+        let m = reflect.method(Kid(), "dec");
+        this.assertEquals([214, 218, 220, 206, 208], [m(4), m(4, 5), m(4, b: 6), m(...[1, 2]), m(a: 1)]);
+        this.assertEquals(204, reflect.method(Kid(), "stacked")(1));
+        this.assertEquals(202, await reflect.method(Kid(), "later")(1));
+        let ov = reflect.method(Kid(), "over");
+        this.assertEquals([204, 6], [ov(2), ov("abc")]);
+        let o = reflect.method(Override(), "dec");
+        this.assertEquals([8, 10], [o(10), o(10, 1)]);
+        this.assertEquals(10, reflect.method(Mode.On, "m")(5));
+    }
+
+    @test
+    func unboundAndStatic(): void {
+        let u = reflect.method(Base, "dec");
+        this.assertEquals([214, 10, 8], [u(Kid(), 4), u(Base(), 4, b: 1), u(Override(), 10)]);
+        let uo = reflect.method(Base, "over");
+        this.assertEquals([204, 8], [uo(Kid(), 2), uo(Kid(), "abcd")]);
+        this.assertEquals(8, reflect.staticMethod(Base, "sdec")(4));
+        let so = reflect.staticMethod(Kid, "sover");
+        this.assertEquals([8, 4], [so(4), so("ab")]);
+    }
+
+    @test
+    func reportsTheDeclaredSignature(): void {
+        let declared = [["a:int:false", "b:int:true"], "int"];
+        this.assertEquals(declared, signature(reflect.method(Kid(), "dec")));
+        this.assertEquals(declared, signature(reflect.method(Base, "dec")));
+        this.assertEquals(declared, signature(reflect.method(Override(), "dec")));
+        this.assertEquals(declared, signature(Kid().dec));
+        this.assertEquals([["a:int:false"], "int"], signature(reflect.method(Kid(), "stacked")));
+        this.assertEquals([["a:int:false"], "int"], signature(reflect.method(Kid(), "later")));
+        this.assertEquals([["a:int:false"], "int"], signature(reflect.method(Kid(), "over")));
+        this.assertEquals([["a:int:false"], "int"], signature(reflect.staticMethod(Base, "sdec")));
+        this.assertEquals([["a:int:false"], "int"], signature(reflect.staticMethod(Kid, "sover")));
+        this.assertEquals([["a:int:false"], "int"], signature(reflect.method(Mode.On, "m")));
+        this.assertEquals("Adds a and b.", reflect.doc(reflect.method(Kid(), "dec")));
+        this.assertEquals(reflect.location(Kid().dec), reflect.location(reflect.method(Kid(), "dec")));
+    }
+}

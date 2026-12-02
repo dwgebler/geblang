@@ -70,6 +70,9 @@ func main() {
 	if path := os.Getenv("GEBLANG_GO_PROFILE"); path != "" {
 		startGoProfile(path)
 	}
+	if usesProcessModuleCache(os.Args[1:]) {
+		modules.EnableProcessCache()
+	}
 	if b, err := bundle.OpenFromExecutable(); err == nil && b != nil {
 		profiling.Exit(runBundled(b))
 	}
@@ -528,7 +531,7 @@ func printHelp(writer io.Writer, topic string) bool {
 		fmt.Fprintln(writer)
 		_, _ = fmt.Fprintln(writer, "--tcp          listen on 127.0.0.1 and print the address to stdout")
 		_, _ = fmt.Fprintln(writer, "--port N       bind port N (default: 0, a random port); implies --tcp")
-		_, _ = fmt.Fprintln(writer, "--host <addr>  bind this host instead of 127.0.0.1; implies --tcp")
+		_, _ = fmt.Fprintln(writer, "--host <addr>  bind this host instead of 127.0.0.1; implies --tcp; wildcard hosts are rejected")
 		_, _ = fmt.Fprintln(writer, "Remote clients are unauthenticated; use a trusted interface or tunnel.")
 		_, _ = fmt.Fprintln(writer)
 		fmt.Fprintln(writer, "Examples:")
@@ -544,7 +547,7 @@ func printHelp(writer io.Writer, topic string) bool {
 		fmt.Fprintln(writer)
 		_, _ = fmt.Fprintln(writer, "--tcp          listen on 127.0.0.1 and print the address to stdout")
 		_, _ = fmt.Fprintln(writer, "--port N       bind port N (default: 0, a random port); implies --tcp")
-		_, _ = fmt.Fprintln(writer, "--host <addr>  bind this host instead of 127.0.0.1; implies --tcp")
+		_, _ = fmt.Fprintln(writer, "--host <addr>  bind this host instead of 127.0.0.1; implies --tcp; wildcard hosts are rejected")
 		_, _ = fmt.Fprintln(writer, "Remote clients are unauthenticated; use a trusted interface or tunnel.")
 		_, _ = fmt.Fprintln(writer)
 		fmt.Fprintln(writer, "Examples:")
@@ -1111,7 +1114,7 @@ func checkGeblangPath(config checkConfig) (checkResult, error) {
 	if len(files) == 0 {
 		return checkResult{}, fmt.Errorf("no Geblang files found")
 	}
-	config.nativeSymbols = evaluator.NativeModuleSymbols()
+	config.nativeSymbols = evaluator.CachedNativeModuleSymbols()
 	config.moduleCache = check.NewModuleCache()
 	result := checkResult{Checked: len(files), Diagnostics: []checkDiagnostic{}}
 	programs := map[string]*ast.Program{}
@@ -1128,18 +1131,30 @@ func checkGeblangPath(config checkConfig) (checkResult, error) {
 		}
 	}
 	result.Diagnostics = append(result.Diagnostics, checkModuleDeclarations(config, programs)...)
+	imported := check.NewImportedModules(func(file string) check.Options {
+		return checkOptions(config, file)
+	})
+	for _, file := range files {
+		imported.AddChecked(file, programs[file])
+	}
+	for _, d := range imported.Diagnostics() {
+		result.Diagnostics = append(result.Diagnostics, checkDiagnostic{File: d.File, Line: d.Line, Column: d.Column, Severity: string(d.Severity), Rule: d.Rule, Message: d.Message})
+	}
 	return result, nil
 }
 
-func checkGeblangSource(file, source string, config checkConfig) (*ast.Program, []checkDiagnostic) {
-	opts := check.Options{
+func checkOptions(config checkConfig, file string) check.Options {
+	return check.Options{
 		Lint:          config.Lint,
 		Resolver:      checkResolver(config, file),
 		CrossModule:   true,
 		NativeSymbols: config.nativeSymbols,
 		ModuleCache:   config.moduleCache,
 	}
-	program, raw := check.Source(file, source, opts)
+}
+
+func checkGeblangSource(file, source string, config checkConfig) (*ast.Program, []checkDiagnostic) {
+	program, raw := check.Source(file, source, checkOptions(config, file))
 	diagnostics := make([]checkDiagnostic, 0, len(raw))
 	for _, d := range raw {
 		diagnostics = append(diagnostics, checkDiagnostic{
@@ -1469,6 +1484,7 @@ func traceExecution(writer io.Writer, engine string, reason string) {
 func runEvaluator(sourcePath string, scriptArgs []string, program *ast.Program, allowFFI []string, stdout io.Writer) (int, error) {
 	e := evaluator.NewWithArgsAndModulePaths(stdout, scriptArgs, []string{filepath.Dir(sourcePath)})
 	e.AssertionsDisabled = bytecode.AssertionsDisabled
+	e.SetModuleStaticChecker(cachedModuleStaticCheck)
 	if policy, err := e.BuildFFIPolicy(filepath.Dir(sourcePath), allowFFI); err == nil {
 		e.SetFFIPolicy(policy)
 	} else {
@@ -1483,6 +1499,15 @@ func runEvaluator(sourcePath string, scriptArgs []string, program *ast.Program, 
 		return result.ExitCode, nil
 	}
 	return 0, nil
+}
+
+// cachedModuleStaticCheck compiles an evaluator-imported module as the VM loader would, so a warm bytecode cache skips the work.
+func cachedModuleStaticCheck(canonical, path string, source []byte, program *ast.Program, modulePaths []string) error {
+	resolverPaths := append([]string{filepath.Dir(path)}, modulePaths...)
+	resolver := modules.NewResolver(resolverPaths)
+	analyze := crossModuleAnalyzer(path, program, resolver, io.Discard, "")
+	_, err := loadOrCompileBytecode(path, source, program, analyze, resolver, &moduleCacheTarget{canonical: canonical, paths: resolverPaths})
+	return err
 }
 
 func runCache(args []string) {
@@ -1913,8 +1938,8 @@ func analyzeCrossModule(file string, program *ast.Program, resolver *modules.Res
 	opts := check.Options{
 		Resolver:      resolver,
 		CrossModule:   true,
-		NativeSymbols: evaluator.NativeModuleSymbols(),
-		ModuleCache:   check.NewModuleCache(),
+		NativeSymbols: evaluator.CachedNativeModuleSymbols(),
+		ModuleCache:   analysisModuleCache,
 	}
 	for _, d := range check.CrossModuleAnalysis(file, program, opts) {
 		if d.Severity == check.SeverityError {
@@ -2092,9 +2117,32 @@ type analysisError struct{ msg string }
 
 func (e analysisError) Error() string { return e.msg }
 
+// analysisErrorText positions a diagnostic the way the bytecode compiler positions its own errors.
+func analysisErrorText(d check.Diagnostic) string {
+	if d.Line <= 0 {
+		return d.Message
+	}
+	return fmt.Sprintf("line %d:%d: %s", d.Line, d.Column, d.Message)
+}
+
+// usesProcessModuleCache excludes the interactive and long-lived commands, which must see files created while they run.
+func usesProcessModuleCache(args []string) bool {
+	if len(args) == 0 {
+		return false
+	}
+	switch args[0] {
+	case "repl", "lsp", "dap", "install", "init":
+		return false
+	}
+	return true
+}
+
+// analysisModuleCache lets every module analyzed in one process share the parses of the modules they import.
+var analysisModuleCache = check.NewModuleCache()
+
 func crossModuleAnalyzer(sourcePath string, program *ast.Program, resolver *modules.Resolver, stdout io.Writer, warnPrefix string) func() error {
 	return func() error {
-		opts := check.Options{Resolver: resolver, CrossModule: true, NativeSymbols: evaluator.NativeModuleSymbols(), ModuleCache: check.NewModuleCache()}
+		opts := check.Options{Resolver: resolver, CrossModule: true, NativeSymbols: evaluator.CachedNativeModuleSymbols(), ModuleCache: analysisModuleCache}
 		var firstError error
 		for _, d := range check.CrossModuleAnalysis(sourcePath, program, opts) {
 			if d.Severity == check.SeverityWarning {
@@ -2102,7 +2150,7 @@ func crossModuleAnalyzer(sourcePath string, program *ast.Program, resolver *modu
 				continue
 			}
 			if firstError == nil {
-				firstError = analysisError{msg: d.Message}
+				firstError = analysisError{msg: analysisErrorText(d)}
 			}
 		}
 		return firstError
@@ -2214,8 +2262,13 @@ func bytecodeCacheRoot() string {
 	return ".geblang-cache"
 }
 
+// bytecodeCacheDir is per binary, so a rebuilt compiler never serves another build's chunks under the same chunk version.
 func bytecodeCacheDir() string {
-	return filepath.Join(bytecodeCacheRoot(), version)
+	dir := version
+	if id := buildIdentity(); id != "" {
+		dir += "-" + id
+	}
+	return filepath.Join(bytecodeCacheRoot(), dir)
 }
 
 // startGoProfile starts --go-profile, or exits when its file cannot be written.

@@ -21,6 +21,7 @@ func (e *Evaluator) applyCallableFunctionDecorators(fn runtime.Function, decorat
 	}()
 	current := fn
 	current.DecoratorOriginal = true
+	current.AsyncInline = fn.Async
 	wrapped := false
 	for i := len(decorators) - 1; i >= 0; i-- {
 		decorator := decorators[i]
@@ -77,6 +78,9 @@ func (e *Evaluator) applyCallableFunctionDecorators(fn runtime.Function, decorat
 		if !decoratorWrapperCompatible(fn, next) {
 			return runtime.Function{}, fmt.Errorf("decorator @%s returned incompatible wrapper for %s", decorator.Name.Value, fn.Name)
 		}
+		if !next.DecoratorOriginal && next.WrapperLabel == "" {
+			next.WrapperLabel = functionDisplayName(next)
+		}
 		current = mergeDecoratedFunctionMetadata(fn, next)
 		wrapped = true
 	}
@@ -84,6 +88,10 @@ func (e *Evaluator) applyCallableFunctionDecorators(fn runtime.Function, decorat
 		current.OriginalParameters = fn.CallParameters()
 		current.OriginalEnv = fn.Env
 		current.OriginalReturnType = fn.ReturnType
+		current.OriginalBody = fn.Body
+		current.DecoratedAsync = fn.Async
+	} else {
+		current.AsyncInline = false
 	}
 	return current, nil
 }
@@ -276,7 +284,40 @@ func mergeDecoratedClassMetadata(original *runtime.Class, decorated *runtime.Cla
 	return decorated
 }
 
-func mergeInterfaceMembers(stmt *ast.ClassStatement, ifaces []*runtime.Interface) error {
+type interfaceDefault struct {
+	method *ast.FunctionStatement
+	owner  *runtime.Interface
+}
+
+// inheritedInterfaceDefaults lists iface's defaults plus those of its parents it does not redeclare, in declaration order.
+func inheritedInterfaceDefaults(iface *runtime.Interface) []interfaceDefault {
+	own := map[string]bool{}
+	var out []interfaceDefault
+	for _, def := range iface.Defaults {
+		own[strings.ToLower(def.Name.Value)] = true
+		out = append(out, interfaceDefault{def, iface})
+	}
+	for _, parent := range iface.Parents {
+		for _, inherited := range inheritedInterfaceDefaults(parent) {
+			if !own[strings.ToLower(inherited.method.Name.Value)] {
+				out = append(out, inherited)
+			}
+		}
+	}
+	return out
+}
+
+func interfaceExtends(iface, ancestor *runtime.Interface) bool {
+	for _, parent := range iface.Parents {
+		if parent == ancestor || interfaceExtends(parent, ancestor) {
+			return true
+		}
+	}
+	return false
+}
+
+// mergeInterfaceMembers returns the class members plus inherited interface fields and defaults, leaving the AST untouched.
+func mergeInterfaceMembers(stmt *ast.ClassStatement, ifaces []*runtime.Interface) ([]ast.Statement, error) {
 	declaredMethods := map[string]bool{}
 	declaredFields := map[string]bool{}
 	for _, member := range stmt.Members {
@@ -289,22 +330,41 @@ func mergeInterfaceMembers(stmt *ast.ClassStatement, ifaces []*runtime.Interface
 			}
 		}
 	}
-	defaultSource := map[string]string{}
+	defaultOwner := map[string]*runtime.Interface{}
 	defaultMethod := map[string]*ast.FunctionStatement{}
+	var defaultOrder []string
 	fieldSource := map[string]string{}
 	fieldDecl := map[string]*ast.DeclarationStatement{}
 	for _, iface := range ifaces {
-		for _, def := range iface.Defaults {
+		for _, inherited := range inheritedInterfaceDefaults(iface) {
+			def := inherited.method
 			key := strings.ToLower(def.Name.Value)
 			if declaredMethods[key] {
 				continue
 			}
-			if prev, seen := defaultSource[key]; seen && prev != iface.Name {
-				return fmt.Errorf("class %s inherits multiple defaults for %s from %s and %s; class must override", stmt.Name.Value, def.Name.Value, prev, iface.Name)
+			if prev, seen := defaultMethod[key]; seen && prev != def {
+				if interfaceExtends(defaultOwner[key], inherited.owner) {
+					continue
+				}
+				if !interfaceExtends(inherited.owner, defaultOwner[key]) {
+					return nil, fmt.Errorf("class %s inherits multiple defaults for %s from %s and %s; class must override", stmt.Name.Value, def.Name.Value, defaultOwner[key].Name, inherited.owner.Name)
+				}
 			}
-			defaultSource[key] = iface.Name
+			if _, seen := defaultMethod[key]; !seen {
+				defaultOrder = append(defaultOrder, key)
+			}
+			defaultOwner[key] = inherited.owner
 			defaultMethod[key] = def
 		}
+	}
+	var fieldOrder []*ast.DeclarationStatement
+	visited := map[*runtime.Interface]bool{}
+	var collectFields func(*runtime.Interface) error
+	collectFields = func(iface *runtime.Interface) error {
+		if visited[iface] {
+			return nil
+		}
+		visited[iface] = true
 		for _, field := range iface.Fields {
 			key := strings.ToLower(field.Name.Value)
 			if declaredFields[key] {
@@ -319,15 +379,28 @@ func mergeInterfaceMembers(stmt *ast.ClassStatement, ifaces []*runtime.Interface
 			}
 			fieldSource[key] = iface.Name
 			fieldDecl[key] = field
+			fieldOrder = append(fieldOrder, field)
+		}
+		for _, parent := range iface.Parents {
+			if err := collectFields(parent); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	for _, iface := range ifaces {
+		if err := collectFields(iface); err != nil {
+			return nil, err
 		}
 	}
-	for _, field := range fieldDecl {
-		stmt.Members = append(stmt.Members, field)
+	members := append([]ast.Statement(nil), stmt.Members...)
+	for _, field := range fieldOrder {
+		members = append(members, field)
 	}
-	for _, method := range defaultMethod {
-		stmt.Members = append(stmt.Members, method)
+	for _, key := range defaultOrder {
+		members = append(members, defaultMethod[key])
 	}
-	return nil
+	return members, nil
 }
 
 func (e *Evaluator) buildInterface(stmt *ast.InterfaceStatement, env *runtime.Environment) (*runtime.Interface, error) {
@@ -335,7 +408,7 @@ func (e *Evaluator) buildInterface(stmt *ast.InterfaceStatement, env *runtime.En
 	iface.DefinitionPath = e.currentDebugPath()
 	iface.DefinitionLine, iface.DefinitionColumn = stmt.Token.Line, stmt.Token.Column
 	for _, parentRef := range stmt.Parents {
-		parentValue, ok, err := e.resolveTypeValue(parentRef, env)
+		parentValue, ok, err := e.resolveLinkedType(parentRef, env)
 		if err != nil {
 			return nil, err
 		}
@@ -347,6 +420,7 @@ func (e *Evaluator) buildInterface(stmt *ast.InterfaceStatement, env *runtime.En
 			return nil, fmt.Errorf("%q is not an interface", parentRef.Name)
 		}
 		iface.Parents = append(iface.Parents, parent)
+		iface.ParentArguments = append(iface.ParentArguments, e.clauseTypeArguments(parentRef, iface.TypeParameters, env))
 	}
 	return iface, nil
 }
@@ -541,13 +615,15 @@ func (e *Evaluator) buildEnum(stmt *ast.EnumStatement, env *runtime.Environment)
 			if err != nil {
 				return nil, err
 			}
+			decorated.OwnerEnum = enum.Name
 			key := strings.ToLower(member.Name.Value)
 			enum.Methods[key] = append(enum.Methods[key], decorated)
 		}
 	}
 	var enumIfaces []*runtime.Interface
+	defaultOwners := map[string]*runtime.Interface{}
 	for _, ifaceRef := range stmt.Implements {
-		ifaceValue, ok, err := e.resolveTypeValue(ifaceRef, env)
+		ifaceValue, ok, err := e.resolveLinkedType(ifaceRef, env)
 		if err != nil {
 			return nil, err
 		}
@@ -559,11 +635,12 @@ func (e *Evaluator) buildEnum(stmt *ast.EnumStatement, env *runtime.Environment)
 			return nil, fmt.Errorf("%q is not an interface", ifaceRef.Name)
 		}
 		enum.Implements = append(enum.Implements, iface.Name)
+		enum.ImplementsArguments = append(enum.ImplementsArguments, e.clauseTypeArguments(ifaceRef, nil, env))
 		enumIfaces = append(enumIfaces, iface)
 		if enum.Methods == nil {
 			enum.Methods = map[string][]runtime.Function{}
 		}
-		if err := e.foldInterfaceDefaultsIntoEnum(enum, iface, env); err != nil {
+		if err := e.foldInterfaceDefaultsIntoEnum(enum, iface, env, defaultOwners); err != nil {
 			return nil, err
 		}
 		if err := validateEnumInterfaceImplementation(enum, iface); err != nil {
@@ -608,27 +685,31 @@ func enumBackingValue(expr ast.Expression) (runtime.Value, error) {
 
 // foldInterfaceDefaultsIntoEnum compiles an interface's default method bodies
 // into the enum's method table for any method the enum leaves unimplemented.
-func (e *Evaluator) foldInterfaceDefaultsIntoEnum(enum *runtime.EnumDef, iface *runtime.Interface, env *runtime.Environment) error {
-	for _, parent := range iface.Parents {
-		if err := e.foldInterfaceDefaultsIntoEnum(enum, parent, env); err != nil {
-			return err
-		}
-	}
-	for _, def := range iface.Defaults {
+func (e *Evaluator) foldInterfaceDefaultsIntoEnum(enum *runtime.EnumDef, iface *runtime.Interface, env *runtime.Environment, owners map[string]*runtime.Interface) error {
+	for _, inherited := range inheritedInterfaceDefaults(iface) {
+		def, owner := inherited.method, inherited.owner
 		key := strings.ToLower(def.Name.Value)
-		if len(enum.Methods[key]) > 0 {
+		if len(enum.Methods[key]) > 0 && (owners[key] == nil || !interfaceExtends(owner, owners[key])) {
 			continue
 		}
+		owners[key] = owner
 		if err := checkEnumMethodCollision(enum, def.Name.Value); err != nil {
 			return err
 		}
-		fn := runtime.Function{Name: def.Name.Value, Doc: def.Doc, TypeParameters: typeParameterNames(def.Generics), TypeParamConstraints: typeParamConstraints(def.Generics), Parameters: e.resolveParameters(def.Parameters, env), ReturnType: e.resolveTypeRef(def.ReturnType, env), Body: def.Body, Env: env.MarkShared(), Decorators: def.Decorators, Target: "method", Async: def.Async, IsGenerator: ast.BlockContainsYield(def.Body), ForwardThis: true}
-		fn.DefinitionPath = e.currentDebugPath()
-		fn.DefinitionModule, fn.DefinitionLine, fn.DefinitionColumn = iface.Module, def.Token.Line, def.Token.Column
-		if iface.DefinitionPath != "" {
-			fn.DefinitionPath = iface.DefinitionPath
+		methodEnv := env
+		if owner.Env != nil {
+			methodEnv = owner.Env
 		}
-		enum.Methods[key] = append(enum.Methods[key], fn)
+		fn := runtime.Function{Name: def.Name.Value, Doc: def.Doc, TypeParameters: append(typeParameterNames(def.Generics), owner.TypeParameters...), TypeParamConstraints: typeParamConstraints(def.Generics), Parameters: e.resolveParameters(def.Parameters, methodEnv), ReturnType: e.resolveTypeRef(def.ReturnType, methodEnv), Body: def.Body, Env: methodEnv.MarkShared(), Decorators: def.Decorators, Target: "method", Async: def.Async, IsGenerator: ast.BlockContainsYield(def.Body), ForwardThis: true}
+		fn.DefinitionPath = e.currentDebugPath()
+		fn.DefinitionModule, fn.DefinitionLine, fn.DefinitionColumn = owner.Module, def.Token.Line, def.Token.Column
+		fn.ClassTypeParameters = owner.TypeParameters
+		fn.DefaultOwnerModule, fn.DefaultOwnerName = owner.Module, owner.Name
+		if owner.DefinitionPath != "" {
+			fn.DefinitionPath = owner.DefinitionPath
+		}
+		fn.OwnerEnum = enum.Name
+		enum.Methods[key] = []runtime.Function{fn}
 	}
 	return nil
 }
@@ -728,7 +809,30 @@ func enumVariantField(ev runtime.EnumVariant, name string) (runtime.Value, error
 	return nil, fmt.Errorf("enum variant %s.%s has no field %s", ev.Enum.Name, ev.Variant, name)
 }
 
-func (e *Evaluator) buildClass(stmt *ast.ClassStatement, env *runtime.Environment) (*runtime.Class, error) {
+// runClassBodyEffects runs static initialisers and member decorators with the name bound to the undecorated class; it unbinds before class decorators run.
+func (e *Evaluator) runClassBodyEffects(name string, class *runtime.Class, effects []func() error, env *runtime.Environment) error {
+	if len(effects) == 0 {
+		return nil
+	}
+	if err := env.Define(name, class, true); err != nil {
+		return err
+	}
+	defer env.Delete(name)
+	for _, run := range effects {
+		if err := run(); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// buildClass builds the class and returns its computed static initialisers and member decorators, to run in member order once the class name binds.
+func (e *Evaluator) buildClass(stmt *ast.ClassStatement, env *runtime.Environment) (*runtime.Class, []func() error, error) {
+	var effects []func() error
+	effect := func(run func() error) error {
+		effects = append(effects, run)
+		return nil
+	}
 	classTypeParams := typeParameterNames(stmt.Generics)
 	classTypeParamConstraints := typeParamConstraints(stmt.Generics)
 	class := &runtime.Class{
@@ -753,34 +857,19 @@ func (e *Evaluator) buildClass(stmt *ast.ClassStatement, env *runtime.Environmen
 			class.Parent = e.getErrorSentinel(stmt.Extends.Name)
 			e.errorClassParents[class.Name] = stmt.Extends.Name
 		} else {
-			parentValue, ok, err := e.resolveTypeValue(stmt.Extends, env)
+			parentValue, ok, err := e.resolveLinkedType(stmt.Extends, env)
 			if err != nil {
-				return nil, err
+				return nil, nil, err
 			}
 			if !ok {
-				return nil, fmt.Errorf("parent class %q is not declared", stmt.Extends.Name)
+				return nil, nil, fmt.Errorf("parent class %q is not declared", stmt.Extends.Name)
 			}
 			parent, ok := parentValue.(*runtime.Class)
 			if !ok {
-				return nil, fmt.Errorf("%q is not a class", stmt.Extends.Name)
+				return nil, nil, fmt.Errorf("%q is not a class", stmt.Extends.Name)
 			}
 			class.Parent = parent
-			if len(stmt.Extends.Arguments) > 0 {
-				args := make([]string, 0, len(stmt.Extends.Arguments))
-				for _, arg := range stmt.Extends.Arguments {
-					resolved := typealias.Expand(arg, func(name string) (string, bool) {
-						for _, param := range class.TypeParameters {
-							if strings.EqualFold(param, name) {
-								return "", false
-							}
-						}
-						ref := typealias.Qualified(e.resolveTypeRef(&ast.TypeRef{Name: name}, env))
-						return ref.String(), ref.String() != name
-					})
-					args = append(args, resolved.String())
-				}
-				class.ParentArguments = args
-			}
+			class.ParentArguments = e.clauseTypeArguments(stmt.Extends, class.TypeParameters, env)
 			if isErrorDerived(class) {
 				e.errorClassParents[class.Name] = parent.Name
 			}
@@ -788,22 +877,24 @@ func (e *Evaluator) buildClass(stmt *ast.ClassStatement, env *runtime.Environmen
 	}
 	implementedIfaces := make([]*runtime.Interface, 0, len(stmt.Implements))
 	for _, ifaceRef := range stmt.Implements {
-		ifaceValue, ok, err := e.resolveTypeValue(ifaceRef, env)
+		ifaceValue, ok, err := e.resolveLinkedType(ifaceRef, env)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		if !ok {
-			return nil, fmt.Errorf("interface %q is not declared", ifaceRef.Name)
+			return nil, nil, fmt.Errorf("interface %q is not declared", ifaceRef.Name)
 		}
 		iface, ok := ifaceValue.(*runtime.Interface)
 		if !ok {
-			return nil, fmt.Errorf("%q is not an interface", ifaceRef.Name)
+			return nil, nil, fmt.Errorf("%q is not an interface", ifaceRef.Name)
 		}
 		class.Implements = append(class.Implements, iface)
+		class.ImplementsArguments = append(class.ImplementsArguments, e.clauseTypeArguments(ifaceRef, class.TypeParameters, env))
 		implementedIfaces = append(implementedIfaces, iface)
 	}
-	if err := mergeInterfaceMembers(stmt, implementedIfaces); err != nil {
-		return nil, err
+	members, err := mergeInterfaceMembers(stmt, implementedIfaces)
+	if err != nil {
+		return nil, nil, err
 	}
 	defaultOwners := map[*ast.FunctionStatement]*runtime.Interface{}
 	var recordDefaults func(*runtime.Interface)
@@ -818,7 +909,12 @@ func (e *Evaluator) buildClass(stmt *ast.ClassStatement, env *runtime.Environmen
 	for _, iface := range implementedIfaces {
 		recordDefaults(iface)
 	}
-	for _, member := range stmt.Members {
+	dtorNext := stmt.DestructorNext()
+	dtorEffectAt := -1
+	for _, member := range members {
+		if dtorNext != nil && member == dtorNext {
+			dtorEffectAt = len(effects)
+		}
 		switch member := member.(type) {
 		case *ast.DeclarationStatement:
 			if member.Name == nil {
@@ -832,28 +928,57 @@ func (e *Evaluator) buildClass(stmt *ast.ClassStatement, env *runtime.Environmen
 					}
 					class.StaticTypes[member.Name.Value] = staticType
 				}
-				value := runtime.Value(runtime.Null{})
-				if member.Value != nil {
-					e.currentLine = member.Token.Line
-					evaluated, err := e.evalExpressionWithExpectedType(member.Value, env, staticType)
-					if err != nil {
-						return nil, err
+				decorated := len(member.Decorators) > 0 && member.Value != nil
+				if len(member.Decorators) > 0 {
+					if class.StaticFieldDecorators == nil {
+						class.StaticFieldDecorators = map[string][]ast.Decorator{}
 					}
-					value = evaluated
-					if err := checkStaticWrite(class, member.Name.Value, value); err != nil {
-						return nil, err
-					}
+					class.StaticFieldDecorators[member.Name.Value] = member.Decorators
 				}
-				class.StaticValues[member.Name.Value] = value
+				initialise := func(barrier bool) error {
+					value := runtime.Value(runtime.Null{})
+					if member.Value != nil {
+						e.currentLine = member.Token.Line
+						evaluated, err := e.evalExpressionWithExpectedType(member.Value, env, staticType)
+						if err != nil {
+							return err
+						}
+						value = evaluated
+						if barrier {
+							if value, err = e.applyStaticFieldDecorators(class, member.Name.Value, value); err != nil {
+								return err
+							}
+						}
+						if err := checkStaticWrite(class, member.Name.Value, value); err != nil {
+							return err
+						}
+					}
+					class.SetStaticValue(member.Name.Value, value)
+					return nil
+				}
+				// Literal statics hold their value from definition, as the VM stores them as constants; decorators run in member order.
+				if member.Value == nil || ast.IsConstantDefault(member.Value) {
+					if err := initialise(false); err != nil {
+						return nil, nil, err
+					}
+					if !decorated {
+						continue
+					}
+				} else {
+					class.SetStaticValue(member.Name.Value, runtime.Null{})
+				}
+				if err := effect(func() error { return initialise(true) }); err != nil {
+					return nil, nil, err
+				}
 				continue
 			}
 			if strings.HasPrefix(member.Kind, "static ") {
-				return nil, fmt.Errorf("only static const and static let class members are supported")
+				return nil, nil, fmt.Errorf("only static const and static let class members are supported")
 			}
 			fieldDecs := member.Decorators
 			if hasImmutableFieldDecoratorEval(member.Decorators) {
 				if member.Value != nil {
-					return nil, fmt.Errorf("@immutable field %q may not declare a default value", member.Name.Value)
+					return nil, nil, fmt.Errorf("@immutable field %q may not declare a default value", member.Name.Value)
 				}
 				class.ImmutableFields = append(class.ImmutableFields, member.Name.Value)
 				fieldDecs = withoutImmutableDecoratorEval(member.Decorators)
@@ -864,36 +989,61 @@ func (e *Evaluator) buildClass(stmt *ast.ClassStatement, env *runtime.Environmen
 			if member.Static {
 				target = "staticMethod"
 			}
-			methodTypeParams := append(typeParameterNames(member.Generics), classTypeParams...)
-			fn := runtime.Function{Name: member.Name.Value, Doc: member.Doc, TypeParameters: methodTypeParams, TypeParamConstraints: mergeTypeParamConstraints(typeParamConstraints(member.Generics), classTypeParamConstraints), Parameters: e.resolveParameters(member.Parameters, env), ReturnType: e.resolveTypeRef(member.ReturnType, env), Body: member.Body, Env: env.MarkShared(), Decorators: member.Decorators, Target: target, Async: member.Async, IsGenerator: ast.BlockContainsYield(member.Body), ForwardThis: !member.Static}
+			lexicalParams, lexicalConstraints := classTypeParams, classTypeParamConstraints
+			owner := defaultOwners[member]
+			if owner != nil {
+				lexicalParams, lexicalConstraints = owner.TypeParameters, nil
+			}
+			methodEnv := env
+			if owner != nil && owner.Env != nil {
+				methodEnv = owner.Env
+			}
+			methodTypeParams := append(typeParameterNames(member.Generics), lexicalParams...)
+			fn := runtime.Function{Name: member.Name.Value, Doc: member.Doc, TypeParameters: methodTypeParams, TypeParamConstraints: mergeTypeParamConstraints(typeParamConstraints(member.Generics), lexicalConstraints), Parameters: e.resolveParameters(member.Parameters, methodEnv), ReturnType: e.resolveTypeRef(member.ReturnType, methodEnv), Body: member.Body, Env: methodEnv.MarkShared(), Decorators: member.Decorators, Target: target, Async: member.Async, IsGenerator: ast.BlockContainsYield(member.Body), ForwardThis: !member.Static}
 			fn.DefinitionPath = e.currentDebugPath()
 			fn.DefinitionModule, fn.DefinitionLine, fn.DefinitionColumn = e.currentModule, member.Token.Line, member.Token.Column
-			if owner := defaultOwners[member]; owner != nil {
+			fn.ClassTypeParameters = lexicalParams
+			if owner != nil {
 				fn.DefinitionPath = owner.DefinitionPath
 				fn.DefinitionModule = owner.Module
+				fn.DefaultOwnerModule, fn.DefaultOwnerName = owner.Module, owner.Name
 			}
-			if len(member.Decorators) > 0 {
-				e.currentLine = member.Token.Line
-			}
-			decorated, err := e.applyCallableFunctionDecorators(fn, member.Decorators, env)
-			if err != nil {
-				return nil, err
-			}
-			fn = decorated
+			undecorated := fn
+			fn.DecoratorOriginal = true
 			fn.OwnerClass = class
+			var store func(runtime.Function)
 			if member.Static {
 				key := strings.ToLower(member.Name.Value)
+				index := len(class.StaticMethods[key])
 				class.StaticMethods[key] = append(class.StaticMethods[key], fn)
-				continue
-			}
-			if member.Name.Value == stmt.Name.Value {
+				store = func(f runtime.Function) { class.StaticMethods[key][index] = f }
+			} else if member.Name.Value == stmt.Name.Value {
+				index := len(class.Constructors)
 				class.Constructors = append(class.Constructors, fn)
+				store = func(f runtime.Function) { class.Constructors[index] = f }
 			} else {
 				key := strings.ToLower(member.Name.Value)
+				index := len(class.Methods[key])
 				class.Methods[key] = append(class.Methods[key], fn)
+				store = func(f runtime.Function) { class.Methods[key][index] = f }
+			}
+			if len(member.Decorators) == 0 {
+				continue
+			}
+			if err := effect(func() error {
+				e.currentLine = member.Token.Line
+				decorated, err := e.applyCallableFunctionDecorators(undecorated, member.Decorators, methodEnv)
+				if err != nil {
+					return err
+				}
+				decorated.OwnerClass = class
+				store(decorated)
+				return nil
+			}); err != nil {
+				return nil, nil, err
 			}
 		default:
-			return nil, fmt.Errorf("unsupported class member %T", member)
+			return nil, nil, fmt.Errorf("unsupported class member %T", member)
 		}
 	}
 	if stmt.Destructor != nil {
@@ -902,23 +1052,60 @@ func (e *Evaluator) buildClass(stmt *ast.ClassStatement, env *runtime.Environmen
 		fn := runtime.Function{Name: "~" + dtor.Name.Value, Doc: dtor.Doc, TypeParameters: methodTypeParams, TypeParamConstraints: mergeTypeParamConstraints(typeParamConstraints(dtor.Generics), classTypeParamConstraints), Parameters: e.resolveParameters(dtor.Parameters, env), ReturnType: e.resolveTypeRef(dtor.ReturnType, env), Body: dtor.Body, Env: env.MarkShared(), Decorators: dtor.Decorators, Target: "method", Async: dtor.Async, IsGenerator: false, ForwardThis: true}
 		fn.DefinitionPath = e.currentDebugPath()
 		fn.DefinitionModule, fn.DefinitionLine, fn.DefinitionColumn = e.currentModule, dtor.Token.Line, dtor.Token.Column
-		if len(dtor.Decorators) > 0 {
-			e.currentLine = dtor.Token.Line
-		}
-		decorated, err := e.applyCallableFunctionDecorators(fn, dtor.Decorators, env)
-		if err != nil {
-			return nil, err
-		}
-		fn = decorated
+		fn.ClassTypeParameters = classTypeParams
+		undecorated := fn
+		fn.DecoratorOriginal = true
 		fn.OwnerClass = class
 		class.Destructor = &fn
+		if len(dtor.Decorators) > 0 {
+			decorate := func() error {
+				e.currentLine = dtor.Token.Line
+				decorated, err := e.applyCallableFunctionDecorators(undecorated, dtor.Decorators, env)
+				if err != nil {
+					return err
+				}
+				decorated.OwnerClass = class
+				class.Destructor = &decorated
+				return nil
+			}
+			if dtorEffectAt < 0 {
+				dtorEffectAt = len(effects)
+			}
+			effects = append(effects[:dtorEffectAt], append([]func() error{decorate}, effects[dtorEffectAt:]...)...)
+		}
 	}
 	for _, iface := range class.Implements {
 		if err := validateInterfaceImplementation(class, iface); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 	}
-	return class, nil
+	return class, effects, nil
+}
+
+func (e *Evaluator) clauseTypeArguments(ref *ast.TypeRef, classParams []string, env *runtime.Environment) []string {
+	written := ref.Arguments
+	if len(written) == 0 {
+		if target := e.resolveTypeRef(ref, env); target != nil && target.Operator == "" {
+			written = target.Arguments
+		}
+	}
+	if len(written) == 0 {
+		return nil
+	}
+	args := make([]string, 0, len(written))
+	for _, arg := range written {
+		resolved := typealias.Expand(arg, func(name string) (string, bool) {
+			for _, param := range classParams {
+				if strings.EqualFold(param, name) {
+					return "", false
+				}
+			}
+			ref := typealias.Qualified(e.resolveTypeRef(&ast.TypeRef{Name: name}, env))
+			return ref.String(), ref.String() != name
+		})
+		args = append(args, resolved.String())
+	}
+	return args
 }
 
 func (e *Evaluator) resolveTypeValue(ref *ast.TypeRef, env *runtime.Environment) (runtime.Value, bool, error) {
@@ -947,6 +1134,16 @@ func (e *Evaluator) resolveTypeValue(ref *ast.TypeRef, env *runtime.Environment)
 	return value, aliased, nil
 }
 
+// plainUserErrorChain reports whether no user class from class up to its built-in error declares a field or constructor.
+func plainUserErrorChain(class *runtime.Class) bool {
+	for c := class; c != nil && !isBuiltinErrorClass(c.Name); c = c.Parent {
+		if len(c.Fields) > 0 || len(c.Constructors) > 0 {
+			return false
+		}
+	}
+	return true
+}
+
 func isErrorDerived(class *runtime.Class) bool {
 	for c := class; c != nil; c = c.Parent {
 		if isBuiltinErrorClass(c.Name) {
@@ -965,8 +1162,11 @@ func (e *Evaluator) instantiateClassWithBindings(class *runtime.Class, args []ru
 		return nil, thrownError{value: e.withTrace(runtime.Error{Class: "RuntimeError", Message: reason, Parents: []string{"RuntimeError", "Error"}})}
 	}
 	if isErrorDerived(class) {
-		if len(class.Fields) > 0 || len(class.Constructors) > 0 {
+		if !plainUserErrorChain(class) {
 			return e.instantiateUserErrorClass(class, args)
+		}
+		if len(args) > 1 {
+			return nil, fmt.Errorf("%s expects zero or one argument", class.Name)
 		}
 		msg := ""
 		for _, arg := range args {
@@ -1027,7 +1227,7 @@ func (e *Evaluator) instantiateClassWithBindings(class *runtime.Class, args []ru
 }
 
 // instantiateUserErrorClass runs the full constructor path for user-defined error
-// subclasses that declare custom fields or a constructor. After construction, the
+// subclasses whose chain declares fields or a constructor. After construction, the
 // instance fields (minus the __parentMsg sentinel) are preserved in Error.Fields.
 func (e *Evaluator) instantiateUserErrorClass(class *runtime.Class, args []runtime.Value) (runtime.Value, error) {
 	instance := &runtime.Instance{Class: class, Fields: map[string]runtime.Value{}}
@@ -1039,18 +1239,22 @@ func (e *Evaluator) instantiateUserErrorClass(class *runtime.Class, args []runti
 		if err != nil {
 			return nil, err
 		}
+		if err := e.applyAutoParentConstructor(instance, constructor); err != nil {
+			return nil, err
+		}
 		if _, err := e.applyFunctionWithThis(constructor, args, instance); err != nil {
 			return nil, err
 		}
-	} else if len(args) != 0 {
-		return nil, fmt.Errorf("%s constructor expects no arguments", class.Name)
+	} else if len(args) > 1 {
+		return nil, fmt.Errorf("%s expects zero or one argument", class.Name)
+	} else if err := e.constructInherited(instance, class.Parent); err != nil {
+		return nil, err
 	}
+	parentMsg, hasParentMsg := instance.Fields["__parentMsg"].(runtime.String)
+	delete(instance.Fields, "__parentMsg")
 	msg := ""
-	if m, ok := instance.Fields["__parentMsg"]; ok {
-		if s, ok := m.(runtime.String); ok {
-			msg = s.Value
-		}
-		delete(instance.Fields, "__parentMsg")
+	if hasParentMsg && (len(class.Constructors) > 0 || len(args) == 0) {
+		msg = parentMsg.Value
 	} else {
 		for _, arg := range args {
 			if s, ok := arg.(runtime.String); ok {
@@ -1166,12 +1370,31 @@ func (e *Evaluator) instantiateClassFromCall(class *runtime.Class, call *ast.Cal
 		return nil, thrownError{value: e.withTrace(runtime.Error{Class: "RuntimeError", Message: reason, Parents: []string{"RuntimeError", "Error"}})}
 	}
 	if isErrorDerived(class) {
-		if len(class.Fields) > 0 || len(class.Constructors) > 0 {
+		if !plainUserErrorChain(class) {
+			if len(class.Constructors) == 0 && len(call.Arguments) == 1 && call.Arguments[0].Name != nil && strings.EqualFold(call.Arguments[0].Name.Value, "message") {
+				message, err := e.evalExpression(call.Arguments[0].Value, env)
+				if err != nil {
+					return nil, err
+				}
+				return e.instantiateUserErrorClass(class, []runtime.Value{message})
+			}
 			args, err := e.evalCallArguments(call, env)
 			if err != nil {
 				return nil, err
 			}
 			return e.instantiateUserErrorClass(class, args)
+		}
+		for _, callArg := range call.Arguments {
+			if callArg.Spread {
+				args, err := e.evalCallArguments(call, env)
+				if err != nil {
+					return nil, err
+				}
+				return e.instantiateClassWithBindings(class, args, nil)
+			}
+		}
+		if len(call.Arguments) > 1 {
+			return nil, fmt.Errorf("%s expects zero or one argument", class.Name)
 		}
 		msg := ""
 		for _, callArg := range call.Arguments {
@@ -1187,26 +1410,6 @@ func (e *Evaluator) instantiateClassFromCall(class *runtime.Class, call *ast.Cal
 		return runtime.Error{Class: class.Name, Message: msg, Parents: declaredErrorParents(class)}, nil
 	}
 	instance := &runtime.Instance{Class: class, Fields: map[string]runtime.Value{}}
-	// Inherit type bindings from the parent class's declaration (e.g.
-	// `class Sub extends Base<string>` propagates {T: "string"} through
-	// the parent chain). Done first so explicit declaration annotations
-	// and constructor-argument inference below can override.
-	for c := class; c != nil; c = c.Parent {
-		if c.Parent == nil || len(c.ParentArguments) == 0 || len(c.Parent.TypeParameters) == 0 {
-			continue
-		}
-		if instance.TypeBindings == nil {
-			instance.TypeBindings = map[string]string{}
-		}
-		for i, name := range c.Parent.TypeParameters {
-			if i >= len(c.ParentArguments) {
-				break
-			}
-			if _, exists := instance.TypeBindings[name]; !exists {
-				instance.TypeBindings[name] = c.ParentArguments[i]
-			}
-		}
-	}
 	// Pre-populate type bindings from the call site's explicit type arguments
 	// (e.g. `Repository<Dog>(...)`); failing that, fall back to the declared
 	// LHS annotation (e.g. `Box<int> b = Box(...)`). Either path takes
@@ -1302,7 +1505,11 @@ func (e *Evaluator) applyAutoParentConstructor(instance *runtime.Instance, const
 	if instance == nil || instance.Class == nil || instance.Class.Parent == nil {
 		return nil
 	}
-	if evaluatorContainsParentConstructorCall(constructor.Body) {
+	body := constructor.Body
+	if constructor.OriginalBody != nil {
+		body = constructor.OriginalBody
+	}
+	if evaluatorContainsParentConstructorCall(body) {
 		return nil
 	}
 	// The implicit parent call belongs to the child constructor, so traces show its frame.
@@ -1345,12 +1552,7 @@ func (e *Evaluator) constructInherited(instance *runtime.Instance, class *runtim
 }
 
 func (e *Evaluator) runAncestorConstructor(instance *runtime.Instance, parent *runtime.Class, parentConstructor runtime.Function) error {
-	if instance.LockedFields == nil {
-		instance.LockedFields = map[string]bool{}
-	}
-	// Share LockedFields with the throwaway so grandparent locks land on the real instance.
-	throwaway := &runtime.Instance{Class: parent, Fields: instance.Fields, LockedFields: instance.LockedFields, TypeBindings: instance.TypeBindings}
-	if err := e.applyAutoParentConstructor(throwaway, parentConstructor); err != nil {
+	if err := e.applyAncestorAutoParent(instance, parent, parentConstructor); err != nil {
 		return err
 	}
 	if _, err := e.applyFunctionWithThis(parentConstructor, nil, instance); err != nil {
@@ -1360,6 +1562,16 @@ func (e *Evaluator) runAncestorConstructor(instance *runtime.Instance, parent *r
 		instance.LockField(f)
 	}
 	return nil
+}
+
+// applyAncestorAutoParent runs the automatic parent constructor of an ancestor's constructor on behalf of instance.
+func (e *Evaluator) applyAncestorAutoParent(instance *runtime.Instance, ancestor *runtime.Class, constructor runtime.Function) error {
+	if instance.LockedFields == nil {
+		instance.LockedFields = map[string]bool{}
+	}
+	// Share LockedFields with the throwaway so grandparent locks land on the real instance.
+	throwaway := &runtime.Instance{Class: ancestor, Fields: instance.Fields, LockedFields: instance.LockedFields, TypeBindings: instance.TypeBindings}
+	return e.applyAutoParentConstructor(throwaway, constructor)
 }
 
 func evaluatorContainsParentConstructorCall(block *ast.BlockStatement) bool {
@@ -1542,38 +1754,51 @@ func (e *Evaluator) applyFieldDecorators(class *runtime.Class, name string, valu
 			if declEnv == nil {
 				declEnv = env
 			}
-			for i := len(field.Decorators) - 1; i >= 0; i-- {
-				dec := field.Decorators[i]
-				if dec.Name == nil {
-					continue
-				}
-				decoratorValue, found := declEnv.Get(dec.Name.Value)
-				if !found && e.globalClasses != nil {
-					if v, ok := envOrGlobalFunc(declEnv, dec.Name.Value); ok {
-						decoratorValue = v
-						found = true
-					}
-				}
-				if !found {
-					continue
-				}
-				callArgs := []runtime.Value{}
-				for _, arg := range dec.Arguments {
-					v, err := e.evalExpression(arg.Value, declEnv)
-					if err != nil {
-						return nil, fmt.Errorf("field decorator @%s: %w", dec.Name.Value, err)
-					}
-					callArgs = append(callArgs, v)
-				}
-				callArgs = append(callArgs, value)
-				result, err := e.applyCallableNoCall(decoratorValue, callArgs)
-				if err != nil {
-					return nil, err
-				}
-				value = result
-			}
-			return value, nil
+			return e.runFieldDecorators(field.Decorators, declEnv, value)
 		}
+	}
+	return value, nil
+}
+
+// applyStaticFieldDecorators runs the write barrier of owner's static field name in owner's declaring scope.
+func (e *Evaluator) applyStaticFieldDecorators(owner *runtime.Class, name string, value runtime.Value) (runtime.Value, error) {
+	decorators := owner.StaticFieldDecorators[name]
+	if len(decorators) == 0 || owner.Env == nil {
+		return value, nil
+	}
+	return e.runFieldDecorators(decorators, owner.Env, value)
+}
+
+func (e *Evaluator) runFieldDecorators(decorators []ast.Decorator, declEnv *runtime.Environment, value runtime.Value) (runtime.Value, error) {
+	for i := len(decorators) - 1; i >= 0; i-- {
+		dec := decorators[i]
+		if dec.Name == nil {
+			continue
+		}
+		decoratorValue, found := declEnv.Get(dec.Name.Value)
+		if !found && e.globalClasses != nil {
+			if v, ok := envOrGlobalFunc(declEnv, dec.Name.Value); ok {
+				decoratorValue = v
+				found = true
+			}
+		}
+		if !found {
+			continue
+		}
+		callArgs := []runtime.Value{}
+		for _, arg := range dec.Arguments {
+			v, err := e.evalExpression(arg.Value, declEnv)
+			if err != nil {
+				return nil, fmt.Errorf("field decorator @%s: %w", dec.Name.Value, err)
+			}
+			callArgs = append(callArgs, v)
+		}
+		callArgs = append(callArgs, value)
+		result, err := e.applyCallableNoCall(decoratorValue, callArgs)
+		if err != nil {
+			return nil, err
+		}
+		value = result
 	}
 	return value, nil
 }
@@ -1628,6 +1853,14 @@ func (e *Evaluator) initializeFields(instance *runtime.Instance, class *runtime.
 				return err
 			}
 			value = evaluated
+			if len(field.Decorators) > 0 && class.Env != nil {
+				if value, err = e.runFieldDecorators(field.Decorators, class.Env, value); err != nil {
+					return err
+				}
+				if err := checkFieldWrite(instance, field.Name, value); err != nil {
+					return err
+				}
+			}
 		}
 		instance.Fields[field.Name] = value
 	}
@@ -1708,9 +1941,13 @@ func lookupMethodOverloads(class *runtime.Class, name string) []runtime.Function
 // subclass in another module that writes `eg.State` overrides a parent
 // method that wrote `State`.
 func functionParameterSignatureKey(fn runtime.Function) string {
-	parts := make([]string, 0, len(fn.Parameters))
-	for _, param := range fn.Parameters {
-		parts = append(parts, canonicalTypeKey(param.Type, fn.Env))
+	params, env := fn.Parameters, fn.Env
+	if fn.OriginalEnv != nil {
+		params, env = fn.OriginalParameters, fn.OriginalEnv
+	}
+	parts := make([]string, 0, len(params))
+	for _, param := range params {
+		parts = append(parts, canonicalTypeKey(param.Type, env))
 	}
 	return strings.Join(parts, ",")
 }
@@ -1740,8 +1977,7 @@ func canonicalTypeKey(typ *ast.TypeRef, env *runtime.Environment) string {
 	return out.String()
 }
 
-// nominalTypeKey names a class or interface by identity, however it is
-// spelled where the signature was written; any other name by its spelling.
+// An unresolvable qualified name is an expanded alias target, already module-canonical.
 func nominalTypeKey(name string, env *runtime.Environment) string {
 	if env != nil {
 		var value runtime.Value
@@ -1756,10 +1992,19 @@ func nominalTypeKey(name string, env *runtime.Environment) string {
 		}
 		switch nominal := value.(type) {
 		case *runtime.Class:
+			if nominal.DefinitionModule != "" {
+				return "type:" + nominal.DefinitionModule + "." + nominal.Name
+			}
 			return fmt.Sprintf("class@%p", nominal)
 		case *runtime.Interface:
+			if nominal.Module != "" {
+				return "type:" + nominal.Module + "." + nominal.Name
+			}
 			return fmt.Sprintf("interface@%p", nominal)
 		}
+	}
+	if _, _, qualified := cutLastDot(name); qualified {
+		return "type:" + name
 	}
 	return strings.ToLower(name)
 }
@@ -1773,18 +2018,34 @@ func lookupStaticMethod(class *runtime.Class, name string) (runtime.Function, bo
 }
 
 func lookupStaticMethodOverloads(class *runtime.Class, name string) []runtime.Function {
+	var methods []runtime.Function
+	seen := map[string]bool{}
 	for current := class; current != nil; current = current.Parent {
-		methods, ok := current.StaticMethods[strings.ToLower(name)]
-		if ok {
-			return methods
+		for _, method := range current.StaticMethods[strings.ToLower(name)] {
+			key := functionParameterSignatureKey(method)
+			if !seen[key] {
+				seen[key] = true
+				methods = append(methods, method)
+			}
 		}
+	}
+	return methods
+}
+
+// staticViaInstanceError names a static member reached through an instance of class, or returns nil.
+func staticViaInstanceError(class *runtime.Class, name string, write bool) error {
+	if _, ok := lookupStaticValue(class, name); ok {
+		return errors.New(native.StaticViaInstanceMessage(class.Name, name, true, write))
+	}
+	if len(lookupStaticMethodOverloads(class, name)) > 0 {
+		return errors.New(native.StaticViaInstanceMessage(class.Name, name, false, write))
 	}
 	return nil
 }
 
 func lookupStaticValue(class *runtime.Class, name string) (runtime.Value, bool) {
 	for current := class; current != nil; current = current.Parent {
-		value, ok := current.StaticValues[name]
+		value, ok := current.StaticValue(name)
 		if ok {
 			return value, true
 		}
@@ -2045,4 +2306,31 @@ func decoratorCallError(cause error, prefix string) error {
 		class, message = thrown.value.Class, thrown.value.Message
 	}
 	return runtime.ClassifiedError{Class: class, Message: prefix + message}
+}
+
+// mostDerivedOverload breaks a tie among applicable methods in favour of the one declared on the most-derived class; -1 when that leaves no single winner.
+func mostDerivedOverload(matches []runtime.Function) int {
+	if len(matches) < 2 {
+		return -1
+	}
+	pick, best, tied := -1, -1, false
+	for i, fn := range matches {
+		if fn.OwnerClass == nil {
+			return -1
+		}
+		depth := 0
+		for c := fn.OwnerClass.Parent; c != nil; c = c.Parent {
+			depth++
+		}
+		switch {
+		case depth > best:
+			pick, best, tied = i, depth, false
+		case depth == best:
+			tied = true
+		}
+	}
+	if tied {
+		return -1
+	}
+	return pick
 }

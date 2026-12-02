@@ -1,0 +1,53 @@
+/**
+ * @title Inherited overload errors name the receiver
+ * @summary When every overload of a method is inherited, an ambiguous or
+ *          unmatched call names the receiver's class, not the class that
+ *          declared the overloads.
+ */
+import test;
+
+class Same {
+    func amb(int a, any b): string {
+        return "ia";
+    }
+    func amb(any a, int b): string {
+        return "ai";
+    }
+    func one(string s): string {
+        return "s";
+    }
+    func one(bool b): string {
+        return "b";
+    }
+}
+
+class SameChild extends Same {}
+
+class Grand extends SameChild {}
+
+class InheritedOverloadReceiverLabelTest extends test.Test {
+    func message(func f): string {
+        try {
+            f();
+        } catch (Error e) {
+            return e.message;
+        }
+        return "no error";
+    }
+
+    @test
+    func errorsNameTheReceiver(): void {
+        for (any receiver in [Same(), SameChild(), Grand()]) {
+            string name = "${typeof(receiver)}";
+            this.assertEquals("ambiguous overload for " + name + ".amb", this.message(func(): any {
+                return receiver.amb(1, 1);
+            }));
+            this.assertEquals("no matching overload for " + name + ".one", this.message(func(): any {
+                return receiver.one(1.5f);
+            }));
+            this.assertEquals("no matching overload for " + name + ".one", this.message(func(): any {
+                return receiver.one(s: 1.5f);
+            }));
+        }
+    }
+}

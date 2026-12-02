@@ -87,7 +87,7 @@ export func main(list<string> args): void {
 		return string(out)
 	}
 
-	const want = "parent=BaseCtl\nifaces=[\"Named\", \"Greeter\"]\ndir=[\"KIND\", \"extra\", \"greet\", \"mkbase\", \"name\", \"shared\"]\n"
+	const want = "parent=BaseCtl\nifaces=[\"Named\", \"Greeter\"]\ndir=[\"KIND\", \"extra\", \"greet\", \"mkBase\", \"name\", \"shared\"]\n"
 	if cold := run("cold VM", entryPath); cold != want {
 		t.Fatalf("cold VM: got %q, want %q", cold, want)
 	}

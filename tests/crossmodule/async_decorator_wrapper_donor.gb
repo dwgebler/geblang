@@ -1,0 +1,60 @@
+module async_decorator_wrapper_donor;
+
+export class AsyncBound {
+    any next;
+
+    func AsyncBound(any next) { this.next = next; }
+
+    async func call(int x): int { return await (this.next)(x) + 1; }
+}
+
+export class SyncBound {
+    any next;
+
+    func SyncBound(any next) { this.next = next; }
+
+    func call(int x): int { return await (this.next)(x) + 2; }
+}
+
+export class VariadicBound {
+    any next;
+
+    func VariadicBound(any next) { this.next = next; }
+
+    async func call(any ...args): any { return await (this.next)(...args); }
+}
+
+export class Replacement {
+    static async func wrap(int x): int { return x * 100; }
+}
+
+export func boundAsync(any next): any { return AsyncBound(next).call; }
+
+export func boundSync(any next): any { return SyncBound(next).call; }
+
+export func boundVariadic(any next): any { return VariadicBound(next).call; }
+
+export func closureAsync(any next): any { return async (int x) => (await next(x)) + 3; }
+
+export func nestedAsync(any next): any {
+    async func inner(int x): int { return await next(x) + 4; }
+    return inner;
+}
+
+export func staticAsync(any next): any { return Replacement.wrap; }
+
+export class Ledger {
+    int base = 20;
+
+    @boundAsync
+    async func am(int x): int { return x + this.base; }
+
+    @closureAsync
+    async func ca(int x): int { return x + this.base; }
+
+    @boundAsync
+    static async func st(int x): int { return x + 2000; }
+}
+
+@boundAsync
+export async func donorTop(int x): int { return x + 700; }

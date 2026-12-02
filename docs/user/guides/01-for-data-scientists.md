@@ -251,6 +251,9 @@ reference, including YAML, TOML, XML, MessagePack, and schema validation.
 Geblang has no built-in plotting library. The typical handoff pattern is to
 write CSV or JSON from a frame and pass it to an external tool:
 
+Fragment: reuse `frame` from the CSV example immediately above, or provide
+another dataframe. These statements write its plotting inputs to `/tmp`.
+
 ```gb
 import io;
 import dataframe as df;

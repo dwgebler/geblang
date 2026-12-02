@@ -1,0 +1,16 @@
+import io;
+import jsonl;
+import streams;
+
+let output = streams.memory();
+let writer = jsonl.writer(output);
+writer.write({"event": "start", "ok": true});
+writer.write({"event": "finish", "ok": true});
+writer.close();
+
+let reader = jsonl.reader(output.toString());
+while (reader.hasNext()) {
+    io.println(reader.next());
+}
+reader.close();
+output.close();

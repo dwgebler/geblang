@@ -1,0 +1,12 @@
+/**
+ * @category Tests
+ * @summary geblang check MUST warn when a module-qualified decorator names a
+ *          function of that module: the qualified form is metadata only and
+ *          never calls it.
+ */
+import donors.aspect_donor as aspects;
+
+@aspects.logged
+func handler(): string {
+    return "h";
+}

@@ -164,7 +164,7 @@ func TestParityCastOperandsAcrossModulesAndWrappers(t *testing.T) {
 	dir := t.TempDir()
 	writeModule(t, dir, "castdonor", `module castdonor;
 export type Flag = bool;
-export func convert<int>(any value): any { return value as int; }
+export func convert<T>(any value): any { return value as T; }
 export class Base {
     any value;
     func Base(any value) { this.value = value as int; }
@@ -196,7 +196,7 @@ io.println([1, 2].map(func(any n): any { return n as string; }));
 func TestParityCastOperandsAcrossDispatchContexts(t *testing.T) {
 	runParity(t, `import io;
 import async;
-func castTo<int>(any value): any { return value as int; }
+func castTo<T>(any value): any { return value as T; }
 func wrap(callable next): callable {
     return func(any ...args): any { return next(...args) as string; };
 }
@@ -6173,25 +6173,6 @@ async.cancel(pending);
 `, "-1\nfalse\n1\n7\n7\nfalse\n")
 }
 
-func TestParityReflectedMethodsKeepClosestOverloadDeclaration(t *testing.T) {
-	runParityWithStdlib(t, `import reflect;
-import io;
-class Base {
-    func value(int n): string { return "base"; }
-    func inherited(): string { return "inherited"; }
-}
-class Child extends Base {
-    func value(string n): string { return "child"; }
-}
-let child = Child();
-let reflected = reflect.method(child, "value");
-io.println(reflected("x"));
-try { reflected(7); io.println("unexpected parent overload"); }
-catch (Error e) { io.println("closest declaration"); }
-io.println(reflect.method(child, "inherited")());
-`, "child\nclosest declaration\ninherited\n")
-}
-
 func TestParityNativeAndJobTimeoutsKeepDistinctParents(t *testing.T) {
 	runParityWithStdlib(t, `import jobs;
 import async;
@@ -6696,4 +6677,45 @@ try { accept<a.User>(value); } catch (TypeError error) { io.println(error.messag
 	if ev != want || vm != want {
 		t.Fatalf("nominal diagnostic: evaluator %q, VM %q, want %q", ev, vm, want)
 	}
+}
+
+func TestParityApprovedEngineDecisions(t *testing.T) {
+	donor, err := os.ReadFile("../../tests/crossmodule/engine_decisions_donor.gb")
+	if err != nil {
+		t.Fatal(err)
+	}
+	source, err := os.ReadFile("../../tests/crossmodule/engine_decisions_probe.gb")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	writeModule(t, dir, "engine_decisions_donor", string(donor))
+	writeModule(t, dir, "engine_decisions_probe", string(source))
+	t.Run("entry", func(t *testing.T) {
+		runParityModulesDir(t, dir, strings.Replace(string(source), "module engine_decisions_probe;", "", 1)+"\nverify();", "engine-decisions-ok\n")
+	})
+	t.Run("imported", func(t *testing.T) {
+		runParityModulesDir(t, dir, "import engine_decisions_probe; engine_decisions_probe.verify();", "engine-decisions-ok\n")
+	})
+}
+
+func TestParityAsyncCallsInTypedTaskContexts(t *testing.T) {
+	dir := t.TempDir()
+	for _, name := range []string{"async_task_context_donor", "async_task_context_probe"} {
+		source, err := os.ReadFile("../../tests/crossmodule/" + name + ".gb")
+		if err != nil {
+			t.Fatal(err)
+		}
+		writeModule(t, dir, name, string(source))
+	}
+	source, err := os.ReadFile("../../tests/crossmodule/async_task_context_probe.gb")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Run("entry", func(t *testing.T) {
+		runParityModulesDir(t, dir, strings.Replace(string(source), "module async_task_context_probe;", "", 1)+"\nverify();", "async-task-context-ok\n")
+	})
+	t.Run("imported", func(t *testing.T) {
+		runParityModulesDir(t, dir, "import async_task_context_probe; async_task_context_probe.verify();", "async-task-context-ok\n")
+	})
 }

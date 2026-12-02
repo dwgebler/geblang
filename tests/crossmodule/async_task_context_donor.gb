@@ -1,0 +1,22 @@
+module async_task_context_donor;
+
+export async func value(int number): int {
+    return number;
+}
+
+export async func choose(int number): int {
+    return number;
+}
+
+export async func choose(string number): string {
+    return number;
+}
+
+export class Base {
+    async func inherited(int number): int {
+        return number;
+    }
+    static async func staticValue(int number): int {
+        return number;
+    }
+}

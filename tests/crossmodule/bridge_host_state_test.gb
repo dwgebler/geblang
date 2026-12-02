@@ -1,0 +1,193 @@
+/**
+ * @title Bridged calls from tasks never borrow another call's receiver
+ * @summary A decorated method's original body, kept by an imported
+ *          decorator and called later from a task that has no receiver,
+ *          fails for want of one even while another decorated call is in
+ *          flight, whether the task calls it directly, through a function
+ *          in a third module, or through a function or closure the
+ *          decorated call handed over.
+ */
+import test;
+import async.channel as ch;
+from bridge_host_state_donor import keep, wrap, stash, invokeSaved, direct, hosted, directOnce, hostedOnce;
+from bridge_host_state_donor import stashLatest, stashedCall, stashedNamedCall, stashedOnce;
+from bridge_host_state_gen_donor import twice, later;
+
+class Scaler {
+    int id;
+
+    func Scaler(int id) {
+        this.id = id;
+    }
+
+    @twice
+    func scaled(int x): int {
+        return x + this.id;
+    }
+
+    func values(int n): generator<int> {
+        for (i in range(0, n)) {
+            yield this.scaled(i);
+        }
+    }
+}
+
+class Acc {
+    int id;
+
+    func Acc(int id) {
+        this.id = id;
+    }
+
+    @keep
+    func m(int x): int {
+        return x + this.id;
+    }
+
+    @wrap
+    func parkDirect(any go, any done): any {
+        go.send(1);
+        return done.recv();
+    }
+
+    @wrap
+    func parkHosted(any go, any done): any {
+        stash(invokeSaved);
+        go.send(1);
+        return done.recv();
+    }
+
+    @wrap
+    func parkStashed(any go, any done): any {
+        stashLatest(invokeSaved);
+        go.send(1);
+        return done.recv();
+    }
+
+    @wrap
+    func parkStashedClosure(any go, any done): any {
+        stashLatest((int x) => invokeSaved(x));
+        go.send(1);
+        return done.recv();
+    }
+
+    @wrap
+    func parkStashedOwnClosure(any go, any done): any {
+        stashLatest((int x) => x + this.id);
+        go.send(1);
+        return done.recv();
+    }
+}
+
+class BridgeHostStateTest extends test.Test {
+    @test
+    func directCallFromTaskHasNoReceiver(): void {
+        let a = Acc(5);
+        this.assertEquals(6, a.m(1));
+        let go = ch.Channel<int>(1);
+        let done = ch.Channel<string>(1);
+        let t = direct(go, done);
+        this.assertEquals("err", a.parkDirect(go, done));
+        await t;
+    }
+
+    @test
+    func hostedCallFromTaskHasNoReceiver(): void {
+        let a = Acc(5);
+        this.assertEquals(6, a.m(1));
+        let go = ch.Channel<int>(1);
+        let done = ch.Channel<string>(1);
+        let t = hosted(go, done);
+        this.assertEquals("err", a.parkHosted(go, done));
+        await t;
+    }
+
+    @test
+    func stashedFunctionCalledFromTaskHasNoReceiver(): void {
+        let a = Acc(5);
+        this.assertEquals(6, a.m(1));
+        let go = ch.Channel<int>(1);
+        let done = ch.Channel<string>(1);
+        let t = stashedCall(go, done);
+        this.assertEquals("err", a.parkStashed(go, done));
+        await t;
+        t = stashedNamedCall(go, done);
+        this.assertEquals("err", a.parkStashed(go, done));
+        await t;
+    }
+
+    @test
+    func stashedClosureCalledFromTaskHasNoReceiver(): void {
+        let a = Acc(5);
+        this.assertEquals(6, a.m(1));
+        let go = ch.Channel<int>(1);
+        let done = ch.Channel<string>(1);
+        let t = stashedCall(go, done);
+        this.assertEquals("err", a.parkStashedClosure(go, done));
+        await t;
+    }
+
+    @test
+    func stashedClosureKeepsItsCapturedReceiver(): void {
+        let a = Acc(5);
+        let go = ch.Channel<int>(1);
+        let done = ch.Channel<string>(1);
+        let t = stashedCall(go, done);
+        this.assertEquals("got 6", a.parkStashedOwnClosure(go, done));
+        await t;
+    }
+
+    @test
+    func manyStashedCallsFromTasksDuringDecoratedCalls(): void {
+        let a = Acc(5);
+        stashLatest(invokeSaved);
+        let tasks = [];
+        for (i in range(1, 60)) {
+            tasks.push(stashedOnce());
+            this.assertEquals(i + 5, a.m(i));
+        }
+        let errs = 0;
+        for (t in tasks) {
+            if ((await t) == "err") {
+                errs = errs + 1;
+            }
+        }
+        this.assertEquals(60, errs);
+    }
+
+    @test
+    func manyTasksDuringDecoratedCalls(): void {
+        let a = Acc(5);
+        stash(invokeSaved);
+        let tasks = [];
+        for (i in range(1, 60)) {
+            tasks.push(directOnce());
+            tasks.push(hostedOnce());
+            this.assertEquals(i + 5, a.m(i));
+        }
+        let errs = 0;
+        for (t in tasks) {
+            if ((await t) == "err") {
+                errs = errs + 1;
+            }
+        }
+        this.assertEquals(120, errs);
+    }
+
+    @test
+    func tasksCallDecoratedMethodWhileGeneratorRuns(): void {
+        let s = Scaler(1000);
+        let tasks = [];
+        let sum = 0;
+        for (v in s.values(40)) {
+            tasks.push(later(s.scaled, v));
+            sum = sum + v;
+        }
+        let total = 0;
+        for (t in tasks) {
+            total = total + (await t);
+        }
+        this.assertEquals(83640, sum);
+        this.assertEquals(249280, total);
+    }
+}

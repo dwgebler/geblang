@@ -1,0 +1,57 @@
+/**
+ * @title A magic write does not hide the magic read of the same name
+ * @summary Writing an undeclared name through __set and then reading it
+ *          calls __get, including compound assignment, increments,
+ *          subclasses and a repeated call site.
+ */
+import test;
+
+class Fixed {
+    func __set(string n, any v): void {}
+    func __get(string n): any { return 3; }
+}
+
+class Bag {
+    dict<string, any> store = {};
+
+    func __set(string n, any v): void { this.store[n] = v; }
+    func __get(string n): any { return this.store[n] ?? -1; }
+    func __call(string n, list<any> args): any { return "call:" + n; }
+}
+
+class SubBag extends Bag {}
+
+class MagicSetThenGetTest extends test.Test {
+    @test
+    func readAfterWriteCallsGet(): void {
+        let r = Fixed();
+        r.x = 5;
+        this.assertEquals(3, r.x);
+    }
+
+    @test
+    func compoundAndIncrementUseBothHooks(): void {
+        for (any b in [Bag(), SubBag()]) {
+            b.x = 5;
+            this.assertEquals(5, b.x);
+            b.x += 1;
+            this.assertEquals(6, b.x);
+            b.x++;
+            this.assertEquals(7, b.x);
+            this.assertEquals(-1, b.missing);
+            this.assertEquals("call:go", b.go(1));
+        }
+    }
+
+    @test
+    func repeatedSiteAlternatesClasses(): void {
+        list<any> seen = [];
+        for (any r in [Fixed(), Bag(), SubBag(), Fixed()]) {
+            r.y = 9;
+            seen.push(r.y);
+            r.y = 9;
+            seen.push(r.y);
+        }
+        this.assertEquals([3, 3, 9, 9, 9, 9, 3, 3], seen);
+    }
+}

@@ -10,15 +10,20 @@ STOMP, Kafka).
 `messaging.connect(opts)` returns a queue handle. The `driver` key
 selects the backend; remaining keys are validated by that backend.
 
+Configured-service example: set `AWS_ACCESS_KEY_ID` and
+`AWS_SECRET_ACCESS_KEY`, and replace the sample queue URL with your SQS queue.
+
+<!-- doctest:check -->
 ```gb
 import messaging;
+import sys;
 
 let q = messaging.connect({
     "driver":    "sqs",
     "region":    "us-east-1",
     "queueUrl":  "https://sqs.us-east-1.amazonaws.com/123456789012/orders",
-    "accessKey": env.get("AWS_ACCESS_KEY_ID"),
-    "secretKey": env.get("AWS_SECRET_ACCESS_KEY"),
+    "accessKey": sys.getenv("AWS_ACCESS_KEY_ID") as string,
+    "secretKey": sys.getenv("AWS_SECRET_ACCESS_KEY") as string,
 });
 ```
 
@@ -131,6 +136,10 @@ Backends differ in how they implement fan-out:
 `subscribe(handler)` blocks for the lifetime of the topic handle.
 Spawn it on its own task if you want to keep publishing
 concurrently:
+
+Fragment: use a connected topic from the preceding backend examples and supply
+`handleEvent(msg)`. Retain the subscriber task and close the topic during
+shutdown so its blocking subscription can finish.
 
 ```gb
 import async;

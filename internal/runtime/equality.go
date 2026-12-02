@@ -144,7 +144,7 @@ func LeafValuesEqual(left Value, right Value) (equal bool, handled bool) {
 	case *EnumDef:
 		switch rv := right.(type) {
 		case *EnumDef:
-			return sameEnumDef(leftValue, rv), true
+			return SameEnumDef(leftValue, rv), true
 		case Type:
 			return bareTypeName(leftValue.Name) == rv.Name, true
 		}
@@ -184,7 +184,7 @@ func nativeObjectsEqual(left NativeObject, right NativeObject) bool {
 }
 
 // The VM materialises enum definitions per load, so compare their declarations.
-func sameEnumDef(left, right *EnumDef) bool {
+func SameEnumDef(left, right *EnumDef) bool {
 	if left == right {
 		return true
 	}

@@ -1,0 +1,12 @@
+module static_overload_receiver_donor;
+
+export class Maker {
+    static func make(int n): string { return "int"; }
+    static func make(string s): string { return "string"; }
+}
+
+export class SubMaker extends Maker {}
+
+export func viaSub(any value): string {
+    return SubMaker.make(value);
+}

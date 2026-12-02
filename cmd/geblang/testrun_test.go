@@ -264,3 +264,21 @@ func TestVMTestCompileErrorHint(t *testing.T) {
 		t.Fatalf("non-parity error must pass through unchanged, got: %v", got)
 	}
 }
+
+func TestPrepareTestProgramRejectsModulesOnlyTheRunnerImports(t *testing.T) {
+	dir := t.TempDir()
+	cases := map[string]string{
+		"io":  "import test;\nclass T extends test.Test {\n    @test\n    func a(): void {\n        if (false) { io.println(\"x\"); }\n    }\n}\n",
+		"sys": "import test;\nclass T extends test.Test {\n    @test\n    func a(): void {\n        if (false) { sys.exit(1); }\n    }\n}\n",
+	}
+	for module, src := range cases {
+		path := filepath.Join(dir, module+"_test.gb")
+		if err := os.WriteFile(path, []byte(src), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		_, err := prepareTestProgram(path, nil, "", nil, "summary")
+		if err == nil || !strings.Contains(err.Error(), "module \""+module+"\" is used without an import") {
+			t.Fatalf("%s: want missing-import error, got %v", module, err)
+		}
+	}
+}

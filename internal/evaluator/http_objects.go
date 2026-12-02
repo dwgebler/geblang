@@ -263,12 +263,14 @@ func (e *Evaluator) httpClientObjectClasses() []*runtime.Class {
 		client := h.client
 		if v, ok := dictField(opts, "timeoutMs"); ok {
 			if ms, ok := toInt64(v); ok {
-				client = &http.Client{
-					Jar:       h.client.Jar,
-					Transport: h.client.Transport,
-					Timeout:   time.Duration(ms) * time.Millisecond,
-				}
+				configured := *h.client
+				configured.Timeout = time.Duration(ms) * time.Millisecond
+				client = &configured
 			}
+		}
+		client, err = httpClientWithRedirectOptions(client, opts, "Client.request")
+		if err != nil {
+			return nil, err
 		}
 		retry, err := httpRetryOptionsFromDict(opts)
 		if err != nil {
@@ -485,12 +487,14 @@ func (e *Evaluator) httpClientObjectClasses() []*runtime.Class {
 		client := h.client
 		if v, ok := dictField(opts, "timeoutMs"); ok {
 			if ms, ok := toInt64(v); ok {
-				client = &http.Client{
-					Jar:       h.client.Jar,
-					Transport: h.client.Transport,
-					Timeout:   time.Duration(ms) * time.Millisecond,
-				}
+				configured := *h.client
+				configured.Timeout = time.Duration(ms) * time.Millisecond
+				client = &configured
 			}
+		}
+		client, err = httpClientWithRedirectOptions(client, opts, "Client.requestAsync")
+		if err != nil {
+			return nil, err
 		}
 		return doHTTPRequestAsync(h, client, req), nil
 	}}}

@@ -13,6 +13,12 @@ Import `reflect` for runtime metadata:
 - method lookup: `method`, `staticMethod`
 - values: `typeOf`
 
+`reflect.function(name)` returns `null` for a missing export. If the requested
+export exists but is a class or another non-function value, it raises an error
+that includes the name you supplied, such as
+`reflect.function "http.Request" is class, not function`. Import aliases and
+names held in variables follow the same rule.
+
 Docblocks use `##` line comments or `/** ... */` block comments immediately
 before the declaration they describe. They are attached to functions, classes,
 interfaces, methods, static methods, constructors, and interface method
@@ -248,6 +254,9 @@ failure, and the test runner records the thrown error as a failed test.
 | `assertThrowsOf(callable, classOrName)` / `assertThrowsOf(callable, classOrName, substring)` | Fails unless the no-arg callable raises an error whose class matches (walking the parent chain); pass either a class value or a class name string |
 | `fail()` / `fail(message)` | Fails immediately |
 
+A failed assertion raises `AssertionError`, which extends `Error` but not
+`RuntimeError`.
+
 Prefer the `assert...` names in new tests. The shorter legacy names remain
 available because older examples and small scripts use them.
 
@@ -386,10 +395,16 @@ duration of the current `@test` method. The runner snapshots
 patches before each method and restores them after, so mocks
 from one test never leak into the next.
 
+<!-- doctest:check -->
 ```gb
 import test;
 import datetime;
 import crypt;
+
+func generateToken(string user): string {
+    let payload = {"user": user, "issuedAt": datetime.nowUnix()};
+    return crypt.jwtSign(payload, "test-only-secret", {"alg": "HS256"});
+}
 
 class TokenTest extends test.Test {
     @test
@@ -397,7 +412,8 @@ class TokenTest extends test.Test {
         test.mock("datetime", {"nowUnix": func(): int { return 1_700_000_000; }});
         let token = generateToken("ada");
         /* Token now embeds the mocked timestamp deterministically. */
-        this.assertTrue(token.contains("1700000000"));
+        let payload = crypt.jwtVerify(token, "test-only-secret");
+        this.assertEquals(1700000000, payload["issuedAt"]);
     }
 }
 ```

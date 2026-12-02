@@ -1,0 +1,79 @@
+/**
+ * @title Interface fields are inherited through interface extends
+ * @summary A class implementing a sub-interface gains the fields of every
+ *          ancestor interface. A field declared by more than one interface
+ *          in the chain with the same type collapses to one field, and
+ *          reflect.fields lists the inherited fields.
+ */
+import test;
+import reflect;
+
+interface Named {
+    string tag;
+}
+
+interface Titled extends Named {
+    string title;
+}
+
+interface Ranked extends Titled {
+    int rank;
+}
+
+interface AlsoNamed {
+    string tag;
+}
+
+class Person implements Titled {
+    func Person(string tag) {
+        this.tag = tag;
+        this.title = "Dr";
+    }
+}
+
+class Officer implements Ranked, AlsoNamed {
+    func Officer(any rank) {
+        this.tag = "o";
+        this.title = "Captain";
+        this.rank = rank;
+    }
+}
+
+class Cadet extends Officer {
+    func Cadet() {
+        parent(1);
+    }
+}
+
+class InterfaceFieldInheritanceTest extends test.Test {
+    func fieldNames(any cls): list<string> {
+        return reflect.fields(cls).map(func(any f): string { return f["name"] + ":" + f["type"]; });
+    }
+
+    @test
+    func parentInterfaceFieldsReachTheClass(): void {
+        let p = Person("ada");
+        this.assertEquals("ada", p.tag);
+        this.assertEquals("Dr", p.title);
+        this.assertEquals(["tag:string", "title:string"], this.fieldNames(Person));
+    }
+
+    @test
+    func deeperChainsAndDuplicatesCollapse(): void {
+        let o = Officer(3);
+        this.assertEquals(3, o.rank);
+        this.assertEquals("o", o.tag);
+        this.assertEquals(["rank:int", "tag:string", "title:string"], this.fieldNames(Officer));
+        this.assertEquals("Captain", Cadet().title);
+    }
+
+    @test
+    func inheritedFieldsKeepTheirTypes(): void {
+        try {
+            Officer("x");
+            this.fail("expected a TypeError");
+        } catch (TypeError e) {
+            this.assertEquals("cannot assign string to int field Officer.rank", e.message);
+        }
+    }
+}

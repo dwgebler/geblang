@@ -1,0 +1,115 @@
+import io;
+
+# Every alias of a list shares one store: assignment, parameters, returns,
+# fields, captures, nested elements, generators and tasks.
+
+class Holder {
+    list<int> items;
+
+    func Holder(list<int> items) {
+        this.items = items;
+    }
+
+    func add(int v) {
+        this.items.push(v);
+    }
+}
+
+func addTo(list<int> xs, int v) {
+    xs.push(v);
+}
+
+func same(list<int> xs): list<int> {
+    return xs;
+}
+
+func clear(list<int> xs) {
+    while (xs.length() > 0) {
+        xs.pop();
+    }
+}
+
+func reorder(list<int> xs) {
+    xs.sort();
+    xs.reverse();
+}
+
+func each(list<int> xs): generator<int> {
+    for (x in xs) {
+        yield x;
+    }
+}
+
+async func grow(list<int> xs): int {
+    xs.push(99);
+    return xs.length();
+}
+
+func total(int... nums): int {
+    int sum = 0;
+    for (n in nums) {
+        sum = sum + n;
+    }
+    nums.push(1000);
+    return sum + nums.length();
+}
+
+export func main() {
+    list<int> a = [1];
+    list<int> b = a;
+    b.push(2);
+    io.println(a);
+
+    addTo(a, 3);
+    io.println(b);
+
+    list<int> c = same(a);
+    c[0] = 10;
+    io.println(a);
+
+    Holder h = Holder(a);
+    h.add(4);
+    a.push(5);
+    io.println(h.items);
+    io.println(a);
+
+    let appendTo = func(int v) { a.push(v); };
+    appendTo(6);
+    io.println(b);
+
+    list<list<int>> grid = [a, [7]];
+    grid[0].push(8);
+    grid[1].push(9);
+    io.println(a);
+    io.println(grid);
+
+    list<int> inner = grid[1];
+    inner.removeAt(0);
+    io.println(grid);
+
+    reorder(b);
+    io.println(a);
+
+    int seen = 0;
+    for (x in each(a)) {
+        seen = seen + x;
+    }
+    io.println(seen);
+
+    io.println(await grow(a));
+    io.println(b.length());
+
+    list<int> spread = [1, 2, 3];
+    io.println(total(...spread));
+    io.println(spread);
+    io.println(total(4, 5));
+
+    clear(c);
+    io.println(a);
+    io.println(h.items.isEmpty());
+
+    list<int> copy = b.reversed();
+    copy.push(1);
+    io.println(b);
+    io.println(copy);
+}

@@ -2,7 +2,6 @@ package bytecode
 
 import (
 	"geblang/internal/ast"
-	"geblang/internal/runtime"
 	"strings"
 )
 
@@ -30,7 +29,7 @@ func (c *Compiler) instanceofExactTarget(rt *ast.TypeRef) (string, bool) {
 		return "", false
 	}
 	name := rt.Name
-	if runtime.IsBuiltinTypeName(name) {
+	if ast.IsBuiltinTypeName(name) && name == strings.ToLower(name) {
 		return "", false
 	}
 	if alias, member, ok := strings.Cut(name, "."); ok {

@@ -1,0 +1,61 @@
+/**
+ * @title Overrides decorated with variadic wrappers
+ * @summary A subclass override decorated with a wrapper that takes
+ * `any ...args` replaces the parent method it overrides, so calls dispatch
+ * to the wrapper instead of failing as ambiguous.
+ */
+import test;
+import variadic_wrapper_override_donor as donor;
+from variadic_wrapper_override_donor import wrap;
+
+class Local {
+    func m1(): string { return "l1"; }
+    func m3(int x): string { return "li:${x}"; }
+    func m3(string x): string { return "ls:${x}"; }
+}
+
+class LocalChild extends Local {
+    @wrap
+    func m1(): string { return "c1"; }
+    @wrap
+    func m3(int x): string { return "ci:${x}"; }
+    @wrap
+    func m3(string x): string { return "cs:${x}"; }
+}
+
+class Remote extends donor.Base {
+    @wrap
+    func m1(): string { return "r1"; }
+    @wrap
+    func m2(int x): string { return "r2:${x}"; }
+}
+
+class RemoteGrandchild extends Remote {}
+
+class VariadicWrapperOverrideTest extends test.Test {
+    @test
+    func sameModuleOverride(): void {
+        this.assertEquals("w(c1)", LocalChild().m1());
+        Local asParent = LocalChild();
+        this.assertEquals("w(c1)", asParent.m1());
+    }
+
+    @test
+    func decoratedOverloadsKeepTheirSignatures(): void {
+        this.assertEquals("w(ci:1)", LocalChild().m3(1));
+        this.assertEquals("w(cs:s)", LocalChild().m3("s"));
+    }
+
+    @test
+    func crossModuleParentOverride(): void {
+        this.assertEquals("w(r1)", Remote().m1());
+        this.assertEquals("w(r2:3)", Remote().m2(3));
+        this.assertEquals("ai:4", Remote().m3(4));
+    }
+
+    @test
+    func inheritedDecoratedOverride(): void {
+        this.assertEquals("w(r1)", RemoteGrandchild().m1());
+        this.assertEquals("w(r2:5)", RemoteGrandchild().m2(5));
+    }
+}

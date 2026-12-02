@@ -69,7 +69,7 @@ class GenericDeclarationsTest extends test.Test {
             closureRet<string>([1]);
         } catch (TypeError e) {
             threw = true;
-            this.assertEquals("<closure> expects list<T> return, got list<int>", e.message);
+            this.assertEquals("<closure> expects list<string> return, got list<int>", e.message);
         }
         this.assertTrue(threw);
         threw = false;

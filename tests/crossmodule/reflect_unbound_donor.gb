@@ -1,0 +1,16 @@
+module reflect_unbound_donor;
+
+/** Adds one. */
+export func inc(int x): int { return x + 1; }
+
+export func pick(int x): string { return "int ${x}"; }
+export func pick(string x): string { return "string ${x}"; }
+
+export class Counter {
+    int base = 10;
+
+    /** Adds to base. */
+    func add(int n, int extra = 0): int { return this.base + n + extra; }
+
+    static func make(int n): int { return n * 2; }
+}

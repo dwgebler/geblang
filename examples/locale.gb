@@ -1,0 +1,29 @@
+import datetime;
+import i18n;
+import io;
+import locale;
+
+io.println(locale.formatNumber(12345.67, "de"));
+io.println(locale.formatCurrency(1234.5, "EUR", "fr"));
+io.println(
+    locale.formatDate(
+        datetime.Instant("2024-07-04T23:30:00Z"),
+        "en-GB",
+        "full",
+        "Europe/London"
+    )
+);
+
+let messages = {
+    "en": {
+        "greeting": "Hello, {name}!",
+        "files": {"one": "{count} file", "other": "{count} files"},
+    },
+    "fr": {
+        "greeting": "Bonjour, {name}!",
+        "files": {"one": "{count} fichier", "other": "{count} fichiers"},
+    },
+};
+let translator = i18n.catalog(messages, "fr-CA");
+io.println(translator.text("greeting", {"name": "Ada"}));
+io.println(translator.plural("files", 2));

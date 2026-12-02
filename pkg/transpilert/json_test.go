@@ -14,6 +14,30 @@ func TestJSONStringifyKeepsInsertionOrderNoSpaces(t *testing.T) {
 	}
 }
 
+func TestJSONStringifyOptions(t *testing.T) {
+	d := NewOrderedDict[string, any]()
+	d.Set("b", NewList([]any{int64(1)}))
+	d.Set("a", NewOrderedDict[string, any]())
+	sortOpts := NewOrderedDict[string, bool]()
+	sortOpts.Set("sortKeys", true)
+	if got := JSONStringify(d, sortOpts); got != `{"a":{},"b":[1]}` {
+		t.Errorf("sortKeys = %q", got)
+	}
+	indentOpts := NewOrderedDict[string, int64]()
+	indentOpts.Set("indent", 2)
+	if got := JSONStringify(d, indentOpts); got != "{\n  \"b\": [\n    1\n  ],\n  \"a\": {}\n}" {
+		t.Errorf("indent = %q", got)
+	}
+	bad := NewOrderedDict[string, int64]()
+	bad.Set("indent", 17)
+	defer func() {
+		if recover() == nil {
+			t.Error("indent 17 must panic")
+		}
+	}()
+	JSONStringify(d, bad)
+}
+
 func TestJSONStringifyScalars(t *testing.T) {
 	cases := []struct {
 		v    any
@@ -23,7 +47,7 @@ func TestJSONStringifyScalars(t *testing.T) {
 		{true, "true"},
 		{nil, "null"},
 		{"a\"b\n", `"a\"b\n"`},
-		{[]int64{1, 2}, "[1,2]"},
+		{NewList([]int64{1, 2}), "[1,2]"},
 		{big.NewRat(7, 2), "3.5"},
 		{[]byte("abc"), `"YWJj"`},
 	}

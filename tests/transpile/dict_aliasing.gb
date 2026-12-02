@@ -1,0 +1,66 @@
+import io;
+
+# Dicts, and lists held in dicts or any values, share one store per value.
+
+class Registry {
+    dict<string, list<int>> groups = {};
+
+    func add(string name, int v) {
+        if (!this.groups.hasKey(name)) {
+            this.groups[name] = [];
+        }
+        this.groups[name].push(v);
+    }
+}
+
+func tag(dict<string, int> d, string k) {
+    d[k] = d.length();
+}
+
+func lists(): dict<string, list<int>> {
+    return {"a": [1]};
+}
+
+export func main() {
+    dict<string, int> d = {"x": 1};
+    dict<string, int> e = d;
+    e["y"] = 2;
+    tag(d, "z");
+    io.println(d);
+    e.delete("x");
+    io.println(d);
+
+    Registry r = Registry();
+    r.add("odd", 1);
+    r.add("odd", 3);
+    list<int> odds = r.groups["odd"];
+    odds.push(5);
+    io.println(r.groups);
+
+    dict<string, list<int>> ls = lists();
+    list<int> first = ls["a"];
+    first.push(2);
+    ls["a"].push(3);
+    io.println(first);
+
+    list<int> nums = [1, 2, 3];
+    any boxed = nums;
+    boxed[0] = 100;
+    io.println(nums);
+    io.println(boxed.length());
+    nums.push(4);
+    io.println(boxed);
+
+    let snapshot = func(): int { return nums.length(); };
+    nums.pop();
+    io.println(snapshot());
+
+    list<dict<string, int>> rows = [d];
+    rows[0]["w"] = 9;
+    io.println(d);
+
+    dict<string, any> nested = {"items": nums};
+    list<any> again = nested["items"] as list<any>;
+    again.push(7);
+    io.println(nums);
+}

@@ -1,12 +1,11 @@
 # systemd Integration (`clib.systemd`)
 
-> **Linux only.** This module dlopens libsystemd and will throw at
-> import time on systems where the library is absent.
+> **Linux only.** Calling a function loads libsystemd. The call fails if the
+> library is absent or has not been allowed through FFI permissions.
 
-`import clib.systemd as systemd;` provides two things: the sd_notify
-readiness protocol (READY, WATCHDOG, STATUS) and structured journald
-logging. Together these are the standard integration points for a
-long-running process managed by systemd.
+`import clib.systemd as systemd;` lets a service tell systemd when it is ready,
+send watchdog updates and set its status text. It also writes structured
+messages to the systemd journal (journald).
 
 The module uses the FFI layer so the `ffi` capability must be enabled.
 
@@ -87,8 +86,11 @@ systemd.status("migration complete");
 
 ## Structured journal logging
 
+<!-- doctest:check -->
 ```gb
 import clib.systemd as systemd;
+
+string requestId = "request-42";
 
 systemd.journal("request handled", {
     "PRIORITY":          "6",

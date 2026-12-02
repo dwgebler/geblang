@@ -1,0 +1,20 @@
+/**
+ * @category Tests
+ * @summary geblang check MUST flag a mismatched constructor argument inside a
+ * return expression.
+ */
+class Box<T> {
+    T v;
+
+    func Box(T v) {
+        this.v = v;
+    }
+}
+
+class Wrap {
+    func Wrap(Box<string> b) {}
+}
+
+func build(): Wrap {
+    return Wrap(Box<int>(1));
+}

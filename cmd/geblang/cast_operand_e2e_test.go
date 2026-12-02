@@ -14,7 +14,7 @@ func TestCastTargetsAcrossCachedAndBuiltExecution(t *testing.T) {
 		"geblang.yaml": "name: castapp\nversion: 0.0.0\n",
 		"donor.gb": `module donor;
 export type Flag = bool;
-export func convert<int>(any value): any { return value as int; }
+export func convert<T>(any value): any { return value as T; }
 export class Base {
     any value;
     func Base(any value) { this.value = value as int; }

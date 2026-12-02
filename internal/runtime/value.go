@@ -279,11 +279,16 @@ type dictHeader struct {
 	data    *dictData
 	Entries map[string]DictEntry
 	Order   *[]string
-	// keyState caches HasOnlyStringKeys for Entries-backed dicts; shared by header copies of the same map.
-	keyState *atomic.Int32
-	Frozen   bool
+	// legacy caches key facts for Entries-backed dicts; shared by header copies of the same map.
+	legacy *dictLegacyState
+	Frozen bool
 	// ElementTypes remains view-local; backing constraints live in the shared store.
 	ElementTypes []string
+}
+
+type dictLegacyState struct {
+	keys   atomic.Int32
+	sorted atomic.Pointer[[]string]
 }
 
 func NewDict() Dict {
@@ -298,7 +303,7 @@ const (
 )
 
 func DictFromEntries(entries map[string]DictEntry, order *[]string) Dict {
-	return Dict{&dictHeader{Entries: entries, Order: order, keyState: new(atomic.Int32), typing: &CollectionTyping{}}}
+	return Dict{&dictHeader{Entries: entries, Order: order, legacy: &dictLegacyState{}, typing: &CollectionTyping{}}}
 }
 
 func dictFromData(header *dictHeader, data *dictData) Dict {
@@ -351,8 +356,8 @@ func (v Dict) HasOnlyStringKeys() bool {
 	if v.data != nil {
 		return v.data.nonStringKeys == 0
 	}
-	if v.keyState != nil {
-		switch v.keyState.Load() {
+	if v.legacy != nil {
+		switch v.legacy.keys.Load() {
 		case dictKeysAllString:
 			return true
 		case dictKeysMixed:
@@ -366,12 +371,12 @@ func (v Dict) HasOnlyStringKeys() bool {
 			break
 		}
 	}
-	if v.keyState != nil {
+	if v.legacy != nil {
 		state := dictKeysMixed
 		if only {
 			state = dictKeysAllString
 		}
-		v.keyState.Store(state)
+		v.legacy.keys.Store(state)
 	}
 	return only
 }
@@ -396,18 +401,21 @@ func (v Dict) PutEntry(key string, entry DictEntry) {
 	if v.Entries == nil {
 		v.Entries = map[string]DictEntry{}
 		// A fresh map must not share cached key state with header copies still holding the old one.
-		v.keyState = new(atomic.Int32)
+		v.legacy = &dictLegacyState{}
 	}
 	_, hit := v.Entries[key]
 	if !hit && v.Order != nil {
 		*v.Order = append(*v.Order, key)
 	}
 	v.Entries[key] = entry
-	if v.keyState != nil {
+	if v.legacy != nil {
+		if !hit {
+			v.legacy.sorted.Store(nil)
+		}
 		if _, isString := entry.Key.(String); !isString {
-			v.keyState.Store(dictKeysMixed)
+			v.legacy.keys.Store(dictKeysMixed)
 		} else if hit {
-			v.keyState.Store(dictKeysUnknown)
+			v.legacy.keys.Store(dictKeysUnknown)
 		}
 	}
 }
@@ -427,8 +435,9 @@ func (v Dict) DelEntry(key string) {
 		return
 	}
 	delete(v.Entries, key)
-	if v.keyState != nil {
-		v.keyState.Store(dictKeysUnknown)
+	if v.legacy != nil {
+		v.legacy.keys.Store(dictKeysUnknown)
+		v.legacy.sorted.Store(nil)
 	}
 	if v.Order == nil {
 		return
@@ -454,8 +463,9 @@ func (v Dict) Clear() {
 		for k := range v.Entries {
 			delete(v.Entries, k)
 		}
-		if v.keyState != nil {
-			v.keyState.Store(dictKeysUnknown)
+		if v.legacy != nil {
+			v.legacy.keys.Store(dictKeysUnknown)
+			v.legacy.sorted.Store(nil)
 		}
 	}
 	if v.Order != nil {
@@ -579,8 +589,24 @@ func (v Dict) ForEachEntry(fn func(key string, entry DictEntry) bool) {
 		}
 		return
 	}
-	for _, k := range v.OrderedKeys() {
+	for _, k := range v.sortedLegacyKeys() {
 		if !fn(k, v.Entries[k]) {
+			return
+		}
+	}
+}
+
+// RangeEntries visits entries in no particular order, for callers whose result does not depend on order.
+func (v Dict) RangeEntries(fn func(key string, entry DictEntry) bool) {
+	if v.dictHeader == nil {
+		return
+	}
+	if v.data != nil {
+		v.data.forEach(fn)
+		return
+	}
+	for k, e := range v.Entries {
+		if !fn(k, e) {
 			return
 		}
 	}
@@ -606,11 +632,27 @@ func (v Dict) OrderedKeys() []string {
 		copy(out, *v.Order)
 		return out
 	}
+	sorted := v.sortedLegacyKeys()
+	out := make([]string, len(sorted))
+	copy(out, sorted)
+	return out
+}
+
+// sortedLegacyKeys returns a shared slice that callers must not modify.
+func (v Dict) sortedLegacyKeys() []string {
+	if v.legacy != nil {
+		if cached := v.legacy.sorted.Load(); cached != nil && len(*cached) == len(v.Entries) {
+			return *cached
+		}
+	}
 	keys := make([]string, 0, len(v.Entries))
 	for k := range v.Entries {
 		keys = append(keys, k)
 	}
 	sort.Strings(keys)
+	if v.legacy != nil {
+		v.legacy.sorted.Store(&keys)
+	}
 	return keys
 }
 
@@ -927,15 +969,34 @@ type BoundMethod struct {
 type Function struct {
 	// DecoratorOriginal identifies the body behind executable decorator wrappers.
 	DecoratorOriginal bool
+	// AsyncInline marks a decorated async function's original body: it already runs inside the decorated call's Task.
+	AsyncInline bool
+	// DecoratedAsync marks the wrapper of a decorated async function, whose whole call runs as one Task.
+	DecoratedAsync bool
+	// WrapperLabel names a decorator wrapper in its own argument errors, since the wrapper carries the decorated name.
+	WrapperLabel string
+	// ReceiverBound marks a method value whose Env already binds its own this, so a caller's receiver must not replace it.
+	ReceiverBound bool
+	// DecoratedReceiver is the instance a method value of such a decorated method was taken from.
+	DecoratedReceiver *Instance
 	// Bound, when set, is the reflected method this function invokes on the calling evaluator.
 	Bound *BoundMethod
+	// ReceiverFirst marks a method reflected from its class: the receiver is passed before the declared parameters.
+	ReceiverFirst bool
+	// UnboundClass is the class a receiver-first method was reflected from.
+	UnboundClass *Class
 	// Identity distinguishes separately created closures and method values for `is`.
 	Identity       *FunctionIdentity
 	Name           string
 	Doc            string
 	TypeParameters []string
 	// OuterTypeParameters are enclosing scopes' type parameters, unchecked when unbound.
-	OuterTypeParameters  []string
+	OuterTypeParameters []string
+	// ClassTypeParameters are the lexically enclosing class's type parameters, which cast as any when unbound.
+	ClassTypeParameters []string
+	// DefaultOwnerModule/DefaultOwnerName identify the interface an interface default method belongs to.
+	DefaultOwnerModule   string
+	DefaultOwnerName     string
 	TypeParamConstraints map[string]*ast.TypeRef
 	Parameters           []ast.Parameter
 	ReturnType           *ast.TypeRef
@@ -952,12 +1013,15 @@ type Function struct {
 	ParameterOnly      bool
 	OriginalEnv        *Environment
 	OriginalReturnType *ast.TypeRef
+	OriginalBody       *ast.BlockStatement
 	// OwnerClass is set when the function is a class method/constructor; it
 	// identifies the lexical class for `parent(...)` resolution, which must
 	// dispatch on the declaring class rather than the runtime instance class
 	// (otherwise `parent` inside a parent's body would re-enter that same
 	// parent through the subclass's instance).
 	OwnerClass *Class
+	// OwnerEnum names the enum an enum method belongs to, for labels only.
+	OwnerEnum string
 	// TypeBindings captures the enclosing generic function's type
 	// parameter bindings at the moment this function value was created.
 	// Anonymous functions (lambdas) and references to generic top-level
@@ -978,6 +1042,8 @@ type Function struct {
 	ScopedInvoke func(caller any, args []Value) (Value, error)
 	// Metadata carries the source bytecode function's reflection metadata when this is a module-boundary bridge wrapper; nil for genuine native functions.
 	Metadata *FunctionMetadata
+	// BridgeOrigin is the home-VM callable a bridge wrapper stands for, so a value handed back unchanged is recognised as the original.
+	BridgeOrigin Value
 	// NativeNamed invokes a bridge wrapper with named-argument metadata so the home function's declared defaults engage; nil for genuine natives.
 	NativeNamed func(this *Instance, args []Value, names []string) (Value, error)
 	// NativeKey ("module.name") marks a native module function used as a value; each runtime calls it as a direct native call.
@@ -989,6 +1055,15 @@ type Function struct {
 	NativeTyped func(host any, args []Value, names []string, types []string) (Value, error)
 	// NativeFrom is Native naming the invoking worker (host typed any to avoid an import cycle), set on cross-module method wrappers so the profiler can link a sampled stack through the call; it dispatches exactly as Native does.
 	NativeFrom func(caller any, this *Instance, args []Value) (Value, error)
+	// MethodTarget lets the home module's VM enter a bound method value's method directly; anything rewriting the callables must clear it.
+	MethodTarget *BoundMethodTarget
+}
+
+// BoundMethodTarget is the method and receiver a bytecode bound method value calls.
+type BoundMethodTarget struct {
+	Module   string
+	Index    int64
+	Instance *Instance
 }
 
 func (v Function) TypeName() string { return "func" }
@@ -1102,8 +1177,24 @@ type DecoratorTarget struct {
 	Callable   Value
 }
 
-func (v DecoratorTarget) TypeName() string { return "reflectTarget" }
-func (v DecoratorTarget) Inspect() string  { return "<reflect " + v.Target + ">" }
+func (v DecoratorTarget) TypeName() string {
+	if v.reflectsCallable() {
+		return "func"
+	}
+	return "reflectTarget"
+}
+
+func (v DecoratorTarget) Inspect() string {
+	if v.reflectsCallable() {
+		return functionDisplay(v.Function.Name)
+	}
+	return "<reflect " + v.Target + ">"
+}
+
+// reflectsCallable reports a reflected callable, which presents as the function it wraps, as on the evaluator.
+func (v DecoratorTarget) reflectsCallable() bool {
+	return v.Callable != nil && v.Function != nil
+}
 
 type Module struct {
 	Name      string
@@ -1111,10 +1202,47 @@ type Module struct {
 	Exports   map[string]Value
 	// TypeAliases maps exported `type` aliases to their target, with module qualifiers canonical.
 	TypeAliases map[string]string
+	// Vars maps exported variables to their VM global slot (-1 on the evaluator); Exports holds only their import-time value.
+	Vars map[string]int64
+	// Env is the evaluator module scope that Vars read from.
+	Env *Environment
 }
 
 func (v *Module) TypeName() string { return "module" }
 func (v *Module) Inspect() string  { return "<module " + v.Name + ">" }
+
+// BoundAs is the module as bound under name; the copy shares its state, since a cached module keeps the name it was first loaded under.
+func (v *Module) BoundAs(name string) *Module {
+	if v == nil || name == "" || v.Name == name {
+		return v
+	}
+	bound := *v
+	bound.Name = name
+	return &bound
+}
+
+// Export returns a member, reading an exported variable's current value from the evaluator module scope.
+func (v *Module) Export(name string) (Value, bool) {
+	if v.Env != nil && len(v.Vars) > 0 {
+		if _, ok := v.Vars[name]; ok {
+			return v.Env.Get(name)
+		}
+	}
+	value, ok := v.Exports[name]
+	return value, ok
+}
+
+// ImportedVar is the binding `from M import x` creates for an exported variable, so reads see M's current value.
+type ImportedVar struct {
+	Module  string
+	Name    string
+	Slot    int64
+	Env     *Environment
+	Initial Value
+}
+
+func (v *ImportedVar) TypeName() string { return v.Initial.TypeName() }
+func (v *ImportedVar) Inspect() string  { return v.Initial.Inspect() }
 
 type BytecodeFunction struct {
 	TypeBindings   map[string]string
@@ -1136,9 +1264,11 @@ type BytecodeFunction struct {
 	// function declaration, surfaced by reflect.location.
 	DefLine   int64
 	DefColumn int64
+	// ReceiverClass names an interface default after the implementing class it runs for.
+	ReceiverClass string
 }
 
-func (v BytecodeFunction) TypeName() string { return "function" }
+func (v BytecodeFunction) TypeName() string { return "func" }
 func (v BytecodeFunction) Inspect() string  { return functionDisplay(v.Name) }
 
 // functionDisplay renders a compiled function name the way the evaluator does: bare name, no class or module prefix.
@@ -1168,6 +1298,8 @@ type BytecodeClosure struct {
 	// to OpMakeClosure with zero upvalues) is treated symmetrically.
 	// Nil when the closure was created outside any generic scope.
 	TypeBindings map[string]string
+	// AsyncInline marks a decorated nested async function's original body: it already runs inside the decorated call's Task.
+	AsyncInline bool
 }
 
 func (v BytecodeClosure) TypeName() string { return "func" }
@@ -1206,7 +1338,9 @@ type BytecodeClass struct {
 	StaticMetadata      map[string][]FunctionMetadata
 	StaticConsts        []string
 	ConstructorMetadata []FunctionMetadata
-	Immutable           bool
+	// Destructor describes `func ~Name()`, nil when the class declares none.
+	Destructor *FunctionMetadata
+	Immutable  bool
 	// True for the class value passed to a class decorator so
 	// calling the captured class from inside the decorator's
 	// closure bypasses the swap and doesn't recurse.
@@ -1245,6 +1379,8 @@ type EnumDef struct {
 	Module string
 	// Implements names the interfaces the enum conforms to (reflect + dispatch).
 	Implements []string
+	// ImplementsArguments parallels Implements with each clause's type arguments.
+	ImplementsArguments [][]string
 	// Methods holds compiled instance methods, keyed lowercased. The
 	// evaluator populates Functions directly; the VM populates Indices into
 	// the chunk's function table (only the latter is serialized to .gbc).
@@ -1265,6 +1401,16 @@ func (v *EnumDef) Interfaces() []*Interface {
 // First binding wins: VMs sharing a chunk may bind the same enum concurrently.
 func (v *EnumDef) BindInterfaces(list []*Interface) {
 	v.interfaces.CompareAndSwap(nil, &list)
+}
+
+// InterfaceArguments returns the type arguments the enum's implements clause gives iface.
+func (v *EnumDef) InterfaceArguments(iface *Interface) []string {
+	for i, name := range v.Implements {
+		if i < len(v.ImplementsArguments) && (strings.EqualFold(name, iface.Name) || strings.EqualFold(bareTypeName(name), bareTypeName(iface.Name))) {
+			return v.ImplementsArguments[i]
+		}
+	}
+	return nil
 }
 
 func (v *EnumDef) InterfacesBound() bool {
@@ -1290,6 +1436,26 @@ func (v EnumVariant) Inspect() string {
 		parts = append(parts, f.Inspect())
 	}
 	return v.Enum.Name + "." + v.Variant + "(" + strings.Join(parts, ", ") + ")"
+}
+
+// EnumBuiltinMemberNames lists the members every enum (or, with variant, every variant) carries besides its methods.
+func EnumBuiltinMemberNames(enum *EnumDef, variant bool) []string {
+	backed := enum.BackingType != ""
+	if variant {
+		names := []string{"fields", "variant"}
+		if backed {
+			names = append(names, "value")
+		}
+		return names
+	}
+	names := []string{"fromName", "values"}
+	if backed {
+		names = append(names, "from", "tryFrom")
+	}
+	for _, v := range enum.Variants {
+		names = append(names, v.Name)
+	}
+	return names
 }
 
 // EnumStaticMethod implements the type-level enum surface (values/fromName)
@@ -1627,15 +1793,19 @@ type Class struct {
 	// declared without type args.
 	ParentArguments []string
 	Implements      []*Interface
-	Decorators      []ast.Decorator
-	Fields          []Field
-	Methods         map[string][]Function
-	StaticMethods   map[string][]Function
-	MethodMetadata  map[string][]FunctionMetadata
-	StaticMetadata  map[string][]FunctionMetadata
-	StaticValues    map[string]Value
+	// ImplementsArguments parallels Implements with each clause's type arguments.
+	ImplementsArguments [][]string
+	Decorators          []ast.Decorator
+	Fields              []Field
+	Methods             map[string][]Function
+	StaticMethods       map[string][]Function
+	MethodMetadata      map[string][]FunctionMetadata
+	StaticMetadata      map[string][]FunctionMetadata
+	StaticValues        map[string]Value
 	// StaticTypes holds the alias-resolved declared type of each typed static field.
 	StaticTypes map[string]*ast.TypeRef
+	// StaticFieldDecorators holds each static field's decorators; callable ones are write barriers.
+	StaticFieldDecorators map[string][]ast.Decorator
 	// FieldChecks caches resolved field types for runtime write checks; nil disables caching.
 	FieldChecks  *sync.Map
 	Constructors []Function
@@ -1657,6 +1827,39 @@ type Class struct {
 	DefinitionModule string
 	DefinitionLine   int
 	DefinitionColumn int
+	staticMu         sync.RWMutex
+}
+
+// StaticValue reads one of this class's own static members.
+func (v *Class) StaticValue(name string) (Value, bool) {
+	v.staticMu.RLock()
+	value, ok := v.StaticValues[name]
+	v.staticMu.RUnlock()
+	return value, ok
+}
+
+// HasStaticValue reports whether this class itself declares the static member.
+func (v *Class) HasStaticValue(name string) bool {
+	_, ok := v.StaticValue(name)
+	return ok
+}
+
+// SetStaticValue writes one of this class's static members; concurrent tasks may share the class.
+func (v *Class) SetStaticValue(name string, value Value) {
+	v.staticMu.Lock()
+	v.StaticValues[name] = value
+	v.staticMu.Unlock()
+}
+
+// StaticValuesSnapshot copies this class's static members.
+func (v *Class) StaticValuesSnapshot() map[string]Value {
+	v.staticMu.RLock()
+	out := make(map[string]Value, len(v.StaticValues))
+	for name, value := range v.StaticValues {
+		out[name] = value
+	}
+	v.staticMu.RUnlock()
+	return out
 }
 
 func (v *Class) TypeName() string { return "class" }
@@ -1680,9 +1883,11 @@ type Interface struct {
 	Module           string // declaring module, for module-exact instanceof
 	TypeParameters   []string
 	Parents          []*Interface
-	Methods          []*ast.FunctionSignature
-	Defaults         []*ast.FunctionStatement
-	Fields           []*ast.DeclarationStatement
+	// ParentArguments parallels Parents with each extends clause's type arguments.
+	ParentArguments [][]string
+	Methods         []*ast.FunctionSignature
+	Defaults        []*ast.FunctionStatement
+	Fields          []*ast.DeclarationStatement
 }
 
 func (v *Interface) TypeName() string { return "interface" }

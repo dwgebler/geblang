@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Serve-path load matrix: starts the gebweb fixture app (VM mode) and
+# Serve-path load matrix: starts the gebweb fixture apps (VM mode, with and without the WAF) and
 # the raw http.serve fixture, then runs the load generator at several
 # concurrency levels against each. Requires a built ./geblang at the
 # repo root (use `make bench-web`).
@@ -32,6 +32,7 @@ run_target() {
 
 if [ -d "$ROOT/gebweb" ]; then
     run_target "gebweb (VM mode)" "$ROOT/benchmarks/web/fixtures/gebweb-app/main.gb" "http://localhost:8201/json/7"
+    run_target "gebweb + waf (VM mode)" "$ROOT/benchmarks/web/fixtures/gebweb-waf-app/main.gb" "http://localhost:8203/json/7?q=garden+chairs&page=2"
 fi
 run_target "raw http.serve" "$ROOT/benchmarks/web/fixtures/rawapp.gb" "http://localhost:8202/"
 rm -f "$LOADGEN"

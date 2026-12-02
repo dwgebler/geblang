@@ -1,0 +1,32 @@
+/**
+ * Helper module for construction_plan_test.gb: a cross-module base
+ * class with literal, container and computed field defaults, plus an
+ * interface that contributes a field.
+ */
+module construction_plan_donor;
+
+func stamp(): int { return 7; }
+
+export interface Named {
+    string label;
+    func describe(): string { return "named " + this.label; }
+}
+
+export class Base {
+    int seed = 1;
+    list<int> history = [];
+    int computed = stamp() * 2;
+
+    func Base(int seed) {
+        this.seed = seed;
+    }
+}
+
+export class Shape {
+    @abstract
+    func area(): int { return 0; }
+}
+
+export func makeBase(int seed): Base {
+    return Base(seed);
+}

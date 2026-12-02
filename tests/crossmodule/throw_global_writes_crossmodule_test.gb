@@ -1,0 +1,104 @@
+/**
+ * @title Module-global writes made before a throw persist
+ * @summary A module-global assignment made before a method or function throws
+ * keeps its value, however the call reaches the module: an inherited method,
+ * a call with a callback argument, a call from inside the module's own
+ * callback, an async task, a generator, a deferred call, or while a method
+ * patch is active.
+ */
+import test;
+import throw_global_writes_donor as donor;
+
+class Child extends donor.Base {}
+
+class Other {
+    func x(): int {
+        return 1;
+    }
+}
+
+int local = 0;
+
+func localFail(): void {
+    local = local + 1;
+    throw Error("local");
+}
+
+func attempt(any f): void {
+    try {
+        f();
+    } catch (Error e) {}
+}
+
+class ThrowGlobalWritesTest extends test.Test {
+    @test
+    func inheritedMethodWithCallbackArgument(): void {
+        donor.reset();
+        let cb = func(): int { return 1; };
+        for (int i = 0; i < 3; i++) {
+            attempt(func(): void {
+                Child().failWith(cb);
+            });
+            this.assertEquals(i + 1, donor.current());
+        }
+    }
+
+    @test
+    func calledFromTheModulesOwnCallback(): void {
+        donor.reset();
+        attempt(func(): void {
+            donor.runWith(func(): void {
+                Child().fail();
+            });
+        });
+        attempt(func(): void {
+            donor.runWith(func(): void {
+                Child().fail();
+            });
+        });
+        this.assertEquals(2, donor.current());
+    }
+
+    @test
+    func whileAPatchIsActive(): void {
+        donor.reset();
+        test.patch(Other, "x", (Other self) => 2);
+        attempt(func(): void {
+            Child().fail();
+        });
+        attempt(func(): void {
+            Child().fail();
+        });
+        this.assertEquals(2, donor.current());
+        this.assertEquals(2, Other().x());
+    }
+
+    @test
+    func asyncGeneratorAndDefer(): void {
+        donor.reset();
+        attempt(func(): void {
+            Child().afail().await();
+        });
+        this.assertEquals(1, donor.current());
+        attempt(func(): void {
+            for (any v in Child().gen()) {}
+        });
+        this.assertEquals(3, donor.current());
+        attempt(func(): void {
+            donor.deferFail();
+        });
+        this.assertEquals(4, donor.current());
+    }
+
+    @test
+    func sameModuleCallback(): void {
+        local = 0;
+        attempt(func(): void {
+            [1, 2].map(func(int v): int {
+                localFail();
+                return v;
+            });
+        });
+        this.assertEquals(1, local);
+    }
+}

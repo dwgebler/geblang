@@ -1,0 +1,77 @@
+/**
+ * @title Imported decorator names resolve by exact case
+ * @summary A decorator imported with `from m import f` (or an alias) wraps only
+ * when the written name matches the local name exactly; otherwise it is
+ * metadata, including on methods inherited across a module boundary.
+ */
+import test;
+import reflect;
+import decorator_case_donor as donor;
+from imported_decorators_aspects import bracket, trimmed as Tidy;
+
+class Child extends donor.Endpoint {
+}
+
+class Card {
+    @Trimmed
+    string loose;
+
+    @Tidy
+    string tidy;
+
+    @tidy
+    string untouched;
+
+    func Card(string text) {
+        this.loose = text;
+        this.tidy = text;
+        this.untouched = text;
+    }
+
+    @Bracket
+    func plain(): string {
+        return "plain";
+    }
+
+    @bracket
+    func framed(): string {
+        return "framed";
+    }
+}
+
+@Bracket
+func bare(): string {
+    return "bare";
+}
+
+class DecoratorCaseCrossModuleTest extends test.Test {
+    @test
+    func donorMethodsMatchExactCase(): void {
+        let endpoint = donor.Endpoint();
+        this.assertEquals("show", endpoint.show());
+        this.assertEquals("/wrapped:wrapped", endpoint.wrapped());
+    }
+
+    @test
+    func inheritedAcrossModulesKeepsTheSameResolution(): void {
+        let child = Child();
+        this.assertEquals("show", child.show());
+        this.assertEquals("/wrapped:wrapped", child.wrapped());
+    }
+
+    @test
+    func importedNamesMatchExactCase(): void {
+        this.assertEquals("plain", Card(" a ").plain());
+        this.assertEquals("[framed]", Card(" a ").framed());
+        this.assertEquals("bare", bare());
+        this.assertEquals("Bracket", reflect.decorators(bare)[0]["name"]);
+    }
+
+    @test
+    func aliasedImportsMatchTheAliasExactly(): void {
+        let card = Card(" a ");
+        this.assertEquals(" a ", card.loose);
+        this.assertEquals("a", card.tidy);
+        this.assertEquals(" a ", card.untouched);
+    }
+}

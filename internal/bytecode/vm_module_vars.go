@@ -1,0 +1,90 @@
+package bytecode
+
+import "geblang/internal/runtime"
+
+type moduleVariableReader interface {
+	ModuleVariable(module string, slot int64, caller *VM) (runtime.Value, bool)
+}
+
+// ModuleVars maps a chunk's exported variables to their global slots.
+func ModuleVars(chunk Chunk) map[string]int64 {
+	var vars map[string]int64
+	for _, export := range chunk.Exports {
+		if !export.Variable || export.Slot < 0 {
+			continue
+		}
+		if vars == nil {
+			vars = map[string]int64{}
+		}
+		vars[export.Name] = export.Slot
+	}
+	return vars
+}
+
+// moduleExport reads a module member, resolving an exported variable to the module's current value.
+func (vm *VM) moduleExport(module *runtime.Module, name string) (runtime.Value, bool) {
+	if len(module.Vars) > 0 {
+		if slot, ok := module.Vars[name]; ok {
+			if value, live := vm.liveModuleVar(module, name, slot); live {
+				return value, true
+			}
+		}
+	}
+	value, ok := module.Exports[name]
+	return value, ok
+}
+
+func (vm *VM) liveModuleVar(module *runtime.Module, name string, slot int64) (runtime.Value, bool) {
+	if module.Env != nil {
+		return module.Env.Get(name)
+	}
+	if reader, ok := vm.moduleLoader.(moduleVariableReader); ok && slot >= 0 {
+		return reader.ModuleVariable(module.Canonical, slot, vm)
+	}
+	return nil, false
+}
+
+func (vm *VM) importedVarValue(ref *runtime.ImportedVar) runtime.Value {
+	if reader, ok := vm.moduleLoader.(moduleVariableReader); ok && ref.Slot >= 0 {
+		if value, live := reader.ModuleVariable(ref.Module, ref.Slot, vm); live {
+			return value
+		}
+	}
+	return ref.Initial
+}
+
+// slotHoldsImportedVar reports a from-imported variable binding, which a write-back must not replace.
+func (vm *VM) slotHoldsImportedVar(slot int64) bool {
+	if slot < 0 || int(slot) >= len(vm.curGlobals) {
+		return false
+	}
+	value := vm.curGlobals[slot]
+	if value.Kind != runtime.VMKindBoxed {
+		return false
+	}
+	_, ok := value.Boxed.(*runtime.ImportedVar)
+	return ok
+}
+
+// GlobalValue reads one global under the globals lock, for a module read from another VM.
+func (vm *VM) GlobalValue(slot int64) (runtime.Value, bool) {
+	vm.globalsMu.Lock()
+	defer vm.globalsMu.Unlock()
+	if slot < 0 || int(slot) >= len(vm.globals) {
+		return nil, false
+	}
+	return GlobalSlotValue(vm.globals[slot])
+}
+
+// GlobalSlotValue converts a stored global for reading without mutating the store.
+func GlobalSlotValue(value runtime.VMValue) (runtime.Value, bool) {
+	if value.Kind == runtime.VMKindUnset {
+		return nil, false
+	}
+	if value.Kind == runtime.VMKindBoxed {
+		if acc, ok := value.Boxed.(*runtime.StringAccumulator); ok {
+			return acc.Materialize(), true
+		}
+	}
+	return value.ToValue(), true
+}

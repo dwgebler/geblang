@@ -1,0 +1,17 @@
+module leased_calls_relay;
+import leased_calls_donor as donor;
+
+export func relaySum(int n): int {
+    int total = 0;
+    for (int i = 0; i < n; i++) {
+        total = total + donor.get(i);
+    }
+    return total;
+}
+
+export func relayBumps(int n): int {
+    for (int i = 0; i < n; i++) {
+        donor.bump();
+    }
+    return donor.count();
+}

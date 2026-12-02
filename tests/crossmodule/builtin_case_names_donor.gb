@@ -1,0 +1,15 @@
+module builtin_case_names_donor;
+
+export class Set {
+    string tag = "donor set";
+}
+
+export class Bag extends Set {}
+
+export func take(Set s): string {
+    return s.tag;
+}
+
+export func count(set<int> s): int {
+    return s.length();
+}

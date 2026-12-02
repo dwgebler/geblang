@@ -1,0 +1,53 @@
+/**
+ * @title Primitive method argument messages
+ * @summary Bad arguments to the regex string methods, list.concat,
+ * list.chunk and list.windowed raise one method-named message on both
+ * runtimes.
+ */
+import test;
+
+class Holder {
+    string text = "abc";
+    func matches(any pattern): bool { return this.text.matchesRegex(pattern); }
+}
+
+class SubHolder extends Holder {}
+
+class PrimitiveArgumentMessagesTest extends test.Test {
+    func failure(callable f): string {
+        try {
+            f();
+        } catch (Error e) {
+            return "${e.class}: ${e.message}";
+        }
+        return "no error";
+    }
+
+    @test
+    func regexMethods(): void {
+        any bad = 1;
+        any nul = null;
+        string s = "abc";
+        this.assertEquals("RuntimeError: string.matchesRegex expects a string pattern", this.failure(func(): void { s.matchesRegex(bad); }));
+        this.assertEquals("RuntimeError: string.splitRegex expects a string pattern", this.failure(func(): void { s.splitRegex(bad); }));
+        this.assertEquals("RuntimeError: string.replaceRegex expects a string pattern", this.failure(func(): void { s.replaceRegex(bad, "x"); }));
+        this.assertEquals("RuntimeError: string.replaceRegex expects a string replacement", this.failure(func(): void { s.replaceRegex("b", nul); }));
+        this.assertEquals("RuntimeError: string.matchesRegex expects a string pattern", this.failure(func(): void { SubHolder().matches(bad); }));
+        this.assertTrue(this.failure(func(): void { s.splitRegex("("); }).startsWith("RuntimeError: string.splitRegex: invalid pattern: "));
+        this.assertTrue(this.failure(func(): void { s.matchesRegex("("); }).startsWith("RuntimeError: string.matchesRegex: invalid pattern: "));
+        this.assertTrue(this.failure(func(): void { s.replaceRegex("(", "x"); }).startsWith("RuntimeError: string.replaceRegex: invalid pattern: "));
+        this.assertEquals("aXc", s.replaceRegex("b", "X"));
+    }
+
+    @test
+    func listMethods(): void {
+        any bad = "x";
+        list<int> xs = [1, 2, 3];
+        this.assertEquals("RuntimeError: list.concat expects a list argument", this.failure(func(): void { xs.concat(bad); }));
+        this.assertEquals("RuntimeError: list.chunk size must be int", this.failure(func(): void { xs.chunk(bad); }));
+        this.assertEquals("RuntimeError: list.windowed size must be int", this.failure(func(): void { xs.windowed(bad); }));
+        this.assertEquals("RuntimeError: list.windowed step must be int", this.failure(func(): void { xs.windowed(2, bad); }));
+        this.assertEquals([[1, 2], [3]], xs.chunk(2));
+        this.assertEquals([[1, 2], [2, 3]], xs.windowed(2));
+    }
+}

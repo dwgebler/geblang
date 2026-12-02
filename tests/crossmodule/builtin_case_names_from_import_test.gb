@@ -1,0 +1,24 @@
+/**
+ * @title A from-imported class named like a built-in type
+ * @summary Once `from module import Set` brings the class in, bare Set names
+ * the class in every annotation, and a built-in set no longer matches it.
+ */
+import test;
+from builtin_case_names_donor import Set, Bag, take;
+
+func local(Set s): string {
+    return s.tag;
+}
+
+class BuiltinCaseNamesFromImportTest extends test.Test {
+    @test
+    func bareNameIsTheImportedClass(): void {
+        this.assertEquals("donor set", local(Bag()));
+        this.assertEquals("donor set", take(Set()));
+        this.assertTrue(Bag() instanceof Set);
+        any builtin = {1};
+        this.assertFalse(builtin instanceof Set);
+        this.assertTrue(builtin instanceof set);
+        this.assertThrows(() => local(builtin), "local expects Set for parameter 's', got set<int>");
+    }
+}

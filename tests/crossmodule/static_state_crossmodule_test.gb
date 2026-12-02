@@ -1,0 +1,126 @@
+/**
+ * @title Static and module-global writes persist across module boundaries
+ * @summary A static field or module global written by code in another module
+ * keeps the write however the code was reached: named, spread or default
+ * arguments, decorated members, parent() chains, method values, reflection,
+ * interface defaults, enum methods, async and generator methods, and native
+ * callbacks.
+ */
+import test;
+import reflect;
+import static_state_donor as donor;
+import static_state_relay_donor as relay;
+from static_state_donor import Ledger, Coin;
+
+class Branch extends Ledger {
+    func Branch() { parent(n: 1); }
+    func add(int n = 1): int { return parent.add(n: n + 1); }
+    func addPos(int n): int { return parent.add(n); }
+}
+
+class Twig extends Branch {
+    func Twig() { parent(); }
+}
+
+class StaticStateTest extends test.Test {
+    @test
+    func staticMethodArguments(): void {
+        int start = Ledger.count;
+        Ledger.note(n: 2);
+        this.assertEquals(start + 2, Ledger.count);
+        Ledger.note(2);
+        Ledger.note();
+        list<int> ns = [1, 2];
+        Ledger.noteAll(...ns);
+        this.assertEquals(start + 8, Ledger.count);
+    }
+
+    @test
+    func decoratedMembers(): void {
+        int start = Ledger.count;
+        Ledger.noteTwice(n: 1);
+        Ledger.noteTwice(1);
+        Ledger().addTwice(n: 1);
+        this.assertEquals(start + 7, Ledger.count);
+    }
+
+    @test
+    func constructors(): void {
+        int start = Ledger.count;
+        Ledger(n: 1);
+        Ledger(1);
+        any cls = Ledger;
+        cls(2);
+        this.assertEquals(start + 7, Ledger.count);
+    }
+
+    @test
+    func parentChains(): void {
+        int start = Ledger.count;
+        Branch b = Branch();
+        this.assertEquals(start + 2, Ledger.count);
+        Twig();
+        this.assertEquals(start + 4, Ledger.count);
+        b.add(n: 1);
+        b.addPos(1);
+        this.assertEquals(start + 7, Ledger.count);
+    }
+
+    @test
+    func callableValuesAndReflection(): void {
+        Ledger l = Ledger();
+        int start = Ledger.count;
+        let mv = l.add;
+        mv(n: 1);
+        let sv = Ledger.note;
+        sv(n: 1);
+        reflect.method(Ledger, "add")(l, n: 1);
+        reflect.staticMethod(Ledger, "note")(n: 1);
+        this.assertEquals(start + 4, Ledger.count);
+    }
+
+    @test
+    func interfaceDefaultsAndEnums(): void {
+        int start = Ledger.count;
+        Ledger().tick(n: 1);
+        Branch().tick(1);
+        this.assertEquals(start + 5, Ledger.count);
+        Coin.Penny.spend(n: 1);
+        Coin.Pound.spend(1);
+        this.assertEquals(start + 7, Ledger.count);
+    }
+
+    @test
+    func asyncAndGenerators(): void {
+        Ledger l = Ledger();
+        int start = Ledger.count;
+        await l.addLater(n: 1);
+        await Ledger.noteLater(n: 1);
+        for (v in l.steps()) { }
+        this.assertEquals(start + 4, Ledger.count);
+    }
+
+    @test
+    func nativeCallbacks(): void {
+        int start = Ledger.count;
+        [1, 2].map(donor.mapper);
+        [1].map(func(int x): int { return Ledger.note(n: x); });
+        this.assertEquals(start + 4, Ledger.count);
+    }
+
+    @test
+    func moduleGlobalsAndRelays(): void {
+        int start = Ledger.count;
+        int total = donor.totalNow();
+        donor.bump(n: 1);
+        donor.bumpTwice(n: 1);
+        let fv = donor.bump;
+        fv(n: 1);
+        this.assertEquals(total + 4, donor.totalNow());
+        relay.relay(2);
+        this.assertEquals(total + 6, donor.totalNow());
+        this.assertEquals(start + 4 + 7, Ledger.count);
+        Ledger.count += 5;
+        this.assertEquals(start + 16, Ledger.count);
+    }
+}

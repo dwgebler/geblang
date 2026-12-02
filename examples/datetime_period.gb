@@ -1,0 +1,14 @@
+import datetime;
+import datetime.period as period;
+import io;
+
+let start = datetime.Instant(2024, 1, 31, 9, 0, 0);
+let schedule = period.Recurrence(start, "monthly", {"count": 3});
+for (instant in schedule.occurrences(3)) {
+    io.println(instant.formatRFC3339());
+}
+
+let nextWorkday = period.addBusinessDays(datetime.Instant(2024, 5, 24, 9, 0, 0), 1, "UTC", [
+    "2024-05-27",
+]);
+io.println(nextWorkday.formatRFC3339());

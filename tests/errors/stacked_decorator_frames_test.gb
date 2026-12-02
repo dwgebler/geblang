@@ -1,0 +1,85 @@
+/**
+ * @title Stacked decorator frame labels
+ * @summary Every frame of a decorator chain is labelled after the decorated
+ * callable: the outermost wrapper as a direct call would show it (Class.m for
+ * a method), the inner wrappers and the original body by the bare name.
+ */
+import test;
+
+func plus(func f): func {
+    return func(any ...args): any { return f(...args) + 1; };
+}
+
+func times(func f): func {
+    return func(any ...args): any { return f(...args) * 2; };
+}
+
+func named(func f): func {
+    func relay(any ...args): any { return f(...args); }
+    return relay;
+}
+
+@plus @times
+func top(int x): int { throw RuntimeError("boom"); }
+
+class Box {
+    @plus @times
+    func m(int x): int { throw RuntimeError("boom"); }
+
+    @plus @times
+    static func s(int x): int { throw RuntimeError("boom"); }
+
+    @plus @times
+    async func am(int x): int { throw RuntimeError("boom"); }
+
+    @named @times
+    func n(int x): int { throw RuntimeError("boom"); }
+}
+
+class Kid extends Box {}
+
+enum Tone {
+    Low;
+
+    @plus @times
+    func m(int x): int { throw RuntimeError("boom"); }
+}
+
+func labels(Error e, int count): list<string> {
+    return e.stackTrace().frames().slice(0, count).map(func(any f): string { return f.function(); });
+}
+
+class StackedDecoratorFramesTest extends test.Test {
+    @test
+    func functions(): void {
+        try { top(1); } catch (Error e) { this.assertEquals(["top", "top", "top"], labels(e, 3)); }
+    }
+
+    @test
+    func methods(): void {
+        try { Box().m(1); } catch (Error e) { this.assertEquals(["m", "m", "Box.m"], labels(e, 3)); }
+        try { Kid().m(1); } catch (Error e) { this.assertEquals(["m", "m", "Box.m"], labels(e, 3)); }
+        let value = Box().m;
+        try { value(1); } catch (Error e) { this.assertEquals(["m", "m", "Box.m"], labels(e, 3)); }
+    }
+
+    @test
+    func statics(): void {
+        try { Box.s(1); } catch (Error e) { this.assertEquals(["s", "s", "Box.s"], labels(e, 3)); }
+    }
+
+    @test
+    func enumMethods(): void {
+        try { Tone.Low.m(1); } catch (Error e) { this.assertEquals(["m", "m", "Tone.m"], labels(e, 3)); }
+    }
+
+    @test
+    func asyncMethods(): void {
+        try { await Box().am(1); } catch (Error e) { this.assertEquals(["am", "am", "Box.am"], labels(e, 3)); }
+    }
+
+    @test
+    func namedWrapperKeepsItsName(): void {
+        try { Box().n(1); } catch (Error e) { this.assertEquals(["n", "n", "Box.relay"], labels(e, 3)); }
+    }
+}

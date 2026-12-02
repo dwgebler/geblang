@@ -72,7 +72,7 @@ func (l *Lowerer) fieldSet(gbName string) []*ast.DeclarationStatement {
 		}
 		for _, m := range decl.Members {
 			f, ok := m.(*ast.DeclarationStatement)
-			if !ok || seen[f.Name.Value] {
+			if !ok || isStaticField(f) || seen[f.Name.Value] {
 				continue
 			}
 			seen[f.Name.Value] = true
@@ -101,7 +101,9 @@ func (l *Lowerer) emitHierarchyClass(s *ast.ClassStatement) {
 	for _, m := range s.Members {
 		switch n := m.(type) {
 		case *ast.DeclarationStatement:
-			ownFields = append(ownFields, n)
+			if !isStaticField(n) {
+				ownFields = append(ownFields, n)
+			}
 		case *ast.FunctionStatement:
 			if n.Name.Value == gbName {
 				constructor = n
@@ -231,7 +233,7 @@ func (l *Lowerer) emitHierarchyConstructor(iface, impl, gbName, parentGb string,
 				continue
 			}
 			body.WriteString("this." + fieldSetter(f.Name.Value) + "(")
-			l.withExpectedType(l.resolveTypeRef(f.Type), func() { l.lowerExpression(f.Value) })
+			l.lowerFieldDefault(l.resolveTypeRef(f.Type), f.Value)
 			body.WriteLine(")")
 		}
 		if ctor != nil {
@@ -295,6 +297,7 @@ func (l *Lowerer) isVisibleMethod(gbName, methodName string) bool {
 }
 
 func (l *Lowerer) emitVirtualMethod(iface, impl, gbName, parentGb string, m *ast.FunctionStatement) {
+	defer l.swapFuncSite(l.returnSite(gbName+"."+m.Name.Value, m))()
 	decls := l.Module.TopDecls()
 	body := emit.NewWriter()
 	savedW, savedParent := l.w, l.parentClass

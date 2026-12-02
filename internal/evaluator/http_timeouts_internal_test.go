@@ -98,7 +98,7 @@ func TestParseServerTimeouts(t *testing.T) {
 	if err != nil {
 		t.Fatalf("defaults: %v", err)
 	}
-	if defaults.header != 10*time.Second || defaults.body != 60*time.Second || defaults.idle != 120*time.Second {
+	if defaults.header != 10*time.Second || defaults.body != 15*time.Second || defaults.idle != 120*time.Second {
 		t.Fatalf("defaults = %+v", defaults)
 	}
 

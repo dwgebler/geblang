@@ -52,17 +52,22 @@ func csvReadAll(text string, opts csvOptions) [][]string {
 	return rows
 }
 
-func CSVParse(text string, opts ...*OrderedDict[string, any]) [][]string {
-	return csvReadAll(text, csvOptionsFrom(opts))
+func CSVParse(text string, opts ...*OrderedDict[string, any]) *List[*List[string]] {
+	rows := csvReadAll(text, csvOptionsFrom(opts))
+	out := make([]*List[string], len(rows))
+	for i, row := range rows {
+		out[i] = NewList(row)
+	}
+	return NewList(out)
 }
 
 // CSVParseDict treats the first row as headers; each later row becomes a dict
 // keyed by header. Header keys are inserted sorted to match the interpreter's
 // nil-Order dict rendering. Missing trailing cells default to "".
-func CSVParseDict(text string, opts ...*OrderedDict[string, any]) []*OrderedDict[string, string] {
+func CSVParseDict(text string, opts ...*OrderedDict[string, any]) *List[*OrderedDict[string, string]] {
 	rows := csvReadAll(text, csvOptionsFrom(opts))
 	if len(rows) == 0 {
-		return []*OrderedDict[string, string]{}
+		return NewList([]*OrderedDict[string, string]{})
 	}
 	headers := rows[0]
 	order := make([]int, len(headers))
@@ -82,19 +87,19 @@ func CSVParseDict(text string, opts ...*OrderedDict[string, any]) []*OrderedDict
 		}
 		out = append(out, d)
 	}
-	return out
+	return NewList(out)
 }
 
 // CSVStringify writes string rows via encoding/csv.
-func CSVStringify(rows [][]string, opts ...*OrderedDict[string, any]) string {
+func CSVStringify(rows *List[*List[string]], opts ...*OrderedDict[string, any]) string {
 	options := csvOptionsFrom(opts)
 	var buf strings.Builder
 	w := csv.NewWriter(&buf)
 	if options.delimiter != 0 {
 		w.Comma = options.delimiter
 	}
-	for _, row := range rows {
-		if err := w.Write(row); err != nil {
+	for _, row := range rows.Items() {
+		if err := w.Write(row.Items()); err != nil {
 			panic(NewError("RuntimeError", fmt.Sprintf("csv.stringify: %v", err)))
 		}
 	}

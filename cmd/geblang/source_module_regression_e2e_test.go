@@ -12,8 +12,12 @@ func TestImportedParentAssignmentAcrossCacheAndBuild(t *testing.T) {
 	runSourceModuleRegression(t, "../../tests/crossmodule", "imported_parent_probe", []string{"imported_parent_base.gb", "imported_parent_probe.gb"})
 }
 
-func runSourceModuleRegression(t *testing.T, fixtureDir, module string, names []string) {
+func runSourceModuleRegression(t *testing.T, fixtureDir, module string, names []string, expected ...string) {
 	t.Helper()
+	want := ""
+	if len(expected) > 0 {
+		want = expected[0]
+	}
 	bin := buildCMBinary(t)
 	dir := t.TempDir()
 	files := map[string]string{
@@ -37,7 +41,7 @@ func runSourceModuleRegression(t *testing.T, fixtureDir, module string, names []
 		t.Helper()
 		cmd := exec.Command(executable, args...)
 		cmd.Dir = dir
-		if output, err := cmd.CombinedOutput(); err != nil || len(output) != 0 {
+		if output, err := cmd.CombinedOutput(); err != nil || string(output) != want {
 			t.Fatalf("%v: %v\n%s", cmd.Args, err, output)
 		}
 	}
@@ -61,7 +65,15 @@ func runSourceModuleRegression(t *testing.T, fixtureDir, module string, names []
 			cmd.Env = append(cmd.Env, entry)
 		}
 	}
-	if output, err := cmd.CombinedOutput(); err != nil || len(output) != 0 {
+	if output, err := cmd.CombinedOutput(); err != nil || string(output) != want {
 		t.Fatalf("standalone module regression: %v\n%s", err, output)
 	}
+}
+
+func TestEngineDecisionsAcrossCacheAndBuild(t *testing.T) {
+	runSourceModuleRegression(t, "../../tests/crossmodule", "engine_decisions_probe", []string{"engine_decisions_probe.gb", "engine_decisions_donor.gb"}, "engine-decisions-ok\n")
+}
+
+func TestAsyncTaskContextsAcrossCacheAndBuild(t *testing.T) {
+	runSourceModuleRegression(t, "../../tests/crossmodule", "async_task_context_probe", []string{"async_task_context_probe.gb", "async_task_context_donor.gb"}, "async-task-context-ok\n")
 }

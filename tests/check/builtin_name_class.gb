@@ -1,0 +1,7 @@
+/**
+ * @category Tests
+ * @summary geblang check MUST reject a class named after a built-in type.
+ */
+class list {
+    int size = 0;
+}

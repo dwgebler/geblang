@@ -6,6 +6,7 @@ import (
 	"strconv"
 	"strings"
 
+	"geblang/internal/idehost"
 	"geblang/internal/lsp"
 )
 
@@ -25,6 +26,10 @@ func runLsp(args []string) {
 				os.Exit(2)
 			}
 			host = args[i]
+			if err := idehost.Check(host); err != nil {
+				fmt.Fprintln(os.Stderr, "lsp:", err)
+				os.Exit(2)
+			}
 			tcp = true
 		case "--port":
 			i++

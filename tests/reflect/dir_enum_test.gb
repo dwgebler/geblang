@@ -1,0 +1,62 @@
+/**
+ * @title dir() on enums and enum variants
+ * @summary dir(Enum) lists the variants, the static surface (values, fromName,
+ * and from/tryFrom on a backed enum) and the enum's methods; dir(variant) lists
+ * variant, fields (value on a backed enum) and the methods. Method names keep
+ * their declared spelling, adopted interface defaults included, for an enum
+ * declared here or in another module.
+ */
+import test;
+import enum_method_names_donor as donor;
+
+interface Named {
+    func shoutLabel(): string { return "!"; }
+}
+
+enum Colour implements Named {
+    Red,
+    Green;
+
+    func getColour(): string { return "c"; }
+}
+
+enum Status: string {
+    Active = "active",
+    Closed = "closed"
+}
+
+enum Shape {
+    Circle(int),
+    Dot;
+}
+
+class DirEnumTest extends test.Test {
+    @test
+    func enumListsVariantsStaticsAndMethods(): void {
+        this.assertEquals("[\"Green\", \"Red\", \"fromName\", \"getColour\", \"shoutLabel\", \"values\"]", "${dir(Colour)}");
+    }
+
+    @test
+    func variantListsAccessorsAndMethods(): void {
+        this.assertEquals("[\"fields\", \"getColour\", \"shoutLabel\", \"variant\"]", "${dir(Colour.Red)}");
+        this.assertEquals("[\"fields\", \"variant\"]", "${dir(Shape.Circle(2))}");
+    }
+
+    @test
+    func backedEnumAddsFromAndValue(): void {
+        this.assertEquals("[\"Active\", \"Closed\", \"from\", \"fromName\", \"tryFrom\", \"values\"]", "${dir(Status)}");
+        this.assertEquals("[\"fields\", \"value\", \"variant\"]", "${dir(Status.Active)}");
+    }
+
+    @test
+    func enumViaVariableMatchesDirect(): void {
+        any alias = Colour;
+        this.assertEquals("${dir(Colour)}", "${dir(alias)}");
+    }
+
+    @test
+    func importedEnumAndVariant(): void {
+        this.assertEquals("[\"Dark\", \"Pale\", \"fromName\", \"shortLabel\", \"toneName\", \"values\"]", "${dir(donor.Shade)}");
+        this.assertEquals("[\"fields\", \"shortLabel\", \"toneName\", \"variant\"]", "${dir(donor.Shade.Pale)}");
+    }
+}

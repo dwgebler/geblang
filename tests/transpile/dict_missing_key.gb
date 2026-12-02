@@ -1,0 +1,114 @@
+import io;
+
+/* A missing key reads as null, and a non-nullable consumer raises the interpreter's error. */
+
+class Box {
+    int v = 0;
+    list<int> xs = [];
+    func Box(int k) { this.v = k; }
+    func put(int k): int { return k; }
+    func ret(dict<string, int> d): int { return d["x"]; }
+    static func pick(int k): int { return k; }
+}
+
+func f(int k): int { return k + 1; }
+func fl(list<int> k): int { return k.length(); }
+func g(dict<string, list<int>> d): list<int> { return d["x"]; }
+func anyOf(any v): string { return "${v}"; }
+func opt(?int v): string { return "${v}"; }
+func viaView(dict<string, any> v): string { return "${v["x"]} ${v["a"]}"; }
+
+class Holder { dict<string, int> counts = {"a": 1}; }
+
+class G<T> {
+    dict<string, T> m = {};
+    func put(string k, T v) { this.m[k] = v; }
+    func get(string k): ?T { return this.m[k]; }
+}
+
+dict<string, int> d = {"a": 1};
+dict<string, list<int>> n = {"a": [1]};
+dict<string, bool> b = {"a": true};
+dict<string, string> s = {"a": "q"};
+dict<string, float> fs = {"a": 1.5f};
+
+io.println(d["x"]);
+io.println(d.get("x"));
+io.println(n["zz"]);
+io.println(s["x"]);
+io.println("[${d["x"]}] [${d["a"]}]");
+any v = d["x"];
+io.println(v == null);
+?int q = d["x"];
+io.println(q);
+?int q2 = d["a"];
+io.println(q2);
+io.println(d["x"] == null);
+io.println(d["a"] != null);
+io.println(d["x"] == 0);
+io.println(0 != d["x"]);
+io.println(d["a"] == 1);
+io.println(s["x"] == "");
+io.println(d["x"] ?? 7);
+io.println(d.get("x") ?? 8);
+int c = d["a"] ?? 9;
+io.println(c);
+io.println(anyOf(d["x"]));
+io.println(opt(d["x"]));
+io.println(opt(d["a"]));
+io.println(d["a"] + 1);
+io.println(fs["a"] * 2.0f);
+io.println(viaView(d));
+list<dict<string, int>> ld = [d];
+io.println(ld[0]["x"]);
+Holder h = Holder();
+io.println(h.counts["x"]);
+io.println(h.counts["x"] ?? 5);
+G<int> gi = G<int>();
+gi.put("a", 3);
+io.println(gi.get("a"));
+dict<string, dict<string, int>> nn = {"a": {"b": 2}};
+io.println(nn["x"]);
+io.println(nn["a"]["q"]);
+list<?int> nl = [d["x"], d["a"]];
+io.println(nl);
+?int r = d["x"] ?? null;
+io.println(r);
+any r2 = d["x"] ?? null;
+io.println(r2);
+io.println(d["x"] ?? null);
+io.println(fs["x"] ?? 2);
+io.println(d["a"] + d["a"]);
+
+try { int w = d["x"]; io.println(w); } catch (TypeError e) { io.println("decl: " + e.message); }
+try { int w = 0; w = d["x"]; io.println(w); } catch (TypeError e) { io.println("assign: " + e.message); }
+try { list<int> w = n["x"]; io.println(w); } catch (TypeError e) { io.println("decl list: " + e.message); }
+try { io.println(f(d["x"])); } catch (TypeError e) { io.println("arg: " + e.message); }
+try { io.println(fl(n["x"])); } catch (TypeError e) { io.println("arg list: " + e.message); }
+try { io.println(g(n)); } catch (TypeError e) { io.println("return: " + e.message); }
+try { Box bx = Box(1); io.println(bx.ret(d)); } catch (TypeError e) { io.println("method return: " + e.message); }
+try { Box bx = Box(d["x"]); io.println(bx.v); } catch (TypeError e) { io.println("ctor arg: " + e.message); }
+try { Box bx = Box(1); io.println(bx.put(d["x"])); } catch (TypeError e) { io.println("method arg: " + e.message); }
+try { io.println(Box.pick(d["x"])); } catch (TypeError e) { io.println("static arg: " + e.message); }
+try { Box bx = Box(1); bx.v = d["x"]; io.println(bx.v); } catch (TypeError e) { io.println("field: " + e.message); }
+try { Box bx = Box(1); bx.xs = n["x"]; io.println(bx.xs); } catch (TypeError e) { io.println("field list: " + e.message); }
+try { io.println(d["x"] - 1); } catch (TypeError e) { io.println("sub: " + e.message); }
+try { io.println(2 * d["x"]); } catch (TypeError e) { io.println("mul: " + e.message); }
+try { io.println("a" + s["x"]); } catch (TypeError e) { io.println("concat: " + e.message); }
+try { io.println(fs["x"] + 1.5f); } catch (TypeError e) { io.println("float: " + e.message); }
+try { io.println(d["x"] < 3); } catch (TypeError e) { io.println("lt: " + e.message); }
+try { io.println(3 >= d["x"]); } catch (TypeError e) { io.println("ge: " + e.message); }
+try { io.println(-d["x"]); } catch (TypeError e) { io.println("neg: " + e.message); }
+try { io.println(!b["x"]); } catch (TypeError e) { io.println("not: " + e.message); }
+try { if (b["x"]) { io.println("then"); } } catch (TypeError e) { io.println("if: " + e.message); }
+try { while (b["x"]) { break; } } catch (TypeError e) { io.println("while: " + e.message); }
+try { io.println(b["x"] ? 1 : 2); } catch (TypeError e) { io.println("ternary: " + e.message); }
+try { io.println(true && b["x"]); } catch (TypeError e) { io.println("and: " + e.message); }
+try { io.println(b["x"] || true); } catch (TypeError e) { io.println("or: " + e.message); }
+try { io.println(n["x"][0]); } catch (TypeError e) { io.println("index: " + e.message); }
+try { for (i in n["x"]) { io.println(i); } } catch (RuntimeError e) { io.println("iterate: " + e.message); }
+try { io.println(nn["x"]["b"]); } catch (TypeError e) { io.println("nested: " + e.message); }
+try { d["x"] += 1; io.println(d["x"]); } catch (TypeError e) { io.println("compound: " + e.message); }
+try { io.println(d["x"] + d["y"]); } catch (TypeError e) { io.println("both: " + e.message); }
+try { io.println(d["a"] + d["x"]); } catch (TypeError e) { io.println("right: " + e.message); }
+try { io.println(d["x"] < d["a"]); } catch (TypeError e) { io.println("left: " + e.message); }

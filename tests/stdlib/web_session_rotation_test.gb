@@ -1,0 +1,268 @@
+/**
+ * @title Session ids persist across saves and rotate on identity changes
+ * @summary A web.session store save overwrites the live record behind the
+ * request's id in place, so parallel requests carrying the same cookie keep
+ * working. regenerate, auth.login and auth.logout issue a new id (or none) and
+ * delete the previous record. Session cookies default to HttpOnly and
+ * SameSite=Lax; explicit options still win.
+ */
+import test;
+import io;
+import db;
+import web.auth as auth;
+import web.session as session;
+
+func cookieValue(dict<string, any> response, string name = "geb_sid"): string {
+    let raw = (response["headers"] as dict<string, any>)["Set-Cookie"];
+    let values = raw instanceof list ? raw as list<any> : [raw];
+    string found = "";
+    for (entry in values) {
+        let pair = (entry as string).split(";")[0];
+        if (pair.startsWith(name + "=")) {
+            found = pair.substring(name.length() + 1);
+        }
+    }
+    return found;
+}
+
+func lastSetCookie(dict<string, any> response): string {
+    let raw = (response["headers"] as dict<string, any>)["Set-Cookie"];
+    if (raw instanceof list) {
+        let values = raw as list<any>;
+        return values[values.length() - 1] as string;
+    }
+    return raw as string;
+}
+
+func withSid(string id): dict<string, any> {
+    return {"headers": {"Cookie": "geb_sid=" + id}};
+}
+
+class FakeRedis {
+    dict<string, string> data = {};
+    list<string> commands = [];
+
+    func set(string key, string value): bool {
+        this.commands.push("SET");
+        this.data[key] = value;
+        return true;
+    }
+
+    func expire(string key, int seconds): bool {
+        this.commands.push("EXPIRE");
+        return true;
+    }
+
+    func get(string key): any {
+        return this.data.contains(key) ? this.data[key] : null;
+    }
+
+    func del(string key): int {
+        this.commands.push("DEL");
+        if (this.data.contains(key)) {
+            this.data.delete(key);
+            return 1;
+        }
+        return 0;
+    }
+
+    func eval(string script, list<string> keys, list<string> args): any {
+        this.commands.push("EVAL");
+        this.data[keys[0]] = args[0];
+        for (k in keys.slice(1)) {
+            if (this.data.contains(k)) {
+                this.data.delete(k);
+            }
+        }
+        return 1;
+    }
+}
+
+class ThreeArgStore {
+    dict<string, dict<string, any>> records = {};
+    int next = 0;
+
+    func load(dict<string, any> request): dict<string, any> {
+        string id = cookieValue({
+            "headers": {"Set-Cookie": (request["headers"] as dict<string, any>)["Cookie"]},
+        });
+        return this.records.contains(id) ? this.records[id] : {};
+    }
+
+    func save(dict<string, any> response, dict<string, any> data, dict<string, any> options): dict<string, any> {
+        this.next += 1;
+        string id = "custom" + (this.next as string);
+        this.records[id] = data;
+        dict<string, any> headers = {"Set-Cookie": "geb_sid=" + id + "; Path=/"};
+        return {"status": 200, "headers": headers};
+    }
+
+    func clear(dict<string, any> response, dict<string, any> request): dict<string, any> {
+        string id = cookieValue({
+            "headers": {"Set-Cookie": (request["headers"] as dict<string, any>)["Cookie"]},
+        });
+        this.records.delete(id);
+        return response;
+    }
+}
+
+class SessionRotationTest extends test.Test {
+    string root;
+
+    func setUp(): void {
+        this.root = io.tempDir("geb-session-rotate-*");
+    }
+
+    func tearDown(): void {
+        let dir = this.root + "/s";
+        if (io.exists(dir)) {
+            for (name in io.listDir(dir)) {
+                io.remove(dir + "/" + (name as string));
+            }
+            io.remove(dir);
+        }
+        io.remove(this.root);
+    }
+
+    func exerciseInPlaceSaves(any store): string {
+        let first = store.save({}, {"user": "ada"}, {}) as dict<string, any>;
+        string id = cookieValue(first);
+        this.assertEquals("ada", store.load(withSid(id))["user"]);
+
+        let second = store.save({}, {"user": "ada", "n": 2}, {}, withSid(id)) as dict<string, any>;
+        this.assertEquals(id, cookieValue(second));
+        this.assertEquals(2, store.load(withSid(id))["n"]);
+
+        let chained = store.save(second, {"user": "ada", "n": 3}, {}, withSid(id)) as dict<string, any>;
+        this.assertEquals(id, cookieValue(chained));
+        this.assertEquals(3, store.load(withSid(id))["n"]);
+        return id;
+    }
+
+    func exerciseRegenerate(any store, string id): void {
+        let rotated = store.regenerate({}, {"user": "bob"}, {}, withSid(id)) as dict<string, any>;
+        string newId = cookieValue(rotated);
+        this.assertNotEquals(id, newId);
+        this.assertEquals({}, store.load(withSid(id)));
+        this.assertEquals("bob", store.load(withSid(newId))["user"]);
+
+        let again = store.regenerate(rotated, {"user": "cy"}, {}, withSid(id)) as dict<string, any>;
+        this.assertEquals({}, store.load(withSid(newId)));
+        this.assertEquals("cy", store.load(withSid(cookieValue(again)))["user"]);
+    }
+
+    @test
+    func fileStoreKeepsTheIdAndRegenerateRotates(): void {
+        let store = session.fileSessionStore(this.root + "/s", 3600);
+        this.exerciseRegenerate(store, this.exerciseInPlaceSaves(store));
+        this.assertEquals(1, io.listDir(this.root + "/s").length());
+    }
+
+    @test
+    func databaseStoreKeepsTheIdAndRegenerateRotates(): void {
+        let conn = db.Connection("sqlite", ":memory:");
+        let store = session.databaseSessionStore(conn, "sessions", 3600).install();
+        this.exerciseRegenerate(store, this.exerciseInPlaceSaves(store));
+        this.assertEquals(1, conn.queryOne("select count(*) as n from sessions")["n"]);
+    }
+
+    @test
+    func redisStoreOverwritesInPlaceAndRotatesAtomically(): void {
+        let client = FakeRedis();
+        let store = session.redisSessionStore(client, "sess:", 3600);
+        this.exerciseRegenerate(store, this.exerciseInPlaceSaves(store));
+        this.assertEquals(1, client.data.length());
+        this.assertEquals(
+            ["SET", "EXPIRE", "SET", "EXPIRE", "SET", "EXPIRE", "EVAL", "EVAL"],
+            client.commands
+        );
+    }
+
+    @test
+    func unknownOrMissingIdsGetAFreshId(): void {
+        let store = session.fileSessionStore(this.root + "/s", 3600);
+        string forged = "ab".repeat(32);
+        string issued = cookieValue(
+            store.save({}, {"user": "eve"}, {}, withSid(forged)) as dict<string, any>
+        );
+        this.assertNotEquals(forged, issued);
+        this.assertEquals({}, store.load(withSid(forged)));
+        let a = cookieValue(store.save({}, {"user": "a"}, {}) as dict<string, any>);
+        let b = cookieValue(store.save({}, {"user": "b"}, {}) as dict<string, any>);
+        this.assertNotEquals(a, b);
+        this.assertEquals("a", store.load(withSid(a))["user"]);
+    }
+
+    @test
+    func loginRotatesAndDeletesThePreLoginSession(): void {
+        let store = session.fileSessionStore(this.root + "/s", 3600);
+        let anon = cookieValue(store.save({}, {"cart": 1}, {}) as dict<string, any>);
+        let loggedIn = auth.login(store, {}, {"name": "Ada"}, {}, withSid(anon));
+        string userId = cookieValue(loggedIn);
+        this.assertNotEquals(anon, userId);
+        this.assertEquals({}, store.load(withSid(anon)));
+        this.assertEquals("Ada", auth.currentUser(store, withSid(userId))["name"]);
+    }
+
+    @test
+    func logoutDeletesTheRecordAndTheNextSaveStartsANewId(): void {
+        let store = session.fileSessionStore(this.root + "/s", 3600);
+        string userId = cookieValue(auth.login(store, {}, {"name": "Ada"}, {}));
+        let out = auth.logout(store, {}, withSid(userId));
+        this.assertEquals("", cookieValue(out));
+        this.assertEquals({}, store.load(withSid(userId)));
+        let flashed = session.withFlash(store, out, withSid(userId), "ok", "bye", {});
+        string afterId = cookieValue(flashed);
+        this.assertNotEquals(userId, afterId);
+        this.assertEquals({}, store.load(withSid(userId)));
+        this.assertEquals(1, session.flashes(store, withSid(afterId)).length());
+    }
+
+    @test
+    func flashSavesKeepTheIdForParallelRequests(): void {
+        let store = session.fileSessionStore(this.root + "/s", 3600);
+        string id = cookieValue(auth.login(store, {}, {"name": "Ada"}, {}));
+        let flashed = session.withFlash(store, {}, withSid(id), "ok", "saved", {});
+        this.assertEquals(id, cookieValue(flashed));
+        this.assertEquals("Ada", auth.currentUser(store, withSid(id))["name"]);
+        this.assertEquals(1, session.flashes(store, withSid(id)).length());
+        let cleared = session.clearFlashes(store, {}, withSid(id), {});
+        this.assertEquals(id, cookieValue(cleared));
+        this.assertEquals(0, session.flashes(store, withSid(id)).length());
+        this.assertTrue(auth.isAuthenticated(store, withSid(id)));
+    }
+
+    @test
+    func regenerateFallsBackToClearAndSaveForCustomStores(): void {
+        let store = ThreeArgStore();
+        let first = store.save({}, {"cart": 1}, {});
+        string anon = cookieValue(first);
+        let out = session.regenerate(store, {}, {"user": "ada"}, {}, withSid(anon));
+        string userId = cookieValue(out);
+        this.assertNotEquals(anon, userId);
+        this.assertFalse(store.records.contains(anon));
+        this.assertEquals("ada", store.records[userId]["user"]);
+    }
+
+    @test
+    func sessionCookiesDefaultToHttpOnlyAndLax(): void {
+        let store = session.fileSessionStore(this.root + "/s", 3600);
+        let cookie = lastSetCookie(store.save({}, {}, {}) as dict<string, any>);
+        this.assertContains(cookie, "; Path=/");
+        this.assertContains(cookie, "; Max-Age=3600");
+        this.assertContains(cookie, "; SameSite=Lax");
+        this.assertContains(cookie, "; HttpOnly");
+        this.assertFalse(cookie.contains("Secure"));
+    }
+
+    @test
+    func explicitCookieOptionsOverrideTheDefaults(): void {
+        let store = session.fileSessionStore(this.root + "/s", 3600);
+        let options = {"httpOnly": false, "sameSite": "Strict", "secure": true};
+        let cookie = lastSetCookie(store.regenerate({}, {}, options) as dict<string, any>);
+        this.assertContains(cookie, "; SameSite=Strict");
+        this.assertContains(cookie, "; Secure");
+        this.assertFalse(cookie.contains("HttpOnly"));
+        this.assertEquals(3, options.length());
+    }
+}

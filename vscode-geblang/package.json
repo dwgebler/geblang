@@ -275,7 +275,7 @@
           "scope": "machine",
           "default": "127.0.0.1",
           "minLength": 1,
-          "markdownDescription": "Bind address for LSP and DAP TCP servers launched through WSL. Use the WSL interface address if localhost forwarding is disabled. Remote clients are unauthenticated; use a trusted interface or tunnel."
+          "markdownDescription": "Bind address for LSP and DAP TCP servers launched through WSL. Use the WSL interface address if localhost forwarding is disabled. Wildcard addresses such as `0.0.0.0` and `::` are rejected. Remote clients are unauthenticated; use a trusted interface or tunnel."
         },
         "geblang.format.clean": {
           "type": "boolean",

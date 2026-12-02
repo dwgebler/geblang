@@ -1,0 +1,30 @@
+/**
+ * @title Imported overload sets have no location; imported names match exactly
+ * @summary reflect.location of an imported overloaded function is null by
+ * qualified name, from-import name and reflect.function, an imported single
+ * function reports its declaring module, and qualified reflect.function and
+ * reflect.class lookups match case-sensitively.
+ */
+import test;
+import reflect;
+import reflect_overload_location_donor as donor;
+from reflect_overload_location_donor import dov;
+
+class ReflectOverloadLocationCrossmoduleTest extends test.Test {
+    @test
+    func importedOverloadSetsHaveNoLocation(): void {
+        this.assertEquals(null, reflect.location(donor.dov));
+        this.assertEquals(null, reflect.location(dov));
+        this.assertEquals(null, reflect.location(reflect.function("donor.dov")));
+        this.assertEquals("reflect_overload_location_donor", reflect.location(donor.dsingle)["module"]);
+        this.assertEquals(6, reflect.location(donor.dsingle)["line"]);
+    }
+
+    @test
+    func importedNameLookupsAreCaseSensitive(): void {
+        this.assertEquals(null, reflect.function("donor.Dtop"));
+        this.assertTrue(reflect.function("donor.dtop") != null);
+        this.assertEquals(null, reflect.class("donor.animal"));
+        this.assertTrue(reflect.class("donor.Animal") != null);
+    }
+}

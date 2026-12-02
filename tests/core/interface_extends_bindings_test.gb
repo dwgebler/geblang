@@ -1,0 +1,119 @@
+/**
+ * @title Interface extends clauses carry type arguments to inherited defaults
+ * @summary A class implementing a sub-interface binds the type parameters of
+ *          every ancestor interface through each extends clause, so an
+ *          inherited default checks parameters, casts and instanceof exactly
+ *          as with a direct implements clause. A raw implementer leaves them
+ *          unbound.
+ */
+import test;
+
+class Item {}
+
+interface Holder<T> {
+    func take(T v): string {
+        return "took";
+    }
+    func hold(any v): any {
+        return v as T;
+    }
+    func accepts(any v): bool {
+        return v instanceof T;
+    }
+}
+
+interface Named<N> {
+    func named(N v): string {
+        return "named";
+    }
+}
+
+interface Titled<A> extends Holder<A> {}
+
+interface SubHolder<T> extends Holder<T> {}
+
+interface Deep<D> extends Titled<D> {}
+
+interface Both<X, Y> extends Holder<X>, Named<Y> {}
+
+interface Swap<K, V> extends Both<V, K> {}
+
+type HolderAlias = Holder;
+
+type IntHolder = Holder<int>;
+
+interface ViaAlias<A> extends HolderAlias<A> {}
+
+interface Fixed extends IntHolder {}
+
+class IntT implements Titled<int> {}
+
+class DeepH implements SubHolder<int> {}
+
+class Deeper implements Deep<int> {}
+
+class TwoParents implements Both<int, string> {}
+
+class Swapped implements Swap<int, string> {}
+
+class Generic<Q> implements Deep<Q> {}
+
+class Sub extends Generic<int> {}
+
+class AliasParent implements ViaAlias<int> {}
+
+class FixedParent implements Fixed {}
+
+class Raw implements Titled {}
+
+class InterfaceExtendsBindingsTest extends test.Test {
+    func rejects(func f, string message): void {
+        try {
+            f();
+            this.fail("expected a TypeError");
+        } catch (TypeError e) {
+            this.assertEquals(message, e.message);
+        }
+    }
+
+    @test
+    func boundThroughOneExtends(): void {
+        this.assertEquals("took", IntT().take(1));
+        this.rejects(func(): any { return IntT().take(Item()); }, "IntT.take expects int for parameter 'v', got Item");
+        this.rejects(func(): any { return IntT().hold(Item()); }, "cannot cast Item to int");
+        this.assertTrue(IntT().accepts(1));
+        this.assertFalse(IntT().accepts("x"));
+        this.rejects(func(): any { return DeepH().take("s"); }, "DeepH.take expects int for parameter 'v', got string");
+    }
+
+    @test
+    func boundThroughDeeperChains(): void {
+        this.rejects(func(): any { return Deeper().hold(Item()); }, "cannot cast Item to int");
+        this.rejects(func(): any { return Generic<int>().take("s"); }, "Generic.take expects int for parameter 'v', got string");
+        this.rejects(func(): any { return Sub().take("s"); }, "Generic.take expects int for parameter 'v', got string");
+        this.assertEquals("took", Generic().take("s"));
+    }
+
+    @test
+    func boundThroughMultipleParents(): void {
+        this.rejects(func(): any { return TwoParents().take("s"); }, "TwoParents.take expects int for parameter 'v', got string");
+        this.rejects(func(): any { return TwoParents().named(1); }, "TwoParents.named expects string for parameter 'v', got int");
+        this.rejects(func(): any { return Swapped().take(1); }, "Swapped.take expects string for parameter 'v', got int");
+        this.assertEquals("named", Swapped().named(1));
+    }
+
+    @test
+    func boundThroughAliases(): void {
+        this.rejects(func(): any { return AliasParent().take("s"); }, "AliasParent.take expects int for parameter 'v', got string");
+        this.rejects(func(): any { return FixedParent().take("s"); }, "FixedParent.take expects int for parameter 'v', got string");
+        this.assertEquals("took", FixedParent().take(2));
+    }
+
+    @test
+    func rawImplementerLeavesTypeParameterUnbound(): void {
+        let item = Item();
+        this.assertEquals("took", Raw().take(item));
+        this.assertTrue(Raw().hold(item) == item);
+        this.assertTrue(Raw().accepts("x"));
+    }
+}

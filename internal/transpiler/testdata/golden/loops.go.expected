@@ -4,9 +4,23 @@ package main
 import (
 	"fmt"
 	"geblang/pkg/transpilert"
+	"os"
 )
 
+func gbUncaught() {
+	r := recover()
+	if r == nil {
+		return
+	}
+	if e, ok := r.(*transpilert.Error); ok {
+		fmt.Fprintln(os.Stderr, e.Render())
+		os.Exit(1)
+	}
+	panic(r)
+}
+
 func main() {
+	defer gbUncaught()
 	var total int64 = 0
 	for i := int64(0); i < 4; i++ {
 		total = (total + i)
@@ -17,14 +31,14 @@ func main() {
 		total = (total + i)
 	}
 	fmt.Println(transpilert.Show(total))
-	nums := []int64{2, 4, 6}
+	nums := transpilert.NewList([]int64{2, 4, 6})
 	total = 0
-	for _, n := range nums {
+	for _, n := range nums.Items() {
 		total = (total + n)
 	}
 	fmt.Println(transpilert.Show(total))
-	for i := int64(0); i < int64(len(nums)); i++ {
-		fmt.Println(transpilert.Show(fmt.Sprintf("%v: %v", transpilert.Show(i), transpilert.Show(nums[int(i)]))))
+	for i := int64(0); i < int64(nums.Len()); i++ {
+		fmt.Println(transpilert.Show(fmt.Sprintf("%v: %v", transpilert.Show(i), transpilert.Show(nums.At(int(i))))))
 	}
 	data := func() *transpilert.OrderedDict[string, int64] {
 		__d := transpilert.NewOrderedDict[string, int64]()

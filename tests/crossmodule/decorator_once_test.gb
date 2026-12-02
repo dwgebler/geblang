@@ -1,0 +1,49 @@
+/**
+ * @title Decorators run once per module
+ * @summary A module's decorators run once, when its declarations are
+ * reached. Calls into the module from other modules, async tasks and
+ * concurrent callers reuse the decorated results instead of running the
+ * decorators again.
+ */
+import async;
+import test;
+import decorator_once_runner as runner;
+import decorator_once_tally as tally;
+from decorator_once_tally import count, countWrap;
+
+@countWrap
+func helper(): string { return "h"; }
+
+@count
+class Service {
+    @count
+    func handle(): string { return helper(); }
+}
+
+int appliedAtLoad = tally.total();
+
+class DecoratorOnceTest extends test.Test {
+    @test
+    func everyDecoratorRanOnceAtLoad(): void {
+        this.assertEquals(3, appliedAtLoad);
+    }
+
+    @test
+    func crossModuleMethodCallsReuseDecorations(): void {
+        this.assertEquals("w(h)", runner.callOnce(Service()));
+        this.assertEquals(["w(h)", "w(h)", "w(h)", "w(h)", "w(h)", "w(h)"], runner.callMany(Service(), 6));
+        this.assertEquals(3, tally.total());
+    }
+
+    @test
+    func asyncTasksReuseDecorations(): void {
+        list<any> tasks = [];
+        for (int i in zrange(5)) {
+            tasks.push(async.run(func(): string { return runner.callOnce(Service()) + runner.invoke(helper); }));
+        }
+        for (any task in tasks) {
+            this.assertEquals("w(h)w(h)", await task);
+        }
+        this.assertEquals(3, tally.total());
+    }
+}

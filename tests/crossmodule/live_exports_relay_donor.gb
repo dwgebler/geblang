@@ -1,0 +1,22 @@
+module live_exports_relay_donor;
+
+import live_exports_donor as d;
+from live_exports_donor import total, counts;
+
+export func viaFromImport(): int {
+    return total;
+}
+
+export func viaModule(): int {
+    return d.total;
+}
+
+export func countsViaFromImport(): dict<string, int> {
+    return counts;
+}
+
+export class Watcher {
+    func seen(): int {
+        return total + d.total;
+    }
+}

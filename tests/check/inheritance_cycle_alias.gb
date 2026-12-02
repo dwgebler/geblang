@@ -1,0 +1,7 @@
+/**
+ * @category Tests
+ * @summary geblang check MUST report a class that extends itself through a type alias.
+ */
+type Same = Loop;
+
+class Loop extends Same {}

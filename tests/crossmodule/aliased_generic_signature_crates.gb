@@ -1,0 +1,5 @@
+module aliased_generic_signature_crates;
+
+export class Crate<T> {
+    list<T> contents = [];
+}

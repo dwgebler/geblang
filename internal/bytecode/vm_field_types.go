@@ -243,6 +243,13 @@ func (vm *VM) setClassStatic(instruction Instruction, ip int, class runtime.Byte
 			for ci := info; ; {
 				if idx, present := ci.StaticValues[name]; present && idx >= 0 && int(idx) < vm.constantsLen() {
 					declared, owner = ci.StaticTypes[name], ci.Name
+					if len(ci.StaticFieldDecorators[name]) > 0 {
+						transformed, err := vm.applyFieldDecorators(instruction, &*ci, name, value)
+						if err != nil {
+							return vm.propagateModuleError(instruction, ip, err)
+						}
+						value = transformed
+					}
 					write = func() bool { vm.writeStaticValue(idx, value); return true }
 					break
 				}
@@ -252,13 +259,18 @@ func (vm *VM) setClassStatic(instruction Instruction, ip int, class runtime.Byte
 					}
 					break
 				}
-				ci = vm.curMod.Chunk.Classes[ci.ParentIndex]
+				ci = &vm.curMod.Chunk.Classes[ci.ParentIndex]
 			}
 		}
 	}
 	if owner == "" && remoteClass != "" {
 		if writer, ok := vm.moduleLoader.(moduleStaticWriter); ok {
 			if typ, ownerName, found := writer.StaticSlotForModuleClass(remoteModule, remoteClass, name); found {
+				transformed, err := vm.moduleLoader.ApplyModuleFieldDecorators(remoteModule, remoteClass, name, value, vm)
+				if err != nil {
+					return vm.propagateModuleError(instruction, ip, err)
+				}
+				value = transformed
 				declared, owner, ownerModule = typ, ownerName, remoteModule
 				write = func() bool { return writer.SetStaticValueForModuleClass(remoteModule, remoteClass, name, value) }
 			}
@@ -267,7 +279,7 @@ func (vm *VM) setClassStatic(instruction Instruction, ip int, class runtime.Byte
 	if owner == "" {
 		if info, ok := vm.classInfo(class.Name); ok && class.Module == vm.moduleName {
 			if indices, ok := vm.lookupStaticMethod(info, "__setStatic"); ok {
-				functionIndex, err := vm.selectRuntimeFunction(instruction, "__setStatic", indices, []runtime.Value{runtime.String{Value: name}, value}, 0)
+				functionIndex, err := vm.selectRuntimeFunction(instruction, plainOverload("__setStatic"), indices, []runtime.Value{runtime.String{Value: name}, value}, 0)
 				if err != nil {
 					return 0, err
 				}

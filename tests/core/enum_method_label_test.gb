@@ -1,0 +1,64 @@
+/**
+ * @title Enum methods name the enum
+ * @summary An enum's own methods and the interface defaults it inherits
+ *          report parameter and return errors, and their stack frames, under
+ *          the enum's name.
+ */
+import test;
+
+interface Typed {
+    func typed(int v): string {
+        return "typed";
+    }
+
+    func badReturn(): int {
+        return "nope" as any;
+    }
+
+    func thrower(): string {
+        throw ValueError("boom");
+    }
+}
+
+interface SubTyped extends Typed {}
+
+enum Mode implements SubTyped {
+    On,
+    Off;
+
+    func own(int v): string {
+        return "own";
+    }
+
+    func viaDefault(): string {
+        return this.thrower();
+    }
+}
+
+func failure(callable f): string {
+    try {
+        f();
+    } catch (Error e) {
+        list<string> names = [];
+        for (frame in e.stackTrace().toList()) {
+            names.push(frame["function"]);
+        }
+        return e.message + " @ " + names.join(",");
+    }
+    return "no error";
+}
+
+class EnumMethodLabelTest extends test.Test {
+    @test
+    func errorsNameTheEnum(): void {
+        any s = "s";
+        this.assertEquals("Mode.typed expects int for parameter 'v', got string", failure(func(): void { Mode.On.typed(s); }).split(" @ ")[0]);
+        this.assertEquals("Mode.own expects int for parameter 'v', got string", failure(func(): void { Mode.On.own(s); }).split(" @ ")[0]);
+        this.assertTrue(failure(func(): void { Mode.Off.badReturn(); }).startsWith("Mode.badReturn expects int return, got string @ Mode.badReturn,"));
+    }
+
+    @test
+    func framesNameTheEnum(): void {
+        this.assertTrue(failure(func(): void { Mode.On.viaDefault(); }).startsWith("boom @ Mode.thrower,Mode.viaDefault,"));
+    }
+}

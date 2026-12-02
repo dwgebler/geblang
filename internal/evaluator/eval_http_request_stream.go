@@ -95,7 +95,11 @@ func (e *Evaluator) httpRequestStream(call *ast.CallExpression, args []runtime.V
 	applyDefaultUserAgent(req)
 	client := streamingHTTPClient
 	if timeout > 0 {
-		client = &http.Client{Timeout: time.Duration(timeout) * time.Millisecond}
+		client = newHTTPClient(time.Duration(timeout) * time.Millisecond)
+	}
+	client, err = httpClientWithRedirectOptions(client, options, call.Callee.String())
+	if err != nil {
+		return nil, err
 	}
 	resp, err := client.Do(req)
 	if err != nil {
@@ -194,5 +198,5 @@ func (e *Evaluator) responseStreamClass() *runtime.Class {
 var streamingHTTPClient = func() *http.Client {
 	transport := http.DefaultTransport.(*http.Transport).Clone()
 	transport.ResponseHeaderTimeout = defaultHTTPClientTimeout
-	return &http.Client{Transport: transport}
+	return &http.Client{Transport: transport, CheckRedirect: safeRedirects}
 }()

@@ -1,0 +1,37 @@
+/**
+ * @title Imported overloaded methods have no location
+ * @summary reflect.location of an overloaded method or static method of an
+ * imported class, its imported subclass or a local subclass is null, while a
+ * single method reports its declaring module and position.
+ */
+import test;
+import reflect;
+import reflect_method_overload_location_donor as donor;
+
+class Panel extends donor.Widget {}
+
+class ReflectMethodOverloadLocationCrossmoduleTest extends test.Test {
+    @test
+    func importedOverloadSets(): void {
+        any w = donor.Widget();
+        this.assertEquals(null, reflect.location(w.draw));
+        this.assertEquals(null, reflect.location(donor.Button().draw));
+        this.assertEquals(null, reflect.location(Panel().draw));
+        this.assertEquals(null, reflect.location(reflect.method(donor.Widget, "draw")));
+        this.assertEquals(null, reflect.location(reflect.method(w, "draw")));
+        this.assertEquals(null, reflect.location(donor.Widget.create));
+        this.assertEquals(null, reflect.location(donor.Button.create));
+        this.assertEquals(null, reflect.location(reflect.staticMethod(donor.Widget, "create")));
+    }
+
+    @test
+    func importedSingleMethods(): void {
+        any w = donor.Widget();
+        this.assertEquals("reflect_method_overload_location_donor", reflect.location(w.size)["module"]);
+        this.assertEquals(7, reflect.location(w.size)["line"]);
+        this.assertEquals(7, reflect.location(Panel().size)["line"]);
+        this.assertEquals(7, reflect.location(reflect.method(donor.Widget, "size"))["line"]);
+        this.assertEquals(12, reflect.location(donor.Widget.blank)["line"]);
+        this.assertEquals(12, reflect.location(reflect.staticMethod(donor.Widget, "blank"))["line"]);
+    }
+}

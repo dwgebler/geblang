@@ -1,11 +1,10 @@
 # File type and MIME detection (`clib.magic`)
 
-`import clib.magic as magic;` provides content-based file type and
-MIME type detection backed by libmagic (the library that powers the
-`file(1)` command). It fills a gap over signature sniffing done purely
-in Geblang: libmagic tests file content, magic numbers, and structural
-patterns learned from its compiled database, making identification
-accurate even when extensions are missing or wrong.
+`import clib.magic as magic;` identifies file content using libmagic, the
+library behind the `file` command. Its database checks file signatures and
+content patterns rather than relying on the filename extension. You can
+request a description such as `PNG image data` or a MIME type such as
+`image/png`.
 
 The module uses the FFI layer so the `ffi` capability must be enabled.
 
@@ -33,8 +32,8 @@ geblang --allow-ffi 'libmagic*' script.gb
 
 ## Module-level functions
 
-These are the easiest entry point. Both functions share a lazily
-created, internally guarded `Magic` handle.
+Use these helpers for a single detection call. Each helper creates a shared
+`Magic` handle on first use and reuses it for later calls.
 
 ### `detect(string path): string`
 
@@ -50,7 +49,7 @@ Returns the MIME type for the file at `path`, for example
 ## Class `Magic`
 
 Use `Magic` directly when you need repeated detection with a specific
-set of flags or when you want explicit handle lifetime.
+set of flags or when you need to choose when the handle is closed.
 
 ### `Magic(int flags = 0)`
 

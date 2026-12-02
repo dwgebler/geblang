@@ -1,0 +1,26 @@
+/**
+ * @title Forward references to destructured globals across modules
+ * @summary A module's functions and classes declared before its top-level
+ * destructurings read the bound names when an importer calls them, including
+ * through an inherited method.
+ */
+import test;
+import destructuring_forward_ref_donor as donor;
+from destructuring_forward_ref_donor import total;
+
+class Derived extends donor.Base {}
+
+class DestructuringForwardRefCrossmoduleTest extends test.Test {
+    @test
+    func moduleFunctionsReadLaterNames(): void {
+        this.assertEquals(10, donor.total());
+        this.assertEquals(10, total());
+        this.assertEquals("early", donor.early());
+    }
+
+    @test
+    func moduleMethodsReadLaterNames(): void {
+        this.assertEquals(30, donor.Base().scaled());
+        this.assertEquals(30, Derived().scaled());
+    }
+}

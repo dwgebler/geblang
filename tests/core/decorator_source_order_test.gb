@@ -1,0 +1,60 @@
+/**
+ * @title Class decorators run in source order
+ * @summary Class and member decorators run when the class declaration is
+ * reached, so they see module variables initialised above it.
+ */
+import test;
+
+list<string> calls = [];
+
+func note(any target, string label): any {
+    calls.push(label);
+    return target;
+}
+
+func wrapNote(any target, string label): any {
+    calls.push(label);
+    return func(): string { return "w(" + target() + ")"; };
+}
+
+calls.push("before A");
+
+@note("A")
+class A {
+    @note("A.ctor")
+    func A() {}
+
+    @note("A.m1")
+    func m1(): string { return "m1"; }
+
+    @wrapNote("A.s")
+    static func s(): string { return "s"; }
+
+    @note("A.m2")
+    func m2(): string { return "m2"; }
+}
+
+calls.push("between");
+
+@note("B")
+class B extends A {
+    @wrapNote("B.m1")
+    func m1(): string { return "b1"; }
+}
+
+calls.push("after B");
+
+class DecoratorSourceOrderTest extends test.Test {
+    @test
+    func decoratorsRunAsDeclarationsAreReached(): void {
+        this.assertEquals(["before A", "A.ctor", "A.m1", "A.s", "A.m2", "A", "between", "B.m1", "B", "after B"], calls);
+    }
+
+    @test
+    func decoratedMembersStillDispatch(): void {
+        this.assertEquals("m1", A().m1());
+        this.assertEquals("w(s)", A.s());
+        this.assertEquals("w(b1)", B().m1());
+        this.assertEquals("m2", B().m2());
+    }
+}

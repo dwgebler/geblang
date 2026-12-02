@@ -1,0 +1,14 @@
+module named_inherited_static_donor;
+
+export class One {
+    static func pick(int x): string { return "int"; }
+}
+
+export class Many {
+    static func pick(int x): string { return "int"; }
+    static func pick(string x): string { return "string"; }
+}
+
+export class Thrower {
+    static func pick(int x): string { throw RuntimeError("boom ${x}"); }
+}

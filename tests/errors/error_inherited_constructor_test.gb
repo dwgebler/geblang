@@ -1,0 +1,109 @@
+/**
+ * @title Error subclasses run inherited constructors
+ * @summary A user error class without its own constructor runs the nearest
+ *          ancestor constructor that takes no arguments, as other classes do:
+ *          through several levels, with fields on any level, when called
+ *          with an optional message, and when thrown and caught. An ancestor
+ *          constructor that requires arguments is skipped.
+ */
+import test;
+
+let calls = [];
+
+class Base extends Error {
+    func Base() { calls.push("Base"); }
+}
+
+class Plain extends Base {}
+
+class Deeper extends Plain {
+    int code = 7;
+}
+
+class Counted extends Error {
+    int count = 1;
+}
+
+class CountedChild extends Counted {}
+
+class Required extends Error {
+    func Required(string m) { calls.push("Required"); }
+}
+
+class SkipsRequired extends Required {}
+
+class Defaulting extends RuntimeError {
+    func Defaulting() { parent("default message"); }
+}
+
+class UsesDefault extends Defaulting {}
+
+class Failing extends Error {
+    func Failing() { throw ValueError("parent failed"); }
+}
+
+class FailingChild extends Failing {}
+
+class ErrorInheritedConstructorTest extends test.Test {
+    func setUp(): void {
+        calls.clear();
+    }
+
+    @test
+    func runsTheNearestAncestorConstructor(): void {
+        any plain = Plain();
+        this.assertEquals(["Base"], calls);
+        this.assertEquals("", plain.message);
+        Deeper();
+        this.assertEquals(["Base", "Base"], calls);
+    }
+
+    @test
+    func keepsFieldsAndMessages(): void {
+        any deeper = Deeper();
+        this.assertEquals(7, deeper.code);
+        this.assertEquals("", deeper.message);
+        this.assertEquals("named", Plain(message: "named").message);
+        any child = CountedChild();
+        this.assertEquals(1, child.count);
+        this.assertEquals("default message", UsesDefault().message);
+        this.assertEquals("override", UsesDefault("override").message);
+    }
+
+    @test
+    func skipsConstructorsThatRequireArguments(): void {
+        this.assertEquals("hi", SkipsRequired("hi").message);
+        SkipsRequired();
+        this.assertEquals([], calls);
+    }
+
+    @test
+    func throwsAndCatchesTheSubclass(): void {
+        try {
+            throw Deeper();
+        } catch (Base e) {
+            this.assertEquals("Deeper", typeof(e));
+            this.assertEquals(7, e.code);
+        }
+        this.assertEquals(["Base"], calls);
+    }
+
+    @test
+    func ancestorErrorsPropagate(): void {
+        try {
+            FailingChild();
+            this.fail("expected ValueError");
+        } catch (ValueError e) {
+            this.assertEquals("parent failed", e.message);
+        }
+    }
+
+    @test
+    func classValuesAndSpreadRunTheAncestor(): void {
+        any cls = Plain;
+        this.assertEquals("value", cls("value").message);
+        let args = ["spread"];
+        this.assertEquals("spread", Plain(...args).message);
+        this.assertEquals(["Base", "Base"], calls);
+    }
+}

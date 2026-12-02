@@ -1,0 +1,9 @@
+/**
+ * @category Tests
+ * @summary geblang check MUST reject reassigning a from-imported name.
+ */
+from donors.import_write_donor import total;
+
+func reset(): void {
+    total = 0;
+}

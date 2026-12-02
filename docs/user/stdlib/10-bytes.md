@@ -267,8 +267,12 @@ deterministic.
 `name` is exactly what the archive stores, so a hostile archive can name an
 entry `../../etc/passwd` or `/tmp/x`. `safeName` is `false` for any name that
 `archive.extract` would reject: absolute paths, drive letters, backslashes,
-`..` segments, empty or non-canonical names. Check it before using `name` to
-build a filesystem path:
+`..` segments, empty or non-canonical names. On every platform it also rejects
+names that Windows would alias or misread: a path component ending in `.` or a
+space (`.. `, `...`, `dir.`), a component containing `:`, and the device
+names `CON`, `PRN`, `AUX`, `NUL`, `COM1`-`COM9` and `LPT1`-`LPT9` in any
+case, with or without an extension (`con.txt`). Check it before using `name`
+to build a filesystem path:
 
 ```gb
 for (dict<string, any> e in archive.zipRead(raw)) {
@@ -317,7 +321,8 @@ header.
 or `readBytes(n)`. Streams are spooled to a temporary file so tar can record
 the entry size without retaining the entire input in memory. `addDir(name)`
 adds a directory. Call `close()` to finalize the archive; repeated close is
-safe. Entry names must be relative forward-slash paths without traversal.
+safe. Entry names must be relative forward-slash paths that pass the
+`safeName` rules above.
 
 ```gb
 import archive;

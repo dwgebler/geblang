@@ -1,0 +1,75 @@
+/**
+ * @title Method values of overloaded methods across modules
+ * @summary A method value of an overloaded name selects the overload per call
+ * when the overloads, the parent class or the caller live in another module.
+ */
+import test;
+import reflect;
+import overloaded_method_values_donor as donor;
+
+class Loud extends donor.Formatter {
+    func format(bool b): string { return "LOUD-bool"; }
+    static func make(bool b): string { return "bmake"; }
+}
+
+class Local {
+    func pick(int n): string { return "local-int"; }
+    func pick(string s): string { return "local-str"; }
+}
+
+class OverloadedMethodValuesCrossModuleTest extends test.Test {
+    @test
+    func valueOfAForeignClass(): void {
+        any f = donor.Formatter().format;
+        this.assertEquals("str:a", f("a"));
+        this.assertEquals("int:3/4", f(n: 3, pad: 4));
+        this.assertEquals(["int:1/0", "str:b"], [1, "b"].map(f));
+        any dv = donor.formatterValue();
+        this.assertEquals("int:8/0", dv(8));
+        this.assertEquals("str:c", dv("c"));
+    }
+
+    @test
+    func subclassOfAForeignParent(): void {
+        any lf = Loud().format;
+        this.assertEquals("LOUD-bool", lf(true));
+        this.assertEquals("str:c", lf("c"));
+        this.assertEquals("int:6/1", lf(n: 6, pad: 1));
+        this.assertEquals(["LOUD-bool", "str:d", "int:7/0"], [true, "d", 7].map(lf));
+        this.assertNull(reflect.location(lf));
+        any bad = [1];
+        this.assertThrows(func(): void { let ignored = lf(bad); }, "no matching overload for Loud.format");
+    }
+
+    @test
+    func valuesPassedIntoAnotherModule(): void {
+        this.assertEquals(["local-int", "local-str"], donor.applyAll(Local().pick, [1, "z"]));
+        this.assertEquals(["LOUD-bool", "int:9/0"], donor.applyAll(Loud().format, [false, 9]));
+    }
+
+    @test
+    func staticValues(): void {
+        any sm = donor.Formatter.make;
+        this.assertEquals("imake:3", sm(3));
+        this.assertEquals("smake:s", sm("s"));
+        any lsm = Loud.make;
+        this.assertEquals("bmake", lsm(true));
+        this.assertEquals("smake:t", lsm("t"));
+        this.assertEquals("imake:5", lsm(n: 5));
+    }
+
+    @test
+    func reflectedValues(): void {
+        any rm = reflect.method(Loud(), "format");
+        this.assertEquals("int:1/2", rm(n: 1, pad: 2));
+        any rs = reflect.staticMethod(Loud, "make");
+        this.assertEquals("smake:u", rs("u"));
+    }
+
+    @test
+    func singleOverloadUnchanged(): void {
+        any so = donor.Single().only;
+        this.assertEquals("only:1", so(1));
+        this.assertNotNull(reflect.location(so));
+    }
+}

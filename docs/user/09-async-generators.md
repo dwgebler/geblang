@@ -16,6 +16,11 @@ io.println("calculation has started");
 io.println(await task);
 ```
 
+The declared return type describes the awaited value; the call itself is a
+`Task` of that type. `Task<int> task = double(21);` is valid, and `geblang check`
+rejects `int n = double(21);` (await it instead) and a `Task<string>` for an
+`int` result. An async function containing `yield` is a generator, not a task.
+
 Each task runs independently of the code that started it, in parallel on any
 available CPU core; the runtime schedules many tasks over a small pool of
 operating-system threads (Go goroutines). A blocking call, such as a file read
@@ -135,7 +140,8 @@ cancelled", a `RuntimeError` subclass), so any pending or later `await` of it
 raises that error. Use `task.cancelled` to check the state without awaiting.
 
 Inside the cancelled task, the `await` it is blocked in raises
-`CancelledError`, and so does every later `await` it reaches. The body unwinds
+`CancelledError`, and so does every later `await` it reaches, including an
+`await` (or `async.await`) of a plain value that is not a task. The body unwinds
 through its `catch`, `finally` and `defer` blocks, so it can release what it
 holds. Work that never awaits, such as a long calculation, runs until it
 finishes; await something (`await async.sleep(0)`) between steps to give
@@ -175,6 +181,9 @@ guarantees that every task spawned inside is awaited before the scope returns
 (nothing leaks past it), and that if the body or any child task throws, the
 remaining children are cancelled and the first error is rethrown. The tasks
 belong to the block:
+
+Fragment: supply `fetchUser(int id)` from your application. It may return any
+user value or throw; `scope` waits for the two calls and propagates failures.
 
 ```gb
 import async;
@@ -250,6 +259,9 @@ fails, and never let them outlive the scope.
 hand off a function and some data than wire up tasks, channels, and semaphores
 by hand. Import it with an alias:
 
+Import syntax only: add these imports to code that uses the listed modules.
+This block by itself performs no work.
+
 ```gb
 import async.tasks as task;
 ```
@@ -269,6 +281,10 @@ import async.tasks as task;
   succeeds, and throws if every task fails.
 - `task.parallel(fns)` runs a list or dict of zero-argument callables at once; a
   list returns results in order, a dict returns a result dict with the same keys.
+
+Fragments: provide `list<string> urls`, `int id`, and the application
+functions `fetch`, `loadUser` and `loadOrders`. The three calls illustrate
+separate task helpers.
 
 ```gb
 import async.tasks as task;
@@ -593,6 +609,28 @@ yields `[key, value]` pairs. Generators and user-defined iterables are lazy,
 so their values are checked as they are produced, if at all; `generator<T>`
 accepts only generators.
 
+`v instanceof iterable`, a `case iterable it` match pattern and `v as
+iterable` accept exactly the values an `iterable` parameter accepts, so a
+check on an `any` value narrows it for a `for-in` loop:
+
+```gb
+func count(any v): int {
+    int n = 0;
+    if (v instanceof iterable) {
+        for (x in v) {
+            n += 1;
+        }
+    }
+    return n;
+}
+
+count([1, 2, 3]);      # 3
+count(7);              # 0
+```
+
+`instanceof iterable<T>` also checks the elements of an eager collection
+against `T`; a generator or user-defined iterable is not walked.
+
 Generators are lazy. Breaking out of a `for-in` loop closes the producer so
 unbounded streams do not continue running.
 
@@ -671,6 +709,10 @@ done; consumer's `for-in` exits naturally.
 **Fan-in to one consumer**: many producers share one channel;
 close it from a coordinator once a WaitGroup observes the
 producers are done.
+
+Fragment: implement `produceInto(c)` and `consume(v)` for your application.
+Each producer must finish sending before returning; use `finally` to mark it
+done if it can throw.
 
 ```gb
 import async;
@@ -827,6 +869,10 @@ io.println(total.load());
 
 **Bounded concurrency**:
 
+Fragment: supply `urls` and `fetch(string url)`. Keep the returned tasks and
+await them before leaving the owning operation, or put this loop inside a task
+scope.
+
 ```gb
 import async;
 import async.sync as sync;
@@ -883,9 +929,19 @@ for (let int i = 0; i < 100; i++) {
 }
 ```
 
+Class static fields are the exception: each read and each write of a static
+is safe from concurrent tasks (the static binding itself; a list or object held
+in a static follows the rules above). A read-modify-write such as
+`Counter.made = Counter.made + 1`, `Counter.made += 1` or `Counter.made++` is
+still two separate steps, so concurrent updates can be lost; guard it with a
+lock or use an atomic when the count must be exact.
+
 Make shared access explicit with the tools above:
 
 - **A lock** around the critical section:
+
+  Fragment: reuse the `Counter` instance `c` from the preceding example.
+  Every task accessing that counter must use this same mutex.
 
   ```gb
   import async.sync as sync;

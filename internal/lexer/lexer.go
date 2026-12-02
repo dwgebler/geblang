@@ -40,6 +40,9 @@ func (l *Lexer) gapBefore() string {
 	return l.input[i:l.position]
 }
 
+// InputLen returns the source length in bytes.
+func (l *Lexer) InputLen() int { return len(l.input) }
+
 // Comments returns every comment lexed so far, in source order.
 func (l *Lexer) Comments() []Comment { return l.comments }
 
@@ -51,7 +54,12 @@ func New(input string) *Lexer {
 
 // NewAt lexes input as if it began on the given line, for source embedded in a larger file.
 func NewAt(input string, line int) *Lexer {
-	l := &Lexer{input: input, line: line}
+	return NewAtColumn(input, line, 1)
+}
+
+// NewAtColumn is NewAt with the first line starting at column, so embedded tokens keep their source columns.
+func NewAtColumn(input string, line, column int) *Lexer {
+	l := &Lexer{input: input, line: line, column: column - 1}
 	l.readChar()
 	return l
 }

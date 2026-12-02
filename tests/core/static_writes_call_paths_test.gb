@@ -1,0 +1,64 @@
+/**
+ * @title Static writes persist on every call path
+ * @summary A static field written by a decorated member, a generator, an async
+ * method, a deferred call or a native callback keeps the write.
+ */
+import test;
+
+func twice(any target): any {
+    return func(any ...args): any { target(...args); return target(...args); };
+}
+
+class Box {
+    static int count = 0;
+
+    @twice
+    static func noteTwice(int n = 1): int { Box.count += n; return Box.count; }
+
+    @twice
+    func addTwice(int n = 1): int { Box.count += n; return Box.count; }
+
+    func steps(): any { Box.count += 1; yield Box.count; }
+
+    async func later(): int { Box.count += 1; return Box.count; }
+}
+
+class Crate extends Box {
+    func Crate() { Box.count += 100; }
+}
+
+func addTen(): void { Box.count += 10; }
+func deferred(): void { defer addTen(); }
+
+class StaticWritesCallPathsTest extends test.Test {
+    @test
+    func decoratedMembers(): void {
+        int start = Box.count;
+        Box.noteTwice(n: 1);
+        Box().addTwice(1);
+        this.assertEquals(start + 4, Box.count);
+    }
+
+    @test
+    func generatorsAndAsync(): void {
+        int start = Box.count;
+        for (v in Box().steps()) { }
+        await Box().later();
+        this.assertEquals(start + 2, Box.count);
+    }
+
+    @test
+    func deferredAndCallbacks(): void {
+        int start = Box.count;
+        deferred();
+        [1, 2].map(func(int x): int { Box.count += x; return x; });
+        this.assertEquals(start + 13, Box.count);
+    }
+
+    @test
+    func subclassConstructor(): void {
+        int start = Box.count;
+        Crate().addTwice(n: 1);
+        this.assertEquals(start + 102, Box.count);
+    }
+}

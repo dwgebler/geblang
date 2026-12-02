@@ -1,0 +1,14 @@
+module destructuring_export_relay_donor;
+
+import destructuring_export_donor as d;
+from destructuring_export_donor import total, NAME;
+
+export func both(): list<int> {
+    return [total, d.total];
+}
+
+export class Watcher {
+    func seen(): string {
+        return "${NAME}:${total + d.low}";
+    }
+}

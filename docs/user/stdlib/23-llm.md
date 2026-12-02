@@ -119,8 +119,16 @@ aligned to the input. The embedding model is chosen per call via
 `opts.model` (e.g. `"text-embedding-3-small"`); list what the
 provider exposes with `models()`.
 
+Configured-service example: set `OPENAI_API_KEY` for an account with access to
+the requested embedding model. The calls make network requests to the
+provider.
+
+<!-- doctest:check -->
 ```gb
 import llm;
+import sys;
+
+let apiKey = sys.getenv("OPENAI_API_KEY") as string;
 
 let client = llm.client({"provider": "openai", "apiKey": apiKey});
 

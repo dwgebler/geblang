@@ -8,13 +8,13 @@ import (
 	"time"
 )
 
-func gbAllTasks(tasks []any) *gbTask[[]any] {
-	return gbRunTask(func() []any {
+func gbAllTasks(tasks []any) *gbTask[*transpilert.List[any]] {
+	return gbRunTask(func() *transpilert.List[any] {
 		out := make([]any, len(tasks))
 		for i, t := range tasks {
 			out[i] = t.(gbAwaitable).gbAwaitAny()
 		}
-		return out
+		return transpilert.NewList(out)
 	})
 }
 
@@ -77,9 +77,9 @@ func main() {
 		return 3
 	})
 	all := gbAllTasks([]any{a, b, c}).Await()
-	fmt.Println(transpilert.Show(int64(len(all))))
-	fmt.Println(transpilert.Show(all[0]))
-	fmt.Println(transpilert.Show(all[1]))
-	fmt.Println(transpilert.Show(all[2]))
-	fmt.Println(transpilert.Show(((transpilert.AsIntFast(all[0]) + transpilert.AsIntFast(all[1])) + transpilert.AsIntFast(all[2]))))
+	fmt.Println(transpilert.Show(int64(all.Len())))
+	fmt.Println(transpilert.Show(all.At(0)))
+	fmt.Println(transpilert.Show(all.At(1)))
+	fmt.Println(transpilert.Show(all.At(2)))
+	fmt.Println(transpilert.Show(((transpilert.AsIntFast(all.At(0)) + transpilert.AsIntFast(all.At(1))) + transpilert.AsIntFast(all.At(2)))))
 }

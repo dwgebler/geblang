@@ -3,7 +3,7 @@ module strings;
 import strbuilder;
 
 ## Builder-backed string accumulator for tight loops that append many
-## fragments. Amortised O(n) vs O(n²) for naive concatenation. Call
+## fragments. Amortised O(n) vs O(n^2) for naive concatenation. Call
 ## dispose() in long-running code to release the underlying handle.
 export class StringBuilder {
     any handle;

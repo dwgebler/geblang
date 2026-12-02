@@ -1,0 +1,42 @@
+/**
+ * @title Linking only to exported classes and interfaces
+ * @summary A class may extend or implement another module's exported class,
+ *          interface or exported alias of one; an unexported class still
+ *          works as a type annotation.
+ */
+import test;
+import exported_link_targets_donor as donor;
+
+class Local extends donor.Shown implements donor.Open {
+    func tell(): string { return "told"; }
+}
+
+class ViaAlias extends donor.ShownAlias {}
+
+interface Loud extends donor.Open {}
+
+class Shout implements Loud {
+    func tell(): string { return "shout"; }
+}
+
+class Grand extends Local {}
+
+func describe(donor.Hidden h): string {
+    return h.name();
+}
+
+class ExportedLinkTargetsTest extends test.Test {
+    @test
+    func exportedTargetsLink(): void {
+        this.assertEquals("shown told wave", Local().name() + " " + Local().tell() + " " + Local().wave());
+        this.assertEquals("shown", ViaAlias().name());
+        this.assertEquals("shout wave", Shout().tell() + " " + Shout().wave());
+        this.assertEquals("told", Grand().tell());
+        this.assertTrue(Grand() instanceof donor.Shown);
+    }
+
+    @test
+    func unexportedClassStillAnnotates(): void {
+        this.assertEquals("hidden", describe(donor.hidden()));
+    }
+}

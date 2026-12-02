@@ -1,0 +1,217 @@
+/**
+ * @title Constructor decorators
+ * @summary A callable decorator on a constructor wraps the constructor body:
+ *          the wrapper receives the bound arguments, calling the original
+ *          runs the body on the new instance, and construction still
+ *          yields the instance. The automatic parent constructor runs
+ *          before the wrapper.
+ */
+import test;
+import reflect;
+
+list<string> events = [];
+
+func traced(any f): any {
+    return func(any ...args): any {
+        events.push("traced ${args}");
+        any result = f(...args);
+        events.push("done ${result}");
+        return "ignored";
+    };
+}
+
+func labelled(any f, string label): any {
+    return func(any ...args): any {
+        events.push(label);
+        return f(...args);
+    };
+}
+
+func skipBody(any f): any {
+    return func(any ...args): any { return null; };
+}
+
+func twice(any f): any {
+    return func(any ...args): any {
+        f(...args);
+        return f(...args);
+    };
+}
+
+class Root {
+    func Root() { events.push("Root()"); }
+}
+
+class Point extends Root {
+    int x;
+    int y;
+
+    @traced
+    func Point(int x, int y = 7) {
+        events.push("Point body");
+        this.x = x;
+        this.y = y;
+    }
+}
+
+class Explicit extends Root {
+    int v = 0;
+
+    @traced
+    func Explicit(int v) {
+        parent();
+        events.push("Explicit body");
+        this.v = v;
+    }
+}
+
+class Derived extends Explicit {
+    func Derived() {
+        parent(1);
+        events.push("Derived body");
+    }
+}
+
+class Stacked {
+    @labelled("outer")
+    @labelled("inner")
+    @Meta("note")
+    func Stacked() { events.push("Stacked body"); }
+}
+
+class Implicit extends Stacked {}
+
+class Overloaded {
+    string kind = "";
+
+    @traced
+    func Overloaded(int n) { this.kind = "int"; }
+
+    func Overloaded(string s) { this.kind = "string"; }
+}
+
+class Untouched {
+    int x = 5;
+
+    @skipBody
+    func Untouched(int x) { this.x = x; }
+}
+
+class Counter {
+    int n = 0;
+
+    @twice
+    func Counter() { this.n = this.n + 1; }
+}
+
+@immutable
+class Frozen {
+    int v;
+
+    @traced
+    func Frozen(int v) { this.v = v; }
+}
+
+class Holder<T> {
+    T item;
+
+    @traced
+    func Holder(T item) { this.item = item; }
+}
+
+class Failing extends Error {
+    int code;
+
+    @traced
+    func Failing(string message, int code) {
+        parent(message);
+        this.code = code;
+    }
+}
+
+func drain(): list<string> {
+    list<string> out = events.copy();
+    events.clear();
+    return out;
+}
+
+class ConstructorDecoratorsTest extends test.Test {
+    func setUp(): void { events.clear(); }
+
+    @test
+    func wrapperRunsAroundTheBodyAfterTheParent(): void {
+        any p = Point(3);
+        this.assertEquals(3, p.x);
+        this.assertEquals(7, p.y);
+        this.assertEquals(["Root()", "traced [3, 7]", "Point body", "done null"], drain());
+    }
+
+    @test
+    func namedAndSpreadArgumentsReachTheWrapperBound(): void {
+        this.assertEquals(2, Point(y: 2, x: 1).y);
+        list<any> args = [4, 5];
+        this.assertEquals(4, Point(...args).x);
+        this.assertEquals(["Root()", "traced [1, 2]", "Point body", "done null", "Root()", "traced [4, 5]", "Point body", "done null"], drain());
+    }
+
+    @test
+    func explicitParentCallRunsTheParentOnce(): void {
+        this.assertEquals(4, Explicit(4).v);
+        this.assertEquals(["traced [4]", "Root()", "Explicit body", "done null"], drain());
+    }
+
+    @test
+    func subclassParentCallGoesThroughTheDecorator(): void {
+        any d = Derived();
+        this.assertEquals(1, d.v);
+        this.assertEquals(["traced [1]", "Root()", "Explicit body", "done null", "Derived body"], drain());
+    }
+
+    @test
+    func inheritedConstructorGoesThroughTheDecorator(): void {
+        any i = Implicit();
+        this.assertTrue(i instanceof Stacked);
+        this.assertEquals(["outer", "inner", "Stacked body"], drain());
+    }
+
+    @test
+    func classValuesConstructThroughTheDecorator(): void {
+        any cls = reflect.class(Point(1));
+        events.clear();
+        this.assertEquals(9, cls(9).x);
+        this.assertEquals(["Root()", "traced [9, 7]", "Point body", "done null"], drain());
+    }
+
+    @test
+    func stackedDecoratorsApplyInSourceOrder(): void {
+        Stacked();
+        this.assertEquals(["outer", "inner", "Stacked body"], drain());
+    }
+
+    @test
+    func onlyTheDecoratedOverloadIsWrapped(): void {
+        this.assertEquals("int", Overloaded(1).kind);
+        this.assertEquals("string", Overloaded("s").kind);
+        this.assertEquals(["traced [1]", "done null"], drain());
+    }
+
+    @test
+    func wrapperDecidesWhetherTheBodyRuns(): void {
+        this.assertEquals(5, Untouched(9).x);
+        this.assertEquals(2, Counter().n);
+    }
+
+    @test
+    func classLevelBehaviourStillApplies(): void {
+        any f = Frozen(2);
+        this.assertThrows(func(): void { f.v = 3; });
+        Holder<int> h = Holder(4);
+        this.assertEquals({"T": "int"}, reflect.typeBindings(h));
+        try {
+            throw Failing("boom", 7);
+        } catch (Failing e) {
+            this.assertEquals("boom", e.message);
+            this.assertEquals(7, e.code);
+        }
+    }
+}

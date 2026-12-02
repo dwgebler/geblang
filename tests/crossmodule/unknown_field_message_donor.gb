@@ -1,0 +1,14 @@
+module unknown_field_message_donor;
+
+export class Remote {
+    int n = 1;
+
+    func poke(): void {
+        any self = this;
+        self.zip += 1;
+    }
+}
+
+export func readOn(any target): any {
+    return target.nope;
+}

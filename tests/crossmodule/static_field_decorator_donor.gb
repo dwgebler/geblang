@@ -1,0 +1,19 @@
+module static_field_decorator_donor;
+
+/** Scales a counter value and rejects large ones. */
+func audit(int v): int {
+    if (v > 100) {
+        throw ValueError("over limit");
+    }
+    return v * 10;
+}
+
+/** A class with a decorated static field. */
+export class Counter {
+    @audit static int total = 1;
+}
+
+/** Bumps the counter from inside the donor. */
+export func bumpTotal(): void {
+    Counter.total += 1;
+}

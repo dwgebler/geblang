@@ -4,11 +4,24 @@ package main
 import (
 	"fmt"
 	"geblang/pkg/transpilert"
-	"slices"
+	"os"
 )
 
+func gbUncaught() {
+	r := recover()
+	if r == nil {
+		return
+	}
+	if e, ok := r.(*transpilert.Error); ok {
+		fmt.Fprintln(os.Stderr, e.Render())
+		os.Exit(1)
+	}
+	panic(r)
+}
+
 func main() {
-	xs := []int64{3, 1, 2}
+	defer gbUncaught()
+	xs := transpilert.NewList([]int64{3, 1, 2})
 	fmt.Println(transpilert.Show(transpilert.Map(xs, func(x int64) int64 {
 		return (x * 2)
 	})))
@@ -36,32 +49,32 @@ func main() {
 	fmt.Println(transpilert.Show(transpilert.Count(xs, func(x int64) bool {
 		return (x > 1)
 	})))
-	nested := [][]int64{[]int64{1, 2}, []int64{3}}
-	fmt.Println(transpilert.Show(transpilert.FlatMap(nested, func(p []int64) []int64 {
+	nested := transpilert.NewList([]*transpilert.List[int64]{transpilert.NewList([]int64{1, 2}), transpilert.NewList([]int64{3})})
+	fmt.Println(transpilert.Show(transpilert.FlatMap(nested, func(p *transpilert.List[int64]) *transpilert.List[int64] {
 		return p
 	})))
-	fmt.Println(transpilert.Show(func() []int64 { __c := slices.Clone(xs); slices.Sort(__c); return __c }()))
-	fmt.Println(transpilert.Show(func() []int64 { __c := slices.Clone(xs); slices.Reverse(__c); return __c }()))
-	a := []int64{3, 1, 2}
-	fmt.Println(transpilert.Show(transpilert.SortInPlaceCmp(&a, func(x int64, y int64) bool {
+	fmt.Println(transpilert.Show(transpilert.ListSorted(xs)))
+	fmt.Println(transpilert.Show(xs.Reversed()))
+	a := transpilert.NewList([]int64{3, 1, 2})
+	fmt.Println(transpilert.Show(transpilert.SortInPlaceCmp(a, func(x int64, y int64) bool {
 		return (x > y)
 	})))
-	b := []int64{3, 1, 2}
-	fmt.Println(transpilert.Show(transpilert.SortInPlaceCmp(&b, func(__a, __b int64) bool {
+	b := transpilert.NewList([]int64{3, 1, 2})
+	fmt.Println(transpilert.Show(transpilert.SortInPlaceCmp(b, func(__a, __b int64) bool {
 		return (func(x int64, y int64) int64 {
 			return (x - y)
 		})(__a, __b) < 0
 	})))
-	c := []int64{3, 1, 2}
-	fmt.Println(transpilert.Show(transpilert.SortInPlaceBy(&c, func(x int64) int64 {
+	c := transpilert.NewList([]int64{3, 1, 2})
+	fmt.Println(transpilert.Show(transpilert.SortInPlaceBy(c, func(x int64) int64 {
 		return x
 	}, func(__a, __b int64) bool { return __a < __b }, false)))
-	d := []int64{3, 1, 2}
-	fmt.Println(transpilert.Show(transpilert.SortInPlaceBy(&d, func(x int64) int64 {
+	d := transpilert.NewList([]int64{3, 1, 2})
+	fmt.Println(transpilert.Show(transpilert.SortInPlaceBy(d, func(x int64) int64 {
 		return x
 	}, func(__a, __b int64) bool { return __a < __b }, true)))
-	pairs := [][]string{[]string{"b", "z"}, []string{"a", "x"}, []string{"a", "y"}}
-	fmt.Println(transpilert.Show(transpilert.SortInPlaceBy(&pairs, func(p []string) string {
-		return p[0]
+	pairs := transpilert.NewList([]*transpilert.List[string]{transpilert.NewList([]string{"b", "z"}), transpilert.NewList([]string{"a", "x"}), transpilert.NewList([]string{"a", "y"})})
+	fmt.Println(transpilert.Show(transpilert.SortInPlaceBy(pairs, func(p *transpilert.List[string]) string {
+		return p.At(0)
 	}, func(__a, __b string) bool { return __a < __b }, false)))
 }

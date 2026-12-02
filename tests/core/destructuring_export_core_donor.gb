@@ -1,0 +1,17 @@
+module destructuring_export_core_donor;
+
+export const [FIRST, SECOND] = [1, 2];
+export let {count, label} = {"count": 0, "label": "start"};
+export let left, right = [3, 4];
+
+export func record(string name): void {
+    count += 1;
+    label = name;
+    left = left * 2;
+}
+
+export func reset(): void {
+    count = 0;
+    label = "start";
+    left = 3;
+}

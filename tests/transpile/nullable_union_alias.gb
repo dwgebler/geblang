@@ -1,0 +1,28 @@
+import io;
+
+# A nullable alias of a union alias accepts null as a parameter, return and variable type.
+
+type Num = int | float;
+type MaybeNum = ?Num;
+type MaybeInt = ?int;
+
+func show(MaybeNum x): string {
+    return "${x}";
+}
+
+func showInt(MaybeInt x): string {
+    return "${x}";
+}
+
+func nothing(): MaybeNum {
+    return null;
+}
+
+io.println(show(null));
+io.println(show(3));
+io.println(showInt(null));
+io.println(nothing());
+MaybeNum v = null;
+io.println(v);
+v = 2;
+io.println(v);

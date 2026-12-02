@@ -1,0 +1,12 @@
+/**
+ * @category Tests
+ * @summary geblang check MUST report a circular import between project
+ *          modules, which both runtimes reject when the module loads.
+ */
+module import_cycle_left;
+
+import import_cycle_right;
+
+export func left(): int {
+    return import_cycle_right.right();
+}

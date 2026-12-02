@@ -1,0 +1,27 @@
+module generic_interface_args_donor;
+
+export class Item {}
+
+export interface Source<T> {
+    func take(): T;
+}
+
+export interface Named<A> extends Source<A> {}
+
+export class IntSource implements Source<int> {
+    func take(): int { return 1; }
+}
+
+export class ItemSource implements Named<Item> {
+    func take(): Item { return Item(); }
+}
+
+export class RawSource<T> implements Source<T> {
+    func take(): T { return null; }
+}
+
+export type TextSource = Source<string>;
+
+export func dyn(any v): any {
+    return v;
+}

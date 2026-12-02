@@ -1,0 +1,37 @@
+/**
+ * @title Stacked decorator frame labels across modules
+ * @summary An imported decorated function, method, static, async method or
+ * enum method, and a local class decorated by imported decorators, label
+ * every frame of the decorator chain after the decorated callable.
+ */
+import test;
+import stacked_decorator_frames_donor as donor;
+from stacked_decorator_frames_donor import plus, times;
+
+class Local {
+    @plus @times
+    func m(int x): int { throw RuntimeError("boom"); }
+}
+
+class Kid extends donor.Box {}
+
+func labels(Error e, int count): list<string> {
+    return e.stackTrace().frames().slice(0, count).map(func(any f): string { return f.function(); });
+}
+
+class StackedDecoratorFramesCrossmoduleTest extends test.Test {
+    @test
+    func importedDecorated(): void {
+        try { donor.top(1); } catch (Error e) { this.assertEquals(["top", "top", "top"], labels(e, 3)); }
+        try { donor.Box().m(1); } catch (Error e) { this.assertEquals(["m", "m", "Box.m"], labels(e, 3)); }
+        try { Kid().m(1); } catch (Error e) { this.assertEquals(["m", "m", "Box.m"], labels(e, 3)); }
+        try { donor.Box.s(1); } catch (Error e) { this.assertEquals(["s", "s", "Box.s"], labels(e, 3)); }
+        try { donor.Tone.Low.m(1); } catch (Error e) { this.assertEquals(["m", "m", "Tone.m"], labels(e, 3)); }
+        try { await donor.Box().am(1); } catch (Error e) { this.assertEquals(["am", "am", "Box.am"], labels(e, 3)); }
+    }
+
+    @test
+    func importedDecorators(): void {
+        try { Local().m(1); } catch (Error e) { this.assertEquals(["m", "m", "Local.m"], labels(e, 3)); }
+    }
+}

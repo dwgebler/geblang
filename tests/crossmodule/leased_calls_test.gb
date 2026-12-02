@@ -1,0 +1,135 @@
+/**
+ * @title Repeated calls into one imported module
+ * @summary Many calls from one caller into the same module keep argument
+ * typing, defaults, module-global writes, re-entry, errors and defers, whether
+ * the caller is the test module or another imported module.
+ */
+import test;
+import leased_calls_donor as donor;
+import leased_calls_relay as relay;
+
+class LeasedCallsTest extends test.Test {
+    @test
+    func callShapes(): void {
+        int total = 0;
+        for (int i = 0; i < 50; i++) {
+            total = total + donor.get(i) + donor.none();
+        }
+        this.assertEquals(1275 + 2100, total);
+        this.assertEquals(21, donor.six(1, 2, 3, 4, 5, 6));
+        this.assertEquals(6.0 as float, donor.twice(3));
+        this.assertEquals("float", typeof(donor.twice(3)));
+        this.assertEquals(2.5 as decimal, donor.plus(2));
+        this.assertEquals("decimal", typeof(donor.plus(2)));
+        this.assertEquals(30, donor.scaled(3));
+        this.assertEquals(6, donor.scaled(3, 2));
+        this.assertEquals(0, donor.summed());
+        this.assertEquals(6, donor.summed(1, 2, 3));
+        this.assertEquals("x", donor.ident("x"));
+        this.assertEquals(4, donor.ident(4));
+        this.assertEquals(8, await donor.later(4));
+        this.assertEquals(12, donor.decorated(5));
+        int seen = 0;
+        for (v in donor.counting(4)) {
+            seen = seen + v;
+        }
+        this.assertEquals(6, seen);
+        this.assertEquals(200, donor.depth(200));
+    }
+
+    @test
+    func argumentTypeErrors(): void {
+        string caught = "";
+        for (int i = 0; i < 3; i++) {
+            try {
+                donor.get("x" as any);
+            } catch (Error e) {
+                caught = e.message;
+            }
+            this.assertEquals(4, donor.get(3));
+        }
+        this.assertEquals("get expects int for parameter 'a', got string", caught);
+    }
+
+    @test
+    func globalWritesPersist(): void {
+        donor.reset();
+        for (int i = 0; i < 10; i++) {
+            donor.bump();
+        }
+        this.assertEquals(10, donor.count());
+        this.assertEquals(11, donor.bumpInTask());
+        this.assertEquals(11, donor.count());
+    }
+
+    @test
+    func writeBeforeThrowPersists(): void {
+        donor.reset();
+        donor.bump();
+        string caught = "";
+        try {
+            donor.failAfterWrite(5);
+        } catch (ValueError e) {
+            caught = e.message;
+        }
+        this.assertEquals("fail 5", caught);
+        this.assertEquals(6, donor.count());
+        this.assertEquals(7, donor.bump());
+    }
+
+    @test
+    func defersRunOnReturnAndThrow(): void {
+        donor.reset();
+        this.assertEquals(1, donor.deferred(false));
+        try {
+            donor.deferred(true);
+        } catch (ValueError e) {
+            this.assertEquals("deferred", e.message);
+        }
+        this.assertEquals(1, donor.deferred(false));
+        this.assertEquals("bdbdbd", donor.trailText());
+    }
+
+    @test
+    func reentryThroughStoredCallback(): void {
+        donor.reset();
+        donor.register(func(): int {
+            donor.bump();
+            return donor.bump();
+        });
+        this.assertEquals(2, donor.fire());
+        this.assertEquals(4, donor.fire());
+        this.assertEquals(4, donor.count());
+    }
+
+    @test
+    func exportedVariableHoldingFunction(): void {
+        this.assertEquals(101, donor.handler(1));
+        donor.swapHandler();
+        this.assertEquals(202, donor.handler(2));
+    }
+
+    @test
+    func interleavedWritersStayCurrent(): void {
+        donor.reset();
+        this.assertEquals(1, donor.bump());
+        this.assertEquals(3, relay.relayBumps(2));
+        this.assertEquals(4, donor.bump());
+        this.assertEquals(5, donor.bumpInTask());
+        this.assertEquals(6, donor.bump());
+        for (int i = 0; i < 3; i++) {
+            donor.deferred(false);
+        }
+        this.assertEquals("bdbdbd", donor.trailText());
+        this.assertEquals(6, donor.count());
+    }
+
+    @test
+    func moduleCallerKeepsItsOwnWorker(): void {
+        donor.reset();
+        this.assertEquals(55, relay.relaySum(10));
+        this.assertEquals(5, relay.relayBumps(5));
+        this.assertEquals(8, relay.relayBumps(3));
+        this.assertEquals(9, donor.bump());
+    }
+}

@@ -17,7 +17,7 @@ func TestStringRegexMethods(t *testing.T) {
 	if StringMatchesRegex("abc", "[0-9]+") {
 		t.Error("matchesRegex: expected false")
 	}
-	if got := StringSplitRegex("a1b2c", "[0-9]"); !reflect.DeepEqual(got, []string{"a", "b", "c"}) {
+	if got := StringSplitRegex("a1b2c", "[0-9]"); !reflect.DeepEqual(got.Items(), []string{"a", "b", "c"}) {
 		t.Errorf("splitRegex: got %v", got)
 	}
 	if got := StringReplaceRegex("a b", "(\\w) (\\w)", "$2 $1"); got != "b a" {
@@ -42,10 +42,10 @@ func TestRePatternTestFindSplit(t *testing.T) {
 	if got := p.Find("nodigits"); got != nil {
 		t.Errorf("Find no-match should be nil, got %v", *got)
 	}
-	if got := p.FindAll("a1b22c333"); !reflect.DeepEqual(got, []string{"1", "22", "333"}) {
+	if got := p.FindAll("a1b22c333"); !reflect.DeepEqual(got.Items(), []string{"1", "22", "333"}) {
 		t.Errorf("FindAll: got %v", got)
 	}
-	if got := p.Split("a1b2c"); !reflect.DeepEqual(got, []string{"a", "b", "c"}) {
+	if got := p.Split("a1b2c"); !reflect.DeepEqual(got.Items(), []string{"a", "b", "c"}) {
 		t.Errorf("Split: got %v", got)
 	}
 }
@@ -74,10 +74,10 @@ func TestRePatternMatchDict(t *testing.T) {
 		t.Error("no-match Match should be nil")
 	}
 	all := p.MatchAll("a-b c-d")
-	if len(all) != 2 {
-		t.Fatalf("MatchAll: got %d", len(all))
+	if all.Len() != 2 {
+		t.Fatalf("MatchAll: got %d", all.Len())
 	}
-	if got := Show(all[1].mustGet("span")); got != "[4, 7]" {
+	if got := Show(all.At(1).mustGet("span")); got != "[4, 7]" {
 		t.Errorf("MatchAll span: %s", got)
 	}
 }
@@ -86,13 +86,13 @@ func TestRePatternMatchDict(t *testing.T) {
 func TestRePatternMatchSpansMultibyte(t *testing.T) {
 	p := ReCompile("w\\S+")
 	all := p.MatchAll("héllo wörld wörld")
-	if len(all) != 2 {
-		t.Fatalf("MatchAll: got %d", len(all))
+	if all.Len() != 2 {
+		t.Fatalf("MatchAll: got %d", all.Len())
 	}
-	if got := Show(all[0].mustGet("span")); got != "[6, 11]" {
+	if got := Show(all.At(0).mustGet("span")); got != "[6, 11]" {
 		t.Errorf("first span: %s", got)
 	}
-	if got := Show(all[1].mustGet("span")); got != "[12, 17]" {
+	if got := Show(all.At(1).mustGet("span")); got != "[12, 17]" {
 		t.Errorf("second span: %s", got)
 	}
 }

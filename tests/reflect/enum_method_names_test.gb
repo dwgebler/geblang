@@ -1,0 +1,90 @@
+/**
+ * @title Enum method names keep their declared spelling
+ * @summary reflect.methods lists an enum's own methods and adopted interface
+ * defaults with the spelling they were declared with, as it does for a
+ * class, for enums and interfaces in the same module or another one.
+ * An enum variant lists its enum's methods, as an instance lists its class's.
+ */
+import test;
+import reflect;
+import enum_method_names_donor as donor;
+
+interface Named {
+    func label(): string;
+    func shoutLabel(): string { return this.label() + "!"; }
+}
+
+enum Colour implements Named {
+    Red,
+    Green;
+
+    func getColour(): string { return "colour"; }
+    func label(): string { return "L"; }
+}
+
+enum Mixed implements donor.Labelled {
+    One;
+
+    func HTTPCode(): int { return 200; }
+}
+
+enum Shape {
+    Circle(int),
+    Dot;
+
+    func areaHint(): string { return "area"; }
+}
+
+class Box {
+    func getColour(): string { return "box"; }
+}
+
+class EnumMethodNamesTest extends test.Test {
+    @test
+    func ownAndLocalDefaults(): void {
+        this.assertEquals(["getColour", "label", "shoutLabel"], reflect.methods(Colour));
+        this.assertEquals(["getColour"], reflect.methods(Box));
+    }
+
+    @test
+    func importedDefaultAdoptedLocally(): void {
+        this.assertEquals(["HTTPCode", "shortLabel"], reflect.methods(Mixed));
+    }
+
+    @test
+    func crossModuleEnum(): void {
+        this.assertEquals(["shortLabel", "toneName"], reflect.methods(donor.Shade));
+        this.assertEquals(["toneName"], reflect.methods(donor.Swatch));
+    }
+
+    @test
+    func methodLookupByDeclaredName(): void {
+        this.assertEquals("colour", reflect.method(Colour.Red, "getColour")());
+        this.assertEquals("L!", reflect.method(Colour.Green, "shoutLabel")());
+        this.assertEquals("lbl", reflect.method(Mixed.One, "shortLabel")());
+        this.assertEquals("tone", reflect.method(donor.Shade.Pale, "toneName")());
+    }
+
+    @test
+    func variantListsEnumMethods(): void {
+        this.assertEquals(["getColour", "label", "shoutLabel"], reflect.methods(Colour.Red));
+        this.assertEquals(["HTTPCode", "shortLabel"], reflect.methods(Mixed.One));
+        this.assertEquals(["areaHint"], reflect.methods(Shape.Circle(2)));
+        this.assertEquals(["areaHint"], reflect.methods(Shape.Dot));
+        let held = Colour.Green;
+        this.assertEquals(reflect.methods(Colour), reflect.methods(held));
+    }
+
+    @test
+    func crossModuleVariantListsEnumMethods(): void {
+        this.assertEquals(["shortLabel", "toneName"], reflect.methods(donor.Shade.Pale));
+        this.assertEquals(["shortLabel", "toneName"], reflect.methods(donor.Shade.Dark));
+    }
+
+    @test
+    func reflectedFromAnotherModule(): void {
+        this.assertEquals(["getColour", "label", "shoutLabel"], donor.methodsOf(Colour));
+        this.assertEquals(["getColour", "label", "shoutLabel"], donor.methodsOf(Colour.Red));
+        this.assertEquals(["HTTPCode", "shortLabel"], donor.methodsOf(Mixed.One));
+    }
+}

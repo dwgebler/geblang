@@ -120,6 +120,12 @@ number of milliseconds; other tasks keep running.
 For callback-style scheduling (fire-once or repeating), import
 `time.scheduler`. The classes wrap async tasks with cancellation:
 
+Scheduling fragment: provide `func refreshConfig(): void` from your
+application. Observe the timer with `await t.wait()`; call `t.cancel()` first
+if it should not fire, and handle `CancelledError` from that wait. For the
+repeating handles, call `stop()` and then await
+`wait()` so shutdown observes completion and callback failures.
+
 ```gb
 import time.scheduler as sched;
 import io;
@@ -175,6 +181,9 @@ throws, the remaining children are cancelled and the first error is
 rethrown after the drain completes. Cancellation is cooperative: a
 cancelled task stops at its next `await` (or other cancellable wait),
 while code that never waits runs on until it does.
+
+Fragment: supply `func fetchUser(int id): dict<string, any>` from your
+application. Both fetches belong to the scope and finish before it returns.
 
 ```gb
 import async;
@@ -302,6 +311,9 @@ don't have to wire up the task plumbing by hand. Pair it with the
 language-level `async` chapter (chapter 09), which covers `async func`,
 `await`, and `Task<T>` in depth.
 
+Import syntax only: add these imports to code that uses the listed modules.
+This block by itself performs no work.
+
 ```gb
 import async;
 import async.tasks as tasks;
@@ -339,6 +351,9 @@ state through a `store.Store`.
 
 ### `async.sync` - locks and wait groups
 
+Import syntax only: add these imports to code that uses the listed modules.
+This block by itself performs no work.
+
 ```gb
 import async.sync as sync;
 ```
@@ -349,6 +364,13 @@ import async.sync as sync;
 | `RWMutex()` | `lock()` / `unlock()` (writer, exclusive), `rLock()` / `rUnlock()` (reader, shared), plus `tryLock()` / `tryRLock()`. |
 | `Semaphore(permits)` | `acquire()`, `release()`, `tryAcquire()`. Up to `permits` holders at once. A task cancelled while waiting in `acquire()` stops with `CancelledError` and does not take a permit. |
 | `WaitGroup()` | `add(delta)`, `done()`, `wait()`. Block until the counter reaches zero. |
+
+`Mutex.lock`, `RWMutex.lock`/`rLock` and `WaitGroup.wait` observe task
+cancellation while blocked and raise `CancelledError`. A cancelled lock
+attempt does not acquire the lock later. Cancelling a wait-group wait leaves
+its counter unchanged; the tasks responsible for its work must still call
+`done`. Outside a task, these operations wait normally. Always release a
+successfully acquired lock with `defer` or `finally`.
 
 ```gb
 let wg = sync.WaitGroup();
@@ -364,6 +386,9 @@ wg.wait();   # blocks until all ten finish
 ```
 
 ### `async.atomic` - lock-free cells
+
+Import syntax only: add these imports to code that uses the listed modules.
+This block by itself performs no work.
 
 ```gb
 import async.atomic as atomic;
@@ -382,6 +407,9 @@ io.println(counter.load());   # 1
 ```
 
 ### `async.channel` - typed message passing
+
+Import syntax only: add these imports to code that uses the listed modules.
+This block by itself performs no work.
 
 ```gb
 import async.channel as ch;
@@ -447,6 +475,10 @@ value is an isolated snapshot that a caller cannot mutate behind the store's
 back. Copies keep their frozen state. A deeply frozen value (`freeze.deep`)
 can never change, so it is stored and returned by reference instead of being
 copied, which makes sharing a large read-only structure cheap.
+
+Fragment: provide `makePool()` for your application. Its result is evaluated
+before `getOrSet`; the store chooses which already-created value to retain,
+rather than calling a lazy factory.
 
 ```gb
 import store;

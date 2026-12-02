@@ -1,0 +1,8 @@
+/**
+ * @category Tests
+ * @summary geblang check MUST flag a field initialiser that cannot fit the
+ *          declared field type, even when the class is never constructed.
+ */
+class Shelf {
+    int slots = "many";
+}

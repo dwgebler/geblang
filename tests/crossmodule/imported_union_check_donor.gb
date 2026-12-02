@@ -1,0 +1,41 @@
+module imported_union_check_donor;
+
+export type Key = int | string;
+
+type Hidden = int | string;
+
+export func maybe(?string name = null, int | string key = 0): string {
+    return "${name}/${key}";
+}
+
+export func pick(Key k): string {
+    return "pick ${k}";
+}
+
+export func hidden(Hidden k): string {
+    return "hidden ${k}";
+}
+
+export func optional(?int | string k): string {
+    return "optional ${k}";
+}
+
+export func ratio(float | string r): string {
+    return "ratio ${typeof(r)}";
+}
+
+export class Slot {
+    string id;
+
+    func Slot(int | string id) {
+        this.id = "${id}";
+    }
+
+    func put(int | string k): string {
+        return "${this.id}:${k}";
+    }
+
+    func keyed(Key k): string {
+        return "${this.id}#${k}";
+    }
+}

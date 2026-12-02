@@ -1,0 +1,241 @@
+/**
+ * @title ++ and -- on fields, static fields and indexes
+ * @summary `target++`, `++target`, `target--` and `--target` work on
+ * variables, instance fields, static fields (own and inherited) and list or
+ * dict elements with the semantics of `target += 1` / `target -= 1`: the same
+ * numeric rules, write barriers, magic hooks and errors. Postfix yields the
+ * old value and prefix the new one; the receiver and index evaluate once.
+ */
+import test;
+
+func twice(int v): int { return v * 2; }
+
+class Counter {
+    int level = 0;
+    decimal amount = 1.5;
+    float ratio = 0.5f;
+    ?int maybe = null;
+    string label = "x";
+    @twice int doubled = 1;
+    static int made = 0;
+    @twice static int scaled = 1;
+
+    func Counter() {
+        Counter.made++;
+        this.level++;
+    }
+
+    func bump(): int {
+        return ++this.level;
+    }
+
+    func drop(): int {
+        return this.level--;
+    }
+}
+
+class SubCounter extends Counter {
+    func SubCounter() {
+        parent();
+        ++this.level;
+    }
+}
+
+class Recorder {
+    list<string> log = [];
+    dict<string, any> values = {"n": 10};
+
+    func __get(string name): any {
+        this.log.push("get ${name}");
+        return this.values[name];
+    }
+
+    func __set(string name, any value): void {
+        this.log.push("set ${name}=${value}");
+        this.values[name] = value;
+    }
+}
+
+class Grid {
+    list<int> cells = [5, 6];
+    list<string> log = [];
+
+    func __index(int i): int {
+        this.log.push("index ${i}");
+        return this.cells[i];
+    }
+
+    func __setIndex(int i, int v): void {
+        this.log.push("setIndex ${i}=${v}");
+        this.cells[i] = v;
+    }
+}
+
+class Tally {
+    int calls = 0;
+    Counter target = Counter();
+
+    func receiver(): Counter {
+        this.calls++;
+        return this.target;
+    }
+
+    func key(): int {
+        this.calls++;
+        return 1;
+    }
+}
+
+func errorClass(any fn): string {
+    try {
+        fn();
+    } catch (Error e) {
+        return "${typeof(e)}";
+    }
+    return "none";
+}
+
+class FieldIndexIncrementTest extends test.Test {
+    @test
+    func postfixYieldsOldPrefixYieldsNew(): void {
+        let c = Counter();
+        this.assertEquals(1, c.level++);
+        this.assertEquals(2, c.level);
+        this.assertEquals(3, ++c.level);
+        this.assertEquals(3, c.level--);
+        this.assertEquals(1, --c.level);
+        this.assertEquals(1, c.level);
+    }
+
+    @test
+    func variablesFollowTheSameRule(): void {
+        int i = 5;
+        this.assertEquals(5, i++);
+        this.assertEquals(7, ++i);
+        this.assertEquals(7, i--);
+        this.assertEquals(5, --i);
+        decimal d = 1.5;
+        this.assertEquals(1.5, d++);
+        this.assertEquals(3.5, ++d);
+        any a = 1;
+        this.assertEquals(1, a++);
+        this.assertEquals(2, a);
+    }
+
+    @test
+    func thisFieldsInMethodsAndConstructors(): void {
+        let c = Counter();
+        this.assertEquals(1, c.level);
+        this.assertEquals(2, c.bump());
+        this.assertEquals(2, c.drop());
+        this.assertEquals(1, c.level);
+        let s = SubCounter();
+        this.assertEquals(2, s.level);
+        s.level++;
+        this.assertEquals(3, s.level);
+        this.assertEquals(4, s.bump());
+    }
+
+    @test
+    func staticFieldsOwnAndInherited(): void {
+        Counter.made = 0;
+        Counter();
+        SubCounter();
+        this.assertEquals(2, Counter.made);
+        this.assertEquals(2, SubCounter.made++);
+        this.assertEquals(4, ++SubCounter.made);
+        this.assertEquals(4, Counter.made);
+        Counter.made--;
+        this.assertEquals(3, Counter.made);
+    }
+
+    @test
+    func numericKindsMatchCompoundAssignment(): void {
+        let c = Counter();
+        c.amount++;
+        this.assertEquals(2.5, c.amount);
+        c.ratio--;
+        this.assertEquals(-0.5f, c.ratio);
+        let big = Counter();
+        big.level = 9223372036854775807;
+        big.level++;
+        this.assertEquals("9223372036854775808", "${big.level}");
+    }
+
+    @test
+    func writeBarriersRunOnEveryIncrement(): void {
+        let c = Counter();
+        c.doubled = 1;
+        this.assertEquals(2, c.doubled);
+        c.doubled++;
+        this.assertEquals(6, c.doubled);
+        Counter.scaled = 1;
+        this.assertEquals(2, Counter.scaled++);
+        this.assertEquals(6, Counter.scaled);
+        ++Counter.scaled;
+        this.assertEquals(14, Counter.scaled);
+    }
+
+    @test
+    func errorsMatchCompoundAssignment(): void {
+        let c = Counter();
+        this.assertEquals(errorClass(() => { c.maybe += 1; }), errorClass(() => { c.maybe++; }));
+        this.assertEquals(errorClass(() => { c.label += 1; }), errorClass(() => { c.label--; }));
+        this.assertEquals("TypeError", errorClass(() => { ++c.label; }));
+        let xs = [1];
+        this.assertEquals(errorClass(() => { xs[5] += 1; }), errorClass(() => { xs[5]++; }));
+    }
+
+    @test
+    func listAndDictElements(): void {
+        let xs = [1, 2, 3];
+        this.assertEquals(2, xs[1]++);
+        this.assertEquals(4, ++xs[2]);
+        xs[-1]--;
+        this.assertEquals([1, 3, 3], xs);
+        let grid = [[0, 0], [0, 0]];
+        grid[1][0]++;
+        ++grid[1][0];
+        this.assertEquals([[0, 0], [2, 0]], grid);
+        let d = {"k": 5};
+        d["k"]--;
+        this.assertEquals(3, --d["k"]);
+        this.assertEquals({"k": 3}, d);
+        let c = Counter();
+        let counters = {"a": c};
+        counters["a"].level++;
+        this.assertEquals(2, c.level);
+    }
+
+    @test
+    func receiverAndIndexEvaluateOnce(): void {
+        let t = Tally();
+        t.receiver().level++;
+        this.assertEquals(1, t.calls);
+        this.assertEquals(2, t.target.level);
+        this.assertEquals(3, ++t.receiver().level);
+        this.assertEquals(2, t.calls);
+        let xs = [10, 20];
+        this.assertEquals(20, xs[t.key()]++);
+        this.assertEquals(3, t.calls);
+        this.assertEquals([10, 21], xs);
+        let rows = [[1, 2], [3, 4]];
+        int i = 0;
+        rows[i++][i++]++;
+        this.assertEquals([[1, 3], [3, 4]], rows);
+        this.assertEquals(2, i);
+    }
+
+    @test
+    func magicHooksReadAndWriteOnce(): void {
+        let r = Recorder();
+        this.assertEquals(10, r.n++);
+        this.assertEquals(["get n", "set n=11"], r.log);
+        this.assertEquals(10, --r.n);
+        this.assertEquals(["get n", "set n=11", "get n", "set n=10"], r.log);
+        let g = Grid();
+        this.assertEquals(6, g[1]++);
+        this.assertEquals(["index 1", "setIndex 1=7"], g.log);
+        this.assertEquals([5, 7], g.cells);
+    }
+}

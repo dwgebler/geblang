@@ -39,29 +39,18 @@ func CallMethod(recv any, name string, args []any) any {
 		return intMethod(FromBig(v), name, args)
 	case Int:
 		return intMethod(v, name, args)
-	case []any:
+	case AnyList:
 		return listMethod(v, name, args)
 	}
 	rv := reflect.ValueOf(recv)
 	if rv.Kind() == reflect.Pointer && !rv.IsNil() && hasPrefix(rv.Type().Elem().Name(), "OrderedDict[") {
 		return dictMethod(rv, name, args)
 	}
-	if rv.Kind() == reflect.Slice || rv.Kind() == reflect.Array {
-		return listMethod(reflectToList(rv), name, args)
-	}
 	panic(unknownMethod(recv, name))
 }
 
 func unknownMethod(recv any, name string) *Error {
 	return NewError("RuntimeError", "unknown method "+gbTypeName(recv)+"."+name)
-}
-
-func reflectToList(rv reflect.Value) []any {
-	out := make([]any, rv.Len())
-	for i := 0; i < rv.Len(); i++ {
-		out[i] = rv.Index(i).Interface()
-	}
-	return out
 }
 
 func wantArgs(typ, name string, got, n int) {
@@ -156,7 +145,7 @@ func stringMethod(s string, name string, args []any) any {
 		return strSliceToAny(StringLines(s))
 	case "split":
 		wantArgs("string", name, len(args), 1)
-		return strSliceToAny(strings.Split(s, argString(args[0], "string.split expects string")))
+		return strSliceToAny(StringSplit(s, argString(args[0], "string.split expects string")))
 	case "splitRegex":
 		wantArgs("string", name, len(args), 1)
 		return strSliceToAny(StringSplitRegex(s, argString(args[0], "string.splitRegex expects string")))
@@ -460,7 +449,8 @@ func intMethod(v Int, name string, args []any) any {
 	panic(NewError("RuntimeError", "unknown method int."+name))
 }
 
-func listMethod(xs []any, name string, args []any) any {
+func listMethod(l AnyList, name string, args []any) any {
+	xs := l.AnyItems()
 	switch name {
 	case "length":
 		wantArgs("list", name, len(args), 0)
@@ -482,7 +472,7 @@ func listMethod(xs []any, name string, args []any) any {
 		return xs[len(xs)-1]
 	case "get":
 		wantArgs("list", name, len(args), 1)
-		return indexList(xs, args[0])
+		return indexList(l, args[0])
 	case "contains":
 		wantArgs("list", name, len(args), 1)
 		for _, el := range xs {
@@ -508,39 +498,37 @@ func listMethod(xs []any, name string, args []any) any {
 		}
 		return strings.Join(parts, sep)
 	case "slice":
-		return listSlice(xs, args)
+		return NewList(listSlice(xs, args))
 	case "reversed":
 		wantArgs("list", name, len(args), 0)
 		out := make([]any, len(xs))
 		for i, el := range xs {
 			out[len(xs)-1-i] = el
 		}
-		return out
+		return NewList(out)
 	case "copy":
 		wantArgs("list", name, len(args), 0)
-		out := make([]any, len(xs))
-		copy(out, xs)
-		return out
+		return NewList(xs)
 	case "toList":
 		wantArgs("list", name, len(args), 0)
-		return xs
+		return l
 	case "sorted":
 		wantArgs("list", name, len(args), 0)
-		return listSorted(xs)
+		return NewList(listSorted(xs))
 	case "map":
-		return Map(xs, hofMapFn(name, args))
+		return Map(NewList(xs), hofMapFn(name, args))
 	case "filter":
-		return Filter(xs, hofPredFn(name, args))
+		return Filter(NewList(xs), hofPredFn(name, args))
 	case "find":
-		return Find(xs, hofPredFn(name, args))
+		return Find(NewList(xs), hofPredFn(name, args))
 	case "findLast":
-		return FindLast(xs, hofPredFn(name, args))
+		return FindLast(NewList(xs), hofPredFn(name, args))
 	case "any":
-		return AnyMatch(xs, hofPredFn(name, args))
+		return AnyMatch(NewList(xs), hofPredFn(name, args))
 	case "all":
-		return AllMatch(xs, hofPredFn(name, args))
+		return AllMatch(NewList(xs), hofPredFn(name, args))
 	case "count":
-		return Count(xs, hofPredFn(name, args))
+		return Count(NewList(xs), hofPredFn(name, args))
 	case "reduce":
 		if len(args) != 2 {
 			panic(NewError("RuntimeError", "list.reduce expects two arguments (function, initial)"))
@@ -553,17 +541,18 @@ func listMethod(xs []any, name string, args []any) any {
 		return acc
 	case "flatMap":
 		fn := hofMapFn(name, args)
-		var out []any
+		out := []any{}
 		for _, el := range xs {
-			nested, ok := fn(el).([]any)
+			nested, ok := fn(el).(AnyList)
 			if !ok {
 				panic(NewError("RuntimeError", "list.flatMap function must return a list"))
 			}
-			out = append(out, nested...)
+			out = append(out, nested.AnyItems()...)
 		}
-		return out
+		return NewList(out)
 	case "sortBy":
-		return listSortBy(xs, name, args)
+		l.anyReplace(listSortBy(xs, name, args))
+		return l
 	case "groupBy":
 		return listGroupBy(xs, hofKeyFn(name, args))
 	case "partition":
@@ -591,7 +580,7 @@ func listMethod(xs []any, name string, args []any) any {
 		}
 		return avg
 	case "uniqueBy":
-		return listUniqueBy(xs, hofKeyFn(name, args))
+		return NewList(listUniqueBy(xs, hofKeyFn(name, args)))
 	case "takeWhile", "dropWhile", "indexBy", "scan",
 		"zipWith", "containsBy", "differenceBy", "intersectionBy", "topBy",
 		"binarySearchBy":
@@ -704,11 +693,11 @@ func listGroupBy(xs []any, fn func(any) any) *OrderedDict[any, any] {
 		if !ok {
 			index[dk] = key
 			stored = key
-			d.Set(key, []any{el})
+			d.Set(key, NewList([]any{el}))
 			continue
 		}
 		cur, _ := d.Get(stored)
-		d.Set(stored, append(cur.([]any), el))
+		cur.(*List[any]).Push(el)
 	}
 	return d
 }
@@ -716,7 +705,7 @@ func listGroupBy(xs []any, fn func(any) any) *OrderedDict[any, any] {
 // groupKey rejects a non-comparable selector key (a list) the native dict map
 // cannot hold; a typed receiver keeps the interpreter's list-key support.
 func groupKey(key any) any {
-	if _, isList := key.([]any); isList {
+	if _, isList := key.(AnyList); isList {
 		panic(NewError("RuntimeError", "list.groupBy on an any value needs a typed list (cast to list<...> first) for a non-scalar key in --native"))
 	}
 	return key
@@ -724,7 +713,7 @@ func groupKey(key any) any {
 
 // listPartition returns [matching, non-matching] mirroring the interpreter's
 // two-list shape.
-func listPartition(xs []any, pred func(any) bool) []any {
+func listPartition(xs []any, pred func(any) bool) *List[any] {
 	yes := []any{}
 	no := []any{}
 	for _, el := range xs {
@@ -734,7 +723,7 @@ func listPartition(xs []any, pred func(any) bool) []any {
 			no = append(no, el)
 		}
 	}
-	return []any{yes, no}
+	return NewList([]any{NewList(yes), NewList(no)})
 }
 
 // listMinMaxBy returns the element with the max (or min) selector key; the first
@@ -825,7 +814,7 @@ func numberFromAccumulator(sum *big.Rat, hasFloat bool, floatSum float64) any {
 // the interpreter's value equality.
 func listUniqueBy(xs []any, fn func(any) any) []any {
 	var seen []any
-	var out []any
+	out := []any{}
 	for _, el := range xs {
 		key := fn(el)
 		found := false
@@ -896,19 +885,19 @@ func dictMethod(rv reflect.Value, name string, args []any) any {
 		return dictLen(rv) == 0
 	case "keys":
 		wantArgs("dict", name, len(args), 0)
-		return dictKeys(rv)
+		return NewList(dictKeys(rv))
 	case "values":
 		wantArgs("dict", name, len(args), 0)
-		return dictValues(rv)
+		return NewList(dictValues(rv))
 	case "items", "entries":
 		wantArgs("dict", name, len(args), 0)
 		keys := dictKeys(rv)
 		vals := dictValues(rv)
 		out := make([]any, len(keys))
 		for i := range keys {
-			out[i] = []any{keys[i], vals[i]}
+			out[i] = NewList([]any{keys[i], vals[i]})
 		}
-		return out
+		return NewList(out)
 	case "get":
 		wantArgs("dict", name, len(args), 1)
 		val, _ := orderedDictGet(rv, args[0])
@@ -981,13 +970,14 @@ func dynEqual(a, b any) bool {
 	case bool:
 		y, ok := b.(bool)
 		return ok && x == y
-	case []any:
-		y, ok := b.([]any)
-		if !ok || len(x) != len(y) {
+	case AnyList:
+		yl, ok := b.(AnyList)
+		if !ok || x.Len() != yl.Len() {
 			return false
 		}
-		for i := range x {
-			if !dynEqual(x[i], y[i]) {
+		x2, y := x.AnyItems(), yl.AnyItems()
+		for i := range x2 {
+			if !dynEqual(x2[i], y[i]) {
 				return false
 			}
 		}
@@ -1077,9 +1067,10 @@ func dynDictKey(v any) string {
 		return "s" + x
 	case []byte:
 		return "y" + BytesToHex(x)
-	case []any:
-		parts := make([]string, len(x))
-		for i, el := range x {
+	case AnyList:
+		items := x.AnyItems()
+		parts := make([]string, len(items))
+		for i, el := range items {
 			parts[i] = dynDictKey(el)
 		}
 		return "L[" + strings.Join(parts, ",") + "]"
@@ -1128,18 +1119,6 @@ func argString(v any, msg string) string {
 	return s
 }
 
-func strSliceToAny(ss []string) []any {
-	out := make([]any, len(ss))
-	for i, s := range ss {
-		out[i] = s
-	}
-	return out
-}
+func strSliceToAny(ss *List[string]) *List[any] { return NewList(toAnySlice(ss.Items())) }
 
-func int64SliceToAny(ns []int64) []any {
-	out := make([]any, len(ns))
-	for i, n := range ns {
-		out[i] = n
-	}
-	return out
-}
+func int64SliceToAny(ns *List[int64]) *List[any] { return NewList(toAnySlice(ns.Items())) }

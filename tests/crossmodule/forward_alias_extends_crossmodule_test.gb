@@ -1,0 +1,18 @@
+/**
+ * @title Imported modules forward-link through type aliases
+ * @summary A module whose class extends an alias of a later class loads and
+ *          links when imported, and its classes can be extended locally.
+ */
+import test;
+import forward_alias_extends_donor as donor;
+
+class Local extends donor.Mid {}
+
+class ForwardAliasExtendsCrossmoduleTest extends test.Test {
+    @test
+    func importedForwardAliasChainsWork(): void {
+        this.assertEquals("root", donor.Mid().root());
+        this.assertEquals("root", Local().root());
+        this.assertTrue(Local() instanceof donor.Root);
+    }
+}

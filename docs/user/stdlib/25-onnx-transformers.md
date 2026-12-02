@@ -1,19 +1,20 @@
 # Local models (`transformers`, `onnx`)
 
-> Experimental (1.24.0). Local, offline AI/ML: WordPiece tokenization, ONNX model
-> inference, and sentence-transformer embedding. The surface may change.
+> Experimental. These APIs split text into model tokens, run ONNX models and
+> produce sentence embeddings locally. They may change in a future release.
 
-These modules run models on the local machine with no network call, complementing
-the API-backed [`llm`](23-llm.md) module. Tokenization (`transformers.tokenize`)
-is pure Geblang-native and needs nothing external. Model inference
-(`onnx.session`, `transformers.pool`, `rag.LocalEmbedder`) loads the ONNX Runtime
-shared library, is gated behind the `--allow-onnx` launch flag, and needs the
-one-time **[Setup](#setup)** below.
+These modules process text on your machine. Use [`llm`](23-llm.md) for models
+hosted by an API provider. `transformers.tokenize` splits text into token IDs,
+and `transformers.pool` combines model output into one vector per sentence;
+both use built-in code and need no ONNX Runtime library. Running a model with
+`onnx.session` or `rag.LocalEmbedder` requires that library, model files and the
+`--allow-onnx` launch flag. Complete the [setup](#setup) before running a model.
 
 ## Setup
 
-Model inference needs two things that are not bundled: the ONNX Runtime shared
-library, and an ONNX model with its tokenizer. (Tokenization alone needs neither.)
+Running a model needs two downloads that are not bundled: the ONNX Runtime
+shared library and an ONNX model with its tokenizer configuration. Tokenization
+alone needs only the configuration text passed to `transformers.tokenize`.
 
 ### 1. Install ONNX Runtime
 
@@ -170,8 +171,27 @@ runtime fails loudly at load.
 `transformers.pool(hidden, attentionMask, opts = {})` reduces a model's
 `[batch, seq, dim]` hidden state and its `[batch, seq]` attention mask to
 `[batch, dim]` sentence embeddings. `opts.pooling` is `"mean"` (default, weighted
-by the mask), `"cls"`, or `"max"`; `opts.normalize` (default true) L2-normalizes
-each row. This is the last step of a sentence-transformer encoder.
+by the mask), `"cls"`, or `"max"`; `opts.normalize` (default true) scales
+each row to unit length (L2 normalization). The result is one embedding vector
+per input sentence.
+
+Pooling alone works without a model or `--allow-onnx`. Here the attention mask
+keeps the first token and excludes the second:
+
+<!-- doctest:run -->
+```gb
+import transformers;
+import ndarray as nd;
+import io;
+
+let hidden = nd.array([[[1.0f, 0.0f], [0.0f, 1.0f]]]);
+let mask = nd.array([[1, 0]]);
+io.println(transformers.pool(hidden, mask).toList());
+```
+
+```text
+[[1, 0]]
+```
 
 Putting tokenize, `onnx.session`, and `pool` together gives fully local, offline
 sentence embeddings (no API call):
@@ -204,4 +224,4 @@ sess.close();
 ```
 
 The resulting vectors plug directly into the [`vectorstore` and `rag`](24-vectorstore-rag.md)
-modules and `vecmath.semanticSearch`, giving a fully on-device retrieval stack.
+modules and `vecmath.semanticSearch` to search documents locally.

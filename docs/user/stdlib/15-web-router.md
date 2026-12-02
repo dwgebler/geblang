@@ -5,8 +5,8 @@ level web application support by responsibility:
 
 - `web.http`: request/response/context helpers, cookies, JSON, HTML, redirects.
 - `web.router`: route groups, middleware registration, decorator mounting, and dispatch.
-- `web.session`: signed cookie sessions, Redis/file/database session stores,
-  and flash messages.
+- `web.session`: signed cookie sessions, Redis, file, database, memory and
+  encrypted-cookie session stores, and flash messages.
 - `web.cache`: Redis/file/database cache stores.
 - `web.auth`: login/logout/current user helpers, role/permission helpers, and CSRF.
 - `web.validation`: request JSON/form validation and validation error responses.
@@ -17,6 +17,9 @@ level web application support by responsibility:
 - `web.testing`: a small dispatch client and response predicates for route tests.
 
 Fragments on this page assume this setup:
+
+Shared setup fragment: combine it with one routing example below in the same
+script. It creates a router but does not start a server.
 
 ```gb
 import web.http as wh;
@@ -46,6 +49,10 @@ boundary, and a `body` (string or bytes). It returns
 file entry is `{"filename", "contentType", "bytes"}`. A body that is not
 multipart, or a missing boundary, throws, so a handler can catch it and
 answer `400`:
+
+Handler fragment: supply the incoming `request` dictionary with its multipart
+`Content-Type` header and body. This example expects a `title` field and a
+`document` upload.
 
 ```gb
 import io;
@@ -228,6 +235,8 @@ reads the same values from the request `params` field.
 `web.validation` builds on `schema.validate` and keeps handler code focused on
 request input rather than parsing details:
 
+Fragment: prepend the shared router setup at the start of this page.
+
 ```gb
 import web.validation as validation;
 
@@ -263,6 +272,10 @@ status)` builds the same JSON error body with a status you choose.
 validates with `web.validation`, exposes field-level errors, and provides
 flash-friendly redirects:
 
+Fragment: prepend the shared router setup, import `web.session as session`,
+and create `sessionStore` with `session.fileSessionStore("/tmp/app-sessions",
+3600)`.
+
 ```gb
 import web.forms as forms;
 import web.validation as validation;
@@ -295,6 +308,9 @@ Redirect helpers save a flash message to the session store and redirect:
 
 `web.middleware` contains reusable response middleware:
 
+Fragment: prepend the shared router setup at the start of this page. Register
+the handler or middleware before serving the router.
+
 ```gb
 import log;
 import web.middleware as middleware;
@@ -318,6 +334,9 @@ router.use(app, middleware.accessLog(log.stdout()));
 
 `web.sse` formats SSE frames and response dictionaries:
 
+Fragment: prepend the shared router setup at the start of this page. Register
+the handler or middleware before serving the router.
+
 ```gb
 import web.sse as sse;
 
@@ -335,6 +354,12 @@ router.get(app, "/events", func(dict<string, any> request): dict<string, any> {
 - `named(name, body)` formats an event with an `event:` name.
 - `event(name, body, options)` supports `id` and `retry` fields.
 - `comment(text)` and `retry(milliseconds)` format utility frames.
+
+A browser ends an SSE field at CRLF, CR or LF, so the formatters never let a
+value add its own fields: every line break in a `data` body (any of the three
+forms) starts a new `data:` line, and every line of a comment starts a new
+`:` comment line. An event name or `id` cannot span lines, so one containing
+CR or LF throws `ValueError` instead of being written.
 - `response(frames)` and `responseText(body)` create finite
   `text/event-stream` responses with no-cache headers.
 - `streaming(handler)` creates a long-lived streaming response. The handler
@@ -359,6 +384,9 @@ router.get(app, "/live", func(dict<string, any> request): dict<string, any> {
 `web.router`. Use `upgrade(handler)` in a route to accept a WebSocket
 connection. The handler receives a `Connection` and can exchange text,
 bytes, or JSON messages:
+
+Fragment: prepend the shared router setup at the start of this page. Register
+the handler or middleware before serving the router.
 
 ```gb
 import web.websocket as ws;
@@ -385,6 +413,9 @@ Available helpers are `upgrade`, `upgradeWithHeaders`, `connect`,
 `connectWithHeaders`, `sendText`, `readText`, `sendJson`, `readJson`,
 `sendBytes`, `readBytes`, `close`, and `echoText`. The free functions accept a
 `Connection`; the same operations are also available as `Connection` methods.
+`connect` and `connectWithHeaders` take an optional last `opts` dict of client
+limits (`maxMessageBytes`, `idleTimeoutMs`, `writeTimeoutMs`,
+`pingIntervalMs`); see [Client limits](14-http-net.md#client-limits).
 
 ## Sessions, Auth, Cache
 
@@ -399,14 +430,139 @@ let response = auth.login(sessions, wh.text("ok"), {"name": "Ada"}, {"httpOnly":
 let cacheStore = cache.fileCacheStore("/tmp/app-cache", 3600);
 ```
 
-Session stores are available for Redis, files, and SQL databases. Each
-factory (`redisSessionStore`, `fileSessionStore`, `databaseSessionStore`) and
-store class takes an optional final `cookieName` argument, `"geb_sid"` by
-default, naming the session-id cookie the store reads, writes and clears; the
+Session stores are available for Redis, files, SQL databases, process memory
+and encrypted cookies. Each factory (`redisSessionStore`, `fileSessionStore`,
+`databaseSessionStore`, `memorySessionStore`, `cookieSessionStore`) and store
+class takes a `cookieName` argument, `"geb_sid"` by default, naming the session-id cookie the store reads, writes and clears; the
 store exposes it as `store.cookieName`. The file
 store requires the session-id cookie to match the 64-character lowercase-hex id
 shape it generates before deriving a filesystem path from it; a cookie that
 doesn't match is treated as no session rather than read or deleted.
+
+A session keeps one id until the signed-in identity changes:
+
+- `store.save(response, data, options, request?)` overwrites the record behind
+  the session id in place and sets the same id again. The id comes from an
+  earlier `save` on the same `response`, otherwise from the `request` cookie.
+  A new id is issued only when there is no live record for it: no cookie, an
+  unknown id, or an expired session. Other requests that still carry the cookie,
+  such as a second tab or a slow background request, keep the session.
+  Without `request` there is no id to reuse, so each call starts a new session.
+- `store.regenerate(response, data, options, request?)` saves `data` under a
+  new id and deletes the records behind the request's id and any id set
+  earlier on `response`. The Redis store does this in one atomic script, the
+  database store in one transaction, and the file store writes the new file
+  before removing the old one.
+- `store.clear(response, request)` deletes the record and clears the cookie;
+  the next save starts a new id.
+
+Rotate the id whenever the identity changes, so a session id an attacker
+planted before sign-in cannot carry over. `auth.login(store, response, user,
+options, request?)` calls `regenerate`, and `auth.logout` calls `clear`. For
+any other identity change, such as switching accounts or gaining privileges,
+call `store.regenerate` yourself or `session.regenerate(store, response, data,
+options, request?)`. That function also works with a custom store that has no
+`regenerate` method: it calls the store's `clear` (when there is one and a
+`request` is given) and then `save`. `session.withFlash` and
+`session.clearFlashes` pass their request through to `save`, so they keep the
+id.
+
+### The `SessionStore` interface
+
+Every built-in store implements `session.SessionStore`:
+
+| Method | Contract |
+|--------|----------|
+| `load(request)` | The session data for the request's cookie, or `{}` when there is none, it expired or it cannot be read. |
+| `save(response, data, options, request?)` | Store `data`, keeping the request's session id, and set the cookie. |
+| `regenerate(response, data, options, request?)` | Store `data` under a new id, delete the previous session and set the cookie. |
+| `clear(response, request)` | Delete the session and its cookie. |
+
+Stores also expose their cookie name as a `cookieName` field. A custom store
+should declare `implements session.SessionStore` so code that accepts a store
+can check it with `instanceof`.
+
+### Memory store
+
+`session.memorySessionStore(ttl = 3600, maxSessions = 10000, cookieName =
+"geb_sid", sweepIntervalSeconds = 60)` keeps sessions in the current process.
+The records live in a `store.Store`, so concurrent requests share them safely.
+
+- A session expires `ttl` seconds after its last save. Expiry and sweeps are
+  timed on the monotonic clock (`time.monotonic()`), so a system clock
+  adjustment does not lengthen or shorten a session.
+- A save sweeps expired sessions when `sweepIntervalSeconds` has passed since
+  the previous sweep. `store.sweep()` sweeps immediately and returns the number
+  removed, and `store.size()` counts the held sessions.
+- When a new session would exceed `maxSessions`, the oldest session (by
+  creation) is evicted first.
+
+The memory store is for development, tests and single-process deployments.
+Sessions are lost on restart and are not shared between processes or
+instances behind a load balancer; use the Redis or database store there.
+
+### Encrypted cookie store
+
+`session.cookieSessionStore(keys, ttl = 3600, cookieName = "geb_sid", maxBytes
+= 4096)` keeps the whole session in the cookie, encrypted and authenticated
+with AES-256-GCM through `crypt.aesEncrypt`. No server-side storage is needed.
+
+```gb
+import io;
+import secrets;
+import web.session as session;
+
+let key = secrets.randomBytes(32).toHex();
+let sessions = session.cookieSessionStore(key, 3600);
+let response = sessions.save({}, {"user": "ada"}, {});
+let cookie = (response["headers"]["Set-Cookie"] as string).split(";")[0];
+io.println(sessions.load({"headers": {"Cookie": cookie}})["user"]);   # ada
+```
+
+- Each key is 32 bytes: a `bytes` value, 64 hex characters or base64 text.
+  Generate one with `secrets.randomBytes(32)` and keep it with your other
+  secrets.
+- `keys` may be a list. The first key encrypts and every key is tried when
+  decrypting, so to rotate keys put the new key first and remove the old one
+  once cookies written with it have expired (after `ttl` seconds).
+- The expiry is inside the encrypted payload, so a cookie kept past it loads as
+  `{}` whatever `Max-Age` the browser was given. A cookie that was modified,
+  was written under another cookie name, or was encrypted with an unknown key
+  also loads as `{}`.
+- `save` raises `ValueError` when `name=value` would exceed `maxBytes` (4096 by
+  default, the common browser limit). The session is never cut short.
+- `regenerate` writes a new cookie with a fresh nonce, and `clear` deletes the
+  cookie. A cookie copied before a sign-out or rotation still decrypts until
+  its embedded expiry, because the server keeps no record to delete. Keep `ttl`
+  short, and use a server-side store when sessions must be revocable.
+
+### Building a store from configuration
+
+`session.storeFromConfig(config)` builds a store from a dictionary with a
+`driver` key and that driver's options. `ttl` (default 3600) and `cookieName`
+(default `"geb_sid"`) apply to every driver.
+
+| Driver | Options |
+|--------|---------|
+| `file` | `directory` (required) |
+| `memory` | `maxSessions` (10000), `sweepIntervalSeconds` (60) |
+| `redis` | `client` (a client object) or `address` (connects with `redis.connect`), `prefix` (`"session:"`) |
+| `database` | `connection` (a `db.Connection`, required), `table` (`"sessions"`), `install` (`false`; `true` creates the table) |
+| `cookie` | `keys` (required), `maxBytes` (4096) |
+
+```gb
+let sessions = session.storeFromConfig({"driver": "memory", "ttl": 1800});
+```
+
+An unknown driver, an option the driver does not take, a missing required
+option or a value of the wrong type raises `ValueError` naming the option.
+
+### Session cookie options
+
+The session cookie defaults to `Path=/`, `Max-Age=<ttl>`, `HttpOnly` and
+`SameSite=Lax`. Keys in `options` (`path`, `domain`, `maxAge`, `sameSite`,
+`secure`, `httpOnly`) override those defaults; `options` itself is not
+modified. Set `"secure": true` when the request arrived over HTTPS.
 
 Other session and auth helpers:
 
@@ -416,7 +572,8 @@ Other session and auth helpers:
 | `session.clearFlashes(sessionStore, response, request, options)` | Removes the flash messages and saves the session; returns the response. |
 | `session.withSession(response, data, secret, options)` | Stores `data` in a signed cookie instead of a server-side store. |
 | `session.clearSession(response)` | Clears that signed session cookie. |
-| `auth.logout(sessionStore, response, request)` | Clears the current user from the session. |
+| `session.regenerate(sessionStore, response, data, options, request?)` | Saves `data` under a new session id and deletes the previous record. |
+| `auth.logout(sessionStore, response, request)` | Deletes the session record and clears its cookie. |
 | `auth.csrfToken(secret)` | A new signed CSRF token. |
 | `auth.clearCsrf(response)` | Clears the CSRF cookie. |
 
@@ -436,7 +593,10 @@ implementations share the same interface:
 omitted or zero. A positive capacity evicts the least recently used live entry;
 `get` and `has` refresh recency, and expired entries are reclaimed before live
 entries are evicted. Negative capacity raises `ValueError`. TTL remains in
-seconds, and JSON snapshots isolate both stored and returned mutable values.
+seconds, timed on the monotonic clock so a system clock adjustment does not
+change it, and JSON snapshots isolate both stored and returned mutable values.
+The Redis, file and database stores keep Unix-time expiry, which other
+processes can read.
 The native backing is shared across request snapshots and concurrent operations.
 No miss coalescing is performed.
 
@@ -511,6 +671,10 @@ router.mountWithOptions(api, AdminController(), {"sessionStore": sessions});
 ```
 
 ## Route Testing
+
+Fragment: use `app` from your configured router. Register a GET route at
+`/api/users` if you expect the printed status check to be `true`; the
+decorator example above registers POST only.
 
 ```gb
 import web.testing as webtest;

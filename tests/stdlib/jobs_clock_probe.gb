@@ -159,7 +159,38 @@ func manualRetry(): void {
     assert(queue.get(id).attempts == 1);
 }
 
+export func mixedReadiness(): string {
+    let conn = db.Connection("sqlite", ":memory:");
+    defer conn.close();
+    let clock = store.Store();
+    clock.set("now", 1704067200000);
+    let queue = ClockQueue(conn, clock, {"namespace": "mixed"});
+    let effects = store.Store();
+    func record(jobs.Job job): void {
+        string order = (effects.get("order") ?? "") as string;
+        effects.set("order", order + (job.payload["tag"] as string) + ",");
+    }
+    queue.register("work", record);
+    queue.register("other", record);
+    queue.enqueue("work", {"tag": "due"});
+    clock.set("now", 1704067205000);
+    queue.enqueue("work", {"tag": "immediate"});
+    queue.enqueue("work", {"tag": "scheduled"}, {"runAtMs": 1704067200500});
+    queue.enqueue("other", {"tag": "filtered"});
+    let later = queue.enqueue("work", {"tag": "later"}, {"delayMs": 1000});
+    clock.set("now", 1704067201000);
+    assert(queue.stats().ready == 4);
+
+    let result = jobs.Worker(queue, {"drainOnce": true, "names": ["work"]}).run();
+
+    assert(result.completed == 3);
+    assert(queue.get(later).status == "pending");
+    assert(queue.stats().ready == 1);
+    return effects.get("order") as string;
+}
+
 export func verify(): void {
+    assert(mixedReadiness() == "due,scheduled,immediate,");
     selectedQueues(false);
     selectedQueues(true);
     automaticRetries(0);

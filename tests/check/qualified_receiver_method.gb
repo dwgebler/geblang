@@ -1,0 +1,9 @@
+/**
+ * @category Tests
+ * @summary geblang check MUST flag an unknown method on a receiver typed with
+ *          a module-qualified class name.
+ */
+import donors.literal_args_donor as donor;
+
+donor.Amount amount = donor.Amount(1.5);
+amount.missing();

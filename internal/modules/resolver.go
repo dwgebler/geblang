@@ -191,6 +191,21 @@ func (r *Resolver) IsReservedModuleName(canonical string) bool {
 }
 
 func (r *Resolver) Resolve(canonical string) (string, error) {
+	if !processCacheEnabled.Load() {
+		return r.resolveUncached(canonical)
+	}
+	key := r.resolutionKey(canonical)
+	if path, ok := cachedResolution(key); ok {
+		return path, nil
+	}
+	path, err := r.resolveUncached(canonical)
+	if err == nil {
+		storeResolution(key, path)
+	}
+	return path, err
+}
+
+func (r *Resolver) resolveUncached(canonical string) (string, error) {
 	var selected string
 	err := r.walkCandidates(canonical, func(candidate Candidate) bool {
 		if candidate.Exists {
@@ -226,6 +241,13 @@ var bundledStdlib atomic.Pointer[string]
 func UseBundledStdlib(dir string) { bundledStdlib.Store(&dir) }
 
 func DefaultStdlibPaths() []string {
+	if processCacheEnabled.Load() {
+		return cachedDefaultStdlibPaths(defaultStdlibPaths)
+	}
+	return defaultStdlibPaths()
+}
+
+func defaultStdlibPaths() []string {
 	if dir := bundledStdlib.Load(); dir != nil {
 		return cleanExistingSearchPaths([]string{*dir})
 	}
@@ -475,10 +497,28 @@ func (r *Resolver) collectPackageModuleRoots(manifest *Manifest, seenManifests m
 }
 
 func (r *Resolver) FindManifest(start string) (*Manifest, error) {
-	current, err := filepath.Abs(start)
-	if err != nil {
-		current = filepath.Clean(start)
+	current := absOrClean(start)
+	if !processCacheEnabled.Load() {
+		return r.findManifestFrom(current)
 	}
+	if path, ok := cachedManifestPath(current); ok {
+		if path == "" {
+			return nil, nil
+		}
+		return r.LoadManifest(path)
+	}
+	manifest, err := r.findManifestFrom(current)
+	if err == nil {
+		path := ""
+		if manifest != nil {
+			path = manifest.Path
+		}
+		storeManifestPath(current, path)
+	}
+	return manifest, err
+}
+
+func (r *Resolver) findManifestFrom(current string) (*Manifest, error) {
 	if info, err := os.Stat(current); err == nil && !info.IsDir() {
 		current = filepath.Dir(current)
 	}
@@ -504,6 +544,15 @@ func (r *Resolver) LoadManifest(path string) (*Manifest, error) {
 	}
 	if manifest, ok := r.Manifests[path]; ok {
 		return manifest, nil
+	}
+	var info os.FileInfo
+	if processCacheEnabled.Load() {
+		if info, _ = os.Stat(path); info != nil {
+			if manifest, ok := cachedManifestFile(path, info); ok {
+				r.Manifests[path] = manifest
+				return manifest, nil
+			}
+		}
 	}
 	data, err := os.ReadFile(path)
 	if err != nil {
@@ -550,6 +599,9 @@ func (r *Resolver) LoadManifest(path string) (*Manifest, error) {
 		}
 	}
 	r.Manifests[path] = manifest
+	if info != nil {
+		storeManifestFile(path, info, manifest)
+	}
 	return manifest, nil
 }
 

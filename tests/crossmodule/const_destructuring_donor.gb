@@ -1,0 +1,43 @@
+module const_destructuring_donor;
+
+const [DEFAULTS, NAMES] = [[1, 2], {"a": "x"}];
+const {LIMIT} = {"LIMIT": 4};
+
+export let counter = 0;
+
+export func defaults(): list<int> { return DEFAULTS; }
+export func limit(): int { return LIMIT; }
+
+export func tryGrow(): string {
+    try {
+        DEFAULTS.push(3);
+    } catch (Error e) {
+        return e.message;
+    }
+    return "mutated";
+}
+
+export func shadowed(): int {
+    let LIMIT = 1;
+    LIMIT += 1;
+    counter += 1;
+    return LIMIT;
+}
+
+export class Base {
+    func frozenLocal(): string {
+        const [xs, n] = [[0], 1];
+        try {
+            xs.push(n);
+        } catch (Error e) {
+            return e.message;
+        }
+        return "mutated";
+    }
+
+    func shadowed(): int {
+        int LIMIT = 3;
+        LIMIT++;
+        return LIMIT;
+    }
+}

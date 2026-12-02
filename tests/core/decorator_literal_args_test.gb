@@ -1,0 +1,70 @@
+/**
+ * @title Literal decorator arguments, including negative numbers
+ * @summary Decorator arguments are literals (negative numbers included),
+ * literal collections, types and functions; they reflect identically on
+ * classes, methods, static methods, fields, static fields, parameters and
+ * functions, and a callable field decorator receives them before the value.
+ */
+import test;
+import reflect;
+
+class Unit {}
+
+func offset(int delta, int v): int { return v + delta; }
+
+@Range(-1, 5)
+class Gauge {
+    @Limit(-2.5)
+    int reading = 0;
+
+    @offset(-10)
+    int adjusted = 0;
+
+    @offset(-3)
+    static int base = 0;
+
+    @Tags([-1, 0], {"low": -9}, Unit)
+    func calibrate(@Bias(-4) int bias): void {}
+
+    @Step(-1f)
+    static func reset(): void {}
+}
+
+@Range(-100, null, true)
+func clamp(int v): int { return v; }
+
+class GaugeChild extends Gauge {}
+
+func fieldArgs(string name): any {
+    for (f in reflect.fields(Gauge)) {
+        if (f["name"] == name) {
+            return f["decorators"][0]["args"];
+        }
+    }
+    return null;
+}
+
+class DecoratorLiteralArgsTest extends test.Test {
+    @test
+    func negativeNumbersReflectInEveryPosition(): void {
+        this.assertEquals([-1, 5], reflect.decorators(Gauge)[0]["args"]);
+        this.assertEquals([-2.5], fieldArgs("reading"));
+        this.assertEquals([-10], fieldArgs("adjusted"));
+        this.assertEquals([-1, 0], reflect.decorators(Gauge().calibrate)[0]["args"][0]);
+        this.assertEquals(-9, reflect.decorators(Gauge().calibrate)[0]["args"][1]["low"]);
+        this.assertEquals([-4], reflect.parameters(Gauge().calibrate)[0]["decorators"][0]["args"]);
+        any step = reflect.decorators(Gauge.reset)[0]["args"][0];
+        this.assertEquals("float", typeof(step));
+        this.assertEquals(-1f, step);
+        this.assertEquals([-100, null, true], reflect.decorators(clamp)[0]["args"]);
+    }
+
+    @test
+    func callableFieldDecoratorsReceiveNegativeArguments(): void {
+        Gauge g = GaugeChild();
+        g.adjusted = 15;
+        this.assertEquals(5, g.adjusted);
+        Gauge.base = 10;
+        this.assertEquals(7, Gauge.base);
+    }
+}

@@ -1,0 +1,71 @@
+/**
+ * @title toString on collections
+ * @summary list, dict, set and range values answer toString() with the
+ * same text as `as string` and interpolation; null still raises.
+ */
+import test;
+
+class Holder {
+    list<int> items = [1, 2];
+    func render(): string { return this.items.toString(); }
+}
+
+class SubHolder extends Holder {
+    func both(): string { return this.render() + "|" + this.items.toString(); }
+}
+
+func renderAny(any value): string {
+    return value.toString();
+}
+
+class CollectionToStringTest extends test.Test {
+    func failure(callable f): string {
+        try {
+            f();
+        } catch (Error e) {
+            return "${e.class}: ${e.message}";
+        }
+        return "no error";
+    }
+
+    @test
+    func matchesCastAndInterpolation(): void {
+        list<any> values = [[1, "a"], {"k": [1.5, null]}, {1, 2} as set<int>, 1..3, 1..<3, [], {}];
+        for (v in values) {
+            this.assertEquals(v as string, v.toString());
+            this.assertEquals("${v}", v.toString());
+            this.assertEquals(v as string, renderAny(v));
+        }
+    }
+
+    @test
+    func typedReceiversAndContexts(): void {
+        list<int> xs = [3];
+        dict<string, int> d = {"a": 1};
+        range r = 2..4;
+        this.assertEquals("[3]", xs.toString());
+        this.assertEquals("{\"a\": 1}", d.toString());
+        this.assertEquals("2..4", r.toString());
+        this.assertEquals(["[1]", "[2]"], [[1], [2]].map(func(list<int> x): string { return x.toString(); }));
+        this.assertEquals("[1, 2]", Holder().render());
+        this.assertEquals("[1, 2]|[1, 2]", SubHolder().both());
+    }
+
+    @test
+    func argumentsAndNullRaise(): void {
+        any xs = [1];
+        any n = null;
+        this.assertEquals("RuntimeError: list.toString expects no arguments", this.failure(func(): void { xs.toString(1); }));
+        this.assertEquals("RuntimeError: cannot call method toString on null", this.failure(func(): void { n.toString(); }));
+    }
+
+    @test
+    func otherConversionsStillRaise(): void {
+        any xs = [1];
+        any d = {"a": 1};
+        this.assertEquals("TypeError: cannot cast list to int", this.failure(func(): void { xs.toInt(); }));
+        this.assertEquals("TypeError: cannot cast list to bool", this.failure(func(): void { xs.toBool(); }));
+        this.assertEquals("TypeError: cannot cast dict to decimal", this.failure(func(): void { d.toDecimal(); }));
+        this.assertEquals("TypeError: cannot cast dict to float", this.failure(func(): void { d.toFloat(); }));
+    }
+}

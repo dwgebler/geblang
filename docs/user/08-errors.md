@@ -113,12 +113,22 @@ try {
 }
 ```
 
-User error classes take an optional string message argument:
+An error class that declares no constructor of its own takes an optional
+string message, positionally or as `message:`. This holds whether or not the
+class or its ancestors declare fields (they keep their defaults) and whether
+its parent is declared in the same module or imported from another:
 
 ```gb
-throw AppError();                     # no message
-throw AppError("connection refused"); # with message
+throw AppError();                       # no message
+throw AppError("connection refused");   # with message
+throw AppError(message: "timed out");   # named
 ```
+
+Passing more than one argument is an error: `geblang check` and the compiler
+report it at a direct call, and a call through a class value or with spread
+arguments raises a `RuntimeError` (`AppError expects zero or one argument`).
+An error class that declares a constructor takes that constructor's
+parameters instead.
 
 Caught error values expose `class` and `message` fields:
 
@@ -169,6 +179,26 @@ try {
 Custom fields are accessible on the caught error by name just like `message`
 and `class`.
 
+An error class that declares no constructor runs the nearest ancestor
+constructor that takes no arguments, as other classes do, and still takes the
+optional message described above. A message passed there replaces one the
+ancestor constructor set with `parent(msg)`:
+
+```gb
+class AppError extends Error {
+    int code = 500;
+    func AppError() {
+        parent("application failure");
+    }
+}
+
+class StartupError extends AppError {}
+
+io.println(StartupError().message);            # application failure
+io.println(StartupError("no config").message); # no config
+io.println(StartupError("no config").code);    # 500
+```
+
 ## Built-In Error Classes
 
 | Class | Parent | Description |
@@ -182,7 +212,7 @@ and `class`.
 | `TlsError` | `IOError` | A TLS handshake or certificate failure |
 | `ParseError` | `Error` | Parsing failures |
 | `MatchError` | `Error` | Non-exhaustive match |
-| `AssertionError` | `Error` | Failed `assert(...)` |
+| `AssertionError` | `Error` | Failed `assert(...)` or `test.Test` assertion |
 | `ImmutableError` | `Error` | Mutation of a frozen value (whole-class `@immutable`, `@dataclass(frozen: true)`, or a set-once field after construction) |
 | `PermissionError` | `Error` | A capability the program was not granted, such as FFI or process control without its `--allow-*` flag |
 | `CancelledError` | `RuntimeError` | Awaiting, or running inside, a task that was cancelled |
@@ -286,9 +316,12 @@ honoured there.
 
 ## The `errors` Module
 
+<!-- doctest:check -->
 ```gb
 import errors;
 import io;
+
+class AppError extends Error {}
 
 # Check error class hierarchy
 let err = AppError("bad input");
@@ -404,6 +437,13 @@ Runtime faults use the same shape with their error class. Method
 frames are qualified as `Class.method`, anonymous functions render as
 `<closure>`, and a deep tail-recursive run collapses into a single
 `at f (line 8) [x1000]` entry instead of a thousand identical lines.
+
+A decorated call is labelled after the decorated function, however many
+decorators it has. The outermost wrapper frame reads as the call would
+(`Box.m` for a method, `m` for a function); the inner wrapper frames and the
+original body read `m`. A decorator that returns a named function keeps that
+name, qualified by the class for a method (`Box.relay`). A class decorator's
+wrapper stays `<closure>`.
 
 Caught errors expose the same information through `errors.StackTrace` and
 `errors.Frame`, which is more stable for logging, testing, and tooling than

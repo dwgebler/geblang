@@ -1,0 +1,68 @@
+/**
+ * @title Reflected imported functions and unbound methods are callable
+ * @summary reflect.function on an imported function and reflect.method on an
+ * imported class return callable functions; the unbound method takes the
+ * receiver as its first argument.
+ */
+import test;
+import reflect;
+import reflect_unbound_donor as donor;
+from reflect_unbound_donor import inc;
+
+class Local extends donor.Counter {
+    func add(int n, int extra = 0): int { return 100 + n + extra; }
+}
+
+class ReflectUnboundCrossmoduleTest extends test.Test {
+    @test
+    func qualifiedFunction(): void {
+        let f = reflect.function("donor.inc");
+        this.assertEquals("<func inc>", "${f}");
+        this.assertEquals("func", typeof(f));
+        this.assertEquals(3, f(2));
+        this.assertEquals("Adds one.", reflect.doc(f));
+    }
+
+    @test
+    func fromImportedFunction(): void {
+        let f = reflect.function("inc");
+        this.assertEquals("<func inc>", "${f}");
+        this.assertEquals(5, f(4));
+    }
+
+    @test
+    func importedOverloads(): void {
+        let f = reflect.function("donor.pick");
+        this.assertEquals("int 1", f(1));
+        this.assertEquals("string a", f("a"));
+    }
+
+    @test
+    func unboundImportedMethod(): void {
+        let add = reflect.method(donor.Counter, "add");
+        this.assertEquals("<func add>", "${add}");
+        this.assertEquals("func", typeof(add));
+        this.assertEquals(13, add(donor.Counter(), 3));
+        this.assertEquals(15, add(donor.Counter(), 3, extra: 2));
+        this.assertEquals(103, add(Local(), 3));
+        this.assertEquals("Adds to base.", reflect.doc(add));
+        this.assertEquals(2, reflect.parameters(add).length());
+    }
+
+    @test
+    func unboundLocalSubclassMethod(): void {
+        let add = reflect.method(Local, "add");
+        this.assertEquals(104, add(Local(), 4));
+        try {
+            add(donor.Counter(), 1);
+            this.fail("expected TypeError");
+        } catch (TypeError e) {
+            this.assertEquals("Local.add expects a Local instance as its first argument, got Counter", e.message);
+        }
+    }
+
+    @test
+    func importedStaticMethod(): void {
+        this.assertEquals(8, reflect.staticMethod(donor.Counter, "make")(4));
+    }
+}

@@ -1,0 +1,11 @@
+/**
+ * @category Tests
+ * @summary A dict-destructured const cannot be rebound by a later destructuring.
+ */
+const {limit} = {"limit": 3};
+
+func reset(): int {
+    let other = 0;
+    [other, limit] = [1, 2];
+    return other;
+}

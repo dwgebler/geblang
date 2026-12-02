@@ -27,7 +27,7 @@ func TestDBArgBindTypes(t *testing.T) {
 		{"int", runtime.Int{Value: bigVal}, int64(123456789012)},
 		{"float", runtime.Float{Value: 1.5}, 1.5},
 		{"string", runtime.String{Value: "hi"}, "hi"},
-		{"decimal", runtime.Decimal{Value: big.NewRat(1, 2)}, "0.5000000000"},
+		{"decimal", runtime.Decimal{Value: big.NewRat(1, 2)}, "0.5"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

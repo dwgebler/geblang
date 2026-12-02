@@ -1,0 +1,46 @@
+/**
+ * @title Imported field decorator errors are the decorator's own
+ * @summary Writing a field whose imported class declares a decorator that
+ * cannot accept the call, or that throws, raises the decorator's own error
+ * and error type, unwrapped, for own and inherited fields.
+ */
+import test;
+import field_decorator_error_donor as donor;
+from field_decorator_error_donor import labelled;
+
+class Savings extends donor.Account {
+    @labelled
+    int local;
+}
+
+func failure(any fn): string {
+    try {
+        fn();
+    } catch (Error e) {
+        return "${typeof(e)}: ${e.message}";
+    }
+    return "no error";
+}
+
+class FieldDecoratorErrorCrossmoduleTest extends test.Test {
+    @test
+    func ownImportedFields(): void {
+        donor.Account a = donor.Account();
+        this.assertEquals("RuntimeError: labelled missing argument label", failure(() => { a.n = 3; }));
+        this.assertEquals("TypeError: onlyText expects string for parameter 'v', got int", failure(() => { a.t = 3; }));
+        this.assertEquals("ValueError: refused 3", failure(() => { a.r = 3; }));
+    }
+
+    @test
+    func inheritedImportedFields(): void {
+        Savings s = Savings();
+        this.assertEquals("RuntimeError: labelled missing argument label", failure(() => { s.n = 3; }));
+        this.assertEquals("ValueError: refused 4", failure(() => { s.r = 4; }));
+    }
+
+    @test
+    func fromImportedDecoratorOnLocalField(): void {
+        Savings s = Savings();
+        this.assertEquals("RuntimeError: labelled missing argument label", failure(() => { s.local = 1; }));
+    }
+}

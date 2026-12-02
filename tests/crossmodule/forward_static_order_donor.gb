@@ -1,0 +1,20 @@
+module forward_static_order_donor;
+
+export list<string> order = [];
+
+func mark(string name): string {
+    order.push(name);
+    return name;
+}
+
+export class Late extends Base {
+    static string tag = mark("Late");
+}
+
+export class Base {
+    static string tag = mark("Base");
+}
+
+export class Other {
+    static string tag = mark("Other");
+}

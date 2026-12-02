@@ -1,0 +1,3 @@
+module import_write_donor;
+
+export int total = 0;

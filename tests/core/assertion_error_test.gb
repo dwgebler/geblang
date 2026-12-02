@@ -1,0 +1,74 @@
+/**
+ * @title Test assertions throw AssertionError
+ * @summary Every test.Test assertion raises AssertionError, which extends
+ * Error but not RuntimeError, so a catch (RuntimeError e) around an assertion
+ * cannot hide a failing test.
+ */
+import test;
+
+class Suite extends test.Test {
+    func requirePositive(int n): void {
+        this.assertTrue(n > 0);
+    }
+}
+
+class AssertionErrorTest extends Suite {
+    @test
+    func everyAssertionRaisesAssertionError(): void {
+        this.assertThrowsOf(func(): void { this.fail(); }, "AssertionError");
+        this.assertThrowsOf(func(): void { this.fail("x"); }, "AssertionError", "x");
+        this.assertThrowsOf(func(): void { this.assertEquals(1, 2); }, "AssertionError", "expected 1, got 2");
+        this.assertThrowsOf(func(): void { this.assertNotEquals(1, 1); }, "AssertionError");
+        this.assertThrowsOf(func(): void { this.assertTrue(false); }, "AssertionError");
+        this.assertThrowsOf(func(): void { this.assertFalse(true); }, "AssertionError");
+        this.assertThrowsOf(func(): void { this.assertNull(1); }, "AssertionError");
+        this.assertThrowsOf(func(): void { this.assertNotNull(null); }, "AssertionError");
+        this.assertThrowsOf(func(): void { this.assertContains([1], 2); }, "AssertionError");
+        this.assertThrowsOf(func(): void { this.assertNotContains([1], 1); }, "AssertionError");
+        this.assertThrowsOf(func(): void { this.assertEmpty([1]); }, "AssertionError");
+        this.assertThrowsOf(func(): void { this.assertNotEmpty([]); }, "AssertionError");
+        this.assertThrowsOf(func(): void { this.assertGreaterThan(5, 1); }, "AssertionError");
+        this.assertThrowsOf(func(): void { this.assertLessThan(1, 5); }, "AssertionError");
+        this.assertThrowsOf(func(): void { this.assertThrows(func(): void {}); }, "AssertionError");
+        this.assertThrowsOf(func(): void { this.assertThrowsOf(func(): void {}, "Error"); }, "AssertionError");
+        this.assertThrowsOf(func(): void { this.equal(1, 2); }, "AssertionError");
+        this.assertThrowsOf(func(): void { this.isTrue(false); }, "AssertionError");
+    }
+
+    @test
+    func assertionErrorIsAnErrorButNotARuntimeError(): void {
+        this.assertThrowsOf(func(): void { this.fail("x"); }, "Error");
+        this.assertThrowsOf(
+            func(): void { this.assertThrowsOf(func(): void { this.fail("x"); }, "RuntimeError"); },
+            "AssertionError",
+            "expected RuntimeError, got AssertionError: x"
+        );
+    }
+
+    @test
+    func catchRuntimeErrorDoesNotSwallowAFailure(): void {
+        this.assertThrowsOf(func(): void {
+            try {
+                this.fail("still fails");
+            } catch (RuntimeError e) {
+            }
+        }, "AssertionError", "still fails");
+    }
+
+    @test
+    func inheritedHelperAssertionsRaiseAssertionError(): void {
+        this.requirePositive(1);
+        this.assertThrowsOf(func(): void { this.requirePositive(0); }, "AssertionError", "expected true");
+    }
+
+    @test
+    func usageErrorsStayRuntimeErrors(): void {
+        any loose = this;
+        this.assertThrowsOf(func(): void { loose.fail("a", "b"); }, "RuntimeError");
+    }
+
+    @test
+    func bareAssertStillRaisesAssertionError(): void {
+        this.assertThrowsOf(func(): void { assert(1 == 2); }, "AssertionError");
+    }
+}

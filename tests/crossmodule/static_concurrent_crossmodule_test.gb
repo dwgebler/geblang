@@ -1,0 +1,34 @@
+/**
+ * @title Imported statics written from concurrent tasks
+ * @summary Tasks update an imported class's static both directly and
+ *          through a function of the declaring module.
+ */
+import test;
+import async;
+import static_concurrent_donor as donor;
+from static_concurrent_donor import Shared;
+
+async func hit(int n): int {
+    for (int i = 0; i < n; i++) {
+        donor.bump();
+        Shared.hits += 1;
+    }
+    return n;
+}
+
+class StaticConcurrentCrossModuleTest extends test.Test {
+    @test
+    func importedStaticsUpdate(): void {
+        Shared.hits = 0;
+        await hit(1);
+        this.assertEquals(2, Shared.hits);
+        this.assertEquals(2, donor.Shared.hits);
+        list<any> tasks = [];
+        for (int i = 0; i < 6; i++) {
+            tasks.push(hit(40));
+        }
+        await async.all(tasks);
+        this.assertTrue(Shared.hits > 2);
+        this.assertTrue(Shared.hits <= 2 + 6 * 40 * 2);
+    }
+}

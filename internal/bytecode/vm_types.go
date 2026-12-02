@@ -12,18 +12,92 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"unicode/utf8"
 )
+
+// unboundClassTypeParamTarget rewrites the still-unbound class type parameters in target to any; "" when none remain.
+func unboundClassTypeParamTarget(target, classParams string) string {
+	if classParams == "" {
+		return ""
+	}
+	params := strings.Split(classParams, ",")
+	ref, err := parser.ParseTypeRef(target)
+	if err != nil {
+		return ""
+	}
+	found := false
+	expanded := typealias.Expand(ref, func(name string) (string, bool) {
+		if slices.Contains(params, name) {
+			found = true
+			return "any", true
+		}
+		return "", false
+	}).String()
+	if !found {
+		return ""
+	}
+	return expanded
+}
+
+// instanceofDecided pushes the result of an any or null-nullable target, else strips the target's leading `?`.
+func (vm *VM) instanceofDecided(value runtime.Value, target *string) bool {
+	rest, result, decided := runtime.InstanceofNullable(value, *target)
+	if decided {
+		vm.push(runtime.Bool{Value: result})
+	}
+	*target = rest
+	return decided
+}
+
+// instanceOfLocal decides instances and enum variants from the precomputed name; other values take the OpInstanceOf path.
+func (vm *VM) instanceOfLocal(instruction *Instruction) error {
+	value, err := vm.pop()
+	if err != nil {
+		return vm.callPropagate(*instruction, err)
+	}
+	if instruction.Operands[2] != 0 && runtime.IsNull(value) {
+		vm.push(runtime.Bool{Value: true})
+		return nil
+	}
+	switch v := value.(type) {
+	case *runtime.Instance:
+		name := vm.constantValue(instruction.Operands[1]).(runtime.String).Value
+		matched := runtime.InstanceClassMatchesExact(v.Class, vm.moduleName, name)
+		for _, extra := range v.ExtraTypeNames {
+			if matched {
+				break
+			}
+			matched = strings.EqualFold(stripModulePrefix(extra), name)
+		}
+		vm.push(runtime.Bool{Value: matched})
+		return nil
+	case runtime.EnumVariant:
+		name := vm.constantValue(instruction.Operands[1]).(runtime.String).Value
+		vm.push(runtime.Bool{Value: runtime.EnumMatchesExact(v.Enum, vm.moduleName, name)})
+		return nil
+	}
+	vm.push(value)
+	vm.push(vm.constantValue(instruction.Operands[0]))
+	return vm.instanceOf(Instruction{Op: OpInstanceOf, Line: instruction.Line, Column: instruction.Column})
+}
 
 func (vm *VM) instanceOf(instruction Instruction) error {
 	target, err := vm.popString(instruction, "instanceof target must be string")
 	if err != nil {
 		return err
 	}
-	target = vm.expandInstanceofTarget(target)
 	value, err := vm.pop()
 	if err != nil {
 		return vm.callPropagate(instruction, err)
+	}
+	if vm.instanceofDecided(value, &target) {
+		return nil
+	}
+	target = vm.expandInstanceofTarget(target)
+	if vm.instanceofDecided(value, &target) {
+		return nil
 	}
 	// Resolve type parameter binding if target is a generic type param name.
 	if len(vm.frames) > 0 {
@@ -36,6 +110,23 @@ func (vm *VM) instanceOf(instruction Instruction) error {
 				}
 			}
 		}
+	}
+	if len(instruction.Operands) > 0 {
+		classParams, _ := vm.constantStringAt(instruction, instruction.Operands[0], "instanceof type parameters must be string")
+		if unbound := unboundClassTypeParamTarget(target, classParams); unbound != "" {
+			switch unbound {
+			case "any":
+				vm.push(runtime.Bool{Value: !runtime.IsNull(value)})
+				return nil
+			case "?any":
+				vm.push(runtime.Bool{Value: true})
+				return nil
+			}
+			target = unbound
+		}
+	}
+	if vm.instanceofDecided(value, &target) {
+		return nil
 	}
 	target = runtime.ExpandListAliasTypeName(target)
 	if module, name, isExact := parseExactInstanceofTarget(target); isExact {
@@ -68,6 +159,21 @@ func (vm *VM) instanceOf(instruction Instruction) error {
 		vm.push(runtime.Bool{Value: runtime.IsCallableValue(value)})
 		return nil
 	}
+	if target == "iterable" {
+		vm.push(runtime.Bool{Value: vm.forInAccepts(value)})
+		return nil
+	}
+	if base, args, ok := vmSplitGenericTypeName(target); ok && base == "iterable" && len(args) == 1 {
+		matched := vm.forInAccepts(value)
+		if matched {
+			matched, err = vm.collectionElementsAreInstances(instruction, &runtime.List{Elements: runtime.IterableElementsToCheck(value)}, "list", args)
+			if err != nil {
+				return err
+			}
+		}
+		vm.push(runtime.Bool{Value: matched})
+		return nil
+	}
 	if arms, ok := vmSplitTopLevelUnion(target); ok {
 		for _, arm := range arms {
 			vm.push(value)
@@ -87,10 +193,34 @@ func (vm *VM) instanceOf(instruction Instruction) error {
 		vm.push(runtime.Bool{Value: false})
 		return nil
 	}
+	if members, ok := runtime.SplitTopLevelIntersection(target); ok {
+		for _, member := range members {
+			vm.push(value)
+			vm.push(runtime.String{Value: member})
+			if err := vm.instanceOf(instruction); err != nil {
+				return err
+			}
+			result, perr := vm.pop()
+			if perr != nil {
+				return vm.runtimeError(instruction, "%s", perr.Error())
+			}
+			if b, ok := result.(runtime.Bool); !ok || !b.Value {
+				vm.push(runtime.Bool{Value: false})
+				return nil
+			}
+		}
+		vm.push(runtime.Bool{Value: true})
+		return nil
+	}
+	target = vm.canonicalGenericBase(target)
 	if ev, ok := value.(runtime.EnumVariant); ok {
 		// `[module.]Enum.Variant` is a variant test; a `module.Interface` or `module.Enum` qualified name falls through to the name/interface check below.
 		if segments := strings.Split(target, "."); len(segments) >= 2 && strings.EqualFold(ev.Enum.Name, segments[len(segments)-2]) {
 			vm.push(runtime.Bool{Value: strings.EqualFold(ev.Variant, segments[len(segments)-1])})
+			return nil
+		}
+		if base, gargs, isGeneric := vmSplitGenericTypeName(stripModulePrefix(target)); isGeneric {
+			vm.push(runtime.Bool{Value: runtime.EnumImplements(ev.Enum, base) && runtime.InstanceMatchesParameterizedInterface(ev, base, gargs, vm.canonicalTypeName)})
 			return nil
 		}
 		stripped := stripModulePrefix(target)
@@ -280,11 +410,16 @@ func (vm *VM) instanceMatchesParameterizedClass(instance *runtime.Instance, base
 	if classInfo, ok := vm.classInfo(base); ok {
 		declared = classInfo.TypeParameters
 	} else {
+		isClass := false
 		for class := instance.Class; class != nil; class = class.Parent {
 			if strings.EqualFold(class.Name, base) {
 				declared = class.TypeParameters
+				isClass = true
 				break
 			}
+		}
+		if !isClass {
+			return runtime.InstanceMatchesParameterizedInterface(instance, base, args, vm.canonicalTypeName)
 		}
 	}
 	if len(declared) == 0 || len(args) > len(declared) {
@@ -297,6 +432,35 @@ func (vm *VM) instanceMatchesParameterizedClass(instance *runtime.Instance, base
 		}
 	}
 	return true
+}
+
+// canonicalGenericBase resolves a from-import alias naming a generic target's base, keeping its arguments as written.
+func (vm *VM) canonicalGenericBase(target string) string {
+	base, args, isGeneric := vmSplitGenericTypeName(target)
+	if !isGeneric {
+		return target
+	}
+	canonical := vm.canonicalNominalName(base)
+	if canonical == base {
+		return target
+	}
+	return canonical + "<" + strings.Join(args, ", ") + ">"
+}
+
+// interfaceTypeArgsMatch checks spec's arguments against those the instance's or enum's implements clauses bind; an unbound one accepts anything.
+func (vm *VM) interfaceTypeArgsMatch(typeParams map[string]bool, instance runtime.Value, spec vmTypeSpec) bool {
+	base := vm.canonicalNominalName(spec.base)
+	if _, ok := runtime.InterfaceTypeArguments(instance, "", stripModulePrefix(base)); !ok {
+		return true
+	}
+	args := make([]string, len(spec.args))
+	for i, argSpec := range spec.args {
+		args[i] = argSpec.raw
+		if typeParams[argSpec.baseLower] || argSpec.raw == "" || argSpec.kind == vmTypeAny {
+			args[i] = "any"
+		}
+	}
+	return runtime.InstanceMatchesParameterizedInterface(instance, base, args, vm.canonicalTypeName)
 }
 
 // typeArgNamesEqual compares two type-argument names, ignoring the module qualifier one side may carry (an alias in one module, a canonical name in another).
@@ -583,7 +747,7 @@ func vmTypeNameSatisfies(have, want string) bool {
 }
 
 func vmCallableTypeName(name string) bool {
-	return strings.EqualFold(name, "func") || strings.EqualFold(name, "callable") || strings.EqualFold(name, "function")
+	return name == "func" || name == "callable" || name == "function"
 }
 
 func (vm *VM) cast(instruction Instruction, ip int) (int, error) {
@@ -605,9 +769,21 @@ func (vm *VM) cast(instruction Instruction, ip int) (int, error) {
 	target = vm.expandTypeAliases(target)
 	if len(vm.frames) > 0 {
 		bindings := vm.frames[len(vm.frames)-1].typeBindings
-		if len(bindings) > 0 {
+		var classParams string
+		if len(instruction.Operands) > 2 {
+			classParams, _ = vm.constantStringAt(instruction, instruction.Operands[2], "cast type parameters must be string")
+		}
+		if len(bindings) > 0 || classParams != "" {
 			if ref, err := parser.ParseTypeRef(target); err == nil {
-				target = typealias.Expand(ref, func(name string) (string, bool) { bound, ok := bindings[name]; return bound, ok }).String()
+				target = typealias.Expand(ref, func(name string) (string, bool) {
+					if bound := bindings[name]; bound != "" && bound != name {
+						return bound, true
+					}
+					if classParams != "" && slices.Contains(strings.Split(classParams, ","), name) {
+						return "any", true
+					}
+					return "", false
+				}).String()
 			}
 		}
 	}
@@ -640,7 +816,13 @@ func (vm *VM) cast(instruction Instruction, ip int) (int, error) {
 		matches := func(value runtime.Value, typ *ast.TypeRef) bool {
 			return vm.matchValueToTypeSpec(nil, value, vm.typeRefSpec(typ))
 		}
-		if !runtime.MatchesCheckedCast(converted, castRef, matches) {
+		matched := false
+		if vm.castUnqualified[castRef] {
+			matched = matches(converted, castRef)
+		} else {
+			matched = runtime.MatchesCheckedCast(converted, castRef, matches)
+		}
+		if !matched {
 			return vm.throwTyped(instruction, ip, "TypeError", fmt.Sprintf("cannot cast %s to %s%s", converted.TypeName(), declared, runtime.CastMismatchDetail(converted, castRef, matches)))
 		}
 		if !vm.bindCollection(converted, spec, nil, nil) {
@@ -664,6 +846,9 @@ func (vm *VM) cast(instruction Instruction, ip int) (int, error) {
 		if vm.errorValueMatches(errValue, stripped) {
 			return finish(value)
 		}
+	}
+	if variant, ok := value.(runtime.EnumVariant); ok && (strings.EqualFold(variant.Enum.Name, stripped) || runtime.EnumImplements(variant.Enum, stripped)) {
+		return finish(value)
 	}
 	if instance, ok := value.(*runtime.Instance); ok {
 		if classInfo, ok := vm.classInfo(instance.Class.Name); ok {
@@ -689,6 +874,9 @@ func (vm *VM) cast(instruction Instruction, ip int) (int, error) {
 	if vmCallableTypeName(stripped) && runtime.IsCallableValue(value) {
 		return finish(value)
 	}
+	if stripped == "iterable" && vm.forInAccepts(value) {
+		return finish(value)
+	}
 	cast, err := castValue(value, target)
 	if err != nil {
 		return 0, vm.callPropagate(instruction, err)
@@ -696,14 +884,14 @@ func (vm *VM) cast(instruction Instruction, ip int) (int, error) {
 	return finish(cast)
 }
 
-func (vm *VM) selectRuntimeFunction(instruction Instruction, name string, indices []int64, args []runtime.Value, paramOffset int) (int64, error) {
+func (vm *VM) selectRuntimeFunction(instruction Instruction, name overloadName, indices []int64, args []runtime.Value, paramOffset int) (int64, error) {
 	return vm.selectRuntimeFunctionWith(instruction, name, indices, args, paramOffset, nil)
 }
 
 // selectRuntimeFunctionWith breaks overload-selection ties with explicit
 // bindings; single-candidate mismatches stay with construct-site validation.
-func (vm *VM) selectRuntimeFunctionWith(instruction Instruction, name string, indices []int64, args []runtime.Value, paramOffset int, inherited map[string]string, explicit ...[]string) (int64, error) {
-	bindingsFor := func(fn FunctionInfo) map[string]string {
+func (vm *VM) selectRuntimeFunctionWith(instruction Instruction, name overloadName, indices []int64, args []runtime.Value, paramOffset int, inherited map[string]string, explicit ...[]string) (int64, error) {
+	bindingsFor := func(fn *FunctionInfo) map[string]string {
 		if len(explicit) == 0 || len(explicit[0]) == 0 {
 			return nil
 		}
@@ -717,7 +905,7 @@ func (vm *VM) selectRuntimeFunctionWith(instruction Instruction, name string, in
 		if index < 0 || int(index) >= len(vm.curMod.Chunk.Functions) {
 			return 0, vm.runtimeError(instruction, "method index out of range")
 		}
-		function := vm.curMod.Chunk.Functions[index]
+		function := &vm.curMod.Chunk.Functions[index]
 		min, max, variadic := bytecodeFunctionArityRange(function, paramOffset)
 		if len(args) < min || (!variadic && len(args) > max) {
 			return 0, vm.runtimeError(instruction, "no matching overload for %s", vm.overloadLabel(name, indices))
@@ -736,7 +924,7 @@ func (vm *VM) selectRuntimeFunctionWith(instruction Instruction, name string, in
 		if index < 0 || int(index) >= len(vm.curMod.Chunk.Functions) {
 			return 0, vm.runtimeError(instruction, "method index out of range")
 		}
-		function := vm.curMod.Chunk.Functions[index]
+		function := &vm.curMod.Chunk.Functions[index]
 		min, max, variadic := bytecodeFunctionArityRange(function, paramOffset)
 		if len(args) < min || (!variadic && len(args) > max) {
 			continue
@@ -749,7 +937,7 @@ func (vm *VM) selectRuntimeFunctionWith(instruction Instruction, name string, in
 	if len(matches) > 1 && len(inherited) > 0 {
 		kept := matches[:0]
 		for _, index := range matches {
-			if vm.runtimeArgumentsMatchWith(vm.curMod.Chunk.Functions[index], args, paramOffset, inherited) {
+			if vm.runtimeArgumentsMatchWith(&vm.curMod.Chunk.Functions[index], args, paramOffset, inherited) {
 				kept = append(kept, index)
 			}
 		}
@@ -760,6 +948,7 @@ func (vm *VM) selectRuntimeFunctionWith(instruction Instruction, name string, in
 	if len(matches) == 0 {
 		return 0, vm.runtimeError(instruction, "no matching overload for %s", vm.overloadLabel(name, indices))
 	}
+	matches = vm.preferDerivedOverloads(matches)
 	if len(matches) > 1 {
 		return 0, vm.runtimeError(instruction, "ambiguous overload for %s", vm.overloadLabel(name, indices))
 	}
@@ -767,7 +956,7 @@ func (vm *VM) selectRuntimeFunctionWith(instruction Instruction, name string, in
 }
 
 // selectSpreadOverload picks the overload that binds after dropping the fewest undeclared dict-spread keys; a tie is ambiguous.
-func (vm *VM) selectSpreadOverload(instruction Instruction, name string, indices []int64, args []runtime.Value, names []string, fromSpread []bool, paramOffset int) (int64, []runtime.Value, error) {
+func (vm *VM) selectSpreadOverload(instruction Instruction, name overloadName, indices []int64, args []runtime.Value, names []string, fromSpread []bool, paramOffset int) (int64, []runtime.Value, error) {
 	var matches []int64
 	var ordered [][]runtime.Value
 	var dropped []int
@@ -775,7 +964,7 @@ func (vm *VM) selectSpreadOverload(instruction Instruction, name string, indices
 		if index < 0 || int(index) >= len(vm.curMod.Chunk.Functions) {
 			return 0, nil, vm.runtimeError(instruction, "method index out of range")
 		}
-		function := vm.curMod.Chunk.Functions[index]
+		function := &vm.curMod.Chunk.Functions[index]
 		paramNames := function.ParamNames
 		if paramOffset <= len(paramNames) {
 			paramNames = paramNames[paramOffset:]
@@ -803,26 +992,26 @@ func (vm *VM) selectSpreadOverload(instruction Instruction, name string, indices
 		return 0, nil, vm.runtimeError(instruction, "no matching overload for %s", vm.overloadLabel(name, indices))
 	}
 	best := slices.Min(dropped)
-	pick := -1
+	var tied []int64
 	for i := range matches {
-		if dropped[i] != best {
-			continue
+		if dropped[i] == best {
+			tied = append(tied, matches[i])
 		}
-		if pick >= 0 {
-			return 0, nil, vm.runtimeError(instruction, "ambiguous overload for %s", vm.overloadLabel(name, indices))
-		}
-		pick = i
 	}
+	if tied = vm.preferDerivedOverloads(tied); len(tied) > 1 {
+		return 0, nil, vm.runtimeError(instruction, "ambiguous overload for %s", vm.overloadLabel(name, indices))
+	}
+	pick := slices.Index(matches, tied[0])
 	return matches[pick], ordered[pick], nil
 }
 
 // CallOverloadedSpread selects among this chunk's overloads indices for a spread call and runs the winner.
 func (vm *VM) CallOverloadedSpread(indices []int64, name string, args []runtime.Value, names []string, fromSpread []bool) (runtime.Value, error) {
-	index, ordered, err := vm.selectSpreadOverload(Instruction{}, name, indices, args, names, fromSpread, 0)
+	index, ordered, err := vm.selectSpreadOverload(Instruction{}, plainOverload(name), indices, args, names, fromSpread, 0)
 	if err != nil {
 		return nil, err
 	}
-	function := vm.curMod.Chunk.Functions[index]
+	function := &vm.curMod.Chunk.Functions[index]
 	return vm.callCallable(runtime.BytecodeFunction{Module: vm.moduleName, Index: index, Async: function.Async}, ordered)
 }
 
@@ -834,25 +1023,25 @@ func (vm *VM) callOverloadedSpread(set runtime.OverloadedFunction, args []runtim
 	return vm.CallOverloadedSpread(set.Indices, set.Name, args, names, fromSpread)
 }
 
-func (vm *VM) selectRuntimeNamedFunction(instruction Instruction, name string, indices []int64, args []runtime.Value, names []string, paramOffset int, explicit ...[]string) (int64, []runtime.Value, error) {
+func (vm *VM) selectRuntimeNamedFunction(instruction Instruction, name overloadName, indices []int64, args []runtime.Value, names []string, paramOffset int, explicit ...[]string) (int64, []runtime.Value, error) {
 	matches := []int64{}
 	orderedMatches := [][]runtime.Value{}
 	for _, index := range indices {
 		if index < 0 || int(index) >= len(vm.curMod.Chunk.Functions) {
 			return 0, nil, vm.runtimeError(instruction, "method index out of range")
 		}
-		ordered, err := vm.orderRuntimeArguments(instruction, vm.curMod.Chunk.Functions[index], args, names, paramOffset)
+		ordered, err := vm.orderRuntimeArguments(instruction, &vm.curMod.Chunk.Functions[index], args, names, paramOffset)
 		if err != nil {
 			continue
 		}
-		function := vm.curMod.Chunk.Functions[index]
+		function := &vm.curMod.Chunk.Functions[index]
 		var bindings map[string]string
 		if len(explicit) > 0 {
 			bindings = vm.bindCallTypeArgs(runtime.BytecodeFunction{TypeParameters: function.TypeParameters}, explicit[0]).TypeBindings
 		}
 		if !vm.runtimeArgumentsMatchWith(function, ordered, paramOffset, bindings) {
 			if len(indices) == 1 {
-				if msg := vm.argumentMismatchMessage(vm.curMod.Chunk.Functions[index], ordered, paramOffset, bindings); msg != "" {
+				if msg := vm.argumentMismatchMessage(&vm.curMod.Chunk.Functions[index], ordered, paramOffset, bindings); msg != "" {
 					return 0, nil, vm.typedFault(instruction, "TypeError", msg)
 				}
 			}
@@ -864,17 +1053,21 @@ func (vm *VM) selectRuntimeNamedFunction(instruction Instruction, name string, i
 	if len(matches) == 0 {
 		return 0, nil, vm.runtimeError(instruction, "no matching overload for %s", vm.overloadLabel(name, indices))
 	}
+	if derived := vm.preferDerivedOverloads(matches); len(derived) == 1 {
+		pick := slices.Index(matches, derived[0])
+		return matches[pick], orderedMatches[pick], nil
+	}
 	if len(matches) > 1 {
 		return 0, nil, vm.runtimeError(instruction, "ambiguous overload for %s", vm.overloadLabel(name, indices))
 	}
 	return matches[0], orderedMatches[0], nil
 }
 
-func (vm *VM) runtimeArgumentsMatch(function FunctionInfo, args []runtime.Value, paramOffset int) bool {
+func (vm *VM) runtimeArgumentsMatch(function *FunctionInfo, args []runtime.Value, paramOffset int) bool {
 	return vm.runtimeArgumentsMatchWith(function, args, paramOffset, nil)
 }
 
-func (vm *VM) runtimeArgumentsMatchWith(function FunctionInfo, args []runtime.Value, paramOffset int, inherited map[string]string) bool {
+func (vm *VM) runtimeArgumentsMatchWith(function *FunctionInfo, args []runtime.Value, paramOffset int, inherited map[string]string) bool {
 	if len(function.ParamTypes) == 0 {
 		return true
 	}
@@ -1001,7 +1194,7 @@ func splitTopLevelTypeOp(s string, op byte) ([]string, bool) {
 }
 
 // splitTypeArgs splits a comma-separated type argument list respecting nested angle brackets.
-// e.g. "string,dict<string,int>" → ["string", "dict<string,int>"]
+// e.g. "string,dict<string,int>" -> ["string", "dict<string,int>"]
 func splitTypeArgs(s string) []string {
 	var parts []string
 	depth, start := 0, 0
@@ -1067,7 +1260,7 @@ func (vm *VM) matchValueToTypeSpecWith(typeParams map[string]bool, inherited map
 }
 
 func (vm *VM) matchNestedBindingSpec(typeParams map[string]bool, inherited map[string]string, value runtime.Value, spec vmTypeSpec) (bool, bool) {
-	ref := vm.castTypeRef(spec.raw)
+	ref := vm.signatureTypeRef(spec.raw)
 	if ref == nil {
 		return false, false
 	}
@@ -1078,6 +1271,64 @@ func (vm *VM) matchNestedBindingSpec(typeParams map[string]bool, inherited map[s
 	return runtime.MatchesCheckedCast(value, substituted, func(value runtime.Value, typ *ast.TypeRef) bool {
 		return vm.matchValueToTypeSpec(typeParams, value, vm.typeSpec(typ.String()))
 	}), true
+}
+
+type signatureRefKey struct{ module, raw string }
+
+// signatureTypeRef parses a declared type, recording each import-aliased name's canonical module for module-exact checks.
+func (vm *VM) signatureTypeRef(raw string) *ast.TypeRef {
+	key := signatureRefKey{module: vm.moduleName, raw: raw}
+	if ref, ok := vm.signatureTypeRefs[key]; ok {
+		return ref
+	}
+	ref := vm.castTypeRef(raw)
+	if ref != nil {
+		aliases := vm.importScopeFor(vm.moduleName).moduleAliases
+		if canonical := canonicalizeAliasedNames(ref, aliases); canonical != nil {
+			ref = canonical
+		}
+	}
+	if vm.signatureTypeRefs == nil {
+		vm.signatureTypeRefs = map[signatureRefKey]*ast.TypeRef{}
+	}
+	vm.signatureTypeRefs[key] = ref
+	return ref
+}
+
+// canonicalizeAliasedNames returns a copy of ref with CanonicalName set on aliased names, or nil when none is aliased.
+func canonicalizeAliasedNames(ref *ast.TypeRef, aliases map[string]string) *ast.TypeRef {
+	if ref == nil || len(aliases) == 0 {
+		return nil
+	}
+	changed := false
+	out := *ref
+	if dot := strings.LastIndexByte(ref.Name, '.'); dot > 0 && ref.CanonicalName == "" {
+		if canonical, ok := aliases[ref.Name[:dot]]; ok && canonical != ref.Name[:dot] {
+			out.CanonicalName = canonical + "." + ref.Name[dot+1:]
+			changed = true
+		}
+	}
+	if left := canonicalizeAliasedNames(ref.Left, aliases); left != nil {
+		out.Left, changed = left, true
+	}
+	if right := canonicalizeAliasedNames(ref.Right, aliases); right != nil {
+		out.Right, changed = right, true
+	}
+	argsCopied := false
+	for i, arg := range ref.Arguments {
+		if canonical := canonicalizeAliasedNames(arg, aliases); canonical != nil {
+			if !argsCopied {
+				out.Arguments = append([]*ast.TypeRef(nil), ref.Arguments...)
+				argsCopied = true
+			}
+			out.Arguments[i] = canonical
+			changed = true
+		}
+	}
+	if !changed {
+		return nil
+	}
+	return &out
 }
 
 func (vm *VM) matchBoundType(typeParams map[string]bool, value runtime.Value, bound string) bool {
@@ -1100,8 +1351,12 @@ func (vm *VM) castTypeRef(name string) *ast.TypeRef {
 	ref, _ := parser.ParseTypeRef(name)
 	if vm.castTypeRefs == nil {
 		vm.castTypeRefs = map[string]*ast.TypeRef{}
+		vm.castUnqualified = map[*ast.TypeRef]bool{}
 	}
 	vm.castTypeRefs[name] = ref
+	if ref != nil && !runtime.CastHasQualifiedType(ref) {
+		vm.castUnqualified[ref] = true
+	}
 	return ref
 }
 
@@ -1138,9 +1393,32 @@ func (vm *VM) typeSpec(typ string) vmTypeSpec {
 func parseVMTypeSpec(typ string) vmTypeSpec {
 	spec := parseVMTypeSpecShape(typ)
 	if specHasCollection(spec) && collectionSpecUsesBuiltins(spec) {
-		spec.collectionRef, _ = parser.ParseTypeRef(typ)
+		spec.collectionRef = builtinCollectionRef(typ)
 	}
 	return spec
+}
+
+const maxBuiltinCollectionRefs = 4096
+
+var (
+	builtinCollectionRefs     sync.Map
+	builtinCollectionRefCount atomic.Int64
+)
+
+// builtinCollectionRef shares one immutable ref per spelling across VMs, so a type published by one VM matches another's by identity.
+func builtinCollectionRef(typ string) *ast.TypeRef {
+	if ref, ok := builtinCollectionRefs.Load(typ); ok {
+		return ref.(*ast.TypeRef)
+	}
+	ref, _ := parser.ParseTypeRef(typ)
+	if ref == nil || builtinCollectionRefCount.Load() >= maxBuiltinCollectionRefs {
+		return ref
+	}
+	actual, loaded := builtinCollectionRefs.LoadOrStore(typ, ref)
+	if !loaded {
+		builtinCollectionRefCount.Add(1)
+	}
+	return actual.(*ast.TypeRef)
 }
 
 func parseVMTypeSpecShape(typ string) vmTypeSpec {
@@ -1195,6 +1473,9 @@ func parseVMTypeSpecShape(typ string) vmTypeSpec {
 		baseLower: baseLower,
 		nullable:  nullable,
 		kind:      vmTypeKindForBase(baseLower),
+	}
+	if base != baseLower && ast.IsBuiltinTypeName(base) {
+		spec.kind = vmTypeOther
 	}
 	if hasInner {
 		for _, arg := range splitTypeArgs(innerTyp) {
@@ -1298,7 +1579,8 @@ func (vm *VM) matchValueToTypeSpec(typeParams map[string]bool, value runtime.Val
 	if !vm.runtimeValueMatchesTypeSpec(value, spec) {
 		return false
 	}
-	if len(spec.args) > 0 && !specMentionsTypeParam(spec, typeParams) {
+	nominal := spec.base != spec.baseLower && spec.kind == vmTypeOther
+	if len(spec.args) > 0 && !nominal && !specMentionsTypeParam(spec, typeParams) {
 		if matched, handled := runtime.MatchCollectionType(value, vm.collectionTypeRef(spec.raw), func(value runtime.Value, ref *ast.TypeRef) bool {
 			return vm.matchValueToTypeSpec(typeParams, value, vm.typeRefSpec(ref))
 		}); handled {
@@ -1308,7 +1590,11 @@ func (vm *VM) matchValueToTypeSpec(typeParams map[string]bool, value runtime.Val
 	if len(spec.args) == 0 {
 		return true
 	}
-	switch spec.baseLower {
+	elementKind := spec.baseLower
+	if nominal {
+		elementKind = ""
+	}
+	switch elementKind {
 	case "iterable":
 		elemSpec := spec.args[0]
 		if elemSpec.kind == vmTypeAny || typeParams[elemSpec.baseLower] {
@@ -1376,12 +1662,18 @@ func (vm *VM) matchValueToTypeSpec(typeParams map[string]bool, value runtime.Val
 		// sibling `Base` subtype that violates the original container's
 		// declared element type (the same unsoundness that motivates
 		// invariance in Kotlin/Java).
-		if instance, ok := value.(*runtime.Instance); ok && instance.Class != nil && len(instance.TypeBindings) > 0 {
+		if variant, ok := value.(runtime.EnumVariant); ok {
+			return vm.interfaceTypeArgsMatch(typeParams, variant, spec)
+		}
+		if instance, ok := value.(*runtime.Instance); ok && instance.Class != nil {
 			declaring := instance.Class
 			for declaring != nil && !strings.EqualFold(stripModulePrefix(declaring.Name), stripModulePrefix(spec.base)) {
 				declaring = declaring.Parent
 			}
 			if declaring == nil {
+				return vm.interfaceTypeArgsMatch(typeParams, instance, spec)
+			}
+			if len(instance.TypeBindings) == 0 {
 				break
 			}
 			bindings := runtime.DeclaringClassBindings(instance, declaring)
@@ -1538,7 +1830,7 @@ func (vm *VM) runtimeValueMatchesTypeSpec(value runtime.Value, spec vmTypeSpec) 
 // to control its `as TARGET` conversion. Empty string means no
 // dunder is recognised for that target.
 func castDunderName(target string) string {
-	switch strings.ToLower(strings.TrimPrefix(target, "?")) {
+	switch strings.TrimPrefix(target, "?") {
 	case "string":
 		return "__string"
 	case "int":
@@ -1558,7 +1850,7 @@ func castDunderName(target string) string {
 // checkCastDunderReturn validates that a cast dunder produced a
 // value compatible with the target type.
 func checkCastDunderReturn(target string, value runtime.Value) error {
-	want := strings.ToLower(strings.TrimPrefix(target, "?"))
+	want := strings.TrimPrefix(target, "?")
 	switch want {
 	case "string":
 		if _, ok := value.(runtime.String); !ok {
@@ -1823,22 +2115,24 @@ func (vm *VM) qualifierNamesModule(qualified, module string) bool {
 }
 
 // selectRuntimeFunctionLiterals types int-literal args by float/decimal params of the chosen or fewest-conversion overload.
-func (vm *VM) selectRuntimeFunctionLiterals(instruction Instruction, name string, indices []int64, args []runtime.Value, paramOffset int, literals []bool, bindings map[string]string, explicit ...[]string) (int64, error) {
+func (vm *VM) selectRuntimeFunctionLiterals(instruction Instruction, name overloadName, indices []int64, args []runtime.Value, paramOffset int, literals []bool, bindings map[string]string, explicit ...[]string) (int64, error) {
 	index, err := vm.selectRuntimeFunctionWith(instruction, name, indices, args, paramOffset, nil, explicit...)
 	if literals == nil {
 		return index, err
 	}
 	if err == nil {
-		vm.typeLiteralArgs(vm.curMod.Chunk.Functions[index], args, paramOffset, literals, bindings)
+		vm.typeLiteralArgs(&vm.curMod.Chunk.Functions[index], args, paramOffset, literals, bindings)
 		return index, nil
 	}
 	best, bestCount, tied := int64(-1), -1, false
 	var bestArgs []runtime.Value
+	var tiedSet []int64
+	tiedArgs := map[int64][]runtime.Value{}
 	for _, candidate := range indices {
 		if candidate < 0 || int(candidate) >= len(vm.curMod.Chunk.Functions) {
 			continue
 		}
-		function := vm.curMod.Chunk.Functions[candidate]
+		function := &vm.curMod.Chunk.Functions[candidate]
 		min, max, variadic := bytecodeFunctionArityRange(function, paramOffset)
 		if len(args) < min || (!variadic && len(args) > max) {
 			continue
@@ -1851,8 +2145,16 @@ func (vm *VM) selectRuntimeFunctionLiterals(instruction Instruction, name string
 		switch {
 		case bestCount < 0 || count < bestCount:
 			best, bestCount, bestArgs, tied = candidate, count, converted, false
+			tiedSet = []int64{candidate}
 		case count == bestCount:
 			tied = true
+			tiedSet = append(tiedSet, candidate)
+		}
+		tiedArgs[candidate] = converted
+	}
+	if tied {
+		if derived := vm.preferDerivedOverloads(tiedSet); len(derived) == 1 {
+			best, bestArgs, tied = derived[0], tiedArgs[derived[0]], false
 		}
 	}
 	if best < 0 || tied {
@@ -1862,7 +2164,74 @@ func (vm *VM) selectRuntimeFunctionLiterals(instruction Instruction, name string
 	return best, nil
 }
 
-func (vm *VM) typeLiteralArgs(function FunctionInfo, args []runtime.Value, paramOffset int, literals []bool, bindings map[string]string) int {
+// smallIntLiteralMasks interns the masks for literal positions below eight; a planted mask is never written.
+var smallIntLiteralMasks = func() (masks [256][]bool) {
+	for bits := range masks {
+		var positions []int64
+		for position := int64(0); position < 8; position++ {
+			if bits&(1<<position) != 0 {
+				positions = append(positions, position)
+			}
+		}
+		mask := buildIntLiteralMask(positions)
+		masks[bits] = mask[:len(mask):len(mask)]
+	}
+	return masks
+}()
+
+func buildIntLiteralMask(positions []int64) []bool {
+	mask := []bool{}
+	for _, position := range positions {
+		for int64(len(mask)) <= position {
+			mask = append(mask, false)
+		}
+		mask[position] = true
+	}
+	return mask
+}
+
+func intLiteralMask(positions []int64) []bool {
+	bits := 0
+	for _, position := range positions {
+		if position < 0 || position >= 8 {
+			return buildIntLiteralMask(positions)
+		}
+		bits |= 1 << position
+	}
+	return smallIntLiteralMasks[bits]
+}
+
+func (vm *VM) branchLiteralMask(operands []int64) []bool {
+	count := int(operands[0])
+	positions := append([]int64(nil), operands[1:1+count]...)
+	for j := 1 + count; j+1 < len(operands); j += 2 {
+		if mark, err := vm.getLocalVM(operands[j+1]); err == nil {
+			if taken, ok := mark.AsBool(); ok && taken {
+				positions = append(positions, operands[j])
+			}
+		}
+	}
+	if len(positions) == 0 {
+		return nil
+	}
+	return intLiteralMask(positions)
+}
+
+// intLiteralNeverWidens reports an unbound plain type name other than float or decimal, which IntegerLiteralTarget never widens to.
+func intLiteralNeverWidens(target string, bindings map[string]string) bool {
+	for i := 0; i < len(target); i++ {
+		c := target[i]
+		if !(c == '_' || c == '.' || '0' <= c && c <= '9' || 'a' <= c && c <= 'z' || 'A' <= c && c <= 'Z') {
+			return false
+		}
+	}
+	if _, bound := bindings[target]; bound {
+		return false
+	}
+	return !strings.EqualFold(target, "float") && !strings.EqualFold(target, "decimal")
+}
+
+func (vm *VM) typeLiteralArgs(function *FunctionInfo, args []runtime.Value, paramOffset int, literals []bool, bindings map[string]string) int {
 	count := 0
 	for i := range args {
 		position := i + paramOffset
@@ -1873,6 +2242,11 @@ func (vm *VM) typeLiteralArgs(function FunctionInfo, args []runtime.Value, param
 		if bound, ok := bindings[target]; ok && bound != "" && !shadowsClassTypeParameter(function.TypeParameters, target) {
 			target = strings.TrimPrefix(vm.expandTypeAliases(bound), "?")
 		}
+		if intLiteralNeverWidens(target, bindings) {
+			continue
+		}
+		ref, _ := runtime.SubstituteTypeBindings(parsedBindingRef(target), withoutShadowedTypeParams(bindings, function.TypeParameters), parsedBindingRef)
+		target = ast.IntegerLiteralTarget(ref)
 		if target != "float" && target != "decimal" {
 			continue
 		}
@@ -1902,33 +2276,65 @@ func (vm *VM) typeNamedLiteralArgs(receiver runtime.Value, method string, args [
 			return
 		}
 		if indices, ok := vm.lookupMethod(classInfo, method); ok {
-			vm.typeNamedLiterals(indices, 1, args, names, literals)
+			vm.typeNamedLiterals(indices, 1, args, names, literals, r.TypeBindings)
 		}
 	case runtime.BytecodeClosure:
 		if method == "__invoke" && r.Module == vm.moduleName {
 			vm.typeNamedLiterals([]int64{r.FunctionIndex}, len(r.Upvalues), args, names, literals)
 		}
+	case runtime.BytecodeFunction:
+		if method == "__invoke" && r.Module == vm.moduleName {
+			vm.typeValueCallLiterals(r, args, names, literals)
+		}
+	case runtime.Function:
+		if method == "__invoke" && r.NativeTyped == nil {
+			vm.typeValueCallLiterals(r, args, names, literals)
+		}
+	case runtime.BytecodeClass:
+		if method == "__invoke" || r.Module != vm.moduleName {
+			return
+		}
+		if classInfo, ok := vm.classInfo(r.Name); ok {
+			if indices, ok := vm.lookupStaticMethod(classInfo, method); ok {
+				vm.typeNamedLiterals(indices, 0, args, names, literals)
+			}
+		}
 	}
 }
 
 // typeNamedLiterals types int-literal args (in call-site order) whose float/decimal parameter every candidate overload agrees on.
-func (vm *VM) typeNamedLiterals(indices []int64, paramOffset int, args []runtime.Value, names []string, literals []bool) {
+func (vm *VM) typeNamedLiterals(indices []int64, paramOffset int, args []runtime.Value, names []string, literals []bool, bindings ...map[string]string) {
 	if len(indices) == 0 {
 		return
 	}
+	functions := make([]*FunctionInfo, len(indices))
+	for i, index := range indices {
+		if index < 0 || int(index) >= len(vm.curMod.Chunk.Functions) {
+			return
+		}
+		functions[i] = &vm.curMod.Chunk.Functions[index]
+	}
+	var bound map[string]string
+	if len(bindings) > 0 {
+		bound = bindings[0]
+	}
+	vm.typeNamedLiteralInfos(functions, paramOffset, args, names, literals, bound)
+}
+
+func (vm *VM) typeNamedLiteralInfos(functions []*FunctionInfo, paramOffset int, args []runtime.Value, names []string, literals []bool, bindings map[string]string) {
 	for i := range args {
 		if i >= len(literals) || !literals[i] || i >= len(names) {
 			continue
 		}
 		agreed := ""
-		for _, index := range indices {
-			if index < 0 || int(index) >= len(vm.curMod.Chunk.Functions) {
-				agreed = ""
-				break
-			}
-			typ := namedArgParamTypeAt(vm.curMod.Chunk.Functions[index], names, i, paramOffset)
+		for _, function := range functions {
+			typ := namedArgParamTypeAt(*function, names, i, paramOffset)
 			if typ != "" {
-				typ = strings.TrimPrefix(vm.expandTypeAliases(typ), "?")
+				ref := parsedBindingRef(vm.expandTypeAliases(typ))
+				if bindings != nil {
+					ref, _ = runtime.SubstituteTypeBindings(ref, withoutShadowedTypeParams(bindings, function.TypeParameters), parsedBindingRef)
+				}
+				typ = ast.IntegerLiteralTarget(ref)
 			}
 			if (typ != "float" && typ != "decimal") || (agreed != "" && agreed != typ) {
 				agreed = ""
@@ -1952,11 +2358,11 @@ func (vm *VM) typeNamedLiterals(indices []int64, paramOffset int, args []runtime
 }
 
 // takeNamedLiterals applies an adopted int-literal mask to a named call against this chunk's candidates.
-func (vm *VM) takeNamedLiterals(indices []int64, paramOffset int, args []runtime.Value, names []string) {
+func (vm *VM) takeNamedLiterals(indices []int64, paramOffset int, args []runtime.Value, names []string, bindings ...map[string]string) {
 	literals := vm.pendingLiteralArgs
 	vm.pendingLiteralArgs = nil
 	if literals != nil {
-		vm.typeNamedLiterals(indices, paramOffset, args, names, literals)
+		vm.typeNamedLiterals(indices, paramOffset, args, names, literals, bindings...)
 	}
 }
 
@@ -1997,7 +2403,7 @@ func shadowsClassTypeParameter(params []string, name string) bool {
 }
 
 // argumentMismatchMessage describes the first argument that does not fit function's declared parameter type.
-func (vm *VM) argumentMismatchMessage(function FunctionInfo, args []runtime.Value, paramOffset int, inherited map[string]string) string {
+func (vm *VM) argumentMismatchMessage(function *FunctionInfo, args []runtime.Value, paramOffset int, inherited map[string]string) string {
 	for i, arg := range args {
 		position := i + paramOffset
 		if function.Variadic && len(function.ParamTypes) > 0 && position >= len(function.ParamTypes)-1 {
@@ -2008,7 +2414,7 @@ func (vm *VM) argumentMismatchMessage(function FunctionInfo, args []runtime.Valu
 		if arg == nil || isPendingDefault(arg) || function.ParamTypes[position] == "" {
 			continue
 		}
-		if msg, ok := vm.paramMismatchMessage(&function, position, arg, function.matchTypeParams, inherited); !ok {
+		if msg, ok := vm.paramMismatchMessage(function, position, arg, function.matchTypeParams, inherited); !ok {
 			return msg
 		}
 	}
@@ -2016,7 +2422,8 @@ func (vm *VM) argumentMismatchMessage(function FunctionInfo, args []runtime.Valu
 }
 
 // overloadLabel names an overload set as Class.member (or Class for constructors), matching the evaluator.
-func (vm *VM) overloadLabel(name string, indices []int64) string {
+func (vm *VM) overloadLabel(n overloadName, indices []int64) string {
+	name := vm.overloadNameText(n, indices)
 	if len(indices) == 0 || indices[0] < 0 || int(indices[0]) >= len(vm.curMod.Chunk.Functions) {
 		return name
 	}
@@ -2024,10 +2431,58 @@ func (vm *VM) overloadLabel(name string, indices []int64) string {
 	if compiledConstructorName(label) {
 		return label[:strings.IndexByte(label, '.')]
 	}
-	if !strings.Contains(label, ".") {
+	if !strings.Contains(label, ".") || strings.Contains(name, ".") {
 		return name
 	}
 	return label
+}
+
+// staticOverloadLabel names a static overload set by the receiver class, as receiverOverload does for instances.
+func (vm *VM) staticOverloadLabel(className, method string, indices []int64) string {
+	if len(indices) > 0 && indices[0] >= 0 && int(indices[0]) < len(vm.curMod.Chunk.Functions) {
+		declared := vm.curMod.Chunk.Functions[indices[0]].Name
+		if dot := strings.LastIndexByte(declared, '.'); dot >= 0 && strings.EqualFold(declared[dot+1:], method) {
+			method = declared[dot+1:]
+		}
+	}
+	return className + "." + method
+}
+
+// overloadName defers building a "Class.method" label until an error needs it.
+type overloadName struct {
+	class  string
+	method string
+	kind   uint8
+}
+
+const (
+	overloadPlain uint8 = iota
+	overloadReceiver
+	overloadStatic
+)
+
+func plainOverload(name string) overloadName { return overloadName{method: name} }
+
+// receiverOverload names an instance method by the receiver's class, which an inherited overload's own name does not.
+func receiverOverload(instance *runtime.Instance, method string) overloadName {
+	if instance == nil || instance.Class == nil {
+		return overloadName{method: method}
+	}
+	return overloadName{class: instance.Class.Name, method: method, kind: overloadReceiver}
+}
+
+func staticOverload(className, method string) overloadName {
+	return overloadName{class: className, method: method, kind: overloadStatic}
+}
+
+func (vm *VM) overloadNameText(n overloadName, indices []int64) string {
+	switch n.kind {
+	case overloadReceiver:
+		return n.class + "." + n.method
+	case overloadStatic:
+		return vm.staticOverloadLabel(n.class, n.method, indices)
+	}
+	return n.method
 }
 
 // paramMessageType spells a declared parameter type as written, with aliases resolved, for diagnostics.

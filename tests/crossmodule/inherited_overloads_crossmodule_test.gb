@@ -1,0 +1,108 @@
+/**
+ * @title Inherited method overloads across modules
+ * @summary A subclass inherits the overloads of a parent or grandparent
+ * declared in another module that it does not override, through its own
+ * type, a parent-typed value and an untyped value.
+ */
+import test;
+import reflect;
+import inherited_overloads_donor as donor;
+import inherited_overloads_mid_donor as mid;
+
+class Loud extends donor.Formatter {
+    func format(string s): string { return "LOUD:" + s; }
+    func viaParent(int n): string { return parent.format(n); }
+    static func make(bool b): string { return "bmake:${b}"; }
+}
+
+class Deep extends mid.Mid {
+    func format(string s): string { return "DEEP:" + s; }
+}
+
+class Deeper extends Deep {
+    func format(float f): string { return "float:${f}"; }
+}
+
+class AnyLoud extends donor.Formatter {
+    func format(any value): string { return "any:${value}"; }
+}
+
+class StringBox extends donor.Box<string> {
+    func put(string value): string { return "stringbox:" + value; }
+}
+
+func show(donor.Formatter f, any value): string {
+    return f.format(value);
+}
+
+class InheritedOverloadsCrossModuleTest extends test.Test {
+    @test
+    func parentInAnotherModule(): void {
+        Loud loud = Loud();
+        this.assertEquals("LOUD:x", loud.format("x"));
+        this.assertEquals("int:1", loud.format(1));
+        this.assertEquals("int:2", show(Loud(), 2));
+        this.assertEquals("LOUD:a", show(Loud(), "a"));
+        any untyped = Loud();
+        this.assertEquals("int:3", untyped.format(3));
+        this.assertEquals("int:4", loud.viaParent(4));
+    }
+
+    @test
+    func grandparentChainCrossesModules(): void {
+        Deeper deeper = Deeper();
+        this.assertEquals("int:5", deeper.format(5));
+        this.assertEquals("DEEP:b", deeper.format("b"));
+        this.assertEquals("bool:false", deeper.format(false));
+        this.assertEquals("float:1.5", deeper.format(1.5f));
+        donor.Formatter asBase = Deeper();
+        this.assertEquals("int:6", asBase.format(6));
+    }
+
+    @test
+    func foreignSubclassOfForeignParent(): void {
+        mid.Remote remote = mid.Remote();
+        this.assertEquals("remote:c", remote.format("c"));
+        this.assertEquals("int:7", remote.format(7));
+        this.assertEquals("bool:true", remote.format(true));
+        this.assertEquals("int:8", show(mid.Remote(), 8));
+    }
+
+    @test
+    func mostDerivedOverloadWinsTies(): void {
+        AnyLoud a = AnyLoud();
+        this.assertEquals("any:9", a.format(9));
+        this.assertEquals("any:y", show(AnyLoud(), "y"));
+    }
+
+    @test
+    func noOverloadInTheChainStillFails(): void {
+        any loud = Loud();
+        this.assertThrowsOf(func(): void { loud.format([1]); }, "RuntimeError", "no matching overload for Loud.format");
+    }
+
+    @test
+    func staticNamedAndSpread(): void {
+        this.assertEquals("smake:s", Loud.make("s"));
+        this.assertEquals("imake:10", Loud.make(10));
+        this.assertEquals("bmake:true", Loud.make(true));
+        any deeper = Deeper();
+        this.assertEquals("int:11", deeper.format(n: 11));
+        let args = [12];
+        this.assertEquals("int:12", deeper.format(...args));
+    }
+
+    @test
+    func genericParentOverloads(): void {
+        StringBox box = StringBox();
+        this.assertEquals("stringbox:a", box.put("a"));
+        this.assertEquals("box:ax2", box.put("a", 2));
+    }
+
+    @test
+    func reflectedMethodDispatch(): void {
+        let reflected = reflect.method(Loud(), "format");
+        this.assertEquals("LOUD:r", reflected("r"));
+        this.assertEquals("int:13", reflected(13));
+    }
+}

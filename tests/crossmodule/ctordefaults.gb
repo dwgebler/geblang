@@ -1,0 +1,31 @@
+module ctordefaults;
+import json;
+
+export func defaultLimit(): int {
+    return 40 + 2;
+}
+
+export class Quota {
+    string owner;
+    int limit;
+    list<string> scopes;
+
+    func Quota(string owner, int limit = defaultLimit(), list<string> scopes = ["read"]) {
+        this.owner = owner;
+        this.limit = limit;
+        this.scopes = scopes;
+    }
+}
+
+export class TeamQuota extends Quota {
+    int seats;
+
+    func TeamQuota(string owner, int seats = 5) {
+        parent(owner);
+        this.seats = seats;
+    }
+}
+
+export func parseLocal(string text): Quota {
+    return json.parseAs(text, Quota);
+}

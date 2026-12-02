@@ -1,0 +1,9 @@
+/**
+ * @category Tests
+ * @summary geblang check MUST report an error inside an imported project
+ *          module (here an inheritance cycle) at the module's own line.
+ */
+import io;
+import donors.inheritance_cycle_donor as donor;
+
+io.println(donor.Left);

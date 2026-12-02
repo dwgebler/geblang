@@ -1,0 +1,18 @@
+/**
+ * @category Tests
+ * @summary geblang check MUST flag a generic-argument mismatch in a `let`
+ * initialiser call: `f` takes `Box<string>`, not `Box<int>`.
+ */
+class Box<T> {
+    T v;
+
+    func Box(T v) {
+        this.v = v;
+    }
+}
+
+func f(Box<string> b): int {
+    return 1;
+}
+
+let n = f(Box<int>(1));

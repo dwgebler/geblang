@@ -2,6 +2,7 @@ package evaluator
 
 import (
 	"crypto/tls"
+	"strings"
 	"testing"
 
 	gruntime "geblang/internal/runtime"
@@ -50,6 +51,23 @@ func TestBuildServerTLSAutoCert(t *testing.T) {
 	}
 	if !hasALPN {
 		t.Errorf("expected acme-tls/1 in NextProtos, got %v", cfg.NextProtos)
+	}
+}
+
+// Without a per-user cache dir the ACME keys must not fall back to a shared temp dir.
+func TestAutoCertRequiresCacheDirWithoutUserCache(t *testing.T) {
+	t.Setenv("HOME", "")
+	t.Setenv("XDG_CACHE_HOME", "")
+	opts := tlsOptsDict(map[string]gruntime.Value{"autoCert": gruntime.String{Value: "example.com"}})
+	if _, _, err := buildHTTPServerTLSConfig(opts, "127.0.0.1:0", "test"); err == nil || !strings.Contains(err.Error(), "set tls.autoCertCacheDir") {
+		t.Fatalf("expected a cache-dir error, got %v", err)
+	}
+	opts = tlsOptsDict(map[string]gruntime.Value{
+		"autoCert":         gruntime.String{Value: "example.com"},
+		"autoCertCacheDir": gruntime.String{Value: t.TempDir()},
+	})
+	if _, _, err := buildHTTPServerTLSConfig(opts, "127.0.0.1:0", "test"); err != nil {
+		t.Fatalf("explicit cache dir: %v", err)
 	}
 }
 

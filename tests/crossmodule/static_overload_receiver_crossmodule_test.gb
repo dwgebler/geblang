@@ -1,0 +1,27 @@
+/**
+ * @title Imported static overload misses name the receiver class
+ * @summary Calling an inherited overloaded static of an imported subclass
+ *          with arguments no overload accepts names that subclass, from
+ *          the importing module and from the donor's own code.
+ */
+import test;
+import static_overload_receiver_donor as donor;
+
+func failure(any fn): string {
+    try {
+        fn();
+    } catch (RuntimeError e) {
+        return e.message;
+    }
+    return "no error";
+}
+
+class StaticOverloadReceiverCrossmoduleTest extends test.Test {
+    @test
+    func importedSubclassNamesItself(): void {
+        any bad = [1];
+        this.assertEquals("no matching overload for SubMaker.make", failure(() => donor.SubMaker.make(bad)));
+        this.assertEquals("no matching overload for SubMaker.make", failure(() => donor.viaSub(bad)));
+        this.assertEquals("int", donor.SubMaker.make(1));
+    }
+}

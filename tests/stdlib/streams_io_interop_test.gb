@@ -64,4 +64,27 @@ class StreamsIoInteropTest extends test.Test {
             streams.copy({"a": 1}, streams.memory());
         }, "TypeError");
     }
+
+    @test
+    func printShowsWrapperNotHandle(): void {
+        let t = TaggedStream(io.memory("x"));
+        let out = io.memory();
+        let restore = io.redirectStdout(out);
+        io.print(t);
+        io.println(t);
+        restore();
+        this.assertEquals("<TaggedStream><TaggedStream>\n", io.toString(out));
+    }
+
+    @test
+    func ioCloseMarksWrapperClosed(): void {
+        let w = streams.memory("q");
+        io.close(w);
+        this.assertTrue(w.isClosed());
+        w.close();
+        let t = TaggedStream(io.memory("x"));
+        io.close(t);
+        t.close();
+        this.assertTrue(t.isClosed());
+    }
 }

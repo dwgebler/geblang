@@ -1,0 +1,7 @@
+/**
+ * @category Tests
+ * @summary geblang check MUST reject extending a class its module does not export.
+ */
+import donors.link_visibility_donor as donor;
+
+class Local extends donor.Hidden {}

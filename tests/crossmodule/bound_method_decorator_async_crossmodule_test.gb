@@ -1,0 +1,65 @@
+/**
+ * @title A bound method decorator forwards the receiver into tasks across modules
+ * @summary An imported bound-method decorator whose wrapper calls the
+ *          original body from an async task or a generator still hands that
+ *          body the instance the decorated method was called on.
+ */
+import test;
+import bound_method_decorator_async_donor as donor;
+from bound_method_decorator_async_donor import asyncInner, genInner, genWrap, asyncWrap;
+
+class Account {
+    int base = 10;
+
+    @asyncInner
+    func viaAsync(int x): int { return x + this.base; }
+
+    @genInner
+    func viaGen(int x): int { return x + this.base; }
+
+    @genWrap
+    func gen(int x): any {
+        yield x + this.base;
+        yield x + this.base + 1;
+    }
+
+    @asyncWrap
+    func viaAsyncWrap(int x): int { return x + this.base; }
+}
+
+class Savings extends Account {
+    func Savings() { this.base = 50; }
+}
+
+class DonorKid extends donor.Decorated {}
+
+func collect(any gen): list<any> {
+    let out = [];
+    for (v in gen) { out.push(v); }
+    return out;
+}
+
+async func awaitElsewhere(Account a): int {
+    return await a.viaAsync(1);
+}
+
+class BoundMethodDecoratorAsyncCrossmoduleTest extends test.Test {
+    @test
+    func importedWrappersOnLocalClass(): void {
+        this.assertEquals(1011, await Account().viaAsync(1));
+        this.assertEquals(1051, await Savings().viaAsync(1));
+        this.assertEquals([0, 52], collect(Savings().viaGen(2)));
+        this.assertEquals([102, 104], collect(Savings().gen(1)));
+        this.assertEquals(151, await Savings().viaAsyncWrap(1));
+        this.assertEquals(1051, await awaitElsewhere(Savings()));
+    }
+
+    @test
+    func donorDecoratedClassAndSubclass(): void {
+        this.assertEquals(1301, await donor.Decorated().viaAsync(1));
+        this.assertEquals(1301, await DonorKid().viaAsync(1));
+        this.assertEquals([0, 302], collect(DonorKid().viaGen(2)));
+        let mv = DonorKid().viaAsync;
+        this.assertEquals(1303, await mv(3));
+    }
+}

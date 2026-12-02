@@ -2,7 +2,6 @@ import test;
 import collections;
 
 class SortingTest extends test.Test {
-
     @test
     func sortAcceptsBoolPredicate(): void {
         this.assertEquals([1, 2, 3], [3, 1, 2].sort(func(int a, int b): bool { return a < b; }));
@@ -55,8 +54,10 @@ class SortingTest extends test.Test {
 
     @test
     func invalidSortCallbackReturnThrows(): void {
+        /* An any boundary keeps this a runtime-validation test. */
+        any comparator = func(int a, int b): string { return "x"; };
         this.assertThrows(func(): void {
-            [3, 1, 2].sort(func(int a, int b): string { return "x"; });
+            [3, 1, 2].sort(comparator);
         });
     }
 }

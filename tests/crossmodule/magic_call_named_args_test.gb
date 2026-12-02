@@ -1,0 +1,53 @@
+/**
+ * @title Named arguments to __call and __callStatic
+ * @summary A missing method that falls through to `__call` or `__callStatic`
+ * rejects named arguments with one RuntimeError, for local, inherited and
+ * imported classes alike; positional calls still reach the hook.
+ */
+import test;
+import magic_accessors_donor as donor;
+
+class Local {
+    func __call(string name, list<any> args): any { return "l:" + name; }
+    static func __callStatic(string name, list<any> args): any { return "ls:" + name; }
+}
+
+class LocalKid extends Local {}
+
+class ImportedKid extends donor.Dyn {
+    func ImportedKid() { parent(); }
+}
+
+class MagicCallNamedArgsTest extends test.Test {
+    @test
+    func instanceHookRejectsNamedArguments(): void {
+        any local = Local();
+        any kid = LocalKid();
+        this.assertThrowsOf(func(): void { local.nope(x: 1); }, "RuntimeError", "Local.nope is handled by __call, which does not accept named arguments");
+        this.assertThrowsOf(func(): void { local.nope(1, x: 2); }, "RuntimeError", "Local.nope is handled by __call");
+        this.assertThrowsOf(func(): void { local.nope(...{"x": 1}); }, "RuntimeError", "Local.nope is handled by __call");
+        this.assertThrowsOf(func(): void { kid.nope(x: 1); }, "RuntimeError", "LocalKid.nope is handled by __call");
+        this.assertEquals("l:nope", local.nope(1));
+    }
+
+    @test
+    func staticHookRejectsNamedArguments(): void {
+        this.assertThrowsOf(func(): void { Local.snope(x: 1); }, "RuntimeError", "Local.snope is handled by __callStatic, which does not accept named arguments");
+        this.assertThrowsOf(func(): void { LocalKid.snope(x: 1); }, "RuntimeError", "LocalKid.snope is handled by __callStatic");
+        this.assertThrowsOf(func(): void { Local.snope(...{"x": 1}); }, "RuntimeError", "Local.snope is handled by __callStatic");
+        this.assertEquals("ls:snope", Local.snope(1));
+    }
+
+    @test
+    func importedHooksRejectNamedArguments(): void {
+        any dyn = donor.Dyn();
+        any kid = donor.DynKid();
+        any local = ImportedKid();
+        this.assertThrowsOf(func(): void { dyn.nope(x: 1); }, "RuntimeError", "Dyn.nope is handled by __call");
+        this.assertThrowsOf(func(): void { kid.nope(x: 1); }, "RuntimeError", "DynKid.nope is handled by __call");
+        this.assertThrowsOf(func(): void { local.nope(x: 1); }, "RuntimeError", "ImportedKid.nope is handled by __call");
+        this.assertThrowsOf(func(): void { donor.Dyn.snope(x: 1); }, "RuntimeError", "Dyn.snope is handled by __callStatic");
+        this.assertThrowsOf(func(): void { ImportedKid.snope(x: 1); }, "RuntimeError", "ImportedKid.snope is handled by __callStatic");
+        this.assertEquals("call:nope:1", dyn.nope(1));
+    }
+}

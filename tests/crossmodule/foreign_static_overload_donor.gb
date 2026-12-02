@@ -1,0 +1,9 @@
+module foreign_static_overload_donor;
+
+/** A class whose static and instance overloads a subclass in another module extends. */
+export class Maker {
+    static func make(string s): string { return "s:" + s; }
+    static func make(int n): string { return "i:${n}"; }
+    func inst(string s): string { return "s"; }
+    func inst(int n): string { return "i"; }
+}

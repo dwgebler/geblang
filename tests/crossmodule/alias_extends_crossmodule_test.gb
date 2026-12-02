@@ -1,0 +1,95 @@
+/**
+ * @title Extending a class through an exported type alias
+ * @summary A class can extend a parent named by a type alias declared in its
+ *          own module, imported from another module, re-exported through a
+ *          relay module, or from-imported; generic aliases carry their type
+ *          arguments and interface aliases carry their defaults.
+ */
+import test;
+import reflect;
+import alias_extends_base_donor as basemod;
+import alias_extends_facade_donor as facade;
+import alias_extends_relay_donor as relay;
+from alias_extends_facade_donor import Base as FB;
+
+type LocalBase = facade.Base;
+
+class Local extends facade.Base {
+    func Local() {
+        parent("local");
+    }
+}
+
+class ViaFrom extends FB {
+    func ViaFrom() {
+        parent("from");
+    }
+}
+
+class ViaRelay extends relay.Base3 {
+    func ViaRelay() {
+        parent("relay");
+    }
+}
+
+class IntLocal extends facade.IntBox {
+    func IntLocal(int v) {
+        parent(v);
+    }
+}
+
+class ViaLocalAlias extends LocalBase implements facade.Greeter {
+    func ViaLocalAlias() {
+        parent("la");
+    }
+    func greet(): string {
+        return "g " + this.name;
+    }
+}
+
+class Grand extends facade.Mid {}
+
+class AliasExtendsCrossModuleTest extends test.Test {
+    @test
+    func subclassDeclaredInTheAliasModule(): void {
+        this.assertEquals("hi mid", facade.Mid().hello());
+        this.assertEquals("g mid2", facade.Mid2().greet());
+        this.assertEquals("wave", facade.Mid2().wave());
+        this.assertTrue(reflect.parentClass(facade.Mid) == basemod.Base);
+    }
+
+    @test
+    func subclassOfAnImportedAlias(): void {
+        this.assertEquals("hi local", Local().hello());
+        this.assertEquals("hi from", ViaFrom().hello());
+        this.assertEquals("hi relay", ViaRelay().hello());
+        this.assertEquals("hi mid", Grand().hello());
+        this.assertEquals("g la", ViaLocalAlias().greet());
+        this.assertEquals("wave", ViaLocalAlias().wave());
+    }
+
+    @test
+    func identityIsTheTargetClass(): void {
+        this.assertTrue(Local() instanceof basemod.Base);
+        this.assertTrue(ViaRelay() instanceof facade.Base);
+        this.assertTrue(ViaFrom() instanceof LocalBase);
+        this.assertTrue(ViaLocalAlias() instanceof basemod.Greeter);
+        this.assertTrue(basemod.isBase(Grand()));
+        this.assertEquals("Base", reflect.parent(Local));
+        this.assertEquals("Base", reflect.parent(ViaFrom));
+        this.assertEquals(["Greeter"], reflect.interfaces(ViaLocalAlias));
+    }
+
+    @test
+    func genericAliasKeepsItsTypeArguments(): void {
+        this.assertEquals(4, IntLocal(4).get());
+        this.assertEquals(2, facade.IntCell(2).get());
+        this.assertEquals("Box", reflect.parent(IntLocal));
+        this.assertThrows(func(): void {
+            IntLocal(1).put("s");
+        });
+        this.assertThrows(func(): void {
+            facade.IntCell(1).put("s");
+        });
+    }
+}

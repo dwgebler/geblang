@@ -1,0 +1,20 @@
+module overloaded_method_values_donor;
+
+export class Formatter {
+    func format(string s): string { return "str:" + s; }
+    func format(int n, int pad = 0): string { return "int:${n}/${pad}"; }
+    static func make(string s): string { return "smake:" + s; }
+    static func make(int n): string { return "imake:${n}"; }
+}
+
+export class Single {
+    func only(int n): string { return "only:${n}"; }
+}
+
+export func formatterValue(): any {
+    return Formatter().format;
+}
+
+export func applyAll(any f, list<any> xs): list<any> {
+    return xs.map(f);
+}

@@ -1,0 +1,102 @@
+import io;
+
+# Static fields: literal statics hold from the class declaration, computed ones
+# run in member order, and subclasses share their parent's statics.
+
+list<string> events = [];
+
+func six(): int {
+    events.push("six");
+    return 6;
+}
+
+func readEarly(): int {
+    return Config.level;
+}
+
+try {
+    io.println(readEarly());
+} catch (RuntimeError e) {
+    io.println("early: ${e.message}");
+}
+
+class Config {
+    static int level = 1;
+    static string name = "cfg";
+    static ?string label;
+    static list<int> items = [1, 2];
+    static int computed = six() + Config.level;
+    static Config inst = Config();
+    static int late = six() + 1;
+    static dict<string, int> counts = {};
+    int v = Config.level * 10;
+
+    func bump(int amount) {
+        Config.level += amount;
+    }
+
+    static func get(): int {
+        return Config.level;
+    }
+
+    static func describe(): string {
+        return "${Config.name}:${Config.level}";
+    }
+}
+
+class Sub extends Config {
+    static int extra = Sub.level + Config.computed;
+}
+
+io.println(events);
+io.println(Config.level);
+io.println(Config.label);
+io.println(Config.items);
+io.println(Config.computed);
+io.println(Config.inst.v);
+io.println(Config.late);
+
+Config.level += 5;
+io.println(Config.level);
+Config.level = Config.level * 2;
+io.println(Config.get());
+Config().bump(3);
+io.println(Config.describe());
+
+io.println(Sub.level);
+Sub.level = 50;
+io.println(Config.level);
+io.println(Sub.extra);
+Config.items.push(3);
+io.println(Sub.items);
+Config.counts["a"] = 1;
+Sub.counts["b"] = 2;
+io.println(Config.counts);
+Config.label = "set";
+io.println(Sub.label);
+Config.name = Config.name + "!";
+io.println(Config().v);
+io.println(Sub.describe());
+
+class Counter {
+    static int hits = 0;
+    static list<string> seen = [];
+
+    static func hit(string who): int {
+        Counter.hits += 1;
+        Counter.seen.push(who);
+        return Counter.hits;
+    }
+}
+
+func touch(): int {
+    return Counter.hit("fn");
+}
+
+let viaClosure = func(): int { return Counter.hit("closure"); };
+touch();
+viaClosure();
+list<string> alias = Counter.seen;
+alias.push("alias");
+io.println(Counter.hits);
+io.println(Counter.seen);

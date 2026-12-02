@@ -117,8 +117,8 @@ func TestToGoIntBigIntImportsTranspilert(t *testing.T) {
 func TestToGoListWrapsElem(t *testing.T) {
 	listTy := &types.Type{Kind: types.KindList, Elem: &types.Type{Kind: types.KindString}}
 	got := types.ToGo(listTy, types.IntModeFast)
-	if got.Source != "[]string" {
-		t.Errorf("got %q, want %q", got.Source, "[]string")
+	if got.Source != "*transpilert.List[string]" {
+		t.Errorf("got %q, want %q", got.Source, "*transpilert.List[string]")
 	}
 }
 

@@ -1,0 +1,35 @@
+module snapshot_exports_donor;
+
+/* Donor for snapshot_exports_test: exports never reassigned after init beside ones that are. */
+export int fixed = 1;
+export int initOnly = 0;
+export list<int> items = [];
+export dict<string, int> counts = {};
+export string label = "a";
+export int live = 0;
+export callable reader = func(): int { return fixed + initOnly; };
+
+init {
+    initOnly = 5;
+    items.push(1);
+    label = label + "b";
+}
+
+export func add(int v): void {
+    items.push(v);
+    counts["k"] = v;
+    live += v;
+}
+
+export func withCallback(callable cb): int {
+    live += 100;
+    int seen = cb();
+    live -= 100;
+    return seen;
+}
+
+export class Base {
+    func read(): int {
+        return fixed + initOnly + live;
+    }
+}

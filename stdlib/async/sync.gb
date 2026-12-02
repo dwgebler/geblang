@@ -25,7 +25,7 @@ export class Mutex {
         this._h = native.mutexNew();
     }
 
-    ## Acquires the lock. Blocks if another holder is present.
+    ## Acquires the lock; a blocked task raises CancelledError on cancellation.
     func lock(): void {
         native.mutexLock(this._h);
     }
@@ -67,7 +67,7 @@ export class RWMutex {
         this._h = native.rwmutexNew();
     }
 
-    ## Acquires the write lock. Blocks until all readers release.
+    ## Acquires the write lock; a blocked task can be cancelled.
     func lock(): void {
         native.rwmutexLock(this._h);
     }
@@ -80,7 +80,7 @@ export class RWMutex {
         return native.rwmutexTryLock(this._h);
     }
 
-    ## Acquires a shared read lock.
+    ## Acquires a shared read lock; a blocked task can be cancelled.
     func rLock(): void {
         native.rwmutexRLock(this._h);
     }
@@ -159,7 +159,7 @@ export class WaitGroup {
         native.waitgroupDone(this._h);
     }
 
-    ## Blocks until the counter reaches zero.
+    ## Waits for zero; cancellation raises CancelledError without changing the count.
     func wait(): void {
         native.waitgroupWait(this._h);
     }

@@ -1,0 +1,4 @@
+module test_base_relay_donor;
+import test_base_donor as donor;
+
+export class Mid extends donor.Base {}

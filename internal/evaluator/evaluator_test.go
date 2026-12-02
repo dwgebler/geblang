@@ -190,7 +190,7 @@ io.println(fnDecorators[0]["target"]);
 io.println(fnDecorators[0]["args"][0]);
 io.println(fnDecorators[0]["args"][1]);
 io.println(fnDecorators[0]["namedArgs"]["name"]);
-io.println(reflect.hasDecorator(index, "ROUTE"));
+io.println(reflect.hasDecorator(index, "route"));
 io.println(reflect.decorator(index, "tag")["args"][0]);
 
 let classDecorators = reflect.decorators(UserService);
@@ -545,7 +545,7 @@ io.println(methodDecorators[0]["name"]);
 io.println(methodDecorators[0]["target"]);
 io.println(methodDecorators[0]["args"][0]);
 io.println(methodDecorators[0]["args"][1]);
-io.println(reflect.hasDecorator(method, "ROUTE"));
+io.println(reflect.hasDecorator(method, "route"));
 
 let controller = Controller();
 let instanceMethod = reflect.method(controller, "list");
@@ -641,7 +641,7 @@ func describe(string value): string {
 }
 
 let decorators = reflect.decorators(describe);
-let tags = reflect.decorators(describe, "TAG");
+let tags = reflect.decorators(describe, "tag");
 io.println(decorators.length());
 io.println(decorators[0]["name"]);
 io.println(decorators[0]["overload"]);
@@ -3317,12 +3317,12 @@ io.writeCSV(` + strconv.Quote(csvPath) + `, [["name", "age"], ["Ada", 37]]);
 let rows = io.readCSV(` + strconv.Quote(csvPath) + `);
 io.println(rows[1][0]);
 
-let tempFile = io.tempFile(` + strconv.Quote(dir) + `, "geb-test-*.txt");
+let tempFile = io.tempFile("geb-test-*.txt");
 io.writeText(tempFile, "tmp");
 io.println(io.readText(tempFile));
 io.remove(tempFile);
 
-let tempDir = io.tempDir(` + strconv.Quote(dir) + `, "geb-dir-*");
+let tempDir = io.tempDir("geb-dir-*");
 io.println(io.exists(tempDir));
 io.remove(tempDir);
 
@@ -5896,16 +5896,16 @@ router.delete(app, "/admin", func(dict<string, any> request): dict<string, any> 
 let missingAuth = router.handle(app, http.request("GET", "/admin"));
 io.println(missingAuth["status"]);
 let allowedRequest = http.request("GET", "/admin");
-allowedRequest["headers"] = {"Cookie": loginResponse["headers"]["Set-Cookie"]};
+allowedRequest["headers"] = {"Cookie": clearFlashResponse["headers"]["Set-Cookie"]};
 let allowed = router.handle(app, allowedRequest);
 io.println(allowed["body"]);
 let updateRequest = http.requestWithBody("PUT", "/admin", {"name": "Ada"});
-updateRequest["headers"] = {"Cookie": loginResponse["headers"]["Set-Cookie"]};
+updateRequest["headers"] = {"Cookie": clearFlashResponse["headers"]["Set-Cookie"]};
 let updated = router.handle(app, updateRequest);
 io.println(updated["status"]);
 io.println(updated["headers"]["Content-Type"]);
 let deleteRequest = http.request("DELETE", "/admin");
-deleteRequest["headers"] = {"Cookie": loginResponse["headers"]["Set-Cookie"]};
+deleteRequest["headers"] = {"Cookie": clearFlashResponse["headers"]["Set-Cookie"]};
 let deleted = router.handle(app, deleteRequest);
 io.println(deleted["status"]);
 

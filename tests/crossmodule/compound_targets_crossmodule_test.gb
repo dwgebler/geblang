@@ -1,0 +1,68 @@
+/**
+ * @title Compound assignment on imported targets evaluates them once
+ * @summary Compound operators on fields, static fields and elements reached
+ *          through another module (an imported class, a subclass declared
+ *          here, a module-qualified class or an imported value) evaluate the
+ *          receiver and key once, including inside the donor's own methods.
+ */
+import test;
+import compound_targets_donor as donor;
+
+class LocalGauge extends donor.SubGauge {}
+
+class Counter {
+    static int calls = 0;
+    static any held = null;
+    static func key(): int {
+        Counter.calls += 1;
+        return 1;
+    }
+    static func gauge(): any {
+        Counter.calls += 1;
+        return Counter.held;
+    }
+}
+
+class CompoundTargetsCrossmoduleTest extends test.Test {
+    @test
+    func importedInstanceTargets(): void {
+        let g = LocalGauge();
+        Counter.held = g;
+        Counter.calls = 0;
+        Counter.gauge().reading += 4;
+        Counter.gauge().history[Counter.key()] *= 5;
+        this.assertEquals(3, Counter.calls);
+        this.assertEquals(4, g.reading);
+        this.assertEquals([1, 10], g.history);
+        this.assertEquals(15, g.record(() => Counter.key()));
+        this.assertEquals(4, Counter.calls);
+    }
+
+    @test
+    func moduleQualifiedTargets(): void {
+        Counter.calls = 0;
+        donor.shared[Counter.key()] -= 2;
+        donor.made.history[Counter.key()] += 1;
+        this.assertEquals(2, Counter.calls);
+        this.assertEquals([1, 0, 3], donor.shared);
+        this.assertEquals([1, 3], donor.made.history);
+    }
+
+    @test
+    func importedStaticTargets(): void {
+        donor.Gauge.instances = 0;
+        donor.Gauge.instances += 3;
+        donor.SubGauge.instances *= 2;
+        LocalGauge.instances -= 1;
+        this.assertEquals(5, donor.Gauge.instances);
+        donor.Gauge.doubled = 1;
+        let v = (donor.SubGauge.doubled += 1);
+        this.assertEquals(6, donor.Gauge.doubled);
+        this.assertEquals(6, v);
+        let g = LocalGauge();
+        this.assertEquals(4, g.scaled = 2);
+        this.assertEquals(10, g.scaled += 1);
+        this.assertEquals(22, ++g.scaled);
+        this.assertEquals(22, g.scaled--);
+    }
+}

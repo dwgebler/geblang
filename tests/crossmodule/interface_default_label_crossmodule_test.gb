@@ -1,0 +1,55 @@
+/**
+ * @title Imported interface defaults name the implementing class
+ * @summary A default method inherited from an imported interface reports
+ *          parameter and return errors, and its stack frames, under the
+ *          implementing class, including through an interface hierarchy,
+ *          a local sub-interface and a subclass of the implementer.
+ */
+import test;
+import interface_default_label_donor as donor;
+
+class IntH implements donor.Holder<int> {}
+
+class Here implements donor.Doer {}
+
+class Deep implements donor.SubDoer {}
+
+class Below extends Here {}
+
+interface LocalDoer extends donor.Doer {}
+
+class ViaLocal implements LocalDoer {}
+
+func failure(callable f): string {
+    try {
+        f();
+    } catch (Error e) {
+        list<string> names = [];
+        for (frame in e.stackTrace().toList()) {
+            names.push(frame["function"]);
+        }
+        return e.message + " @ " + names.join(",");
+    }
+    return "no error";
+}
+
+class InterfaceDefaultLabelCrossModuleTest extends test.Test {
+    @test
+    func parameterAndReturnErrorsNameTheImplementer(): void {
+        any s = "s";
+        this.assertEquals("IntH.typed expects int for parameter 'x', got string", failure(func(): void { IntH().typed(s); }).split(" @ ")[0]);
+        this.assertTrue(failure(func(): void { IntH().back(s); }).startsWith("IntH.back expects int return, got string @ IntH.back,"));
+        this.assertEquals("Here.typed expects int for parameter 'x', got string", failure(func(): void { Here().typed(s); }).split(" @ ")[0]);
+        this.assertEquals("Deep.typed expects int for parameter 'x', got string", failure(func(): void { Deep().typed(s); }).split(" @ ")[0]);
+        this.assertEquals("Here.typed expects int for parameter 'x', got string", failure(func(): void { Below().typed(s); }).split(" @ ")[0]);
+    }
+
+    @test
+    func stackFramesNameTheImplementer(): void {
+        this.assertTrue(failure(func(): void { Here().viaHelper(); }).startsWith("thrown @ Here.thrower,Here.viaHelper,"));
+        this.assertTrue(failure(func(): void { Deep().viaHelper(); }).startsWith("thrown @ Deep.thrower,Deep.viaHelper,"));
+        this.assertTrue(failure(func(): void { Below().viaHelper(); }).startsWith("thrown @ Here.thrower,Here.viaHelper,"));
+        this.assertTrue(failure(func(): void { ViaLocal().viaHelper(); }).startsWith("thrown @ ViaLocal.thrower,ViaLocal.viaHelper,"));
+        this.assertTrue(failure(func(): void { donor.DonorDoer().viaHelper(); }).startsWith("thrown @ DonorDoer.thrower,DonorDoer.viaHelper,"));
+    }
+}

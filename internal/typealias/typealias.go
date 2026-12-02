@@ -19,7 +19,10 @@ func ApplyReferenceModifiers(resolved, ref *ast.TypeRef) *ast.TypeRef {
 	if ref.ListAlias && (resolved.ListAlias || resolved.Nullable || resolved.Operator != "") {
 		return &ast.TypeRef{Token: ref.Token, Name: "list", Nullable: ref.Nullable, Arguments: []*ast.TypeRef{resolved}}
 	}
-	resolved.Nullable = resolved.Nullable || ref.Nullable
+	if ref.Nullable && resolved.Operator != "" {
+		resolved = resolved.NullableForm()
+	}
+	resolved.Nullable = resolved.Nullable || (ref.Nullable && resolved.Operator == "")
 	resolved.ListAlias = resolved.ListAlias || ref.ListAlias
 	return resolved
 }

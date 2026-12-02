@@ -1,0 +1,21 @@
+module interface_default_methods_donor;
+
+export interface Tinted {
+    string tint;
+    func getColour(): string { return "red"; }
+    func plain(): string;
+}
+
+export interface Sized {
+    func size(int n): int { return n; }
+}
+
+export interface Big extends Sized {
+    func big(): bool { return true; }
+}
+
+export class Remote implements Tinted, Big {
+    func plain(): string { return "p"; }
+}
+
+export enum Shade implements Sized { Pale }

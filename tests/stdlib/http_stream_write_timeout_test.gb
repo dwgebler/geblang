@@ -1,0 +1,59 @@
+/**
+ * @title Streamed responses honour writeTimeoutMs
+ * @summary A streamWrite / streamFlush to a client that stopped reading
+ * raises TimeoutError at writeTimeoutMs, while a quiet stream that pauses
+ * longer than the timeout between writes still completes.
+ *
+ * Tagged "integration" (binds local ports).
+ */
+import test;
+import http;
+import net;
+import sys;
+import web.sse as sse;
+import async.channel as ch;
+
+class HttpStreamWriteTimeoutTest extends test.Test {
+    @tag("integration")
+    @test
+    func stalledClientReleasesTheStreamHandler(): void {
+        let results = ch.Channel<string>(1);
+        let server = http.listen("127.0.0.1:0", func(dict<string, any> r): dict<string, any> {
+            return http.stream(func(any stream): void {
+                string chunk = "z".repeat(256 * 1024);
+                try {
+                    for (i in 0..<2000) {
+                        http.streamWrite(stream, chunk);
+                        http.streamFlush(stream);
+                    }
+                    results.send("completed");
+                } catch (TimeoutError e) {
+                    results.send("TimeoutError");
+                }
+            });
+        }, {"shareHandler": true, "writeTimeoutMs": 300});
+        let stuck = net.connectTcp(http.serverAddr(server));
+        net.write(stuck, "GET / HTTP/1.1\r\nHost: x\r\n\r\n" as bytes);
+        let outcome = results.recv();
+        net.close(stuck);
+        http.close(server);
+        this.assertEquals("TimeoutError", outcome);
+    }
+
+    @tag("integration")
+    @test
+    func pausesBetweenWritesAreNotLimited(): void {
+        let server = http.listen("127.0.0.1:0", func(dict<string, any> r): dict<string, any> {
+            return sse.streaming(func(sse.EventStream stream): void {
+                stream.write(sse.data("first"));
+                stream.flush();
+                sys.sleep(500);
+                stream.write(sse.data("second"));
+                stream.close();
+            });
+        }, {"writeTimeoutMs": 150});
+        let resp = http.get("http://${http.serverAddr(server)}/");
+        http.close(server);
+        this.assertEquals("data: first\n\ndata: second\n\n", resp["body"]);
+    }
+}

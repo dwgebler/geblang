@@ -1,0 +1,58 @@
+module decorated_receiver_owner_classes;
+from decorated_receiver_owner_donor import keep, wrap, relayed, invokeSaved;
+from decorated_receiver_owner_relay import viaRelay;
+
+export class Counter {
+    int id;
+
+    func Counter(int id) {
+        this.id = id;
+    }
+
+    @keep
+    func m(int x): int {
+        return x + this.id;
+    }
+
+    @relayed
+    func r(int x): int {
+        return x - this.id;
+    }
+}
+
+export class Caller {
+    int id;
+
+    func Caller(int id) {
+        this.id = id;
+    }
+
+    @wrap
+    func direct(any a, any b): any {
+        try {
+            return "got ${invokeSaved(1)}";
+        } catch (Error e) {
+            return "err";
+        }
+    }
+
+    @wrap
+    func relay(any a, any b): any {
+        try {
+            return "got ${viaRelay(1)}";
+        } catch (Error e) {
+            return "err";
+        }
+    }
+
+    @wrap
+    func nested(any a, any b): any {
+        let first = Counter(5).m(1);
+        let second = Counter(3).r(10);
+        try {
+            return "got ${first} ${second} ${invokeSaved(1)}";
+        } catch (Error e) {
+            return "err ${first} ${second}";
+        }
+    }
+}

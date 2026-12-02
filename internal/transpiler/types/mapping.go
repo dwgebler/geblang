@@ -197,7 +197,10 @@ func ToGo(t *Type, intMode IntMode) GoType {
 		return GoType{Source: ""}
 	case KindList:
 		elem := ToGo(t.Elem, intMode)
-		return GoType{Source: "[]" + elem.Source, ImportPath: elem.ImportPath}
+		return GoType{
+			Source:  "*transpilert.List[" + elem.Source + "]",
+			Imports: append([]string{OrderedDictImport}, elem.AllImports()...),
+		}
 	case KindDict:
 		k := ToGo(t.Key, intMode)
 		v := ToGo(t.Value, intMode)

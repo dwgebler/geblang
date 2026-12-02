@@ -9,12 +9,11 @@ The module uses the FFI layer so the `ffi` capability must be enabled.
 > **Linux / macOS only.** libncurses ships as `libncursesw.so.6` on
 > most Linux distributions (`libncurses-dev` / `ncurses-devel` package)
 > and as `libncurses.dylib` on macOS via Homebrew. libtinfo may be a
-> required transitive dependency on some distributions.
+> library needed alongside libncurses on some distributions.
 
-> **Single-owner constraint.** ncurses is global, single-screen,
-> single-thread state. This module must be driven from ONE task only.
-> Concurrent use from multiple async tasks is unsupported and cannot
-> be made safe by serialising calls.
+> **Use one task.** ncurses manages one process-wide screen. Call this module
+> from the same task throughout the screen's lifetime. Sharing it across tasks
+> is unsupported, even if a lock makes the calls run one at a time.
 
 ## Capability
 
@@ -40,11 +39,10 @@ geblang --allow-ffi 'libncursesw*' --allow-ffi 'libncurses*' script.gb
 
 ### `init(): void`
 
-Initialises the screen. Calls `initscr`, then `cbreak` (disable line
-buffering), `noecho` (suppress keystroke echo), and `keypad` (enable
-arrow/function keys). Store the result internally as the stdscr
-pointer. All screen functions require `init()` to have been called
-first; calling them before `init()` throws a `RuntimeError`.
+Initialises the screen, enables immediate key input and arrow/function keys,
+and stops typed characters from being echoed automatically. Call `init()`
+before any screen function; calling a screen function first raises
+`RuntimeError`.
 
 ### `end(): void`
 

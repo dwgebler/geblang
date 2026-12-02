@@ -1,0 +1,22 @@
+module nullable_alias_facade_donor;
+
+import nullable_alias_leaf_donor;
+from nullable_alias_leaf_donor import Num;
+
+export type MaybeNum = ?nullable_alias_leaf_donor.Num;
+
+export type MaybeFrom = ?Num;
+
+export type Chain = MaybeNum;
+
+export class Meter {
+    MaybeNum reading = null;
+
+    func last(): Chain {
+        return this.reading;
+    }
+}
+
+export func show(MaybeNum x): string {
+    return "${x}";
+}

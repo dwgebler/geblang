@@ -1,0 +1,18 @@
+/**
+ * @category Tests
+ * @summary geblang check MUST flag a method result that cannot fit a typed
+ *          field assigned through `this`.
+ */
+class Crate {
+    func open(): Crate {
+        return Crate();
+    }
+}
+
+class Shelf {
+    int slots = 0;
+
+    func fill(): void {
+        this.slots = Crate().open();
+    }
+}

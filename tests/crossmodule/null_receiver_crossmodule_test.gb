@@ -1,0 +1,40 @@
+/**
+ * @title Method calls on null across modules
+ * @summary A null returned from, or stored by, another module's code raises
+ * the same "cannot call method NAME on null" error, for base classes and
+ * importing subclasses alike.
+ */
+import test;
+import null_receiver_donor as donor;
+
+class LocalNode extends donor.Node {
+    func localNext(): int { return this.next.value(); }
+}
+
+class NullReceiverCrossModuleTest extends test.Test {
+    func failure(callable f): string {
+        try {
+            f();
+        } catch (Error e) {
+            return "${e.class}: ${e.message}";
+        }
+        return "no error";
+    }
+
+    @test
+    func importedNullReturnRaises(): void {
+        this.assertEquals("RuntimeError: cannot call method value on null", this.failure(func(): void { donor.missing().value(); }));
+        this.assertEquals("RuntimeError: cannot call method toString on null", this.failure(func(): void { donor.nothing().toString(); }));
+    }
+
+    @test
+    func importedMethodOnNullFieldRaises(): void {
+        this.assertEquals("RuntimeError: cannot call method value on null", this.failure(func(): void { donor.Node().nextValue(); }));
+    }
+
+    @test
+    func subclassAcrossModulesRaises(): void {
+        this.assertEquals("RuntimeError: cannot call method value on null", this.failure(func(): void { LocalNode().localNext(); }));
+        this.assertEquals("RuntimeError: cannot call method value on null", this.failure(func(): void { LocalNode().nextValue(); }));
+    }
+}

@@ -1,0 +1,61 @@
+/**
+ * @title Row mapping onto classes from another module
+ * @summary Rows.mapTo and queryOne(Class, ...) map onto a class declared in an
+ * imported module, its inherited fields, its enums, and a local subclass.
+ */
+import test;
+import db;
+import rowmodels;
+from rowmodels import Entity, Tier;
+
+class Local extends Entity {
+    Tier tier;
+}
+
+class DbRowMapperCrossModuleTest extends test.Test {
+    func open(): db.Connection {
+        let conn = db.Connection("sqlite", ":memory:");
+        conn.exec(
+            "create table accounts (id integer, created_at text, owner_name text, tier text, credit_limit text)"
+        );
+        conn.exec(
+            "insert into accounts values (7, '2026-02-01T00:00:00Z', 'Grace', 'pro', '100.25')"
+        );
+        return conn;
+    }
+
+    @test
+    func mapsForeignClassWithInheritedFields(): void {
+        let conn = this.open();
+        defer conn.close();
+        let account = conn.queryOne(rowmodels.Account, "select * from accounts") as rowmodels.Account;
+        this.assertEquals(7, account.id);
+        this.assertEquals("2026-02-01T00:00:00Z", account.createdAt.toString());
+        this.assertEquals("Grace", account.ownerName);
+        this.assertEquals(rowmodels.Tier.Pro, account.tier);
+        this.assertNull(account.note);
+        this.assertTrue(account.limit == 100.25);
+        this.assertTrue(account instanceof Entity);
+    }
+
+    @test
+    func mapsInsideTheDeclaringModule(): void {
+        let conn = this.open();
+        defer conn.close();
+        this.assertEquals("7 Tier.Pro 1 true", rowmodels.describe(conn));
+    }
+
+    @test
+    func mapsLocalSubclassOfForeignClass(): void {
+        let conn = this.open();
+        defer conn.close();
+        let locals = conn.query("select * from accounts").mapTo(Local);
+        Local local = locals[0];
+        this.assertEquals(7, local.id);
+        this.assertEquals(Tier.Pro, local.tier);
+        this.assertTrue(local instanceof Entity);
+        for (row in conn.query("select * from accounts").as(rowmodels.Account)) {
+            this.assertEquals("Grace", (row as rowmodels.Account).ownerName);
+        }
+    }
+}

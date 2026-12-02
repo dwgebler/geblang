@@ -518,10 +518,10 @@ export class Queue {
         return id;
     }
 
-    func _ready(): string {
+    func _immediate(): string {
         /* Recorded attempts distinguish zero-delay retries from legacy schedules. */
         string items = this.prefix + "_items";
-        return "(run_at_ms <= ? OR (attempts = 0 AND (run_at_ms <= created_at_ms OR sequence > 0)) OR (attempts > 0 AND next_delay_ms = 0 AND EXISTS (SELECT 1 FROM "
+        return "((attempts = 0 AND (run_at_ms <= created_at_ms OR sequence > 0)) OR (attempts > 0 AND next_delay_ms = 0 AND EXISTS (SELECT 1 FROM "
             + this.prefix
             + "_attempts AS previous_attempt WHERE previous_attempt.job_id = "
             + items
@@ -532,22 +532,32 @@ export class Queue {
             + ".run_at_ms)))";
     }
 
+    func _ready(): string {
+        return "(run_at_ms <= ? OR " + this._immediate() + ")";
+    }
+
     func _claim(list<string> queues, list<string> names, string owner, int leaseMs): ?dict<string, any> {
         let tx = this._begin();
         try {
             int now = this._now(tx);
             for (queue in queues) {
-                string sql = "SELECT * FROM " + this.prefix + "_items WHERE namespace = ? AND status = 'pending' AND queue_name = ? AND " + this._ready();
                 list<any> args = [this.namespace, queue, now];
+                string filter = "";
                 if (names.length() > 0) {
-                    sql += " AND name IN (";
+                    filter = " AND name IN (";
                     for (i in 0..<names.length()) {
-                        sql += i == 0 ? "?" : ",?";
+                        filter += i == 0 ? "?" : ",?";
                         args.push(names[i]);
                     }
-                    sql += ")";
+                    filter += ")";
                 }
-                let rows = tx.query(sql + " ORDER BY run_at_ms, created_at_ms, id LIMIT 1" + this._lock(true), ...args).all();
+                string select = "SELECT * FROM " + this.prefix + "_items WHERE namespace = ? AND status = 'pending' AND queue_name = ? AND ";
+                string tail = filter + " ORDER BY run_at_ms, created_at_ms, id LIMIT 1" + this._lock(true);
+                /* Separate probes keep the due-work lookup an index range seek. */
+                let rows = tx.query(select + "run_at_ms <= ?" + tail, ...args).all();
+                if (rows.length() == 0) {
+                    rows = tx.query(select + "run_at_ms > ? AND " + this._immediate() + tail, ...args).all();
+                }
                 if (rows.length() == 0) {
                     continue;
                 }

@@ -200,6 +200,31 @@ JSON never produces a `float`, so arithmetic on parsed JSON numbers is exact
 decimal arithmetic. Use `parseAs` with a typed field, or a cast, when a
 specific type is needed.
 
+These format-specific defaults are intentional. Casting an already parsed
+YAML/TOML float to `decimal` cannot recover decimal digits lost to floating-point
+rounding. For exact decimal input, store the value as text and convert that
+text explicitly, or use JSON's decimal parsing.
+
+<!-- doctest:run -->
+```gb
+import io;
+import json;
+import toml;
+import yaml;
+
+io.println(typeof(json.parse("0.1")));
+io.println(typeof(yaml.parse("value: 0.1")["value"]));
+io.println(typeof(toml.parse("value = 0.1")["value"]));
+io.println("0.1" as decimal);
+```
+
+```text
+decimal
+float
+float
+0.1
+```
+
 ## YAML
 
 Import `yaml`:

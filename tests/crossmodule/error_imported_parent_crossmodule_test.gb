@@ -1,0 +1,102 @@
+/**
+ * @title Local error classes extending imported error classes
+ * @summary A class declared here that extends an error class from another
+ *          module, directly or through further modules, is an error class:
+ *          it can be thrown, caught by any ancestor, takes the optional
+ *          message, and runs inherited constructors and field defaults.
+ */
+import errors;
+import test;
+import error_imported_parent_base_donor as base;
+import error_imported_parent_mid_donor;
+from error_imported_parent_mid_donor import MidCtor;
+
+class Direct extends base.Base {}
+class TwoHop extends error_imported_parent_mid_donor.Mid {}
+class ThreeHop extends TwoHop {}
+class FromImported extends MidCtor {}
+class Fielded extends error_imported_parent_mid_donor.MidField {
+    int extra = 1;
+}
+class WithArgs extends error_imported_parent_mid_donor.MidArg {}
+class OwnCtor extends base.Base {
+    int n;
+    func OwnCtor(int n) { this.n = n; }
+}
+
+class ErrorImportedParentCrossmoduleTest extends test.Test {
+    func setUp(): void {
+        base.calls.clear();
+    }
+
+    func caughtAs(any e): string {
+        try {
+            throw e;
+        } catch (base.WithField err) {
+            return "WithField ${typeof(err)} [${err.message}]";
+        } catch (base.Base err) {
+            return "Base ${typeof(err)} [${err.message}]";
+        } catch (Error err) {
+            return "Error ${typeof(err)} [${err.message}]";
+        }
+        return "none";
+    }
+
+    @test
+    func throwsAndCatchesByImportedAncestor(): void {
+        this.assertEquals("Base Direct []", this.caughtAs(Direct()));
+        this.assertEquals("Base TwoHop [two]", this.caughtAs(TwoHop("two")));
+        this.assertEquals("Base ThreeHop [named]", this.caughtAs(ThreeHop(message: "named")));
+        this.assertEquals("WithField Fielded []", this.caughtAs(Fielded()));
+        this.assertEquals("Error WithArgs []", this.caughtAs(WithArgs()));
+        this.assertEquals("Base OwnCtor []", this.caughtAs(OwnCtor(3)));
+    }
+
+    @test
+    func runsInheritedConstructorsAcrossModules(): void {
+        this.assertEquals("base default", FromImported().message);
+        this.assertEquals("three", FromImported("three").message);
+        this.assertEquals(["WithCtor", "WithCtor"], base.calls);
+    }
+
+    @test
+    func keepsImportedFieldDefaults(): void {
+        any f = Fielded();
+        this.assertEquals(9, f.code);
+        this.assertEquals("t", f.tag);
+        this.assertEquals(1, f.extra);
+        this.assertEquals(3, OwnCtor(3).n);
+    }
+
+    @test
+    func fieldedClassesTakeTheMessage(): void {
+        any f = Fielded("m");
+        this.assertEquals("m", f.message);
+        this.assertEquals(9, f.code);
+        this.assertEquals("n", Fielded(message: "n").message);
+        this.assertEquals("p", base.WithField("p").message);
+        this.assertEquals("q", error_imported_parent_mid_donor.MidField(message: "q").message);
+    }
+
+    @test
+    func reportsTheFullHierarchy(): void {
+        any e = ThreeHop("x");
+        this.assertTrue(e instanceof Error);
+        this.assertTrue(e instanceof RuntimeError);
+        this.assertTrue(e instanceof base.Base);
+        this.assertTrue(e instanceof error_imported_parent_mid_donor.Mid);
+        this.assertTrue(e instanceof TwoHop);
+        this.assertFalse(e instanceof ValueError);
+        this.assertTrue(errors.is(e, "Base"));
+        this.assertTrue(errors.is(e, "RuntimeError"));
+        this.assertFalse(errors.is(e, "TypeError"));
+        this.assertEquals("ThreeHop", errors.class(e));
+        this.assertEquals("ctx: x", errors.wrap(e, "ctx").message);
+    }
+
+    @test
+    func constructsThroughAClassValue(): void {
+        any cls = ThreeHop;
+        this.assertEquals("Base ThreeHop [dyn]", this.caughtAs(cls("dyn")));
+    }
+}

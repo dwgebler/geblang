@@ -3,12 +3,14 @@
  * @summary `readHeaderTimeoutMs`, `readBodyTimeoutMs` and `idleTimeoutMs`
  * bound how long the server waits on a slow client. A request whose body
  * stalls answers 408 and frees its concurrency slot; the body timeout
- * does not limit how long the handler itself may take.
+ * does not limit how long the handler itself may take. The body timeout
+ * defaults to 15 seconds.
  */
 import test;
 import http;
 import sys;
 import sockets;
+import time;
 
 func echoLength(dict<string, any> request): dict<string, any> {
     return {"status": 200, "body": "got:" + ((request["body"] as string).length() as string)};
@@ -35,6 +37,24 @@ class HttpServerTimeoutsTest extends test.Test {
             let ok = http.request(base + "/in").withMethod("POST").withBody("hello").send();
             this.assertEquals(200, ok.status());
             this.assertEquals("got:5", ok.text());
+        } finally {
+            http.close(server);
+        }
+    }
+
+    @test
+    func defaultBodyTimeoutIsFifteenSeconds(): void {
+        let server = http.listen("127.0.0.1:0", echoLength);
+        try {
+            let stalled = sockets.dial("127.0.0.1", this.port(server));
+            int started = time.monotonic();
+            stalled.write("POST /in HTTP/1.1\r\nHost: x\r\nContent-Length: 100\r\n\r\na");
+            string reply = stalled.readAll();
+            int waited = time.monotonic() - started;
+            stalled.close();
+            this.assertTrue(reply.contains("408 Request Timeout"));
+            this.assertTrue(waited >= 14500);
+            this.assertTrue(waited < 30000);
         } finally {
             http.close(server);
         }

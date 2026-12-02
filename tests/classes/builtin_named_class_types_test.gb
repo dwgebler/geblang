@@ -1,0 +1,106 @@
+/**
+ * @title Classes named like built-in types work as annotations
+ * @summary A class whose name differs from a built-in type only by case,
+ * such as Set or List, is accepted wherever it is written as a parameter,
+ * return, field, collection element or cast type, the callable family
+ * included.
+ */
+import test;
+
+class Set {
+    string tag = "user set";
+}
+
+class List {
+    int n = 3;
+}
+
+class Int {}
+
+class Callable {}
+
+class Holder {
+    Set s;
+    ?List l;
+    static Set shared = Set();
+
+    func Holder(Set s) {
+        this.s = s;
+    }
+}
+
+func takeSet(Set s): int {
+    return 2;
+}
+
+func makeSet(): Set {
+    return Set();
+}
+
+func makeList(): List {
+    return List();
+}
+
+func maybe(?Set s): string {
+    return s == null ? "null" : s.tag;
+}
+
+func either(Set | int v): string {
+    return "${typeof(v)}";
+}
+
+func count(list<Set> xs): int {
+    return xs.length();
+}
+
+func takeInt(Int v): string {
+    return "Int";
+}
+
+func builtinSet(set<int> s): int {
+    return s.length();
+}
+
+func callIt(Callable c): string {
+    return "called";
+}
+
+class BuiltinNamedClassTypesTest extends test.Test {
+    @test
+    func parametersAndReturns(): void {
+        this.assertEquals(2, takeSet(Set()));
+        this.assertEquals("user set", makeSet().tag);
+        this.assertEquals(3, makeList().n);
+        this.assertEquals("Int", takeInt(Int()));
+        this.assertEquals("null", maybe(null));
+        this.assertEquals("user set", maybe(Set()));
+        this.assertEquals("Set", either(Set()));
+        this.assertEquals("int", either(1));
+        this.assertEquals(2, builtinSet({1, 2}));
+    }
+
+    @test
+    func fieldsCollectionsAndCasts(): void {
+        Holder h = Holder(Set());
+        h.l = List();
+        Set local = Set();
+        list<Set> typed = [];
+        typed.push(Set());
+        this.assertEquals("user set", h.s.tag);
+        this.assertEquals(3, h.l.n);
+        this.assertEquals("user set", Holder.shared.tag);
+        this.assertEquals(2, count([Set(), Set()]));
+        this.assertEquals(1, typed.length());
+        this.assertEquals("user set", (local as Set).tag);
+        this.assertTrue(local instanceof Set);
+    }
+
+    @test
+    func mismatchesStillRejected(): void {
+        list<any> ints = [1];
+        this.assertThrows(() => count(ints));
+        this.assertEquals("called", callIt(Callable()));
+        any fn = func(): void {};
+        this.assertThrows(() => callIt(fn));
+    }
+}

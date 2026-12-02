@@ -1,0 +1,5 @@
+module inheritance_cycle_donor;
+
+export class Left extends Right {}
+
+export class Right extends Left {}

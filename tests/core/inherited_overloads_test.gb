@@ -1,0 +1,200 @@
+/**
+ * @title Inherited method overloads
+ * @summary A subclass inherits every parent overload it does not override.
+ * An override replaces only the overload with its parameter signature, and
+ * when overloads from several classes accept a call the most-derived one wins.
+ */
+import test;
+import reflect;
+
+class Formatter {
+    func format(string s): string { return "str:" + s; }
+    func format(int n): string { return "int:${n}"; }
+    func label(string s, int width = 0): string { return "label:${s}:${width}"; }
+    static func make(string s): string { return "smake:" + s; }
+    static func make(int n): string { return "imake:${n}"; }
+}
+
+class LoudFormatter extends Formatter {
+    func format(string s): string { return "LOUD:" + s; }
+    func viaParent(int n): string { return parent.format(n); }
+    func viaParentString(string s): string { return parent.format(s); }
+    func viaThis(int n): string { return this.format(n); }
+    static func make(bool b): string { return "bmake:${b}"; }
+}
+
+class QuietFormatter extends LoudFormatter {
+    func format(bool b): string { return "bool:${b}"; }
+}
+
+class AnyFormatter extends Formatter {
+    func format(any value): string { return "any:${value}"; }
+    func label(int n): string { return "ilabel:${n}"; }
+}
+
+class Same {
+    func pick(int n): string { return "int"; }
+    func pick(any n): string { return "any"; }
+}
+
+class Shape {
+    @abstract
+    func area(int scale): string { return "abstract"; }
+    func area(string unit): string { return "unit:" + unit; }
+}
+
+class Square extends Shape {
+    func area(int scale): string { return "square:${scale}"; }
+}
+
+interface Describer {
+    func describe(int n): string;
+    func describe(string s): string;
+}
+
+class BaseDescriber {
+    func describe(int n): string { return "base:${n}"; }
+}
+
+class FullDescriber extends BaseDescriber implements Describer {
+    func describe(string s): string { return "full:" + s; }
+}
+
+class Box<T> {
+    func put(T value): string { return "box:${value}"; }
+    func put(T value, int times): string { return "box:${value}x${times}"; }
+}
+
+class StringBox extends Box<string> {
+    func put(string value): string { return "stringbox:" + value; }
+}
+
+func wrap(any target): any {
+    return func(any ...args): any {
+        return "w(" + target(...args) + ")";
+    };
+}
+
+class Wrapped extends Formatter {
+    @wrap
+    func format(string s): string { return "wrapped:" + s; }
+}
+
+func show(Formatter f, any value): string {
+    return f.format(value);
+}
+
+class InheritedOverloadsTest extends test.Test {
+    @test
+    func subclassTypeReachesInheritedOverload(): void {
+        LoudFormatter loud = LoudFormatter();
+        this.assertEquals("LOUD:x", loud.format("x"));
+        this.assertEquals("int:42", loud.format(42));
+    }
+
+    @test
+    func parentTypedReceiverAgrees(): void {
+        Formatter f = LoudFormatter();
+        this.assertEquals("int:1", f.format(1));
+        this.assertEquals("LOUD:a", f.format("a"));
+        this.assertEquals("int:2", show(LoudFormatter(), 2));
+        this.assertEquals("LOUD:b", show(LoudFormatter(), "b"));
+    }
+
+    @test
+    func untypedReceiverAgrees(): void {
+        any loud = LoudFormatter();
+        this.assertEquals("int:3", loud.format(3));
+        this.assertEquals("LOUD:c", loud.format("c"));
+    }
+
+    @test
+    func grandparentChain(): void {
+        QuietFormatter quiet = QuietFormatter();
+        this.assertEquals("bool:true", quiet.format(true));
+        this.assertEquals("LOUD:d", quiet.format("d"));
+        this.assertEquals("int:4", quiet.format(4));
+    }
+
+    @test
+    func mostDerivedOverloadWinsTies(): void {
+        AnyFormatter a = AnyFormatter();
+        this.assertEquals("any:x", a.format("x"));
+        this.assertEquals("any:5", a.format(5));
+        Formatter asBase = AnyFormatter();
+        this.assertEquals("any:y", asBase.format("y"));
+    }
+
+    @test
+    func sameClassTiesStayAmbiguous(): void {
+        any same = Same();
+        this.assertThrowsOf(func(): void { same.pick(1); }, "RuntimeError", "ambiguous overload for Same.pick");
+    }
+
+    @test
+    func noOverloadInTheChainStillFails(): void {
+        any loud = LoudFormatter();
+        this.assertThrowsOf(func(): void { loud.format([1]); }, "RuntimeError", "no matching overload for LoudFormatter.format");
+    }
+
+    @test
+    func parentAndThisCalls(): void {
+        LoudFormatter loud = LoudFormatter();
+        this.assertEquals("int:6", loud.viaParent(6));
+        this.assertEquals("str:e", loud.viaParentString("e"));
+        this.assertEquals("int:7", loud.viaThis(7));
+    }
+
+    @test
+    func staticMethodsInheritOverloads(): void {
+        this.assertEquals("smake:s", LoudFormatter.make("s"));
+        this.assertEquals("imake:8", LoudFormatter.make(8));
+        this.assertEquals("bmake:true", LoudFormatter.make(true));
+    }
+
+    @test
+    func namedAndSpreadArguments(): void {
+        AnyFormatter a = AnyFormatter();
+        this.assertEquals("label:n:3", a.label(s: "n", width: 3));
+        this.assertEquals("label:n:0", a.label("n"));
+        this.assertEquals("ilabel:9", a.label(9));
+        let positional = ["p", 4];
+        this.assertEquals("label:p:4", a.label(...positional));
+        let named = {"s": "k", "width": 5};
+        this.assertEquals("label:k:5", a.label(...named));
+    }
+
+    @test
+    func abstractAndInterfaceMethods(): void {
+        this.assertEquals("square:2", Square().area(2));
+        this.assertEquals("unit:cm", Square().area("cm"));
+        Describer d = FullDescriber();
+        this.assertEquals("base:1", d.describe(1));
+        this.assertEquals("full:q", d.describe("q"));
+    }
+
+    @test
+    func genericParentOverloads(): void {
+        StringBox box = StringBox();
+        this.assertEquals("stringbox:a", box.put("a"));
+        this.assertEquals("box:ax2", box.put("a", 2));
+    }
+
+    @test
+    func decoratedOverrideKeepsInheritedOverloads(): void {
+        Wrapped w = Wrapped();
+        this.assertEquals("w(wrapped:z)", w.format("z"));
+        this.assertEquals("int:10", w.format(10));
+    }
+
+    @test
+    func methodValuesAndReflection(): void {
+        LoudFormatter loud = LoudFormatter();
+        let value = loud.format;
+        this.assertEquals("LOUD:v", value("v"));
+        let reflected = reflect.method(loud, "format");
+        this.assertEquals("int:11", reflected(11));
+        this.assertEquals("LOUD:r", reflected("r"));
+        this.assertEquals(["format", "viaParent", "viaParentString", "viaThis"], reflect.methods(LoudFormatter).sorted());
+    }
+}

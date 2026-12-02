@@ -1,0 +1,20 @@
+module reflect_function_method_donor;
+
+export func twice(func f): func {
+    return func(any ...args): any { return f(...args) * 2; };
+}
+
+export class Counter {
+    /** adds */
+    func add(int x, int y = 1): int { return x + y; }
+    @twice
+    func dec(int a): int { return a; }
+    static func s(int y): int { return y * 3; }
+}
+
+export enum Tone {
+    Low;
+    func level(): int { return 1; }
+}
+
+export func top(int a): int { return a + 100; }

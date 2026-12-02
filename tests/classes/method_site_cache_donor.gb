@@ -1,0 +1,39 @@
+module method_site_cache_donor;
+
+export class Shape {
+    int side;
+
+    func Shape(int side) {
+        this.side = side;
+    }
+
+    func area(): int {
+        return this.side * this.side;
+    }
+
+    func describe(): string {
+        return "shape ${this.area()}";
+    }
+
+    func scaled(int k): int {
+        return this.side * k;
+    }
+}
+
+export class Square extends Shape {
+    func Square(int side) {
+        parent(side);
+    }
+
+    func area(): int {
+        return this.side * this.side * 10;
+    }
+}
+
+export func describeAll(list<Shape> shapes): list<string> {
+    list<string> out = [];
+    for (s in shapes) {
+        out.push(s.describe());
+    }
+    return out;
+}

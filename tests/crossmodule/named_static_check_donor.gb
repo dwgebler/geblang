@@ -1,0 +1,7 @@
+module named_static_check_donor;
+
+export class One {
+    static func pick(int x): string { return "int"; }
+    static func join(int x, string sep = "-"): string { return "${x}${sep}"; }
+    func show(int x): string { return "show int"; }
+}

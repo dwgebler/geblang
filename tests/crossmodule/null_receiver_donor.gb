@@ -1,0 +1,11 @@
+module null_receiver_donor;
+
+export class Node {
+    int v = 3;
+    ?Node next = null;
+    func value(): int { return this.v; }
+    func nextValue(): int { return this.next.value(); }
+}
+
+export func missing(): ?Node { return null; }
+export func nothing(): any { return null; }

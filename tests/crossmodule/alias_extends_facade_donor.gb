@@ -1,0 +1,28 @@
+module alias_extends_facade_donor;
+import alias_extends_base_donor as basemod;
+
+export type Base = basemod.Base;
+export type Base2 = Base;
+export type Greeter = basemod.Greeter;
+export type IntBox = basemod.Box<int>;
+
+export class Mid extends Base {
+    func Mid() {
+        parent("mid");
+    }
+}
+
+export class Mid2 extends Base2 implements Greeter {
+    func Mid2() {
+        parent("mid2");
+    }
+    func greet(): string {
+        return "g " + this.name;
+    }
+}
+
+export class IntCell extends IntBox {
+    func IntCell(int v) {
+        parent(v);
+    }
+}

@@ -1,0 +1,112 @@
+/**
+ * @title Call results written to typed targets
+ * @summary A call's result is checked against a typed field (through a
+ *          variable, `this`, a subclass or the class itself), a field
+ *          initialiser, a typed local and a declared return. Fitting results
+ *          flow through; results that cannot fit raise TypeError.
+ *          `geblang check` reports the statically visible mismatches.
+ */
+import test;
+
+class Animal {}
+
+class Dog extends Animal {}
+
+class Kennel {
+    func dog(): Dog {
+        return Dog();
+    }
+
+    func count(): int {
+        return 3;
+    }
+
+    func maybe(): ?Dog {
+        return null;
+    }
+
+    func loose(): any {
+        return Dog();
+    }
+
+    static func make(): Dog {
+        return Dog();
+    }
+}
+
+func newDog(): Dog {
+    return Dog();
+}
+
+func looseValue(): any {
+    return Dog();
+}
+
+class Pen {
+    Animal resident = Kennel().dog();
+    int size = Kennel().count();
+    ?Dog spare = Kennel().maybe();
+    static Animal mascot = Kennel.make();
+    static int total = 0;
+
+    func refill(): void {
+        this.resident = Kennel().dog();
+        this.size = Kennel().loose();
+    }
+}
+
+class BigPen extends Pen {}
+
+class Wrong {
+    int size = Kennel().loose();
+}
+
+func sized(): int {
+    return Kennel().count();
+}
+
+func misSized(): int {
+    return Kennel().loose();
+}
+
+class CallResultTargetsTest extends test.Test {
+    @test
+    func fittingResultsFlowThrough(): void {
+        Pen pen = Pen();
+        this.assertTrue(pen.resident instanceof Dog);
+        this.assertEquals(3, pen.size);
+        this.assertEquals(null, pen.spare);
+        this.assertTrue(Pen.mascot instanceof Dog);
+        pen.resident = newDog();
+        BigPen big = BigPen();
+        big.size = Kennel().count();
+        Pen.total = Kennel().count();
+        int local = Kennel().count();
+        Animal animal = Kennel.make();
+        this.assertEquals(3, big.size);
+        this.assertEquals(3, Pen.total);
+        this.assertEquals(3, local);
+        this.assertEquals(3, sized());
+        this.assertTrue(animal instanceof Dog);
+    }
+
+    @test
+    func fieldWritesRejectResultsThatCannotFit(): void {
+        Pen pen = Pen();
+        this.assertThrowsOf(func(): void { pen.size = looseValue(); }, "TypeError", "cannot assign Dog to int field Pen.size");
+        this.assertThrowsOf(func(): void { pen.refill(); }, "TypeError", "cannot assign Dog to int field Pen.size");
+        this.assertThrowsOf(func(): void { BigPen().size = Kennel().loose(); }, "TypeError", "cannot assign Dog to int field BigPen.size");
+        this.assertThrowsOf(func(): void { Pen.total = Kennel().loose(); }, "TypeError", "cannot assign Dog to int field Pen.total");
+        this.assertThrowsOf(func(): void { Wrong(); }, "TypeError", "cannot assign Dog to int field Wrong.size");
+    }
+
+    @test
+    func typedLocalsAndReturnsRejectResultsThatCannotFit(): void {
+        this.assertThrowsOf(func(): void { int n = Kennel().loose(); }, "TypeError", "cannot assign Dog to int");
+        this.assertThrowsOf(func(): void {
+            int n = 0;
+            n = Kennel().loose();
+        }, "TypeError", "cannot assign Dog to int");
+        this.assertThrowsOf(func(): void { misSized(); }, "TypeError", "misSized expects int return, got Dog");
+    }
+}

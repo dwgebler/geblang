@@ -1,0 +1,25 @@
+import io;
+import sys;
+
+/* Exported, so the call is resolved behind a class-identity guard rather than devirtualised outright. */
+export class Box {
+    int v;
+
+    func Box(int v) {
+        this.v = v;
+    }
+
+    func add(int x): int {
+        return this.v + x;
+    }
+}
+
+let args = sys.args();
+int n = args.length() > 0 ? args[0].toInt() : 1000000;
+
+let b = Box(3);
+int total = 0;
+for (int i = 0; i < n; i++) {
+    total = total + b.add(1);
+}
+io.println(total);

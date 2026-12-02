@@ -4,23 +4,37 @@ package main
 import (
 	"fmt"
 	"geblang/pkg/transpilert"
+	"os"
 )
+
+func gbUncaught() {
+	r := recover()
+	if r == nil {
+		return
+	}
+	if e, ok := r.(*transpilert.Error); ok {
+		fmt.Fprintln(os.Stderr, e.Render())
+		os.Exit(1)
+	}
+	panic(r)
+}
 
 func identity[T any](x T) T {
 	return x
 }
 
-func first[T any](xs []T) T {
-	return xs[0]
+func first[T any](xs *transpilert.List[T]) T {
+	return xs.At(0)
 }
 
-func pair[A any, B any](a A, b B) []any {
-	return []any{a, b}
+func pair[A any, B any](a A, b B) *transpilert.List[any] {
+	return transpilert.NewList([]any{a, b})
 }
 
 func main() {
+	defer gbUncaught()
 	fmt.Println(transpilert.Show(identity[int64](42)))
 	fmt.Println(transpilert.Show(identity[string]("hi")))
-	fmt.Println(transpilert.Show(first[int64]([]int64{1, 2, 3})))
-	fmt.Println(transpilert.Show(first[string]([]string{"a", "b", "c"})))
+	fmt.Println(transpilert.Show(first[int64](transpilert.NewList([]int64{1, 2, 3}))))
+	fmt.Println(transpilert.Show(first[string](transpilert.NewList([]string{"a", "b", "c"}))))
 }

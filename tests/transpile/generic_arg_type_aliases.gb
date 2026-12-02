@@ -1,0 +1,47 @@
+import io;
+
+# Type aliases used as generic type arguments resolve to their targets.
+
+type Id = int;
+type Name = string;
+type Ids = list<int>;
+type Flag = bool;
+
+class Box<T> {
+    T value;
+
+    func Box(T value) {
+        this.value = value;
+    }
+
+    func get(): T {
+        return this.value;
+    }
+}
+
+func sum(list<Id> ids): int {
+    int total = 0;
+    for (id in ids) {
+        total += id;
+    }
+    return total;
+}
+
+func firstName(dict<Name, Id> ages): string {
+    return ages.keys()[0];
+}
+
+list<Id> ids = [3, 4];
+io.println(ids);
+io.println(sum(ids));
+dict<Name, Id> ages = {"ada": 36, "alan": 41};
+io.println(ages);
+io.println(firstName(ages));
+list<Ids> nested = [[1], [2, 3]];
+io.println(nested);
+Id[] more = [5, 6];
+io.println(more);
+Box<Name> named = Box<Name>("grace");
+io.println(named.get());
+list<Flag> flags = [true, false];
+io.println(flags);

@@ -27,6 +27,7 @@ func (l *Lowerer) lowerYield(s *ast.YieldStatement) {
 
 func (l *Lowerer) lowerWhile(s *ast.WhileStatement) {
 	l.w.WriteString("for ")
+	l.markSensitiveMiss(s.Condition, conditionMiss())
 	l.lowerExpression(s.Condition)
 	l.w.WriteLine(" {")
 	l.w.Indent()
@@ -45,6 +46,7 @@ func (l *Lowerer) lowerReturn(s *ast.ReturnStatement) {
 		}
 		l.w.WriteString("return 1, ")
 		if s.Value != nil {
+			l.markReturnSite(s.Value)
 			l.lowerValueAs(l.currentReturnType, s.Value)
 		} else {
 			l.w.WriteString(tryZeroExpr(l.tryCtl.retGo))
@@ -57,6 +59,7 @@ func (l *Lowerer) lowerReturn(s *ast.ReturnStatement) {
 		return
 	}
 	l.w.WriteString("return ")
+	l.markReturnSite(s.Value)
 	if rt := l.currentReturnType; rt != nil && rt.Nullable {
 		l.lowerIntoNullable(rt, s.Value)
 		l.w.WriteLine("")
@@ -848,6 +851,7 @@ func (l *Lowerer) lowerForC(s *ast.ForStatement) {
 		}
 		l.w.WriteString("; ")
 		if s.Condition != nil {
+			l.markSensitiveMiss(s.Condition, conditionMiss())
 			l.lowerExpression(s.Condition)
 		}
 		l.w.WriteString("; ")
@@ -910,6 +914,7 @@ func (l *Lowerer) lowerForRange(s *ast.ForStatement, r *ast.RangeExpression) {
 }
 
 func (l *Lowerer) lowerForIn(s *ast.ForStatement) {
+	l.markMiss(s.Iterable, throwMiss("RuntimeError", "null is not iterable"))
 	receiver, isDictItems := l.dictItemsReceiver(s.Iterable)
 	if isDictItems && len(s.VarNames) == 2 {
 		l.lowerForInDict(s, receiver)
@@ -1010,13 +1015,21 @@ func (l *Lowerer) lowerForInList(s *ast.ForStatement) {
 			l.w.WriteString(name)
 			l.w.WriteString(" := range ")
 		}
-		l.lowerExpression(s.Iterable)
+		l.lowerIterable(s.Iterable)
 		l.w.WriteLine(" {")
 		l.w.Indent()
 		l.withLoopBody(func() { l.lowerBlock(s.Body.Statements) })
 		l.w.Dedent()
 		l.w.WriteLine("}")
 	})
+}
+
+// lowerIterable lowers a for-in source; a list ranges over its current elements.
+func (l *Lowerer) lowerIterable(expr ast.Expression) {
+	l.lowerExpression(expr)
+	if t := l.inferExpressionType(expr); t != nil && t.Kind == types.KindList {
+		l.w.WriteString(".Items()")
+	}
 }
 
 func (l *Lowerer) lowerInlineStatement(stmt ast.Statement) {
@@ -1050,7 +1063,11 @@ func (l *Lowerer) lowerInlineDeclaration(s *ast.DeclarationStatement) {
 		l.w.WriteString("nil")
 		return
 	}
-	if declared != nil && declared.Kind == types.KindInt {
+	if s.Type != nil {
+		l.setSlotSite(s.Value, nil, assignNullMsg)
+	}
+	if declared != nil && declared.Kind == types.KindInt && !declared.Nullable {
+		l.lowerDictSlot(declared, s.Value)
 		l.w.WriteString("int64(")
 		l.lowerExpression(s.Value)
 		l.w.WriteString(")")
@@ -1061,6 +1078,7 @@ func (l *Lowerer) lowerInlineDeclaration(s *ast.DeclarationStatement) {
 
 func (l *Lowerer) lowerIf(s *ast.IfStatement) {
 	l.w.WriteString("if ")
+	l.markSensitiveMiss(s.Condition, conditionMiss())
 	l.lowerExpression(s.Condition)
 	l.w.WriteLine(" {")
 	l.w.Indent()
@@ -1068,6 +1086,7 @@ func (l *Lowerer) lowerIf(s *ast.IfStatement) {
 	l.w.Dedent()
 	for _, ei := range s.ElseIfs {
 		l.w.WriteString("} else if ")
+		l.markSensitiveMiss(ei.Condition, conditionMiss())
 		l.lowerExpression(ei.Condition)
 		l.w.WriteLine(" {")
 		l.w.Indent()
@@ -1122,6 +1141,7 @@ func (l *Lowerer) lowerDeclaration(s *ast.DeclarationStatement) {
 		l.w.WriteString(goTy.Source)
 		if s.Value != nil {
 			l.w.WriteString(" = ")
+			l.setSlotSite(s.Value, nil, assignNullMsg)
 			if declared.Nullable {
 				l.lowerIntoNullable(declared, s.Value)
 			} else {
@@ -1198,6 +1218,9 @@ func (l *Lowerer) lowerModuleVar(s *ast.DeclarationStatement) {
 	}
 	if s.Value != nil {
 		l.w.WriteString(" = ")
+		if s.Type != nil {
+			l.setSlotSite(s.Value, nil, assignNullMsg)
+		}
 		switch {
 		case declared != nil && declared.Nullable:
 			l.lowerIntoNullable(declared, s.Value)
@@ -1254,7 +1277,7 @@ func (l *Lowerer) lowerListDestructuring(s *ast.DestructuringStatement) {
 		if !s.Define {
 			op = "="
 		}
-		l.w.WriteString(mangled + " " + op + " " + tmp + "[" + strconv.Itoa(i) + "]")
+		l.w.WriteString(mangled + " " + op + " " + tmp + ".At(" + strconv.Itoa(i) + ")")
 		l.w.WriteLine("")
 		if s.Define {
 			l.w.WriteString("_ = " + mangled)
@@ -1428,10 +1451,10 @@ func (l *Lowerer) lowerFromImport(s *ast.FromImportStatement) {
 		l.Module.RegisterStdlibModule(canonical, canonical)
 	}
 	for _, n := range s.Names {
-		if n.Name == nil {
+		if n.Name == nil || (!isStdlib && l.Module.IsModuleType(canonical, n.Name.Value)) {
 			continue
 		}
-		l.Module.RegisterFromImport(n.Local(), FromImportTarget{
+		l.Module.RegisterFromImport(l.Canonical, n.Local(), FromImportTarget{
 			Module:   canonical,
 			Name:     n.Name.Value,
 			IsStdlib: isStdlib,

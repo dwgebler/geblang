@@ -1,0 +1,10 @@
+module inherited_overloaded_static_donor;
+
+export class Maker {
+    static func makeIt(int x): string { return "int"; }
+    static func makeIt(string x): string { return "string"; }
+    static func single(int x): string { return "single"; }
+    static func __callStatic(string n, list<any> args): string { return "magic " + n; }
+}
+
+export class SubMaker extends Maker {}

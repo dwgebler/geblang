@@ -1,0 +1,9 @@
+/**
+ * @category Tests
+ * @summary geblang check MUST flag another module's function result that
+ *          cannot fit another module's typed field on a qualified receiver.
+ */
+import donors.call_result_donor as donor;
+
+donor.Shelf shelf = donor.Shelf();
+shelf.slots = donor.newCrate();

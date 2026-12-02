@@ -1,0 +1,45 @@
+/**
+ * @title Overload sets have no location; reflect names match exactly
+ * @summary reflect.location of an overloaded function is null however it is
+ * reached, while a single function keeps its position, and reflect.function
+ * and reflect.class match names case-sensitively.
+ */
+import test;
+import reflect;
+
+func ov(int x): int { return x; }
+func ov(string x): string { return x; }
+
+func tag(any fn): any { return fn; }
+
+@tag
+func dec(int x): int { return x; }
+@tag
+func dec(string x): string { return x; }
+
+func single(int x): int { return x; }
+
+func top(): int { return 1; }
+
+class Shape {}
+
+class ReflectOverloadLocationTest extends test.Test {
+    @test
+    func overloadSetsHaveNoLocation(): void {
+        any held = ov;
+        this.assertEquals(null, reflect.location(ov));
+        this.assertEquals(null, reflect.location(held));
+        this.assertEquals(null, reflect.location(dec));
+        this.assertEquals(null, reflect.location(reflect.function("ov")));
+        this.assertEquals(20, reflect.location(single)["line"]);
+    }
+
+    @test
+    func nameLookupsAreCaseSensitive(): void {
+        this.assertEquals(null, reflect.function("Top"));
+        this.assertEquals(null, reflect.function("OV"));
+        this.assertTrue(reflect.function("top") != null);
+        this.assertEquals(null, reflect.class("shape"));
+        this.assertTrue(reflect.class("Shape") != null);
+    }
+}

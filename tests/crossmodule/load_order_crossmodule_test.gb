@@ -1,0 +1,29 @@
+/**
+ * @title Imports load before the importing module body runs
+ * @summary Every top-level import loads before the entry script or an
+ * imported module runs its own top-level code and init blocks, on both
+ * runtimes.
+ */
+import test;
+import load_order_log_donor as log;
+
+log.record("main top");
+
+import load_order_child_donor as child;
+
+log.record("main after child");
+
+from load_order_from_donor import fromTag;
+
+class LoadOrderCrossmoduleTest extends test.Test {
+    @test
+    func importsLoadBeforeTopLevelCode(): void {
+        this.assertEquals(["grandchild init", "child init", "from init", "main top", "main after child"], log.seen());
+    }
+
+    @test
+    func lateImportsAreUsable(): void {
+        this.assertEquals("grandchild", child.ping());
+        this.assertEquals("tagged", fromTag());
+    }
+}

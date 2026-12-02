@@ -1,37 +1,51 @@
 # complex
 
-Complex number type and arithmetic (1.27.0). `complex.of` and
-`complex.fromPolar` return a `Complex` value with a full method set and
-operator overloads.
+<!-- doctest:strict -->
 
+`complex.of` and `complex.fromPolar` create complex numbers with real and
+imaginary parts. Their `Complex` values support arithmetic methods and
+operators such as `+` and `*`.
+
+<!-- doctest:run -->
 ```gb
 import complex;
 import io;
 
 let z = complex.of(3.0, 4.0);
-io.println("${z}");   /* 3+4i */
-z.abs();              /* 5.0 */
-z.arg();              /* ~0.9272... radians */
+io.println("${z}");
+io.println(z.abs());
+io.println("${z.arg():.4f}");
+```
+
+```text
+3+4i
+5
+0.9273
 ```
 
 ## Constructors
 
-```gb
-complex.of(re, im)
-```
+Call shape: `complex.of(re, im)`.
 
 Returns a `Complex` with the given real and imaginary parts. Both arguments
 must be numeric (int, decimal, or float).
 
-```gb
-complex.fromPolar(r, theta)
-```
+Call shape: `complex.fromPolar(r, theta)`.
 
 Returns a `Complex` from polar form `r * e^(i*theta)`. `theta` is in radians.
 
+<!-- doctest:run -->
 ```gb
+import math;
+import io;
+import complex;
+
 let z = complex.fromPolar(5.0, math.pi() / (4.0 as float));
-/* ~3.5355+3.5355i */
+io.println("${z.re():.4f}+${z.im():.4f}i");
+```
+
+```text
+3.5355+3.5355i
 ```
 
 ## Rendering
@@ -44,7 +58,7 @@ renders as `1-2i`.
 
 Unary methods return a new `Complex` or float; they take no arguments.
 Binary arithmetic methods accept either a `Complex` or a plain number; the
-number is promoted to `Complex` with zero imaginary part.
+number is treated as a `Complex` value with zero imaginary part.
 
 | Method | Returns | Description |
 |--------|---------|-------------|
@@ -63,14 +77,25 @@ number is promoted to `Complex` with zero imaginary part.
 | `pow(other)` | Complex | exponentiation |
 | `equals(other)` | bool | exact equality (promotes numbers) |
 
+<!-- doctest:run -->
 ```gb
+import io;
+import complex;
+
 let a = complex.of(1.0, 2.0);
 let b = complex.of(3.0, 4.0);
 
-a.add(b);    /* 4+6i */
-a.mul(b);    /* -5+10i */
-a.conj();    /* 1-2i */
-a.equals(complex.of(1.0, 2.0));  /* true */
+io.println(a.add(b));
+io.println(a.mul(b));
+io.println(a.conj());
+io.println(a.equals(complex.of(1.0, 2.0)));
+```
+
+```text
+4+6i
+-5+10i
+1-2i
+true
 ```
 
 ## Operator overloads
@@ -79,23 +104,47 @@ The operators `+`, `-`, `*`, `/`, and `**` are overloaded for `Complex`
 values and are interchangeable with the corresponding methods. Unary `-`
 is also supported. The `==` operator tests exact equality.
 
+<!-- doctest:run -->
 ```gb
+import io;
+import complex;
+
 let z = complex.of(1.0, 2.0);
 let w = complex.of(3.0, 4.0);
 
-z + w;        /* same as z.add(w): 4+6i */
-z * w;        /* same as z.mul(w): -5+10i */
-z ** 2.0;     /* same as z.pow(2.0) */
--z;           /* same as z.neg(): -1-2i */
-z == w;       /* same as z.equals(w): false */
+io.println(z + w);
+io.println(z * w);
+let square = z ** 2.0;
+io.println("${square.re():.4f}+${square.im():.4f}i");
+io.println(-z);
+io.println(z == w);
+```
+
+```text
+4+6i
+-5+10i
+-3.0000+4.0000i
+-1-2i
+false
 ```
 
 A plain number on either side of a binary operator is promoted to `Complex`
 with zero imaginary part:
 
+<!-- doctest:run -->
 ```gb
-z + 2.0;     /* complex.of(3.0, 2.0) */
-3 * z;       /* complex.of(3.0, 6.0) */
+import io;
+import complex;
+
+let z = complex.of(1.0, 2.0);
+
+io.println(z + 2.0);
+io.println(3 * z);
+```
+
+```text
+3+2i
+3+6i
 ```
 
 ## Error handling
@@ -105,10 +154,22 @@ z + 2.0;     /* complex.of(3.0, 2.0) */
 - Binary methods (`add`, `sub`, ...) raise `RuntimeError` if the argument
   cannot be promoted (e.g. a string).
 
+A known bad argument is a static error. Pass dynamic input through `any`
+to demonstrate handling the runtime failure:
+
+<!-- doctest:run -->
 ```gb
+import io;
+import complex;
+
 try {
-    complex.of(1.0, "x");
+    any imaginary = "x";
+    complex.of(1.0, imaginary);
 } catch (RuntimeError e) {
     io.println(e.message);
 }
+```
+
+```text
+expected numeric value, got string
 ```

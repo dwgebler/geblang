@@ -1,0 +1,43 @@
+/**
+ * @title An enum generator or async method keeps its receiver to itself
+ * @summary Calling a generator or async enum method does not hand its variant
+ *          to the next call as this; a later bound method value still sees
+ *          its own instance.
+ */
+import test;
+
+enum Signal {
+    Go;
+
+    func ticks(): int { yield 1; }
+
+    async func later(): int { return 2; }
+}
+
+class Probe {
+    string name = "probe";
+
+    func who(): string { return this.name; }
+}
+
+class EnumGeneratorReceiverTest extends test.Test {
+    @test
+    func generatorReceiverDoesNotLeak(): void {
+        let gen = Signal.Go.ticks();
+        let who = Probe().who;
+        this.assertEquals("probe", who());
+        let seen = [];
+        for (v in gen) {
+            seen.push(v);
+        }
+        this.assertEquals([1], seen);
+    }
+
+    @test
+    func asyncReceiverDoesNotLeak(): void {
+        let task = Signal.Go.later();
+        let who = Probe().who;
+        this.assertEquals("probe", who());
+        this.assertEquals(2, await task);
+    }
+}

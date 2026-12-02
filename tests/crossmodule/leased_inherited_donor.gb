@@ -1,0 +1,50 @@
+module leased_inherited_donor;
+
+int writes = 0;
+
+export func doubled(any f): any {
+    return func(int v): int { return (f(v) as int) * 2; };
+}
+
+export class Base {
+    int v;
+
+    func Base(int v) {
+        this.v = v;
+    }
+
+    func get(): int { return this.v; }
+    func add(int x): int { return this.v + x; }
+    func twice(float x): float { return x + x; }
+    func scaled(int a, int factor = 10): int { return a * factor; }
+    func pick(int x): string { return "int"; }
+    func pick(string x): string { return "string"; }
+    func describe(): string { return "base " + this.name(); }
+    func name(): string { return "Base"; }
+    func bump(): int {
+        writes = writes + 1;
+        this.v = this.v + 1;
+        return writes;
+    }
+    func fail(int x): int {
+        writes = writes + x;
+        throw ValueError("fail ${x}");
+    }
+    @doubled
+    func wrapped(int x): int { return x + 1; }
+}
+
+export interface Greeter {
+    func label(): string;
+    func greet(int times): string {
+        string s = "";
+        for (int i = 0; i < times; i++) {
+            s = s + this.label();
+        }
+        return s;
+    }
+    func shout(float x): float { return x * 2; }
+}
+
+export func writesSoFar(): int { return writes; }
+export func reset(): void { writes = 0; }

@@ -1,0 +1,68 @@
+/**
+ * @title Imported interface extends clauses carry type arguments
+ * @summary Type arguments flow through extends clauses declared in another
+ *          module, through local sub-interfaces of imported ones and through
+ *          imported aliases, binding the inherited defaults' type parameters.
+ */
+import test;
+import interface_extends_bindings_donor as donor;
+from interface_extends_bindings_donor import Titled;
+
+class Item {}
+
+interface Deep<D> extends donor.Titled<D> {}
+
+interface Swap<K, V> extends donor.Both<V, K> {}
+
+interface Fixed extends donor.IntTitled {}
+
+class Direct implements donor.Titled<int> {}
+
+class FromImport implements Titled<int> {}
+
+class LocalDeep implements Deep<int> {}
+
+class Swapped implements Swap<int, string> {}
+
+class ViaAlias implements donor.IntTitled {}
+
+class ViaAliasParent implements Fixed {}
+
+class Raw implements Deep {}
+
+class InterfaceExtendsBindingsCrossmoduleTest extends test.Test {
+    func rejects(func f, string message): void {
+        try {
+            f();
+            this.fail("expected a TypeError");
+        } catch (TypeError e) {
+            this.assertEquals(message, e.message);
+        }
+    }
+
+    @test
+    func boundThroughImportedChains(): void {
+        this.rejects(func(): any { return Direct().take(Item()); }, "Direct.take expects int for parameter 'v', got Item");
+        this.rejects(func(): any { return FromImport().hold(Item()); }, "cannot cast Item to int");
+        this.rejects(func(): any { return LocalDeep().take("s"); }, "LocalDeep.take expects int for parameter 'v', got string");
+        this.rejects(func(): any { return donor.DonorTitled().take("s"); }, "DonorTitled.take expects int for parameter 'v', got string");
+    }
+
+    @test
+    func boundThroughImportedMultipleParents(): void {
+        this.rejects(func(): any { return Swapped().take(1); }, "Swapped.take expects string for parameter 'v', got int");
+        this.assertEquals("named", Swapped().named(1));
+    }
+
+    @test
+    func boundThroughImportedAliases(): void {
+        this.rejects(func(): any { return ViaAlias().take("s"); }, "ViaAlias.take expects int for parameter 'v', got string");
+        this.rejects(func(): any { return ViaAliasParent().take("s"); }, "ViaAliasParent.take expects int for parameter 'v', got string");
+        this.assertTrue(ViaAliasParent() instanceof donor.Holder);
+    }
+
+    @test
+    func rawImplementerLeavesTypeParameterUnbound(): void {
+        this.assertEquals("took", Raw().take(Item()));
+    }
+}

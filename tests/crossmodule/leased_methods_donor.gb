@@ -1,0 +1,71 @@
+module leased_methods_donor;
+
+int writes = 0;
+string trail = "";
+
+export func doubled(any f): any {
+    return func(int v): int { return (f(v) as int) * 2; };
+}
+
+export class Counter {
+    int v;
+
+    func Counter(int v) {
+        this.v = v;
+    }
+
+    func get(): int { return this.v; }
+    func add(int x): int { return this.v + x; }
+    func six(int a, int b, int c, int d, int e, int f): int { return this.v + a + b + c + d + e + f; }
+    func twice(float x): float { return x + x; }
+    func plus(decimal d): decimal { return d + 0.5; }
+    func scaled(int a, int factor = 10): int { return a * factor; }
+    func summed(int... xs): int {
+        int s = this.v;
+        for (x in xs) {
+            s = s + x;
+        }
+        return s;
+    }
+    func ident<T>(T v): T { return v; }
+    func pick(int x): string { return "int"; }
+    func pick(string x): string { return "string"; }
+    async func later(int x): int { return this.v * x; }
+    func counting(int n): any {
+        for (int i = 0; i < n; i++) {
+            yield i;
+        }
+    }
+    @doubled
+    func wrapped(int x): int { return x + 1; }
+    func bump(): int {
+        writes = writes + 1;
+        this.v = this.v + 1;
+        return writes;
+    }
+    func failAfterWrite(int x): int {
+        writes = writes + x;
+        throw ValueError("fail ${x}");
+    }
+    func deferred(bool fail): int {
+        defer func() { trail = trail + "d"; }();
+        trail = trail + "b";
+        if (fail) {
+            throw ValueError("deferred");
+        }
+        return 1;
+    }
+    func call(any f): int { return f(this.v) as int; }
+}
+
+export class Derived extends Counter {
+    func Derived(int v) { parent(v); }
+    func own(): int { return this.v * 10; }
+}
+
+export func reset(): void {
+    writes = 0;
+    trail = "";
+}
+export func writesSoFar(): int { return writes; }
+export func trailText(): string { return trail; }

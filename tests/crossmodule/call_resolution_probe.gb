@@ -1,0 +1,58 @@
+module call_resolution_probe;
+import io;
+import call_resolution_donor as donor;
+
+func require(bool condition, string message): void {
+    if (!condition) {
+        throw AssertionError(message);
+    }
+}
+
+export class Counter {
+    int v;
+
+    func Counter(int v) { this.v = v; }
+
+    func step(int x): int { return this.v + x; }
+
+    func run(int n): int {
+        int total = 0;
+        for (int i = 0; i < n; i++) {
+            total = total + this.step(1);
+        }
+        return total;
+    }
+
+    static func inc(int x): int { return x + 1; }
+}
+
+class Fast extends Counter {
+    func Fast(int v) { parent(v); }
+
+    func step(int x): int { return this.v * 10 + x; }
+}
+
+class Circle extends donor.Shape {
+    func area(): int { return 3; }
+}
+
+func viaTyped(Counter c): int { return c.step(2); }
+
+export func verify(): void {
+    require(Counter(1).run(3) == 6, "this call on the exact class");
+    require(Fast(2).run(3) == 63, "this call on a subclass");
+    require(viaTyped(Fast(1)) == 12, "typed receiver on a subclass");
+    require(Counter.inc(4) == 5, "static call");
+    require(Fast(1) instanceof Counter, "local instanceof");
+    require(!(donor.Shape() instanceof Circle), "local instanceof on a foreign instance");
+    require(donor.measure(Circle()) == 3, "foreign typed receiver on an importer subclass");
+    require(Circle().report() == "area=3", "foreign this call on an importer subclass");
+    any wrong = "w";
+    try {
+        Counter(1).step(wrong);
+        require(false, "expected a TypeError");
+    } catch (TypeError e) {
+        require(e.message == "Counter.step expects int for parameter 'x', got string", e.message);
+    }
+    io.println("call-resolution-ok");
+}

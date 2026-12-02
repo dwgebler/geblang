@@ -1,0 +1,43 @@
+/**
+ * @title No matching static overload across a module boundary
+ * @summary A static call that no overload accepts, where some overloads
+ *          come from a parent in another module, raises
+ *          "no matching overload for Class.name" on both runtimes.
+ */
+import test;
+import foreign_static_overload_donor as D;
+
+class Loud extends D.Maker {
+    static func make(bool b): string { return "b"; }
+    func inst(bool b): string { return "b"; }
+    static func viaInside(any a): string { return Loud.make(a); }
+}
+
+class Louder extends Loud {}
+
+class ForeignStaticOverloadCrossmoduleTest extends test.Test {
+    func failure(callable f): string {
+        try {
+            f();
+        } catch (Error e) {
+            return "${e.class}: ${e.message}";
+        }
+        return "no error";
+    }
+
+    @test
+    func matchingOverloadsRun(): void {
+        this.assertEquals(["s:x", "i:1", "b"], [Loud.make("x"), Loud.make(1), Loud.make(true)]);
+        this.assertEquals(["s:y", "i:2", "b"], [Louder.make("y"), Louder.make(2), Louder.make(false)]);
+    }
+
+    @test
+    func noMatchingOverload(): void {
+        any a = [1];
+        this.assertEquals("RuntimeError: no matching overload for Loud.make", this.failure(func(): void { Loud.make(a); }));
+        this.assertEquals("RuntimeError: no matching overload for Loud.make", this.failure(func(): void { let m = Loud.make; m(a); }));
+        this.assertEquals("RuntimeError: no matching overload for Loud.make", this.failure(func(): void { Loud.viaInside(a); }));
+        this.assertEquals("RuntimeError: no matching overload for Louder.make", this.failure(func(): void { Louder.make(a); }));
+        this.assertEquals("RuntimeError: no matching overload for Loud.inst", this.failure(func(): void { Loud().inst(a); }));
+    }
+}

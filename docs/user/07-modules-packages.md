@@ -2,6 +2,9 @@
 
 ## Imports
 
+Import syntax only: add these imports to code that uses the listed modules.
+This block by itself performs no work.
+
 ```gb
 import io;
 import web.router as router;
@@ -11,7 +14,10 @@ Module paths are dot-separated. Imports can use aliases.
 
 An import binds a module under that name for qualified access (`name.member`).
 Imported module bindings are constants and cannot be reassigned, so importing
-the same module twice under the same name is idempotent.
+the same module twice under the same name is idempotent. Importing it under
+two names (`import shapes; import shapes as geo;`) loads it once and shares
+its state, and a runtime error from a call names the module the way the call
+wrote it: `no matching overload for geo.area` for `geo.area(...)`.
 
 Imports are required: using a module as a selector base without importing it
 is a semantic error, reported by `geblang check` and before a program runs.
@@ -24,6 +30,9 @@ statics of the type and work with or without `import string;` /
 io.println(math.sqrt(4.0));   /* error[semantic]: module "math" is used
                                  without an import; add 'import math;' */
 ```
+
+Import syntax only: add these imports to code that uses the listed modules.
+This block by itself performs no work.
 
 ```gb
 import json;
@@ -103,6 +112,19 @@ as the qualified `extends shapes.Shape`. Either way, an instance of the
 subclass is accepted wherever the parent type is expected: by a parameter
 typed `shapes.Shape`, and by a field that `Shape` declares with its own type.
 
+An `as` alias names the same type as the original, including its type
+arguments. With `from store import Holder as RH;`, a class written
+`class Box implements RH<string>` implements `store.Holder<string>`, so
+`RH<string>`, `Holder<string>` and `store.Holder<string>` are interchangeable in
+declarations, parameters, returns, fields, casts, `instanceof`, `match` cases
+and collection element types, and `RH<int>` rejects a `Box` in every one of
+them.
+
+A from-imported variable refers to the exporting module's own object.
+Importing never freezes or copies it: with `from lm import items;`, the
+module's own functions can still `items.push(...)`, and the importer sees
+those changes.
+
 `from` is a soft keyword: existing identifiers named `from` (function
 parameters, class fields) keep working unchanged.
 
@@ -154,12 +176,170 @@ export func open(): Session {
 }
 ```
 
+Multi-file negative example: use the preceding `app.session` module. The typed
+result is allowed; the direct constructor call intentionally fails because
+`Session` is private.
+
 ```gb
 import app.session as session;
 
 session.Session s = session.open();   # allowed
 session.Session();                    # error: no exported member Session
 ```
+
+A class cannot extend or implement a private class or interface of another
+module, and an interface cannot extend one, even through an exported type alias
+that names it: `class Mine extends session.Session {}` fails with
+`parent class "session.Session" is not declared`. `geblang check` reports it,
+and both runtimes reject the declaration when it runs.
+
+### Exporting destructured names
+
+`export` on a destructuring declaration exports every name it binds, for the
+list, dict and bare forms alike. `export const` names are constants; `export
+let` names are exported variables, live as described below. Each one reads as
+`module.name`, through an aliased import, or by `from module import name`.
+
+For this multi-file example, save the module as `limits.gb`:
+
+<!-- doctest:file limits.gb -->
+```gb
+module limits;
+
+export const [LOW, HIGH] = [1, 10];
+export let {current} = {"current": 5};
+
+export func raise(): void {
+    current += 1;
+}
+```
+
+Put this script in the same directory:
+
+<!-- doctest:run -->
+```gb
+import io;
+import limits;
+from limits import HIGH, current;
+
+limits.raise();
+io.println([limits.LOW, HIGH, limits.current, current]);
+```
+
+```text
+[1, 10, 6, 6]
+```
+
+### Exported variables are live
+
+An exported variable is a live binding, not a copy taken at import time.
+Reading it as `module.name`, through an aliased import (`import m as q;
+q.name`), or as a name brought in by `from module import name` always returns
+the exporting module's current value. This holds in every reading context: top
+level, functions, closures, class methods, other modules that import the same
+module, and a callback the module is running at that moment. A collection is the
+module's own object, so its identity is kept until the module assigns a new
+one, after which readers see the new collection. Exported `const` values never
+change.
+
+For this multi-file example, save the module as `tally.gb`:
+
+<!-- doctest:file tally.gb -->
+```gb
+module tally;
+
+export int total = 0;
+export list<string> seen = [];
+
+export func add(string name): void {
+    total += 1;
+    seen.push(name);
+}
+
+export func clear(): void {
+    total = 0;
+    seen = [];
+}
+```
+
+Put this script in the same directory:
+
+<!-- doctest:run -->
+```gb
+import io;
+import tally;
+import tally as t;
+from tally import total;
+
+let first = tally.seen;
+tally.add("a");
+tally.add("b");
+io.println([tally.total, t.total, total]);
+io.println(tally.seen is first);
+tally.clear();
+io.println([total, tally.seen, tally.seen is first]);
+```
+
+```text
+[2, 2, 2]
+true
+[0, [], false]
+```
+
+Writes are unchanged by this rule: an importer cannot assign `module.name`, and a
+module's variables are reassigned only by that module's own code, typically
+through an exported function such as `clear` above. When the member does not
+exist, every form (`m.nope`, `m.nope = 1`, `m.nope += 1`, `m.nope++`) reports
+the same compile-time error, `m has no exported member nope`, on both runtimes
+and in `geblang check`.
+
+### Writing through imported names
+
+A name brought in by `from module import name` (or `from module import name as alias`)
+cannot be reassigned. Every assignment form is a compile-time error on both
+runtimes, reported by `geblang check` too: `=`, compound assignment such as
+`+=` or `??=`, `++` and `--`, and list destructuring. This applies at the top
+level and inside functions, closures and methods, and to imported variables,
+constants, functions and classes alike.
+
+```gb
+from tally import total, seen, add;
+from tally import total as count;
+
+total = 5;        # error: cannot assign to imported name "total"
+count += 1;       # error: cannot assign to imported name "count"
+seen = [];        # error: cannot assign to imported name "seen"
+add = null;       # error: cannot assign to imported name "add"
+```
+
+The name still refers to the module's own object, so mutating that object
+follows the object's normal rules and the module sees the change. Pushing to an
+imported list, setting a key on an imported dict, adding to an imported set and
+setting a field on an imported instance all update the module's value; the
+module's own later reassignment is then seen through the imported name.
+
+<!-- doctest:run -->
+```gb
+import io;
+import tally;
+from tally import seen;
+
+tally.clear();
+seen.push("x");
+io.println(tally.seen);
+tally.clear();
+seen.push("y");
+io.println([seen, tally.seen]);
+```
+
+```text
+["x"]
+[["y"], ["y"]]
+```
+
+A local declaration with the same name, such as a parameter, a `let` or typed
+declaration, a `for` loop variable or a `catch` variable, shadows the imported
+name in its scope and can be reassigned as usual.
 
 ### Exporting type aliases
 
@@ -169,9 +349,23 @@ written: parameter, return, variable and field annotations, generic arguments,
 `implements`, `extends`, `instanceof` and `as`. It does not create a new type
 or a subtype: values accepted under either name are accepted under the other.
 
+For this multi-file example, save the contract as `contract.gb`:
+
+<!-- doctest:file contract.gb -->
+```gb
+module contract;
+
+export interface Client {
+    func charge(decimal amount): bool;
+}
+```
+
+Save the facade as `shop.gb` in the same directory:
+
+<!-- doctest:file shop.gb -->
 ```gb
 module shop;
-import shop.contract;
+import contract;
 
 export type Client = contract.Client;
 export type Money = decimal;
@@ -180,6 +374,10 @@ export type Money = decimal;
 Here `contract.Client` is an exported interface. Another module can implement
 that same interface through `shop.Client`, and use `Money` to mean `decimal`:
 
+Multi-file example: use `contract.gb` and `shop.gb` from the preceding
+declarations, then put this implementation in a separate application file.
+
+<!-- doctest:check -->
 ```gb
 import shop;
 from shop import Money;
@@ -246,6 +444,9 @@ export func place(string id): Order {
 
 Application code then needs only `shop`:
 
+Multi-file example: save the preceding modules as `shop/orders.gb` and
+`shop.gb`. Run this application from the directory containing `shop.gb`.
+
 ```gb
 import io;
 import shop;
@@ -285,6 +486,10 @@ export func label(Address to): string {
     return "Ship to ${to.line}";
 }
 ```
+
+Multi-file negative example: use the preceding `billing.gb` and `shipping.gb`
+modules. Passing the billing address to the shipping function intentionally
+raises `TypeError`.
 
 ```gb
 import billing;
@@ -423,6 +628,9 @@ export func get(): int {
 }
 ```
 
+Multi-file example: save the preceding module as `counter.gb` and this caller
+as a separate sibling script.
+
 ```gb
 import counter;
 import io;
@@ -490,6 +698,10 @@ Rules:
   Subsequent imports reuse the cached exports and `init` does not run again.
 - **In source order.** Code above the `init` block runs first (typically
   declarations and their initialisers), then the block, then code below.
+- **Imports load first.** Every top-level `import` and `from ... import` is
+  resolved and loaded before the module's own top-level code and `init`
+  block run, wherever the import appears in the file. A module that fails to
+  load is a load-time error: nothing in the importer has run yet.
 - **Inside a module, init is the only imperative escape hatch.** Free-
   standing calls, `if`, `while`, `for`, `match`, `try` and assignments to
   existing bindings have to be inside `init` (or, if they belong to a piece
@@ -517,7 +729,9 @@ uncaught ValueError: config missing
 Files **without** a `module` declaration are scripts. They keep their full
 top-level freedom: top-level imperative code is the whole point. `geblang
 script.gb` runs `script.gb` top to bottom, so an `init` block isn't useful
-there and isn't required.
+there and isn't required. As in a module, the script's top-level imports all
+load before its first statement runs, so a failing import stops the script
+before it prints anything.
 
 The rule of thumb: if you're authoring a reusable module that other code
 will `import`, write `module name;` at the top and keep imperative setup in
@@ -803,6 +1017,9 @@ reports the reserved-name error.
 
 The `geblang` namespace is also reserved. `import geblang.X` resolves explicitly
 and unambiguously to the built-in module `X` (whether native or stdlib):
+
+Import syntax only: add these imports to code that uses the listed modules.
+This block by itself performs no work.
 
 ```gb
 import geblang.json as json;   /* always the built-in json */

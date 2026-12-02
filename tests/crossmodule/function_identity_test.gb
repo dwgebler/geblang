@@ -1,0 +1,74 @@
+/**
+ * @title Function identity across modules
+ * @summary A function passed into another module and handed back, returned
+ * directly, read back from a stored variable, or found in a returned
+ * collection is the same function: `is` holds, reflection sees the original,
+ * and calls still run in the module that declared it.
+ */
+import test;
+import reflect;
+import function_identity_donor as donor;
+
+int calls = 0;
+
+@donor.echo
+func hello(): string {
+    calls = calls + 1;
+    return "hi";
+}
+
+func ident(any f): any { return f; }
+
+class Box {
+    static func make(): string { return "made"; }
+}
+
+class FunctionIdentityTest extends test.Test {
+    @test
+    func returnedFunctionIsTheOriginal(): void {
+        this.assertTrue(donor.echo(hello) is hello);
+        this.assertTrue(donor.echo(Box.make) is Box.make);
+        any lambda = func(): string { return "lam"; };
+        this.assertTrue(donor.echo(lambda) is lambda);
+    }
+
+    @test
+    func storedValuesReadBackAreTheOriginal(): void {
+        donor.keep(hello);
+        this.assertTrue(donor.first() is hello);
+        this.assertTrue(donor.current() is hello);
+    }
+
+    @test
+    func collectionElementsKeepIdentity(): void {
+        this.assertTrue(donor.inList(hello)[0] is hello);
+        this.assertTrue(donor.inDict(hello)["f"] is hello);
+    }
+
+    @test
+    func identityHoldsInsideTheOtherModule(): void {
+        this.assertTrue(donor.same(hello, hello));
+        this.assertFalse(donor.same(hello, ident));
+    }
+
+    @test
+    func otherModuleKeepsItsOwnFunctions(): void {
+        this.assertTrue(donor.ownSurvivesRoundTrip(ident));
+        this.assertEquals("helper", donor.ownStillCallable(ident));
+    }
+
+    @test
+    func reflectionSeesTheOriginal(): void {
+        any back = donor.echo(hello);
+        this.assertEquals(reflect.location(hello), reflect.location(back));
+        this.assertTrue(reflect.hasDecorator(back, "donor.echo"));
+    }
+
+    @test
+    func callsRunInTheDeclaringModule(): void {
+        int before = calls;
+        this.assertEquals("hi", donor.echo(hello)());
+        this.assertEquals("hi", donor.call(hello));
+        this.assertEquals(before + 2, calls);
+    }
+}

@@ -1,0 +1,9 @@
+module load_order_grandchild_donor;
+
+import load_order_log_donor as log;
+
+init {
+    log.record("grandchild init");
+}
+
+export func name(): string { return "grandchild"; }

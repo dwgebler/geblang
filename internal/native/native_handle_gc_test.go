@@ -3,7 +3,6 @@ package native
 import (
 	mrand "math/rand"
 	"runtime"
-	"sync"
 	"sync/atomic"
 	"testing"
 	"weak"
@@ -52,6 +51,8 @@ func TestNativeHandlesAreCollected(t *testing.T) {
 		{"store", "new", nil},
 		{"async.channel", "make", []geb.Value{geb.SmallInt{Value: 1}}},
 		{"async.sync", "mutexNew", nil},
+		{"async.sync", "rwmutexNew", nil},
+		{"async.sync", "waitgroupNew", nil},
 		{"async.atomic", "intNew", []geb.Value{geb.SmallInt{Value: 0}}},
 		{"random", "Generator", []geb.Value{geb.SmallInt{Value: 7}}},
 	}
@@ -69,7 +70,9 @@ func TestNativeHandlesAreCollected(t *testing.T) {
 					alive = weakAlive(p)
 				case *ChannelHandle:
 					alive = weakAlive(p)
-				case *sync.Mutex:
+				case *cancellableLock:
+					alive = weakAlive(p)
+				case *cancellableWaitGroup:
 					alive = weakAlive(p)
 				case *atomic.Int64:
 					alive = weakAlive(p)

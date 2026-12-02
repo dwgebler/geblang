@@ -2,8 +2,8 @@
  * @title Static and bound instance methods as first-class values
  * @summary A static method (Class.staticMethod) and a bound instance method
  * (instance.method) can be stored, passed, returned, and used as HOF callbacks.
- * Overloaded targets pin to the first overload (matching lookupStaticMethod /
- * lookupMethod methods[0]); a bound method sees receiver mutation by reference.
+ * An overloaded target selects its overload on each call, like a direct call;
+ * a bound method sees receiver mutation by reference.
  */
 import test;
 
@@ -61,12 +61,13 @@ class MethodValueTest extends test.Test {
     }
 
     @test
-    func overloadedStaticValuePinsFirst(): void {
+    func overloadedStaticValueSelectsOverload(): void {
         let f = Calc.reg;
         this.assertEquals("int:5", f(5));
+        this.assertEquals("str:z", f("z"));
         this.assertThrows(func(): void {
-            let ignored = f("z");
-        }, "expects int");
+            let ignored = f(true);
+        }, "no matching overload for Calc.reg");
     }
 
     @test
@@ -99,12 +100,13 @@ class MethodValueTest extends test.Test {
     }
 
     @test
-    func overloadedBoundMethodPinsFirst(): void {
+    func overloadedBoundMethodSelectsOverload(): void {
         let c = Calc();
         let m = c.go;
         this.assertEquals("int:5", m(5));
+        this.assertEquals("str:z", m("z"));
         this.assertThrows(func(): void {
-            let ignored = m("z");
-        }, "expects int");
+            let ignored = m(true);
+        }, "no matching overload for Calc.go");
     }
 }

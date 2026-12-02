@@ -1,0 +1,13 @@
+module decorator_call_arity_order_donor;
+
+export func labelled(string label, int v): int { return v; }
+
+export class Ledger {
+    @labelled
+    int amount;
+
+    @labelled
+    static int total;
+
+    func take(string label, int v): int { return v; }
+}

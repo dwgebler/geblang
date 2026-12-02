@@ -1,0 +1,144 @@
+/**
+ * @title Repeated method calls on imported instances
+ * @summary Many method calls on an instance of an imported class keep argument
+ * typing, defaults, overloads, module-global writes, re-entry, errors and
+ * defers, from top-level code, functions, methods and callbacks.
+ */
+import test;
+import leased_methods_donor as donor;
+
+class Holder {
+    donor.Counter c;
+    int start;
+
+    func Holder(int v) {
+        this.c = donor.Counter(v);
+        this.start = this.c.add(1);
+    }
+
+    func run(int n): int {
+        int s = this.start;
+        for (int i = 0; i < n; i++) {
+            s = s + this.c.add(i);
+        }
+        return s;
+    }
+}
+
+func viaFunction(donor.Counter c, int n): int {
+    int s = 0;
+    for (int i = 0; i < n; i++) {
+        s = s + c.add(i);
+    }
+    return s;
+}
+
+class LeasedMethodsTest extends test.Test {
+    @test
+    func callShapes(): void {
+        let c = donor.Counter(3);
+        int total = 0;
+        for (int i = 0; i < 20; i++) {
+            total = total + c.add(i) + c.get();
+        }
+        this.assertEquals(310, total);
+        this.assertEquals(24, c.six(1, 2, 3, 4, 5, 6));
+        this.assertEquals(6.0 as float, c.twice(3));
+        this.assertEquals("float", typeof(c.twice(3)));
+        this.assertEquals(2.5 as decimal, c.plus(2));
+        this.assertEquals("decimal", typeof(c.plus(2)));
+        this.assertEquals(30, c.scaled(3));
+        this.assertEquals(6, c.scaled(3, 2));
+        this.assertEquals(3, c.summed());
+        this.assertEquals(9, c.summed(1, 2, 3));
+        this.assertEquals("x", c.ident("x"));
+        this.assertEquals(4, c.ident(4));
+        this.assertEquals("int", c.pick(1));
+        this.assertEquals("string", c.pick("a"));
+        this.assertEquals(12, await c.later(4));
+        this.assertEquals(10, c.wrapped(4));
+        int seen = 0;
+        for (v in c.counting(4)) {
+            seen = seen + v;
+        }
+        this.assertEquals(6, seen);
+    }
+
+    @test
+    func inheritedWithinTheModule(): void {
+        let d = donor.Derived(2);
+        for (int i = 0; i < 3; i++) {
+            this.assertEquals(3, d.add(1));
+            this.assertEquals(20, d.own());
+            this.assertEquals(2, d.get());
+        }
+    }
+
+    @test
+    func argumentTypeErrors(): void {
+        let c = donor.Counter(3);
+        string caught = "";
+        for (int i = 0; i < 3; i++) {
+            try {
+                c.add("x" as any);
+            } catch (Error e) {
+                caught = e.message;
+            }
+            this.assertEquals(7, c.add(4));
+        }
+        this.assertEquals("Counter.add expects int for parameter 'x', got string", caught);
+    }
+
+    @test
+    func globalAndFieldWritesPersist(): void {
+        donor.reset();
+        let c = donor.Counter(0);
+        for (int i = 0; i < 10; i++) {
+            c.bump();
+        }
+        this.assertEquals(10, donor.writesSoFar());
+        this.assertEquals(10, c.get());
+        try {
+            c.failAfterWrite(5);
+        } catch (ValueError e) {
+            this.assertEquals("fail 5", e.message);
+        }
+        this.assertEquals(15, donor.writesSoFar());
+        this.assertEquals(16, c.bump());
+    }
+
+    @test
+    func defersRunOnReturnAndThrow(): void {
+        donor.reset();
+        let c = donor.Counter(0);
+        this.assertEquals(1, c.deferred(false));
+        try {
+            c.deferred(true);
+        } catch (ValueError e) {
+            this.assertEquals("deferred", e.message);
+        }
+        this.assertEquals(1, c.deferred(false));
+        this.assertEquals("bdbdbd", donor.trailText());
+    }
+
+    @test
+    func reentryThroughCallbacks(): void {
+        donor.reset();
+        let c = donor.Counter(9);
+        this.assertEquals(19, c.call(func(int v): int { return c.add(v) + c.bump(); }));
+        this.assertEquals(20, c.call(func(int v): int { return v * 2; }));
+        this.assertEquals([11, 12, 13], [1, 2, 3].map(func(int v): int { return c.add(v); }));
+    }
+
+    @test
+    func callerContexts(): void {
+        let c = donor.Counter(1);
+        this.assertEquals(55, viaFunction(c, 10));
+        let h = Holder(5);
+        this.assertEquals(101, h.run(10));
+        int total = 0;
+        total += c.add(1);
+        total -= c.get();
+        this.assertEquals(1, total);
+    }
+}

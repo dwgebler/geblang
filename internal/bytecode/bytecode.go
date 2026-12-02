@@ -16,7 +16,7 @@ import (
 
 const (
 	Magic   = "GEBBC"
-	Version = uint16(113)
+	Version = uint16(141)
 )
 
 // Spread-call per-argument metadata: a named arg carries its name constant index, others use these sentinels.
@@ -369,6 +369,24 @@ const (
 	// OpCallParentConstructorNamed {classIndex, argc, argNameIndex...} / OpCallParentMethodNamed {classIndex, nameIndex, argc, argNameIndex...} call a cross-module parent with named arguments, bound in the parent's home chunk; argNameIndex is -1 for a positional argument.
 	OpCallParentConstructorNamed
 	OpCallParentMethodNamed
+	// OpCheckClassDeclared {classIndex} raises "X is not declared" until the class declaration has run.
+	OpCheckClassDeclared
+	// OpDecorateFunction {funcIndex} runs a top-level function's or class member's decorators where its declaration appears.
+	OpDecorateFunction
+	// OpDecorateClass {classIndex} runs a class's decorators once its body's side effects have run.
+	OpDecorateClass
+	// OpInstanceOfLocal {targetIndex, nameIndex, nullable} is OpInstanceOf on a constant target naming a class, interface or enum of this chunk.
+	OpInstanceOfLocal
+	// OpCallResolvedStatic {classIndex, nameIndex, argc, functionIndex} is OpCallStaticMethod with its single overload chosen at compile time.
+	OpCallResolvedStatic
+	// OpCallGuardedMethod {nameIndex, argc, classIndex, functionIndex} is OpMethodCall entering functionIndex directly when the receiver's class is exactly classIndex.
+	OpCallGuardedMethod
+	// OpPlantBranchLiteralArgs {count, argIndex..., (argIndex, slot)...} is OpPlantIntLiteralArgs plus the positions whose bool mark slot is set.
+	OpPlantBranchLiteralArgs
+	// OpCheckInterfaceParent {interfaceIndex, parentPosition} pops the parent's written name and rejects a parent its module does not export.
+	OpCheckInterfaceParent
+	// OpCallImported {nameIndex, argc} is OpMethodCall on a receiver compiled as a source-module import alias; a call to a plain exported function enters it directly.
+	OpCallImported
 )
 
 // Method IDs carried by OpPrimMethod.
@@ -511,22 +529,25 @@ type FunctionInfo struct {
 	TypeParameters           []string
 	TypeParamConstraintExprs []string // parallel to TypeParameters; "" if no constraint
 	OuterTypeParameters      []string // enclosing scopes' type parameters, unchecked when unbound
-	Entry                    int64
-	ParameterEntry           int64
-	ParamNames               []string
-	ParamDisplayNames        []string // original-case names for reflection/error display; ParamNames stays lowercased for matching
-	ParamSlots               []int64
-	ParamTypes               []string
-	ParamDisplayTypes        []string // declared types as written, for reflection; ParamTypes is the runtime-check form
-	ParamDecorators          [][]runtime.DecoratorMetadata
-	ReturnType               string
-	ReturnCheckType          string // parameterized return type for runtime checks; ReturnType erases type args
-	DefaultConstants         []int64
-	UpvalueCount             int64
-	LocalCount               int64 // total local slots needed; pre-allocated at call entry
-	Variadic                 bool
-	Async                    bool
-	IsGenerator              bool
+	// DefaultOwner is the same-chunk interface an interface default belongs to.
+	DefaultOwner      string
+	DefaultTypeParams []string
+	Entry             int64
+	ParameterEntry    int64
+	ParamNames        []string
+	ParamDisplayNames []string // original-case names for reflection/error display; ParamNames stays lowercased for matching
+	ParamSlots        []int64
+	ParamTypes        []string
+	ParamDisplayTypes []string // declared types as written, for reflection; ParamTypes is the runtime-check form
+	ParamDecorators   [][]runtime.DecoratorMetadata
+	ReturnType        string
+	ReturnCheckType   string // parameterized return type for runtime checks; ReturnType erases type args
+	DefaultConstants  []int64
+	UpvalueCount      int64
+	LocalCount        int64 // total local slots needed; pre-allocated at call entry
+	Variadic          bool
+	Async             bool
+	IsGenerator       bool
 	// SharesParentFrame is set for nested function statements declared
 	// inside another function's body. Their bodies may reference outer
 	// locals directly via the outer's absolute slot numbers, so the VM
@@ -535,13 +556,17 @@ type FunctionInfo struct {
 	SharesParentFrame bool
 	// DefLine / DefColumn capture the source position of the `func`
 	// keyword for this function, exposed by reflect.location.
-	DefLine         int64
-	DefColumn       int64
-	Decorators      []runtime.DecoratorMetadata
-	paramTypeSpecs  []vmTypeSpec
-	frameMeta       *frameMeta
-	typeParamSet    map[string]bool
-	matchTypeParams map[string]bool
+	DefLine    int64
+	DefColumn  int64
+	Decorators []runtime.DecoratorMetadata
+	// SourceOrderDecorated marks a function decorated at its OpDecorateFunction site.
+	SourceOrderDecorated bool
+	// ImplicitParentCall marks a constructor compiled with the automatic parent() prologue.
+	ImplicitParentCall bool
+	paramTypeSpecs     []vmTypeSpec
+	frameMeta          *frameMeta
+	typeParamSet       map[string]bool
+	matchTypeParams    map[string]bool
 	// False when every ParamTypes entry is "" or "any"; lets call
 	// entry skip the validation walk for dynamically-typed funcs.
 	requiresParamValidation bool
@@ -603,7 +628,9 @@ type ClassInfo struct {
 	Decorators       []runtime.DecoratorMetadata
 	MethodDecorators map[string][]runtime.DecoratorMetadata
 	StaticDecorators map[string][]runtime.DecoratorMetadata
-	Immutable        bool
+	// StaticFieldDecorators holds each static field's decorators; callable ones are write barriers.
+	StaticFieldDecorators map[string][]runtime.DecoratorMetadata
+	Immutable             bool
 	// ImmutableFields names the fields declared `@immutable` on this class:
 	// set-once, writable during construction and locked afterwards.
 	ImmutableFields []string
@@ -611,6 +638,15 @@ type ClassInfo struct {
 	// keyword, exposed by reflect.location.
 	DefLine   int64
 	DefColumn int64
+	// DeclMarker is 1 + the hidden global slot set once the declaration runs; 0 skips the check.
+	DeclMarker int64
+	// WrittenParent and WrittenImplements keep the source spelling of cross-module extends/implements targets for error messages.
+	WrittenParent     string
+	WrittenImplements []string
+	// ImplementsArguments parallels Implements with each clause's type arguments.
+	ImplementsArguments [][]string
+	// OwnFieldCount is how many leading FieldNames the class body declares; the rest come from interfaces.
+	OwnFieldCount int64
 }
 
 type InterfaceInfo struct {
@@ -618,12 +654,14 @@ type InterfaceInfo struct {
 	Doc            string
 	TypeParameters []string
 	Parents        []string
-	Methods        []runtime.FunctionMetadata
-	Defaults       map[string]int64
-	Fields         []string
-	FieldTypes     []string
-	DefLine        int64
-	DefColumn      int64
+	// ParentArguments parallels Parents with each extends clause's type arguments.
+	ParentArguments [][]string
+	Methods         []runtime.FunctionMetadata
+	Defaults        map[string]int64
+	Fields          []string
+	FieldTypes      []string
+	DefLine         int64
+	DefColumn       int64
 }
 
 type ExportInfo struct {
@@ -634,6 +672,8 @@ type ExportInfo struct {
 	InterfaceIndex int64
 	// Set (with FunctionIndex -1) when the export names an overloaded free function; carries every overload's chunk index.
 	OverloadIndices []int64
+	// Variable marks an exported variable reassigned after module init, which importers read live from Slot.
+	Variable bool
 }
 
 func SourceHash(source []byte) [32]byte {
@@ -698,6 +738,13 @@ func Encode(chunk Chunk) ([]byte, error) {
 		}
 		out = binary.BigEndian.AppendUint16(out, uint16(len(function.OuterTypeParameters)))
 		for _, name := range function.OuterTypeParameters {
+			out = binary.BigEndian.AppendUint16(out, uint16(len(name)))
+			out = append(out, []byte(name)...)
+		}
+		out = binary.BigEndian.AppendUint16(out, uint16(len(function.DefaultOwner)))
+		out = append(out, []byte(function.DefaultOwner)...)
+		out = binary.BigEndian.AppendUint16(out, uint16(len(function.DefaultTypeParams)))
+		for _, name := range function.DefaultTypeParams {
 			out = binary.BigEndian.AppendUint16(out, uint16(len(name)))
 			out = append(out, []byte(name)...)
 		}
@@ -767,6 +814,16 @@ func Encode(chunk Chunk) ([]byte, error) {
 		out = append(out, sharesByte)
 		out = binary.BigEndian.AppendUint64(out, uint64(function.DefLine))
 		out = binary.BigEndian.AppendUint64(out, uint64(function.DefColumn))
+		sourceOrderByte := byte(0)
+		if function.SourceOrderDecorated {
+			sourceOrderByte = 1
+		}
+		out = append(out, sourceOrderByte)
+		implicitParentByte := byte(0)
+		if function.ImplicitParentCall {
+			implicitParentByte = 1
+		}
+		out = append(out, implicitParentByte)
 		var err error
 		out, err = appendDecoratorMetadata(out, function.Decorators)
 		if err != nil {
@@ -831,7 +888,8 @@ func Encode(chunk Chunk) ([]byte, error) {
 		}
 		out = binary.BigEndian.AppendUint64(out, uint64(class.DestructorIndex))
 		out = binary.BigEndian.AppendUint16(out, uint16(len(class.Methods)))
-		for name, indices := range class.Methods {
+		for _, name := range sortedKeys(class.Methods) {
+			indices := class.Methods[name]
 			out = binary.BigEndian.AppendUint16(out, uint16(len(name)))
 			out = append(out, []byte(name)...)
 			out = binary.BigEndian.AppendUint16(out, uint16(len(indices)))
@@ -840,20 +898,23 @@ func Encode(chunk Chunk) ([]byte, error) {
 			}
 		}
 		out = binary.BigEndian.AppendUint16(out, uint16(len(class.StaticValues)))
-		for name, index := range class.StaticValues {
+		for _, name := range sortedKeys(class.StaticValues) {
+			index := class.StaticValues[name]
 			out = binary.BigEndian.AppendUint16(out, uint16(len(name)))
 			out = append(out, []byte(name)...)
 			out = binary.BigEndian.AppendUint64(out, uint64(index))
 		}
 		out = binary.BigEndian.AppendUint16(out, uint16(len(class.StaticTypes)))
-		for name, typ := range class.StaticTypes {
+		for _, name := range sortedKeys(class.StaticTypes) {
+			typ := class.StaticTypes[name]
 			out = binary.BigEndian.AppendUint16(out, uint16(len(name)))
 			out = append(out, []byte(name)...)
 			out = binary.BigEndian.AppendUint16(out, uint16(len(typ)))
 			out = append(out, []byte(typ)...)
 		}
 		out = binary.BigEndian.AppendUint16(out, uint16(len(class.StaticMethods)))
-		for name, indices := range class.StaticMethods {
+		for _, name := range sortedKeys(class.StaticMethods) {
+			indices := class.StaticMethods[name]
 			out = binary.BigEndian.AppendUint16(out, uint16(len(name)))
 			out = append(out, []byte(name)...)
 			out = binary.BigEndian.AppendUint16(out, uint16(len(indices)))
@@ -888,6 +949,10 @@ func Encode(chunk Chunk) ([]byte, error) {
 				return nil, err
 			}
 		}
+		out, err = appendDecoratorMetadataMap(out, class.StaticFieldDecorators)
+		if err != nil {
+			return nil, err
+		}
 		immByte := byte(0)
 		if class.Immutable {
 			immByte = 1
@@ -900,6 +965,23 @@ func Encode(chunk Chunk) ([]byte, error) {
 		}
 		out = binary.BigEndian.AppendUint64(out, uint64(class.DefLine))
 		out = binary.BigEndian.AppendUint64(out, uint64(class.DefColumn))
+		out = binary.BigEndian.AppendUint64(out, uint64(class.DeclMarker))
+		out = binary.BigEndian.AppendUint16(out, uint16(len(class.WrittenParent)))
+		out = append(out, []byte(class.WrittenParent)...)
+		out = binary.BigEndian.AppendUint16(out, uint16(len(class.WrittenImplements)))
+		for _, name := range class.WrittenImplements {
+			out = binary.BigEndian.AppendUint16(out, uint16(len(name)))
+			out = append(out, []byte(name)...)
+		}
+		out = binary.BigEndian.AppendUint16(out, uint16(len(class.ImplementsArguments)))
+		for _, args := range class.ImplementsArguments {
+			out = binary.BigEndian.AppendUint16(out, uint16(len(args)))
+			for _, arg := range args {
+				out = binary.BigEndian.AppendUint16(out, uint16(len(arg)))
+				out = append(out, []byte(arg)...)
+			}
+		}
+		out = binary.BigEndian.AppendUint64(out, uint64(class.OwnFieldCount))
 	}
 	out = binary.BigEndian.AppendUint32(out, uint32(len(chunk.Interfaces)))
 	for _, iface := range chunk.Interfaces {
@@ -912,9 +994,18 @@ func Encode(chunk Chunk) ([]byte, error) {
 			out = append(out, []byte(name)...)
 		}
 		out = binary.BigEndian.AppendUint16(out, uint16(len(iface.Parents)))
-		for _, parent := range iface.Parents {
+		for j, parent := range iface.Parents {
 			out = binary.BigEndian.AppendUint16(out, uint16(len(parent)))
 			out = append(out, []byte(parent)...)
+			var args []string
+			if j < len(iface.ParentArguments) {
+				args = iface.ParentArguments[j]
+			}
+			out = binary.BigEndian.AppendUint16(out, uint16(len(args)))
+			for _, arg := range args {
+				out = binary.BigEndian.AppendUint16(out, uint16(len(arg)))
+				out = append(out, []byte(arg)...)
+			}
 		}
 		out = binary.BigEndian.AppendUint16(out, uint16(len(iface.Methods)))
 		for _, method := range iface.Methods {
@@ -957,6 +1048,11 @@ func Encode(chunk Chunk) ([]byte, error) {
 		out = binary.BigEndian.AppendUint64(out, uint64(export.FunctionIndex))
 		out = binary.BigEndian.AppendUint64(out, uint64(export.ClassIndex))
 		out = binary.BigEndian.AppendUint64(out, uint64(export.InterfaceIndex))
+		variableByte := byte(0)
+		if export.Variable {
+			variableByte = 1
+		}
+		out = append(out, variableByte)
 		out = binary.BigEndian.AppendUint16(out, uint16(len(export.OverloadIndices)))
 		for _, idx := range export.OverloadIndices {
 			out = binary.BigEndian.AppendUint64(out, uint64(idx))
@@ -1057,6 +1153,13 @@ func Decode(data []byte) (Chunk, error) {
 				function.OuterTypeParameters = append(function.OuterTypeParameters, string(reader.read(int(reader.u16()))))
 			}
 		}
+		function.DefaultOwner = string(reader.read(int(reader.u16())))
+		if defaultParamCount := int(reader.u16()); defaultParamCount > 0 {
+			function.DefaultTypeParams = make([]string, 0, defaultParamCount)
+			for j := 0; j < defaultParamCount; j++ {
+				function.DefaultTypeParams = append(function.DefaultTypeParams, string(reader.read(int(reader.u16()))))
+			}
+		}
 		function.Entry = int64(reader.u64())
 		function.ParameterEntry = int64(reader.u64())
 		nameCount := int(reader.u16())
@@ -1106,6 +1209,8 @@ func Decode(data []byte) (Chunk, error) {
 		function.SharesParentFrame = reader.u8() != 0
 		function.DefLine = int64(reader.u64())
 		function.DefColumn = int64(reader.u64())
+		function.SourceOrderDecorated = reader.u8() != 0
+		function.ImplicitParentCall = reader.u8() != 0
 		function.Decorators = reader.decoratorMetadata()
 		chunk.Functions = append(chunk.Functions, function)
 	}
@@ -1205,6 +1310,9 @@ func Decode(data []byte) (Chunk, error) {
 				class.FieldDecorators = append(class.FieldDecorators, reader.decoratorMetadata())
 			}
 		}
+		if staticFieldDecorators := reader.decoratorMetadataMap(); len(staticFieldDecorators) > 0 {
+			class.StaticFieldDecorators = staticFieldDecorators
+		}
 		class.Immutable = reader.u8() != 0
 		immCount := int(reader.u16())
 		if immCount > 0 {
@@ -1215,6 +1323,24 @@ func Decode(data []byte) (Chunk, error) {
 		}
 		class.DefLine = int64(reader.u64())
 		class.DefColumn = int64(reader.u64())
+		class.DeclMarker = int64(reader.u64())
+		class.WrittenParent = string(reader.read(int(reader.u16())))
+		if writtenCount := int(reader.u16()); writtenCount > 0 {
+			class.WrittenImplements = make([]string, 0, writtenCount)
+			for j := 0; j < writtenCount; j++ {
+				class.WrittenImplements = append(class.WrittenImplements, string(reader.read(int(reader.u16()))))
+			}
+		}
+		if clauseCount := int(reader.u16()); clauseCount > 0 {
+			class.ImplementsArguments = make([][]string, clauseCount)
+			for j := 0; j < clauseCount; j++ {
+				argCount := int(reader.u16())
+				for k := 0; k < argCount; k++ {
+					class.ImplementsArguments[j] = append(class.ImplementsArguments[j], string(reader.read(int(reader.u16()))))
+				}
+			}
+		}
+		class.OwnFieldCount = int64(reader.u64())
 		chunk.Classes = append(chunk.Classes, class)
 	}
 	interfaceCount := int(reader.u32())
@@ -1229,8 +1355,13 @@ func Decode(data []byte) (Chunk, error) {
 		}
 		parentCount := int(reader.u16())
 		iface.Parents = make([]string, 0, parentCount)
+		iface.ParentArguments = make([][]string, parentCount)
 		for j := 0; j < parentCount; j++ {
 			iface.Parents = append(iface.Parents, string(reader.read(int(reader.u16()))))
+			argCount := int(reader.u16())
+			for k := 0; k < argCount; k++ {
+				iface.ParentArguments[j] = append(iface.ParentArguments[j], string(reader.read(int(reader.u16()))))
+			}
 		}
 		methodCount := int(reader.u16())
 		iface.Methods = make([]runtime.FunctionMetadata, 0, methodCount)
@@ -1268,6 +1399,7 @@ func Decode(data []byte) (Chunk, error) {
 			FunctionIndex:  int64(reader.u64()),
 			ClassIndex:     int64(reader.u64()),
 			InterfaceIndex: int64(reader.u64()),
+			Variable:       reader.u8() != 0,
 		}
 		if overloadCount := int(reader.u16()); overloadCount > 0 {
 			export.OverloadIndices = make([]int64, overloadCount)
@@ -1364,7 +1496,8 @@ func appendConstant(out []byte, value runtime.Value) ([]byte, error) {
 				}
 			}
 			out = binary.BigEndian.AppendUint16(out, uint16(len(decorator.NamedArgs)))
-			for name, arg := range decorator.NamedArgs {
+			for _, name := range sortedKeys(decorator.NamedArgs) {
+				arg := decorator.NamedArgs[name]
 				out = appendString(out, name)
 				var err error
 				out, err = appendMetadataValue(out, arg)
@@ -1395,11 +1528,17 @@ func appendConstant(out []byte, value runtime.Value) ([]byte, error) {
 			}
 		}
 		out = binary.BigEndian.AppendUint16(out, uint16(len(value.Implements)))
-		for _, name := range value.Implements {
+		for i, name := range value.Implements {
 			out = appendString(out, name)
+			var args []string
+			if i < len(value.ImplementsArguments) {
+				args = value.ImplementsArguments[i]
+			}
+			out = appendStringList(out, args)
 		}
 		out = binary.BigEndian.AppendUint16(out, uint16(len(value.MethodIndices)))
-		for name, indices := range value.MethodIndices {
+		for _, name := range sortedKeys(value.MethodIndices) {
+			indices := value.MethodIndices[name]
 			out = appendString(out, name)
 			out = binary.BigEndian.AppendUint16(out, uint16(len(indices)))
 			for _, index := range indices {
@@ -1456,6 +1595,16 @@ func appendConstant(out []byte, value runtime.Value) ([]byte, error) {
 	default:
 		return nil, fmt.Errorf("unsupported bytecode constant %s", value.TypeName())
 	}
+}
+
+// sortedKeys gives map-backed chunk tables a stable encoding order.
+func sortedKeys[V any](values map[string]V) []string {
+	keys := make([]string, 0, len(values))
+	for key := range values {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	return keys
 }
 
 func appendStringMap(out []byte, values map[string]string) []byte {
@@ -1524,6 +1673,9 @@ func appendFunctionMetadata(out []byte, metadata *runtime.FunctionMetadata) ([]b
 	if err != nil {
 		return nil, err
 	}
+	out = appendString(out, metadata.Module)
+	out = binary.BigEndian.AppendUint64(out, uint64(metadata.DefLine))
+	out = binary.BigEndian.AppendUint64(out, uint64(metadata.DefColumn))
 	return out, nil
 }
 
@@ -1539,6 +1691,9 @@ func appendClassMetadata(out []byte, metadata *runtime.ClassMetadata) []byte {
 	out = appendStringList(out, metadata.Methods)
 	out = appendStringList(out, metadata.StaticMethods)
 	out = appendStringList(out, metadata.Interfaces)
+	out = appendString(out, metadata.Module)
+	out = binary.BigEndian.AppendUint64(out, uint64(metadata.DefLine))
+	out = binary.BigEndian.AppendUint64(out, uint64(metadata.DefColumn))
 	return out
 }
 
@@ -1568,7 +1723,8 @@ func appendDecoratorMetadata(out []byte, decorators []runtime.DecoratorMetadata)
 			}
 		}
 		out = binary.BigEndian.AppendUint16(out, uint16(len(decorator.NamedArgs)))
-		for name, arg := range decorator.NamedArgs {
+		for _, name := range sortedKeys(decorator.NamedArgs) {
+			arg := decorator.NamedArgs[name]
 			out = appendString(out, name)
 			var err error
 			out, err = appendMetadataValue(out, arg)
@@ -1582,7 +1738,8 @@ func appendDecoratorMetadata(out []byte, decorators []runtime.DecoratorMetadata)
 
 func appendDecoratorMetadataMap(out []byte, items map[string][]runtime.DecoratorMetadata) ([]byte, error) {
 	out = binary.BigEndian.AppendUint16(out, uint16(len(items)))
-	for name, decorators := range items {
+	for _, name := range sortedKeys(items) {
+		decorators := items[name]
 		out = appendString(out, name)
 		var err error
 		out, err = appendDecoratorMetadata(out, decorators)
@@ -1781,6 +1938,7 @@ func (r *byteReader) constant() runtime.Value {
 		implementsCount := int(r.u16())
 		for i := 0; i < implementsCount; i++ {
 			enum.Implements = append(enum.Implements, r.string())
+			enum.ImplementsArguments = append(enum.ImplementsArguments, r.stringList())
 		}
 		methodCount := int(r.u16())
 		if methodCount > 0 {
@@ -1875,6 +2033,9 @@ func (r *byteReader) functionMetadata() *runtime.FunctionMetadata {
 		metadata.Parameters = append(metadata.Parameters, param)
 	}
 	metadata.Decorators = r.decoratorMetadata()
+	metadata.Module = r.string()
+	metadata.DefLine = int64(r.u64())
+	metadata.DefColumn = int64(r.u64())
 	return &metadata
 }
 
@@ -1890,6 +2051,9 @@ func (r *byteReader) classMetadata() *runtime.ClassMetadata {
 		Methods:       r.stringList(),
 		StaticMethods: r.stringList(),
 		Interfaces:    r.stringList(),
+		Module:        r.string(),
+		DefLine:       int64(r.u64()),
+		DefColumn:     int64(r.u64()),
 	}
 }
 

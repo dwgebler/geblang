@@ -1,0 +1,48 @@
+/**
+ * @title Imported interface fields are assignable from outside the class
+ * @summary Fields provided by an imported interface, or by its ancestors,
+ *          accept outside and compound writes with their declared types.
+ */
+import test;
+import reflect;
+import interface_field_inheritance_donor as donor;
+
+interface LocalSub extends donor.Titled {}
+
+class Remote implements donor.Deep {}
+
+class ViaLocal implements LocalSub {}
+
+class InterfaceFieldAssignCrossmoduleTest extends test.Test {
+    @test
+    func importedFieldsAcceptOutsideWrites(): void {
+        let r = Remote();
+        r.tag = "t";
+        r.title = "x";
+        r.n = 2;
+        r.n += 3;
+        r.badge = donor.Badge();
+        this.assertEquals("tx5", r.tag + r.title + "${r.n}");
+        let v = ViaLocal();
+        v.tag = "v";
+        this.assertEquals("v", v.tag);
+    }
+
+    @test
+    func importedFieldWritesAreTyped(): void {
+        let r = Remote();
+        any bad = "x";
+        try {
+            r.n = bad;
+            this.fail("expected a TypeError");
+        } catch (TypeError err) {
+            this.assertEquals("cannot assign string to int field Remote.n", err.message);
+        }
+    }
+
+    @test
+    func reflectionListsImportedFields(): void {
+        let names = reflect.fields(ViaLocal).map(func(any f): string { return f["name"]; });
+        this.assertEquals(["tag", "title"], names);
+    }
+}

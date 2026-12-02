@@ -1,0 +1,33 @@
+module destructuring_export_donor;
+
+export const [DEFAULTS, NAME] = [[1, 2], "donor"];
+export const {limits} = {"limits": {"max": 3}};
+export let {total, items} = {"total": 0, "items": []};
+export let low, high = [1, 9];
+let [privateA, privateB] = [0, 0];
+
+export func bump(): void {
+    total += 1;
+    items.push(total);
+    low += 1;
+}
+
+export func replace(): void {
+    items = [90];
+    high = 0;
+}
+
+export func tryGrow(): string {
+    try {
+        DEFAULTS.push(3);
+    } catch (Error e) {
+        return e.message;
+    }
+    return "mutated";
+}
+
+export class Base {
+    func summary(): string {
+        return "${NAME}:${total}:${low}";
+    }
+}

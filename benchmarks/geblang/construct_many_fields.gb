@@ -1,0 +1,31 @@
+import io;
+import sys;
+
+class Record {
+    int id;
+    string name = "";
+    string email = "";
+    int age = 0;
+    bool active = true;
+    float score = 0.0f;
+    list<string> tags = [];
+    dict<string, int> counts = {};
+    string status = "new";
+    int version = 1;
+    string notes = "";
+    int priority = 3;
+
+    func Record(int id) {
+        this.id = id;
+    }
+}
+
+let args = sys.args();
+int n = args.length() > 0 ? args[0].toInt() : 200000;
+
+int total = 0;
+for (int i = 0; i < n; i++) {
+    let r = Record(i);
+    total = total + r.priority;
+}
+io.println(total);

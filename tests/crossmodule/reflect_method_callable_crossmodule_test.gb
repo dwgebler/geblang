@@ -1,0 +1,32 @@
+/**
+ * @title reflect.method returns a function across modules
+ * @summary Methods reflected from instances of imported classes, local
+ * subclasses of them, and implementers of imported interface defaults are
+ * ordinary bound functions.
+ */
+import test;
+import reflect;
+import reflect_method_callable_donor as donor;
+
+class Local extends donor.Base {}
+
+class Plain implements donor.Greeter {}
+
+class ReflectMethodCallableCrossmoduleTest extends test.Test {
+    @test
+    func importedMethodsAreFunctions(): void {
+        this.assertEquals("<func add>", "${reflect.method(donor.Base(), "add")}");
+        this.assertEquals("<func add>", "${reflect.method(Local(), "add")}");
+        this.assertEquals("<func greet>", "${reflect.method(Plain(), "greet")}");
+        this.assertEquals("func", typeof(reflect.method(Plain(), "greet")));
+    }
+
+    @test
+    func importedMethodsCallAndReflect(): void {
+        let add = reflect.method(Local(), "add");
+        this.assertEquals(6, add(a: 1, b: 5));
+        this.assertEquals("hi x", reflect.method(Plain(), "greet")(who: "x"));
+        this.assertEquals("adds", reflect.doc(add));
+        this.assertEquals("greets", reflect.doc(reflect.method(Plain(), "greet")));
+    }
+}

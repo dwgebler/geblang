@@ -27,6 +27,37 @@ func IsUnknownMethod(err error) bool {
 	return ok
 }
 
+// NullReceiverError is the canonical error for any method call on null.
+func NullReceiverError(method string) error {
+	return runtime.ClassifiedError{Class: "RuntimeError", Message: fmt.Sprintf("cannot call method %s on null", method)}
+}
+
+// StaticViaInstanceMessage is the canonical text for a static member reached through an instance.
+func StaticViaInstanceMessage(className, name string, field, write bool) string {
+	if !field {
+		return fmt.Sprintf("%s.%s is a static method; call it as %s.%s", className, name, className, name)
+	}
+	verb := "read"
+	if write {
+		verb = "assign"
+	}
+	return fmt.Sprintf("%s.%s is a static field; %s it as %s.%s", className, name, verb, className, name)
+}
+
+// MagicCallNamedArgsError rejects named arguments bound for a __call or __callStatic hook, whose (name, args) signature cannot carry them.
+func MagicCallNamedArgsError(className, name, hook string) error {
+	return runtime.ClassifiedError{Class: "RuntimeError", Message: fmt.Sprintf("%s.%s is handled by %s, which does not accept named arguments", className, name, hook)}
+}
+
+// UnboundEnumReceiverError rejects a receiver-first enum method called without a variant of its enum first.
+func UnboundEnumReceiverError(enumName, method string, args []runtime.Value) error {
+	got := "no arguments"
+	if len(args) > 0 {
+		got = args[0].TypeName()
+	}
+	return runtime.ClassifiedError{Class: "TypeError", Message: fmt.Sprintf("%s.%s expects a %s variant as its first argument, got %s", enumName, method, enumName, got)}
+}
+
 // UnsupportedOperandsError is the canonical bad-binary-operand text on both backends.
 func UnsupportedOperandsError(operator, leftType, rightType string) error {
 	return runtime.ClassifiedError{Class: "TypeError", Message: fmt.Sprintf("unsupported operands for %s: %s and %s", operator, leftType, rightType)}

@@ -1,0 +1,161 @@
+import io;
+
+# A typed list or dict seen through a wider (any or union) type shares the
+# same store; writes through the wider name keep the original element type.
+
+class Point {
+    int x;
+
+    func Point(int x) {
+        this.x = x;
+    }
+}
+
+class Bag {
+    list<any> items = [];
+}
+
+func pushAny(list<any> xs, any v) {
+    xs.push(v);
+}
+
+func keep(list<any> xs): list<any> {
+    return xs;
+}
+
+func widen(list<int> xs): list<any> {
+    return xs;
+}
+
+func sum(list<int | float> xs): float {
+    float total = 0.0f;
+    for (x in xs) {
+        total = total + (x as float);
+    }
+    return total;
+}
+
+func putAny(dict<string, any> d, string k, any v) {
+    d[k] = v;
+}
+
+export func main() {
+    list<int> ints = [1, 2];
+    list<any> view = ints;
+    view.push(3);
+    ints.push(4);
+    io.println(ints);
+    io.println(view);
+    io.println(view.length());
+    view[0] = 10;
+    io.println(ints[0]);
+    ints[1] = 20;
+    io.println(view[1]);
+    io.println(view[-1]);
+
+    try {
+        view.push("x");
+    } catch (TypeError e) {
+        io.println("push: ${e.message}");
+    }
+    try {
+        view[0] = "x";
+    } catch (TypeError e) {
+        io.println("assign: ${e.message}");
+    }
+    try {
+        view.insert(0, 1.5);
+    } catch (TypeError e) {
+        io.println("insert: ${e.message}");
+    }
+    try {
+        view.prepend(true);
+    } catch (TypeError e) {
+        io.println("prepend: ${e.message}");
+    }
+    io.println(ints);
+
+    view.insert(1, 7);
+    view.prepend(0);
+    view.pop();
+    view.shift();
+    view.reverse();
+    io.println(ints);
+
+    pushAny(ints, 5);
+    io.println(ints);
+    try {
+        pushAny(ints, "nope");
+    } catch (TypeError e) {
+        io.println("param: ${e.message}");
+    }
+
+    list<any> kept = keep(ints);
+    kept.removeAt(0);
+    io.println(ints);
+    list<any> wide = widen(ints);
+    wide.push(6);
+    io.println(ints);
+    io.println(sum(ints));
+
+    Bag bag = Bag();
+    bag.items = ints;
+    bag.items.push(7);
+    io.println(ints);
+
+    list<list<any>> rows = [];
+    rows.push(ints);
+    rows[0].push(8);
+    io.println(ints);
+
+    let add = func(int v) { view.push(v); };
+    add(9);
+    io.println(ints.length());
+
+    list<Point> points = [Point(1)];
+    list<any> pview = points;
+    pview.push(Point(2));
+    io.println(points.length());
+    try {
+        pview.push(3);
+    } catch (TypeError e) {
+        io.println("class: ${e.message}");
+    }
+
+    list<?int> maybe = [1, null];
+    list<any> mview = maybe;
+    mview.push(null);
+    mview.push(4);
+    io.println(maybe);
+
+    dict<string, int> counts = {"a": 1};
+    dict<string, any> dview = counts;
+    dview["b"] = 2;
+    dview.set("c", 3);
+    counts["d"] = 4;
+    io.println(counts);
+    io.println(dview);
+    io.println(dview.length());
+    dview.delete("a");
+    io.println(counts);
+    try {
+        dview["e"] = "five";
+    } catch (TypeError e) {
+        io.println("dict: ${e.message}");
+    }
+    putAny(counts, "z", 26);
+    io.println(counts);
+    io.println(dview["z"]);
+    io.println(dview["missing"]);
+
+    list<string> names = ["b", "a"];
+    any boxed = names;
+    list<any> cast = boxed as list<any>;
+    cast.push("c");
+    io.println(names);
+    try {
+        cast.push(1);
+    } catch (TypeError e) {
+        io.println("cast: ${e.message}");
+    }
+}

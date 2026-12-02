@@ -196,10 +196,11 @@ The details:
 | Where it applies | Declarations, `return`, field assignments and defaults (static fields too), and arguments to a `float`/`decimal` parameter, positional or named (`half(3)`, `half(k: 2, x: 3)`), including `parent(...)` and `parent.method(...)` |
 | Generic parameters | A `T` bound to `float` or `decimal` (`Box<float>(1)`, or through `extends Box<float>`) converts positional literals; a named argument to a `T` parameter does not |
 | What counts as a literal | `3`, a negated literal such as `-1`, and a conditional whose branches are both literals (`on ? 1 : 2`); a field default must be a plain or negated literal |
-| Mixed branches | Each branch of `?:` or `??` is typed on its own: in `decimal total = paid ? amount : 0;` only the `0` converts, and an `int` variable branch is rejected |
+| Mixed branches | Each branch of `?:`, `??` and a `match` expression's arms is typed on its own, in every context above and for any call target, including a method reached through `any` and overload selection: in `decimal total = paid ? amount : 0;` only the `0` converts, and an `int` variable branch is rejected |
 | Overloads | An `int` overload wins when present; otherwise the overload needing the fewest conversions wins. A named argument converts only when every overload agrees on its type |
+| Union parameters | Prefer `int` if accepted; otherwise an integer literal takes the sole compatible numeric type (`float` or `decimal`). A `float \| decimal` target requires an explicit cast to choose between them. Integer variables retain their type. |
 | Not converted | Variadic parameters and enum method parameters |
-| Dynamic call targets | Closures and cross-module functions, constructors, methods and `parent` calls convert literals the same way |
+| Dynamic call targets | Closures and cross-module functions, constructors, methods and `parent` calls convert literals the same way, including a call through a function value (`let f = mod.half; f(3)`), an overload set held in a variable, and a callback another module calls with a literal |
 
 A literal typed as `float` is rounded to the nearest float, so
 `float f = 9007199254740993;` stores 2^53, the nearest float. A literal outside
@@ -253,6 +254,18 @@ a non-null value. Optional chaining is useful when absence is acceptable:
 
 ```gb
 let city = user?.address?.city ?? "unknown";
+```
+
+Calling any method on `null` raises a `RuntimeError` ("cannot call method
+toString on null"), on both runtimes and for every method, including the
+conversion methods below. Use `?.` to skip the call when the receiver is
+null, or `as` to convert: `null as string` is `"null"`.
+
+```gb
+?string missing = null;
+io.println(missing?.upper());   # null
+io.println(missing as string);  # null
+# missing.upper();              # RuntimeError: cannot call method upper on null
 ```
 
 ## Union types
@@ -317,9 +330,23 @@ the mismatch is genuinely runtime-opaque (the value arrives through an
 see at the call site (`get(true)`) is reported as a static error and aborts
 before the `try` body runs, so it is not catchable.
 
+The same call-site check applies to union parameters of methods and of
+functions, constructors and methods imported from another source module,
+positional or named, including a nullable union (`?int | string`) and an
+alias of a union (`type Key = int | string`) declared in the other module:
+`geblang check` and the compile step reject `lib.maybe(key: true)` as
+`no matching overload for lib.maybe: got (key: bool)`. An argument typed
+`any` is checked when the call runs.
+
 The intersection operator `&` is also supported in parameter and
 return positions: a value must match every branch. It's mainly useful
-for interface intersection, e.g. `Comparable & Hashable`.
+for interface intersection, e.g. `Comparable & Hashable`. `instanceof` and
+match type patterns follow the same rule: `v instanceof Comparable & Hashable`,
+or an alias `type Key = Comparable & Hashable` tested as `v instanceof Key`, is
+true when `v` matches every member. `&` binds tighter than `|`
+(`v instanceof A & B | int`), and `?Key` also matches null. Inside
+`if (v instanceof Key)`, `geblang check` leaves `v` unchecked rather than
+narrowing it to one member, so using it as any of the members is accepted.
 
 A union can't be written directly in front of a local variable or field
 (`int | string x` is a syntax error), but a type alias can: the alias means
@@ -364,6 +391,12 @@ twice("x");     # TypeError: double expects int for parameter 'n', got string
 A call is only a static error when no branch of the union could match
 the parameter.
 
+When a call made through a dynamic value (an `any` binding, a function value,
+a field decorator) both omits a required argument and passes one of the wrong
+type, the missing argument is reported: `two(5)` against
+`func two(string label, int v)` raises `two missing argument v`, not a
+`TypeError` for `label`.
+
 ### Runtime return checks
 
 Every return annotation other than `void` and `any` is checked at runtime,
@@ -401,7 +434,82 @@ argument (`first<string>(...)`), or the enclosing function's binding for a
 closure. This applies at any depth, so `list<T>`, `dict<string, T>`, `T[]` and
 `list<T> | string` check each element against the binding. A binding inferred
 only from the arguments is not enforced, and when `T` is unbound any value is
-accepted. Generator functions are not checked.
+accepted. Generator functions are not checked. A failing check names the bound
+type, as parameter errors do: `Box<int>().get("s")` with `func get(any v): T`
+raises `Box.get expects int return, got string`, and the same holds for
+interface defaults and closures.
+
+Casts to a class's type parameter follow the same rule. Inside a generic class
+created without type arguments (`Box()`, or a subclass declared as
+`class Sub<T> extends Box<T>` and created as `Sub()`), the unbound `T` casts
+like `any`: `v as T`, `v as ?T` and `v as list<T>` return the value unchanged,
+in methods, constructors, static methods and closures declared in the class.
+Once `T` is bound (`Box<int>()`, `class IntBox extends Box<int>`), the cast
+checks against the binding and raises `TypeError` on a mismatch. A function's
+or method's own type parameter (`func cast<T>(any v): T`) has no class
+instance to fall back on, so casting to it without a type argument raises
+`TypeError`.
+
+The difference is deliberate. A class type parameter belongs to an instance,
+and a raw instance has opted out of binding it, so treating it as `any` matches
+how the instance's parameters and returns are already checked. A generic
+function's or method's type parameter is chosen per call: when the call gives
+no type argument there is nothing to check against, and a cast or `instanceof`
+that silently accepted any value would hide the missing argument, so both stay
+strict.
+
+`instanceof` follows the same rule: with `T` unbound in a raw instance,
+`v instanceof T` is `true` for any non-null value (matching `v as T`) and
+`false` for `null`; `v instanceof ?T` is `true` for every value. Bound, it
+checks against the binding as before:
+
+<!-- doctest:run -->
+```gb
+import io;
+
+class Box<T> {
+    func accepts(any v): bool {
+        return v instanceof T;
+    }
+}
+
+io.println(Box().accepts("text"));
+io.println(Box().accepts(null));
+io.println(Box<int>().accepts("text"));
+```
+
+```text
+true
+false
+false
+```
+
+A class type parameter is bound only by explicit type arguments (`Box<int>()`),
+a typed declaration or parameter (`Box<int> b = Box();`), the constructor's
+`T`-typed parameters, or a subclass's extends clause. Calling a method on a raw
+instance never binds it, so a raw `Box()` stays raw however its methods are
+called. A subclass may rename the parameter (`class Named<X> extends Box<X>`):
+created raw it leaves `Box`'s `T` unbound, and `Named<int>()` binds it to `int`
+through every level of the chain, in the same module or across modules.
+
+Interface default methods see the interface's own type parameters, bound
+through the implementing class's implements clause. In
+`class Raw<T> implements Holder<T>`, a raw `Raw()` leaves `Holder`'s `T`
+unbound, so a default's `v as T` casts like `any` and `v instanceof T` matches
+any non-null value; `Raw<int>()`, `class IntHolder implements Holder<int>` and
+renamed parameters (`class Cell<Z> implements Holder<Z>`) bind it, and a
+failing cast names the bound type (`cannot cast Item to int`). This holds for
+defaults declared in another module too.
+
+Type arguments also flow through interface extends clauses. With
+`interface Titled<A> extends Holder<A>`, `class IntT implements Titled<int>`
+binds `Holder`'s `T` to `int`, so `Holder`'s defaults check parameters,
+returns, casts and `instanceof` exactly as for `implements Holder<int>`. This
+holds through renamed parameters, longer chains, several parent interfaces
+(`interface Both<X, Y> extends Holder<X>, Named<Y>`), aliases
+(`type IntHolder = Holder<int>; interface Fixed extends IntHolder {}`) and
+module boundaries. A raw implementer (`class Raw implements Titled {}`) leaves
+`T` unbound.
 
 ### Runtime checks on typed variables
 
@@ -483,6 +591,24 @@ classes), and `reflect.location(SomeClass)` reports the declaring module. When
 two modules declare same-named classes, use `instanceof` (or a class-value
 comparison) rather than `typeof` to distinguish them.
 
+`v instanceof any` is true for every value, including `null`. A nullable
+target `?T` is true when `v` is `null` or when `v instanceof T` is true, for
+every kind of `T`: primitives, classes, interfaces, enums, generic types such as
+`?list<int>`, unions and type aliases. Match type patterns (`case ?int n`) follow
+the same rule. Element types inside a generic keep their own nullability, so
+`[null] instanceof list<int>` stays false.
+
+```gb
+class P {}
+
+io.println(null instanceof any);    # true
+io.println(null instanceof ?int);   # true
+io.println(5 instanceof ?int);      # true
+io.println("x" instanceof ?int);    # false
+io.println(P() instanceof ?P);      # true
+io.println(null instanceof P);      # false
+```
+
 A `Type` is its own value, not a string, so it does not concatenate with
 `+` directly. Compare it to a type or a type-name string (both shown above);
 to build a message from it, convert with `as string` or interpolate it:
@@ -529,6 +655,15 @@ the same thing but chain cleanly and, in two cases, offer finer control:
   `decimal` (`math.pi().toDecimal(4)` -> `3.1416`). With no argument it
   is a plain cast.
 - `toInt(base)` on a string parses in the given base.
+
+`toString()` works on every non-null primitive value, collections included:
+on a list, dict, set or range it returns the same text as `value as string`
+and `"${value}"` (`[1, 2].toString()` is `"[1, 2]"`). The other conversion
+methods raise `TypeError` ("cannot cast list to int") for a collection, as
+`as` does.
+
+Unlike `as`, the conversion methods need a receiver: `x.toString()` raises
+a `RuntimeError` when `x` is null, while `x as string` yields `"null"`.
 
 For input that may be invalid, strings offer `toIntOrNull(base)`,
 `toDecimalOrNull()`, and `toFloatOrNull()`. They return null when the
@@ -853,8 +988,90 @@ and `as`, and an alias declared without type arguments can be given some:
 list of the alias's target, so `IntList[]` is `list<int[]>` and, with
 `type MaybeInt = ?int;`, `MaybeInt[]` is `list<?int>`.
 
+A `?` on an alias of a union or intersection makes the whole type nullable.
+After `type Num = int | float;` and `type MaybeNum = ?Num;`, `MaybeNum` accepts
+`null`, an `int` or a `float` everywhere it is used: parameters, returns,
+fields, variables, casts, `instanceof`, match type patterns and generic
+arguments such as `list<MaybeNum>`, including through alias chains and
+imported or from-imported aliases. Because type syntax has no grouping, the
+expanded type is written with the `?` on each member, so error messages and
+reflection show `MaybeNum` as `?int | ?float`:
+
+<!-- doctest:run -->
+```gb
+import io;
+import reflect;
+
+type Num = int | float;
+type MaybeNum = ?Num;
+
+func show(MaybeNum x): string {
+    return "${x}";
+}
+
+io.println(show(null));
+io.println(null instanceof MaybeNum);
+io.println(reflect.parameters(show)[0]["type"]);
+```
+
+```text
+null
+true
+?int | ?float
+```
+
+Match type patterns resolve aliases the same way `instanceof` does, so
+`case MaybeNum n` matches `null`, `1` and `2.5`.
+
+An alias that names a class or interface can be used in `extends` and
+`implements` clauses, whether it is declared in the same module, imported
+(`extends facade.Base`), from-imported, or an alias of another alias. The
+subclass extends the target class itself, so `instanceof`, inherited members,
+`parent(...)` and `reflect.parent` all see the target. An alias of a
+parameterized class carries its type arguments: after
+`type IntBox = Box<int>;`, `class Cell extends IntBox {}` behaves exactly like
+`class Cell extends Box<int> {}`.
+
 An alias is private to the module that declares it. Use `export type` to make
 an alias available to importers (see Modules And Packages).
+
+An alias cannot take the name of a built-in type: `string`, `int`, `float`,
+`decimal`, `bool`, `bytes`, `list`, `dict`, `set`, `range`, `void`, `any`,
+`null`, `callable`, `func`, `function`, `iterable` or `generator`. The check
+ignores letter case for aliases, so `type String = decimal;` is rejected too.
+The program fails to compile, on both runtimes and in `geblang check`, with an
+error at the alias name:
+
+```gb
+type string = decimal;
+# error: cannot use built-in type name "string" as a type alias name
+```
+
+The same rule applies to class, interface and enum names (an exact lower-case
+match, so `class Range` is fine) and to type parameters (see Generics).
+
+A class, interface or enum whose name differs from a built-in type only by
+letter case, such as `Set`, `Null` or `Callable`, is an ordinary user type. In
+a module that declares it or imports it with `from ... import`, that name means
+the class wherever a type is written: parameters, returns, fields, casts,
+collection elements, `instanceof` and match patterns. Only its own instances
+(and subclasses) match it, and a built-in value matches only the lower-case
+built-in name:
+
+```gb
+class Set {}
+
+func keep(Set s): void {}
+
+any builtin = {1};
+builtin instanceof Set;   # false
+builtin instanceof set;   # true
+Set() instanceof set;     # false
+keep(builtin);            # TypeError: keep expects Set for parameter 's', got set<int>
+```
+
+In a module with no such declaration, a capitalised built-in name such as
+`Set` or `String` still means the built-in type.
 
 ## Ranges and lists
 
@@ -950,6 +1167,11 @@ class Box<T> {
 let b = Box<string>("hello");
 io.println(b.get());   # hello
 ```
+
+A type parameter cannot use the name of a built-in type in any letter case,
+so `class Box<string>` and `func f<Int>(...)` fail to compile with
+`cannot use built-in type name "string" as a type parameter name`. Pick a name
+such as `T`, `K` or `Item` instead.
 
 ### Reified type bindings
 
@@ -1219,7 +1441,7 @@ Box<Base> b = Box<Sub>();   # static error: cannot assign Box<Sub> to Box<Base>
 
 func consume(Box<Base> b): void {}
 
-consume(Box<Sub>());        # static error: no matching overload for consume: got (Box<Sub>), expected (Box<Base>)
+consume(Box<Sub>());        # static error: consume expects Box<Base> for argument 1, got Box<Sub>; generic class type arguments are invariant
 ```
 
 This is the standard invariance rule. Without it, a function declared with
@@ -1230,6 +1452,46 @@ violate its declared element type. Invariance closes that hole.
 When the value is constructed without explicit type arguments (so its
 reified bindings are inferred rather than pinned), the runtime accepts
 the call - the bindings inherit from the parameter type at that point.
+
+Generic interface types follow the same rule, with the arguments taken from
+the implementer's implements clause. A `Holder<string>` declaration,
+parameter, return, field or cast rejects a value whose class implements
+`Holder<int>`, directly, through a parent class, or through an interface
+extends clause (`interface Titled<A> extends Holder<A>`), in the same module
+or across modules; aliases such as `type TextHolder = Holder<string>` check
+the same way, and `geblang check` reports the contradiction when it is
+visible statically. The static check follows the interface and its
+implementers into other source modules, whether the interface is written
+qualified (`gh.Holder<string>`), through an import alias or a `from` import,
+and whether the binding comes from an imported class, a local class, or a
+local interface that extends an imported one. A constructor call on an
+imported class (`gh.IntHolder()`) is typed as that class for these checks.
+A raw implementer (`class Raw<T> implements Holder<T>`
+created as `Raw()`) leaves the argument unbound and is accepted, like a raw
+generic class instance. `instanceof` and match type patterns agree:
+
+```gb
+interface Holder<T> {
+    func get(): T;
+}
+
+class IntHolder implements Holder<int> {
+    func get(): int {
+        return 1;
+    }
+}
+
+Holder<string> h = IntHolder();   # static error: cannot assign IntHolder to Holder<string>
+
+IntHolder() instanceof Holder<int>;     # true
+IntHolder() instanceof Holder<string>;  # false
+```
+
+The same check applies to collection elements: a `list<Holder<int>>` (or a
+`dict`, `set`, `Holder<int>[]` or nested shape) accepts classes, subclasses,
+interface-extends implementers and enums that bind `int`, and rejects an
+element that binds another argument. `list<Holder<any>>` accepts any
+`Holder`, and a raw implementer is accepted for every argument.
 
 ### Covariance for built-in collections
 

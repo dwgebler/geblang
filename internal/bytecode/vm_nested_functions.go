@@ -16,7 +16,12 @@ func (vm *VM) bindNestedFunction(instruction Instruction) error {
 	info := vm.curMod.Chunk.Functions[index]
 	signature := value
 	if len(info.Decorators) > 0 {
-		value, _, err = vm.applyFunctionDecorators(info, value)
+		original := value
+		if closure, ok := value.(runtime.BytecodeClosure); ok && info.Async {
+			closure.AsyncInline = true
+			original = closure
+		}
+		value, _, err = vm.applyFunctionDecorators(info, original)
 		if err != nil {
 			return err
 		}

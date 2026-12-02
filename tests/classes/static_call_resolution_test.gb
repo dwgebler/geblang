@@ -1,0 +1,73 @@
+/**
+ * @title Static method calls resolved at compile time
+ * @summary A call to a static method with a single overload is resolved when
+ * the program is compiled. Inherited statics, default arguments, overloads,
+ * decorated statics, __callStatic and argument errors behave exactly as with
+ * a lookup at run time.
+ */
+import test;
+
+func doubled(any next): any { return (int x) => next(x) * 2; }
+
+class Tools {
+    static func inc(int x): int { return x + 1; }
+
+    static func scaled(int a, int b = 3): int { return a * b; }
+
+    static func pick(int x): string { return "int"; }
+
+    static func pick(string s): string { return "string"; }
+
+    @doubled
+    static func twice(int x): int { return x; }
+
+    static async func later(int x): int { return x + 100; }
+
+    static func __callStatic(string name, list<any> args): any { return "static magic " + name; }
+}
+
+class MoreTools extends Tools {
+    static func incTwice(int x): int { return Tools.inc(Tools.inc(x)); }
+}
+
+func early(): int { return Later.make(4); }
+
+class StaticCallResolutionTest extends test.Test {
+    @test
+    func plainAndInheritedStatics(): void {
+        this.assertEquals(2, Tools.inc(1));
+        this.assertEquals(3, MoreTools.inc(2));
+        this.assertEquals(5, MoreTools.incTwice(3));
+        this.assertEquals(6, Tools.scaled(2));
+        this.assertEquals(8, Tools.scaled(2, 4));
+    }
+
+    @test
+    func dynamicCasesStayDynamic(): void {
+        this.assertEquals("string", Tools.pick("s"));
+        this.assertEquals("int", Tools.pick(1));
+        this.assertEquals(8, Tools.twice(4));
+        this.assertEquals(101, await Tools.later(1));
+        this.assertEquals("static magic nothing", Tools.nothing(1));
+    }
+
+    @test
+    func argumentErrors(): void {
+        any wrong = "w";
+        try {
+            Tools.inc(wrong);
+            this.fail("expected a TypeError");
+        } catch (TypeError e) {
+            this.assertEquals("Tools.inc expects int for parameter 'x', got string", e.message);
+        }
+    }
+
+    @test
+    func classDeclaredLaterInTheFile(): void {
+        this.assertEquals(12, early());
+    }
+}
+
+class Later {
+    static func make(int x): int { return x * 3; }
+}

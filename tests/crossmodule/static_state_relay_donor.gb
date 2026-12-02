@@ -1,0 +1,8 @@
+module static_state_relay_donor;
+import static_state_donor as donor;
+
+export func relay(int n): int {
+    donor.Ledger.note(n: n);
+    donor.Ledger(n: n);
+    return donor.bump(n: n);
+}

@@ -1,0 +1,19 @@
+/**
+ * @title Modules sharing an import
+ * @summary Two modules that import the same module, one qualified and one
+ *          through from-import, both see its class and its exported alias.
+ */
+import test;
+import shared_analysis_leaf_donor as leaf;
+import shared_analysis_left_donor as left;
+import shared_analysis_right_donor as right;
+
+class SharedAnalysisCrossModuleTest extends test.Test {
+    @test
+    func bothImportersUseTheSharedModule(): void {
+        let c = left.start();
+        this.assertEquals(3, left.step(c, 2));
+        this.assertEquals(13, right.twice(c, 5));
+        this.assertTrue(c instanceof leaf.Counter);
+    }
+}

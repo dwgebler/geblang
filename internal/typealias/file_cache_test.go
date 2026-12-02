@@ -50,3 +50,24 @@ func TestFileLookupHonoursCleanRequirement(t *testing.T) {
 		t.Fatalf("lenient lookup: %q %v", target, ok)
 	}
 }
+
+func TestExportedFromFileFindsAliasesByTokenNotText(t *testing.T) {
+	dir := t.TempDir()
+	cases := map[string]string{
+		"commented.gb": "module commented;\nexport /* note */ type Id = int;\n",
+		"textonly.gb":  "module textonly;\n# export type Id = int;\nlet s = \"export type Id = int\";\nexport func id(): int { return 1; }\n",
+	}
+	for name, src := range cases {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(src), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	aliases, _, clean, err := ExportedFromFile(filepath.Join(dir, "commented.gb"), "commented")
+	if err != nil || !clean || aliases["Id"] != "int" {
+		t.Fatalf("alias behind a comment: %v %v %v", aliases, clean, err)
+	}
+	aliases, _, clean, err = ExportedFromFile(filepath.Join(dir, "textonly.gb"), "textonly")
+	if err != nil || !clean || len(aliases) != 0 {
+		t.Fatalf("alias text in a comment or string: %v %v %v", aliases, clean, err)
+	}
+}

@@ -466,14 +466,14 @@ func (e *Evaluator) assertThrowsOfImpl(args []runtime.Value) (runtime.Value, err
 	}
 	_, err = e.applyFunction(fn, nil)
 	if err == nil {
-		return nil, fmt.Errorf("expected callable to throw %s, but it returned normally", expectedClass)
+		return nil, runtime.AssertionFailure("expected callable to throw %s, but it returned normally", expectedClass)
 	}
 	actualClass := extractErrorClass(err)
 	if !e.errorTypeMatches(actualClass, expectedClass) {
-		return nil, fmt.Errorf("expected %s, got %s", expectedClass, err.Error())
+		return nil, runtime.AssertionFailure("expected %s, got %s", expectedClass, err.Error())
 	}
 	if expectedSub != "" && !strings.Contains(err.Error(), expectedSub) {
-		return nil, fmt.Errorf("expected error containing %q, got %q", expectedSub, err.Error())
+		return nil, runtime.AssertionFailure("expected error containing %q, got %q", expectedSub, err.Error())
 	}
 	return runtime.Null{}, nil
 }
@@ -525,10 +525,10 @@ func (e *Evaluator) assertThrowsImpl(args []runtime.Value) (runtime.Value, error
 	}
 	_, err := e.applyFunction(fn, nil)
 	if err == nil {
-		return nil, fmt.Errorf("expected callable to throw, but it returned normally")
+		return nil, runtime.AssertionFailure("expected callable to throw, but it returned normally")
 	}
 	if expectedSub != "" && !strings.Contains(err.Error(), expectedSub) {
-		return nil, fmt.Errorf("expected error containing %q, got %q", expectedSub, err.Error())
+		return nil, runtime.AssertionFailure("expected error containing %q, got %q", expectedSub, err.Error())
 	}
 	return runtime.Null{}, nil
 }

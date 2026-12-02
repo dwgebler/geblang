@@ -1,0 +1,73 @@
+/**
+ * @title Enum method values
+ * @summary Reading a method off an enum variant binds it to the variant,
+ * for own methods, interface defaults, async and generator methods, and the
+ * value works in every call context.
+ */
+import test;
+
+interface Shaped {
+    func label(): string;
+
+    func describe(string prefix = "a"): string { return prefix + " " + this.label(); }
+}
+
+enum Shape implements Shaped {
+    Circle, Square;
+
+    func label(): string { return this.variant; }
+
+    func scaled(int size, int factor = 2): int { return size * factor; }
+
+    async func later(int n): int { return n * 10; }
+
+    func count(int n): int {
+        for (i in 0..<n) {
+            yield i;
+        }
+    }
+}
+
+func apply(callable f, any x): any { return f(x); }
+
+class EnumMethodValuesTest extends test.Test {
+    @test
+    func ownMethodValues(): void {
+        let scaled = Shape.Circle.scaled;
+        this.assertEquals("<func scaled>", "${scaled}");
+        this.assertEquals("func", typeof(scaled));
+        this.assertEquals(6, scaled(3));
+        this.assertEquals(12, scaled(factor: 4, size: 3));
+    }
+
+    @test
+    func defaultMethodValues(): void {
+        let describe = Shape.Square.describe;
+        this.assertEquals("a Square", describe());
+        this.assertEquals("one Square", describe(prefix: "one"));
+    }
+
+    @test
+    func valuesInEveryCallContext(): void {
+        this.assertEquals([2, 4], [1, 2].map(Shape.Square.scaled));
+        this.assertEquals("the Circle", apply(Shape.Circle.describe, "the"));
+        let later = Shape.Circle.later;
+        this.assertEquals(40, await later(4));
+        let count = Shape.Circle.count;
+        let seen = [];
+        for (v in count(3)) {
+            seen.push(v);
+        }
+        this.assertEquals([0, 1, 2], seen);
+    }
+
+    @test
+    func unknownNamesStillFail(): void {
+        try {
+            let missing = Shape.Circle.nope;
+            this.fail("expected a RuntimeError");
+        } catch (RuntimeError e) {
+            this.assertEquals("enum variant Shape.Circle has no field nope", e.message);
+        }
+    }
+}

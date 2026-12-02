@@ -1,0 +1,318 @@
+module engine_decisions_probe;
+import async;
+import async.http as ahttp;
+import async.sync as sync;
+import async.channel as channel;
+import http;
+import http as aliasHttp;
+import io;
+import metrics;
+import reflect;
+import store;
+import engine_decisions_donor;
+
+func require(bool condition, string message): void {
+    if (!condition) {
+        throw AssertionError(message);
+    }
+}
+
+export func floating(float | string value): string {
+    return "${typeof(value)}";
+}
+
+export func exact(decimal | string value): string {
+    return "${typeof(value)}";
+}
+
+export func integer(int | float | string value): string {
+    return "${typeof(value)}";
+}
+
+func preferInteger(float | string value): string {
+    return "float";
+}
+
+func preferInteger(int | string value): string {
+    return "int";
+}
+
+func competing(float | string value): string {
+    return "float";
+}
+
+func competing(decimal | string value): string {
+    return "decimal";
+}
+
+func ambiguous(float | decimal value): string {
+    return "unexpected";
+}
+
+func leaf(float | string value, int tag): void {}
+
+func leaf(float | string value, bool tag): void {}
+
+func nestedMask(int | string value): bool {
+    int number = 7;
+    int tag = 0;
+    let next = leaf;
+    try {
+        next(value: number, tag: tag);
+    } catch (Error error) {
+        return true;
+    }
+    return false;
+}
+
+func nestedMask(float | string value): bool {
+    return false;
+}
+
+class UnionBase {
+    func value(float | string value): string {
+        return "${typeof(value)}";
+    }
+    static func exactValue(decimal | string value): string {
+        return "${typeof(value)}";
+    }
+}
+
+class GenericUnion<T> {
+    func choose(T | string value): string {
+        return "${typeof(value)}";
+    }
+}
+
+class BoundUnion extends GenericUnion<float> {}
+
+class UnionChild extends UnionBase {
+    func own(decimal | string value): string {
+        return "${typeof(value)}";
+    }
+}
+
+func identity<T>(T value): T {
+    return value;
+}
+
+func accept(int value): int {
+    return value;
+}
+
+func forward(callable next): callable {
+    return func(int value): int { return next(value); };
+}
+
+@forward
+func decoratedIdentity(int value): int {
+    return value;
+}
+
+func cancelWait(callable wait): void {
+    let entered = channel.Channel<bool>(1);
+    let finished = channel.Channel<string>(1);
+    let waiter = async.run(func(): void {
+        entered.send(true);
+        try {
+            wait();
+            finished.send("acquired");
+        } catch (CancelledError error) {
+            finished.send("cancelled");
+        }
+    });
+    entered.recv();
+    async.cancel(waiter);
+    require(finished.recv() == "cancelled", "wait must stop on cancellation");
+    try {
+        await waiter;
+    } catch (CancelledError error) {}
+}
+
+export func verify(): void {
+    require(accept(identity(1)) == 1, "nested generic call");
+    require(accept(decoratedIdentity(2)) == 2, "nested decorated call");
+    require(
+        [1, 2].reduce(initial: 0, func(int a, int b): int { return a + b; }) == 3,
+        "mixed callback arguments"
+    );
+    require(floating(5) == "float", "float union literal");
+    require(exact(5) == "decimal", "decimal union literal");
+    require(integer(5) == "int", "int union preference");
+    require(floating(value: 5) == "float", "named float union literal");
+    require(BoundUnion().choose(5) == "float", "inherited bound generic union");
+    require(BoundUnion().choose(value: 5) == "float", "named inherited bound generic union");
+    require(GenericUnion<decimal>().choose(value: 5) == "decimal", "named own generic union");
+    let boundMethod = BoundUnion().choose;
+    require(boundMethod(value: 5) == "float", "named bound method union");
+    require(preferInteger(value: 5) == "int", "named int overload preference");
+    let overloaded = preferInteger;
+    require(overloaded(value: 5) == "int", "dynamic named int overload preference");
+    let maskBoundary = nestedMask;
+    require(maskBoundary(value: 5), "outer literal metadata must not convert nested variables");
+    let unionRejected = false;
+    let competingValue = competing;
+    try {
+        competingValue(value: 5);
+    } catch (Error error) {
+        unionRejected = true;
+    }
+    require(unionRejected, "competing numeric union overloads remain ambiguous");
+    unionRejected = false;
+    let ambiguousValue = ambiguous;
+    try {
+        ambiguousValue(5);
+    } catch (Error error) {
+        unionRejected = true;
+    }
+    require(unionRejected, "two numeric alternatives require an explicit cast");
+    require(ambiguousValue(5 as float) == "unexpected", "explicit numeric cast");
+    unionRejected = false;
+    let integerVariable = 5;
+    let floatingValue = floating;
+    try {
+        floatingValue(integerVariable);
+    } catch (Error error) {
+        unionRejected = true;
+    }
+    require(unionRejected, "integer variables retain their type");
+    let child = UnionChild();
+    require(child.value(5) == "float", "inherited union method");
+    require(child.own(5) == "decimal", "own union method");
+    require(UnionChild.exactValue(5) == "decimal", "inherited static union method");
+    let dynamic = floating;
+    require(dynamic(5) == "float", "bound function union literal");
+
+    let mutex = sync.Mutex();
+    mutex.lock();
+    cancelWait(func(): void {
+        mutex.lock();
+    });
+    mutex.unlock();
+    require(mutex.tryLock(), "cancelled mutex waiter must not acquire later");
+    mutex.unlock();
+    let rw = sync.RWMutex();
+    rw.lock();
+    cancelWait(func(): void {
+        rw.rlock();
+    });
+    cancelWait(func(): void {
+        rw.lock();
+    });
+    rw.unlock();
+    require(rw.tryLock(), "cancelled RWMutex waiters must not acquire later");
+    rw.unlock();
+    let group = sync.WaitGroup();
+    group.add(1);
+    cancelWait(func(): void {
+        group.wait();
+    });
+    group.done();
+    group.wait();
+    group.add(1);
+    group.done();
+    group.wait();
+
+    let visits = store.Store();
+    let server = http.listen("127.0.0.1:0", func(dict<string, any> request): dict<string, any> {
+        if (request["path"] == "/redirect") {
+            return {
+                "status": 302,
+                "headers": {"Location": "/done", "X-Redirect": "yes"},
+                "body": "redirect body",
+            };
+        }
+        visits.incr("destination");
+        return {"status": 200, "body": "destination"};
+    });
+    defer http.close(server);
+    string url = "http://" + http.serverAddr(server) + "/redirect";
+    let first = http.requestWithOptions({"url": url, "followRedirects": false});
+    require(first.status() == 302 && first.text() == "redirect body", "first redirect response");
+    require(first.header("Location") == "/done", "redirect location header");
+    require(visits.get("destination") == null, "destination must not receive disabled redirects");
+    require(http.get(url).status() == 200, "default follows redirects");
+    let client = http.newClient({"followRedirects": false});
+    require(client.get(url).status() == 302, "client redirect default");
+    require(
+        client.request({"url": url, "timeoutMs": 5000}).status() == 302,
+        "timeout preserves redirect policy"
+    );
+    require(
+        client.request({"url": url, "followRedirects": true}).status() == 200,
+        "per-call override"
+    );
+    require(client.get(url).status() == 302, "override does not mutate client");
+    let response = await ahttp.requestWithOptions({"url": url, "followRedirects": false});
+    require(response.status() == 302, "async redirect behavior");
+    let streamed = http.requestStream({"url": url, "followRedirects": false});
+    require(streamed.status() == 302, "stream redirect behavior");
+    streamed.close();
+    bool rejected = false;
+    try {
+        http.newClient({"followRedirects": 1});
+    } catch (Error error) {
+        rejected = true;
+    }
+    require(rejected, "non-boolean redirect option");
+
+    metrics.reset();
+    metrics.inc("http.latency_ms");
+    bool invalid = false;
+    try {
+        metrics.toPrometheus();
+    } catch (ValueError error) {
+        invalid = error.message.contains("http.latency_ms");
+    }
+    require(invalid, "Prometheus must reject invalid metric names");
+    require(metrics.get("http.latency_ms") == 1, "export preserves metric data");
+    metrics.reset();
+    metrics.inc("http_latency_ms");
+    require(metrics.toPrometheus().contains("http_latency_ms"), "valid Prometheus metric name");
+    metrics.reset();
+
+    string failure = "";
+    try {
+        reflect.function("http.Request");
+    } catch (Error error) {
+        failure = error.message;
+    }
+    require(
+        failure == 'reflect.function "http.Request" is class, not function',
+        "reflection error includes requested name"
+    );
+    let requested = "http.Request";
+    failure = "";
+    try {
+        reflect.function(requested);
+    } catch (Error error) {
+        failure = error.message;
+    }
+    require(
+        failure == 'reflect.function "http.Request" is class, not function',
+        "dynamic reflection name"
+    );
+    failure = "";
+    try {
+        reflect.function("aliasHttp.Request");
+    } catch (Error error) {
+        failure = error.message;
+    }
+    require(
+        failure == 'reflect.function "aliasHttp.Request" is class, not function',
+        "reflection alias name"
+    );
+    for (name in ["engine_decisions_donor.selfReference", "engine_decisions_donor.otherReference"]) {
+        failure = "";
+        try {
+            reflect.function(name);
+        } catch (Error error) {
+            failure = error.message;
+        }
+        require(
+            failure == 'reflect.function "' + name + '" is string, not function',
+            "exported strings are values"
+        );
+    }
+    io.println("engine-decisions-ok");
+}

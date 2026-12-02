@@ -1,0 +1,44 @@
+/**
+ * @title Imported calls report a missing argument before an argument's type
+ * @summary Writing an imported class's decorated field, its static field, a
+ * local subclass's inherited field, a local field decorated with an imported
+ * function, or calling an imported function or bound method through any
+ * reports the missing argument when the call also passes a mistyped one.
+ */
+import test;
+import decorator_call_arity_order_donor as donor;
+from decorator_call_arity_order_donor import labelled;
+
+class Branch extends donor.Ledger {
+    @labelled
+    int local;
+}
+
+func failure(any fn): string {
+    try {
+        fn();
+    } catch (Error e) {
+        return "${typeof(e)}: ${e.message}";
+    }
+    return "no error";
+}
+
+class DecoratorCallArityOrderCrossmoduleTest extends test.Test {
+    @test
+    func importedFieldWrites(): void {
+        donor.Ledger l = donor.Ledger();
+        Branch b = Branch();
+        this.assertEquals("RuntimeError: labelled missing argument v", failure(() => { l.amount = 5; }));
+        this.assertEquals("RuntimeError: labelled missing argument v", failure(() => { b.amount = 5; }));
+        this.assertEquals("RuntimeError: labelled missing argument v", failure(() => { b.local = 5; }));
+        this.assertEquals("RuntimeError: labelled missing argument v", failure(() => { donor.Ledger.total = 5; }));
+    }
+
+    @test
+    func importedDynamicCalls(): void {
+        any direct = labelled;
+        any bound = Branch().take;
+        this.assertEquals("RuntimeError: labelled missing argument v", failure(() => direct(5)));
+        this.assertEquals("RuntimeError: Ledger.take missing argument v", failure(() => bound(5)));
+    }
+}

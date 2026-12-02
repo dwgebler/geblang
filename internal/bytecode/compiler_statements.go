@@ -6,6 +6,7 @@ import (
 	argbinding "geblang/internal/binding"
 	"geblang/internal/runtime"
 	"maps"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -88,7 +89,12 @@ func (c *Compiler) compileStatement(stmt ast.Statement) error {
 			return err
 		}
 		if decl, ok := stmt.Statement.(*ast.DeclarationStatement); ok && decl.Name != nil {
-			c.chunk.Exports = append(c.chunk.Exports, ExportInfo{Name: decl.Name.Value, Slot: c.globalSlot(decl.Name.Value), FunctionIndex: -1, ClassIndex: -1, InterfaceIndex: -1})
+			c.chunk.Exports = append(c.chunk.Exports, ExportInfo{Name: decl.Name.Value, Slot: c.globalSlot(decl.Name.Value), FunctionIndex: -1, ClassIndex: -1, InterfaceIndex: -1, Variable: decl.Kind != "const"})
+		}
+		if ds, ok := stmt.Statement.(*ast.DestructuringStatement); ok && ds.Define {
+			for _, name := range ds.Names {
+				c.chunk.Exports = append(c.chunk.Exports, ExportInfo{Name: name.Value, Slot: c.globalSlot(name.Value), FunctionIndex: -1, ClassIndex: -1, InterfaceIndex: -1, Variable: !ds.Const})
+			}
 		}
 		if fn, ok := stmt.Statement.(*ast.FunctionStatement); ok && fn.Name != nil {
 			indices := c.funcs[strings.ToLower(fn.Name.Value)]
@@ -447,6 +453,9 @@ func (c *Compiler) compileDestructuringStatement(stmt *ast.DestructuringStatemen
 			c.emitAt(OpConstant, stmt.Token.Line, stmt.Token.Column, keyConst)
 		}
 		c.emitAt(OpIndex, stmt.Token.Line, stmt.Token.Column)
+		if stmt.Const {
+			c.emitAt(OpShallowFreeze, stmt.Token.Line, stmt.Token.Column)
+		}
 		if stmt.Define {
 			if err := c.checkLocalDeclaration(name.Value, false); err != nil {
 				return err
@@ -608,6 +617,9 @@ func (c *Compiler) compileFunction(stmt *ast.FunctionStatement, name string, rec
 }
 
 func (c *Compiler) currentClassTypeParams() []string {
+	if c.defaultOwner != nil {
+		return typeParameterNames(c.defaultOwner.Generics)
+	}
 	if len(c.classStack) == 0 {
 		return nil
 	}
@@ -618,7 +630,42 @@ func (c *Compiler) currentClassTypeParams() []string {
 	return c.chunk.Classes[classIndex].TypeParameters
 }
 
+// castClassTypeParams lists the enclosing class's type parameters named in a cast target; unbound (a raw instance) they cast as any.
+func (c *Compiler) castClassTypeParams(ref *ast.TypeRef) string {
+	classParams := c.currentClassTypeParams()
+	if len(classParams) == 0 {
+		return ""
+	}
+	var own []string
+	if idx := c.currentFuncIndex; idx >= 0 && int(idx) < len(c.chunk.Functions) {
+		own = c.chunk.Functions[idx].TypeParameters
+		if n := len(own) - len(classParams); n >= 0 && slices.Equal(own[n:], classParams) {
+			own = own[:n]
+		}
+	}
+	var names []string
+	var walk func(*ast.TypeRef)
+	walk = func(ref *ast.TypeRef) {
+		if ref == nil {
+			return
+		}
+		if slices.Contains(classParams, ref.Name) && !slices.Contains(own, ref.Name) && !slices.Contains(names, ref.Name) {
+			names = append(names, ref.Name)
+		}
+		walk(ref.Left)
+		walk(ref.Right)
+		for _, arg := range ref.Arguments {
+			walk(arg)
+		}
+	}
+	walk(ref)
+	return strings.Join(names, ",")
+}
+
 func (c *Compiler) currentClassTypeParamConstraintExprs() []string {
+	if c.defaultOwner != nil {
+		return typeParamConstraintExprs(c.defaultOwner.Generics)
+	}
 	if len(c.classStack) == 0 {
 		return nil
 	}
@@ -780,6 +827,10 @@ func (c *Compiler) compileFunctionWithPrologue(stmt *ast.FunctionStatement, name
 		defaultConstants = append(defaultConstants, defaultIndex)
 	}
 	c.chunk.Functions[index].TypeParameters = allTypeParams
+	if c.defaultOwner != nil && receiverName != "" {
+		c.chunk.Functions[index].DefaultOwner = c.defaultOwner.Name.Value
+		c.chunk.Functions[index].DefaultTypeParams = typeParameterNames(c.defaultOwner.Generics)
+	}
 	c.chunk.Functions[index].TypeParamConstraintExprs = allTypeParamConstraintExprs
 	c.chunk.Functions[index].Doc = stmt.Doc
 	c.chunk.Functions[index].Entry = entry
@@ -866,6 +917,10 @@ func (c *Compiler) compileFunctionWithPrologue(stmt *ast.FunctionStatement, name
 	c.returnTypes = c.returnTypes[:len(c.returnTypes)-1]
 	c.popScope()
 	c.patchJump(skipJump)
+	if c.inFunc == 0 && receiverName == "" && !strings.Contains(name, ".") && len(c.chunk.Functions[index].Decorators) > 0 {
+		c.chunk.Functions[index].SourceOrderDecorated = true
+		c.emitAt(OpDecorateFunction, stmt.Token.Line, stmt.Token.Column, index)
+	}
 	if nestedStatement {
 		operands := []int64{index, int64(len(captures))}
 		for _, capture := range captures {
@@ -1563,6 +1618,8 @@ func (c *Compiler) compileBlock(block *ast.BlockStatement) error {
 }
 
 func (c *Compiler) compileMatchExpression(expr *ast.MatchExpression) error {
+	mark := c.takeBranchMark()
+	expected := c.currentExpectedType()
 	c.pushScope()
 	defer c.popScope()
 	if err := c.compileExpression(expr.Expr); err != nil {
@@ -1580,9 +1637,12 @@ func (c *Compiler) compileMatchExpression(expr *ast.MatchExpression) error {
 		}
 		if matchCase.Value == nil {
 			c.emitConstant(runtime.Null{}, matchCase.Token.Line, matchCase.Token.Column)
-		} else if err := c.compileExpression(matchCase.Value); err != nil {
-			c.popScope()
-			return err
+		} else {
+			c.literalMark = mark
+			if err := c.compileExpressionWithExpected(matchCase.Value, expected); err != nil {
+				c.popScope()
+				return err
+			}
 		}
 		c.popScope()
 		endJumps = append(endJumps, c.emitJump(OpJump, matchCase.Token.Line, matchCase.Token.Column))
@@ -1630,8 +1690,7 @@ func (c *Compiler) compileMatchCaseCondition(valueSlot int64, matchCase ast.Matc
 		c.emitConstant(runtime.String{Value: typeName}, line, col)
 		c.emitAt(OpInstanceOf, line, col)
 	case matchCase.Type != nil:
-		c.emitConstant(runtime.String{Value: matchCase.Type.String()}, line, col)
-		c.emitAt(OpInstanceOf, line, col)
+		c.emitInstanceofTarget(matchCase.Type.String(), matchCase.Type, line, col)
 	case matchCase.ListPattern != nil:
 		c.emitAt(OpMatchListShape, line, col, int64(len(matchCase.ListPattern.Bindings)))
 	case matchCase.Pattern != nil:
@@ -1700,8 +1759,7 @@ func (c *Compiler) compileMatchCaseCondition(valueSlot int64, matchCase ast.Matc
 			c.emitConstant(runtime.SmallInt{Value: int64(i)}, line, col)
 			c.emitAt(OpIndex, line, col)
 			if binding.Type != nil {
-				c.emitConstant(runtime.String{Value: binding.Type.Name}, line, col)
-				c.emitAt(OpInstanceOf, line, col)
+				c.emitInstanceofTarget(binding.Type.String(), binding.Type, line, col)
 				nextJumps = append(nextJumps, c.emitJump(OpJumpIfFalse, line, col))
 				if !isWildcard {
 					c.emitAt(OpGetLocal, line, col, valueSlot)

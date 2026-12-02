@@ -54,23 +54,23 @@ func TestShowBigInt(t *testing.T) {
 }
 
 func TestShowList(t *testing.T) {
-	if got := Show([]int64{1, 2, 3}); got != "[1, 2, 3]" {
+	if got := Show(NewList([]int64{1, 2, 3})); got != "[1, 2, 3]" {
 		t.Errorf("got %q", got)
 	}
-	if got := Show([][]int64{{1, 2}, {3, 4}}); got != "[[1, 2], [3, 4]]" {
+	if got := Show(NewList([]*List[int64]{NewList([]int64{1, 2}), NewList([]int64{3, 4})})); got != "[[1, 2], [3, 4]]" {
 		t.Errorf("got %q", got)
 	}
 }
 
 func TestShowNestedStringsQuoted(t *testing.T) {
-	if got := Show([]string{"a", "b"}); got != `["a", "b"]` {
+	if got := Show(NewList([]string{"a", "b"})); got != `["a", "b"]` {
 		t.Errorf("got %q", got)
 	}
 	// A bare string at top level is unquoted; quoted only when nested.
 	if got := Show("a"); got != "a" {
 		t.Errorf("got %q", got)
 	}
-	if got := Show([]string{"with \"q\""}); got != `["with \"q\""]` {
+	if got := Show(NewList([]string{"with \"q\""})); got != `["with \"q\""]` {
 		t.Errorf("got %q", got)
 	}
 }
@@ -91,8 +91,8 @@ func TestShowDict(t *testing.T) {
 }
 
 func TestShowDictNested(t *testing.T) {
-	d := NewOrderedDict[string, []string]()
-	d.Set("tags", []string{"x", "y"})
+	d := NewOrderedDict[string, *List[string]]()
+	d.Set("tags", NewList([]string{"x", "y"}))
 	if got := Show(d); got != `{"tags": ["x", "y"]}` {
 		t.Errorf("got %q", got)
 	}
@@ -101,7 +101,7 @@ func TestShowDictNested(t *testing.T) {
 func TestShowDictInList(t *testing.T) {
 	d := NewOrderedDict[string, int64]()
 	d.Set("a", 1)
-	if got := Show([]any{d}); got != `[{"a": 1}]` {
+	if got := Show(NewList([]any{d})); got != `[{"a": 1}]` {
 		t.Errorf("got %q", got)
 	}
 }
@@ -130,7 +130,7 @@ func TestShowInstanceTopLevelUsesDunder(t *testing.T) {
 }
 
 func TestShowInstanceNestedNoDunder(t *testing.T) {
-	if got := Show([]any{&showStringer{n: "bob"}}); got != "[<showStringer>]" {
+	if got := Show(NewList([]any{&showStringer{n: "bob"}})); got != "[<showStringer>]" {
 		t.Errorf("got %q", got)
 	}
 }
@@ -161,7 +161,7 @@ func TestShowEnumUsesStringer(t *testing.T) {
 		t.Errorf("got %q", got)
 	}
 	// An enum nested in a container also renders via its Stringer.
-	if got := Show([]any{showEnum(0)}); got != "[E.V]" {
+	if got := Show(NewList([]any{showEnum(0)})); got != "[E.V]" {
 		t.Errorf("got %q", got)
 	}
 }

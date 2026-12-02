@@ -1,0 +1,40 @@
+/**
+ * @title Unknown fields on imported classes report one message
+ * @summary Reading, writing, compound-assigning or incrementing a missing
+ *          field on an imported class, a local subclass of it, or from the
+ *          donor's own code raises "C has no field name".
+ */
+import test;
+import unknown_field_message_donor as donor;
+
+class LocalRemote extends donor.Remote {}
+
+func failure(any fn): string {
+    try {
+        fn();
+    } catch (RuntimeError e) {
+        return e.message;
+    }
+    return "no error";
+}
+
+class UnknownFieldMessageCrossmoduleTest extends test.Test {
+    @test
+    func importedInstances(): void {
+        any r = donor.Remote();
+        this.assertEquals("Remote has no field nope", failure(() => r.nope));
+        this.assertEquals("Remote has no field nope", failure(() => { r.nope = 1; }));
+        this.assertEquals("Remote has no field nope", failure(() => { r.nope *= 2; }));
+        this.assertEquals("Remote has no field nope", failure(() => { r.nope++; }));
+        this.assertEquals("Remote has no field zip", failure(() => { donor.Remote().poke(); }));
+    }
+
+    @test
+    func localSubclassesOfImportedClasses(): void {
+        any l = LocalRemote();
+        this.assertEquals("LocalRemote has no field nope", failure(() => l.nope));
+        this.assertEquals("LocalRemote has no field nope", failure(() => { l.nope -= 1; }));
+        this.assertEquals("LocalRemote has no field nope", failure(() => donor.readOn(l)));
+        this.assertEquals("LocalRemote has no field zip", failure(() => { LocalRemote().poke(); }));
+    }
+}

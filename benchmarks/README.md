@@ -45,3 +45,16 @@ workload, not a regression in the benchmarks themselves.
 The numbers are intended for local comparison and regression tracking. They are
 not official cross-language rankings: CPU model, OS, Go version, PHP/Python/
 Node version, warm cache state, and benchmark shape all matter.
+
+## Startup
+
+`benchmarks/startup/run.sh` times process startup for two programs: `hello`
+(one native import) and `imports` (seven stdlib imports, native and source).
+Cold runs clear the bytecode cache before every timed run, so they include
+parsing, analysis and compilation of every module; warm runs load cached
+bytecode.
+
+```sh
+GEBLANG_BIN=./geblang benchmarks/startup/run.sh --repeats 15
+GEBLANG_BIN=./geblang benchmarks/startup/run.sh --case imports --mode cold
+```

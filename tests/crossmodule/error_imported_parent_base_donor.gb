@@ -1,0 +1,24 @@
+module error_imported_parent_base_donor;
+
+export let calls = [];
+
+export class Base extends RuntimeError {}
+
+export class WithCtor extends Error {
+    func WithCtor() {
+        calls.push("WithCtor");
+        parent("base default");
+    }
+}
+
+export class WithField extends Error {
+    int code = 9;
+}
+
+export class Arg extends Error {
+    int code;
+    func Arg(int code, string m) {
+        parent(m);
+        this.code = code;
+    }
+}

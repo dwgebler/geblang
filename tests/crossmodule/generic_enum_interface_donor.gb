@@ -1,0 +1,35 @@
+module generic_enum_interface_donor;
+
+export interface Source<T> {
+    func take(): T;
+
+    func both(): list<T> {
+        return [this.take(), this.take()];
+    }
+
+    func fits(T value): bool {
+        return value instanceof T;
+    }
+}
+
+export interface Named<A> extends Source<A> {}
+
+export enum Digit implements Source<int> {
+    One, Two;
+
+    func take(): int {
+        return 1;
+    }
+}
+
+export enum Word implements Named<string> {
+    Hi;
+
+    func take(): string {
+        return "hi";
+    }
+}
+
+export func dyn(any v): any {
+    return v;
+}

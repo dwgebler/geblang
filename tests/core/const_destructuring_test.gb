@@ -1,0 +1,96 @@
+/**
+ * @title const destructuring
+ * @summary Names bound by a const destructuring are constants (reassigning
+ * them is a compile error, see tests/check) whose collection values are
+ * frozen like a plain const; inner non-const bindings may shadow them.
+ */
+import test;
+
+const [ITEMS, META] = [[1, 2], {"k": 1}];
+const {LIMIT} = {"LIMIT": 10};
+const PAIR, COUNT = [5, 6], 2;
+
+func shadowInFunction(): int {
+    let LIMIT = 1;
+    LIMIT += 4;
+    LIMIT++;
+    return LIMIT;
+}
+
+func localFrozen(): string {
+    const {tags} = {"tags": ["a"]};
+    try {
+        tags.push("b");
+    } catch (Error e) {
+        return e.message;
+    }
+    return "mutated";
+}
+
+class Holder {
+    func shadowInMethod(): int {
+        int COUNT = 7;
+        COUNT -= 1;
+        return COUNT;
+    }
+
+    func frozenInMethod(): string {
+        const [xs, n] = [[0], 1];
+        try {
+            xs.push(n);
+        } catch (Error e) {
+            return e.message;
+        }
+        return "mutated";
+    }
+}
+
+class SubHolder extends Holder {}
+
+class ConstDestructuringTest extends test.Test {
+    @test
+    func valuesAreBound(): void {
+        this.assertEquals([1, 2], ITEMS);
+        this.assertEquals({"k": 1}, META);
+        this.assertEquals(10, LIMIT);
+        this.assertEquals([5, 6], PAIR);
+        this.assertEquals(2, COUNT);
+    }
+
+    @test
+    func collectionValuesAreFrozen(): void {
+        this.assertThrows(func(): void { ITEMS.push(3); });
+        this.assertThrows(func(): void { META["z"] = 2; });
+        this.assertThrows(func(): void { PAIR.push(7); });
+        this.assertEquals([1, 2], ITEMS);
+        this.assertEquals("cannot modify frozen list", localFrozen());
+        this.assertEquals("cannot modify frozen list", Holder().frozenInMethod());
+        this.assertEquals("cannot modify frozen list", SubHolder().frozenInMethod());
+    }
+
+    @test
+    func letDestructuringStaysMutable(): void {
+        let [xs, n] = [[1], 2];
+        xs.push(n);
+        n = 5;
+        this.assertEquals([1, 2], xs);
+        this.assertEquals(5, n);
+    }
+
+    @test
+    func shadowsAreAssignable(): void {
+        this.assertEquals(6, shadowInFunction());
+        this.assertEquals(6, Holder().shadowInMethod());
+        this.assertEquals(6, SubHolder().shadowInMethod());
+        let inner = func(): int { let COUNT = 4; --COUNT; return COUNT; };
+        this.assertEquals(3, inner());
+        if (true) {
+            let [ITEMS, extra] = [[9], 1];
+            ITEMS.push(extra);
+            this.assertEquals([9, 1], ITEMS);
+        }
+        this.assertEquals(10, LIMIT);
+        this.assertEquals(2, COUNT);
+        this.assertEquals([1, 2], ITEMS);
+    }
+}

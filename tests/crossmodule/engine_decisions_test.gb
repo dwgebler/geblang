@@ -1,0 +1,9 @@
+import test;
+import engine_decisions_probe;
+
+class EngineDecisionsTest extends test.Test {
+    @test
+    func approvedEngineContracts(): void {
+        engine_decisions_probe.verify();
+    }
+}

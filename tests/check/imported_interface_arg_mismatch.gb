@@ -1,0 +1,8 @@
+/**
+ * @category Tests
+ * @summary geblang check MUST flag a value whose class binds an imported
+ *          generic interface to `int` where `Holder<string>` is declared.
+ */
+import donors.generic_holder_donor as gh;
+
+gh.Holder<string> held = gh.IntHolder();

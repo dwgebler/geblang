@@ -1,0 +1,18 @@
+module imported_call_sites_donor;
+
+export func get(int a): int { return a + 1; }
+export func length(): int { return 7; }
+export func ident<T>(T v): T { return v; }
+export func pick(int a): string { return "int"; }
+export func pick(string a): string { return "string"; }
+export int limit = 3;
+func first(int v): int { return v + 100; }
+func second(int v): int { return v + 200; }
+export any handler = first;
+export func swapHandler(): void { handler = second; }
+
+export class Box {
+    int v;
+    func Box(int v) { this.v = v; }
+    func get(int x): int { return this.v + x; }
+}

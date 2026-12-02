@@ -109,14 +109,13 @@ func lowerListSort(l *Lowerer, sel *ast.SelectorExpression, ty *types.Type, args
 // lowerListSorted returns a sorted copy, leaving the receiver untouched; only ordered element types are supported without a comparator.
 func lowerListSorted(l *Lowerer, sel *ast.SelectorExpression, ty *types.Type, args []ast.CallArgument) bool {
 	if len(args) == 1 && !args[0].Spread && args[0].Name == nil {
-		l.Module.AddImport("slices")
 		l.Module.AddImport(types.OrderedDictImport)
 		elemGo := types.ToGo(ty.Elem, l.Module.IntMode)
-		l.w.WriteString("func() []" + elemGo.Source + " { __c := slices.Clone(")
+		l.w.WriteString("transpilert.SortedCmp(")
 		l.lowerExpression(sel.Object)
-		l.w.WriteString("); transpilert.SortInPlaceCmp(&__c, ")
+		l.w.WriteString(", ")
 		l.emitLessFunc(elemGo.Source, args[0].Value)
-		l.w.WriteString("); return __c }()")
+		l.w.WriteString(")")
 		return true
 	}
 	if len(args) != 0 {
@@ -129,28 +128,20 @@ func lowerListSorted(l *Lowerer, sel *ast.SelectorExpression, ty *types.Type, ar
 		l.w.WriteString("nil")
 		return true
 	}
-	l.Module.AddImport("slices")
-	elemGo := types.ToGo(ty.Elem, l.Module.IntMode)
-	l.w.WriteString("func() []")
-	l.w.WriteString(elemGo.Source)
-	l.w.WriteString(" { __c := slices.Clone(")
+	l.Module.AddImport(types.OrderedDictImport)
+	l.w.WriteString("transpilert.ListSorted(")
 	l.lowerExpression(sel.Object)
-	l.w.WriteString("); slices.Sort(__c); return __c }()")
+	l.w.WriteString(")")
 	return true
 }
 
 // lowerListReversed returns a reversed copy, leaving the receiver untouched.
-func lowerListReversed(l *Lowerer, sel *ast.SelectorExpression, ty *types.Type, args []ast.CallArgument) bool {
+func lowerListReversed(l *Lowerer, sel *ast.SelectorExpression, _ *types.Type, args []ast.CallArgument) bool {
 	if len(args) != 0 {
 		return false
 	}
-	l.Module.AddImport("slices")
-	elemGo := types.ToGo(ty.Elem, l.Module.IntMode)
-	l.w.WriteString("func() []")
-	l.w.WriteString(elemGo.Source)
-	l.w.WriteString(" { __c := slices.Clone(")
 	l.lowerExpression(sel.Object)
-	l.w.WriteString("); slices.Reverse(__c); return __c }()")
+	l.w.WriteString(".Reversed()")
 	return true
 }
 
@@ -165,7 +156,7 @@ func lowerListJoin(l *Lowerer, sel *ast.SelectorExpression, ty *types.Type, args
 		l.Module.AddImport("strings")
 		l.w.WriteString("strings.Join(")
 		l.lowerExpression(sel.Object)
-		l.w.WriteString(", ")
+		l.w.WriteString(".Items(), ")
 		l.lowerExpression(args[0].Value)
 		l.w.WriteString(")")
 		return true
@@ -179,9 +170,7 @@ func lowerListJoin(l *Lowerer, sel *ast.SelectorExpression, ty *types.Type, args
 	return true
 }
 
-// lowerListSortCmp lowers sort(comparator)/sortBy(selector). Both mutate in
-// place and return the receiver, so they reuse the addressable-slot guard the
-// other list mutators use; an opaque or parameter receiver hard-fails.
+// lowerListSortCmp lowers sort(comparator)/sortBy(selector); both mutate in place and return the receiver.
 func lowerListSortCmp(l *Lowerer, sel *ast.SelectorExpression, ty *types.Type, args []ast.CallArgument) bool {
 	name := sel.Name.Value
 	if name == "sortBy" {
@@ -190,20 +179,6 @@ func lowerListSortCmp(l *Lowerer, sel *ast.SelectorExpression, ty *types.Type, a
 		}
 	} else if len(args) != 1 {
 		return false
-	}
-	switch l.classifyListReceiver(sel.Object) {
-	case recvParam:
-		l.errAt(sel.Token.Line, sel.Token.Column,
-			"the transpiler cannot mutate a list reached through a parameter; caller-visible mutation is unsupported",
-			"Go passes slice headers by value, so the mutation would not propagate to the caller")
-		l.w.WriteString("nil")
-		return true
-	case recvOpaque:
-		l.errAt(sel.Token.Line, sel.Token.Column,
-			"the transpiler cannot mutate a list reached through a call or complex expression; the receiver has no addressable slot",
-			"assign the list to a local variable first, then mutate it")
-		l.w.WriteString("nil")
-		return true
 	}
 	if name == "sortBy" {
 		l.emitSortBy(sel, ty, args)
@@ -217,7 +192,7 @@ func lowerListSortCmp(l *Lowerer, sel *ast.SelectorExpression, ty *types.Type, a
 // transpilert.SortInPlaceCmp's func(a, b T) bool.
 func (l *Lowerer) emitSortCmp(sel *ast.SelectorExpression, args []ast.CallArgument) {
 	l.Module.AddImport(types.OrderedDictImport)
-	l.w.WriteString("transpilert.SortInPlaceCmp(&")
+	l.w.WriteString("transpilert.SortInPlaceCmp(")
 	l.lowerExpression(sel.Object)
 	l.w.WriteString(", ")
 	l.emitLessFunc(types.ToGo(l.inferExpressionType(sel.Object).Elem, l.Module.IntMode).Source, args[0].Value)
@@ -248,7 +223,7 @@ func (l *Lowerer) emitSortBy(sel *ast.SelectorExpression, _ *types.Type, args []
 	}
 	keyGo := types.ToGo(&types.Type{Kind: keyKind}, l.Module.IntMode)
 	l.Module.AddImport(types.OrderedDictImport)
-	l.w.WriteString("transpilert.SortInPlaceBy(&")
+	l.w.WriteString("transpilert.SortInPlaceBy(")
 	l.lowerExpression(sel.Object)
 	l.w.WriteString(", ")
 	l.lowerExpression(args[0].Value)

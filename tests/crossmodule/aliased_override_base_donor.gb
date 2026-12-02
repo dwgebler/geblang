@@ -1,0 +1,27 @@
+module aliased_override_base_donor;
+
+export class Ctx {}
+
+export interface Named {
+    func name(): string;
+}
+
+export class Thing implements Named {
+    func name(): string {
+        return "thing";
+    }
+}
+
+export class Base {
+    func run(Ctx c): string {
+        return "base";
+    }
+
+    func label(Named n): string {
+        return "base-" + n.name();
+    }
+
+    func go(): string {
+        return this.run(Ctx()) + "/" + this.label(Thing());
+    }
+}

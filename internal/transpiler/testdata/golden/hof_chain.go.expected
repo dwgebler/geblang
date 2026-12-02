@@ -4,10 +4,24 @@ package main
 import (
 	"fmt"
 	"geblang/pkg/transpilert"
+	"os"
 )
 
+func gbUncaught() {
+	r := recover()
+	if r == nil {
+		return
+	}
+	if e, ok := r.(*transpilert.Error); ok {
+		fmt.Fprintln(os.Stderr, e.Render())
+		os.Exit(1)
+	}
+	panic(r)
+}
+
 func main() {
-	xs := []int64{1, 2, 3, 4}
+	defer gbUncaught()
+	xs := transpilert.NewList([]int64{1, 2, 3, 4})
 	doubled := transpilert.Map(xs, func(x int64) int64 {
 		return (x * 2)
 	})
@@ -20,11 +34,11 @@ func main() {
 	fmt.Println(transpilert.Show(transpilert.Map(evens, func(x int64) int64 {
 		return (x + 100)
 	})))
-	sorted := transpilert.SortInPlaceBy(&xs, func(x int64) int64 {
+	sorted := transpilert.SortInPlaceBy(xs, func(x int64) int64 {
 		return (0 - x)
 	}, func(__a, __b int64) bool { return __a < __b }, false)
-	fmt.Println(transpilert.Show(int64(len(sorted))))
-	fmt.Println(transpilert.Show(sorted[0]))
+	fmt.Println(transpilert.Show(int64(sorted.Len())))
+	fmt.Println(transpilert.Show(sorted.At(0)))
 	fmt.Println(transpilert.Show(transpilert.Reduce(transpilert.Filter(transpilert.Map(xs, func(x int64) int64 {
 		return (x * 3)
 	}), func(x int64) bool {

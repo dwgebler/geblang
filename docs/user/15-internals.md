@@ -711,7 +711,9 @@ worker that has returned to a pool.
 A cross-module call writes its dirty global slots back to the loader's
 canonical module record, so a later call observes them. This includes a call
 that throws: the assignments it made before the throw are still written back,
-matching the evaluator's immediate mutation. A synchronous re-entrant call
+matching the evaluator's immediate mutation, whether the call reached the
+module directly, through an inherited method, or as a callback run on a
+wrapper VM. A synchronous re-entrant call
 (host -> module -> callback -> back into the same module, all on one goroutine)
 shares the in-flight worker and so observes the outer call's pending
 assignments. A call into a module whose globals are live on a VM already on
@@ -1083,7 +1085,11 @@ either decodes a cached `.gbc` file (if the source hash matches) or calls
 is called. If compilation fails only because a construct is not yet implemented
 in the compiler, the function falls back to `runEvaluator` (unless `--vm-strict`
 was passed); a genuine static error aborts instead of falling back. `--disable-vm`
-skips the bytecode path entirely.
+skips the bytecode path for execution, but the evaluator still compiles the
+entry program and every module it imports before running them, discarding the
+chunk and rejecting any genuine static error, so both backends refuse the same
+programs. Imported modules go through `loadOrCompileBytecode`, so a warm cache
+makes the check a cache read.
 
 The `--trace-exec` flag writes a one-line note to stderr indicating which path
 (`vm` or `evaluator`) handled the script and, on the evaluator path, the

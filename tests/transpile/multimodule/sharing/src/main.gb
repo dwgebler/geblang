@@ -1,0 +1,26 @@
+import io;
+import sharing.app.store as store;
+
+export func main() {
+    list<int> nums = [1];
+    list<int> same = store.append(nums, 2);
+    same.push(3);
+    io.println(nums);
+
+    list<any> seen = store.widen(nums);
+    seen.push(4);
+    nums.push(5);
+    io.println(nums);
+    io.println(store.seen());
+    try {
+        seen.push("six");
+    } catch (TypeError e) {
+        io.println(e.message);
+    }
+
+    dict<string, int> counts = store.counters();
+    counts["extra"] = 9;
+    io.println(store.counters());
+    store.tagAll(counts);
+    io.println(counts);
+}

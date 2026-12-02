@@ -1,9 +1,8 @@
 # dataframe
 
-Columnar data frames in the Pandas mould (1.19.0): named, typed columns
-with per-column null masks, expression-based filtering and derivation,
-grouping with aggregation, joins, and IO over CSV, JSON records, and
-SQL. Numeric columns bridge to `ndarray` for compute.
+Tables with named, typed columns. Filter rows, calculate columns, group and
+summarize data, or join tables. Read and write CSV, JSON records and SQL;
+convert numeric columns to `ndarray` for array calculations.
 
 ```gb
 import dataframe as df;
@@ -17,9 +16,9 @@ io.println(adults.head(5).toDicts());
 ```
 
 Columns come in four dtypes - `float64`, `int64`, `string`, `bool` -
-each with a null mask, so SQL `NULL`s and blank CSV cells survive round
-trips. Every verb is immutable: it returns a new frame and never
-mutates the receiver (untouched columns are shared, not copied).
+each tracking which values are null, so SQL `NULL`s and blank CSV cells stay
+missing when data is read and written. Transform methods return a new frame
+and leave the original unchanged; unchanged columns share storage.
 
 ## Construction and IO
 
@@ -49,7 +48,7 @@ per numeric column).
 ## Selection and filtering
 
 Filters are expression objects built from `df.col(name)` and combined
-columnwise - no per-row callback, which is what keeps filtering fast:
+over whole columns rather than calling a Geblang function for each row:
 
 ```gb
 users.filter(df.col("age").gt(30).and_(df.col("active").eq(true)));
@@ -65,7 +64,7 @@ or another expression), logic `and_ or_ not`, arithmetic
 column: `df.lit(100).sub(df.col("score"))`.
 
 The comparison and arithmetic operators build the same expressions, so
-filters and derivations read like Polars:
+you can write filters and calculated columns with operators:
 
 ```gb
 users.filter(df.col("age") > 30);
@@ -83,10 +82,9 @@ let adults = users.filterFn(
 );
 ```
 
-`filterFn` is the escape hatch, not the default: the columnwise
-expression filter is much faster, so reach for `filterFn` only when the
-condition genuinely needs per-row Geblang code. A `throw` inside the
-predicate propagates out of `filterFn` and is catchable as usual.
+Prefer expression filters when they can describe the condition. Use
+`filterFn` when each row needs application code. An error thrown by that
+function leaves `filterFn` and can be caught by the caller.
 
 `==` and `!=` keep their language-wide meaning; use `eq()` / `ne()` in
 expressions.
@@ -139,7 +137,7 @@ cells are null. New columns appear in first-seen order.
 `frame.col(name)` returns a Series view: `name()`, `dtype()`,
 `length()`, `toList()`, `isNull()`, and `sum`/`mean`/`min`/`max`
 (null-aware). On numeric columns, `values()` hands you the data as a
-1-D `ndarray` for the compute layer:
+one-dimensional `ndarray` for further calculations:
 
 ```gb
 let prices = sales.col("price").values();   # ndarray

@@ -1,0 +1,95 @@
+/**
+ * @title Static members reached through an instance
+ * @summary Reading, assigning or calling a static member through an instance
+ * throws a RuntimeError naming the class form to use, on both runtimes;
+ * magic accessors still see the name first.
+ */
+import test;
+
+class Config {
+    static int level = 1;
+
+    static func bump(): int { return Config.level + 1; }
+
+    func readOwn(): any { return (this as any).level; }
+
+    func Config() {}
+}
+
+class SubConfig extends Config {}
+
+class WritesInConstructor {
+    static int level = 1;
+
+    func WritesInConstructor() {
+        (this as any).level = 4;
+    }
+}
+
+class Magic {
+    static int level = 1;
+
+    func __get(string name): any { return "get " + name; }
+}
+
+func failure(callable body): string {
+    try {
+        body();
+        return "ok";
+    } catch (Error e) {
+        return e.message;
+    }
+}
+
+func readThrough(any target): any { return target.level; }
+
+class StaticViaInstanceTest extends test.Test {
+    @test
+    func readAssignAndCall(): void {
+        /* A typed receiver is rejected by geblang check before the run (tests/check/static_via_instance_typed.gb). */
+        any c = Config();
+        this.assertEquals("Config.level is a static field; read it as Config.level", failure(() => { return c.level; }));
+        this.assertEquals("Config.level is a static field; assign it as Config.level", failure(() => { c.level = 2; }));
+        this.assertEquals("Config.bump is a static method; call it as Config.bump", failure(() => { return c.bump(); }));
+        this.assertEquals("Config.bump is a static method; call it as Config.bump", failure(() => { return c.bump; }));
+        this.assertEquals(1, Config.level);
+        this.assertEquals(2, Config.bump());
+    }
+
+    @test
+    func throughAnyHelperAndMethod(): void {
+        any c = Config();
+        this.assertEquals("Config.level is a static field; read it as Config.level", failure(() => { return readThrough(c); }));
+        this.assertEquals("Config.level is a static field; read it as Config.level", failure(() => { return (c as Config).readOwn(); }));
+    }
+
+    @test
+    func compoundAssignmentAndConstructor(): void {
+        any c = Config();
+        this.assertEquals("Config.level is a static field; read it as Config.level", failure(() => { c.level += 1; }));
+        this.assertEquals("WritesInConstructor.level is a static field; assign it as WritesInConstructor.level", failure(() => { WritesInConstructor(); }));
+        this.assertEquals(1, Config.level);
+    }
+
+    @test
+    func inheritedStatics(): void {
+        any s = SubConfig();
+        this.assertEquals("SubConfig.level is a static field; read it as SubConfig.level", failure(() => { return s.level; }));
+        this.assertEquals("SubConfig.level is a static field; assign it as SubConfig.level", failure(() => { s.level = 2; }));
+        this.assertEquals("SubConfig.bump is a static method; call it as SubConfig.bump", failure(() => { return s.bump(); }));
+        this.assertEquals(1, SubConfig.level);
+    }
+
+    @test
+    func magicAccessorWins(): void {
+        any m = Magic();
+        this.assertEquals("get level", m.level);
+    }
+
+    @test
+    func unknownMembersKeepTheirMessage(): void {
+        any c = Config();
+        this.assertEquals("unknown method Config.nope", failure(() => { return c.nope(); }));
+        this.assertEquals("Config has no field nope", failure(() => { c.nope = 1; }));
+    }
+}

@@ -1,0 +1,34 @@
+module literal_widening_donor;
+
+export interface Growable {
+    func grow(float k): string { return "grow ${k}"; }
+}
+
+export class Shape implements Growable {
+    func scale(float k): string { return "scale ${k}"; }
+    func mix(int a, float k): string { return "mix ${a} ${k}"; }
+    func exact(decimal d): string { return "exact ${d}"; }
+    func pick(int a): string { return "int ${a}"; }
+    func pick(float a, float b): string { return "float ${a} ${b}"; }
+    func pair(string a, string b): string { return "${a}-${b}"; }
+    static func make(float k): string { return "make ${k}"; }
+}
+
+export class Square extends Shape {}
+
+export func scaled(Shape s): string {
+    return s.scale(2) + "|" + s.mix(1, 2) + "|" + s.exact(3) + "|" + s.grow(4) + "|" + s.pick(5) + "|" + s.pick(6, 7);
+}
+
+export func scaledNamed(Shape s): string {
+    return s.scale(k: 2) + "|" + s.mix(k: 3, a: 1) + "|" + s.grow(k: 4);
+}
+
+export func paired(Shape s): string { return s.pair(b: "B", a: "A"); }
+
+export func grown(Growable g): string { return g.grow(5); }
+
+export func scaledValue(Shape s): string {
+    let f = s.scale;
+    return f(6);
+}

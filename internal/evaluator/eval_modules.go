@@ -89,6 +89,7 @@ func (e *Evaluator) evalImportStatement(stmt *ast.ImportStatement, env *runtime.
 	if err != nil {
 		return moduleImportFailure(err)
 	}
+	module = module.BoundAs(alias)
 	if err := env.Define(alias, module, true); err != nil {
 		if err := env.Assign(alias, module); err != nil {
 			return signal{}, err
@@ -169,6 +170,9 @@ func (e *Evaluator) evalFromImportStatement(stmt *ast.FromImportStatement, env *
 				}
 			}
 			return signal{}, fmt.Errorf("from %s import %s: %s is not exported", canonical, name, name)
+		}
+		if _, isVar := module.Vars[name]; isVar && module.Env != nil {
+			value = &runtime.ImportedVar{Module: canonical, Name: name, Slot: -1, Env: module.Env, Initial: value}
 		}
 		if err := env.DefineImported(local, value, canonical+"."+name); err != nil {
 			return signal{}, err
@@ -379,7 +383,7 @@ func (e *Evaluator) loadUserModule(canonical, alias string) (*runtime.Module, er
 	}
 	typeAliases := typealias.ExportedFromProgram(program, canonical)
 	e.exportAliasedTypes(canonical, exports, typeAliases, moduleEnv)
-	module := &runtime.Module{Name: alias, Canonical: canonical, Exports: exports, TypeAliases: typeAliases}
+	module := &runtime.Module{Name: alias, Canonical: canonical, Exports: exports, TypeAliases: typeAliases, Vars: exportedVariables(program), Env: moduleEnv}
 	e.modules[canonical] = module
 	return module, nil
 }
@@ -404,6 +408,7 @@ func (e *Evaluator) parseAnalyzedModule(canonical string, path string) (*ast.Pro
 	analyzer := semantic.New()
 	analyzer.SetClassRelations(semantic.SourceClassRelations(program, canonical, e.sourceTypeProgram))
 	analyzer.SetTypeAliasLookup(typealias.ScopedLookup(program, canonical, e.sourceTypeAliasTargets().Target))
+	analyzer.SetModuleMemberResolver(e.moduleMemberExists)
 	if diagnostics := analyzer.Analyze(program); len(diagnostics) > 0 {
 		errorMessages := make([]string, 0, len(diagnostics))
 		for _, diagnostic := range diagnostics {
@@ -411,11 +416,18 @@ func (e *Evaluator) parseAnalyzedModule(canonical string, path string) (*ast.Pro
 				fmt.Fprintf(e.stderr, "warning: module %s: %s\n", canonical, diagnostic.Message)
 				continue
 			}
+			if diagnostic.Line > 0 {
+				errorMessages = append(errorMessages, fmt.Sprintf("line %d:%d: %s", diagnostic.Line, diagnostic.Column, diagnostic.Message))
+				continue
+			}
 			errorMessages = append(errorMessages, diagnostic.Message)
 		}
 		if len(errorMessages) > 0 {
 			return nil, fmt.Errorf("module %s: %s", canonical, strings.Join(errorMessages, "\n"))
 		}
+	}
+	if err := e.moduleStaticCheck(canonical, path, source, program); err != nil {
+		return nil, fmt.Errorf("module %s: %w", canonical, err)
 	}
 	if err := desugar.Dataclasses(program); err != nil {
 		return nil, fmt.Errorf("desugar module %s: %w", canonical, err)
@@ -428,6 +440,23 @@ func (e *Evaluator) parseAnalyzedModule(canonical string, path string) (*ast.Pro
 	}
 	e.modulePrograms[path] = program
 	return program, nil
+}
+
+// moduleMemberExists looks a member up in the export set geblang check uses, so module errors read the same on both runtimes.
+func (e *Evaluator) moduleMemberExists(canonical, name string) (exists, known bool) {
+	if native.IsNativeModule(canonical) {
+		if members := CachedNativeModuleSymbols()[canonical]; len(members) > 0 {
+			if _, ok := members[name]; ok {
+				return true, true
+			}
+			known = true
+		}
+	}
+	if program, ok := e.sourceTypeProgram(canonical); ok {
+		_, exists = semantic.ModuleExports(program)[name]
+		return exists, true
+	}
+	return false, known
 }
 
 func (e *Evaluator) resolveModulePath(canonical string) (string, error) {
@@ -625,17 +654,65 @@ func exportedValues(program *ast.Program, env *runtime.Environment) (map[string]
 		if _, isAlias := exportStmt.Statement.(*ast.TypeAliasStatement); isAlias {
 			continue
 		}
-		name := exportedStatementName(exportStmt.Statement)
-		if name == "" {
+		names := exportedStatementNames(exportStmt.Statement)
+		if len(names) == 0 {
 			return nil, fmt.Errorf("unsupported export %T", exportStmt.Statement)
 		}
-		value, ok := env.Get(name)
-		if !ok {
-			return nil, fmt.Errorf("export %q was not declared", name)
+		for _, name := range names {
+			value, ok := env.Get(name)
+			if !ok {
+				return nil, fmt.Errorf("export %q was not declared", name)
+			}
+			exports[name] = value
 		}
-		exports[name] = value
 	}
 	return exports, nil
+}
+
+func exportedStatementNames(stmt ast.Statement) []string {
+	if ds, ok := stmt.(*ast.DestructuringStatement); ok {
+		if !ds.Define {
+			return nil
+		}
+		names := make([]string, len(ds.Names))
+		for i, n := range ds.Names {
+			names[i] = n.Value
+		}
+		return names
+	}
+	if name := exportedStatementName(stmt); name != "" {
+		return []string{name}
+	}
+	return nil
+}
+
+// exportedVariables lists the exported non-const variables, whose reads must see the module's current value.
+func exportedVariables(program *ast.Program) map[string]int64 {
+	var vars map[string]int64
+	for _, stmt := range program.Statements {
+		exportStmt, ok := stmt.(*ast.ExportStatement)
+		if !ok {
+			continue
+		}
+		var names []string
+		switch s := exportStmt.Statement.(type) {
+		case *ast.DeclarationStatement:
+			if s.Name != nil && s.Kind != "const" {
+				names = []string{s.Name.Value}
+			}
+		case *ast.DestructuringStatement:
+			if !s.Const {
+				names = exportedStatementNames(s)
+			}
+		}
+		for _, name := range names {
+			if vars == nil {
+				vars = map[string]int64{}
+			}
+			vars[name] = -1
+		}
+	}
+	return vars
 }
 
 func exportedStatementName(stmt ast.Statement) string {

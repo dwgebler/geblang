@@ -1,0 +1,100 @@
+/**
+ * @title Writes through from-imported names
+ * @summary A from-imported name refers to the exporting module's own object:
+ * mutating it is seen by the module, the module's reassignments are seen
+ * through the name, and local declarations may shadow it in any scope.
+ */
+import test;
+import import_write_rule_donor as d;
+from import_write_rule_donor import items, counts, tags, box, total, size, countOf, hasTag, boxN;
+from import_write_rule_donor import items as held;
+
+func pushTwice(int value): void {
+    items.push(value);
+    held.push(value);
+}
+
+class Recorder {
+    func record(string key, int value): void {
+        counts[key] = value;
+        box.n += value;
+    }
+}
+
+class TaggingRecorder extends Recorder {
+    func tag(int value): void {
+        tags.add(value);
+        this.record("t", value);
+    }
+}
+
+func shadowParam(int total): int {
+    total += 1;
+    return total;
+}
+
+func shadowLocal(): list<int> {
+    list<int> items = [5];
+    items = [6];
+    return items;
+}
+
+class ImportWriteRuleTest extends test.Test {
+    @test
+    func topLevelMutationReachesTheModule(): void {
+        d.reset();
+        items.push(1);
+        counts["a"] = 2;
+        tags.add(3);
+        box.n = 4;
+        this.assertEquals(1, size());
+        this.assertEquals(2, countOf("a"));
+        this.assertTrue(hasTag(3));
+        this.assertEquals(4, boxN());
+        this.assertTrue(d.items is items);
+    }
+
+    @test
+    func mutationFromFunctionsClosuresAndMethods(): void {
+        d.reset();
+        pushTwice(7);
+        let add = func(int v): void { items.push(v); };
+        add(8);
+        TaggingRecorder().tag(9);
+        Recorder().record("r", 1);
+        this.assertEquals([7, 7, 8], d.items);
+        this.assertEquals(9, d.countOf("t"));
+        this.assertEquals(1, d.countOf("r"));
+        this.assertTrue(d.hasTag(9));
+        this.assertEquals(10, d.boxN());
+    }
+
+    @test
+    func moduleReassignmentIsSeenThroughTheName(): void {
+        d.reset();
+        let before = items;
+        int start = total;
+        d.replace();
+        this.assertEquals([70, 80], items);
+        this.assertEquals([70, 80], held);
+        this.assertFalse(items is before);
+        this.assertEquals(0, box.n);
+        this.assertEquals(start + 10, total);
+        items.push(90);
+        this.assertEquals(3, size());
+    }
+
+    @test
+    func localDeclarationsMayShadowImportedNames(): void {
+        this.assertEquals(2, shadowParam(1));
+        this.assertEquals([6], shadowLocal());
+        int sum = 0;
+        for (total in [1, 2]) {
+            total = total * 2;
+            sum += total;
+        }
+        this.assertEquals(6, sum);
+        let f = func(int held): int { held = held + 1; return held; };
+        this.assertEquals(4, f(3));
+    }
+}

@@ -6,6 +6,8 @@
 
 - Bind WSL language and debug servers to loopback by default. Use `geblang.serverHost` to select another interface explicitly.
 
+- `geblang.serverHost` must be a concrete interface address. An empty or wildcard value such as `0.0.0.0` or `::` shows an error instead of launching the WSL language or debug server.
+
 ## 1.7.1
 
 - Test Explorer and the "Run all tests" code lens recognise every test class

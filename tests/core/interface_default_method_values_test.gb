@@ -1,0 +1,47 @@
+/**
+ * @title Method values of inherited interface defaults
+ * @summary `obj.method` yields a bound method value for a default inherited
+ *          through a sub-interface or a parent class, and calling it checks
+ *          arguments under the implementing class's name.
+ */
+import test;
+
+interface Named {
+    func hi(string who): string {
+        return "hi " + who;
+    }
+
+    func pair(int a, int b = 2): string {
+        return "${a} ${b}";
+    }
+}
+
+interface Titled extends Named {}
+
+class Person implements Titled {}
+
+class Student extends Person {}
+
+class InterfaceDefaultMethodValuesTest extends test.Test {
+    @test
+    func boundValuesCallTheDefault(): void {
+        let hi = Person().hi;
+        this.assertEquals("hi ada", hi("ada"));
+        let inherited = Student().hi;
+        this.assertEquals("hi bob", inherited("bob"));
+        this.assertEquals(["hi a", "hi b"], ["a", "b"].map(Student().hi));
+        let pair = Person().pair;
+        this.assertEquals("1 5", pair(b: 5, a: 1));
+    }
+
+    @test
+    func boundValuesCheckArguments(): void {
+        let hi = Student().hi;
+        try {
+            hi(3);
+            this.fail("expected a TypeError");
+        } catch (TypeError e) {
+            this.assertEquals("Person.hi expects string for parameter 'who', got int", e.message);
+        }
+    }
+}

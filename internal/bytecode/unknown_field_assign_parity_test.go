@@ -46,12 +46,12 @@ o.anything = 3;
 io.println(o.seen);
 `)
 	want := "fake hook\n" +
-		"method: unknown field Svc.greet\nreal greet\n" +
-		"unknown: unknown field Svc.nope\n" +
-		"inside: unknown field Svc.extra\n" +
+		"method: Svc has no field greet\nreal greet\n" +
+		"unknown: Svc has no field nope\n" +
+		"inside: Svc has no field extra\n" +
 		"compound: ok\n2\n" +
-		"inherited method: unknown field Sub.greet\n" +
-		"subclass unknown: unknown field Sub.nope\n5\n" +
+		"inherited method: Sub has no field greet\n" +
+		"subclass unknown: Sub has no field nope\n5\n" +
 		"{\"anything\": 3}\n"
 	if ev != want || vm != want {
 		t.Fatalf("evaluator %q\nvm        %q\nwant      %q", ev, vm, want)
@@ -110,11 +110,11 @@ let m = LocalMagic() as any;
 m.anything = 2;
 io.println(m.seen);
 `)
-	want := "foreign unknown: unknown field Base.nope\n" +
-		"foreign method: unknown field Base.greet\n" +
-		"local subclass unknown: unknown field Local.nope\n" +
-		"local subclass method: unknown field Local.greet\n4\n" +
-		"ok\nunknown field Local.nope\n" +
+	want := "foreign unknown: Base has no field nope\n" +
+		"foreign method: Base has no field greet\n" +
+		"local subclass unknown: Local has no field nope\n" +
+		"local subclass method: Local has no field greet\n4\n" +
+		"ok\nLocal has no field nope\n" +
 		"{\"anything\": 2}\n"
 	if ev != want || vm != want {
 		t.Fatalf("evaluator %q\nvm        %q\nwant      %q", ev, vm, want)

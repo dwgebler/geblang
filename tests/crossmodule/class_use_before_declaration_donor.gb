@@ -1,0 +1,33 @@
+module class_use_before_declaration_donor;
+
+func makeWidget(string name): any {
+    return Widget(name);
+}
+
+func attempt(string name): string {
+    try {
+        return name + ": " + makeWidget(name).name;
+    } catch (RuntimeError e) {
+        return name + ": " + e.message;
+    }
+}
+
+string earlyResult = attempt("early");
+
+export class Widget {
+    string name;
+
+    func Widget(string name) {
+        this.name = name;
+    }
+}
+
+string lateResult = attempt("late");
+
+export func build(string name): any {
+    return makeWidget(name);
+}
+
+export func importResults(): list<string> {
+    return [earlyResult, lateResult];
+}

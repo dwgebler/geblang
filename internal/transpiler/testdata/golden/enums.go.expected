@@ -29,8 +29,8 @@ func (__v Direction) String() string {
 	return "Direction.?"
 }
 
-func DirectionValues() []Direction {
-	return []Direction{DirectionNorth, DirectionSouth, DirectionEast, DirectionWest}
+func DirectionValues() *transpilert.List[Direction] {
+	return transpilert.NewList([]Direction{DirectionNorth, DirectionSouth, DirectionEast, DirectionWest})
 }
 
 func DirectionFromName(__s string) *Direction {

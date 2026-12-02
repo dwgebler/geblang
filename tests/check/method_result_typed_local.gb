@@ -1,0 +1,12 @@
+/**
+ * @category Tests
+ * @summary geblang check MUST flag a method result that cannot fit the typed
+ *          local it initialises.
+ */
+class Crate {
+    func open(): Crate {
+        return Crate();
+    }
+}
+
+int count = Crate().open();

@@ -1,0 +1,18 @@
+module field_decorator_error_donor;
+
+export func labelled(any v, string label): any { return v; }
+
+export func onlyText(string v, int n): any { return v; }
+
+export func refuse(any v): any { throw ValueError("refused ${v}"); }
+
+export class Account {
+    @labelled
+    int n;
+
+    @onlyText(1)
+    int t;
+
+    @refuse
+    int r;
+}

@@ -1,0 +1,35 @@
+/**
+ * @title Imported field decorators run on initialisers
+ * @summary Callable decorators on instance fields declared in another module
+ *          run on their literal and computed initialisers whether the
+ *          instance is created there, here, or through a subclass declared
+ *          here; the decorator resolves in the declaring module.
+ */
+import test;
+import field_initialiser_decorator_donor as donor;
+
+func triple(int v): int { return v * 3; }
+
+class LocalMeter extends donor.SubMeter {
+    @triple int own = 2;
+}
+
+class FieldInitialiserDecoratorCrossmoduleTest extends test.Test {
+    @test
+    func importedClassInitialisers(): void {
+        let m = donor.Meter();
+        this.assertEquals(4, m.scaled);
+        this.assertEquals(8, m.computed);
+        this.assertEquals(1, m.meta);
+        this.assertEquals(4, donor.make().scaled);
+    }
+
+    @test
+    func localSubclassOfAnImportedClass(): void {
+        let l = LocalMeter();
+        this.assertEquals(4, l.scaled);
+        this.assertEquals(8, l.computed);
+        this.assertEquals(1, l.meta);
+        this.assertEquals(6, l.own);
+    }
+}

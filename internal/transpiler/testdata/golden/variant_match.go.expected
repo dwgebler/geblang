@@ -51,7 +51,7 @@ func (__v ResultErr) String() string {
 	return "Result.Err(" + fmt.Sprintf("%v", __v.V0) + ")"
 }
 
-func ResultValues() []Result { return []Result{} }
+func ResultValues() *transpilert.List[Result] { return transpilert.NewList([]Result{}) }
 
 func ResultFromName(__s string) Result {
 	switch __s {

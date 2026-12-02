@@ -69,8 +69,9 @@ func (l *Lowerer) lowerListComprehension(e *ast.ListComprehension) {
 		elemGo = types.ToGo(ty.Elem, l.Module.IntMode)
 	}
 	l.Module.AddTypeImports(elemGo)
+	l.Module.AddImport(types.OrderedDictImport)
 	acc := l.nextTmp()
-	l.w.WriteString("func() []" + elemGo.Source + " { " + acc + " := []" + elemGo.Source + "{}; ")
+	l.w.WriteString("func() *transpilert.List[" + elemGo.Source + "] { " + acc + " := []" + elemGo.Source + "{}; ")
 	l.withChildScope(func() {
 		l.emitComprehensionClauses(e.Clauses, 0, func() {
 			l.w.WriteString(acc + " = append(" + acc + ", ")
@@ -78,7 +79,7 @@ func (l *Lowerer) lowerListComprehension(e *ast.ListComprehension) {
 			l.w.WriteString("); ")
 		})
 	})
-	l.w.WriteString("return " + acc + " }()")
+	l.w.WriteString("return transpilert.NewList(" + acc + ") }()")
 }
 
 func (l *Lowerer) lowerDictComprehension(e *ast.DictComprehension) {
@@ -161,7 +162,7 @@ func (l *Lowerer) emitComprehensionFor(cf *ast.ComprehensionFor, inner func()) {
 		} else {
 			l.w.WriteString("for _, " + name + " := range ")
 		}
-		l.lowerExpression(cf.Iterable)
+		l.lowerIterable(cf.Iterable)
 		l.w.WriteString(" { ")
 		inner()
 		l.w.WriteString(" }; ")

@@ -1,13 +1,12 @@
 # Zstd compression (`clib.zstd`)
 
-`import clib.zstd as zstd;` gives Geblang programs fast compression
-and decompression backed by libzstd. It fills a gap left by the
-native `archive` module, which offers gzip/tar but not the modern
-Zstandard format. Zstd typically compresses faster than gzip at
-comparable ratios, and much faster again at decompression.
+`import clib.zstd as zstd;` compresses and decompresses bytes in Zstandard
+format using the libzstd system library. For gzip and tar files, use the
+`archive` module.
 
-The module uses the FFI layer so you must enable the `ffi` capability
-in your project manifest (or pass `--allow-ffi` on the command line).
+The module calls a system library through FFI (the foreign function
+interface). Allow that library in your project manifest or with the
+`--allow-ffi` command-line option shown below.
 
 ## Capability
 
@@ -61,8 +60,7 @@ let recovered = zstd.decompress(compressed);
 io.println("round-trip ok: ${recovered.toString() == original.toString()}");
 ```
 
-Compression level can be raised for better ratios at the cost of
-speed:
+Higher compression levels usually produce smaller output but take longer:
 
 ```gb
 let tight = zstd.compress(data, 19);    /* level 19 - high ratio */

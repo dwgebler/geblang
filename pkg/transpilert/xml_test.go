@@ -39,7 +39,7 @@ func TestXMLParse(t *testing.T) {
 		t.Errorf("attr id: %v", id)
 	}
 	children, _ := root.Get("children")
-	cl := children.([]any)
+	cl := children.(*List[any]).Items()
 	if len(cl) != 2 {
 		t.Fatalf("children: %d", len(cl))
 	}

@@ -18,7 +18,7 @@ func note(string tag, int v): int {
     return v;
 }
 
-func castToParam<int>(any v): any { return v as int; }
+func castToParam<T>(any v): any { return v as T; }
 
 func castResults(): generator<any> { yield 13 as int; yield 14 as string; }
 async func castResult(): any { return 15 as int; }
@@ -151,24 +151,27 @@ class FastPathsTest extends test.Test {
         any xs = [1];
         any text = "ab";
         any d = {"a": 1};
+        let message = "";
         try {
             xs.length(1);
-            this.fail("expected an error");
         } catch (Error e) {
-            this.assertEquals("list.length expects no arguments", e.message);
+            message = e.message;
         }
+        this.assertEquals("list.length expects no arguments", message);
+        message = "";
         try {
             text.contains();
-            this.fail("expected an error");
         } catch (Error e) {
-            this.assertEquals("string.contains expects one argument", e.message);
+            message = e.message;
         }
+        this.assertEquals("string.contains expects one argument", message);
+        message = "";
         try {
             d.clear(1);
-            this.fail("expected an error");
         } catch (Error e) {
-            this.assertEquals("dict.clear expects no arguments", e.message);
+            message = e.message;
         }
+        this.assertEquals("dict.clear expects no arguments", message);
     }
 
     @test
@@ -194,20 +197,22 @@ class FastPathsTest extends test.Test {
 
     @test
     func unknownMethodsNameTheType(): void {
+        let message = "";
         try {
             any z = null;
             z.length();
-            this.fail("expected an error");
         } catch (Error e) {
-            this.assertEquals("unknown method null.length", e.message);
+            message = e.message;
         }
+        this.assertEquals("cannot call method length on null", message);
+        message = "";
         try {
             any f = func(): int { return 1; };
             f.nope();
-            this.fail("expected an error");
         } catch (Error e) {
-            this.assertEquals("unknown method func.nope", e.message);
+            message = e.message;
         }
+        this.assertEquals("unknown method func.nope", message);
     }
 
     @test

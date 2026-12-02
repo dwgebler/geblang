@@ -1,0 +1,16 @@
+module field_initialiser_decorator_donor;
+
+func twice(int v): int { return v * 2; }
+func seed(): int { return 4; }
+
+export class Meter {
+    @twice int scaled = 2;
+    @twice int computed = seed();
+    @Meta.note int meta = 1;
+}
+
+export class SubMeter extends Meter {}
+
+export func make(): Meter {
+    return SubMeter();
+}

@@ -1,0 +1,74 @@
+/**
+ * @title Function decorators run in source order
+ * @summary A top-level function is hoisted, so it can be called before its
+ * declaration, but its decorators run when execution reaches the declaration.
+ * They can read module variables initialised above it, and calls or values
+ * taken before that point use the undecorated function.
+ */
+import test;
+
+list<string> events = [];
+string prefix = "/api";
+
+func route(any target, string path): any {
+    events.push("route " + prefix + path);
+    return target;
+}
+
+func tag(any target, string label): any {
+    events.push("tag " + label);
+    return func(): string { return label + "(" + target() + ")"; };
+}
+
+func tagOne(any target, string label): any {
+    events.push("tag " + label);
+    return func(int x): string { return label + "(" + target(x) + ")"; };
+}
+
+events.push("start");
+string earlyCall = greet();
+any earlyValue = greet;
+
+@route("/greet")
+@tag("w")
+func greet(): string { return "hi"; }
+
+events.push("after greet");
+string lateCall = greet();
+any lateValue = greet;
+
+@tagOne("i")
+func over(int x): string { return "int ${x}"; }
+
+@tagOne("s")
+func over(string x): string { return "string ${x}"; }
+
+@tag("c")
+class Widget {}
+
+events.push("end");
+
+class FunctionDecoratorSourceOrderTest extends test.Test {
+    @test
+    func decoratorsRunWhereDeclared(): void {
+        this.assertEquals(["start", "tag w", "route /api/greet", "after greet", "tag i", "tag s", "tag c", "end"], events);
+    }
+
+    @test
+    func earlyCallsAndValuesAreUndecorated(): void {
+        this.assertEquals("hi", earlyCall);
+        this.assertEquals("hi", earlyValue());
+    }
+
+    @test
+    func laterCallsAndValuesAreDecorated(): void {
+        this.assertEquals("w(hi)", lateCall);
+        this.assertEquals("w(hi)", lateValue());
+        this.assertEquals("w(hi)", greet());
+    }
+
+    @test
+    func decoratedOverloadsKeepTheirOwnWrappers(): void {
+        this.assertEquals("i(int 1)", over(1));
+    }
+}

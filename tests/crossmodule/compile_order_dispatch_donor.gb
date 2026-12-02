@@ -1,0 +1,48 @@
+module compile_order_dispatch_donor;
+
+export func describe(Animal a): string {
+    return a.sound() + " " + a.weigh(1);
+}
+
+export func describeLocal(Animal a): string {
+    return a.sound();
+}
+
+export class Animal {
+    func sound(): string {
+        return "...";
+    }
+    func weigh(float kg): string {
+        return "float";
+    }
+}
+
+class Dog extends Animal {
+    func sound(): string {
+        return "woof";
+    }
+}
+
+export func dog(): Animal {
+    return Dog();
+}
+
+class Pet {
+    func sound(): string {
+        return "...";
+    }
+}
+
+func petSound(Pet p): string {
+    return p.sound();
+}
+
+class Puppy extends Pet {
+    func sound(): string {
+        return "yip";
+    }
+}
+
+export func puppySound(): string {
+    return petSound(Puppy());
+}

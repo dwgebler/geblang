@@ -1,0 +1,123 @@
+/**
+ * @title Classes named like built-in types are nominal
+ * @summary A class whose name differs from a built-in type only by case, such
+ * as Set, Null or Callable, is matched only by its own instances, and a
+ * built-in value only by the lower-case built-in name, in instanceof,
+ * parameters, returns, fields, casts, collections and match patterns.
+ */
+import test;
+
+class Set {
+    string tag = "set";
+}
+
+class SubSet extends Set {}
+
+class Null {
+    string tag = "null";
+}
+
+class Callable {
+    string tag = "callable";
+}
+
+class Any {
+    string tag = "any";
+}
+
+class Void {}
+
+class Shelf {
+    ?Set held = null;
+
+    func Shelf(Set first) {
+        this.held = first;
+    }
+
+    func swap(Set next): Set {
+        Set old = this.held as Set;
+        this.held = next;
+        return old;
+    }
+}
+
+func takeSet(Set s): string {
+    return s.tag;
+}
+
+func takeNull(Null n): string {
+    return n.tag;
+}
+
+func takeCallable(Callable c): string {
+    return c.tag;
+}
+
+func takeAny(Any a): string {
+    return a.tag;
+}
+
+func giveVoid(any v): Void {
+    return v as any;
+}
+
+func kind(any v): string {
+    return match (v) {
+        case Set s => "user";
+        case set s => "builtin";
+        default => "other";
+    };
+}
+
+class BuiltinCaseNamesNominalTest extends test.Test {
+    any builtin = {1};
+    any fn = func(): void {};
+
+    @test
+    func instanceofSeparatesUserAndBuiltin(): void {
+        this.assertFalse(this.builtin instanceof Set);
+        this.assertTrue(this.builtin instanceof set);
+        this.assertTrue(Set() instanceof Set);
+        this.assertFalse(Set() instanceof set);
+        this.assertTrue(SubSet() instanceof Set);
+        this.assertFalse(this.fn instanceof Callable);
+        this.assertTrue(this.fn instanceof callable);
+        this.assertFalse(Callable() instanceof callable);
+    }
+
+    @test
+    func parametersAndReturns(): void {
+        this.assertEquals("set", takeSet(SubSet()));
+        this.assertEquals("null", takeNull(Null()));
+        this.assertEquals("callable", takeCallable(Callable()));
+        this.assertEquals("any", takeAny(Any()));
+        this.assertThrows(() => takeSet(this.builtin), "takeSet expects Set for parameter 's', got set<int>");
+        this.assertThrows(() => takeCallable(this.fn), "takeCallable expects Callable for parameter 'c', got func");
+        any text = "x";
+        this.assertThrows(() => takeAny(text), "takeAny expects Any for parameter 'a', got string");
+        this.assertThrows(() => giveVoid(1), "giveVoid expects Void return, got int");
+    }
+
+    @test
+    func methodsConstructorsAndFields(): void {
+        Shelf shelf = Shelf(Set());
+        this.assertEquals("set", shelf.swap(SubSet()).tag);
+        any loose = shelf;
+        this.assertThrows(() => loose.swap(this.builtin), "Shelf.swap expects Set for parameter 'next', got set<int>");
+        this.assertThrows(() => Shelf(this.builtin));
+        this.assertThrows(() => { loose.held = this.builtin; }, "cannot assign set<int> to ?Set field Shelf.held");
+    }
+
+    @test
+    func castsCollectionsAndMatch(): void {
+        any mine = Set();
+        this.assertEquals("set", (mine as Set).tag);
+        this.assertThrows(() => this.builtin as Set, "cannot cast set to Set");
+        list<Set> sets = [Set(), SubSet()];
+        any loose = sets;
+        this.assertThrows(() => loose.push(this.builtin), "cannot push set to list<Set>");
+        this.assertEquals(2, sets.length());
+        this.assertEquals("user", kind(SubSet()));
+        this.assertEquals("builtin", kind(this.builtin));
+    }
+}

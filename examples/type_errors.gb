@@ -1,0 +1,15 @@
+/* Runtime failures use specific error classes. */
+import io;
+
+any amount = "2";
+try {
+    io.println(1 + amount);
+} catch (TypeError e) {
+    io.println(e.class + ": " + e.message);
+}
+
+try {
+    io.println("not a number" as int);
+} catch (ValueError e) {
+    io.println(e.class + ": " + e.message);
+}

@@ -1,0 +1,99 @@
+/**
+ * @title instanceof against any and nullable targets
+ * @summary `v instanceof any` is true for every value including null, and
+ *          `v instanceof ?T` is true when v is null or `v instanceof T`, for
+ *          primitive, class, interface, enum, generic, union and alias
+ *          targets. Nested element types keep their own nullability.
+ */
+import test;
+
+interface Shape {}
+
+class Square implements Shape {}
+
+class Cube extends Square {}
+
+type MaybeSquare = ?Square;
+
+type Num = int | float;
+
+enum Light { Red, Green }
+
+class Holder<T> {
+    T v;
+    func Holder(T v) {
+        this.v = v;
+    }
+    func holds(any x): bool {
+        return x instanceof T;
+    }
+    func mayHold(any x): bool {
+        return x instanceof ?T;
+    }
+}
+
+class Unbound<T> {
+    func holds(any x): bool {
+        return x instanceof T;
+    }
+    func mayHold(any x): bool {
+        return x instanceof ?T;
+    }
+}
+
+func check<T>(any x): list<bool> {
+    return [x instanceof T, x instanceof ?T];
+}
+
+func classify(any v): string {
+    return match (v) {
+        case ?int n => "maybe int";
+        case any x => "anything";
+    };
+}
+
+class InstanceofNullableAnyTest extends test.Test {
+    @test
+    func anyMatchesEveryValue(): void {
+        this.assertTrue(5 instanceof any);
+        this.assertTrue(null instanceof any);
+        this.assertTrue(Square() instanceof any);
+        this.assertTrue(Light.Red instanceof any);
+        this.assertTrue(null instanceof ?any);
+    }
+
+    @test
+    func nullableMatchesNullOrTheTarget(): void {
+        this.assertEquals([true, true, false], [null instanceof ?int, 5 instanceof ?int, "x" instanceof ?int]);
+        this.assertEquals([true, true, true, false], [null instanceof ?Square, Square() instanceof ?Square, Cube() instanceof ?Square, 3 instanceof ?Square]);
+        this.assertEquals([true, true, false], [null instanceof ?Shape, Cube() instanceof ?Shape, "s" instanceof ?Shape]);
+        this.assertEquals([true, true, false], [null instanceof ?Light, Light.Green instanceof ?Light, 1 instanceof ?Light]);
+        this.assertFalse(null instanceof Square);
+        this.assertFalse(null instanceof int);
+    }
+
+    @test
+    func genericUnionAndAliasTargets(): void {
+        this.assertEquals([true, true, false], [null instanceof ?list<int>, [1, 2] instanceof ?list<int>, ["a"] instanceof ?list<int>]);
+        this.assertEquals([true, false], [[null] instanceof list<?int>, [null] instanceof list<int>]);
+        this.assertEquals([true, true, false, false], [null instanceof ?Num, 2 instanceof ?Num, "a" instanceof ?Num, null instanceof Num]);
+        this.assertEquals([true, true, false], [null instanceof MaybeSquare, Cube() instanceof MaybeSquare, 3 instanceof MaybeSquare]);
+        this.assertEquals([true, true, false], [null instanceof int | ?string, "a" instanceof int | ?string, true instanceof int | ?string]);
+    }
+
+    @test
+    func typeParameterTargets(): void {
+        let h = Holder<int>(1);
+        this.assertEquals([false, true, true, true, false], [h.holds(null), h.holds(3), h.mayHold(null), h.mayHold(3), h.mayHold("x")]);
+        let u = Unbound();
+        this.assertEquals([false, true, true, true], [u.holds(null), u.holds(3), u.mayHold(null), u.mayHold(3)]);
+        this.assertEquals([false, true], check<string>(null));
+        this.assertEquals([false, false], check<string>(3));
+        this.assertEquals([true, true], check<any>(null));
+    }
+
+    @test
+    func matchTypePatternsFollowTheSameRule(): void {
+        this.assertEquals(["maybe int", "maybe int", "anything", "anything"], [classify(null), classify(4), classify("s"), classify(Square())]);
+    }
+}

@@ -1,0 +1,224 @@
+/**
+ * @title Calling bound method values
+ * @summary A method taken from an instance as a value and called later runs
+ * against that instance with the same argument checks, literal widening,
+ * overload selection, decorators and errors as calling the method directly,
+ * in the same module and across modules.
+ */
+import test;
+import reflect;
+import bound_method_value_calls_donor as donor;
+
+int hits = 0;
+
+func logged(callable fn): callable {
+    return func(any ...args): any {
+        hits = hits + 100;
+        return fn(...args);
+    };
+}
+
+class Base {
+    int v;
+
+    func Base(int v) {
+        this.v = v;
+    }
+
+    func get(int x): int {
+        hits = hits + 1;
+        if (x < 0) {
+            throw ValueError("neg ${x}");
+        }
+        return this.v + x;
+    }
+
+    func half(float x): float {
+        return x / 2;
+    }
+
+    func pick(int x): string {
+        return "int";
+    }
+
+    func pick(string x): string {
+        return "string";
+    }
+
+    func withDefault(int x, int y = 5): int {
+        return x + y;
+    }
+
+    func count(int ...xs): int {
+        return xs.length();
+    }
+
+    func upTo(int n) {
+        for (int i = 0; i < n; i++) {
+            yield i * this.v;
+        }
+    }
+
+    async func later(int x): int {
+        return x + this.v;
+    }
+
+    @logged
+    func wrapped(int x): int {
+        return x * 10;
+    }
+
+    func sumTo(int n): int {
+        callable self = this.sumTo;
+        if (n <= 0) {
+            return 0;
+        }
+        return n + self(n - 1);
+    }
+
+    func divide(int x): int {
+        return 10 // x;
+    }
+
+    func viaDonor(int x): int {
+        return donor.applyTwice(this.get, x);
+    }
+
+    func tag(): string {
+        return "base";
+    }
+}
+
+class Child extends Base {
+    func Child(int v) {
+        parent(v);
+    }
+
+    func tag(): string {
+        return "child";
+    }
+}
+
+class Box<T> {
+    T item;
+
+    func Box(T item) {
+        this.item = item;
+    }
+
+    func get(): T {
+        return this.item;
+    }
+
+    func put(T item): void {
+        this.item = item;
+    }
+}
+
+class BoundMethodValueCallsTest extends test.Test {
+
+    @test
+    func callsRunAgainstTheReceiver(): void {
+        let b = Base(3);
+        let c = Child(4);
+        callable g = b.get;
+        callable cg = c.get;
+        callable ct = c.tag;
+        this.assertEquals(4, g(1));
+        this.assertEquals(5, cg(1));
+        this.assertEquals("child", ct());
+        b.v = 10;
+        this.assertEquals(11, g(1));
+        int before = hits;
+        int sum = 0;
+        for (int i = 0; i < 10; i++) {
+            sum = sum + g(i);
+        }
+        this.assertEquals(145, sum);
+        this.assertEquals(before + 10, hits);
+        this.assertEquals(10, b.sumTo(4));
+    }
+
+    @test
+    func signaturesBehaveAsDirectCalls(): void {
+        let b = Base(3);
+        callable h = b.half;
+        callable p = b.pick;
+        callable d = b.withDefault;
+        callable n = b.count;
+        this.assertEquals("1.5", "${h(3)}");
+        this.assertEquals("int", p(1));
+        this.assertEquals("string", p("a"));
+        this.assertEquals(6, d(1));
+        this.assertEquals(2, d(1, 1));
+        this.assertEquals(3, n(1, 2, 3));
+    }
+
+    @test
+    func generatorsAsyncAndDecoratedMethods(): void {
+        let b = Base(3);
+        callable u = b.upTo;
+        callable l = b.later;
+        callable w = b.wrapped;
+        list<int> seen = [];
+        for (int v in u(3)) {
+            seen.push(v);
+        }
+        this.assertEquals([0, 3, 6], seen);
+        this.assertEquals(5, await l(2));
+        int before = hits;
+        this.assertEquals(20, w(2));
+        this.assertEquals(before + 100, hits);
+    }
+
+    @test
+    func genericReceivers(): void {
+        Box<int> box = Box(5);
+        callable get = box.get;
+        callable put = box.put;
+        any word = "w";
+        this.assertEquals(5, get());
+        put(7);
+        this.assertEquals(7, get());
+        this.assertThrowsOf(func(): void { put(word); }, "TypeError", "Box.put expects int for parameter 'item', got string");
+    }
+
+    @test
+    func errorsMatchDirectCalls(): void {
+        let b = Base(3);
+        callable g = b.get;
+        callable dv = b.divide;
+        any word = "w";
+        this.assertThrowsOf(func(): void { g(-1); }, "ValueError", "neg -1");
+        this.assertThrowsOf(func(): void { dv(0); }, "RuntimeError", "integer division by zero");
+        this.assertThrowsOf(func(): void { g(word); }, "TypeError", "Base.get expects int for parameter 'x', got string");
+        this.assertThrowsOf(func(): void { g(); }, "RuntimeError", "Base.get missing argument x");
+        this.assertThrowsOf(func(): void { g(1, 2); }, "RuntimeError", "Base.get expects at most 1 arguments, got 2");
+    }
+
+    @test
+    func callbacksAndReflection(): void {
+        let b = Base(3);
+        callable g = b.get;
+        this.assertEquals([4, 5, 6], [1, 2, 3].map(b.get));
+        this.assertEquals([2, 3], [1, 2, 3].filter(func(int x): bool { return g(x) > 4; }));
+        callable rm = reflect.method(b, "get");
+        this.assertEquals(4, rm(1));
+        this.assertTrue(g is g);
+        this.assertEquals("<func get>", "${g}");
+    }
+
+    @test
+    func crossModuleBoundValues(): void {
+        let b = Base(3);
+        this.assertEquals(11, b.viaDonor(5));
+        int before = donor.callCount();
+        this.assertEquals(31, donor.runLocal(5) + donor.runLocal(1) + donor.runLocal(3));
+        this.assertEquals(before + 9, donor.callCount());
+        let counter = donor.Counter(4);
+        callable add = counter.add;
+        this.assertEquals(9, add(5));
+        this.assertEquals(13, donor.applyTwice(counter.add, 5));
+        this.assertEquals("counter 5", donor.failLocal());
+    }
+}

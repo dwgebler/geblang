@@ -1,0 +1,82 @@
+/**
+ * @title Named calls over local and imported static overloads
+ * @summary When a local subclass declares a static that an imported ancestor
+ *          also declares, a named-argument call no overload accepts names the
+ *          receiver class, whatever the overload counts on each side, and an
+ *          inherited overload that is selected runs, throws included.
+ */
+import test;
+import named_inherited_static_donor as donor;
+
+class OneOne extends donor.One {
+    static func pick(bool flag): string { return "bool"; }
+}
+
+class OneMany extends donor.Many {
+    static func pick(bool flag): string { return "bool"; }
+}
+
+class ManyOne extends donor.One {
+    static func pick(bool flag): string { return "bool"; }
+    static func pick(list<int> flag): string { return "list"; }
+}
+
+class Kid extends OneOne {}
+
+class Throws extends donor.Thrower {
+    static func pick(bool flag): string { return "bool"; }
+}
+
+class Overrides extends donor.One {
+    static func pick(int x): string { return "local int"; }
+}
+
+class NamedInheritedStaticCrossmoduleTest extends test.Test {
+    func rejects(func f, string message): void {
+        try {
+            f();
+            this.fail("expected an error");
+        } catch (Error e) {
+            this.assertEquals(message, e.message);
+        }
+    }
+
+    @test
+    func noMatchNamesTheReceiver(): void {
+        any bad = 1.5;
+        for (list<any> pair in [[OneOne, "OneOne"], [OneMany, "OneMany"], [ManyOne, "ManyOne"], [Kid, "Kid"], [Throws, "Throws"]]) {
+            any k = pair[0];
+            string want = "no matching overload for ${pair[1]}.pick";
+            this.rejects(func(): any { return k.pick(flag: bad); }, want);
+            this.rejects(func(): any { return k.pick(x: bad); }, want);
+            this.rejects(func(): any { return k.pick(...{"flag": bad}); }, want);
+            this.rejects(func(): any { return k.pick(bad); }, want);
+            this.rejects(func(): any { return k.pick(...[bad]); }, want);
+        }
+        this.rejects(func(): any { return OneOne.pick(flag: bad); }, "no matching overload for OneOne.pick");
+        this.rejects(func(): any { let f = Kid.pick; return f(flag: bad); }, "no matching overload for Kid.pick");
+    }
+
+    @test
+    func selectedOverloadRuns(): void {
+        any one = 1;
+        any yes = true;
+        for (any k in [OneOne, OneMany, ManyOne, Kid]) {
+            this.assertEquals("int", k.pick(x: one));
+            this.assertEquals("bool", k.pick(flag: yes));
+            this.assertEquals("int", k.pick(...{"x": one}));
+        }
+        any t = Throws;
+        this.rejects(func(): any { return t.pick(x: one); }, "boom 1");
+        this.rejects(func(): any { return t.pick(...{"x": one}); }, "boom 1");
+        this.assertEquals("bool", t.pick(flag: yes));
+    }
+
+    @test
+    func fullOverrideKeepsTheParameterError(): void {
+        any k = Overrides;
+        any bad = 1.5;
+        this.rejects(func(): any { return k.pick(x: bad); }, "Overrides.pick expects int for parameter 'x', got decimal");
+        this.assertEquals("local int", k.pick(x: 2));
+    }
+}

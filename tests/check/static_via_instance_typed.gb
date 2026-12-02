@@ -1,0 +1,13 @@
+/**
+ * @category Tests
+ * @summary geblang check MUST flag a static field read through a typed
+ *          instance, which both runtimes reject.
+ */
+import io;
+
+class Config {
+    static int level = 1;
+}
+
+Config c = Config();
+io.println(c.level);

@@ -12,16 +12,22 @@ class NotCallableCrossModuleTest extends test.Test {
     @test
     func importedValuesNameTheCallee(): void {
         let p = donor.Plain();
+        bool thrown = false;
         try {
             p();
         } catch (RuntimeError e) {
+            thrown = true;
             this.assertEquals("p is not callable", e.message);
         }
+        this.assertTrue(thrown);
+        thrown = false;
         try {
             donor.count();
         } catch (RuntimeError e) {
+            thrown = true;
             this.assertEquals("donor.count is not callable", e.message);
         }
+        this.assertTrue(thrown);
     }
 
     @test

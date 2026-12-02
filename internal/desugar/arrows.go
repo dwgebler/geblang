@@ -2,7 +2,6 @@ package desugar
 
 import (
 	"fmt"
-	"reflect"
 
 	"geblang/internal/ast"
 	"geblang/internal/semantic"
@@ -83,7 +82,7 @@ func InferredDeclTypes(program *ast.Program, bound map[string]*ast.TypeRef) map[
 
 func inferArrowTypes(program *ast.Program, types map[ast.Expression]semantic.ExprType) bool {
 	changed := false
-	walkAST(program, func(node any) {
+	ast.Inspect(program, func(node any) {
 		call, ok := node.(*ast.CallExpression)
 		if !ok {
 			return
@@ -160,7 +159,7 @@ func typeRefFor(t semantic.ExprType) *ast.TypeRef {
 
 func inferredParams(program *ast.Program) []*ast.Parameter {
 	var out []*ast.Parameter
-	walkAST(program, func(node any) {
+	ast.Inspect(program, func(node any) {
 		fn, ok := node.(*ast.FunctionLiteral)
 		if !ok || !fn.Arrow {
 			return
@@ -172,40 +171,4 @@ func inferredParams(program *ast.Program) []*ast.Parameter {
 		}
 	})
 	return out
-}
-
-// walkAST visits every AST node reachable from program, in source order.
-func walkAST(program *ast.Program, visit func(any)) {
-	tokenType := reflect.TypeOf(ast.TypeRef{}.Token)
-	var walk func(v reflect.Value)
-	walk = func(v reflect.Value) {
-		switch v.Kind() {
-		case reflect.Ptr, reflect.Interface:
-			if v.IsNil() {
-				return
-			}
-			if v.Kind() == reflect.Ptr && v.Elem().Kind() == reflect.Struct {
-				visit(v.Interface())
-			}
-			walk(v.Elem())
-		case reflect.Struct:
-			if v.Type() == tokenType {
-				return
-			}
-			for i := 0; i < v.NumField(); i++ {
-				if v.Type().Field(i).IsExported() {
-					walk(v.Field(i))
-				}
-			}
-		case reflect.Slice, reflect.Array:
-			for i := 0; i < v.Len(); i++ {
-				walk(v.Index(i))
-			}
-		case reflect.Map:
-			for _, k := range v.MapKeys() {
-				walk(v.MapIndex(k))
-			}
-		}
-	}
-	walk(reflect.ValueOf(program))
 }

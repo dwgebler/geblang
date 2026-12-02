@@ -1,0 +1,18 @@
+module interface_field_inheritance_donor;
+
+export class Badge {}
+
+export interface Named {
+    string tag;
+}
+
+export interface Titled extends Named {
+    string title;
+}
+
+export interface Counted {
+    int n;
+    Badge badge;
+}
+
+export interface Deep extends Titled, Counted {}

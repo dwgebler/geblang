@@ -138,7 +138,8 @@ func (l *Lowerer) lowerTaggedEnum(s *ast.EnumStatement) {
 // The helpers return the enum interface (nil for an unknown name).
 func (l *Lowerer) emitTaggedEnumStatics(s *ast.EnumStatement, enumName string) {
 	decls := l.Module.TopDecls()
-	decls.WriteString("func " + enumName + "Values() []" + enumName + " { return []" + enumName + "{")
+	l.Module.AddImport(types.OrderedDictImport)
+	decls.WriteString("func " + enumName + "Values() *transpilert.List[" + enumName + "] { return transpilert.NewList([]" + enumName + "{")
 	first := true
 	for _, v := range s.Variants {
 		if len(v.FieldTypes) != 0 {
@@ -150,7 +151,7 @@ func (l *Lowerer) emitTaggedEnumStatics(s *ast.EnumStatement, enumName string) {
 		first = false
 		decls.WriteString("New" + enumName + emit.MangleIdent(v.Name.Value) + "()")
 	}
-	decls.WriteLine("} }")
+	decls.WriteLine("}) }")
 	decls.Newline()
 
 	decls.WriteLine("func " + enumName + "FromName(__s string) " + enumName + " {")
@@ -230,7 +231,7 @@ func (l *Lowerer) emitTaggedVariantDelegate(w *emit.Writer, enumName, variantStr
 	for _, p := range m.Parameters {
 		w.WriteString(", ")
 		if p.Variadic {
-			w.WriteString(emit.MangleIdent(p.Name.Value) + "...")
+			w.WriteString(variadicGoName(p) + "...")
 		} else {
 			w.WriteString(emit.MangleIdent(p.Name.Value))
 		}
@@ -268,6 +269,7 @@ func (l *Lowerer) emitTaggedEnumImpl(enumGbName, enumGoName string, m *ast.Funct
 					IsParam: true,
 				})
 			}
+			l.emitVariadicPrelude(m.Parameters)
 			if m.Body != nil {
 				l.lowerBlock(m.Body.Statements)
 			}
@@ -286,7 +288,7 @@ func (l *Lowerer) emitTaggedEnumImpl(enumGbName, enumGoName string, m *ast.Funct
 	decls.WriteString(enumGoName)
 	for _, p := range m.Parameters {
 		decls.WriteString(", ")
-		decls.WriteString(emit.MangleIdent(p.Name.Value))
+		decls.WriteString(goParamName(p))
 		decls.WriteString(" ")
 		goTy := types.ToGo(l.resolveTypeRef(p.Type), l.Module.IntMode)
 		l.Module.AddTypeImports(goTy)
@@ -355,6 +357,14 @@ func (l *Lowerer) lowerInterface(s *ast.InterfaceStatement) {
 }
 
 func (l *Lowerer) lowerEnum(s *ast.EnumStatement) {
+	for _, m := range s.Methods {
+		if len(m.Decorators) > 0 {
+			l.errAt(m.Decorators[0].Token.Line, m.Decorators[0].Token.Column,
+				fmt.Sprintf("decorators on enum method %s.%s are not supported by --native yet", s.Name.Value, m.Name.Value),
+				"use geblang build for the bundled VM binary")
+			return
+		}
+	}
 	tagged := false
 	for _, v := range s.Variants {
 		if len(v.FieldTypes) > 0 {
@@ -428,14 +438,15 @@ func (l *Lowerer) lowerEnum(s *ast.EnumStatement) {
 // nullable value-type contract holds. Match on the exact variant name.
 func (l *Lowerer) emitUntaggedEnumStatics(name string, variantNames []string) {
 	decls := l.Module.TopDecls()
-	decls.WriteString("func " + name + "Values() []" + name + " { return []" + name + "{")
+	l.Module.AddImport(types.OrderedDictImport)
+	decls.WriteString("func " + name + "Values() *transpilert.List[" + name + "] { return transpilert.NewList([]" + name + "{")
 	for i, v := range variantNames {
 		if i > 0 {
 			decls.WriteString(", ")
 		}
 		decls.WriteString(name + emit.MangleIdent(v))
 	}
-	decls.WriteLine("} }")
+	decls.WriteLine("}) }")
 	decls.Newline()
 
 	decls.WriteLine("func " + name + "FromName(__s string) *" + name + " {")
@@ -523,7 +534,7 @@ func (l *Lowerer) checkEnumMethodEmittable(s *ast.EnumStatement, methodName stri
 func (l *Lowerer) registerEnumMethodSignature(enumGoName string, m *ast.FunctionStatement) {
 	key := methodCalleeKey(enumGoName, m.Name.Value)
 	l.Module.RegisterCalleeParams(key, paramNames(m.Parameters))
-	l.Module.RegisterCalleeSignature(key, m.Parameters)
+	l.Module.RegisterCalleeSignature(key, m)
 }
 
 func (l *Lowerer) emitEnumMethod(enumGbName, enumGoName string, m *ast.FunctionStatement) {
@@ -550,6 +561,7 @@ func (l *Lowerer) emitEnumMethod(enumGbName, enumGoName string, m *ast.FunctionS
 					IsParam: true,
 				})
 			}
+			l.emitVariadicPrelude(m.Parameters)
 			if m.Body != nil {
 				l.lowerBlock(m.Body.Statements)
 			}
@@ -596,10 +608,17 @@ func (l *Lowerer) lowerClass(s *ast.ClassStatement) {
 	}
 
 	if l.Module.IsErrorClass(s.Name.Value) {
+		for _, m := range s.Members {
+			if d, ok := m.(*ast.DeclarationStatement); ok && isStaticField(d) {
+				l.errAt(d.Token.Line, d.Token.Column, "--native does not support static fields on an error class", "use 'geblang build'")
+				return
+			}
+		}
 		l.emitErrorClass(s)
 		return
 	}
 
+	l.lowerStaticFields(s)
 	if l.Module.InClassHierarchy(s.Name.Value) {
 		if len(s.Generics) > 0 {
 			l.errAt(s.Token.Line, s.Token.Column,
@@ -624,7 +643,9 @@ func (l *Lowerer) lowerClass(s *ast.ClassStatement) {
 	for _, m := range s.Members {
 		switch n := m.(type) {
 		case *ast.DeclarationStatement:
-			fields = append(fields, n)
+			if !isStaticField(n) {
+				fields = append(fields, n)
+			}
 		case *ast.FunctionStatement:
 			if n.Name.Value == s.Name.Value {
 				constructor = n
@@ -663,12 +684,12 @@ func (l *Lowerer) lowerClass(s *ast.ClassStatement) {
 
 		if constructor != nil {
 			l.Module.RegisterCalleeParams("New"+className, paramNames(constructor.Parameters))
-			l.Module.RegisterCalleeSignature("New"+className, constructor.Parameters)
+			l.Module.RegisterCalleeSignature("New"+className, constructor)
 		}
 		for _, m := range staticMethods {
 			key := className + "_" + emit.MangleIdent(m.Name.Value)
 			l.Module.RegisterCalleeParams(key, paramNames(m.Parameters))
-			l.Module.RegisterCalleeSignature(key, m.Parameters)
+			l.Module.RegisterCalleeSignature(key, m)
 		}
 		l.emitConstructor(className, s.Name.Value, parentName, s.Generics, constructor, fields)
 		for _, f := range fields {
@@ -796,7 +817,7 @@ func (l *Lowerer) emitDecoratorList(w *emit.Writer, decorators []ast.Decorator) 
 		w.WriteString(decoratorEntryType)
 		w.WriteString(" { __d := transpilert.NewOrderedDict[string, any](); __d.Set(\"name\", ")
 		w.WriteString(strconv.Quote(d.Name.Value))
-		w.WriteString(`); __d.Set("args", []any{`)
+		w.WriteString(`); __d.Set("args", transpilert.NewList([]any{`)
 		for j, a := range d.Arguments {
 			if j > 0 {
 				w.WriteString(", ")
@@ -809,7 +830,7 @@ func (l *Lowerer) emitDecoratorList(w *emit.Writer, decorators []ast.Decorator) 
 			}
 			l.lowerExpressionInto(w, a.Value)
 		}
-		w.WriteString("}); return __d }()")
+		w.WriteString("})); return __d }()")
 	}
 	w.WriteString("}")
 }
@@ -872,6 +893,7 @@ func (l *Lowerer) emitClassFieldsTable(className string, fields []*ast.Declarati
 }
 
 func (l *Lowerer) emitStaticMethod(className string, m *ast.FunctionStatement) {
+	defer l.swapFuncSite(l.returnSite(className+"."+m.Name.Value, m))()
 	bodyWriter := emit.NewWriter()
 	savedW := l.w
 	l.w = bodyWriter
@@ -889,6 +911,7 @@ func (l *Lowerer) emitStaticMethod(className string, m *ast.FunctionStatement) {
 					IsParam: true,
 				})
 			}
+			l.emitVariadicPrelude(m.Parameters)
 			if m.Body != nil {
 				l.lowerBlock(m.Body.Statements)
 			}
@@ -942,6 +965,7 @@ func (l *Lowerer) emitGenericParams(w *emit.Writer, generics []*ast.TypeParam) {
 }
 
 func (l *Lowerer) emitConstructor(className, classGbName, parentClass string, generics []*ast.TypeParam, ctor *ast.FunctionStatement, fields []*ast.DeclarationStatement) {
+	defer l.swapFuncSite(nil)()
 	decls := l.Module.TopDecls()
 	bodyWriter := emit.NewWriter()
 	savedW := l.w
@@ -975,7 +999,7 @@ func (l *Lowerer) emitConstructor(className, classGbName, parentClass string, ge
 			bodyWriter.WriteString("this.")
 			bodyWriter.WriteString(emit.MangleIdent(f.Name.Value))
 			bodyWriter.WriteString(" = ")
-			l.withExpectedType(l.resolveTypeRef(f.Type), func() { l.lowerExpression(f.Value) })
+			l.lowerFieldDefault(l.resolveTypeRef(f.Type), f.Value)
 			bodyWriter.WriteLine("")
 		}
 		if ctor != nil {
@@ -987,6 +1011,7 @@ func (l *Lowerer) emitConstructor(className, classGbName, parentClass string, ge
 					IsParam: true,
 				})
 			}
+			l.emitVariadicPrelude(ctor.Parameters)
 			if ctor.Body != nil {
 				l.lowerBlock(ctor.Body.Statements)
 			}
@@ -1025,6 +1050,7 @@ func (l *Lowerer) emitConstructor(className, classGbName, parentClass string, ge
 }
 
 func (l *Lowerer) emitMethod(className, classGbName, parentClass string, generics []*ast.TypeParam, m *ast.FunctionStatement) {
+	defer l.swapFuncSite(l.returnSite(classGbName+"."+m.Name.Value, m))()
 	decls := l.Module.TopDecls()
 	bodyWriter := emit.NewWriter()
 	savedW := l.w
@@ -1050,6 +1076,7 @@ func (l *Lowerer) emitMethod(className, classGbName, parentClass string, generic
 					IsParam: true,
 				})
 			}
+			l.emitVariadicPrelude(m.Parameters)
 			if m.Body != nil {
 				l.lowerBlock(m.Body.Statements)
 			}
@@ -1100,7 +1127,7 @@ func (l *Lowerer) emitParamList(w *emit.Writer, params []ast.Parameter, paramTyp
 		if i > 0 {
 			w.WriteString(", ")
 		}
-		w.WriteString(emit.MangleIdent(p.Name.Value))
+		w.WriteString(goParamName(p))
 		w.WriteString(" ")
 		goTy := types.ToGo(paramTypes[i], l.Module.IntMode)
 		l.Module.AddTypeImports(goTy)
@@ -1116,7 +1143,29 @@ func (l *Lowerer) emitParamList(w *emit.Writer, params []ast.Parameter, paramTyp
 func (l *Lowerer) registerMethodSignature(className string, m *ast.FunctionStatement) {
 	key := methodCalleeKey(className, m.Name.Value)
 	l.Module.RegisterCalleeParams(key, paramNames(m.Parameters))
-	l.Module.RegisterCalleeSignature(key, m.Parameters)
+	l.Module.RegisterCalleeSignature(key, m)
+}
+
+// goParamName is a parameter's Go name; a variadic one is rebound as a list by emitVariadicPrelude.
+func goParamName(p ast.Parameter) string {
+	if p.Variadic {
+		return variadicGoName(p)
+	}
+	return emit.MangleIdent(p.Name.Value)
+}
+
+func variadicGoName(p ast.Parameter) string { return "__va_" + emit.MangleIdent(p.Name.Value) }
+
+func (l *Lowerer) emitVariadicPrelude(params []ast.Parameter) {
+	for _, p := range params {
+		if !p.Variadic {
+			continue
+		}
+		name := emit.MangleIdent(p.Name.Value)
+		l.Module.AddImport(types.OrderedDictImport)
+		l.w.WriteLine(name + " := transpilert.ListOf(" + variadicGoName(p) + "...)")
+		l.w.WriteLine("_ = " + name)
+	}
 }
 
 func methodCalleeKey(className, method string) string {
@@ -1141,6 +1190,7 @@ func paramBindingType(p ast.Parameter, declared *types.Type) *types.Type {
 }
 
 func (l *Lowerer) lowerTopLevelFunction(s *ast.FunctionStatement) {
+	defer l.swapFuncSite(l.returnSite(s.Name.Value, s))()
 	if s.Async && s.ReturnType == nil {
 		l.errAt(s.Token.Line, s.Token.Column,
 			"async function must declare an explicit return type",
@@ -1190,6 +1240,7 @@ func (l *Lowerer) lowerTopLevelFunction(s *ast.FunctionStatement) {
 							IsParam: true,
 						})
 					}
+					l.emitVariadicPrelude(s.Parameters)
 					if s.Body != nil {
 						l.lowerBlock(s.Body.Statements)
 					}
@@ -1254,6 +1305,7 @@ func (l *Lowerer) lowerTopLevelFunction(s *ast.FunctionStatement) {
 }
 
 func (l *Lowerer) lowerFunctionLiteral(e *ast.FunctionLiteral) {
+	defer l.swapFuncSite(nil)()
 	if e.Async {
 		l.errAt(e.Token.Line, e.Token.Column, "async function literals not supported in Phase 2",
 			"defer to Phase 4")
@@ -1289,6 +1341,7 @@ func (l *Lowerer) lowerFunctionLiteral(e *ast.FunctionLiteral) {
 						IsParam: true,
 					})
 				}
+				l.emitVariadicPrelude(e.Parameters)
 				if e.Body != nil {
 					l.lowerBlock(e.Body.Statements)
 				}
@@ -1315,4 +1368,10 @@ func (l *Lowerer) lowerFunctionLiteral(e *ast.FunctionLiteral) {
 	l.w.WriteString(bodyWriter.String())
 	l.w.Dedent()
 	l.w.WriteString("}")
+}
+
+func (l *Lowerer) lowerFieldDefault(declared *types.Type, value ast.Expression) {
+	l.withExpectedType(declared, func() {
+		l.lowerValueAs(declared, value)
+	})
 }

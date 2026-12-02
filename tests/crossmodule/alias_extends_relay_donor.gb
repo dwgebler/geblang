@@ -1,0 +1,4 @@
+module alias_extends_relay_donor;
+import alias_extends_facade_donor as facade;
+
+export type Base3 = facade.Base;

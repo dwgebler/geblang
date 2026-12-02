@@ -1,0 +1,90 @@
+/**
+ * @title Decorated constructor overloads
+ * @summary Overload selection for decorated constructors uses each
+ *          constructor's declared signature on every construction path:
+ *          the automatic parent constructor, an inherited constructor, a
+ *          class value, and parseAs.
+ */
+import test;
+import json;
+
+list<string> events = [];
+
+func tag(any f): any {
+    return func(any ...a): any { return f(...a); };
+}
+
+class Base {
+    @tag
+    func Base() { events.push("Base()"); }
+
+    @tag
+    func Base(int b) { events.push("Base(int)"); }
+}
+
+class Child extends Base {
+    func Child() { events.push("Child"); }
+}
+
+class Inherits extends Base {}
+
+class Explicit {
+    @tag
+    func Explicit(int v) { events.push("Explicit"); }
+}
+
+class Implicit extends Explicit {}
+
+class Pt {
+    int x;
+
+    @tag
+    func Pt(int x) { this.x = x; }
+}
+
+func drain(): list<string> {
+    list<string> out = events.copy();
+    events.clear();
+    return out;
+}
+
+class DecoratedCtorOverloadsTest extends test.Test {
+    func setUp(): void { events.clear(); }
+
+    @test
+    func automaticParentPicksTheNoArgOverload(): void {
+        Child();
+        this.assertEquals(["Base()", "Child"], drain());
+    }
+
+    @test
+    func inheritedConstructorPicksTheNoArgOverload(): void {
+        Inherits();
+        this.assertEquals(["Base()"], drain());
+        any cls = Inherits;
+        cls();
+        this.assertEquals(["Base()"], drain());
+    }
+
+    @test
+    func classValueSelectsByDeclaredSignature(): void {
+        any cls = Base;
+        cls();
+        cls(4);
+        this.assertEquals(["Base()", "Base(int)"], drain());
+    }
+
+    @test
+    func ancestorConstructorNeedingArgumentsIsSkipped(): void {
+        Implicit();
+        any cls = Implicit;
+        cls();
+        this.assertEquals([], drain());
+    }
+
+    @test
+    func parseAsBindsTheDeclaredParameters(): void {
+        Pt p = json.parseAs("{\"x\": 5}", Pt) as Pt;
+        this.assertEquals(5, p.x);
+    }
+}

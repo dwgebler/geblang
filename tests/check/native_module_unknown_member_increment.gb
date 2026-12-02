@@ -1,0 +1,9 @@
+/**
+ * @category Tests
+ * @summary Incrementing a missing native module member reports the missing member.
+ */
+import math;
+
+func bump(): void {
+    math.nope++;
+}

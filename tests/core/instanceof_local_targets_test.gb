@@ -1,0 +1,76 @@
+/**
+ * @title instanceof against classes, interfaces and enums of the same module
+ * @summary A test whose target names a class, interface or enum declared in
+ * the same module is prepared when the program is compiled. Subclasses,
+ * interfaces, enum variants, nullable targets, aliases, unions, generic
+ * parameters and non-instance values give the same answers as before.
+ */
+import test;
+
+interface Shape {}
+
+enum Suit { Hearts, Spades }
+
+class Box implements Shape {}
+
+class Crate extends Box {}
+
+class Loose {}
+
+type BoxAlias = Box;
+
+class Holder<T> {
+    func holds(any v): bool { return v instanceof T; }
+
+    func isBox(any v): bool { return v instanceof Box; }
+}
+
+func isBox(any v): bool { return v instanceof Box; }
+
+func isMaybeBox(any v): bool { return v instanceof ?Box; }
+
+class InstanceofLocalTargetsTest extends test.Test {
+    @test
+    func classesAndSubclasses(): void {
+        this.assertTrue(isBox(Box()));
+        this.assertTrue(isBox(Crate()));
+        this.assertFalse(isBox(Loose()));
+        this.assertFalse(Box() instanceof Crate);
+    }
+
+    @test
+    func nonInstancesAndNull(): void {
+        this.assertFalse(isBox(null));
+        this.assertTrue(isMaybeBox(null));
+        this.assertFalse(isMaybeBox(Loose()));
+        this.assertFalse(isBox(1));
+        this.assertFalse(isBox("Box"));
+    }
+
+    @test
+    func interfacesEnumsAndAliases(): void {
+        this.assertTrue(Crate() instanceof Shape);
+        this.assertTrue(Suit.Hearts instanceof Suit);
+        this.assertFalse(Suit.Hearts instanceof Box);
+        this.assertTrue(Crate() instanceof BoxAlias);
+        this.assertTrue(Loose() instanceof Box | Loose);
+        this.assertTrue(Crate() instanceof Shape & Box);
+    }
+
+    @test
+    func insideGenericClasses(): void {
+        this.assertTrue(Holder<Box>().holds(Crate()));
+        this.assertFalse(Holder<Loose>().holds(Crate()));
+        this.assertTrue(Holder<Loose>().isBox(Crate()));
+    }
+
+    @test
+    func matchTypePatterns(): void {
+        string seen = match (Crate()) {
+            case Loose l => "loose";
+            case Box b => "box";
+            default => "other";
+        };
+        this.assertEquals("box", seen);
+    }
+}

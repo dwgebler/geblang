@@ -1,0 +1,33 @@
+module call_result_targets_donor;
+
+export class Crate {
+    func open(): Crate {
+        return Crate();
+    }
+
+    func count(): int {
+        return 4;
+    }
+
+    func loose(): any {
+        return Crate();
+    }
+
+    static func make(): Crate {
+        return Crate();
+    }
+}
+
+export class Shelf {
+    int slots = Crate().count();
+    static int total = 0;
+    Crate top = Crate.make();
+}
+
+export func newCrate(): Crate {
+    return Crate();
+}
+
+export func looseCrate(): any {
+    return Crate();
+}

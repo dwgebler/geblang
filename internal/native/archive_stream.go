@@ -331,11 +331,23 @@ func archiveValidName(name string, directory bool) (string, error) {
 		return "", fmt.Errorf("archive: invalid entry name %q", name)
 	}
 	for _, component := range strings.Split(clean, "/") {
-		if component == ".." {
+		if component == ".." || strings.HasSuffix(component, ".") || strings.HasSuffix(component, " ") ||
+			strings.Contains(component, ":") || archiveReservedDeviceName(component) {
 			return "", fmt.Errorf("archive: invalid entry name %q", name)
 		}
 	}
 	return clean, nil
+}
+
+// archiveReservedDeviceName rejects Windows device names, which Windows opens as devices even with an extension.
+func archiveReservedDeviceName(component string) bool {
+	base, _, _ := strings.Cut(component, ".")
+	base = strings.ToUpper(strings.TrimRight(base, " "))
+	switch base {
+	case "CON", "PRN", "AUX", "NUL":
+		return true
+	}
+	return len(base) == 4 && (strings.HasPrefix(base, "COM") || strings.HasPrefix(base, "LPT")) && base[3] >= '1' && base[3] <= '9'
 }
 
 func archiveNameIsSafe(name string, directory bool) bool {

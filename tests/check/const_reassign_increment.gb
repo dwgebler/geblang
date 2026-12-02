@@ -1,0 +1,9 @@
+/**
+ * @category Tests
+ * @summary Incrementing a const local is a compile error.
+ */
+func count(): int {
+    const n = 0;
+    n++;
+    return n;
+}

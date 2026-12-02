@@ -1,0 +1,15 @@
+/**
+ * @category Tests
+ * @summary geblang check MUST flag an element-type mismatch in a call that
+ * is itself another call's argument.
+ */
+func strs(list<string> xs): int {
+    return 1;
+}
+
+func twice(int n): int {
+    return n * 2;
+}
+
+list<int> ints = [1];
+let doubled = twice(strs(ints));

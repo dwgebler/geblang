@@ -3,13 +3,14 @@ module web.auth;
 import crypt;
 import secrets;
 import web.http as http;
+import web.session as wsession;
 
-## Saves a user dictionary in the supplied session store and returns the updated response.
-export func login(any sessionStore, dict<string, any> response, dict<string, any> user, dict<string, any> options): dict<string, any> {
-    return sessionStore.save(response, {"user": user}, options);
+## Saves a user dictionary under a new session id, deleting the request's pre-login session record.
+export func login(any sessionStore, dict<string, any> response, dict<string, any> user, dict<string, any> options, dict<string, any> request = {}): dict<string, any> {
+    return wsession.regenerate(sessionStore, response, {"user": user}, options, request);
 }
 
-## Clears the current user session through the supplied session store.
+## Deletes the current session record and clears its cookie, so the next save starts a new session id.
 export func logout(any sessionStore, dict<string, any> response, dict<string, any> request): dict<string, any> {
     return sessionStore.clear(response, request);
 }

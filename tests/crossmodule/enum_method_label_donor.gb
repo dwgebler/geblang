@@ -1,0 +1,22 @@
+module enum_method_label_donor;
+
+export interface Typed {
+    func typed(int v): string {
+        return "typed";
+    }
+
+    func thrower(): string {
+        throw ValueError("boom");
+    }
+}
+
+export interface SubTyped extends Typed {}
+
+export enum Level implements SubTyped {
+    Low,
+    High;
+
+    func own(int v): string {
+        return "own";
+    }
+}

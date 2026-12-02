@@ -1,0 +1,105 @@
+/**
+ * @title Exported module variables are live
+ * @summary Reading an exported variable through the module, an alias, or a
+ * from-import returns the exporting module's current value, in every calling
+ * context and through a relay module.
+ */
+import test;
+import live_exports_donor;
+import live_exports_donor as d;
+import live_exports_relay_donor as relay;
+from live_exports_donor import total, counts, label, LIMIT, seeded, hook;
+from live_exports_donor import total as tally;
+
+func readAll(): list<int> {
+    return [live_exports_donor.total, d.total, total, tally];
+}
+
+class Reader {
+    func read(): int {
+        return total + d.total;
+    }
+}
+
+class SubReader extends Reader {
+    func readTwice(): int {
+        return this.read() * 2;
+    }
+}
+
+class LiveExportsTest extends test.Test {
+    @test
+    func qualifiedAliasedAndFromImportedReadsAreLive(): void {
+        int before = d.total;
+        live_exports_donor.bump();
+        this.assertEquals([before + 1, before + 1, before + 1, before + 1], readAll());
+        this.assertEquals(before + 1, total);
+        this.assertEquals(before + 1, tally);
+    }
+
+    @test
+    func readsInMethodsAndClosuresAreLive(): void {
+        d.bump();
+        int now = d.total;
+        this.assertEquals(now * 2, Reader().read());
+        this.assertEquals(now * 4, SubReader().readTwice());
+        let f = func(): int { return total; };
+        d.bump();
+        this.assertEquals(now + 1, f());
+    }
+
+    @test
+    func relayModuleSeesLiveValues(): void {
+        d.bump();
+        int now = d.total;
+        this.assertEquals(now, relay.viaFromImport());
+        this.assertEquals(now, relay.viaModule());
+        this.assertEquals(now * 2, relay.Watcher().seen());
+        this.assertEquals(now, relay.countsViaFromImport()["n"]);
+    }
+
+    @test
+    func callbackDuringModuleCallSeesInFlightValue(): void {
+        int base = d.total;
+        int seen = d.withBonus(func(): int { return d.total + total; });
+        this.assertEquals((base + 100) * 2, seen);
+        this.assertEquals(base, d.total);
+    }
+
+    @test
+    func collectionsKeepIdentityAndFollowReassignment(): void {
+        d.replaceCollections();
+        let held = d.items;
+        d.bump();
+        this.assertTrue(d.items is held);
+        this.assertEquals(d.total, held[held.length() - 1]);
+        this.assertEquals(d.total, counts["n"]);
+        d.replaceCollections();
+        this.assertEquals([90], d.items);
+        this.assertFalse(d.items is held);
+        this.assertEquals({"r": 1}, counts);
+    }
+
+    @test
+    func stringsInitBlocksAndConstsAreLive(): void {
+        string before = label;
+        d.bump();
+        this.assertEquals(before + "b", label);
+        this.assertEquals(before + "b", d.label);
+        this.assertTrue(seeded >= 7);
+        int s = seeded;
+        d.reseed();
+        this.assertEquals(s + 1, seeded);
+        this.assertEquals(s + 1, d.seeded);
+        this.assertEquals(3, LIMIT);
+        this.assertEquals(3, d.LIMIT);
+    }
+
+    @test
+    func exportedCallableVariableIsLive(): void {
+        this.assertEquals(null, hook);
+        d.setHook(func(): int { return 42; });
+        this.assertEquals(42, d.hook());
+        this.assertEquals(42, hook());
+    }
+}

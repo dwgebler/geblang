@@ -695,7 +695,9 @@ func (f *fmtr) fmtDestructuring(s *ast.DestructuringStatement) {
 		lhs = "{" + strings.Join(parts, ", ") + "}"
 	}
 	kw := "let "
-	if !s.Define {
+	if s.Const {
+		kw = "const "
+	} else if !s.Define {
 		kw = ""
 	}
 	rhs := f.expr(s.Value)
@@ -924,6 +926,7 @@ func withDestructor(members []ast.Statement, dtor *ast.FunctionStatement) []ast.
 }
 
 func (f *fmtr) fmtDestructor(s *ast.FunctionStatement) {
+	f.writeDecorators(s.Decorators)
 	head := f.pad() + "func ~" + s.Name.Value + "()"
 	if s.ReturnType != nil {
 		head += ": " + s.ReturnType.String()
@@ -1603,7 +1606,12 @@ func (f *fmtr) exprBare(e ast.Expression) string {
 		if n := len(e.Operator); n > 0 && e.Operator[n-1] >= 'a' && e.Operator[n-1] <= 'z' {
 			sep = " "
 		}
-		return e.Operator + sep + f.exprChild(e.Right, fmtPrec(e.Right) < fpPrefix)
+		operand := f.exprChild(e.Right, fmtPrec(e.Right) < fpPrefix)
+		// `- -x` and `- --x` must not fuse into `--x` / `---x`.
+		if n := len(e.Operator); n > 0 && (e.Operator[n-1] == '-' || e.Operator[n-1] == '+') && strings.HasPrefix(operand, e.Operator[n-1:]) {
+			sep = " "
+		}
+		return e.Operator + sep + operand
 	case *ast.PostfixExpression:
 		return f.exprChild(e.Left, fmtPrec(e.Left) < fpPostfix) + e.Operator
 	case *ast.InfixExpression:

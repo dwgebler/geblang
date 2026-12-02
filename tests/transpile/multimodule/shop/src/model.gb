@@ -1,0 +1,44 @@
+module shop.app.model;
+
+export interface Priced {
+    func price(): int;
+}
+
+export enum Size { Small, Large }
+
+export class Item implements Priced {
+    string name;
+    int cents;
+
+    func Item(string name, int cents) {
+        this.name = name;
+        this.cents = cents;
+    }
+
+    func price(): int { return this.cents; }
+    func label(): string { return "${this.name}@${this.price()}"; }
+    static func free(string name): Item { return Item(name, 0); }
+}
+
+export class Ledger {
+    static int count = 0;
+    static func note(int n = 1): int {
+        Ledger.count += n;
+        return Ledger.count;
+    }
+    static func reset(): int {
+        int was = Ledger.count;
+        Ledger.count = 0;
+        return was;
+    }
+}
+
+export class Box<T> {
+    T value;
+    func Box(T value) { this.value = value; }
+    func get(): T { return this.value; }
+}
+
+export class OutOfStock extends Error {
+    func OutOfStock(string what) { parent("out of stock: " + what); }
+}

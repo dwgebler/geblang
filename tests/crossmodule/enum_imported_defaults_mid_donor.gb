@@ -1,0 +1,23 @@
+module enum_imported_defaults_mid_donor;
+
+import enum_imported_defaults_base_donor as base;
+
+interface Local extends base.Sub {
+    func mid(): string { return "mid " + this.kind(); }
+}
+
+export enum Remote implements Local {
+    R;
+
+    func kind(): string { return "R"; }
+
+    func own(int a, int b = 2): int { return a + b; }
+}
+
+export func call(any v): string {
+    return v.typed(7);
+}
+
+export func callValue(callable f): string {
+    return f(8);
+}

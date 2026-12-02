@@ -1,0 +1,37 @@
+/**
+ * @title autoCert needs a private cache directory
+ * @summary Without a per-user cache directory, tls.autoCert refuses to start
+ * instead of keeping ACME keys in a shared temp directory; an explicit
+ * autoCertCacheDir still works.
+ *
+ * Tagged "integration" (binds local ports).
+ */
+import test;
+import http;
+import sys;
+import io;
+
+func noop(dict<string, any> r): dict<string, any> {
+    return {"status": 200};
+}
+
+class HttpAutocertCacheDirTest extends test.Test {
+    @tag("integration")
+    @test
+    func refusesWithoutAPerUserCacheDir(): void {
+        let home = sys.getenv("HOME");
+        let xdg = sys.getenv("XDG_CACHE_HOME");
+        sys.setenv("HOME", "");
+        sys.setenv("XDG_CACHE_HOME", "");
+        try {
+            this.assertThrows(func(): void {
+                http.listen("127.0.0.1:0", noop, {"tls": {"autoCert": "example.com"}});
+            }, "set tls.autoCertCacheDir to a private directory");
+            let server = http.listen("127.0.0.1:0", noop, {"tls": {"autoCert": "example.com", "autoCertCacheDir": io.tempDir("geb-acme-")}});
+            http.close(server);
+        } finally {
+            sys.setenv("HOME", home ?? "");
+            sys.setenv("XDG_CACHE_HOME", xdg ?? "");
+        }
+    }
+}

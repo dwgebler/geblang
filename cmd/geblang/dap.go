@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"geblang/internal/dap"
+	"geblang/internal/idehost"
 )
 
 func runDap(args []string) {
@@ -25,6 +26,10 @@ func runDap(args []string) {
 				os.Exit(2)
 			}
 			host = args[i]
+			if err := idehost.Check(host); err != nil {
+				fmt.Fprintln(os.Stderr, "dap:", err)
+				os.Exit(2)
+			}
 			tcp = true
 		case "--port":
 			i++

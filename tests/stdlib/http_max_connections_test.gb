@@ -1,0 +1,70 @@
+/**
+ * @title http.serve/listen maxConnections
+ * @summary `maxConnections` caps open TCP connections; a client over the cap
+ * waits until an open connection closes. 0 or absent means unlimited.
+ *
+ * Tagged "integration" (binds local ports).
+ */
+import test;
+import http;
+import net;
+import async;
+
+func okHandler(dict<string, any> r): dict<string, any> {
+    return {"status": 200, "body": "ok"};
+}
+
+class HttpMaxConnectionsTest extends test.Test {
+    @tag("integration")
+    @test
+    func extraConnectionWaitsForAFreeSlot(): void {
+        let server = http.listen("127.0.0.1:0", okHandler, {"maxConnections": 2});
+        let addr = http.serverAddr(server);
+        let a = net.connectTcp(addr);
+        let b = net.connectTcp(addr);
+        await async.sleep(100);
+        let third = async.run(func(): int { return http.get("http://${addr}/")["status"] as int; });
+        await async.sleep(300);
+        let waited = !async.done(third);
+        net.close(a);
+        let status = async.await(third);
+        net.close(b);
+        http.close(server);
+        this.assertTrue(waited);
+        this.assertEquals(200, status);
+    }
+
+    @tag("integration")
+    @test
+    func closeReleasesAServerWaitingOnTheCap(): void {
+        let server = http.listen("127.0.0.1:0", okHandler, {"maxConnections": 1});
+        let addr = http.serverAddr(server);
+        let held = net.connectTcp(addr);
+        await async.sleep(100);
+        http.close(server);
+        net.close(held);
+        this.assertTrue(true);
+    }
+
+    @tag("integration")
+    @test
+    func unlimitedByDefault(): void {
+        let server = http.listen("127.0.0.1:0", okHandler, {"maxConnections": 0});
+        let addr = http.serverAddr(server);
+        list<any> held = [];
+        for (i in 0..<5) {
+            held.push(net.connectTcp(addr));
+        }
+        this.assertEquals(200, http.get("http://${addr}/")["status"]);
+        for (c in held) {
+            net.close(c);
+        }
+        http.close(server);
+    }
+
+    @test
+    func invalidValueIsRejected(): void {
+        this.assertThrows(func(): void { http.listen("127.0.0.1:0", okHandler, {"maxConnections": -1}); }, "maxConnections must be a non-negative int");
+        this.assertThrows(func(): void { http.listen("127.0.0.1:0", okHandler, {"maxConnections": "many"}); }, "maxConnections must be a non-negative int");
+    }
+}

@@ -10,6 +10,9 @@ This chapter covers several related modules:
 
 ## Math
 
+Import syntax only: add these imports to code that uses the listed modules.
+This block by itself performs no work.
+
 ```gb
 import math;
 ```
@@ -70,6 +73,10 @@ io.println(math.clamp(7, 0, 10));    # 7
 io.println(math.min(3, 1, 4, 1, 5));   # 1
 io.println(math.max(3, 1, 4, 1, 5));   # 5
 ```
+
+`min`, `max` and `clamp` also compare strings, lexically:
+`math.max("apple", "pear")` is `"pear"`. Mixing strings and numbers in one call
+is an error.
 
 ### Linear interpolation
 
@@ -307,6 +314,9 @@ io.println(math.lcomb(50, 25));    # 32.47055650581197
 ---
 
 ## Datetime
+
+Import syntax only: add these imports to code that uses the listed modules.
+This block by itself performs no work.
 
 ```gb
 import datetime;
@@ -908,6 +918,9 @@ returns the original Instant.
 
 ## Time - Elapsed durations
 
+Import syntax only: add these imports to code that uses the listed modules.
+This block by itself performs no work.
+
 ```gb
 import time;
 ```
@@ -1019,6 +1032,9 @@ job scheduler) continues to use milliseconds.
 ---
 
 ## UUID
+
+Import syntax only: add these imports to code that uses the listed modules.
+This block by itself performs no work.
 
 ```gb
 import uuid;
@@ -1155,10 +1171,13 @@ prefix but differ in the random suffix.
 The `cron` module parses standard 5-field cron expressions and
 computes their next firing times. Hand-rolled, no Go dependency.
 
+<!-- doctest:check -->
 ```gb
 import cron;
 import time;
 import io;
+
+string userSpec = "0 9 * * 1-5";
 
 if (cron.isValid(userSpec)) {
     let next = cron.nextAfter(userSpec, time.unix());

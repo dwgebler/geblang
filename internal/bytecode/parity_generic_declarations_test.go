@@ -76,7 +76,7 @@ tagsUnbound: {}
 nestedStmt: 1
 closureDecl: 2
 closureRetUnbound: [1]
-closureRetBound: rejected: <closure> expects list<T> return, got list<int>
+closureRetBound: rejected: <closure> expects list<string> return, got list<int>
 boxExplicit: [3]
 boxInferred: [3]
 boxSet: 1
@@ -86,8 +86,8 @@ donorCount: 2
 donorBag: ["s"]
 donorBagDict: 1
 donorClosure: [2]
-donorClosureRetInferred: rejected: <closure> expects list<T> return, got list<string>
-donorClosureRetBound: rejected: <closure> expects list<T> return, got list<string>
+donorClosureRetInferred: rejected: <closure> expects list<int> return, got list<string>
+donorClosureRetBound: rejected: <closure> expects list<int> return, got list<string>
 subclassInherited: [7]
 concreteMismatch: rejected: type error: cannot assign list to int[] (element at index 0 is string)
 concreteGenericMismatch: rejected: type error: cannot assign list to list<int> (element at index 0 is string)

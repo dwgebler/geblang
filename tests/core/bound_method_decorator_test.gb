@@ -1,0 +1,58 @@
+/**
+ * @title A bound method decorator keeps its own receiver
+ * @summary A method decorator that returns a bound method value runs that
+ *          method with this bound to the wrapper's instance, not to the
+ *          instance whose decorated method is called.
+ */
+import test;
+import reflect;
+
+class W {
+    any n;
+
+    func W(any n) { this.n = n; }
+
+    func call(int x): int { return (this.n)(x) + 1; }
+}
+
+func deco(any next): any {
+    return W(next).call;
+}
+
+class C {
+    int base = 10;
+
+    @deco
+    func m(int x): int { return x + this.base; }
+
+    @deco
+    static func s(int x): int { return x * 10; }
+}
+
+class D extends C {}
+
+class BoundMethodDecoratorTest extends test.Test {
+    @test
+    func methodKeepsWrapperReceiver(): void {
+        this.assertEquals(12, C().m(1));
+        this.assertEquals(12, D().m(1));
+        any c = C();
+        this.assertEquals(13, c.m(2));
+    }
+
+    @test
+    func staticMethod(): void {
+        this.assertEquals(11, C.s(1));
+    }
+
+    @test
+    func methodValuesAndReflection(): void {
+        let mv = C().m;
+        this.assertEquals(13, mv(2));
+        let dv = D().m;
+        this.assertEquals(14, dv(3));
+        this.assertEquals(15, reflect.method(D(), "m")(4));
+        this.assertEquals(16, reflect.method(C, "m")(C(), 5));
+        this.assertEquals(21, reflect.staticMethod(C, "s")(2));
+    }
+}

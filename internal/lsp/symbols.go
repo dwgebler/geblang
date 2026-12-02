@@ -92,6 +92,20 @@ func symbolsFromStatement(stmt ast.Statement) []userSymbol {
 		}
 		return []userSymbol{{name: s.Name.Value, kind: kind, line: s.Token.Line, detail: s.Kind + " " + s.Name.Value}}
 
+	case *ast.DestructuringStatement:
+		if !s.Define {
+			return nil
+		}
+		kind, keyword := symbolKindVariable, "let"
+		if s.Const {
+			kind, keyword = symbolKindConstant, "const"
+		}
+		syms := make([]userSymbol, 0, len(s.Names))
+		for _, n := range s.Names {
+			syms = append(syms, userSymbol{name: n.Value, kind: kind, line: n.Token.Line, detail: keyword + " " + n.Value})
+		}
+		return syms
+
 	case *ast.ExportStatement:
 		if s.Statement != nil {
 			syms := symbolsFromStatement(s.Statement)

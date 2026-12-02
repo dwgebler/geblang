@@ -1,0 +1,6 @@
+module bench_func_donor;
+
+/* Function for the call_imported_function benchmark; not a benchmark case itself. */
+export func add(int a, int b): int {
+    return a + b;
+}

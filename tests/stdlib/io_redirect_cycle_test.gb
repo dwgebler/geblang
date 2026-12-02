@@ -1,0 +1,28 @@
+import io;
+import test;
+
+class IoRedirectCycleTest extends test.Test {
+    @test
+    func redirectingToStdoutHandleWhileRedirectedDoesNotRecurse(): void {
+        let mem = io.memory();
+        let restore = io.redirectStdout(mem);
+        let inner = io.redirectStdout(io.stdout());
+        io.print("");
+        inner();
+        io.print("kept");
+        restore();
+        this.assertEquals("kept", io.toString(mem));
+    }
+
+    @test
+    func redirectingToStderrHandleWhileRedirectedDoesNotRecurse(): void {
+        let mem = io.memory();
+        let restore = io.redirectStderr(mem);
+        let inner = io.redirectStderr(io.stderr());
+        io.stderrWrite("");
+        inner();
+        io.stderrWrite("kept");
+        restore();
+        this.assertEquals("kept", io.toString(mem));
+    }
+}

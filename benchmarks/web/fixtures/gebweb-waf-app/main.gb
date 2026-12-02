@@ -1,0 +1,12 @@
+import gebweb;
+
+class BenchController {
+    @Get("/json/{id}")
+    func j(@PathParam("id") int id): dict<string, any> {
+        return {"ok": true, "n": id, "items": [1, 2, 3]};
+    }
+}
+
+let app = gebweb.app([BenchController]);
+gebweb.before(app, gebweb.waf({"logger": func(string line): void {}}));
+gebweb.serve(app, ":8203");

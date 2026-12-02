@@ -1,0 +1,68 @@
+/**
+ * @title Error classes with fields take the optional message
+ * @summary A user error class without its own constructor accepts the
+ *          optional message positionally or as `message:` even when it or an
+ *          ancestor declares fields; the fields keep their defaults and a
+ *          message passed there replaces one an ancestor constructor set.
+ */
+import test;
+
+class Coded extends Error {
+    int code = 1;
+}
+
+class CodedChild extends Coded {}
+
+class Defaulted extends Error {
+    int code = 2;
+    func Defaulted() { parent("from ctor"); }
+}
+
+class DefaultedChild extends Defaulted {
+    int extra = 4;
+}
+
+class ErrorFieldedMessageTest extends test.Test {
+    @test
+    func takesThePositionalMessage(): void {
+        any e = Coded("m");
+        this.assertEquals("m", e.message);
+        this.assertEquals(1, e.code);
+        this.assertEquals("m2", CodedChild("m2").message);
+        this.assertEquals(1, CodedChild("m2").code);
+    }
+
+    @test
+    func takesTheNamedMessage(): void {
+        this.assertEquals("n", Coded(message: "n").message);
+        this.assertEquals("n2", CodedChild(message: "n2").message);
+    }
+
+    @test
+    func replacesAnAncestorMessage(): void {
+        this.assertEquals("from ctor", DefaultedChild().message);
+        any e = DefaultedChild("over");
+        this.assertEquals("over", e.message);
+        this.assertEquals(2, e.code);
+        this.assertEquals(4, e.extra);
+    }
+
+    @test
+    func throwsWithFieldsAndMessage(): void {
+        try {
+            throw CodedChild("thrown");
+        } catch (Coded e) {
+            this.assertEquals("CodedChild", typeof(e));
+            this.assertEquals("thrown", e.message);
+            this.assertEquals(1, e.code);
+        }
+    }
+
+    @test
+    func classValuesAndSpreadTakeTheMessage(): void {
+        any cls = CodedChild;
+        this.assertEquals("value", cls("value").message);
+        let args = ["spread"];
+        this.assertEquals("spread", DefaultedChild(...args).message);
+    }
+}

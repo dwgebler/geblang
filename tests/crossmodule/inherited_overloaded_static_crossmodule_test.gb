@@ -1,0 +1,75 @@
+/**
+ * @title Inherited overloaded statics of a local subclass of an imported class
+ * @summary A local class extending an imported class reaches the imported
+ *          overloaded statics through every call form, and a failed
+ *          selection names the class the call was made on.
+ */
+import test;
+import reflect;
+import inherited_overloaded_static_donor as donor;
+
+class L extends donor.SubMaker {}
+
+class LL extends L {}
+
+class Mixed extends donor.SubMaker {
+    static func makeIt(bool x): string { return "bool"; }
+}
+
+class InheritedOverloadedStaticCrossmoduleTest extends test.Test {
+    func rejects(func f, string message): void {
+        try {
+            f();
+            this.fail("expected a RuntimeError");
+        } catch (RuntimeError e) {
+            this.assertEquals(message, e.message);
+        }
+    }
+
+    @test
+    func everyCallFormSelects(): void {
+        any kl = L;
+        any kll = LL;
+        let value = L.makeIt;
+        let reflected = reflect.staticMethod(LL, "makeIt");
+        for (any v in [1, "s"]) {
+            string want = "${typeof(v)}";
+            this.assertEquals(want, L.makeIt(v));
+            this.assertEquals(want, LL.makeIt(v));
+            this.assertEquals(want, kl.makeIt(v));
+            this.assertEquals(want, kll.makeIt(v));
+            this.assertEquals(want, L.makeIt(x: v));
+            this.assertEquals(want, kl.makeIt(x: v));
+            this.assertEquals(want, value(v));
+            this.assertEquals(want, reflected(v));
+            this.assertEquals(want, L.makeIt(...[v]));
+        }
+        this.assertEquals("single", kl.single(1));
+        this.assertEquals("magic nothing", kll.nothing());
+    }
+
+    @test
+    func failedSelectionNamesTheReceiver(): void {
+        any kl = L;
+        any t = [1];
+        this.rejects(func(): any { return L.makeIt(t); }, "no matching overload for L.makeIt");
+        this.rejects(func(): any { return LL.makeIt(t); }, "no matching overload for LL.makeIt");
+        this.rejects(func(): any { return kl.makeIt(t); }, "no matching overload for L.makeIt");
+        this.rejects(func(): any { return L.makeIt(x: t); }, "no matching overload for L.makeIt");
+        this.rejects(func(): any { return kl.makeIt(x: t); }, "no matching overload for L.makeIt");
+        this.rejects(func(): any { let f = L.makeIt; return f(t); }, "no matching overload for L.makeIt");
+        this.rejects(func(): any { return reflect.staticMethod(L, "MAKEIT")(t); }, "no matching overload for L.makeIt");
+        this.rejects(func(): any { return reflect.staticMethod(donor.SubMaker, "makeIt")(t); }, "no matching overload for SubMaker.makeIt");
+        this.rejects(func(): any { return L.makeIt(...[t]); }, "no matching overload for L.makeIt");
+    }
+
+    @test
+    func localOverloadJoinsTheInheritedSet(): void {
+        any km = Mixed;
+        this.assertEquals("bool", km.makeIt(true));
+        this.assertEquals("int", km.makeIt(1));
+        this.assertEquals("string", km.makeIt(x: "s"));
+        this.rejects(func(): any { return km.makeIt(1.5); }, "no matching overload for Mixed.makeIt");
+        this.rejects(func(): any { return km.makeIt(x: 1.5); }, "no matching overload for Mixed.makeIt");
+    }
+}

@@ -1,0 +1,71 @@
+module leased_calls_donor;
+import async;
+
+int counter = 0;
+string trail = "";
+any stored = null;
+
+export func get(int a): int { return a + 1; }
+export func none(): int { return 42; }
+export func six(int a, int b, int c, int d, int e, int f): int { return a + b + c + d + e + f; }
+export func twice(float x): float { return x + x; }
+export func plus(decimal d): decimal { return d + 0.5; }
+export func scaled(int a, int factor = 10): int { return a * factor; }
+export func summed(int... xs): int {
+    int s = 0;
+    for (x in xs) {
+        s = s + x;
+    }
+    return s;
+}
+export func ident<T>(T v): T { return v; }
+export async func later(int v): int { return v * 2; }
+export func counting(int n): any {
+    for (int i = 0; i < n; i++) {
+        yield i;
+    }
+}
+export func depth(int n): int {
+    if (n == 0) {
+        return 0;
+    }
+    return 1 + depth(n - 1);
+}
+
+export func reset(): void {
+    counter = 0;
+    trail = "";
+}
+export func bump(): int {
+    counter = counter + 1;
+    return counter;
+}
+export func count(): int { return counter; }
+export func failAfterWrite(int v): int {
+    counter = counter + v;
+    throw ValueError("fail ${v}");
+}
+export func deferred(bool fail): int {
+    defer func() { trail = trail + "d"; }();
+    trail = trail + "b";
+    if (fail) {
+        throw ValueError("deferred");
+    }
+    return 1;
+}
+export func trailText(): string { return trail; }
+export func register(any f): void { stored = f; }
+export func fire(): int { return stored() as int; }
+export func bumpInTask(): int {
+    return async.await(async.run(func(): int { counter = counter + 1; return counter; })) as int;
+}
+
+func first(int v): int { return v + 100; }
+func second(int v): int { return v + 200; }
+export any handler = first;
+export func swapHandler(): void { handler = second; }
+
+export func doubled(any f): any { return func(int v): int { return (f(v) as int) * 2; }; }
+
+@doubled
+export func decorated(int v): int { return v + 1; }

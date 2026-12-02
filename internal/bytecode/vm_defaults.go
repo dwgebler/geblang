@@ -36,7 +36,7 @@ func (vm *VM) paramMismatchMessage(function *FunctionInfo, i int, arg runtime.Va
 		gotName = arg.TypeName()
 	}
 	declared, gotName = vm.disambiguateParamTypes(written, declared, gotName, suffix, arg)
-	name := function.Name
+	name := vm.displayFunctionName(function.Name)
 	if compiledConstructorName(name) {
 		name = name[:strings.IndexByte(name, '.')]
 	}
@@ -44,6 +44,15 @@ func (vm *VM) paramMismatchMessage(function *FunctionInfo, i int, arg runtime.Va
 		return fmt.Sprintf("%s expects %s for parameter '%s', got %s%s", name, declared, function.displayParamName(i), gotName, suffix), false
 	}
 	return fmt.Sprintf("%s expects %s, got %s%s", name, declared, gotName, suffix), false
+}
+
+// boundReturnTypeName names a declared return type with its bound type parameters substituted.
+func (vm *VM) boundReturnTypeName(raw string, bindings map[string]string) string {
+	declared := vm.expandTypeAliases(raw)
+	if bound, changed := runtime.SubstituteTypeBindings(vm.castTypeRef(declared), bindings, vm.castTypeRef); changed {
+		return vm.expandTypeAliases(bound.String())
+	}
+	return declared
 }
 
 func (vm *VM) argSlotPending(slot int64) (bool, error) {
@@ -69,7 +78,7 @@ func (vm *VM) storeDefaultArg(instruction Instruction) error {
 				return err
 			}
 		}
-		inherited := mergedTypeBindings(vm.frames[len(vm.frames)-1].typeBindings, receiverTypeBindings(function, receiver))
+		inherited := mergedTypeBindings(vm.frames[len(vm.frames)-1].typeBindings, vm.receiverTypeBindings(function, receiver))
 		if msg, ok := vm.paramMismatchMessage(function, paramIndex, value, function.matchTypeParams, inherited); !ok {
 			return vmTypedError{class: "TypeError", message: msg}
 		}
@@ -111,6 +120,7 @@ func (vm *VM) initializeForeignFieldDefaults(instance *runtime.Instance, class *
 	}
 	for _, field := range class.Fields {
 		value := field.DefaultValue
+		initialised := value != nil || field.DefaultFunc != nil
 		if field.DefaultFunc != nil {
 			saved := vm.hofCallLine
 			vm.hofCallLine = int(line)
@@ -124,6 +134,13 @@ func (vm *VM) initializeForeignFieldDefaults(instance *runtime.Instance, class *
 			value = runtime.Null{}
 		} else {
 			value = cloneContainerDefault(value)
+		}
+		if initialised && len(field.DecoratorMeta) > 0 && vm.moduleLoader != nil {
+			transformed, err := vm.moduleLoader.ApplyModuleFieldDecorators(class.Module, class.Name, field.Name, value, vm)
+			if err != nil {
+				return vm.boundaryError(err, int(line))
+			}
+			value = transformed
 		}
 		if !runtime.IsNull(value) {
 			if msg, ok := vm.fieldWriteMismatch(instance, field.Name, value); !ok {

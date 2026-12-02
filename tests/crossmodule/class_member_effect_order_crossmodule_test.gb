@@ -1,0 +1,24 @@
+/**
+ * @title Imported class body side effects run in member order
+ * @summary An imported module's static initialisers and member decorators
+ * run in declaration order, then each class decorator, when the module loads.
+ */
+import test;
+import class_member_effect_order_donor as donor;
+
+class ClassMemberEffectOrderCrossmoduleTest extends test.Test {
+    @test
+    func importedEffectsRunInMemberOrder(): void {
+        this.assertEquals([
+            "Late.first", "Late.m", "Late.last", "Late sees true",
+            "Base.first", "Base.sm", "Base.last", "Base.m", "Base sees true"
+        ], donor.calls);
+    }
+
+    @test
+    func importedDecoratedMembersDispatch(): void {
+        this.assertEquals("late", donor.Late().m());
+        this.assertEquals("base", donor.Base().m());
+        this.assertEquals("sm", donor.Base.sm());
+    }
+}

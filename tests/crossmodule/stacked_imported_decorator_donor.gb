@@ -1,0 +1,8 @@
+module stacked_imported_decorator_donor;
+export func plus(any next): any { return func(int x): any { return next(x) + 1; }; }
+export func times(any next): any { return func(int x): any { return next(x) * 2; }; }
+export class Pair {
+    int base = 100;
+    @plus @times func s(int x): int { return x + this.base; }
+    @plus @times async func a(int x): int { return x + this.base; }
+}

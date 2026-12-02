@@ -14,52 +14,10 @@ import (
 	"strings"
 )
 
-func primitiveReSplit(patternArg runtime.Value, text string) (runtime.Value, error) {
-	pattern, ok := patternArg.(runtime.String)
-	if !ok {
-		return nil, fmt.Errorf("regex pattern must be string")
-	}
-	re, err := native.CompileCachedRegex(pattern.Value)
-	if err != nil {
-		return nil, fmt.Errorf("invalid regex pattern: %v", err)
-	}
-	parts := re.Split(text, -1)
-	out := make([]runtime.Value, len(parts))
-	for i, p := range parts {
-		out[i] = runtime.String{Value: p}
-	}
-	return &runtime.List{Elements: out}, nil
-}
-
-func primitiveReReplace(patternArg runtime.Value, text string, replArg runtime.Value) (runtime.Value, error) {
-	pattern, ok := patternArg.(runtime.String)
-	if !ok {
-		return nil, fmt.Errorf("regex pattern must be string")
-	}
-	repl, ok := replArg.(runtime.String)
-	if !ok {
-		return nil, fmt.Errorf("regex replacement must be string")
-	}
-	re, err := native.CompileCachedRegex(pattern.Value)
-	if err != nil {
-		return nil, fmt.Errorf("invalid regex pattern: %v", err)
-	}
-	return runtime.String{Value: re.ReplaceAllString(text, repl.Value)}, nil
-}
-
-func primitiveReMatches(patternArg runtime.Value, text string) (runtime.Value, error) {
-	pattern, ok := patternArg.(runtime.String)
-	if !ok {
-		return nil, fmt.Errorf("regex pattern must be string")
-	}
-	re, err := native.CompileCachedRegex(pattern.Value)
-	if err != nil {
-		return nil, fmt.Errorf("invalid regex pattern: %v", err)
-	}
-	return runtime.Bool{Value: re.MatchString(text)}, nil
-}
-
 func primitiveMethod(receiver runtime.Value, name string, args []runtime.Value) (runtime.Value, error) {
+	if _, isNull := receiver.(runtime.Null); isNull {
+		return nil, native.NullReceiverError(name)
+	}
 	result, err := builtinPrimitiveMethod(receiver, name, args)
 	if err != nil && native.IsUnknownMethod(err) {
 		if extended, ok, extErr := native.ExtendedMethod(receiver, name, args, nil); ok {
@@ -70,6 +28,10 @@ func primitiveMethod(receiver runtime.Value, name string, args []runtime.Value) 
 }
 
 func builtinPrimitiveMethod(receiver runtime.Value, name string, args []runtime.Value) (runtime.Value, error) {
+	// The cases below are shared across types and check arity first, so reject a foreign name up front.
+	if typeName := receiver.TypeName(); native.IsPrimitiveType(typeName) && !native.IsPrimitiveMethod(typeName, name) {
+		return nil, native.UnknownMethodError(typeName, name)
+	}
 	switch name {
 	case "toIntOrNull", "toDecimalOrNull", "toFloatOrNull":
 		if text, ok := receiver.(runtime.String); ok {
@@ -488,7 +450,7 @@ func builtinPrimitiveMethod(receiver runtime.Value, name string, args []runtime.
 		if !ok {
 			return nil, native.UnknownMethodError(receiver.TypeName(), "splitRegex")
 		}
-		return primitiveReSplit(args[0], value.Value)
+		return native.StringRegexSplit(value.Value, args[0])
 	case "replaceRegex":
 		if len(args) != 2 {
 			return nil, fmt.Errorf("string.replaceRegex expects (pattern, replacement)")
@@ -497,7 +459,7 @@ func builtinPrimitiveMethod(receiver runtime.Value, name string, args []runtime.
 		if !ok {
 			return nil, native.UnknownMethodError(receiver.TypeName(), "replaceRegex")
 		}
-		return primitiveReReplace(args[0], value.Value, args[1])
+		return native.StringRegexReplace(value.Value, args[0], args[1])
 	case "matchesRegex":
 		if len(args) != 1 {
 			return nil, fmt.Errorf("string.matchesRegex expects one argument")
@@ -506,7 +468,7 @@ func builtinPrimitiveMethod(receiver runtime.Value, name string, args []runtime.
 		if !ok {
 			return nil, native.UnknownMethodError(receiver.TypeName(), "matchesRegex")
 		}
-		return primitiveReMatches(args[0], value.Value)
+		return native.StringRegexMatches(value.Value, args[0])
 	case "split":
 		if len(args) != 1 {
 			return nil, fmt.Errorf("string.split expects one argument")
@@ -881,7 +843,7 @@ func builtinPrimitiveMethod(receiver runtime.Value, name string, args []runtime.
 			}
 			i, err := indexInt(args[0])
 			if err != nil {
-				return nil, fmt.Errorf("list.insert: %v", err)
+				return nil, err
 			}
 			if i < 0 {
 				i = len(list.Elements) + i
@@ -1252,13 +1214,13 @@ func builtinPrimitiveMethod(receiver runtime.Value, name string, args []runtime.
 		}
 		i, err := indexInt(args[0])
 		if err != nil {
-			return nil, fmt.Errorf("list.removeAt: %v", err)
+			return nil, err
 		}
 		if i < 0 {
 			i = len(list.Elements) + i
 		}
 		if i < 0 || i >= len(list.Elements) {
-			return nil, fmt.Errorf("list.removeAt: index out of range")
+			return nil, fmt.Errorf("list index out of range")
 		}
 		if list.Frozen {
 			return nil, vmTypedError{class: "ImmutableError", message: "cannot modify frozen list"}
@@ -1920,14 +1882,7 @@ func (vm *VM) errorParent(class string) string {
 	return runtime.BuiltinErrorParent(class)
 }
 
-func (vm *VM) classExtendsBuiltinError(classInfo ClassInfo) bool {
-	for {
-		if isBuiltinErrorClass(classInfo.ParentName) {
-			return true
-		}
-		if classInfo.ParentIndex < 0 || int(classInfo.ParentIndex) >= len(vm.chunk.Classes) {
-			return false
-		}
-		classInfo = vm.chunk.Classes[classInfo.ParentIndex]
-	}
+func (vm *VM) classExtendsBuiltinError(classInfo *ClassInfo) bool {
+	_, isError, _ := vm.errorAncestry(classInfo)
+	return isError
 }

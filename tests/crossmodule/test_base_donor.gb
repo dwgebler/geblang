@@ -1,0 +1,6 @@
+module test_base_donor;
+import test;
+
+export class Base extends test.Test {
+    func expectFailure(any fn): void { this.assertThrows(fn); }
+}

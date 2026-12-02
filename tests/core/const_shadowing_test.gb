@@ -1,0 +1,72 @@
+/**
+ * @title const bindings and shadowing
+ * @summary Reassigning a const is a compile error (see tests/check); a
+ * non-const binding of the same name in an inner scope stays assignable and
+ * leaves the const untouched.
+ */
+import test;
+
+const LIMIT = 10;
+
+func shadowInFunction(): int {
+    int LIMIT = 1;
+    LIMIT += 4;
+    LIMIT++;
+    return LIMIT;
+}
+
+func shadowAsParameter(int LIMIT): int {
+    LIMIT = LIMIT * 3;
+    return LIMIT;
+}
+
+class Holder {
+    func shadowInMethod(): int {
+        let LIMIT = 2;
+        LIMIT -= 1;
+        return LIMIT;
+    }
+}
+
+class SubHolder extends Holder {}
+
+class ConstShadowingTest extends test.Test {
+    @test
+    func functionLocalShadowIsAssignable(): void {
+        this.assertEquals(6, shadowInFunction());
+        this.assertEquals(10, LIMIT);
+    }
+
+    @test
+    func parameterShadowIsAssignable(): void {
+        this.assertEquals(12, shadowAsParameter(4));
+        this.assertEquals(10, LIMIT);
+    }
+
+    @test
+    func blockAndClosureShadowsAreAssignable(): void {
+        let seen = 0;
+        if (true) {
+            let LIMIT = 20;
+            LIMIT += 1;
+            seen = LIMIT;
+        }
+        let inner = func(): int { let LIMIT = 5; --LIMIT; return LIMIT; };
+        this.assertEquals(21, seen);
+        this.assertEquals(4, inner());
+        this.assertEquals(10, LIMIT);
+    }
+
+    @test
+    func methodShadowIsAssignableOnBaseAndSubclass(): void {
+        this.assertEquals(1, Holder().shadowInMethod());
+        this.assertEquals(1, SubHolder().shadowInMethod());
+        this.assertEquals(10, LIMIT);
+    }
+
+    @test
+    func constLocalIsReadable(): void {
+        const twice = LIMIT * 2;
+        this.assertEquals(20, twice);
+    }
+}

@@ -22,9 +22,11 @@ class ReentryTraceTest extends test.Test {
 
     @test
     func synchronousReentryTraceHasNoDuplicateFrames(): void {
+        bool thrown = false;
         try {
             donor.runCallback(func(): void { donor.bumpThrows(); });
         } catch (RuntimeError e) {
+            thrown = true;
             let frames = e.stackTrace().frames();
             # Innermost first: throw site, callback, invoking module function; each once.
             this.assertEquals("bumpThrows", frames[0].function());
@@ -35,5 +37,6 @@ class ReentryTraceTest extends test.Test {
             this.assertEquals(1, this.countFrames(frames, "<closure>"));
             this.assertEquals("<top level>", frames[frames.length() - 1].function());
         }
+        this.assertTrue(thrown);
     }
 }

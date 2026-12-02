@@ -1,0 +1,15 @@
+module assertion_error_donor;
+import test;
+
+export class CheckedSuite extends test.Test {
+    func requirePositive(int n): void {
+        this.assertTrue(n > 0);
+    }
+
+    func failGuarded(string message): void {
+        try {
+            this.fail(message);
+        } catch (RuntimeError e) {
+        }
+    }
+}

@@ -30,14 +30,17 @@ class HofCallbackCaughtTest extends test.Test {
 
     @test
     func continuesAndReusesHofsAfterCatch(): void {
+        bool thrown = false;
         try {
             let a = [1, 2, 3].map(func(any x): any {
                 if (x == 2) { throw RuntimeError("boom"); }
                 return x;
             });
         } catch (RuntimeError e) {
+            thrown = true;
             this.assertEquals("boom", e.message);
         }
+        this.assertTrue(thrown);
         # The stack is intact: another HOF runs to completion after the catch.
         let b = [4, 5].map(func(any x): any { return x + 1; });
         this.assertEquals(2, b.length());

@@ -2,7 +2,7 @@ module cast_operand_donor;
 
 export type Flag = bool;
 
-export func convert<int>(any value): any { return value as int; }
+export func convert<T>(any value): any { return value as T; }
 
 export class Base {
     any value;

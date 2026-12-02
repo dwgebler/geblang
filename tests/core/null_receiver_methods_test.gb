@@ -1,0 +1,85 @@
+/**
+ * @title Method calls on null raise one error
+ * @summary Any method call on a null receiver raises RuntimeError
+ * "cannot call method NAME on null", including the conversion methods;
+ * `as` casts and `?.` stay the null-tolerant forms.
+ */
+import test;
+
+class Box {
+    int v = 1;
+    ?Box inner = null;
+    func get(): int { return this.v; }
+    func viaField(): int { return this.inner.get(); }
+}
+
+class SubBox extends Box {
+    func viaParentField(): int { return this.inner.get(); }
+}
+
+class NullReceiverMethodsTest extends test.Test {
+    func failure(callable f): string {
+        try {
+            f();
+        } catch (Error e) {
+            return "${e.class}: ${e.message}";
+        }
+        return "no error";
+    }
+
+    @test
+    func conversionMethodsRaise(): void {
+        dict<string, int> d = {};
+        any n = null;
+        this.assertEquals("RuntimeError: cannot call method toString on null", this.failure(func(): void { d["x"].toString(); }));
+        this.assertEquals("RuntimeError: cannot call method toInt on null", this.failure(func(): void { n.toInt(); }));
+        this.assertEquals("RuntimeError: cannot call method toBool on null", this.failure(func(): void { n.toBool(); }));
+        this.assertEquals("RuntimeError: cannot call method toDecimal on null", this.failure(func(): void { n.toDecimal(2); }));
+        this.assertEquals("RuntimeError: cannot call method toIntOrNull on null", this.failure(func(): void { n.toIntOrNull(); }));
+    }
+
+    @test
+    func primitiveMethodsRaise(): void {
+        ?string s = null;
+        ?list<int> xs = null;
+        any n = null;
+        this.assertEquals("RuntimeError: cannot call method length on null", this.failure(func(): void { s.length(); }));
+        this.assertEquals("RuntimeError: cannot call method upper on null", this.failure(func(): void { s.upper(); }));
+        this.assertEquals("RuntimeError: cannot call method get on null", this.failure(func(): void { xs.get(0); }));
+        this.assertEquals("RuntimeError: cannot call method push on null", this.failure(func(): void { xs.push(1); }));
+        this.assertEquals("RuntimeError: cannot call method keys on null", this.failure(func(): void { n.keys(); }));
+        this.assertEquals("RuntimeError: cannot call method map on null", this.failure(func(): void { n.map(func(any x): any { return x; }); }));
+    }
+
+    @test
+    func userMethodsRaise(): void {
+        ?Box b = null;
+        this.assertEquals("RuntimeError: cannot call method get on null", this.failure(func(): void { b.get(); }));
+        this.assertEquals("RuntimeError: cannot call method get on null", this.failure(func(): void { Box().viaField(); }));
+        this.assertEquals("RuntimeError: cannot call method get on null", this.failure(func(): void { SubBox().viaParentField(); }));
+        this.assertEquals("RuntimeError: cannot call method get on null", this.failure(func(): void { b.get(x: 1); }));
+    }
+
+    @test
+    func argumentsAreEvaluatedFirst(): void {
+        ?list<int> xs = null;
+        list<int> seen = [];
+        list<int> args = [1, 2];
+        this.assertEquals("RuntimeError: cannot call method slice on null", this.failure(func(): void { xs.slice(seen.push(1).length(), seen.push(2).length()); }));
+        this.assertEquals(2, seen.length());
+        this.assertEquals("RuntimeError: cannot call method slice on null", this.failure(func(): void { xs.slice(...args); }));
+    }
+
+    @test
+    func methodValueFromNullRaises(): void {
+        any n = null;
+        this.assertEquals("RuntimeError: null has no field toString", this.failure(func(): void { any f = n.toString; }));
+    }
+
+    @test
+    func nullTolerantFormsStillWork(): void {
+        any n = null;
+        this.assertEquals(null, n?.toString());
+        this.assertEquals("null", n as string);
+    }
+}

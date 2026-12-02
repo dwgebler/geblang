@@ -1,0 +1,45 @@
+/**
+ * @title Unknown primitive methods report before arity
+ * @summary Calling a method the receiver's type does not have reports
+ * "unknown method TYPE.NAME" whatever the argument count, never another
+ * type's arity message.
+ */
+import test;
+
+class PrimitiveUnknownMethodOrderTest extends test.Test {
+    func failure(callable f): string {
+        try {
+            f();
+        } catch (Error e) {
+            return "${e.class}: ${e.message}";
+        }
+        return "no error";
+    }
+
+    @test
+    func listMutatorsOnOtherTypes(): void {
+        any d = {"a": 1};
+        any s = "abc";
+        this.assertEquals("RuntimeError: unknown method dict.pop", this.failure(func(): void { d.pop("z"); }));
+        this.assertEquals("RuntimeError: unknown method dict.removeAt", this.failure(func(): void { d.removeAt(1, 2); }));
+        this.assertEquals("RuntimeError: unknown method string.fill", this.failure(func(): void { s.fill(1); }));
+        this.assertEquals("RuntimeError: unknown method string.push", this.failure(func(): void { s.push(); }));
+    }
+
+    @test
+    func otherTypesMethodsOnScalars(): void {
+        any b = true;
+        any n = 5;
+        any r = 0..3;
+        this.assertEquals("RuntimeError: unknown method bool.add", this.failure(func(): void { b.add(); }));
+        this.assertEquals("RuntimeError: unknown method bool.clamp", this.failure(func(): void { b.clamp(1, 2); }));
+        this.assertEquals("RuntimeError: unknown method int.upper", this.failure(func(): void { n.upper(1); }));
+        this.assertEquals("RuntimeError: unknown method range.keys", this.failure(func(): void { r.keys(1, 2); }));
+    }
+
+    @test
+    func ownMethodsStillCheckArity(): void {
+        any xs = [1, 2];
+        this.assertEquals("RuntimeError: list.pop expects no arguments", this.failure(func(): void { xs.pop(1); }));
+    }
+}

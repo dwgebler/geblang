@@ -1,0 +1,44 @@
+/**
+ * @title web.sse framing cannot be injected
+ * @summary Data and comment text split on CRLF, CR and LF so no value can
+ * start its own field; event names and ids containing CR or LF are rejected.
+ */
+import test;
+import web.sse as sse;
+
+class WebSseFramingTest extends test.Test {
+    @test
+    func dataSplitsOnEveryLineBreakForm(): void {
+        this.assertEquals("data: a\ndata: id: 9\ndata: b\ndata: c\n\n", sse.data("a\rid: 9\r\nb\nc"));
+        this.assertEquals("data: plain\n\n", sse.data("plain"));
+        this.assertEquals("event: e\ndata: x\ndata: event: evil\n\n", sse.named("e", "x\revent: evil"));
+    }
+
+    @test
+    func commentLinesStayComments(): void {
+        this.assertEquals(": ready\n\n", sse.comment("ready"));
+        this.assertEquals(": hi\n: data: evil\n: x\n\n", sse.comment("hi\ndata: evil\r\nx"));
+        this.assertEquals(": a\n: retry: 1\n\n", sse.comment("a\rretry: 1"));
+    }
+
+    func rejects(callable f): string {
+        try { f(); return "accepted"; }
+        catch (ValueError e) { return e.message; }
+    }
+
+    @test
+    func eventNameWithLineBreakIsRejected(): void {
+        for (name in ["ok\ndata: evil", "ok\rdata: evil", "ok\r\n"]) {
+            this.assertEquals("SSE event name must not contain CR or LF", this.rejects(func(): void { sse.named(name as string, "x"); }));
+            this.assertEquals("SSE event name must not contain CR or LF", this.rejects(func(): void { sse.event(name as string, "x", {}); }));
+        }
+    }
+
+    @test
+    func idWithLineBreakIsRejected(): void {
+        for (id in ["1\ndata: evil", "1\revent: evil"]) {
+            this.assertEquals("SSE id must not contain CR or LF", this.rejects(func(): void { sse.event("ok", "x", {"id": id}); }));
+        }
+        this.assertEquals("id: 42\nevent: ok\ndata: x\n\n", sse.event("ok", "x", {"id": "42"}));
+    }
+}

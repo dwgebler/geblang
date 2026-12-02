@@ -144,7 +144,7 @@ func buildHTTPServerTLSConfig(optsVal runtime.Value, addr, label string) (*tls.C
 
 // autocertManager builds an ACME (Let's Encrypt) certificate manager from
 // the tls block. autoCert is a host string or list of hosts (the allowlist);
-// autoCertCacheDir persists issued certs (defaults to a per-user cache dir);
+// autoCertCacheDir persists issued certs (defaults to the per-user cache dir, required without one);
 // autoCertEmail sets the ACME account contact. Certificates are obtained via
 // TLS-ALPN-01 on the served listener.
 func autocertManager(tlsOpts runtime.Dict, autoCertVal runtime.Value, label string) (*autocert.Manager, error) {
@@ -173,9 +173,10 @@ func autocertManager(tlsOpts runtime.Dict, autoCertVal runtime.Value, label stri
 	if dir, ok := dictStringField(tlsOpts, "autoCertCacheDir"); ok && dir != "" {
 		m.Cache = autocert.DirCache(dir)
 	} else {
+		// A shared temp dir would let another local user plant or read the ACME account key.
 		base, err := os.UserCacheDir()
 		if err != nil || base == "" {
-			base = os.TempDir()
+			return nil, fmt.Errorf("%s tls.autoCert: no per-user cache directory is available; set tls.autoCertCacheDir to a private directory", label)
 		}
 		m.Cache = autocert.DirCache(filepath.Join(base, "geblang-autocert"))
 	}

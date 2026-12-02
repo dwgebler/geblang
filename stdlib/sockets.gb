@@ -98,15 +98,18 @@ func socketFromDict(dict<string, any> raw): Socket {
 ## Starts an accept loop on the given (host, port). For each
 ## incoming connection, `handler(socket)` runs in a child evaluator
 ## with the original closure (mutations to module-level globals
-## propagate). The handler receives a typed `Socket`. `close()` on the
-## returned Listener stops the loop and waits for the current handler
-## invocation to finish.
-export func serve(string host, int port, any handler): Listener {
+## propagate). The handler receives a typed `Socket`. `opts` takes the
+## `net.serve` options (maxConcurrent, queueSize, onOverload,
+## ipBlocklist, idleTimeoutMs). `close()` on the returned Listener stops
+## the loop and waits for the current handler invocation to finish.
+export func serve(string host, int port, any handler, dict<string, any> opts = {}): Listener {
     let wrapped = func(dict<string, any> raw): any {
         return handler(socketFromDict(raw));
     };
+    dict<string, any> serveOpts = opts.copy();
     # shareHandler: sockets deliberately shares the handler so module-global mutations propagate (documented above); the user owns any concurrency discipline.
-    let raw = net.serve(host, port, wrapped, {"shareHandler": true});
+    serveOpts["shareHandler"] = true;
+    let raw = net.serve(host, port, wrapped, serveOpts);
     return Listener(
         raw["handle"] as int,
         raw["localAddr"] as string

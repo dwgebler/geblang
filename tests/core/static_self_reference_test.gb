@@ -1,0 +1,112 @@
+/**
+ * @title Static initialisers see their own class
+ * @summary Inside a class's static initialisers the class name refers to the
+ * class being defined, with the statics initialised so far. Literal statics
+ * hold their value from the start; computed ones read null until they run.
+ */
+import test;
+
+list<string> seen = [];
+
+func six(): int { return 6; }
+
+func viaHelper(): int { return Cfg.a * 10; }
+
+func peek(any fn): any {
+    seen.push("decorator sees ${Cfg.a}");
+    return fn;
+}
+
+func seal(any cls): any {
+    try {
+        seen.push("seal sees ${Sealed.a}");
+    } catch (RuntimeError e) {
+        seen.push("seal: " + e.message);
+    }
+    return cls;
+}
+
+try {
+    seen.push("before ${Cfg.a}");
+} catch (RuntimeError e) {
+    seen.push("before: " + e.message);
+}
+
+class Late extends Cfg {
+    static any y = Late.a;
+    static int z = Late.lit + Late.w;
+    static int w = 2;
+}
+
+class Cfg {
+    static int a = six();
+    static any early = Cfg.late;
+    static int b = Cfg.a + 1;
+    static int fromHelper = viaHelper();
+    static int fromStatic = Cfg.make();
+    static Cfg inst = Cfg();
+    static int fromLiteral = Cfg.lit;
+    static int late = six() + 100;
+    static int lit = 3;
+    int v = 1;
+
+    @peek
+    func m(): int { return Cfg.b; }
+
+    static func make(): int { return Cfg.lit + Cfg.a; }
+}
+
+class Sub extends Cfg {
+    static int x = Sub.a + Cfg.b + Sub.lit;
+}
+
+@seal
+class Sealed {
+    static int a = six();
+    static int b = Sealed.a + 1;
+}
+
+class StaticSelfReferenceTest extends test.Test {
+    @test
+    func readsEarlierStatics(): void {
+        this.assertEquals(6, Cfg.a);
+        this.assertEquals(7, Cfg.b);
+        this.assertEquals(7, Sealed.b);
+    }
+
+    @test
+    func callsAndConstructsTheClass(): void {
+        this.assertEquals(60, Cfg.fromHelper);
+        this.assertEquals(9, Cfg.fromStatic);
+        this.assertEquals(1, Cfg.inst.v);
+        this.assertEquals(7, Cfg().m());
+    }
+
+    @test
+    func laterLiteralIsVisibleLaterComputedIsNull(): void {
+        this.assertEquals(3, Cfg.fromLiteral);
+        this.assertEquals(null, Cfg.early);
+        this.assertEquals(106, Cfg.late);
+    }
+
+    @test
+    func subclassesReadParentStatics(): void {
+        this.assertEquals(16, Sub.x);
+    }
+
+    @test
+    func forwardLinkedSubclassSeesUnrunParentStatics(): void {
+        this.assertEquals(null, Late.y);
+        this.assertEquals(5, Late.z);
+        this.assertEquals(6, Late.a);
+    }
+
+    @test
+    func outsideUsesStayUndeclared(): void {
+        this.assertEquals([
+            "before: \"Cfg\" is not declared",
+            "decorator sees 6",
+            "seal: \"Sealed\" is not declared"
+        ], seen);
+    }
+}

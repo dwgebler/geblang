@@ -1,0 +1,41 @@
+module live_exports_donor;
+
+export int total = 0;
+export list<int> items = [];
+export dict<string, int> counts = {};
+export string label = "a";
+export const int LIMIT = 3;
+export int seeded = 0;
+export ?callable hook = null;
+
+init {
+    seeded = 7;
+}
+
+export func bump(): void {
+    total += 1;
+    items.push(total);
+    counts["n"] = total;
+    string suffix = "b";
+    label = label + suffix;
+}
+
+export func replaceCollections(): void {
+    items = [90];
+    counts = {"r": 1};
+}
+
+export func setHook(callable fn): void {
+    hook = fn;
+}
+
+export func withBonus(callable cb): int {
+    total += 100;
+    int seen = cb();
+    total -= 100;
+    return seen;
+}
+
+export func reseed(): void {
+    seeded += 1;
+}

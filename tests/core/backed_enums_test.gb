@@ -35,12 +35,13 @@ class BackedEnumsTest extends test.Test {
 
     @test
     func fromThrowsOnMissingValue(): void {
+        let message = "";
         try {
             Status.from("missing");
-            this.fail("expected missing backed enum value to throw");
         } catch (Error e) {
-            this.assertTrue(e.message.contains("no variant"));
+            message = e.message;
         }
+        this.assertTrue(message.contains("no variant"));
     }
 
     @test

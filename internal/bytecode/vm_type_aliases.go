@@ -124,22 +124,78 @@ func ResolveClassTypeAliases(chunk *Chunk, lookup typealias.Lookup) {
 	for i := range chunk.Classes {
 		class := &chunk.Classes[i]
 		if class.ParentName != "" {
-			class.ParentName = typealias.ExpandString(class.ParentName, lookup)
+			name, args := splitNominalTypeArgs(typealias.ExpandString(class.ParentName, lookup))
+			class.ParentName = name
+			if len(class.ParentArguments) == 0 && len(args) > 0 {
+				class.ParentArguments = args
+			}
 		}
 		var implements []string
 		for j, iface := range class.Implements {
-			expanded := typealias.ExpandString(iface, lookup)
+			expanded, args := splitNominalTypeArgs(typealias.ExpandString(iface, lookup))
 			if expanded != iface && implements == nil {
 				implements = append([]string(nil), class.Implements...)
 			}
 			if implements != nil {
 				implements[j] = expanded
 			}
+			if len(args) > 0 && j < len(class.ImplementsArguments) && len(class.ImplementsArguments[j]) == 0 {
+				class.ImplementsArguments[j] = args
+			}
 		}
 		if implements != nil {
 			class.Implements = implements
 		}
 	}
+	for i := range chunk.Interfaces {
+		iface := &chunk.Interfaces[i]
+		var parents []string
+		for j, parent := range iface.Parents {
+			expanded, args := splitNominalTypeArgs(typealias.ExpandString(parent, lookup))
+			if expanded != parent && parents == nil {
+				parents = append([]string(nil), iface.Parents...)
+			}
+			if parents != nil {
+				parents[j] = expanded
+			}
+			if len(args) > 0 && j < len(iface.ParentArguments) && len(iface.ParentArguments[j]) == 0 {
+				iface.ParentArguments[j] = args
+			}
+		}
+		if parents != nil {
+			iface.Parents = parents
+		}
+	}
+	for i, constant := range chunk.Constants {
+		target, ok := constant.(runtime.DecoratorTarget)
+		if !ok || target.Class == nil {
+			continue
+		}
+		metadata := *target.Class
+		metadata.Parent, _ = splitNominalTypeArgs(typealias.ExpandString(metadata.Parent, lookup))
+		metadata.Interfaces = make([]string, len(target.Class.Interfaces))
+		for j, iface := range target.Class.Interfaces {
+			metadata.Interfaces[j], _ = splitNominalTypeArgs(typealias.ExpandString(iface, lookup))
+		}
+		target.Class = &metadata
+		chunk.Constants[i] = target
+	}
+}
+
+// splitNominalTypeArgs separates an alias target such as `mod.Box<int>` into its class name and type arguments.
+func splitNominalTypeArgs(typ string) (string, []string) {
+	if !strings.Contains(typ, "<") {
+		return typ, nil
+	}
+	ref, err := parser.ParseTypeRef(typ)
+	if err != nil || ref.Operator != "" || ref.Nullable || ref.ListAlias {
+		return typ, nil
+	}
+	args := make([]string, len(ref.Arguments))
+	for i, arg := range ref.Arguments {
+		args[i] = arg.String()
+	}
+	return ref.Name, args
 }
 
 func (vm *VM) expandInstanceofTarget(target string) string {

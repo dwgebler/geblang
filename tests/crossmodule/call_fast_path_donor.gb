@@ -1,0 +1,50 @@
+module call_fast_path_donor;
+
+int counter = 0;
+
+export func get(int a): int { return a + 1; }
+export func twice(float x): float { return x + x; }
+export func bump(): int {
+    counter = counter + 1;
+    return counter;
+}
+export func count(): int { return counter; }
+export func reset(): void { counter = 0; }
+export func apply(any f, int v): any { return f(v); }
+export func total(list<int> xs): int {
+    int s = 0;
+    for (x in xs) {
+        s = s + x;
+    }
+    return s;
+}
+export func boom(int v): int { throw ValueError("boom ${v}"); }
+export func reenter(any cb): int { return cb() + get(1); }
+export async func later(int v): int { return v * 2; }
+
+export class Box {
+    int v;
+    func Box(int v) { this.v = v; }
+    func get(int x): int { return this.v + x; }
+    func scaled(float f): float { return this.v * f; }
+    func add(int x): int { return this.v + x; }
+    func add(string s): string { return s + "${this.v}"; }
+    func incr(): int {
+        counter = counter + 1;
+        return counter;
+    }
+    func fail(int x): int { throw ValueError("box ${x}"); }
+}
+
+export class Other {
+    func get(int x): int { return x * 100; }
+}
+
+export class Holder<T> {
+    T value;
+    func Holder(T value) { this.value = value; }
+    func put(T v): T {
+        this.value = v;
+        return v;
+    }
+}

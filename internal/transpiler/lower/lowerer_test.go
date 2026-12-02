@@ -306,8 +306,8 @@ func TestLowererSysArgsLowersToOsArgs(t *testing.T) {
 	l.LowerProgram(prog)
 
 	body := mod.MainBody().String()
-	if !strings.Contains(body, "a := os.Args[1:]") {
-		t.Errorf("expected a := os.Args[1:], got:\n%s", body)
+	if !strings.Contains(body, "a := transpilert.ListOf(os.Args[1:]...)") {
+		t.Errorf("expected a := transpilert.ListOf(os.Args[1:]...), got:\n%s", body)
 	}
 }
 
@@ -324,8 +324,8 @@ func TestLowererListLengthLowersToLen(t *testing.T) {
 	l.LowerProgram(prog)
 
 	body := mod.MainBody().String()
-	if !strings.Contains(body, "int64(len(a))") {
-		t.Errorf("expected int64(len(a)), got:\n%s", body)
+	if !strings.Contains(body, "int64(a.Len())") {
+		t.Errorf("expected int64(a.Len()), got:\n%s", body)
 	}
 }
 
@@ -420,8 +420,8 @@ func TestLowererIndexExpressionWithLiteralIndex(t *testing.T) {
 	l.LowerProgram(prog)
 
 	body := mod.MainBody().String()
-	if !strings.Contains(body, "a[0]") {
-		t.Errorf("expected a[0], got:\n%s", body)
+	if !strings.Contains(body, "a.At(0)") {
+		t.Errorf("expected a.At(0), got:\n%s", body)
 	}
 	if strings.Contains(body, "int(0)") {
 		t.Errorf("literal index should not be wrapped in int(), got:\n%s", body)
@@ -441,8 +441,8 @@ func TestLowererIndexExpressionWithVariableIndex(t *testing.T) {
 	l.LowerProgram(prog)
 
 	body := mod.MainBody().String()
-	if !strings.Contains(body, "a[int(i)]") {
-		t.Errorf("expected a[int(i)] for non-literal index, got:\n%s", body)
+	if !strings.Contains(body, "a.At(int(i))") {
+		t.Errorf("expected a.At(int(i)) for non-literal index, got:\n%s", body)
 	}
 }
 
@@ -468,8 +468,8 @@ func TestLowererLetDeclInfersListStringFromSysArgs(t *testing.T) {
 	mod2 := lower.NewModule("main", true, types.IntModeFast)
 	l2 := lower.NewLowerer(mod2, lower.NewNativeBridge(), "test.gb")
 	l2.LowerProgram(prog2)
-	if !strings.Contains(mod2.MainBody().String(), "int64(len(a))") {
-		t.Errorf("type inference flow broken: expected int64(len(a)), got:\n%s", mod2.MainBody().String())
+	if !strings.Contains(mod2.MainBody().String(), "int64(a.Len())") {
+		t.Errorf("type inference flow broken: expected int64(a.Len()), got:\n%s", mod2.MainBody().String())
 	}
 }
 
@@ -916,7 +916,7 @@ func TestLowererStringMethodSplitTypePropagatesToBinding(t *testing.T) {
 	src := `let parts = "a,b,c".split(","); let n = parts.length();` + "\n"
 	mod, _ := runLowerer(t, src)
 	body := mod.MainBody().String()
-	if !strings.Contains(body, "int64(len(parts))") {
+	if !strings.Contains(body, "int64(parts.Len())") {
 		t.Errorf("expected length on list type, got:\n%s", body)
 	}
 }
@@ -1407,8 +1407,8 @@ func TestLowererListPushMutatesInPlace(t *testing.T) {
 	src := "let xs = [1, 2]; let ys = xs.push(3);\n"
 	mod, _ := runLowerer(t, src)
 	body := mod.MainBody().String()
-	if !strings.Contains(body, "*__p = append(*__p, 3)") || !strings.Contains(body, "}(&xs)") {
-		t.Errorf("expected in-place push reassigning &xs, got:\n%s", body)
+	if !strings.Contains(body, "ys := xs.Push(3)") {
+		t.Errorf("expected in-place push on the shared list, got:\n%s", body)
 	}
 }
 
@@ -1416,8 +1416,8 @@ func TestLowererListPopMutatesInPlace(t *testing.T) {
 	src := "let xs = [1, 2, 3]; let p = xs.pop();\n"
 	mod, _ := runLowerer(t, src)
 	body := mod.MainBody().String()
-	if !strings.Contains(body, "*__p = (*__p)[:len(*__p)-1]") || !strings.Contains(body, "}(&xs)") {
-		t.Errorf("expected in-place pop reassigning &xs, got:\n%s", body)
+	if !strings.Contains(body, "p := xs.Pop()") {
+		t.Errorf("expected in-place pop on the shared list, got:\n%s", body)
 	}
 }
 
@@ -1425,8 +1425,8 @@ func TestLowererListContainsUsesSlicesContains(t *testing.T) {
 	src := "let xs = [1, 2, 3]; let ok = xs.contains(2);\n"
 	mod, _ := runLowerer(t, src)
 	body := mod.MainBody().String()
-	if !strings.Contains(body, "slices.Contains(xs, 2)") {
-		t.Errorf("expected slices.Contains, got:\n%s", body)
+	if !strings.Contains(body, "transpilert.ListContains(xs, 2)") {
+		t.Errorf("expected transpilert.ListContains, got:\n%s", body)
 	}
 }
 
@@ -1443,8 +1443,8 @@ func TestLowererDictKeysCallsOrderedKeys(t *testing.T) {
 	src := "let d = {\"a\": 1}; let ks = d.keys();\n"
 	mod, _ := runLowerer(t, src)
 	body := mod.MainBody().String()
-	if !strings.Contains(body, "d.Keys()") {
-		t.Errorf("expected ordered Keys() call, got:\n%s", body)
+	if !strings.Contains(body, "d.KeyList()") {
+		t.Errorf("expected ordered KeyList() call, got:\n%s", body)
 	}
 }
 
@@ -1479,8 +1479,8 @@ func TestLowererTypeParamInsideListType(t *testing.T) {
 	src := "func first<T>(list<T> xs): T { return xs[0]; }\n"
 	mod, _ := runLowerer(t, src)
 	decls := mod.TopDecls().String()
-	if !strings.Contains(decls, "xs []T") {
-		t.Errorf("expected xs []T (no pointer), got:\n%s", decls)
+	if !strings.Contains(decls, "xs *transpilert.List[T]") {
+		t.Errorf("expected xs *transpilert.List[T], got:\n%s", decls)
 	}
 }
 
@@ -1587,7 +1587,7 @@ func TestLowererClassEmitsDecoratorsMethodsFieldsTables(t *testing.T) {
 	for _, want := range []string{
 		"var __decorators_G = []*transpilert.OrderedDict[string, any]{",
 		`__d.Set("name", "svc")`,
-		`__d.Set("args", []any{"x"})`,
+		`__d.Set("args", transpilert.NewList([]any{"x"}))`,
 		"var __methods_G = []string{",
 		`"hi"`,
 		"var __fields_G = []string{",
@@ -1790,8 +1790,8 @@ func TestLowererSpreadArgIntoVariadicPassesSlice(t *testing.T) {
 	if len(l.Errors()) != 0 {
 		t.Fatalf("unexpected errors: %v", l.Errors())
 	}
-	if !strings.Contains(mod.MainBody().String(), "f(ys...)") {
-		t.Errorf("expected spread to lower to f(ys...), got:\n%s", mod.MainBody().String())
+	if !strings.Contains(mod.MainBody().String(), "f(ys.Items()...)") {
+		t.Errorf("expected spread to lower to f(ys.Items()...), got:\n%s", mod.MainBody().String())
 	}
 }
 
@@ -1823,24 +1823,30 @@ func TestLowererListPushOnLocalReassignsSlot(t *testing.T) {
 		t.Fatalf("unexpected errors: %v", l.Errors())
 	}
 	body := mod.MainBody().String()
-	if !strings.Contains(body, "*__p = append(*__p, 2)") || !strings.Contains(body, "}(&xs)") {
-		t.Errorf("expected in-place push reassigning &xs, got:\n%s", body)
+	if !strings.Contains(body, "xs.Push(2)") {
+		t.Errorf("expected in-place push on the shared list, got:\n%s", body)
 	}
 }
 
-func TestLowererListPushOnParameterDiagnoses(t *testing.T) {
+func TestLowererListPushOnParameterMutatesShared(t *testing.T) {
 	src := "func add(list<int> xs) {\n  xs.push(1);\n}\n"
-	_, l := runLowerer(t, src)
-	if !errorsContain(l.Errors(), "reached through a parameter") {
-		t.Errorf("expected param-receiver diagnostic, got: %v", l.Errors())
+	mod, l := runLowerer(t, src)
+	if len(l.Errors()) != 0 {
+		t.Fatalf("unexpected diagnostics: %v", l.Errors())
+	}
+	if decls := mod.TopDecls().String(); !strings.Contains(decls, "xs.Push(1)") {
+		t.Errorf("expected push on the shared parameter list, got:\n%s", decls)
 	}
 }
 
-func TestLowererListPushOnCallResultDiagnoses(t *testing.T) {
+func TestLowererListPushOnCallResultMutatesShared(t *testing.T) {
 	src := "func make(): list<int> { return [1]; }\nmake().push(2);\n"
-	_, l := runLowerer(t, src)
-	if !errorsContain(l.Errors(), "call or complex expression") {
-		t.Errorf("expected opaque-receiver diagnostic, got: %v", l.Errors())
+	mod, l := runLowerer(t, src)
+	if len(l.Errors()) != 0 {
+		t.Fatalf("unexpected diagnostics: %v", l.Errors())
+	}
+	if body := mod.MainBody().String(); !strings.Contains(body, "make_().Push(2)") {
+		t.Errorf("expected push on the returned list, got:\n%s", body)
 	}
 }
 
@@ -1851,8 +1857,8 @@ func TestLowererListReverseInPlace(t *testing.T) {
 		t.Fatalf("unexpected errors: %v", l.Errors())
 	}
 	body := mod.MainBody().String()
-	if !strings.Contains(body, "slices.Reverse(*__p)") {
-		t.Errorf("expected slices.Reverse, got:\n%s", body)
+	if !strings.Contains(body, "xs.Reverse()") {
+		t.Errorf("expected xs.Reverse(), got:\n%s", body)
 	}
 }
 
@@ -1863,7 +1869,7 @@ func TestLowererListSortWithComparator(t *testing.T) {
 		t.Fatalf("unexpected errors: %v", l.Errors())
 	}
 	body := mod.MainBody().String()
-	if !strings.Contains(body, "transpilert.SortInPlaceCmp(&xs") {
+	if !strings.Contains(body, "transpilert.SortInPlaceCmp(xs") {
 		t.Errorf("expected SortInPlaceCmp, got:\n%s", body)
 	}
 }
@@ -1875,7 +1881,7 @@ func TestLowererListSortBySelector(t *testing.T) {
 		t.Fatalf("unexpected errors: %v", l.Errors())
 	}
 	body := mod.MainBody().String()
-	if !strings.Contains(body, "transpilert.SortInPlaceBy(&xs") {
+	if !strings.Contains(body, "transpilert.SortInPlaceBy(xs") {
 		t.Errorf("expected SortInPlaceBy, got:\n%s", body)
 	}
 }
@@ -2038,8 +2044,8 @@ func TestLowererListDestructuringIndexesSlice(t *testing.T) {
 		t.Fatalf("unexpected errors: %v", l.Errors())
 	}
 	body := mod.MainBody().String()
-	if !strings.Contains(body, "a := __dt1[0]") || !strings.Contains(body, "b := __dt1[1]") {
-		t.Errorf("expected positional slice indexing, got:\n%s", body)
+	if !strings.Contains(body, "a := __dt1.At(0)") || !strings.Contains(body, "b := __dt1.At(1)") {
+		t.Errorf("expected positional list indexing, got:\n%s", body)
 	}
 }
 

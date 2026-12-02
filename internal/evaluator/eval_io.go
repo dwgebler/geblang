@@ -536,18 +536,14 @@ func (e *Evaluator) ioStdout(call *ast.CallExpression, args []runtime.Value) (ru
 	if len(args) != 0 {
 		return nil, fmt.Errorf("%s expects no arguments", call.Callee.String())
 	}
-	return e.registerIOStream(e.callOwner(call), &ioStreamHandle{name: "stdout", writer: writerFunc(func(p []byte) (int, error) {
-		return e.stdout.Write(p)
-	})}), nil
+	return e.registerIOStream(e.callOwner(call), &ioStreamHandle{name: "stdout", writer: e.processStdout}), nil
 }
 
 func (e *Evaluator) ioStderr(call *ast.CallExpression, args []runtime.Value) (runtime.Value, error) {
 	if len(args) != 0 {
 		return nil, fmt.Errorf("%s expects no arguments", call.Callee.String())
 	}
-	return e.registerIOStream(e.callOwner(call), &ioStreamHandle{name: "stderr", writer: writerFunc(func(p []byte) (int, error) {
-		return e.stderr.Write(p)
-	})}), nil
+	return e.registerIOStream(e.callOwner(call), &ioStreamHandle{name: "stderr", writer: e.processStderr}), nil
 }
 
 func (e *Evaluator) ioStdin(call *ast.CallExpression, args []runtime.Value) (runtime.Value, error) {
@@ -556,10 +552,6 @@ func (e *Evaluator) ioStdin(call *ast.CallExpression, args []runtime.Value) (run
 	}
 	return e.registerIOStream(e.callOwner(call), &ioStreamHandle{name: "stdin", reader: e.input, console: e.input}), nil
 }
-
-type writerFunc func([]byte) (int, error)
-
-func (f writerFunc) Write(p []byte) (int, error) { return f(p) }
 
 type readerFunc func([]byte) (int, error)
 

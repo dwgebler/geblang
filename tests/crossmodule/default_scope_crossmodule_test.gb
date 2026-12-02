@@ -1,0 +1,58 @@
+/**
+ * @title Interface defaults run in their declaring module's scope
+ * @summary An imported interface default reads and writes its own module's
+ *          globals and calls its functions, imports and classes, whether it
+ *          is reached directly, through an extending interface, a subclass,
+ *          an enum, an async task or reflect.method.
+ */
+import test;
+import reflect;
+import default_scope_base_donor as base;
+import default_scope_derived_donor as derived;
+
+string tag = "main";
+int hits = -1;
+
+class Direct implements base.Named {}
+
+class Leaf extends derived.Mid {}
+
+async func later(any x): string {
+    return x.name();
+}
+
+class DefaultScopeCrossmoduleTest extends test.Test {
+    func setUp(): void {
+        base.reset();
+    }
+
+    @test
+    func readsAndWritesDeclaringGlobals(): void {
+        this.assertEquals("base1:1", Direct().name());
+        this.assertEquals("base1:2", Direct().name());
+        this.assertEquals(2, base.hitsNow());
+        this.assertEquals("main", tag);
+        this.assertEquals(-1, hits);
+    }
+
+    @test
+    func followsInterfaceParentsAndSubclasses(): void {
+        this.assertEquals("derived/base1:1", Leaf().label());
+        this.assertEquals("base1:2", Leaf().name());
+    }
+
+    @test
+    func usesDeclaringClassesAndTypes(): void {
+        this.assertEquals([1, 2], [Leaf().counter(), Direct().counter()]);
+        this.assertEquals(3, Leaf().item().n);
+    }
+
+    @test
+    func enumsAsyncAndReflection(): void {
+        this.assertEquals("derived/base1:1", derived.Color.Red.label());
+        this.assertEquals("base1:2", derived.Color.Green.name());
+        this.assertEquals("base1:3", await later(Leaf()));
+        any m = reflect.method(Leaf(), "label");
+        this.assertEquals("derived/base1:4", m());
+    }
+}

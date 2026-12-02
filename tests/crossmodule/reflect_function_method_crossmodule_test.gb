@@ -1,0 +1,35 @@
+/**
+ * @title reflect.function accepts imported function values
+ * @summary Methods reflected from an imported class or enum, method and
+ * static values, and imported functions are functions to reflect.function.
+ */
+import test;
+import reflect;
+import reflect_function_method_donor as donor;
+
+class LocalKid extends donor.Counter {}
+
+class ReflectFunctionMethodCrossmoduleTest extends test.Test {
+    @test
+    func importedReflectedMethods(): void {
+        let add = reflect.function(reflect.method(donor.Counter(), "add"));
+        this.assertEquals("<func add>", "${add}");
+        this.assertEquals(5, add(4));
+        this.assertEquals("adds", reflect.doc(add));
+        this.assertEquals("int", reflect.returnType(add));
+        this.assertEquals(9, reflect.function(reflect.method(LocalKid(), "add"))(4, 5));
+        this.assertEquals(3, reflect.function(reflect.method(donor.Counter, "add"))(LocalKid(), 2));
+        let dec = reflect.function(reflect.method(LocalKid(), "dec"));
+        this.assertEquals("<func dec>", "${dec}");
+        this.assertEquals(["twice"], reflect.decorators(dec).map(func(any d): string { return d["name"]; }));
+        this.assertEquals(1, reflect.function(reflect.method(donor.Tone.Low, "level"))());
+    }
+
+    @test
+    func importedValues(): void {
+        this.assertEquals(8, reflect.function(LocalKid().dec)(4));
+        this.assertEquals(6, reflect.function(donor.Counter.s)(2));
+        this.assertEquals(1, reflect.function(donor.Tone.Low.level)());
+        this.assertEquals(101, reflect.function(donor.top)(1));
+    }
+}

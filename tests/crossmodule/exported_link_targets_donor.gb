@@ -1,0 +1,20 @@
+module exported_link_targets_donor;
+
+class Hidden {
+    func name(): string { return "hidden"; }
+}
+
+export class Shown {
+    func name(): string { return "shown"; }
+}
+
+export interface Open {
+    func tell(): string;
+    func wave(): string { return "wave"; }
+}
+
+export type ShownAlias = Shown;
+
+export func hidden(): Hidden {
+    return Hidden();
+}

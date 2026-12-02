@@ -1,0 +1,160 @@
+/**
+ * @title Decorators on enum methods
+ * @summary An enum method takes decorators like a class method: a callable
+ *          decorator replaces the method with a wrapper whose next() runs
+ *          the original body with this bound to the receiving variant, a
+ *          metadata decorator is reflected, and both work through direct
+ *          calls, method values, reflect.method, async and generator bodies.
+ */
+import test;
+import reflect;
+
+list<string> seen = [];
+
+func plus(any next): any { return func(int x): int { return next(x) + 1; }; }
+
+func times(any next): any { return func(int x): int { return next(x) * 10; }; }
+
+func record(any next, string label): any {
+    seen.push(label);
+    return next;
+}
+
+func asyncPlus(any next): any { return func(int x): any { return next(x) + 1; }; }
+
+func asyncWrap(any next): any { return async func(int x): any { return next(x) + 100; }; }
+
+func collect(any next): any {
+    return func(int n): any {
+        let out = [];
+        for (v in next(n)) {
+            out.push(v);
+        }
+        return out;
+    };
+}
+
+func tagged(any next): any { return func(any ... args): any { return "<" + next(...args) + ">"; }; }
+
+interface Weighted {
+    func weight(): int;
+
+    func add(int x): int;
+
+    func heavier(int extra): int { return this.weight() + extra; }
+}
+
+enum Size implements Weighted {
+    Small, Large(int);
+
+    /** The weight plus x. */
+    @plus
+    func add(int x): int { return x + this.weight(); }
+
+    @plus
+    @times
+    func stacked(int x): int { return x + this.weight(); }
+
+    @record("first")
+    @Route("/size")
+    func first(): string { return this.variant; }
+
+    @record("second")
+    func weight(): int {
+        return match (this) {
+            case Size.Small => 1;
+            case Size.Large(int n) => n;
+        };
+    }
+
+    @Meta("only")
+    func label(): string { return "size ${this.variant}"; }
+
+    @asyncPlus
+    async func later(int x): int { return x + this.weight(); }
+
+    @asyncWrap
+    async func viaAsync(int x): int { return x + this.weight(); }
+
+    @tagged
+    func describe(string prefix): string { return prefix + this.variant; }
+
+    @tagged
+    func describe(int n): string { return "${n}" + this.variant; }
+
+    @collect
+    func upTo(int n): int {
+        for (i in 0..<n) {
+            yield i + this.weight();
+        }
+    }
+}
+
+func apply(callable f, any x): any { return f(x); }
+
+func addThrough(Weighted w, int x): int { return w.add(x); }
+
+class EnumMethodDecoratorsTest extends test.Test {
+    @test
+    func callableDecoratorWrapsWithVariantThis(): void {
+        this.assertEquals(3, Size.Small.add(1));
+        this.assertEquals(12, Size.Large(10).add(1));
+        this.assertEquals(31, Size.Small.stacked(2));
+        this.assertEquals(3, Size.Small.add(x: 1));
+        this.assertEquals(12, addThrough(Size.Large(10), 1));
+    }
+
+    @test
+    func decoratorsRunOnceInMemberOrder(): void {
+        this.assertEquals(["first", "second"], seen);
+        this.assertEquals("Small", Size.Small.first());
+        this.assertEquals(["first", "second"], seen);
+    }
+
+    @test
+    func metadataDecoratorsAreReflected(): void {
+        this.assertEquals("size Small", Size.Small.label());
+        let decorators = reflect.decorators(Size.Small.label);
+        this.assertEquals(1, decorators.length());
+        this.assertEquals("Meta", decorators[0]["name"]);
+        this.assertEquals(["only"], decorators[0]["args"]);
+        this.assertEquals("method", decorators[0]["target"]);
+        let names = [];
+        for (d in reflect.decorators(Size.Small.first)) {
+            names.push(d["name"]);
+        }
+        this.assertEquals(["record", "Route"], names);
+    }
+
+    @test
+    func methodValuesAndReflectMethod(): void {
+        let add = Size.Large(5).add;
+        this.assertEquals(8, add(2));
+        this.assertEquals([3, 4], [1, 2].map(Size.Small.add));
+        this.assertEquals(5, apply(Size.Small.add, 3));
+        this.assertEquals(9, reflect.method(Size.Large(4), "add")(4));
+        this.assertEquals(15, Size.Small.heavier(14));
+    }
+
+    @test
+    func asyncMethodIsOneTask(): void {
+        let task = Size.Large(3).later(1);
+        this.assertEquals(5, await task);
+        let later = Size.Small.later;
+        this.assertEquals(3, await later(1));
+        this.assertEquals(104, await Size.Large(3).viaAsync(1));
+    }
+
+    @test
+    func overloadedDecoratedMethods(): void {
+        this.assertEquals("<a Small>", Size.Small.describe("a "));
+        this.assertEquals("<7Small>", Size.Small.describe(7));
+    }
+
+    @test
+    func generatorMethodThroughWrapper(): void {
+        this.assertEquals([1, 2, 3], Size.Small.upTo(3));
+        let upTo = Size.Large(10).upTo;
+        this.assertEquals([10, 11], upTo(2));
+    }
+}

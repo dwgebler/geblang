@@ -103,7 +103,7 @@ they need no cache and no warm-up - first start is already the fast
 path.
 
 When you deploy source and run it with `geblang` directly, compiled
-bytecode is cached under `.geblang-cache/<toolchain-version>/` relative
+bytecode is cached under `.geblang-cache/<toolchain-version>-<build-id>/` relative
 to the working directory. First runs parse + compile + execute.
 Later runs load each imported module straight from its cached bytecode,
 without parsing it, while its source and the modules it takes type
@@ -112,7 +112,11 @@ checked, but not recompiled. Run
 each entrypoint once during the image build if you want cold starts
 deterministic, and keep the cache directory out of version control.
 Clean entries with `geblang cache clean` if you suspect staleness (the
-source-hash check should make this unnecessary).
+source-hash check should make this unnecessary). The `<build-id>` part
+identifies the `geblang` binary itself, so a different build of the same
+version compiles into its own directory instead of reusing another build's
+bytecode, while repeated runs of one binary keep hitting the cache. Old
+directories are left in place until `geblang cache clean` removes them.
 
 ## Observability
 
@@ -121,6 +125,10 @@ source-hash check should make this unnecessary).
 Use the `log` stdlib module rather than `io.println` for anything that
 should reach a log aggregator. It emits JSON lines with `level`, `time`,
 `message`, and any `fields` you attach:
+
+Handler fragment: `id` is the authenticated user ID and `req` is your request
+object with a `remoteAddr` field. Supply both in the handler that records this
+event.
 
 ```gb
 import log;
@@ -182,6 +190,10 @@ background reporter.
 
 Geblang ships with a built-in `profiler` module for capturing CPU, heap,
 and goroutine snapshots from inside the running program:
+
+Fragment: replace `doWork()` with the application operation you want to
+measure. Keep that operation between the start snapshot and the elapsed-time
+calculation.
 
 ```gb
 import profiler;
@@ -288,6 +300,10 @@ of:
 Benchmark suspect code with the stdlib `time.elapsed` helper, or with the
 benchmark harness in the `benchmarks/` directory of the Geblang source
 repository (run `make bench` from a checkout; see `benchmarks/README.md`):
+
+Fragment: replace `doWork()` with the application operation you want to
+measure. Keep that operation between the start snapshot and the elapsed-time
+calculation.
 
 ```gb
 import time;

@@ -1,0 +1,81 @@
+/**
+ * @title Decorators may return their target unchanged
+ * @summary A callable decorator that returns the value it was given leaves the
+ * declaration as it was, in every decorator position.
+ */
+import test;
+import reflect;
+
+func keep(any target): any { return target; }
+func post(any target, string path): any { return target; }
+func wrapOne(any target): any {
+    return func(): string { return "w:" + target(); };
+}
+
+@post("/y")
+func handler(): string { return "h"; }
+
+@keep
+func over(int a): int { return a; }
+@keep
+func over(string a): string { return a + "!"; }
+
+@keep
+@wrapOne
+func stacked(): string { return "s"; }
+
+@keep
+class Box {
+    int seed;
+
+    @keep
+    func Box(int seed) { this.seed = seed; }
+
+    @post("/m")
+    func two(int x): int { return x * 2 + this.seed; }
+
+    @keep
+    static func make(): string { return "made"; }
+}
+
+class Sub extends Box {
+    func Sub() { parent(1); }
+
+    @keep
+    func two(int x): int { return x * 3; }
+}
+
+class Child extends Box {
+    func Child() { parent(10); }
+}
+
+func outer(): string {
+    @keep
+    func inner(): string { return "in"; }
+    return inner();
+}
+
+class DecoratorIdentityTest extends test.Test {
+    @test
+    func functionsKeepTheirBody(): void {
+        this.assertEquals("h", handler());
+        this.assertEquals(2, over(2));
+        this.assertEquals("s!", over("s"));
+        this.assertEquals("w:s", stacked());
+        this.assertEquals("in", outer());
+    }
+
+    @test
+    func membersKeepTheirBody(): void {
+        this.assertEquals(8, Box(0).two(4));
+        this.assertEquals("made", Box.make());
+        this.assertEquals(12, Sub().two(4));
+        this.assertEquals(18, Child().two(4));
+    }
+
+    @test
+    func metadataSurvives(): void {
+        this.assertEquals("/y", reflect.decorators(handler)[0]["args"][0]);
+        this.assertTrue(reflect.hasDecorator(reflect.method(Box, "two"), "post"));
+    }
+}

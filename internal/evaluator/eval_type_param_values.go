@@ -1,10 +1,13 @@
 package evaluator
 
 import (
+	"slices"
 	"strings"
 
 	"geblang/internal/ast"
+	"geblang/internal/parser"
 	"geblang/internal/runtime"
+	"geblang/internal/typealias"
 )
 
 // typeParamValue evaluates an in-scope type parameter used as a value; handled is false when name is not a type parameter here.
@@ -33,6 +36,57 @@ func (e *Evaluator) typeParamValue(name string, env *runtime.Environment) (value
 		return runtime.BoundClass{Class: class, TypeArgs: args}, true, nil
 	}
 	return nil, true, runtime.TypeParamNotClassError(name, bound)
+}
+
+func (e *Evaluator) lexicalClassTypeParams() []string {
+	if fn := e.currentFunction(); fn != nil {
+		return fn.ClassTypeParameters
+	}
+	return nil
+}
+
+// castTypeParamLookup substitutes bindings into a cast target; an unbound class type parameter (a raw instance) casts as any.
+func (e *Evaluator) castTypeParamLookup(env *runtime.Environment) typealias.Lookup {
+	return func(name string) (string, bool) {
+		if bound, ok := env.GetTypeBinding(name); ok && bound != "" && bound != name {
+			return bound, true
+		}
+		classParams := e.lexicalClassTypeParams()
+		if !slices.Contains(classParams, name) {
+			return "", false
+		}
+		own := e.currentFunction().TypeParameters
+		if n := len(own) - len(classParams); n >= 0 && slices.Equal(own[n:], classParams) {
+			own = own[:n]
+		}
+		if slices.Contains(own, name) {
+			return "", false
+		}
+		return "any", true
+	}
+}
+
+func (e *Evaluator) unboundClassTypeParamTarget(typeName string, env *runtime.Environment) (string, bool) {
+	if len(e.lexicalClassTypeParams()) == 0 {
+		return "", false
+	}
+	ref, err := parser.ParseTypeRef(typeName)
+	if err != nil {
+		return "", false
+	}
+	lookup := e.castTypeParamLookup(env)
+	found := false
+	expanded := typealias.Expand(ref, func(name string) (string, bool) {
+		if _, bound := env.GetTypeBinding(name); bound {
+			return "", false
+		}
+		if _, ok := lookup(name); ok {
+			found = true
+			return "any", true
+		}
+		return "", false
+	}).String()
+	return expanded, found
 }
 
 func (e *Evaluator) typeParamOwner(name string) (string, bool) {

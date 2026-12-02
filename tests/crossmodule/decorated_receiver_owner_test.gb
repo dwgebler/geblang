@@ -1,0 +1,191 @@
+/**
+ * @title A decorated method's original body only runs for its own call
+ * @summary An original body kept by a decorator and called from inside an
+ *          unrelated decorated call, directly, through named arguments, a
+ *          third module, a stashed closure, a generator or a task, has no
+ *          receiver. Decorated calls nested in another keep their own.
+ */
+import test;
+from decorated_receiver_owner_donor import wrap, relayed, invokeSaved, invokeSavedNamed, stash, callStashed, gen;
+from decorated_receiver_owner_relay import viaRelay;
+from decorated_receiver_owner_classes import Counter, Caller;
+
+let local = [];
+
+func keepLocal(any next): any {
+    local.push(next);
+    return next;
+}
+
+func invokeLocal(int x): any {
+    return local[0](x);
+}
+
+func apply(any f, int x): any {
+    return f(x);
+}
+
+class Scaled {
+    int id;
+
+    func Scaled(int id) {
+        this.id = id;
+    }
+
+    @keepLocal
+    func n(int x): int {
+        return x * this.id;
+    }
+
+    @relayed
+    func r(int x): int {
+        return x - this.id;
+    }
+
+    @wrap
+    func viaGen(any a, any b): any {
+        stash(invokeSaved);
+        try {
+            for (v in gen()) {
+                return v;
+            }
+        } catch (Error e) {
+            return "err";
+        }
+        return "none";
+    }
+}
+
+class Sync {
+    int id;
+
+    func Sync(int id) {
+        this.id = id;
+    }
+
+    @wrap
+    func direct(any a, any b): any {
+        try {
+            return "got ${invokeSaved(1)}";
+        } catch (Error e) {
+            return "err";
+        }
+    }
+
+    @wrap
+    func named(any a, any b): any {
+        try {
+            return "got ${invokeSavedNamed(1)}";
+        } catch (Error e) {
+            return "err";
+        }
+    }
+
+    @wrap
+    func relay(any a, any b): any {
+        try {
+            return "got ${viaRelay(1)}";
+        } catch (Error e) {
+            return "err";
+        }
+    }
+
+    @wrap
+    func sameModule(any a, any b): any {
+        try {
+            return "got ${invokeLocal(1)}";
+        } catch (Error e) {
+            return "err";
+        }
+    }
+
+    @wrap
+    func closure(any a, any b): any {
+        stash((int x) => invokeSaved(x));
+        try {
+            return "got ${callStashed(1)}";
+        } catch (Error e) {
+            return "err";
+        }
+    }
+
+    @wrap
+    func ownClosure(any a, any b): any {
+        stash((int x) => x + this.id);
+        return "got ${callStashed(1)}";
+    }
+
+    @wrap
+    func methodValues(any a, any b): any {
+        let f = Counter(5).m;
+        let g = Scaled(3).r;
+        stash(g);
+        return "got ${apply(f, 1)} ${apply(g, 10)} ${callStashed(10)}";
+    }
+
+    @wrap
+    func nested(any a, any b): any {
+        return "got ${Counter(5).m(1)} ${Scaled(3).r(10)} ${Scaled(4).n(2)}";
+    }
+
+    @wrap
+    async func later(any a, any b): any {
+        try {
+            return "got ${invokeSaved(1)}";
+        } catch (Error e) {
+            return "err";
+        }
+    }
+}
+
+class Sub extends Caller {
+    func Sub(int id) {
+        parent(id);
+    }
+}
+
+class DecoratedReceiverOwnerTest extends test.Test {
+    @test
+    func keptBodiesRunForTheirOwnCalls(): void {
+        this.assertEquals(6, Counter(5).m(1));
+        this.assertEquals(8, Scaled(4).n(2));
+        this.assertEquals(7, Scaled(3).r(10));
+    }
+
+    @test
+    func unrelatedDecoratedCallLendsNoReceiver(): void {
+        this.assertEquals(6, Counter(5).m(1));
+        this.assertEquals("err", Sync(7).direct(1, 2));
+        this.assertEquals("err", Sync(7).named(1, 2));
+        this.assertEquals("err", Sync(7).relay(1, 2));
+        this.assertEquals("err", Sync(7).closure(1, 2));
+        this.assertEquals("err", await Sync(7).later(1, 2));
+        this.assertEquals("err", Scaled(9).viaGen(1, 2));
+    }
+
+    @test
+    func sameModuleKeptBodyLendsNoReceiver(): void {
+        this.assertEquals(8, Scaled(4).n(2));
+        this.assertEquals("err", Sync(7).sameModule(1, 2));
+    }
+
+    @test
+    func closuresKeepTheirCapturedReceiver(): void {
+        this.assertEquals("got 8", Sync(7).ownClosure(1, 2));
+    }
+
+    @test
+    func nestedDecoratedCallsUseTheirOwnReceivers(): void {
+        this.assertEquals("got 6 7 8", Sync(7).nested(1, 2));
+        this.assertEquals("got 6 7 7", Sync(7).methodValues(1, 2));
+    }
+
+    @test
+    func importedClassesKeepReceiversApart(): void {
+        this.assertEquals("err", Caller(7).direct(1, 2));
+        this.assertEquals("err", Caller(7).relay(1, 2));
+        this.assertEquals("err 6 7", Caller(7).nested(1, 2));
+        this.assertEquals("err", Sub(8).direct(1, 2));
+        this.assertEquals("err 6 7", Sub(8).nested(1, 2));
+    }
+}

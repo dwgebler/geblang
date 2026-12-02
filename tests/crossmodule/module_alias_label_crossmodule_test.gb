@@ -1,0 +1,36 @@
+/**
+ * @title Errors name a module as the call wrote it
+ * @summary A module imported under several names, here or in another module,
+ * is named in a call's error by the name the call used.
+ */
+import test;
+import module_alias_label_relay_donor as relay;
+import imported_named_check_donor;
+import imported_named_check_donor as d;
+
+any bad = 1.5;
+
+func failure(func f): string {
+    try {
+        f();
+    } catch (Error e) {
+        return e.message;
+    }
+    return "no error";
+}
+
+class ModuleAliasLabelCrossmoduleTest extends test.Test {
+    @test
+    func eachNameLabelsItsOwnCalls(): void {
+        this.assertEquals("no matching overload for d.make", failure(func() { d.make(bad); }));
+        this.assertEquals("no matching overload for d.make", failure(func() { d.make(flag: bad); }));
+        this.assertEquals("no matching overload for imported_named_check_donor.make", failure(func() { imported_named_check_donor.make(bad); }));
+        this.assertEquals("no matching overload for imported_named_check_donor.make", failure(func() { imported_named_check_donor.make(flag: bad); }));
+    }
+
+    @test
+    func anotherModulesNameStaysThere(): void {
+        this.assertEquals("no matching overload for q.make", failure(func() { relay.relay(bad); }));
+        this.assertEquals("a1", d.make(1));
+    }
+}

@@ -1,0 +1,90 @@
+/**
+ * @title Integer-literal branches reaching float and decimal targets
+ * @summary A literal taken from a `?:`, `??` or match-arm branch converts like a
+ * bare literal for every call target, including methods reached through `this`,
+ * inherited methods, `any` receivers, named arguments and overload selection.
+ */
+import test;
+
+class Meter {
+    float last = 0f;
+    float viaMatch = match (1) { case 1 => 2; default => 0; };
+
+    func read(float x): string { return "read ${x}"; }
+    func exact(decimal x): string { return "exact ${x}"; }
+    func viaThis(): string { return this.read(null ?? 4); }
+    func viaThisMatch(int k): string { return this.read(match (k) { case 1 => 5; default => 6; }); }
+    func store(bool lit, any other): void { this.last = lit ? 7 : other; }
+}
+
+class SubMeter extends Meter {
+    func viaParent(): string { return this.read(null ?? 8); }
+}
+
+class Picker {
+    func pick(float x): string { return "float ${x}"; }
+    func pick(string x): string { return "string ${x}"; }
+    func both(float x): string { return "float ${x}"; }
+    func both(int x): string { return "int ${x}"; }
+}
+
+func gauge(float x): string { return "gauge ${x}"; }
+
+func level(int k): float { return match (k) { case 1 => 9; default => 10; }; }
+
+class BranchLiteralArgumentsTest extends test.Test {
+    bool off = false;
+
+    @test
+    func methodsThroughThisAndInheritance(): void {
+        this.assertEquals("read 4", Meter().viaThis());
+        this.assertEquals("read 6", Meter().viaThisMatch(2));
+        this.assertEquals("read 8", SubMeter().viaParent());
+        this.assertEquals("read 4", SubMeter().viaThis());
+    }
+
+    @test
+    func dynamicReceiversAndNamedArguments(): void {
+        any meter = Meter();
+        this.assertEquals("read 4", meter.read(null ?? 4));
+        this.assertEquals("read 3", meter.read(this.off ? 1.5f : 3));
+        this.assertEquals("exact 4.0", meter.exact(match (1) { case 1 => 4; default => 0; }));
+        this.assertEquals("read 4", meter.read(x: null ?? 4));
+    }
+
+    @test
+    func onlyTheLiteralBranchConverts(): void {
+        any meter = Meter();
+        any count = 3;
+        this.assertThrows(
+            func(): void { meter.read(this.off ? 1 : count); },
+            "Meter.read expects float for parameter 'x', got int"
+        );
+        let m = Meter();
+        m.store(true, count);
+        this.assertEquals("float", typeof(m.last) as string);
+        this.assertThrows(
+            func(): void { m.store(false, count); },
+            "cannot assign int to float field Meter.last"
+        );
+    }
+
+    @test
+    func overloadSelection(): void {
+        any picker = Picker();
+        this.assertEquals("float 4", picker.pick(null ?? 4));
+        this.assertEquals("int 4", picker.both(null ?? 4));
+    }
+
+    @test
+    func matchArmsInEveryContext(): void {
+        float declared = match (2) { case 1 => 0; default => 3; };
+        this.assertEquals("float", typeof(declared) as string);
+        this.assertEquals("float", typeof(level(1)) as string);
+        this.assertEquals("gauge 5", gauge(match (1) { case 1 => 5; default => 0; }));
+        this.assertEquals("float", typeof(Meter().viaMatch) as string);
+        any meter = Meter();
+        meter.last = match (1) { case 1 => 6; default => 0; };
+        this.assertEquals("float", typeof(meter.last) as string);
+    }
+}

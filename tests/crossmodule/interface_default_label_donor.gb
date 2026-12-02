@@ -1,0 +1,26 @@
+module interface_default_label_donor;
+
+export interface Holder<T> {
+    func typed(T x): T {
+        return x;
+    }
+    func back(any x): T {
+        return x;
+    }
+}
+
+export interface Doer {
+    func typed(int x): int {
+        return x * 2;
+    }
+    func thrower(): int {
+        throw Error("thrown");
+    }
+    func viaHelper(): int {
+        return this.thrower();
+    }
+}
+
+export interface SubDoer extends Doer {}
+
+export class DonorDoer implements SubDoer {}

@@ -1,0 +1,99 @@
+/**
+ * @title Classes are usable once their declaration runs
+ * @summary Functions are hoisted but classes and enums are not: code that
+ * reaches a class or enum before its declaration has run raises a catchable
+ * `"Name" is not declared` error on both runtimes.
+ */
+import test;
+
+list<string> early = [];
+
+func outcome(string label, any f): void {
+    try {
+        f();
+        early.push(label + ": ok");
+    } catch (RuntimeError e) {
+        early.push(label + ": " + e.message);
+    }
+}
+
+func construct(): any { return Box(1); }
+func asValue(): any { return Box; }
+func staticRead(): any { return Box.count; }
+func staticWrite(): void { Box.count = 5; }
+func staticCall(): any { return Box.make(); }
+func spreadConstruct(): any { return Box(...[2]); }
+func subclass(): any { return Child(3); }
+func isBox(any v): bool { return v instanceof Box; }
+func enumValue(): any { return Color.Red; }
+
+class Early {
+    func later(): any { return Box(9); }
+}
+
+outcome("construct", construct);
+outcome("value", asValue);
+outcome("staticRead", staticRead);
+outcome("staticWrite", staticWrite);
+outcome("staticCall", staticCall);
+outcome("spread", spreadConstruct);
+outcome("subclass", subclass);
+outcome("method", func(): any { return Early().later(); });
+outcome("enum", enumValue);
+bool earlyInstanceof = isBox(1);
+
+class Box {
+    static int count = 0;
+    int v;
+
+    func Box(int v) {
+        this.v = v;
+    }
+
+    static func make(): Box {
+        return Box(7);
+    }
+}
+
+class Child extends Box {
+    func Child(int v) {
+        parent(v);
+    }
+}
+
+enum Color { Red, Green }
+
+class ClassUseBeforeDeclarationTest extends test.Test {
+    @test
+    func earlyUsesRaise(): void {
+        this.assertEquals([
+            "construct: \"Box\" is not declared",
+            "value: \"Box\" is not declared",
+            "staticRead: \"Box\" is not declared",
+            "staticWrite: \"Box\" is not declared",
+            "staticCall: \"Box\" is not declared",
+            "spread: \"Box\" is not declared",
+            "subclass: \"Child\" is not declared",
+            "method: \"Box\" is not declared",
+            "enum: \"Color\" is not declared"
+        ], early);
+    }
+
+    @test
+    func earlyInstanceofIsFalse(): void {
+        this.assertFalse(earlyInstanceof);
+    }
+
+    @test
+    func laterUsesWork(): void {
+        this.assertEquals(1, construct().v);
+        this.assertEquals(7, staticCall().v);
+        this.assertEquals(2, spreadConstruct().v);
+        this.assertEquals(3, subclass().v);
+        this.assertEquals(9, Early().later().v);
+        this.assertTrue(isBox(construct()));
+        this.assertEquals(Color.Red, enumValue());
+        staticWrite();
+        this.assertEquals(5, staticRead());
+    }
+}

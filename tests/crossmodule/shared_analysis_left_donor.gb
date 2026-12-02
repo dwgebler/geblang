@@ -1,0 +1,11 @@
+module shared_analysis_left_donor;
+
+import shared_analysis_leaf_donor as leaf;
+
+export func start(): leaf.Counter {
+    return leaf.Counter(1);
+}
+
+export func step(leaf.Counter c, leaf.Score amount): leaf.Score {
+    return c.bump(amount);
+}

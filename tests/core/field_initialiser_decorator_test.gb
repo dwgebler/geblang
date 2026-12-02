@@ -1,0 +1,91 @@
+/**
+ * @title Instance field decorators run on initialisers
+ * @summary A callable decorator on an instance field runs on the field's
+ *          initialiser, literal or computed, in member order, through a
+ *          subclass and for every new instance, as it does on later writes.
+ *          A field without an initialiser stays null, a metadata decorator
+ *          leaves the initialiser unchanged, and a decorator error raises
+ *          when the instance is created.
+ */
+import test;
+
+class Trail {
+    static list<string> steps = [];
+}
+
+func twice(int v): int {
+    Trail.steps.push("twice ${v}");
+    return v * 2;
+}
+func plus(int n, int v): int {
+    Trail.steps.push("plus ${v}");
+    return v + n;
+}
+func atMost(int max, int v): int {
+    if (v > max) {
+        throw ValueError("too big");
+    }
+    return v;
+}
+func upper(string v): string { return v.upper(); }
+func five(): int {
+    Trail.steps.push("five");
+    return 5;
+}
+
+class Box {
+    @twice int lit = 1;
+    @plus(10) @twice int computed = five();
+    @Meta.note int meta = 4;
+    @twice int unset;
+    @upper string label = "box";
+    int plain = 7;
+}
+
+class Sub extends Box {
+    @plus(100) int extra = 1;
+
+    func Sub() {
+        this.lit = 3;
+    }
+}
+
+class Capped {
+    @atMost(3) int level = 9;
+}
+
+class FieldInitialiserDecoratorTest extends test.Test {
+    @test
+    func initialisersRunTheBarrierInMemberOrder(): void {
+        Trail.steps = [];
+        let b = Box();
+        this.assertEquals(2, b.lit);
+        this.assertEquals(20, b.computed);
+        this.assertEquals("BOX", b.label);
+        this.assertEquals(7, b.plain);
+        this.assertEquals(["twice 1", "five", "twice 5", "plus 10"], Trail.steps);
+    }
+
+    @test
+    func metadataAndUnsetFieldsAreUnchanged(): void {
+        let b = Box();
+        this.assertEquals(4, b.meta);
+        this.assertNull(b.unset);
+        b.unset = 4;
+        this.assertEquals(8, b.unset);
+    }
+
+    @test
+    func subclassesAndConstructorsRunEveryBarrier(): void {
+        let s = Sub();
+        this.assertEquals(6, s.lit);
+        this.assertEquals(20, s.computed);
+        this.assertEquals(101, s.extra);
+        this.assertEquals(2, Box().lit);
+    }
+
+    @test
+    func decoratorErrorsRaiseAtConstruction(): void {
+        this.assertThrowsOf(() => { Capped(); }, "ValueError");
+    }
+}

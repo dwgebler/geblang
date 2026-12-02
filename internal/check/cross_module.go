@@ -9,7 +9,7 @@ import (
 	"geblang/internal/ast"
 	"geblang/internal/lexer"
 	"geblang/internal/parser"
-	"geblang/internal/runtime"
+	"geblang/internal/semantic"
 )
 
 // ModuleCache memoises parsed module sources so successive
@@ -50,63 +50,13 @@ func (c *ModuleCache) load(path string) (*ast.Program, map[string]struct{}, erro
 	p := parser.New(lexer.New(string(source)))
 	program := p.ParseProgram()
 	if len(p.Errors()) > 0 {
-		return program, collectExports(program), nil
+		return program, semantic.ModuleExports(program), nil
 	}
-	exports := collectExports(program)
+	exports := semantic.ModuleExports(program)
 	c.mu.Lock()
 	c.entries[path] = moduleCacheEntry{mtime: info.ModTime(), program: program, exports: exports}
 	c.mu.Unlock()
 	return program, exports, nil
-}
-
-// collectExports returns the set of names a module exposes to importers:
-// its `export` declarations.
-func collectExports(program *ast.Program) map[string]struct{} {
-	exports := map[string]struct{}{}
-	if program == nil {
-		return exports
-	}
-	// Only `export` declarations: both runtimes refuse anything else
-	// ("module m has no export x"), whether or not the module exports
-	// anything at all.
-	for _, stmt := range program.Statements {
-		if s, ok := stmt.(*ast.ExportStatement); ok {
-			if name := exportedName(s.Statement); name != "" {
-				exports[name] = struct{}{}
-			}
-		}
-	}
-	return exports
-}
-
-func exportedName(stmt ast.Statement) string {
-	switch s := stmt.(type) {
-	case *ast.FunctionStatement:
-		if s.Name != nil {
-			return s.Name.Value
-		}
-	case *ast.ClassStatement:
-		if s.Name != nil {
-			return s.Name.Value
-		}
-	case *ast.InterfaceStatement:
-		if s.Name != nil {
-			return s.Name.Value
-		}
-	case *ast.EnumStatement:
-		if s.Name != nil {
-			return s.Name.Value
-		}
-	case *ast.DeclarationStatement:
-		if s.Name != nil {
-			return s.Name.Value
-		}
-	case *ast.TypeAliasStatement:
-		if s.Name != nil && s.Type != nil && s.Type.Operator == "" && len(s.Type.Arguments) == 0 && !runtime.IsBuiltinTypeName(s.Type.Name) {
-			return s.Name.Value
-		}
-	}
-	return ""
 }
 
 // checkCrossModuleSymbols flags `foo.bar()` where `foo` is a resolved

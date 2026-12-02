@@ -157,27 +157,42 @@ same exclusive range lazily.
 
 Range literals produce first-class values with methods and read-only properties.
 
-<!-- doctest:skip (value/method REPL showcase, not a full program) -->
+<!-- doctest:run -->
 ```gb
+import io;
+
 let r = 0..10 by 2;
 
-r.length()       # 6
-r.isEmpty()      # false
-r.contains(4)    # true
-r.contains(3)    # false
-r.first()        # 0
-r.last()         # 10
-r.toList()       # [0, 2, 4, 6, 8, 10]
+io.println(r.length);
+io.println(r.isEmpty());
+io.println(r.contains(4));
+io.println(r.contains(3));
+io.println(r.first);
+io.println(r.last);
+io.println(r.toList());
 
-r.start          # 0
-r.end            # 10
-r.step           # 2
+io.println(r.start);
+io.println(r.end);
+io.println(r.step);
+```
+
+```text
+6
+false
+true
+false
+0
+10
+[0, 2, 4, 6, 8, 10]
+0
+10
+2
 ```
 
 `toList()` materialises the range into a list. Avoid it for large ranges -
 iterate with `for-in` instead.
 
-`first()` and `last()` return `null` for empty ranges (e.g. `5..3`).
+`first` and `last` return `null` for empty ranges (e.g. `5..3`).
 
 A range converts to a string via `as string` or interpolation:
 
@@ -196,6 +211,17 @@ for (key, value in data.items()) {
     io.println(key);
 }
 ```
+
+`const [a, b] = pair;`, `const {name} = person;` and `const a, b = 1, 2;`
+bind every name as a constant: reassigning one is a compile error, as for a
+plain `const`, and a list, dict, set or object value is frozen the same way.
+
+At the top level of a file, names bound by a destructuring declaration are
+globals like any `let` or `const`: a function, method or closure written
+earlier in the file may refer to them, and calling it before the destructuring
+runs fails with `"a" is not declared`, as for a plain declaration. Each name
+also counts toward the one-declaration-per-scope rule, so `let a = 1;` followed
+by `let [a, b] = pair;` is a compile error.
 
 Destructuring is best for small, well-known shapes. For request bodies, decoded
 JSON, or optional fields, check membership first so errors are clearer:
@@ -251,8 +277,17 @@ let products = [x * y for x in [1, 2, 3] for y in [10, 20]];
 Filters can sit between for-clauses; each filter applies at its position in
 the iteration nesting.
 
+<!-- doctest:run -->
 ```gb
-[x * y for x in xs if x > 0 for y in ys if y > 0]
+import io;
+
+let xs = [-1, 2];
+let ys = [-3, 4];
+io.println([x * y for x in xs if x > 0 for y in ys if y > 0]);
+```
+
+```text
+[8]
 ```
 
 ### Typed binders and destructuring
@@ -261,9 +296,17 @@ The `for` binder accepts the same forms as the corresponding `for-in`
 loop: an untyped identifier, a typed identifier, or a comma-separated
 binder list that destructures a two-element value.
 
+<!-- doctest:run -->
 ```gb
-[x * 2 for int x in [1, 2, 3]]
-[k + "=" + (v as string) for k, v in {"a": 1, "b": 2}.items()]
+import io;
+
+io.println([x * 2 for int x in [1, 2, 3]]);
+io.println([k + "=" + (v as string) for k, v in {"a": 1, "b": 2}.items()]);
+```
+
+```text
+[2, 4, 6]
+["a=1", "b=2"]
 ```
 
 ### Result types
@@ -281,11 +324,22 @@ destructurable into two binders), `set` (in `toList()` order, which is fixed
 but not numeric: use `toList().sorted()` when order matters), and
 `string` (per character, matching `.chars()`):
 
+<!-- doctest:run -->
 ```gb
-[k + "=" + (v as string) for k, v in {"a": 1, "b": 2}]   # ["a=1", "b=2"]
-[n * 2 for n in {3, 1, 2}]                               # [2, 4, 6]
-{c for c in "abca"}                                      # set{"a", "b", "c"}
+import io;
+
+io.println([k + "=" + (v as string) for k, v in {"a": 1, "b": 2}]);
+io.println([n * 2 for n in {3, 1, 2}].sorted());
+io.println([c for c in {c for c in "abca"}].sorted());
 ```
+
+```text
+["a=1", "b=2"]
+[2, 4, 6]
+["a", "b", "c"]
+```
+
+The set-derived results above are sorted for predictable display.
 
 `.items()`, `.keys()`, and `.chars()` remain available when you want the
 intermediate list itself.
@@ -330,11 +384,18 @@ what the generator walks. Everything else, including later `for` sources,
 filters and the body, runs only as values are read, and sees variables as
 they are at that moment:
 
+<!-- doctest:run -->
 ```gb
+import io;
+
 int scale = 1;
 let scaled = (x * scale for x in [1, 2]);
 scale = 10;
-[v for v in scaled];   # [10, 20]
+io.println([v for v in scaled]);   # [10, 20]
+```
+
+```text
+[10, 20]
 ```
 
 Like any generator, it can be read only once. Use a list comprehension when
@@ -482,6 +543,10 @@ let text = match (result) {
 ```
 
 An enum imported from another module can be named through its module alias:
+
+Fragment: provide your `shop.shipping` module, a `quote` value and its `Money`
+type. The `Offered` and `Declined` cases must match that module's `Quote`
+declaration.
 
 ```gb
 import shop.shipping as shipping;

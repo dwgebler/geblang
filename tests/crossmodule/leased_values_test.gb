@@ -1,0 +1,133 @@
+/**
+ * @title Repeated calls through imported function and closure values
+ * @summary Calling a function value or a closure that came from another
+ * module many times keeps argument typing, defaults, captured state,
+ * module-global writes, errors and defers.
+ */
+import test;
+import leased_values_donor as donor;
+
+func viaFunction(any f, int n): int {
+    int s = 0;
+    for (int i = 0; i < n; i++) {
+        s = s + (f(i) as int);
+    }
+    return s;
+}
+
+class LeasedValuesTest extends test.Test {
+    @test
+    func functionValues(): void {
+        callable get = donor.get;
+        int total = 0;
+        for (int i = 0; i < 50; i++) {
+            total = total + get(i);
+        }
+        this.assertEquals(1275, total);
+        let scaled = donor.scaled;
+        let summed = donor.summed;
+        let later = donor.later;
+        this.assertEquals(30, scaled(3));
+        this.assertEquals(6, scaled(3, 2));
+        this.assertEquals(0, summed());
+        this.assertEquals(6, summed(1, 2, 3));
+        this.assertEquals(8, await later(4));
+        this.assertEquals(55, viaFunction(get, 10));
+    }
+
+    @test
+    func closureValues(): void {
+        donor.reset();
+        let add3 = donor.adder(3);
+        int sum = 0;
+        for (int i = 0; i < 10; i++) {
+            sum = sum + (add3(i) as int);
+        }
+        this.assertEquals(75, sum);
+        let t = donor.tally();
+        for (int i = 0; i < 4; i++) {
+            t(i);
+        }
+        this.assertEquals(16, t(10));
+        let other = donor.tally();
+        this.assertEquals(1, other(1));
+        this.assertEquals(16, t(0));
+        this.assertEquals(7, donor.count());
+        this.assertEquals([4, 5, 6], [1, 2, 3].map(add3));
+        this.assertEquals(75, viaFunction(add3, 10));
+    }
+
+    @test
+    func staticMethods(): void {
+        donor.reset();
+        int before = donor.Util.callsSoFar();
+        int total = 0;
+        for (int i = 0; i < 20; i++) {
+            total = total + donor.Util.triple(i);
+        }
+        this.assertEquals(570, total);
+        this.assertEquals(before + 20, donor.Util.callsSoFar());
+        this.assertEquals(30, donor.Util.scaled(3));
+        this.assertEquals(6, donor.Util.scaled(3, 2));
+        this.assertEquals("int", donor.Util.pick(1));
+        this.assertEquals("string", donor.Util.pick("a"));
+        this.assertEquals(6, donor.SubUtil.triple(2));
+        this.assertEquals(7, donor.SubUtil.own());
+        string caught = "";
+        for (int i = 0; i < 2; i++) {
+            try {
+                donor.Util.triple("x" as any);
+            } catch (Error e) {
+                caught = e.message;
+            }
+            try {
+                donor.Util.fail(i + 1);
+            } catch (ValueError e) {
+                caught = caught + "/" + e.message;
+            }
+        }
+        this.assertEquals("Util.triple expects int for parameter 'x', got string/static 2", caught);
+        this.assertEquals(3, donor.count());
+    }
+
+    @test
+    func errorsAndDefers(): void {
+        donor.reset();
+        callable get = donor.get;
+        let add3 = donor.adder(3);
+        string caught = "";
+        for (int i = 0; i < 3; i++) {
+            try {
+                get("x" as any);
+            } catch (Error e) {
+                caught = e.message;
+            }
+        }
+        this.assertEquals("get expects int for parameter 'a', got string", caught);
+        try {
+            add3("x" as any);
+        } catch (Error e) {
+            caught = e.message;
+        }
+        this.assertEquals("<closure> expects int for parameter 'a', got string", caught);
+        let fail = donor.failAfterWrite;
+        try {
+            fail(5);
+        } catch (ValueError e) {
+            this.assertEquals("fail 5", e.message);
+        }
+        this.assertEquals(5, donor.count());
+        let boom = donor.thrower();
+        for (int i = 0; i < 2; i++) {
+            try {
+                boom(i);
+            } catch (ValueError e) {
+                caught = e.message;
+            }
+        }
+        this.assertEquals("closure 1", caught);
+        this.assertEquals("cc", donor.trailText());
+        let bump = donor.bump;
+        this.assertEquals(6, bump());
+    }
+}

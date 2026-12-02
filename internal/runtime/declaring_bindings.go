@@ -3,6 +3,8 @@ package runtime
 import (
 	"regexp"
 	"strings"
+
+	"geblang/internal/typealias"
 )
 
 var typeNamePattern = regexp.MustCompile(`[A-Za-z_][A-Za-z0-9_]*`)
@@ -57,8 +59,8 @@ func lookupBinding(bindings map[string]string, name string) (string, bool) {
 	return "", false
 }
 
-func isTypeParameter(class *Class, name string) bool {
-	for _, param := range class.TypeParameters {
+func isTypeParameter(params []string, name string) bool {
+	for _, param := range params {
 		if strings.EqualFold(param, name) {
 			return true
 		}
@@ -66,17 +68,21 @@ func isTypeParameter(class *Class, name string) bool {
 	return false
 }
 
-// substituteTypeParams rewrites class's type parameters inside arg; ok is false when one is unbound.
 func substituteTypeParams(arg string, class *Class, bindings map[string]string) (string, bool) {
+	return substituteParams(arg, class.TypeParameters, bindings)
+}
+
+// substituteParams rewrites the type parameters params inside arg; ok is false when one is unbound.
+func substituteParams(arg string, params []string, bindings map[string]string) (string, bool) {
 	if isPlainIdentifier(arg) {
-		if !isTypeParameter(class, arg) {
+		if !isTypeParameter(params, arg) {
 			return arg, true
 		}
 		return lookupBinding(bindings, arg)
 	}
 	ok := true
 	out := typeNamePattern.ReplaceAllStringFunc(arg, func(name string) string {
-		if !isTypeParameter(class, name) {
+		if !isTypeParameter(params, name) {
 			return name
 		}
 		bound, found := lookupBinding(bindings, name)
@@ -134,4 +140,156 @@ func isPlainIdentifier(s string) bool {
 		return false
 	}
 	return true
+}
+
+// InterfaceBindings resolves the type parameters of the interface (module, name) through the implements clause of value's class chain or enum and any interface extends clauses between; unbound ones are omitted.
+func InterfaceBindings(instance Value, module, name string, params []string) map[string]string {
+	if len(params) == 0 {
+		return nil
+	}
+	iface, bindings, found := implementedInterface(instance, module, name)
+	if !found {
+		return nil
+	}
+	out := map[string]string{}
+	for j, param := range params {
+		if j < len(iface.TypeParameters) {
+			if bound, ok := lookupBinding(bindings, iface.TypeParameters[j]); ok {
+				out[param] = bound
+			}
+		}
+	}
+	return out
+}
+
+// InterfaceTypeArguments returns the type arguments value's class chain or enum supplies to the interface (module, name), "" for an unbound one; an empty module matches by name.
+func InterfaceTypeArguments(instance Value, module, name string) ([]string, bool) {
+	iface, bindings, found := implementedInterface(instance, module, name)
+	if !found {
+		return nil, false
+	}
+	args := make([]string, len(iface.TypeParameters))
+	for j, param := range iface.TypeParameters {
+		if bound, ok := lookupBinding(bindings, param); ok && !isTypeParameter(iface.TypeParameters, bound) {
+			args[j] = bound
+		}
+	}
+	return args, true
+}
+
+// InstanceMatchesParameterizedInterface reports whether an instance or enum variant implements name with args, each mapped through canonicalArg before comparison; an unbound argument matches any.
+func InstanceMatchesParameterizedInterface(instance Value, name string, args []string, canonicalArg func(string) string) bool {
+	if dot := strings.LastIndexByte(name, '.'); dot >= 0 {
+		name = name[dot+1:]
+	}
+	bound, ok := InterfaceTypeArguments(instance, "", name)
+	if !ok || len(args) > len(bound) {
+		return false
+	}
+	for i, arg := range args {
+		arg = strings.TrimSpace(arg)
+		if bound[i] == "" || arg == "any" {
+			continue
+		}
+		if canonicalArg != nil {
+			arg = canonicalArg(arg)
+		}
+		if !typealias.EquivalentNames(bound[i], arg) {
+			return false
+		}
+	}
+	return true
+}
+
+func implementedInterface(value Value, module, name string) (*Interface, map[string]string, bool) {
+	if variant, ok := value.(EnumVariant); ok {
+		return enumImplementedInterface(variant.Enum, module, name)
+	}
+	instance, ok := value.(*Instance)
+	if !ok || instance == nil {
+		return nil, nil, false
+	}
+	for class := instance.Class; class != nil; class = class.Parent {
+		var classBindings map[string]string
+		for i, iface := range class.Implements {
+			if iface == nil {
+				continue
+			}
+			if classBindings == nil {
+				classBindings = DeclaringClassBindings(instance, class)
+			}
+			var args []string
+			if i < len(class.ImplementsArguments) {
+				args = class.ImplementsArguments[i]
+			}
+			clause := bindParams(iface.TypeParameters, args, class.TypeParameters, classBindings)
+			if found, bindings, ok := interfaceChainBindings(iface, clause, module, name, map[*Interface]bool{}); ok {
+				return found, bindings, true
+			}
+		}
+	}
+	return nil, nil, false
+}
+
+func enumImplementedInterface(enum *EnumDef, module, name string) (*Interface, map[string]string, bool) {
+	if enum == nil {
+		return nil, nil, false
+	}
+	for _, iface := range enum.Interfaces() {
+		if iface == nil {
+			continue
+		}
+		clause := bindParams(iface.TypeParameters, enum.InterfaceArguments(iface), nil, nil)
+		if found, bindings, ok := interfaceChainBindings(iface, clause, module, name, map[*Interface]bool{}); ok {
+			return found, bindings, true
+		}
+	}
+	return nil, nil, false
+}
+
+// bindParams binds targetParams to args, whose own type parameters ownerParams resolve through bindings.
+func bindParams(targetParams, args, ownerParams []string, bindings map[string]string) map[string]string {
+	out := map[string]string{}
+	for j, param := range targetParams {
+		if j >= len(args) {
+			break
+		}
+		if bound, ok := substituteParams(strings.TrimSpace(args[j]), ownerParams, bindings); ok {
+			out[param] = bound
+		}
+	}
+	return out
+}
+
+// interfaceChainBindings finds (module, name) at or above iface, carrying iface's bindings through each extends clause.
+func interfaceChainBindings(iface *Interface, bindings map[string]string, module, name string, seen map[*Interface]bool) (*Interface, map[string]string, bool) {
+	if seen[iface] {
+		return nil, nil, false
+	}
+	seen[iface] = true
+	if interfaceIs(iface, module, name) {
+		return iface, bindings, true
+	}
+	for i, parent := range iface.Parents {
+		if parent == nil {
+			continue
+		}
+		var args []string
+		if i < len(iface.ParentArguments) {
+			args = iface.ParentArguments[i]
+		}
+		next := bindParams(parent.TypeParameters, args, iface.TypeParameters, bindings)
+		if found, out, ok := interfaceChainBindings(parent, next, module, name, seen); ok {
+			return found, out, true
+		}
+	}
+	return nil, nil, false
+}
+
+func interfaceIs(iface *Interface, module, name string) bool {
+	bare := iface.Name
+	if dot := strings.LastIndex(bare, "."); dot >= 0 {
+		bare = bare[dot+1:]
+	}
+	return strings.EqualFold(bare, name) && (module == "" || strings.EqualFold(iface.Module, module))
 }

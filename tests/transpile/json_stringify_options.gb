@@ -1,0 +1,18 @@
+import io;
+import json;
+
+/* json.stringify options: indent pretty-prints, sortKeys orders keys. */
+
+let record = {
+    "name": "widget",
+    "qty": 12,
+    "tags": ["a", "b"],
+    "empty": [],
+    "none": {},
+    "meta": {"z": 1, "a": 2}
+};
+
+io.println(json.stringify(record, {"sortKeys": true}));
+io.println(json.stringify(record, {"indent": 2}));
+io.println(json.stringify(record, {"indent": "\t", "sortKeys": true}));
+io.println(json.stringify([1, [2, 3]], {"indent": 0}));

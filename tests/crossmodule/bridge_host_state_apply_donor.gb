@@ -1,0 +1,5 @@
+module bridge_host_state_apply_donor;
+
+export func apply(any fn, any x): any {
+    return fn(x);
+}

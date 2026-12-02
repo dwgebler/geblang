@@ -1,0 +1,16 @@
+/**
+ * @category Tests
+ * @summary geblang check MUST flag a method result that cannot fit a typed
+ *          static field.
+ */
+class Crate {
+    func open(): Crate {
+        return Crate();
+    }
+}
+
+class Shelf {
+    static int total = 0;
+}
+
+Shelf.total = Crate().open();

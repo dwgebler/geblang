@@ -33,40 +33,49 @@ class Svc {
 class DecoratedFrameNameTest extends test.Test {
     @test
     func decoratedFunctionFrames(): void {
+        bool thrown = false;
         try {
             boom(5);
         } catch (ValueError e) {
+            thrown = true;
             let frames = e.stackTrace().frames();
             this.assertEquals("boom", frames[0].function());
             this.assertEquals(18, frames[0].line());
             this.assertEquals("boom", frames[1].function());
             this.assertEquals(12, frames[1].line());
         }
+        this.assertTrue(thrown);
     }
 
     @test
     func decoratedInstanceMethodFrames(): void {
+        bool thrown = false;
         try {
             Svc().handle(5);
         } catch (ValueError e) {
+            thrown = true;
             let frames = e.stackTrace().frames();
             this.assertEquals("handle", frames[0].function());
             this.assertEquals(24, frames[0].line());
             this.assertEquals("Svc.handle", frames[1].function());
             this.assertEquals(12, frames[1].line());
         }
+        this.assertTrue(thrown);
     }
 
     @test
     func decoratedStaticMethodFrames(): void {
+        bool thrown = false;
         try {
             Svc.shandle(5);
         } catch (ValueError e) {
+            thrown = true;
             let frames = e.stackTrace().frames();
             this.assertEquals("shandle", frames[0].function());
             this.assertEquals(29, frames[0].line());
             this.assertEquals("Svc.shandle", frames[1].function());
             this.assertEquals(12, frames[1].line());
         }
+        this.assertTrue(thrown);
     }
 }

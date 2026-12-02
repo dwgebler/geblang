@@ -1,0 +1,52 @@
+/**
+ * @title Static calls on imported classes are checked
+ * @summary Static method calls on a class from another module, named through
+ *          the module, an alias or a from-import, and statics inherited by an
+ *          imported or a local subclass, are checked against the declared
+ *          overloads positionally and by name; only an any-typed argument
+ *          reaches the run-time TypeError.
+ */
+import test;
+import imported_static_check_donor;
+import imported_static_check_donor as d;
+from imported_static_check_donor import Counter, SubCounter;
+
+class LocalCounter extends Counter {}
+
+class ImportedStaticCheckTest extends test.Test {
+    @test
+    func qualifiedAliasedAndFromImportedStatics(): void {
+        this.assertEquals("label a", Counter.label("a"));
+        this.assertEquals("label b", imported_static_check_donor.Counter.label(name: "b"));
+        this.assertEquals(3, d.Counter.add(1, 2));
+        this.assertEquals("add x", d.Counter.add(a: "x"));
+        this.assertEquals("keyed 4", Counter.keyed(4));
+    }
+
+    @test
+    func inheritedStatics(): void {
+        this.assertEquals("label s", SubCounter.label("s"));
+        this.assertEquals(7, d.SubCounter.add(b: 3, a: 4));
+        this.assertEquals("label l", LocalCounter.label(name: "l"));
+    }
+
+    @test
+    func anyTypedArgumentsFailAtRunTime(): void {
+        any bad = 1;
+        list<string> messages = [];
+        try {
+            Counter.label(bad);
+        } catch (TypeError e) {
+            messages.push(e.message);
+        }
+        try {
+            d.SubCounter.keyed(k: true as any);
+        } catch (TypeError e) {
+            messages.push(e.message);
+        }
+        this.assertEquals([
+            "Counter.label expects string for parameter 'name', got int",
+            "Counter.keyed expects int | string for parameter 'k', got bool",
+        ], messages);
+    }
+}

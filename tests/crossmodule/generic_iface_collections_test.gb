@@ -1,0 +1,54 @@
+/**
+ * @title Cross-module collection elements with generic interface arguments
+ * @summary Collections typed with an imported generic interface accept
+ *          importer-side and donor-side implementers (classes, subclasses
+ *          and enums, by qualified or from-imported name) that bind the
+ *          right argument, and reject ones that bind another.
+ */
+import test;
+import generic_iface_collections_donor as D;
+from generic_iface_collections_donor import Holder, IntImpl, Level;
+
+class Local implements D.Holder<int> {
+    func get(): int { return 3; }
+}
+
+class Kid extends IntImpl {}
+
+class Text implements Holder<string> {
+    func get(): string { return "t"; }
+}
+
+enum Mood implements Holder<string> {
+    Calm;
+    func get(): string { return "calm"; }
+}
+
+func dyn(any v): any { return v; }
+
+class GenericIfaceCollectionsTest extends test.Test {
+    @test
+    func qualifiedAndFromImportedNames(): void {
+        list<D.Holder<int>> qualified = [Local(), Kid(), Level.Low];
+        list<Holder<int>> imported = [IntImpl(), Local()];
+        list<Holder<string>> texts = [Text(), Mood.Calm];
+        this.assertEquals(3, qualified.length());
+        this.assertEquals(2, imported.length());
+        this.assertEquals(2, texts.length());
+    }
+
+    @test
+    func donorBoundaries(): void {
+        this.assertEquals(2, D.holders().length());
+        this.assertEquals(3, D.count([Local(), Kid(), Level.Low]));
+        this.assertThrows(func(): void { D.count(dyn([Text()])); });
+        this.assertThrows(func(): void { D.count(dyn([Mood.Calm])); });
+    }
+
+    @test
+    func mismatchesRejected(): void {
+        this.assertThrows(func(): void { list<Holder<string>> xs = dyn([Local()]); });
+        this.assertThrows(func(): void { list<D.Holder<string>> xs = dyn([Level.Low]); });
+        this.assertThrows(func(): void { dict<string, Holder<int>> d = {}; d["t"] = dyn(Text()); });
+    }
+}

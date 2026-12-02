@@ -14,6 +14,7 @@ type astVisitor struct {
 	typeParams func([]*ast.TypeParam)
 	binding    func(string)
 	block      func(*ast.BlockStatement)
+	decorator  func(*ast.Identifier)
 }
 
 func (v *astVisitor) program(program *ast.Program) {
@@ -68,7 +69,11 @@ func (v *astVisitor) body(block *ast.BlockStatement) {
 
 func (v *astVisitor) decorators(decorators []ast.Decorator) {
 	for _, decorator := range decorators {
-		v.ident(decorator.Name)
+		if v.decorator != nil {
+			v.decorator(decorator.Name)
+		} else {
+			v.ident(decorator.Name)
+		}
 		v.arguments(decorator.Arguments)
 	}
 }

@@ -1,0 +1,44 @@
+/**
+ * @title Overrides written with an exported type alias
+ * @summary A subclass method whose parameter names a class or interface
+ *          through another module's `type` alias overrides the parent
+ *          method declared with the original name, whether the parent
+ *          or the subclass calls it, for own and inherited overrides.
+ */
+import test;
+import aliased_override_facade_donor as facade;
+
+class Sub extends facade.Base {
+    func run(facade.Ctx c): string {
+        return "sub";
+    }
+
+    func label(facade.Named n): string {
+        return "sub-" + n.name();
+    }
+}
+
+class Leaf extends facade.Mid {}
+
+class AliasedOverrideTest extends test.Test {
+    @test
+    func parentDispatchReachesTheOverride(): void {
+        this.assertEquals("sub/sub-thing", Sub().go());
+    }
+
+    @test
+    func directCallReachesTheOverride(): void {
+        this.assertEquals("sub", Sub().run(facade.Ctx()));
+    }
+
+    @test
+    func overrideDeclaredInTheFacadeModule(): void {
+        this.assertEquals("mid/base-thing", facade.Mid().go());
+    }
+
+    @test
+    func inheritedOverride(): void {
+        this.assertEquals("mid/base-thing", Leaf().go());
+        this.assertEquals("mid", Leaf().run(facade.Ctx()));
+    }
+}

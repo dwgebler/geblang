@@ -21,7 +21,7 @@ func parseProgram(t *testing.T, src string) *ast.Program {
 func firstArrowParamType(t *testing.T, program *ast.Program) *ast.TypeRef {
 	t.Helper()
 	var found *ast.TypeRef
-	walkAST(program, func(node any) {
+	ast.Inspect(program, func(node any) {
 		if fn, ok := node.(*ast.FunctionLiteral); ok && fn.Arrow && found == nil && len(fn.Parameters) > 0 {
 			found = fn.Parameters[0].Type
 		}

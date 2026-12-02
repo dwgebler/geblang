@@ -1,0 +1,264 @@
+/**
+ * @title Memory and cookie session stores
+ * @summary MemorySessionStore keeps ids across saves, rotates on regenerate,
+ * expires by TTL, sweeps and evicts the oldest session at its cap.
+ * CookieSessionStore encrypts the session into its cookie, rejects tampered,
+ * expired and foreign-key cookies, rotates keys and refuses oversized data.
+ * storeFromConfig builds every driver and rejects bad options.
+ */
+import test;
+import io;
+import db;
+import time;
+import web.session as session;
+
+func cookieValue(dict<string, any> response, string name = "geb_sid"): string {
+    let raw = response["headers"]["Set-Cookie"];
+    let values = raw instanceof list ? raw as list<any> : [raw];
+    string found = "";
+    for (entry in values) {
+        string pair = (entry as string).split(";")[0];
+        if (pair.startsWith(name + "=")) {
+            found = pair.substring(name.length() + 1);
+        }
+    }
+    return found;
+}
+
+func req(string value, string name = "geb_sid"): dict<string, any> {
+    return {"headers": {"Cookie": name + "=" + value}};
+}
+
+func errorMessage(callable fn): string {
+    try {
+        fn();
+    } catch (Error e) {
+        return e.message;
+    }
+    return "";
+}
+
+let keyA = "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff";
+let keyB = "ffeeddccbbaa99887766554433221100ffeeddccbbaa99887766554433221100";
+
+class MemorySessionStoreTest extends test.Test {
+    @test
+    func saveKeepsTheIdAndRegenerateRotatesIt(): void {
+        let store = session.memorySessionStore(60);
+        string first = cookieValue(store.save({}, {"cart": 1}, {}));
+        this.assertEquals(64, first.length());
+        string again = cookieValue(store.save({}, {"cart": 2}, {}, req(first)));
+        this.assertEquals(first, again);
+        this.assertEquals(2, store.load(req(first))["cart"]);
+        string rotated = cookieValue(store.regenerate({}, {"user": "ada"}, {}, req(first)));
+        this.assertNotEquals(first, rotated);
+        this.assertTrue(store.load(req(first)).isEmpty());
+        this.assertEquals("ada", store.load(req(rotated))["user"]);
+        let cleared = store.clear({}, req(rotated));
+        this.assertEquals("", cookieValue(cleared));
+        this.assertTrue(store.load(req(rotated)).isEmpty());
+        this.assertEquals(0, store.size());
+    }
+
+    @test
+    func unknownOrMalformedIdsStartANewSession(): void {
+        let store = session.memorySessionStore(60);
+        this.assertTrue(store.load(req("../etc")).isEmpty());
+        string fresh = cookieValue(store.save({}, {"a": 1}, {}, req("0".repeat(64))));
+        this.assertNotEquals("0".repeat(64), fresh);
+    }
+
+    @test
+    func capEvictsTheOldestSessionFirst(): void {
+        let store = session.memorySessionStore(60, 3);
+        list<string> ids = [];
+        for (let int i = 0; i < 5; i = i + 1) {
+            ids.push(cookieValue(store.save({}, {"n": i}, {})));
+        }
+        this.assertEquals(3, store.size());
+        this.assertTrue(store.load(req(ids[0])).isEmpty());
+        this.assertTrue(store.load(req(ids[1])).isEmpty());
+        this.assertEquals(4, store.load(req(ids[4]))["n"]);
+        this.assertEquals(2, store.load(req(ids[2]))["n"]);
+    }
+
+    @test
+    func clearedSessionsDoNotCountTowardsTheCap(): void {
+        let store = session.memorySessionStore(60, 2);
+        string a = cookieValue(store.save({}, {"n": "a"}, {}));
+        string b = cookieValue(store.save({}, {"n": "b"}, {}));
+        store.clear({}, req(a));
+        string c = cookieValue(store.save({}, {"n": "c"}, {}));
+        this.assertEquals("b", store.load(req(b))["n"]);
+        this.assertEquals("c", store.load(req(c))["n"]);
+        string d = cookieValue(store.save({}, {"n": "d"}, {}));
+        this.assertTrue(store.load(req(b)).isEmpty());
+        this.assertEquals("d", store.load(req(d))["n"]);
+    }
+
+    @test
+    func sessionsExpireAndSweepRemovesThem(): void {
+        let store = session.memorySessionStore(1, 100, "geb_sid", 1);
+        string id = cookieValue(store.save({}, {"a": 1}, {}));
+        store.save({}, {"b": 2}, {});
+        this.assertEquals(2, store.size());
+        time.sleep(1100);
+        this.assertTrue(store.load(req(id)).isEmpty());
+        this.assertEquals(1, store.size());
+        this.assertEquals(1, store.sweep());
+        this.assertEquals(0, store.size());
+        string next = cookieValue(store.save({}, {"c": 3}, {}, req(id)));
+        this.assertNotEquals(id, next);
+    }
+
+    @test
+    func expiryRunsOnTheMonotonicClock(): void {
+        let store = session.memorySessionStore(1);
+        int before = time.monotonic();
+        string id = cookieValue(store.save({}, {"a": 1}, {}));
+        int expiresAt = (store.records.get(id) as dict<string, any>)["expiresAt"] as int;
+        this.assertTrue(expiresAt >= before + 1000 && expiresAt <= time.monotonic() + 1000);
+        time.sleep(200);
+        this.assertEquals(1, store.load(req(id))["a"]);
+        time.sleep(900);
+        this.assertTrue(store.load(req(id)).isEmpty());
+    }
+
+    @test
+    func invalidSettingsAreRejected(): void {
+        this.assertContains(errorMessage(func(): void { session.memorySessionStore(0); }), "ttl");
+        this.assertContains(errorMessage(func(): void { session.memorySessionStore(60, 0); }), "maxSessions");
+        this.assertContains(errorMessage(func(): void { session.memorySessionStore(60, 10, ""); }), "cookie name");
+    }
+}
+
+class CookieSessionStoreTest extends test.Test {
+    @test
+    func roundTripsEncryptedData(): void {
+        let store = session.cookieSessionStore(keyA, 60);
+        string value = cookieValue(store.save({}, {"user": "ada", "roles": ["admin"]}, {}));
+        this.assertTrue(value.startsWith("v1."));
+        this.assertFalse(value.contains("ada"));
+        let loaded = store.load(req(value));
+        this.assertEquals("ada", loaded["user"]);
+        this.assertEquals(["admin"], loaded["roles"]);
+        this.assertContains(store.save({}, {}, {})["headers"]["Set-Cookie"] as string, "HttpOnly");
+    }
+
+    @test
+    func tamperedCookiesLoadNoSession(): void {
+        let store = session.cookieSessionStore(keyA, 60);
+        string value = cookieValue(store.save({}, {"user": "ada"}, {}));
+        let parts = value.split(".");
+        string flipped = parts[2].substring(0, 4) + (parts[2].substring(4, 5) == "A" ? "B" : "A") + parts[2].substring(5);
+        this.assertTrue(store.load(req("v1." + parts[1] + "." + flipped)).isEmpty());
+        this.assertTrue(store.load(req("v1." + parts[2] + "." + parts[1])).isEmpty());
+        this.assertTrue(store.load(req("v2." + parts[1] + "." + parts[2])).isEmpty());
+        this.assertTrue(store.load(req("v1.!!.??")).isEmpty());
+        this.assertTrue(store.load(req("")).isEmpty());
+        let renamed = session.cookieSessionStore(keyA, 60, "other");
+        this.assertTrue(renamed.load(req(value, "other")).isEmpty());
+    }
+
+    @test
+    func keysRotateWithTheFirstKeySigning(): void {
+        let old = session.cookieSessionStore(keyA, 60);
+        string legacy = cookieValue(old.save({}, {"v": "old"}, {}));
+        let rotated = session.cookieSessionStore([keyB, keyA], 60);
+        this.assertEquals("old", rotated.load(req(legacy))["v"]);
+        string fresh = cookieValue(rotated.save({}, {"v": "new"}, {}));
+        this.assertTrue(old.load(req(fresh)).isEmpty());
+        this.assertEquals("new", session.cookieSessionStore(keyB, 60).load(req(fresh))["v"]);
+        this.assertTrue(session.cookieSessionStore(keyB, 60).load(req(legacy)).isEmpty());
+    }
+
+    @test
+    func expiryTravelsInsideTheCookie(): void {
+        let store = session.cookieSessionStore(keyA, 1);
+        string value = cookieValue(store.save({}, {"a": 1}, {}));
+        this.assertEquals(1, store.load(req(value))["a"]);
+        time.sleep(1100);
+        this.assertTrue(store.load(req(value)).isEmpty());
+    }
+
+    @test
+    func regenerateIssuesANewCookieAndClearRemovesIt(): void {
+        let store = session.cookieSessionStore(keyA, 60);
+        string first = cookieValue(store.save({}, {"a": 1}, {}));
+        string second = cookieValue(store.regenerate({}, {"a": 1}, {}, req(first)));
+        this.assertNotEquals(first, second);
+        this.assertEquals(1, store.load(req(second))["a"]);
+        let cleared = store.clear({}, req(second));
+        this.assertContains(cleared["headers"]["Set-Cookie"] as string, "Max-Age=0");
+    }
+
+    @test
+    func oversizedSessionsRaiseInsteadOfTruncating(): void {
+        let store = session.cookieSessionStore(keyA, 60);
+        string message = errorMessage(func(): void { store.save({}, {"blob": "x".repeat(5000)}, {}); });
+        this.assertContains(message, "over the 4096-byte limit");
+        let roomy = session.cookieSessionStore(keyA, 60, "geb_sid", 8192);
+        string value = cookieValue(roomy.save({}, {"blob": "x".repeat(5000)}, {}));
+        this.assertEquals(5000, (roomy.load(req(value))["blob"] as string).length());
+    }
+
+    @test
+    func keysMustBe32Bytes(): void {
+        this.assertContains(errorMessage(func(): void { session.cookieSessionStore("short", 60); }), "32 bytes");
+        this.assertContains(errorMessage(func(): void { session.cookieSessionStore([], 60); }), "at least one key");
+        let b64 = session.cookieSessionStore("ABEiM0RVZneImaq7zN3u_wARIjNEVWZ3iJmqu8zd7v8", 60);
+        string value = cookieValue(b64.save({}, {"k": 1}, {}));
+        this.assertEquals(1, session.cookieSessionStore(keyA, 60).load(req(value))["k"]);
+    }
+}
+
+class SessionStoreContractTest extends test.Test {
+    @test
+    func everyBuiltInStoreImplementsTheInterface(): void {
+        string dir = io.tempDir("geb-session-contract-*");
+        list<any> stores = [
+            session.memorySessionStore(),
+            session.cookieSessionStore(keyA),
+            session.fileSessionStore(dir, 60),
+            session.databaseSessionStore(db.Connection("sqlite", ":memory:"), "s", 60),
+        ];
+        for (s in stores) {
+            this.assertTrue(s instanceof session.SessionStore);
+        }
+        io.remove(dir);
+    }
+
+    @test
+    func storeFromConfigBuildsEachDriver(): void {
+        string dir = io.tempDir("geb-session-config-*");
+        let conn = db.Connection("sqlite", ":memory:");
+        let file = session.storeFromConfig({"driver": "file", "directory": dir, "ttl": 30, "cookieName": "fs"});
+        this.assertTrue(file instanceof session.FileSessionStore);
+        this.assertEquals("fs", (file as session.FileSessionStore).cookieName);
+        let memory = session.storeFromConfig({"driver": "memory", "maxSessions": 5});
+        this.assertEquals(5, (memory as session.MemorySessionStore).maxSessions);
+        let cookie = session.storeFromConfig({"driver": "cookie", "keys": [keyA]});
+        this.assertTrue(cookie instanceof session.CookieSessionStore);
+        let database = session.storeFromConfig({"driver": "database", "connection": conn, "table": "web_sessions", "install": true});
+        string id = cookieValue(database.save({}, {"u": 1}, {}));
+        this.assertEquals(1, database.load(req(id))["u"]);
+        let fake = session.memorySessionStore();
+        let redisStore = session.storeFromConfig({"driver": "redis", "client": fake, "prefix": "p:"});
+        this.assertEquals("p:", (redisStore as session.RedisSessionStore).prefix);
+        io.remove(dir);
+    }
+
+    @test
+    func storeFromConfigRejectsBadOptions(): void {
+        this.assertContains(errorMessage(func(): void { session.storeFromConfig({}); }), "'driver' is required");
+        this.assertContains(errorMessage(func(): void { session.storeFromConfig({"driver": "mongo"}); }), "unknown driver 'mongo'");
+        this.assertContains(errorMessage(func(): void { session.storeFromConfig({"driver": "memory", "directory": "x"}); }), "unknown option 'directory' for driver 'memory'");
+        this.assertContains(errorMessage(func(): void { session.storeFromConfig({"driver": "file"}); }), "requires 'directory'");
+        this.assertContains(errorMessage(func(): void { session.storeFromConfig({"driver": "cookie"}); }), "requires 'keys'");
+        this.assertContains(errorMessage(func(): void { session.storeFromConfig({"driver": "redis"}); }), "'client' or 'address'");
+        this.assertContains(errorMessage(func(): void { session.storeFromConfig({"driver": "database"}); }), "requires 'connection'");
+        this.assertContains(errorMessage(func(): void { session.storeFromConfig({"driver": "memory", "ttl": "60"}); }), "'ttl' must be an integer");
+        this.assertContains(errorMessage(func(): void { session.storeFromConfig({"driver": "memory", "ttl": 0}); }), "ttl");
+        this.assertContains(errorMessage(func(): void { session.storeFromConfig({"driver": "database", "connection": db.Connection("sqlite", ":memory:"), "table": "x; drop"}); }), "plain SQL identifier");
+    }
+}

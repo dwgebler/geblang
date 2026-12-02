@@ -1,0 +1,82 @@
+/**
+ * @title Overloaded methods have no location
+ * @summary reflect.location of an overloaded method or static method is null
+ * however it is reached, while a single method keeps its position.
+ */
+import test;
+import reflect;
+
+func tag(any fn): any { return fn; }
+
+class Shape {
+    func area(int x): int { return x; }
+    func area(string x): string { return x; }
+
+    func name(): string { return "shape"; }
+
+    @tag
+    func scaled(int x): int { return x; }
+    @tag
+    func scaled(string x): string { return x; }
+
+    static func make(int x): int { return x; }
+    static func make(string x): string { return x; }
+
+    static func origin(): int { return 0; }
+
+    @tag
+    static func build(int x): int { return x; }
+    @tag
+    static func build(string x): string { return x; }
+
+    func ownArea(): any { return reflect.location(this.area); }
+}
+
+class Square extends Shape {}
+
+func locate(any value): any { return reflect.location(value); }
+
+class ReflectMethodOverloadLocationTest extends test.Test {
+    @test
+    func overloadedMethods(): void {
+        any s = Shape();
+        this.assertEquals(null, reflect.location(Shape().area));
+        this.assertEquals(null, reflect.location(s.area));
+        this.assertEquals(null, locate(s.area));
+        this.assertEquals(null, (s as Shape).ownArea());
+        this.assertEquals(null, reflect.location(s.scaled));
+        this.assertEquals(null, reflect.location(reflect.method(Shape, "area")));
+        this.assertEquals(null, reflect.location(reflect.method(s, "area")));
+        any cls = Shape;
+        this.assertEquals(null, reflect.location(reflect.method(cls, "area")));
+    }
+
+    @test
+    func overloadedStaticMethods(): void {
+        any cls = Shape;
+        this.assertEquals(null, reflect.location(Shape.make));
+        this.assertEquals(null, locate(Shape.make));
+        this.assertEquals(null, reflect.location(Shape.build));
+        this.assertEquals(null, reflect.location(reflect.staticMethod(Shape, "make")));
+        this.assertEquals(null, reflect.location(reflect.staticMethod(cls, "make")));
+    }
+
+    @test
+    func inheritedOverloadSets(): void {
+        this.assertEquals(null, reflect.location(Square().area));
+        this.assertEquals(null, reflect.location(Square.make));
+        this.assertEquals(null, reflect.location(reflect.method(Square, "area")));
+        this.assertEquals(null, reflect.location(reflect.method(Square(), "area")));
+    }
+
+    @test
+    func singleMethodsKeepTheirPosition(): void {
+        any s = Shape();
+        this.assertEquals(15, reflect.location(s.name)["line"]);
+        this.assertEquals(15, reflect.location(reflect.method(Shape, "name"))["line"]);
+        this.assertEquals(15, reflect.location(Square().name)["line"]);
+        this.assertEquals(25, reflect.location(Shape.origin)["line"]);
+        this.assertEquals(25, reflect.location(reflect.staticMethod(Shape, "origin"))["line"]);
+        this.assertEquals(25, locate(Square.origin)["line"]);
+    }
+}

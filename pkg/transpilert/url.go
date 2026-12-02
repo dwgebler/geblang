@@ -50,7 +50,7 @@ func URLParse(raw string) *OrderedDict[string, any] {
 }
 
 // urlQueryDict renders url.Values as an OrderedDict; a single value stays a
-// string, multiple values become a []any, keys inserted sorted.
+// string, multiple values become a list<any>, keys inserted sorted.
 func urlQueryDict(values url.Values) *OrderedDict[string, any] {
 	d := NewOrderedDict[string, any]()
 	keys := make([]string, 0, len(values))
@@ -68,7 +68,7 @@ func urlQueryDict(values url.Values) *OrderedDict[string, any] {
 		for i, v := range vs {
 			out[i] = v
 		}
-		d.Set(k, out)
+		d.Set(k, NewList(out))
 	}
 	return d
 }

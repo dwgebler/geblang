@@ -8,8 +8,10 @@ response, session, cache, and rendering primitives that framework authors can
 compose. Applications can use those primitives directly, and larger frameworks
 can layer conventions on top.
 
-Examples after the first section share this setup. Paste it above a fragment
-to run it:
+Shared setup fragment: combine this with a source-stdlib routing fragment
+after the Native Web Module section, in the same script. The native example
+creates its own app. Each later section adds its own imports and handlers;
+the shared setup alone does not start a server.
 
 ```gb
 import web.auth as auth;
@@ -211,6 +213,10 @@ protection.
 `web.validation` wraps the lower-level `schema` module for common API and form
 handlers. Validation results include `valid`, `errors`, and parsed `data`.
 
+Fragment: prepend the shared setup at the start of this chapter. This
+registers handlers on that router; start serving it only after registering
+your routes.
+
 ```gb
 import web.validation as validation;
 
@@ -240,6 +246,10 @@ Use `validation.form(request, rules)` for SSR form posts and
 `web.forms` builds on `web.validation`, `web.auth`, and `web.session` for
 server-rendered form workflows:
 
+Fragment: prepend the shared setup at the start of this chapter. This
+registers handlers on that router; start serving it only after registering
+your routes.
+
 ```gb
 import web.forms as forms;
 import web.validation as validation;
@@ -264,6 +274,10 @@ Use `forms.csrfField(token)` when rendering a hidden CSRF input,
 `web.middleware` provides reusable response middleware for the common HTTP
 concerns that most apps need early:
 
+Fragment: prepend the shared setup at the start of this chapter. This
+registers handlers on that router; start serving it only after registering
+your routes.
+
 ```gb
 import web.middleware as middleware;
 
@@ -281,6 +295,10 @@ path, and status through the `log` module after a response is produced.
 
 `web.sse` formats event-stream responses using the same response dictionary
 shape as the rest of the web modules:
+
+Fragment: prepend the shared setup at the start of this chapter. This
+registers handlers on that router; start serving it only after registering
+your routes.
 
 ```gb
 import web.sse as sse;
@@ -312,6 +330,10 @@ router.get(app, "/live", func(dict<string, any> request): dict<string, any> {
 WebSocket routes use the same router and response dictionary contract as HTTP
 routes. `web.websocket.upgrade(handler)` produces an upgrade response; the
 handler runs after the HTTP connection has become a WebSocket:
+
+Fragment: prepend the shared setup at the start of this chapter. This
+registers handlers on that router; start serving it only after registering
+your routes.
 
 ```gb
 import web.websocket as ws;

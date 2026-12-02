@@ -1,0 +1,22 @@
+module enum_method_names_donor;
+
+import reflect;
+
+export interface Labelled {
+    func shortLabel(): string { return "lbl"; }
+}
+
+export enum Shade implements Labelled {
+    Pale,
+    Dark;
+
+    func toneName(): string { return "tone"; }
+}
+
+export class Swatch {
+    func toneName(): string { return "swatch"; }
+}
+
+export func methodsOf(any value): list {
+    return reflect.methods(value);
+}

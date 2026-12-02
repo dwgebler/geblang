@@ -4,4 +4,5 @@ package bytecode
 type ModuleContext struct {
 	Chunk      Chunk
 	classIndex map[string]int
+	overloads  *overloadTable
 }

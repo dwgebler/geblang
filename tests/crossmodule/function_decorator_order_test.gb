@@ -1,0 +1,38 @@
+/**
+ * @title Imported modules decorate functions in source order
+ * @summary An imported module's function decorators run when its top level
+ * reaches each declaration, so they can read the module's variables, and the
+ * module's exports are the decorated functions.
+ */
+import test;
+import reflect;
+import function_decorator_order_donor as donor;
+from function_decorator_order_donor import handler, wrap;
+
+@wrap
+func local(): string { return "local"; }
+
+class FunctionDecoratorOrderCrossModuleTest extends test.Test {
+    @test
+    func importRunsDecoratorsInSourceOrder(): void {
+        this.assertEquals(["donor-start", "wrap", "route /v1/items", "donor-end", "wrap"], donor.order());
+    }
+
+    @test
+    func callsBeforeTheDeclarationAreUndecorated(): void {
+        this.assertEquals(["items", "w(items)"], donor.calls());
+    }
+
+    @test
+    func exportsAreDecorated(): void {
+        this.assertEquals("w(items)", donor.handler());
+        this.assertEquals("w(items)", handler());
+        this.assertEquals("w(local)", local());
+    }
+
+    @test
+    func metadataSurvives(): void {
+        this.assertTrue(reflect.hasDecorator(donor.handler, "route"));
+        this.assertEquals(2, reflect.decorators(donor.handler).length());
+    }
+}

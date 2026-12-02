@@ -1,0 +1,41 @@
+module default_scope_base_donor;
+
+import math;
+
+int hits = 0;
+string tag = "base";
+
+export class Counter {
+    static let total = 0;
+
+    static func next(): int {
+        Counter.total = Counter.total + 1;
+        return Counter.total;
+    }
+}
+
+class Item {
+    int n = 3;
+}
+
+func shout(string s): string {
+    return s + (math.abs(-1) as string);
+}
+
+export interface Named {
+    func name(): string {
+        hits = hits + 1;
+        return shout(tag) + ":" + "${hits}";
+    }
+
+    func counter(): int { return Counter.next(); }
+
+    func item(Item given = Item()): Item { return given; }
+}
+
+export func hitsNow(): int { return hits; }
+
+export func reset(): void {
+    hits = 0;
+    Counter.total = 0;
+}

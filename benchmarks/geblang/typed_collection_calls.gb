@@ -1,0 +1,15 @@
+import io;
+
+func count(list<int> values): int {
+    return values.length();
+}
+
+list<int> values = [];
+for (int i = 0; i < 100000; i += 1) {
+    values.push(i);
+}
+int total = 0;
+for (int i = 0; i < 1000; i += 1) {
+    total += count(values);
+}
+io.println(total);

@@ -1,0 +1,15 @@
+module error_imported_parent_mid_donor;
+
+import error_imported_parent_base_donor;
+
+export class Mid extends error_imported_parent_base_donor.Base {}
+
+export class MidCtor extends error_imported_parent_base_donor.WithCtor {}
+
+export class MidField extends error_imported_parent_base_donor.WithField {
+    string tag = "t";
+}
+
+export class MidArg extends error_imported_parent_base_donor.Arg {
+    func MidArg(string m) { parent(7, m); }
+}

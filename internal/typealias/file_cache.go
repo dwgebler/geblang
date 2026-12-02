@@ -7,6 +7,7 @@ import (
 
 	"geblang/internal/lexer"
 	"geblang/internal/parser"
+	"geblang/internal/token"
 )
 
 type fileAliasKey struct {
@@ -25,7 +26,7 @@ var (
 	fileAliasCache = map[fileAliasKey]fileAliasEntry{}
 )
 
-// ExportedFromFile returns the aliases a module file exports and the file's SHA-256, reparsing it only when its content changed; clean is false when the file has parse errors. Callers must not modify the returned map.
+// ExportedFromFile returns the aliases a module file exports and the file's SHA-256, reparsing it only when its content changed; clean is false when a file exporting aliases has parse errors. Callers must not modify the returned map.
 func ExportedFromFile(path, canonical string) (aliases map[string]string, sum [32]byte, clean bool, err error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
@@ -39,13 +40,33 @@ func ExportedFromFile(path, canonical string) (aliases map[string]string, sum [3
 	if ok && entry.sum == sum {
 		return entry.aliases, sum, entry.clean, nil
 	}
-	p := parser.New(lexer.New(string(data)))
-	program := p.ParseProgram()
-	entry = fileAliasEntry{sum: sum, aliases: ExportedFromProgram(program, canonical), clean: len(p.Errors()) == 0}
+	if declaresExportedAlias(data) {
+		p := parser.New(lexer.New(string(data)))
+		program := p.ParseProgram()
+		entry = fileAliasEntry{sum: sum, aliases: ExportedFromProgram(program, canonical), clean: len(p.Errors()) == 0}
+	} else {
+		entry = fileAliasEntry{sum: sum, clean: true}
+	}
 	fileAliasMu.Lock()
 	fileAliasCache[key] = entry
 	fileAliasMu.Unlock()
 	return entry.aliases, sum, entry.clean, nil
+}
+
+// declaresExportedAlias reports whether the source has an `export type` token pair, the only form that parses to an exported alias.
+func declaresExportedAlias(data []byte) bool {
+	l := lexer.New(string(data))
+	prev := token.Illegal
+	for {
+		tok := l.NextToken()
+		if tok.Type == token.EOF {
+			return false
+		}
+		if prev == token.Export && tok.Type == token.TypeKw {
+			return true
+		}
+		prev = tok.Type
+	}
 }
 
 // SourceRecorder is told about each module a lookup consults: its resolved path ("" when it did not resolve) and content hash.

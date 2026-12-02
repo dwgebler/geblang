@@ -1,0 +1,17 @@
+/* Inspect a local redirect before deciding whether to follow it. */
+import http;
+import io;
+
+let server = http.listen("127.0.0.1:0", func(dict<string, any> request): dict<string, any> {
+    if (request["path"] == "/old") {
+        return {"status": 302, "headers": {"Location": "/new"}, "body": "moved"};
+    }
+    return {"status": 200, "body": "destination"};
+});
+defer http.close(server);
+let url = "http://" + http.serverAddr(server) + "/old";
+let client = http.newClient({"followRedirects": false});
+let first = client.get(url);
+io.println(first.status());
+io.println(first.header("Location"));
+io.println(client.request({"url": url, "followRedirects": true}).text());

@@ -12,8 +12,8 @@ import (
 // Non-primitive values (lists, dicts, classes, closures, big.Int, decimals,
 // strings, bytes, etc.) fall through to the boxed field, which holds a
 // regular runtime.Value interface. The current intent is to keep GC happy
-// without unsafe pointer tricks; option (b) from the Phase 10 design — a
-// segregated type-tagged heap — can layer on later if profiling demands it.
+// without unsafe pointer tricks; option (b) from the Phase 10 design - a
+// segregated type-tagged heap - can layer on later if profiling demands it.
 //
 // Layout on amd64: 1 byte kind + 7 padding + 8 int64 + 16 interface = 32 B.
 type VMValue struct {
@@ -47,7 +47,7 @@ var VMValueNull = VMValue{Kind: VMKindNull}
 
 // VMValueFromValue wraps a runtime.Value as a VMValue, unboxing primitives
 // into dedicated kinds where possible. Identity is preserved for boxed
-// reference types — the same Value pointer round-trips back out of
+// reference types - the same Value pointer round-trips back out of
 // VMValueToValue.
 func VMValueFromValue(v Value) VMValue {
 	switch x := v.(type) {

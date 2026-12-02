@@ -1,0 +1,31 @@
+module increment_targets_donor;
+
+func twice(int v): int { return v * 2; }
+
+export class Meter {
+    int reading = 0;
+    decimal total = 0.5;
+    @twice int scaled = 2;
+    static int instances = 0;
+    @twice static int doubled = 1;
+
+    func Meter() {
+        Meter.instances++;
+    }
+
+    func tick(): int {
+        return this.reading++;
+    }
+}
+
+export class SubMeter extends Meter {
+    func tock(): int {
+        return ++this.reading;
+    }
+}
+
+export func bumpReading(Meter m): int {
+    return ++m.reading;
+}
+
+export let shared = [1, 2, 3];

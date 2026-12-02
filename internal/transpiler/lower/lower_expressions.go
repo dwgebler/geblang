@@ -32,6 +32,7 @@ func (l *Lowerer) lowerTernary(e *ast.TernaryExpression) {
 	l.w.WriteString("func() ")
 	l.w.WriteString(goRet)
 	l.w.WriteString(" { if ")
+	l.markSensitiveMiss(e.Condition, conditionMiss())
 	l.lowerExpression(e.Condition)
 	l.w.WriteString(" { return ")
 	l.lowerExpression(e.ThenExpr)
@@ -102,6 +103,11 @@ func (l *Lowerer) lowerPrefix(e *ast.PrefixExpression) {
 	}
 	switch op {
 	case "-", "!":
+		if op == "-" {
+			l.markSensitiveMiss(e.Right, throwMiss("TypeError", "- expects numeric value, got null"))
+		} else {
+			l.markSensitiveMiss(e.Right, throwMiss("TypeError", "! expects bool, got null"))
+		}
 		l.w.WriteString(op)
 		l.lowerExpression(e.Right)
 	case "+":
@@ -120,6 +126,13 @@ func (l *Lowerer) lowerPostfix(e *ast.PostfixExpression) {
 			fmt.Sprintf("unsupported postfix operator %q", e.Operator), "")
 		return
 	}
+	if _, isIdent := e.Left.(*ast.Identifier); !isIdent {
+		l.errAt(e.Token.Line, e.Token.Column,
+			"postfix "+e.Operator+" supports identifiers only",
+			"write the assignment out, e.g. x.y = x.y + 1")
+		l.w.WriteString("nil")
+		return
+	}
 	l.lowerExpression(e.Left)
 	l.w.WriteString(e.Operator)
 }
@@ -130,9 +143,19 @@ func (l *Lowerer) lowerAssignment(e *ast.AssignmentExpression) {
 		if leftTy != nil && leftTy.Kind == types.KindDict {
 			l.lowerExpression(idx.Left)
 			l.w.WriteString(".Set(")
-			l.lowerExpression(idx.Index)
+			l.lowerValueAs(leftTy.Key, idx.Index)
 			l.w.WriteString(", ")
-			l.lowerExpression(e.Value)
+			l.lowerValueAs(leftTy.Value, e.Value)
+			l.w.WriteString(")")
+			return
+		}
+		if leftTy != nil && leftTy.Kind == types.KindList {
+			l.requireUncaughtHandler()
+			l.lowerExpression(idx.Left)
+			l.w.WriteString(".SetAt(")
+			l.emitListIndex(idx.Index)
+			l.w.WriteString(", ")
+			l.lowerValueAs(leftTy.Elem, e.Value)
 			l.w.WriteString(")")
 			return
 		}
@@ -152,6 +175,13 @@ func (l *Lowerer) lowerAssignment(e *ast.AssignmentExpression) {
 			return
 		}
 	}
+	if owner, decl, ok := l.staticSelector(e.Left); ok {
+		ty := l.staticType(decl)
+		l.w.WriteString(staticSetter(owner, decl.Name.Value) + "(")
+		l.withExpectedType(ty, func() { l.lowerValueAs(ty, e.Value) })
+		l.w.WriteString(")")
+		return
+	}
 	if sel, ok := e.Left.(*ast.SelectorExpression); ok && !sel.Optional && l.isHierarchyFieldAccess(sel.Object, sel.Name.Value) {
 		l.lowerExpression(sel.Object)
 		l.w.WriteString("." + fieldSetter(sel.Name.Value) + "(")
@@ -168,6 +198,9 @@ func (l *Lowerer) lowerAssignment(e *ast.AssignmentExpression) {
 		}
 		l.lowerFieldValue(sel, leftTy, e.Value)
 		return
+	}
+	if _, ok := e.Left.(*ast.Identifier); ok {
+		l.setSlotSite(e.Value, nil, assignNullMsg)
 	}
 	if leftTy != nil && leftTy.Nullable {
 		l.lowerIntoNullable(leftTy, e.Value)
@@ -195,6 +228,12 @@ func (l *Lowerer) lowerFieldValue(sel *ast.SelectorExpression, field *types.Type
 	if field == nil || field.Kind == types.KindAny || field.Kind == types.KindUnknown || field.Kind == types.KindTypeParam {
 		l.lowerExpression(value)
 		return
+	}
+	if recv := l.inferExpressionType(sel.Object); recv != nil && recv.Name != "" {
+		owner := recv.Name + "." + sel.Name.Value
+		l.setSlotSite(value, nil, func(t *types.Type) string {
+			return "cannot assign null to " + gbTypeString(t) + " field " + owner
+		})
 	}
 	if field.Nullable {
 		if valTy := l.inferExpressionType(value); valTy != nil && (valTy.Kind == types.KindAny || valTy.Kind == types.KindUnknown) && !isNullLiteral(value) {
@@ -249,6 +288,23 @@ func (l *Lowerer) lowerFieldValue(sel *ast.SelectorExpression, field *types.Type
 
 // lowerValueAs lowers value for a typed target, giving integer literals the target's float or decimal type.
 func (l *Lowerer) lowerValueAs(target *types.Type, value ast.Expression) {
+	if l.lowerDictSlot(target, value) || l.lowerDictNullCoalesce(target, value) {
+		return
+	}
+	if nullableValuePtr(target) || (target != nil && target.Nullable && isNullLiteral(value)) {
+		l.lowerIntoNullable(target, value)
+		return
+	}
+	if target != nil && l.expectedType != target && isCollectionLiteral(value) {
+		l.withExpectedType(target, func() { l.lowerValueAs(target, value) })
+		return
+	}
+	if l.lowerLiteralAs(target, value) {
+		return
+	}
+	if l.lowerCollectionView(target, value) {
+		return
+	}
 	if target == nil || target.Nullable || (target.Kind != types.KindFloat && target.Kind != types.KindDecimal) || !ast.HasIntegerLiteralBranch(value) {
 		l.lowerExpression(value)
 		return
@@ -267,6 +323,9 @@ func (l *Lowerer) lowerValueAs(target *types.Type, value ast.Expression) {
 		return
 	}
 	if coalesce, ok := value.(*ast.InfixExpression); ok && coalesce.Operator == "??" {
+		if l.lowerDictCoalesce(coalesce, target) {
+			return
+		}
 		leftTy := l.inferExpressionType(coalesce.Left)
 		if leftTy != nil && !leftTy.Nullable && isNonNullableKind(leftTy.Kind) {
 			l.lowerValueAs(target, coalesce.Left)
@@ -294,6 +353,7 @@ func (l *Lowerer) lowerValueAs(target *types.Type, value ast.Expression) {
 		goTy := types.ToGo(target, l.Module.IntMode)
 		l.Module.AddTypeImports(goTy)
 		l.w.WriteString("func() " + goTy.Source + " { if ")
+		l.markSensitiveMiss(ternary.Condition, conditionMiss())
 		l.lowerExpression(ternary.Condition)
 		l.w.WriteString(" { return ")
 		l.lowerValueAs(target, ternary.ThenExpr)
@@ -316,6 +376,14 @@ func (l *Lowerer) lowerValueAs(target *types.Type, value ast.Expression) {
 	l.w.WriteString("float64(" + literal.String() + ")")
 }
 
+func isCollectionLiteral(e ast.Expression) bool {
+	switch e.(type) {
+	case *ast.ListLiteral, *ast.DictLiteral:
+		return true
+	}
+	return false
+}
+
 // branchesMatchKind reports whether every non-literal conditional or `??` branch of value statically has the target kind.
 func (l *Lowerer) branchesMatchKind(kind types.Kind, value ast.Expression) bool {
 	switch v := value.(type) {
@@ -335,7 +403,7 @@ func (l *Lowerer) branchesMatchKind(kind types.Kind, value ast.Expression) bool 
 
 // lowerArgAs lowers a call argument against the callee's declared parameter type at index i.
 func (l *Lowerer) lowerArgAs(refs []*ast.TypeRef, i int, value ast.Expression) {
-	if i < len(refs) && refs[i] != nil && ast.HasIntegerLiteralBranch(value) {
+	if i < len(refs) && refs[i] != nil {
 		l.lowerValueAs(l.resolveTypeRef(refs[i]), value)
 		return
 	}
@@ -364,6 +432,10 @@ func (l *Lowerer) lowerInterpolated(e *ast.InterpolatedString) {
 }
 
 func (l *Lowerer) lowerList(e *ast.ListLiteral) {
+	l.lowerListAs(e, l.literalListType(e))
+}
+
+func (l *Lowerer) literalListType(e *ast.ListLiteral) *types.Type {
 	ty := l.inferExpressionType(e)
 	if ty == nil || ty.Kind != types.KindList {
 		ty = &types.Type{Kind: types.KindList, Elem: types.Any()}
@@ -378,20 +450,85 @@ func (l *Lowerer) lowerList(e *ast.ListLiteral) {
 			ty = &types.Type{Kind: types.KindList, Elem: fb}
 		}
 	}
-	goTy := types.ToGo(ty, l.Module.IntMode)
-	l.Module.AddTypeImports(goTy)
-	l.w.WriteString(goTy.Source)
-	l.w.WriteString("{")
+	return ty
+}
+
+func (l *Lowerer) lowerListAs(e *ast.ListLiteral, ty *types.Type) {
+	elemGo := types.ToGo(ty.Elem, l.Module.IntMode)
+	l.Module.AddTypeImports(elemGo)
+	l.Module.AddImport(types.OrderedDictImport)
+	l.w.WriteString("transpilert.NewList([]" + elemGo.Source + "{")
 	for i, el := range e.Elements {
 		if i > 0 {
 			l.w.WriteString(", ")
 		}
-		l.lowerExpression(el)
+		l.lowerValueAs(ty.Elem, el)
 	}
-	l.w.WriteString("}")
+	l.w.WriteString("})")
 }
 
-func (l *Lowerer) lowerDict(e *ast.DictLiteral) {
+// lowerLiteralAs lowers a list or dict literal to target when target widens a position to any; false leaves value unlowered.
+func (l *Lowerer) lowerLiteralAs(target *types.Type, value ast.Expression) bool {
+	if target == nil || !l.literalWidens(target, value) {
+		return false
+	}
+	switch lit := value.(type) {
+	case *ast.ListLiteral:
+		l.lowerListAs(lit, target)
+	case *ast.DictLiteral:
+		l.lowerDictAs(lit, target)
+	case *ast.TernaryExpression:
+		goTy := types.ToGo(target, l.Module.IntMode)
+		l.Module.AddTypeImports(goTy)
+		l.w.WriteString("func() " + goTy.Source + " { if ")
+		l.lowerExpression(lit.Condition)
+		l.w.WriteString(" { return ")
+		l.lowerValueAs(target, lit.ThenExpr)
+		l.w.WriteString(" }; return ")
+		l.lowerValueAs(target, lit.ElseExpr)
+		l.w.WriteString(" }()")
+	}
+	return true
+}
+
+func (l *Lowerer) literalWidens(target *types.Type, value ast.Expression) bool {
+	switch lit := value.(type) {
+	case *ast.ListLiteral:
+		return target.Kind == types.KindList && anyWidens(target, l.literalListType(lit))
+	case *ast.DictLiteral:
+		return target.Kind == types.KindDict && anyWidens(target, l.literalDictType(lit))
+	case *ast.TernaryExpression:
+		return l.literalWidens(target, lit.ThenExpr) || l.literalWidens(target, lit.ElseExpr)
+	}
+	return false
+}
+
+// anyWidens reports whether target is inferred with at least one element, key or value position replaced by any.
+func anyWidens(target, inferred *types.Type) bool {
+	if target == nil || inferred == nil {
+		return false
+	}
+	if target.Kind == types.KindAny {
+		return inferred.Kind != types.KindAny && inferred.Kind != types.KindUnknown
+	}
+	if target.Kind != inferred.Kind || target.Nullable != inferred.Nullable {
+		return false
+	}
+	switch target.Kind {
+	case types.KindList, types.KindSet:
+		return anyWidens(target.Elem, inferred.Elem)
+	case types.KindDict:
+		keyWidens, valueWidens := anyWidens(target.Key, inferred.Key), anyWidens(target.Value, inferred.Value)
+		return (keyWidens || sameGoShape(target.Key, inferred.Key)) && (valueWidens || sameGoShape(target.Value, inferred.Value)) && (keyWidens || valueWidens)
+	}
+	return false
+}
+
+func sameGoShape(a, b *types.Type) bool {
+	return types.ToGo(a, types.IntModeFast).Source == types.ToGo(b, types.IntModeFast).Source
+}
+
+func (l *Lowerer) literalDictType(e *ast.DictLiteral) *types.Type {
 	ty := l.inferExpressionType(e)
 	if ty == nil || ty.Kind != types.KindDict {
 		ty = &types.Type{
@@ -403,6 +540,14 @@ func (l *Lowerer) lowerDict(e *ast.DictLiteral) {
 	if (elemUnresolved(ty.Value) || elemUnresolved(ty.Key)) && l.expectedType != nil && l.expectedType.Kind == types.KindDict {
 		ty = l.expectedType
 	}
+	return ty
+}
+
+func (l *Lowerer) lowerDict(e *ast.DictLiteral) {
+	l.lowerDictAs(e, l.literalDictType(e))
+}
+
+func (l *Lowerer) lowerDictAs(e *ast.DictLiteral, ty *types.Type) {
 	keyGo := types.ToGo(ty.Key, l.Module.IntMode)
 	valGo := types.ToGo(ty.Value, l.Module.IntMode)
 	l.Module.AddImport(types.OrderedDictImport)
@@ -422,9 +567,9 @@ func (l *Lowerer) lowerDict(e *ast.DictLiteral) {
 	l.w.WriteString("; ")
 	for _, entry := range e.Entries {
 		l.w.WriteString("__d.Set(")
-		l.lowerExpression(entry.Key)
+		l.lowerValueAs(ty.Key, entry.Key)
 		l.w.WriteString(", ")
-		l.lowerExpression(entry.Value)
+		l.lowerValueAs(ty.Value, entry.Value)
 		l.w.WriteString("); ")
 	}
 	l.w.WriteString("return __d }()")
@@ -439,6 +584,10 @@ func (l *Lowerer) lowerInfix(e *ast.InfixExpression) {
 		l.lowerNullCoalesce(e)
 		return
 	}
+	if (e.Operator == "==" || e.Operator == "!=") && l.lowerDictEquality(e) {
+		return
+	}
+	l.markInfixMiss(e)
 	if magic, ok := magicMethodForOperator(e.Operator); ok {
 		if leftTy := l.inferExpressionType(e.Left); leftTy != nil && leftTy.Kind == types.KindClass {
 			if l.Module.ClassHasMethod(leftTy.Name, magic) {
@@ -691,6 +840,9 @@ func (l *Lowerer) lowerNullableEquality(e *ast.InfixExpression) bool {
 }
 
 func (l *Lowerer) lowerNullCoalesce(e *ast.InfixExpression) {
+	if l.lowerDictCoalesce(e, nil) {
+		return
+	}
 	leftTy := l.inferExpressionType(e.Left)
 	if leftTy != nil && !leftTy.Nullable && isNonNullableKind(leftTy.Kind) {
 		l.lowerExpression(e.Left)
@@ -813,7 +965,7 @@ func (l *Lowerer) lowerCall(e *ast.CallExpression) {
 		return
 	}
 	if id, ok := e.Callee.(*ast.Identifier); ok {
-		if target, ok := l.Module.FromImport(id.Value); ok {
+		if target, ok := l.Module.FromImport(l.Canonical, id.Value); ok {
 			l.lowerFromImportedCall(target, e)
 			return
 		}
@@ -836,11 +988,11 @@ func (l *Lowerer) lowerCall(e *ast.CallExpression) {
 				return
 			}
 			if prefix, ok := l.Module.UserModulePrefix(base.Value); ok {
-				l.lowerUserModuleCall(prefix, sel.Name.Value, e.Arguments)
+				l.lowerUserModuleCall(prefix, base.Value, sel.Name.Value, e.Arguments, sel.Token)
 				return
 			}
 			if l.Module.IsClass(base.Value) {
-				key := emit.MangleIdent(base.Value) + "_" + emit.MangleIdent(sel.Name.Value)
+				key := emit.MangleIdent(l.staticMethodOwner(base.Value, sel.Name.Value)) + "_" + emit.MangleIdent(sel.Name.Value)
 				l.w.WriteString(key)
 				l.emitCallArgs(key, e.Arguments, sel.Token, "this static method")
 				return
@@ -1147,14 +1299,31 @@ func (l *Lowerer) lowerFromImportedCall(target FromImportTarget, e *ast.CallExpr
 	}
 	prefix := UserModulePrefixFor(target.Module)
 	key := prefix + emit.MangleIdent(target.Name)
+	if !l.requireUserModuleMember(prefix, key, target.Module, target.Name, e.Token) {
+		return
+	}
 	l.w.WriteString(key)
 	l.emitCallArgs(key, e.Arguments, e.Token, "a from-imported call")
 }
 
-func (l *Lowerer) lowerUserModuleCall(prefix, name string, args []ast.CallArgument) {
+func (l *Lowerer) lowerUserModuleCall(prefix, binding, name string, args []ast.CallArgument, tok token.Token) {
 	key := prefix + emit.MangleIdent(name)
+	if !l.requireUserModuleMember(prefix, key, binding, name, tok) {
+		return
+	}
 	l.w.WriteString(key)
 	l.emitCallArgs(key, args, token.Token{}, "a cross-module call")
+}
+
+func (l *Lowerer) requireUserModuleMember(prefix, key, module, name string, tok token.Token) bool {
+	if l.Module.HasUserModuleMember(prefix, key) {
+		return true
+	}
+	l.errAt(tok.Line, tok.Column,
+		fmt.Sprintf("geblang build --native cannot resolve %s from module %s", name, module),
+		"only functions, module-level bindings and types declared in a compiled source module can be used across modules; use 'geblang build'")
+	l.w.WriteString("nil")
+	return false
 }
 
 func paramNames(params []ast.Parameter) []string {
@@ -1225,7 +1394,7 @@ func (l *Lowerer) emitArgsKnown(calleeKey string, args []ast.CallArgument, param
 			l.lowerExpression(args[j].Value)
 			l.w.WriteString(", ")
 		}
-		l.lowerExpression(args[i].Value)
+		l.lowerIterable(args[i].Value)
 		l.w.WriteString("...)")
 		return
 	}
@@ -1244,6 +1413,11 @@ func (l *Lowerer) emitArgsKnown(calleeKey string, args []ast.CallArgument, param
 			if i > 0 {
 				l.w.WriteString(", ")
 			}
+			var rest []ast.Expression
+			for _, r := range args[i+1:] {
+				rest = append(rest, r.Value)
+			}
+			l.argSite(calleeKey, params, i, a.Value, rest)
 			l.lowerArgAs(refs, i, a.Value)
 		}
 		l.w.WriteString(")")
@@ -1296,11 +1470,13 @@ func (l *Lowerer) emitArgsKnown(calleeKey string, args []ast.CallArgument, param
 	}
 	l.w.WriteString("(")
 	emitted := 0
-	for i, expr := range append(append([]ast.Expression{}, ordered...), tail...) {
+	all := append(append([]ast.Expression{}, ordered...), tail...)
+	for i, expr := range all {
 		if emitted > 0 {
 			l.w.WriteString(", ")
 		}
 		if i < fixed {
+			l.argSite(calleeKey, params, i, expr, all[i+1:])
 			l.lowerArgAs(refs, i, expr)
 		} else {
 			l.lowerExpression(expr)
@@ -1452,6 +1628,13 @@ func (l *Lowerer) lowerSelector(e *ast.SelectorExpression) {
 	}
 	if e.Optional {
 		l.lowerOptionalSelector(e)
+		return
+	}
+	if owner, _, ok := l.staticSelector(e); ok {
+		l.w.WriteString(staticGetter(owner, e.Name.Value) + "()")
+		return
+	}
+	if l.instanceStaticAccess(e) {
 		return
 	}
 	if recv := l.inferExpressionType(e.Object); recv == errorBindingType && e.Name.Value == "message" {
@@ -1645,6 +1828,7 @@ func (l *Lowerer) emitAsHelper(name string, value ast.Expression) {
 func (l *Lowerer) lowerIndex(e *ast.IndexExpression) {
 	leftTy := l.inferExpressionType(e.Left)
 	if leftTy != nil && leftTy.Kind == types.KindString {
+		l.markMiss(e.Left, throwMiss("TypeError", "null is not indexable"))
 		l.Module.RequireHelper("gbStringIndex")
 		l.w.WriteString("gbStringIndex(")
 		l.lowerExpression(e.Left)
@@ -1654,16 +1838,8 @@ func (l *Lowerer) lowerIndex(e *ast.IndexExpression) {
 		return
 	}
 	if leftTy != nil && leftTy.Kind == types.KindDict {
-		// d[k] yields the zero value of V on a miss, matching the interpreter.
-		valGo := types.ToGo(leftTy.Value, l.Module.IntMode)
-		l.Module.AddTypeImports(valGo)
-		l.w.WriteString("func() ")
-		l.w.WriteString(valGo.Source)
-		l.w.WriteString(" { __v, _ := ")
-		l.lowerExpression(e.Left)
-		l.w.WriteString(".Get(")
-		l.lowerExpression(e.Index)
-		l.w.WriteString("); return __v }()")
+		l.markMiss(e.Left, throwMiss("TypeError", "null is not indexable"))
+		l.emitDictRead(e, e.Left, e.Index, leftTy)
 		return
 	}
 	if leftTy == nil || leftTy.Kind == types.KindAny || leftTy.Kind == types.KindUnknown {
@@ -1678,6 +1854,15 @@ func (l *Lowerer) lowerIndex(e *ast.IndexExpression) {
 		l.w.WriteString(")")
 		return
 	}
+	if leftTy.Kind == types.KindList {
+		l.requireUncaughtHandler()
+		l.markMiss(e.Left, throwMiss("TypeError", "null is not indexable"))
+		l.lowerExpression(e.Left)
+		l.w.WriteString(".At(")
+		l.emitListIndex(e.Index)
+		l.w.WriteString(")")
+		return
+	}
 	l.lowerExpression(e.Left)
 	l.w.WriteString("[")
 	if _, isLit := e.Index.(*ast.IntegerLiteral); isLit {
@@ -1688,6 +1873,16 @@ func (l *Lowerer) lowerIndex(e *ast.IndexExpression) {
 		l.w.WriteString(")")
 	}
 	l.w.WriteString("]")
+}
+
+func (l *Lowerer) emitListIndex(index ast.Expression) {
+	if _, isLit := index.(*ast.IntegerLiteral); isLit && l.Module.IntMode != types.IntModeBigInt {
+		l.lowerExpression(index)
+		return
+	}
+	l.w.WriteString("int(")
+	l.lowerExpression(index)
+	l.w.WriteString(")")
 }
 
 func (l *Lowerer) emitStringLiteral(s *ast.StringLiteral) {

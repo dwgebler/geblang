@@ -68,21 +68,24 @@ class NamedFunctionCrossModuleTest extends test.Test {
     @test
     func unknownParamRejected(): void {
         this.assertThrows(func(): void {
-            named_function_donor.join4(z: 4, a: 1, b: 2, c: 3);
+            any join = named_function_donor.join4;
+            join(z: 4, a: 1, b: 2, c: 3);
         });
     }
 
     @test
     func duplicateParamRejected(): void {
         this.assertThrows(func(): void {
-            named_function_donor.join4(1, a: 1, b: 2, c: 3);
+            any join = named_function_donor.join4;
+            join(1, a: 1, b: 2, c: 3);
         });
     }
 
     @test
     func missingRequiredRejected(): void {
         this.assertThrows(func(): void {
-            named_function_donor.join4(a: 1, b: 2);
+            any join = named_function_donor.join4;
+            join(a: 1, b: 2);
         });
     }
 }

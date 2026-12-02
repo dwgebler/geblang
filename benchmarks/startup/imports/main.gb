@@ -1,0 +1,9 @@
+import io;
+import sys;
+import json;
+import math;
+import strings;
+import pathlib;
+import option;
+
+io.println("imports ${typeof(sys.args())}");

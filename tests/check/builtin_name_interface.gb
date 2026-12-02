@@ -1,0 +1,7 @@
+/**
+ * @category Tests
+ * @summary geblang check MUST reject an interface named after a built-in type.
+ */
+interface iterable {
+    func next(): any;
+}

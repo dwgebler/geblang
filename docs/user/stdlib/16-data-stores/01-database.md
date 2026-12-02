@@ -213,9 +213,11 @@ database's own syntax:
 
 - PostgreSQL `::` casts are left alone (`select :id::int` binds `id`), as are
   dollar-quoted strings (`$$ ... $$`, `$tag$ ... $tag$`) and native `$1`
-  parameters. Backslash escapes apply only inside `E'...'` strings.
+  parameters. A `$` that continues an identifier (`a$b$`) or opens no closing
+  tag starts no dollar quote. Backslash escapes apply only inside `E'...'`
+  strings, where `E` stands alone rather than ending a word such as `else`.
 - MySQL `#` comments are skipped, and backslash escapes apply inside quoted
-  strings.
+  strings but not inside backtick identifiers.
 - SQLite and standard PostgreSQL strings have no backslash escapes, so
   `'C:\'` is a complete string.
 
@@ -256,8 +258,14 @@ placeholder per element (`IN (?, ?, ?)`).
 
 ## Column Values
 
-Each row is a dict from column name to value. Values are converted from the
-column's declared type, the same way on every driver unless noted:
+Each row is a dict from column name to value. Its keys follow the order of the
+result columns, so `row.keys()` matches `rows.columns()` and the `SELECT`
+list, on every query path (connection, transaction, prepared statement, eager
+or streaming) and every driver. When two result columns share a name (for
+example `select a.id, b.id ...` without aliases), the row has one key in the
+first column's position holding the last column's value; alias the columns to
+keep both. Values are converted from the column's declared type, the same way
+on every driver unless noted:
 
 | Column type | Geblang value |
 |-------------|---------------|
@@ -274,7 +282,10 @@ A value that does not fit its column's type, such as MySQL's zero date
 `0000-00-00`, keeps the text the driver returned.
 
 Parameters convert the other way: a `datetime.Instant` binds as a timestamp,
-so a value read from one query can be passed straight to another.
+so a value read from one query can be passed straight to another. A `decimal`
+binds as its exact decimal text (`0.123456789012345678` keeps every digit). A
+decimal with no finite decimal form, such as `1 / 3`, is rounded to 20
+fractional digits.
 
 <!-- doctest:run -->
 ```gb
@@ -300,6 +311,157 @@ io.println([typeof(row["at"]), row["done"]]);
 [datetime.Instant, true]
 ```
 
+## Mapping rows to classes
+
+Rows can be mapped onto instances of a class instead of being read as dicts:
+
+| Call | Returns |
+|------|---------|
+| `rows.mapTo(Class)` | `list` of instances, one per remaining row; the cursor is drained like `all()` |
+| `rows.as(Class)` | A `db.Rows` view of the same cursor whose `row()`, `first()`, `get(i)`, `all()` and `for-in` yield instances |
+| `conn.queryOne(Class, sql, args...)` | The first row as an instance, or `null` when there is none |
+
+`Transaction` and `Statement` have the same `queryOne(Class, ...)` form, and
+their `query()` results have `as` and `mapTo`. The class can be declared in
+another module, and inherited fields are mapped too.
+
+<!-- doctest:run -->
+```gb
+import db;
+import io;
+import datetime;
+
+enum Status: string {
+    Active = "active",
+    Closed = "closed"
+}
+
+class Address {
+    string city;
+}
+
+class User {
+    int id;
+    @Column("full_name")
+    string name;
+    ?string email;
+    Status status;
+    datetime.Instant createdAt;
+    Address address;
+    int logins = 0;
+}
+
+let conn = db.Connection("sqlite", ":memory:");
+conn.exec(
+    "create table users (id integer, full_name text, email text, status text, created_at text, address text)"
+);
+conn.exec(
+    "insert into users values (?, ?, ?, ?, ?, ?)",
+    1,
+    "Ada",
+    null,
+    "active",
+    "2026-01-31 10:20:30",
+    "{\"city\": \"London\"}"
+);
+
+for (user in conn.query("select * from users").as(User)) {
+    io.println([user.name, user.email, user.status, user.address.city, user.logins]);
+}
+let ada = conn.queryOne(User, "select * from users where id = ?", 1) as User;
+io.println(ada.createdAt);
+io.println(conn.queryOne(User, "select * from users where id = ?", 2));
+```
+
+```text
+["Ada", null, Status.Active, "London", 0]
+2026-01-31T10:20:30Z
+null
+```
+
+### Matching columns to fields
+
+Each field takes its value from the first of these columns that the result
+has:
+
+1. The column named by a `@Column("name")` decorator on the field. With the
+   decorator, no other name is tried. `@Column` is metadata only, so it needs
+   no definition.
+2. A column with the field's exact name (`createdAt`).
+3. The field name in snake_case (`createdAt` reads `created_at`, `userID`
+   reads `user_id`).
+
+Columns that match no field are ignored. When no column matches a field that
+is neither nullable nor given a default, the call throws `ValueError` naming
+the class, the field and the column names it tried, even when the result has
+no rows:
+
+```text
+db: cannot map rows to User: field name has no column (expected "full_name")
+```
+
+A nullable field with no column is `null`, and a field with a default keeps
+its default.
+
+### Converting values
+
+Column values are converted to each field's declared type:
+
+| Field type | Accepted column values |
+|------------|------------------------|
+| `int` | Integers, whole-number decimals and floats, integer text |
+| `float` | Numbers and numeric text |
+| `decimal` | Decimals, integers, floats (by their shortest decimal form) and decimal text, kept exact |
+| `bool` | Booleans, the integers `0` and `1`, and the text `true`, `false`, `t`, `f`, `1`, `0` |
+| `string` | Text, UTF-8 bytes, integers and decimals |
+| `bytes` | Bytes and text |
+| `datetime.Instant` | Driver timestamps, ISO-8601 text (`2026-01-31T10:20:30Z`, `2026-01-31 10:20:30`, `2026-01-31`, read as UTC without a zone), and Unix seconds as an integer or integer text |
+| Backed enum | The variant's backing value |
+| Plain enum | The variant's name |
+| `list<T>`, `dict<K, V>`, `T[]`, a class | JSON text, decoded and then converted like `json.parseAs`, so nested classes, lists of classes and numeric element types are built too |
+| `any`, or no type | The value unchanged |
+
+A `NULL` column gives `null` for a nullable field. For any other field, a
+`NULL` or a value that cannot be converted throws `TypeError` naming the
+column and the field:
+
+```text
+db: cannot map column "status" to User.status: cannot convert string "bogus" to Status
+```
+
+A mapping error closes the cursor. To keep every digit of a SQLite decimal,
+store it as text; SQLite returns a `numeric` column as a float.
+
+### How instances are built
+
+Instances are built the same way as `json.parseAs`. The converted values,
+keyed by field name, go to the class's static `__deserialize` factory when it
+has one. Otherwise a class with no constructor is created with its field
+defaults and then has each mapped field assigned. A class with a constructor
+has its first constructor called, with each parameter taking the mapped value
+of the field with the same name. Only the constructor's required parameters
+need a column: a parameter with a default, or a variadic one, uses its
+default when the result has no column for it, and fields the constructor
+does not take are never required.
+
+```gb
+class Reading {
+    int sensor;
+    int scale;
+
+    func Reading(int sensor, int scale = 10) {
+        this.sensor = sensor;
+        this.scale = scale;
+    }
+}
+
+Reading r = conn.queryOne(Reading, "select 4 as sensor") as Reading;
+io.println(r.scale); # 10
+```
+
+Field metadata is read once per class and reused, so mapping is safe from
+concurrent tasks and request handlers.
+
 ## `db.Connection`
 
 `db.Connection(driver, connectionString)` or `db.Connection(options)` opens a
@@ -310,6 +472,7 @@ SQL connection pool and returns a connection object.
 | `exec(sql, args...)` | `dict` | Execute a statement; returns `rowsAffected` and `lastInsertId` |
 | `query(sql, args...)` | `db.Rows` | Run a query and return a streaming cursor |
 | `queryOne(sql, args...)` | `dict|null` | Run a query and return its first row, or `null`; the cursor is closed before it returns (1.44.0) |
+| `queryOne(Class, sql, args...)` | `Class|null` | Like `queryOne`, with the row mapped onto `Class` (see [Mapping rows to classes](#mapping-rows-to-classes)) |
 | `driver()` | `string` | Normalized driver name: `sqlite`, `postgres` or `mysql`; no credentials or connection URL |
 | `begin(timeoutMs?, opts?)` | `db.Transaction` | Start a transaction with an optional lifetime deadline; a `null` timeout means none, so `begin(opts: {...})` sets only the isolation level |
 | `execWithTimeout(timeoutMs, sql, args...)` | `dict` | Execute with a deadline, including pool wait |
@@ -517,8 +680,9 @@ and then write. A private `:memory:` database always uses a single connection.
 
 ## Transactions And Statements
 
-`db.Transaction` has `exec`, `query`, `commit`, and `rollback`. Transaction
-queries use the same portable placeholder rules as `Connection`.
+`db.Transaction` has `exec`, `query`, `queryOne`, `commit`, and `rollback`.
+Transaction queries use the same portable placeholder rules as `Connection`,
+and `queryOne` takes an optional leading class like `Connection.queryOne`.
 
 ```gb
 let tx = conn.begin();
@@ -534,8 +698,10 @@ try {
 }
 ```
 
-`db.Statement` has `exec`, `query`, and `close`. A statement remembers the named
-placeholder order from `prepare`, so later calls can pass a dictionary.
+`db.Statement` has `exec`, `query`, `queryOne`, and `close`. A statement
+remembers the named placeholder order from `prepare`, so later calls can pass a
+dictionary. `stmt.queryOne(args...)` returns the first row or `null`, and
+`stmt.queryOne(Class, args...)` maps it onto `Class`.
 
 ```gb
 let stmt = conn.prepare("select name from users where id = :id");
@@ -595,6 +761,8 @@ exactly like the class API.
 | `first()` | `dict|null` | First row or `null`; drains an unstepped cursor |
 | `get(index)` | `dict|null` | Row by zero-based index; drains an unstepped cursor, otherwise reads until that index |
 | `toList()` | `list<dict>` | Alias for `all()` |
+| `as(Class)` | `db.Rows` | A view of the same cursor that yields `Class` instances (see [Mapping rows to classes](#mapping-rows-to-classes)) |
+| `mapTo(Class)` | `list` | Drain the cursor and return the remaining rows as `Class` instances |
 
 ```gb
 let rows = conn.query("select id, name from users order by id");

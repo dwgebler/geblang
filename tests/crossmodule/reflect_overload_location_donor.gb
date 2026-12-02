@@ -1,0 +1,10 @@
+module reflect_overload_location_donor;
+
+export func dov(int x): int { return x; }
+export func dov(string x): string { return x; }
+
+export func dsingle(int x): int { return x; }
+
+export func dtop(): int { return 1; }
+
+export class Animal {}

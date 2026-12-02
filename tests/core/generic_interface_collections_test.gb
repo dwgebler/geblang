@@ -1,0 +1,137 @@
+/**
+ * @title Collection elements honour generic interface arguments
+ * @summary A `list<Holder<int>>` (and dict, set, `T[]` and nested shapes)
+ *          accepts classes, subclasses, interface-extends implementers and
+ *          enums that bind `int` for `Holder`, and rejects ones that bind
+ *          another argument, at declarations, parameters, returns, fields,
+ *          casts, `instanceof` and match. A raw implementer is accepted.
+ */
+import test;
+
+interface Holder<T> {
+    func get(): T;
+}
+
+interface Sub<T> extends Holder<T> {}
+
+class Foo {}
+
+class IntH implements Holder<int> {
+    func get(): int { return 1; }
+}
+
+class Kid extends IntH {}
+
+class SubH implements Sub<int> {
+    func get(): int { return 3; }
+}
+
+class FooH implements Holder<Foo> {
+    func get(): Foo { return Foo(); }
+}
+
+class RawH implements Holder {
+    func get(): any { return 0; }
+}
+
+class Box<T> implements Holder<T> {
+    T v;
+    func Box(T v) { this.v = v; }
+    func get(): T { return this.v; }
+}
+
+enum Level implements Holder<int> {
+    Low;
+    func get(): int { return 2; }
+}
+
+enum Word implements Sub<string> {
+    Hi;
+    func get(): string { return "hi"; }
+}
+
+type IntHolders = list<Holder<int>>;
+
+class Keep {
+    list<Holder<int>> items = [];
+}
+
+func dyn(any v): any { return v; }
+
+func count(list<Holder<int>> xs): int { return xs.length(); }
+
+func made(): list<Holder<int>> { return [Kid(), Level.Low]; }
+
+class GenericInterfaceCollectionsTest extends test.Test {
+    @test
+    func declarationsAcceptMatchingImplementers(): void {
+        list<Holder<int>> xs = [IntH(), Kid(), SubH(), Level.Low, Box<int>(4)];
+        this.assertEquals(5, xs.length());
+        list<Holder<string>> words = [Word.Hi, RawH()];
+        this.assertEquals(2, words.length());
+        list<Holder<any>> anything = [IntH(), FooH()];
+        this.assertEquals(2, anything.length());
+        list<Sub<int>> subs = [SubH()];
+        list<Holder<int>> widened = subs;
+        this.assertEquals(1, widened.length());
+        IntHolders aliased = [IntH(), Level.Low];
+        this.assertEquals(2, aliased.length());
+        list<Holder<Foo>> foos = [FooH()];
+        this.assertEquals(1, foos.length());
+    }
+
+    @test
+    func otherShapes(): void {
+        Holder<int>[] arr = [IntH(), Level.Low];
+        dict<string, Holder<int>> d = {"a": Level.Low};
+        d["b"] = SubH();
+        set<Holder<int>> s = {IntH(), Level.Low};
+        list<dict<string, Holder<int>>> nested = [{"a": IntH()}];
+        this.assertEquals(2, arr.length());
+        this.assertEquals(2, d.length());
+        this.assertEquals(2, s.length());
+        this.assertEquals(1, nested.length());
+    }
+
+    @test
+    func mismatchedArgumentsRejected(): void {
+        this.assertThrows(func(): void { list<Holder<string>> xs = dyn([Level.Low]); });
+        this.assertThrows(func(): void { list<Holder<string>> xs = dyn([IntH()]); });
+        this.assertThrows(func(): void { list<Holder<string>> xs = dyn([Box<int>(1)]); });
+        this.assertThrows(func(): void { list<Holder<int>> xs = dyn([Word.Hi]); });
+        this.assertThrows(func(): void { dict<string, Holder<int>> d = {}; d["c"] = dyn(FooH()); });
+        this.assertThrows(func(): void { list<dict<string, Holder<int>>> n = dyn([{"a": FooH()}]); });
+        list<Sub<int>> subs = [SubH()];
+        this.assertThrows(func(): void { list<Holder<string>> xs = dyn(subs); });
+    }
+
+    @test
+    func parametersReturnsFieldsAndCasts(): void {
+        this.assertEquals(2, count([IntH(), Level.Low]));
+        this.assertEquals(2, made().length());
+        Keep k = Keep();
+        k.items = [IntH()];
+        k.items.push(Level.Low);
+        this.assertEquals(2, k.items.length());
+        this.assertThrows(func(): void { k.items.push(dyn(FooH())); });
+        this.assertThrows(func(): void { count(dyn([FooH()])); });
+        any v = [IntH()];
+        let cast = v as list<Holder<int>>;
+        this.assertEquals(1, cast.length());
+        any bad = [FooH()];
+        this.assertThrows(func(): void { let c = bad as list<Holder<int>>; });
+    }
+
+    @test
+    func instanceofAndMatch(): void {
+        any raw = [IntH(), Level.Low];
+        this.assertTrue(raw instanceof list<Holder<int>>);
+        this.assertFalse(raw instanceof list<Holder<string>>);
+        let picked = match (raw) {
+            case list<Holder<string>> s => "text";
+            case list<Holder<int>> i => "int";
+            default => "none";
+        };
+        this.assertEquals("int", picked);
+    }
+}

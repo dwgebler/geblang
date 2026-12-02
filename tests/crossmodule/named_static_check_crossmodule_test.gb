@@ -1,0 +1,64 @@
+/**
+ * @title Named calls to statics an imported ancestor declares
+ * @summary A named-argument call on a class that declares a static overload
+ *          compiles when only an imported ancestor's overload takes the named
+ *          parameters, on the class itself, a subclass and an instance.
+ */
+import test;
+import named_static_check_donor as donor;
+
+class OneOne extends donor.One {
+    static func pick(bool flag): string { return "bool"; }
+    static func join(bool flag): string { return "flag"; }
+    func show(bool flag): string { return "show bool"; }
+}
+
+class Kid extends OneOne {}
+
+class GrandKid extends OneOne {
+    static func pick(string s): string { return "string"; }
+}
+
+class NamedStaticCheckCrossmoduleTest extends test.Test {
+    @test
+    func namedCallsReachTheAncestorOverload(): void {
+        any iv = 1;
+        this.assertEquals("int", OneOne.pick(x: iv));
+        this.assertEquals("int", OneOne.pick(x: 2));
+        this.assertEquals("bool", OneOne.pick(flag: true));
+        this.assertEquals("int", Kid.pick(x: iv));
+        this.assertEquals("int", GrandKid.pick(x: iv));
+        this.assertEquals("string", GrandKid.pick(s: "s"));
+    }
+
+    @test
+    func defaultsAndMixedArguments(): void {
+        any iv = 4;
+        this.assertEquals("3-", OneOne.join(x: 3));
+        this.assertEquals("3+", OneOne.join(3, sep: "+"));
+        this.assertEquals("4*", OneOne.join(sep: "*", x: iv));
+        this.assertEquals("flag", OneOne.join(flag: true));
+    }
+
+    @test
+    func instanceCalls(): void {
+        any iv = 1;
+        OneOne one = OneOne();
+        Kid kid = Kid();
+        this.assertEquals("show int", one.show(x: iv));
+        this.assertEquals("show bool", one.show(flag: true));
+        this.assertEquals("show int", kid.show(x: 5));
+    }
+
+    @test
+    func anyArgumentNoOverloadAcceptsFailsAtRunTime(): void {
+        any bad = 1.5;
+        string message = "";
+        try {
+            OneOne.pick(x: bad);
+        } catch (Error e) {
+            message = e.message;
+        }
+        this.assertEquals("no matching overload for OneOne.pick", message);
+    }
+}

@@ -1,0 +1,11 @@
+module import_write_rule_core_donor;
+
+export list<string> notes = [];
+export dict<string, int> seen = {};
+
+export func entries(): int { return notes.length(); }
+export func hits(string key): int { return seen[key] ?? 0; }
+export func restart(): void {
+    notes = [];
+    seen = {};
+}

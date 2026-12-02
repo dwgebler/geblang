@@ -21,7 +21,7 @@ func TestIndexDictMissYieldsNull(t *testing.T) {
 }
 
 func TestIndexListIntegerAndNegative(t *testing.T) {
-	xs := []any{"a", "b", "c"}
+	xs := NewList([]any{"a", "b", "c"})
 	if got := Index(xs, int64(0)); got != "a" {
 		t.Errorf("Index[0] = %v", got)
 	}
@@ -38,7 +38,7 @@ func TestIndexListOutOfRangePanics(t *testing.T) {
 			t.Fatalf("panic = %v, want list index out of range", r)
 		}
 	}()
-	Index([]any{1}, int64(5))
+	Index(NewList([]any{1}), int64(5))
 }
 
 func TestIndexStringCodepoint(t *testing.T) {
@@ -55,7 +55,7 @@ func TestIndexNonIntKeyOnList(t *testing.T) {
 			t.Fatalf("panic = %v, want index must be int", r)
 		}
 	}()
-	Index([]any{1}, "x")
+	Index(NewList([]any{1}), "x")
 }
 
 func TestIndexNotIndexable(t *testing.T) {
@@ -116,9 +116,9 @@ func TestAsBoolAndList(t *testing.T) {
 	if !AsBool(true) || AsBool(int64(0)) || !AsBool(int64(1)) {
 		t.Error("AsBool mismatch")
 	}
-	xs := AsList([]any{1, 2, 3})
-	if len(xs) != 3 {
-		t.Errorf("AsList len = %d", len(xs))
+	xs := AsList(NewList([]any{1, 2, 3}))
+	if xs.Len() != 3 {
+		t.Errorf("AsList len = %d", xs.Len())
 	}
 }
 
@@ -138,5 +138,5 @@ func TestCastErrorMessage(t *testing.T) {
 			t.Fatalf("panic = %v, want cannot cast list to dict", r)
 		}
 	}()
-	AsDict([]any{1})
+	AsDict(NewList([]any{1}))
 }

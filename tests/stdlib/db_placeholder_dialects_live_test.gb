@@ -46,6 +46,10 @@ class DbPlaceholderDialectsLiveTest extends test.Test {
         this.assertEquals(true, this.first(conn, "select 2.50::numeric = any(:prices) as hit", {"prices": [1.25, 2.50]})["hit"]);
         this.assertEquals(true, this.first(conn, "select '{\"t\": 1}'::jsonb ??| :keys as hit", {"keys": ["s", "t"]})["hit"]);
         this.assertThrows(func(): void { conn.query("select 1 = any(:x)", {"x": [1, "a"]}); }, "mixes int and string");
+        let identDollar = this.first(conn, "select 1 as a$b$, :x::text as x", {"x": "ok"});
+        this.assertEquals("ok", identDollar["x"]);
+        let elseQuote = this.first(conn, "select case when false then 'x' else'C:\\' end as p, :x::text as x", {"x": "ok"});
+        this.assertEquals(["C:\\", "ok"], [elseQuote["p"], elseQuote["x"]]);
         conn.close();
     }
 
@@ -61,6 +65,8 @@ class DbPlaceholderDialectsLiveTest extends test.Test {
         let escaped = this.first(conn, "select 'it\\'s :not' as s, :b as b", {"b": "2"});
         this.assertEquals(["it's :not", "2"], [escaped["s"], escaped["b"]]);
         this.assertEquals(3, conn.query("select 3 as `:col`").toList()[0][":col"]);
+        let backtick = this.first(conn, "select 1 as `C:\\`, :b as b", {"b": "2"});
+        this.assertEquals("2", backtick["b"]);
         conn.close();
     }
 }

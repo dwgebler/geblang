@@ -1,0 +1,48 @@
+/**
+ * @title Renamed type parameters across a module boundary
+ * @summary A subclass that renames an imported parent's type parameter
+ *          leaves it unbound when created raw and binds it through every
+ *          level when given type arguments; a raw imported instance does
+ *          not bind from calls.
+ */
+import test;
+import reflect;
+import renamed_type_params_donor as donor;
+
+class Item {}
+
+class Deep<Y> extends donor.SubX<Y> {}
+
+class Mid<W> extends donor.Box<W> {}
+
+class RenamedTypeParamsCrossmoduleTest extends test.Test {
+    @test
+    func rawChainStaysUnbound(): void {
+        let item = Item();
+        this.assertTrue(donor.SubX().get(item) == item);
+        this.assertTrue(Deep().take(item) == item);
+        this.assertTrue(Mid().get(item) == item);
+    }
+
+    @test
+    func boundChainChecks(): void {
+        this.assertThrows(func(): void {
+            donor.SubX<int>().get(Item());
+        });
+        this.assertThrows(func(): void {
+            Deep<int>().take(Item());
+        });
+        this.assertThrows(func(): void {
+            Mid<int>().get(Item());
+        });
+        this.assertEquals({"T": "int", "X": "int", "Y": "int"}, reflect.typeBindings(Deep<int>()));
+    }
+
+    @test
+    func rawImportedInstanceStaysRaw(): void {
+        let b = donor.Box();
+        b.take(Item());
+        this.assertEquals({}, reflect.typeBindings(b));
+        this.assertTrue(b.take(5) == 5);
+    }
+}

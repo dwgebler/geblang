@@ -1,0 +1,58 @@
+/**
+ * @title Enum method decorators across modules
+ * @summary A decorated enum method keeps its wrapper and its variant receiver
+ *          when the enum is imported from another module, and an imported
+ *          decorator wraps a local enum's method.
+ */
+import test;
+import reflect;
+import enum_method_decorators_donor as donor;
+from enum_method_decorators_donor import plusOne;
+
+enum Local implements donor.Scaled {
+    One, Two;
+
+    @plusOne
+    func lift(int x): int { return x + this.factor(); }
+
+    func factor(): int { return this.variant == "One" ? 1 : 2; }
+}
+
+func apply(callable f, any x): any { return f(x); }
+
+class EnumMethodDecoratorsCrossmoduleTest extends test.Test {
+    @test
+    func importedEnumKeepsItsWrapper(): void {
+        this.assertEquals(3, donor.Level.Low.lift(1));
+        this.assertEquals(12, donor.Level.High.lift(1));
+        let lift = donor.Level.High.lift;
+        this.assertEquals(13, lift(2));
+        this.assertEquals(13, apply(donor.Level.High.lift, 2));
+        this.assertEquals(13, reflect.method(donor.Level.High, "lift")(2));
+        this.assertEquals(50, donor.Level.High.scaledBy(5));
+        this.assertEquals(["factor"], donor.order);
+    }
+
+    @test
+    func importedEnumAsyncWrapper(): void {
+        this.assertEquals(31, await donor.Level.High.later(3));
+    }
+
+    @test
+    func importedEnumMetadata(): void {
+        let names = [];
+        for (d in reflect.decorators(donor.Level.Low.factor)) {
+            names.push(d["name"]);
+        }
+        this.assertEquals(["note", "Doc"], names);
+    }
+
+    @test
+    func importedDecoratorOnLocalEnum(): void {
+        this.assertEquals(3, Local.One.lift(1));
+        this.assertEquals(4, Local.Two.lift(1));
+        let lift = Local.Two.lift;
+        this.assertEquals(5, lift(2));
+        this.assertEquals(10, Local.Two.scaledBy(5));
+    }
+}

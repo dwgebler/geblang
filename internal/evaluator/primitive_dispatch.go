@@ -27,6 +27,9 @@ func (e *Evaluator) evalMethodCall(receiver runtime.Value, name string, args []r
 	defer func() { e.hofCallLine = savedHofLine }()
 	literalMask := e.literalArgMask
 	e.literalArgMask = nil
+	if _, isNull := receiver.(runtime.Null); isNull {
+		return nil, native.NullReceiverError(name)
+	}
 	if class, ok := receiver.(*runtime.Class); ok {
 		methods := lookupStaticMethodOverloads(class, name)
 		if len(methods) > 0 {
@@ -53,9 +56,19 @@ func (e *Evaluator) evalMethodCall(receiver runtime.Value, name string, args []r
 		if method, ok := lookupMethod(instance.Class, "__call"); ok {
 			return e.applyFunctionWithThis(method, []runtime.Value{runtime.String{Value: name}, &runtime.List{Elements: args}}, instance)
 		}
+		if err := staticViaInstanceError(instance.Class, name, false); err != nil {
+			return nil, err
+		}
 		return nil, native.UnknownMethodError(instance.Class.Name, name)
 	}
 	if variant, ok := receiver.(runtime.EnumVariant); ok {
+		if methods := variant.Enum.Methods[strings.ToLower(name)]; len(methods) > 1 {
+			method, err := selectOverload(variant.Enum.Name+"."+name, methods, args)
+			if err != nil {
+				return nil, err
+			}
+			return e.applyEnumMethod(method, args, variant)
+		}
 		if method, ok := e.lookupEnumMethod(variant.Enum, name); ok {
 			return e.applyEnumMethod(method, args, variant)
 		}
@@ -892,7 +905,7 @@ func (e *Evaluator) evalMethodCall(receiver runtime.Value, name string, args []r
 			}
 			other, ok := args[0].(*runtime.List)
 			if !ok {
-				return nil, fmt.Errorf("list.concat expects list argument")
+				return nil, fmt.Errorf("list.concat expects a list argument")
 			}
 			newElements := make([]runtime.Value, len(value.Elements)+len(other.Elements))
 			copy(newElements, value.Elements)
@@ -1162,10 +1175,11 @@ func (e *Evaluator) evalMethodCall(receiver runtime.Value, name string, args []r
 			if len(args) != 1 {
 				return nil, fmt.Errorf("list.chunk expects one argument (size)")
 			}
-			n, err := indexInt(args[0])
-			if err != nil {
-				return nil, err
+			nInt, ok := native.AsInt64(args[0])
+			if !ok {
+				return nil, fmt.Errorf("list.chunk size must be int")
 			}
+			n := int(nInt)
 			if n <= 0 {
 				return nil, fmt.Errorf("list.chunk size must be positive")
 			}
@@ -1304,16 +1318,17 @@ func (e *Evaluator) evalMethodCall(receiver runtime.Value, name string, args []r
 			if len(args) != 1 && len(args) != 2 {
 				return nil, fmt.Errorf("list.windowed expects size and optional step")
 			}
-			size, err := indexInt(args[0])
-			if err != nil {
-				return nil, err
+			sizeInt, ok := native.AsInt64(args[0])
+			if !ok {
+				return nil, fmt.Errorf("list.windowed size must be int")
 			}
-			step := 1
+			size, step := int(sizeInt), 1
 			if len(args) == 2 {
-				step, err = indexInt(args[1])
-				if err != nil {
-					return nil, err
+				stepInt, ok := native.AsInt64(args[1])
+				if !ok {
+					return nil, fmt.Errorf("list.windowed step must be int")
 				}
+				step = int(stepInt)
 			}
 			if size <= 0 || step <= 0 {
 				return nil, fmt.Errorf("list.windowed size and step must be positive")
@@ -2282,17 +2297,17 @@ func (e *Evaluator) evalMethodCall(receiver runtime.Value, name string, args []r
 			if len(args) != 1 {
 				return nil, fmt.Errorf("string.splitRegex expects one argument")
 			}
-			return e.natives.Call("re", "split", []runtime.Value{args[0], value})
+			return native.StringRegexSplit(value.Value, args[0])
 		case "replaceRegex":
 			if len(args) != 2 {
 				return nil, fmt.Errorf("string.replaceRegex expects (pattern, replacement)")
 			}
-			return e.natives.Call("re", "replace", []runtime.Value{args[0], args[1], value})
+			return native.StringRegexReplace(value.Value, args[0], args[1])
 		case "matchesRegex":
 			if len(args) != 1 {
 				return nil, fmt.Errorf("string.matchesRegex expects one argument")
 			}
-			return e.natives.Call("re", "test", []runtime.Value{args[0], value})
+			return native.StringRegexMatches(value.Value, args[0])
 		case "indexOf":
 			if len(args) != 1 {
 				return nil, fmt.Errorf("string.indexOf expects one argument")
@@ -2769,6 +2784,12 @@ func (e *Evaluator) evalMethodCall(receiver runtime.Value, name string, args []r
 	}
 	if result, ok, err := native.ExtendedMethod(receiver, name, args, e.callValue); ok {
 		return result, err
+	}
+	if name == "toString" && native.IsPrimitiveType(receiver.TypeName()) {
+		if len(args) != 0 {
+			return nil, fmt.Errorf("%s.toString expects no arguments", receiver.TypeName())
+		}
+		return castValue(receiver, "string")
 	}
 	return nil, native.UnknownMethodError(receiver.TypeName(), name)
 }

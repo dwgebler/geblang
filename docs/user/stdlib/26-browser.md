@@ -1,17 +1,16 @@
 # Headless browser (`browser`)
 
-> Experimental (1.25.0, extended in 1.38.0). Drives a headless Chrome/Chromium
-> over the Chrome DevTools Protocol for functional/E2E testing, visual
-> regression checks and scripted browser control. The surface may change.
+> Experimental. Controls Chrome/Chromium through the Chrome DevTools Protocol
+> for browser tests, screenshot comparisons and automation. These APIs may change.
 
-The `browser` module launches a real headless browser and lets a Geblang program
-navigate, interact with the page by selector or by coordinates, wait for the page
-to reach a state, read content, capture screenshots, PDFs and screencasts,
-compare images, emulate devices, watch the console and the network, and isolate
-users in separate contexts. It speaks the DevTools Protocol directly (no external
-driver), is gated behind the `--allow-browser` launch flag (it spawns a browser
-subprocess and opens sockets), and always terminates the browser on close so a
-process is never orphaned.
+The `browser` module launches a real browser without a visible window. You can
+navigate, click or type, wait for page changes, read content and capture images
+or PDFs. It also supports device emulation, console and network logs, and
+separate browser contexts for different users.
+
+Run with `--allow-browser`: the module starts a browser process and opens
+sockets. It talks directly to the browser and needs no separate driver. Call
+`close()` when finished to terminate the browser process.
 
 ## Setup
 
@@ -112,8 +111,8 @@ b.close();
 | `boundingBox(selector)` | `{"x", "y", "width", "height"}` in viewport coordinates, or null. |
 | `close()` | Closes the page. |
 
-`evaluate` returns the JS value marshalled to a Geblang value; a JavaScript
-exception surfaces as a catchable error.
+`evaluate` converts its JavaScript result to a Geblang value. A JavaScript
+exception raises an error that Geblang code can catch.
 
 ## Waiting
 
@@ -322,8 +321,8 @@ pattern (`*` is the wildcard). The handler receives a request dict
 
 - `null` - let the request proceed unchanged;
 - `{"abort": true}` - block the request;
-- `{"status": ..., "headers": {...}, "body": "..."}` - fulfill it with a mock
-  response.
+- `{"status": ..., "headers": {...}, "body": "..."}` - return this response
+  without contacting the destination.
 
 ```gb
 import browser;
@@ -344,8 +343,7 @@ p.goto("https://app.example.com/users");
 b.close();
 ```
 
-This makes it straightforward to stub a backend in a functional test or to block
-trackers/assets while scripting a page.
+Use interception to supply a test response or block selected requests.
 
 ## A functional test
 

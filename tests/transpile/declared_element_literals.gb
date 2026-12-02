@@ -1,0 +1,73 @@
+import io;
+
+# List and dict literals take the declared element type, not the type of their elements.
+
+type N2 = int | float;
+type Row = dict<string, any>;
+
+class Bag {
+    list<any> items = [1, 2];
+    dict<string, N2> sizes = {"s": 1};
+
+    func Bag(list<int | float> start) {
+        this.items = start;
+    }
+
+    func add(list<any> more): int {
+        return more.length();
+    }
+}
+
+func count(list<any> xs): int {
+    return xs.length();
+}
+
+func keys(dict<string, any> d): int {
+    return d.length();
+}
+
+func make(): list<N2> {
+    return [1, 2, 3];
+}
+
+func rows(): list<Row> {
+    return [{"id": 1}, {"id": 2}];
+}
+
+list<any> ys = [1, 2];
+list<int | float> xs = [1, 2];
+list<N2> ns = [1, 2];
+N2[] arr = [3, 4];
+list<list<any>> nested = [[1, 2], [3]];
+dict<string, any> d = {"a": 1, "b": 2};
+dict<string, list<any>> dl = {"a": [1, 2]};
+list<dict<string, any>> ld = [{"a": 1}];
+io.println(ys);
+io.println(xs);
+io.println(ns);
+io.println(arr);
+io.println(nested);
+io.println(d);
+io.println(dl);
+io.println(ld);
+
+ys = [5, 6];
+io.println(ys);
+d = {"c": 3};
+io.println(d);
+
+io.println(count([1, 2, 3]));
+io.println(keys({"x": 1}));
+io.println(make());
+io.println(rows());
+
+Bag bag = Bag([7, 8]);
+io.println(bag.items);
+io.println(bag.sizes);
+io.println(bag.add([9]));
+bag.items = [10, 11];
+io.println(bag.items);
+
+bool flag = ys.length() > 1;
+list<any> picked = flag ? [1] : [2, 3];
+io.println(picked);

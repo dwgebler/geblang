@@ -13,6 +13,6 @@ func bump(n int64) int64 {
 func main() {
 	var total int64 = 41
 	fmt.Println(transpilert.Show(bump(total)))
-	var names []string = []string{"a", "b"}
-	fmt.Println(transpilert.Show(int64(len(names))))
+	var names *transpilert.List[string] = transpilert.NewList([]string{"a", "b"})
+	fmt.Println(transpilert.Show(int64(names.Len())))
 }

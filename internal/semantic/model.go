@@ -28,6 +28,10 @@ type ClassDecl struct {
 	TypeParams []string
 	// FieldTypes maps lowercased field name -> declared type, nil where untyped.
 	FieldTypes map[string]*ast.TypeRef
+	// Statics maps a lowercased static member name to true for a field, false for a method.
+	Statics map[string]bool
+	// Instance holds the lowercased names of instance fields and methods.
+	Instance map[string]bool
 }
 
 // methodSignatureFromFunc captures a method's parameter types + arity for
@@ -42,12 +46,19 @@ func methodSignatureFromFunc(m *ast.FunctionStatement) MethodSignature {
 	}
 	for _, p := range m.Parameters {
 		sig.Params = append(sig.Params, p.Type)
+		if p.Name != nil {
+			sig.Names = append(sig.Names, p.Name.Value)
+		}
+		sig.Defaults = append(sig.Defaults, p.Default != nil)
 		if p.Variadic {
 			sig.Variadic = true
 		}
 		if p.Default == nil && !p.Variadic {
 			sig.Required++
 		}
+	}
+	if len(m.Decorators) == 0 && !m.Async && !ast.BlockContainsYield(m.Body) {
+		sig.Return = m.ReturnType
 	}
 	return sig
 }
@@ -60,16 +71,24 @@ type MethodSignature struct {
 	Required   int // positional args that must be supplied (no default, not variadic)
 	Variadic   bool
 	TypeParams []string // the method's own generic parameter names
+	Names      []string // declared parameter names, parallel to Params
+	Defaults   []bool   // whether each parameter declares a default
+	Static     bool
+	Decorated  bool
+	// Return is the declared result type; nil when untyped or when a decorator, async or yield changes the value a call yields.
+	Return *ast.TypeRef
 }
 
 // InterfaceDecl is the resolved shape of an interface. Methods include
 // both abstract signatures and default-implementation names; an
 // instance responds to all of them.
 type InterfaceDecl struct {
-	Name    string
-	Parents []string
-	Methods map[string]bool
-	Fields  map[string]bool
+	Name       string
+	Parents    []string
+	Methods    map[string]bool
+	Fields     map[string]bool
+	FieldTypes map[string]*ast.TypeRef
+	TypeParams []string
 }
 
 // ModuleModel is the class/interface surface of one parsed module.
@@ -162,6 +181,8 @@ func ExtractModel(program *ast.Program) ModuleModel {
 				FieldTypes: map[string]*ast.TypeRef{},
 				Decorated:  len(s.Decorators) > 0,
 				MethodSigs: map[string][]MethodSignature{},
+				Statics:    map[string]bool{},
+				Instance:   map[string]bool{},
 			}
 			for _, g := range s.Generics {
 				if g != nil && g.Name != nil {
@@ -182,7 +203,14 @@ func ExtractModel(program *ast.Program) ModuleModel {
 					}
 					name := strings.ToLower(m.Name.Value)
 					decl.Methods[name] = true
-					decl.MethodSigs[name] = append(decl.MethodSigs[name], methodSignatureFromFunc(m))
+					if m.Static {
+						decl.Statics[name] = false
+					} else {
+						decl.Instance[name] = true
+					}
+					sig := methodSignatureFromFunc(m)
+					sig.Static, sig.Decorated = m.Static, len(m.Decorators) > 0
+					decl.MethodSigs[name] = append(decl.MethodSigs[name], sig)
 					if name == "__call" || name == "__callstatic" {
 						decl.HasCall = true
 					}
@@ -191,6 +219,11 @@ func ExtractModel(program *ast.Program) ModuleModel {
 						lower := strings.ToLower(m.Name.Value)
 						decl.Fields[lower] = true
 						decl.FieldTypes[lower] = m.Type
+						if strings.HasPrefix(m.Kind, "static ") {
+							decl.Statics[lower] = true
+						} else {
+							decl.Instance[lower] = true
+						}
 					}
 				}
 			}
@@ -199,7 +232,12 @@ func ExtractModel(program *ast.Program) ModuleModel {
 			if s.Name == nil {
 				return
 			}
-			decl := InterfaceDecl{Name: s.Name.Value, Methods: map[string]bool{}, Fields: map[string]bool{}}
+			decl := InterfaceDecl{Name: s.Name.Value, Methods: map[string]bool{}, Fields: map[string]bool{}, FieldTypes: map[string]*ast.TypeRef{}}
+			for _, g := range s.Generics {
+				if g != nil && g.Name != nil {
+					decl.TypeParams = append(decl.TypeParams, g.Name.Value)
+				}
+			}
 			for _, parent := range s.Parents {
 				decl.Parents = append(decl.Parents, parent.Name)
 			}
@@ -216,6 +254,7 @@ func ExtractModel(program *ast.Program) ModuleModel {
 			for _, field := range s.Fields {
 				if field.Name != nil {
 					decl.Fields[strings.ToLower(field.Name.Value)] = true
+					decl.FieldTypes[strings.ToLower(field.Name.Value)] = field.Type
 				}
 			}
 			model.Interfaces[s.Name.Value] = decl

@@ -1,0 +1,11 @@
+module forward_alias_extends_donor;
+
+type Base = Root;
+
+export class Mid extends Base {}
+
+export class Root {
+    func root(): string {
+        return "root";
+    }
+}

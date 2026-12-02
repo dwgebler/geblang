@@ -1,0 +1,111 @@
+/**
+ * @title Extending and implementing through a local type alias
+ * @summary An alias that names a class or interface stands for that type in
+ *          extends and implements clauses, including aliases of aliases,
+ *          aliases declared after their use, and generic class aliases.
+ */
+import test;
+import reflect;
+
+class Base {
+    string name = "b";
+    func Base(string n) {
+        this.name = n;
+    }
+    func hello(): string {
+        return "hi " + this.name;
+    }
+}
+
+class Late extends LateAlias {
+    func Late() {
+        parent("late");
+    }
+}
+type LateAlias = Base;
+
+interface Named {
+    func label(): string;
+    func shout(): string {
+        return this.label() + "!";
+    }
+}
+
+class Box<T> {
+    T v;
+    func Box(T v) {
+        this.v = v;
+    }
+    func put(T x): void {
+        this.v = x;
+    }
+}
+
+type B = Base;
+type BB = B;
+type N = Named;
+type IntBox = Box<int>;
+
+interface Titled extends N {
+    func title(): string {
+        return "Dr " + this.label();
+    }
+}
+type TT = Titled;
+
+class C extends BB implements N {
+    func C(string n) {
+        parent(n + "!");
+    }
+    func label(): string {
+        return this.name;
+    }
+}
+
+class P implements TT {
+    func label(): string {
+        return "p";
+    }
+}
+
+class E extends IntBox {
+    func E(int v) {
+        parent(v);
+    }
+}
+
+enum Color implements N {
+    Red;
+    func label(): string {
+        return "red";
+    }
+}
+
+class AliasExtendsTest extends test.Test {
+    @test
+    func inheritsThroughTheAlias(): void {
+        this.assertEquals("hi x!", C("x").hello());
+        this.assertEquals("y!!", C("y").shout());
+        this.assertEquals("hi late", Late().hello());
+        this.assertEquals("Dr p", P().title());
+        this.assertEquals("red!", Color.Red.shout());
+    }
+
+    @test
+    func identityIsTheTargetType(): void {
+        this.assertTrue(C("z") instanceof Base);
+        this.assertTrue(C("z") instanceof B);
+        this.assertTrue(P() instanceof N);
+        this.assertTrue(Color.Red instanceof Named);
+        this.assertEquals("Base", reflect.parent(C));
+        this.assertEquals("Base", reflect.parent(Late));
+        this.assertEquals(["Named"], reflect.interfaces(C));
+    }
+
+    @test
+    func genericAliasBindsTheParentTypeArguments(): void {
+        this.assertThrows(func(): void {
+            E(1).put("s");
+        });
+    }
+}

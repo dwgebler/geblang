@@ -43,7 +43,11 @@ type Module struct {
 	calleeDefaults   map[string][]ast.Expression
 	calleeVariadic   map[string]bool
 	calleeParamTypes map[string][]*ast.TypeRef
+	calleeFuncs      map[string]*ast.FunctionStatement
 	fromImports      map[string]FromImportTarget
+	moduleTypes      map[string]struct{}
+	moduleVars       map[string]struct{}
+	knownMembers     map[string]struct{}
 }
 
 // FromImportTarget resolves a from-imported local name to its origin module and
@@ -279,12 +283,15 @@ func (m *Module) CalleeParams(key string) ([]string, bool) {
 
 // RegisterCalleeSignature records a callee's default-arg expressions, declared
 // param types, and whether the last param is variadic, keyed by the emitted Go name.
-func (m *Module) RegisterCalleeSignature(key string, params []ast.Parameter) {
+func (m *Module) RegisterCalleeSignature(key string, fn *ast.FunctionStatement) {
 	if m.calleeDefaults == nil {
 		m.calleeDefaults = map[string][]ast.Expression{}
 		m.calleeVariadic = map[string]bool{}
 		m.calleeParamTypes = map[string][]*ast.TypeRef{}
+		m.calleeFuncs = map[string]*ast.FunctionStatement{}
 	}
+	m.calleeFuncs[key] = fn
+	params := fn.Parameters
 	m.calleeDefaults[key] = paramDefaults(params)
 	m.calleeVariadic[key] = lastVariadic(params)
 	refs := make([]*ast.TypeRef, len(params))
@@ -299,6 +306,25 @@ func (m *Module) CalleeParamTypes(key string) []*ast.TypeRef {
 		return nil
 	}
 	return m.calleeParamTypes[key]
+}
+
+// CalleeFuncs returns the registered declarations for key; an instance-method key also yields every same-named method, since an override may run instead.
+func (m *Module) CalleeFuncs(key string) []*ast.FunctionStatement {
+	fn, ok := m.calleeFuncs[key]
+	if !ok {
+		return nil
+	}
+	hash := strings.Index(key, "#")
+	if hash < 0 {
+		return []*ast.FunctionStatement{fn}
+	}
+	var out []*ast.FunctionStatement
+	for k, f := range m.calleeFuncs {
+		if j := strings.Index(k, "#"); j >= 0 && k[j:] == key[hash:] {
+			out = append(out, f)
+		}
+	}
+	return out
 }
 
 func (m *Module) CalleeDefaults(key string) []ast.Expression {
@@ -473,19 +499,61 @@ func (m *Module) TypeAlias(name string) (*ast.TypeRef, bool) {
 	return t, ok
 }
 
-func (m *Module) RegisterFromImport(local string, target FromImportTarget) {
+// RegisterFromImport binds local in the importing module only.
+func (m *Module) RegisterFromImport(importer, local string, target FromImportTarget) {
 	if m.fromImports == nil {
 		m.fromImports = map[string]FromImportTarget{}
 	}
-	m.fromImports[local] = target
+	m.fromImports[importer+"\x00"+local] = target
 }
 
-func (m *Module) FromImport(local string) (FromImportTarget, bool) {
+func (m *Module) FromImport(importer, local string) (FromImportTarget, bool) {
 	if m.fromImports == nil {
 		return FromImportTarget{}, false
 	}
-	t, ok := m.fromImports[local]
+	t, ok := m.fromImports[importer+"\x00"+local]
 	return t, ok
+}
+
+// RegisterModuleVar records a non-entry module's top-level binding by its prefixed Go name.
+func (m *Module) RegisterModuleVar(key string) {
+	if m.moduleVars == nil {
+		m.moduleVars = map[string]struct{}{}
+	}
+	m.moduleVars[key] = struct{}{}
+}
+
+// MarkModuleMembersKnown records that every function and binding of the module with prefix is registered.
+func (m *Module) MarkModuleMembersKnown(prefix string) {
+	if m.knownMembers == nil {
+		m.knownMembers = map[string]struct{}{}
+	}
+	m.knownMembers[prefix] = struct{}{}
+}
+
+// HasUserModuleMember reports whether key, in the module with prefix, may name a function or binding.
+func (m *Module) HasUserModuleMember(prefix, key string) bool {
+	if _, known := m.knownMembers[prefix]; !known {
+		return true
+	}
+	if _, ok := m.calleeFuncs[key]; ok {
+		return true
+	}
+	_, ok := m.moduleVars[key]
+	return ok
+}
+
+// RegisterModuleType records a class, interface, enum or type alias a source module declares.
+func (m *Module) RegisterModuleType(canonical, name string) {
+	if m.moduleTypes == nil {
+		m.moduleTypes = map[string]struct{}{}
+	}
+	m.moduleTypes[canonical+"\x00"+name] = struct{}{}
+}
+
+func (m *Module) IsModuleType(canonical, name string) bool {
+	_, ok := m.moduleTypes[canonical+"\x00"+name]
+	return ok
 }
 
 func (m *Module) RegisterUserModule(bindingName, canonical string) {
@@ -508,6 +576,9 @@ func userModulePrefix(canonical string) string {
 
 func (m *Module) RequireHelper(name string) {
 	m.helpers[name] = struct{}{}
+	if name == "gbRange" || name == "gbAllTasks" {
+		m.AddImport(types.OrderedDictImport)
+	}
 }
 
 func (m *Module) HasHelper(name string) bool {
@@ -591,6 +662,7 @@ func (m *Module) SetHasEntryMain(v bool) {
 	m.hasEntryMain = v
 	if v && (m.entryMainWantsArgs || m.entryMainReturnsInt) {
 		m.AddImport("os") // os.Args / os.Exit in the entry trampoline
+		m.AddImport(types.OrderedDictImport)
 	}
 }
 
@@ -598,7 +670,7 @@ func (m *Module) SetHasEntryMain(v bool) {
 func (m *Module) entryMainCall() string {
 	arg := ""
 	if m.entryMainWantsArgs {
-		arg = "os.Args[1:]"
+		arg = "transpilert.ListOf(os.Args[1:]...)"
 	}
 	call := EntryMainGoName + "(" + arg + ")"
 	if m.entryMainReturnsInt {
@@ -630,7 +702,7 @@ var helperRegistry = map[string]string{
 }`,
 	// Inclusive integer range matching the bare range() builtin; auto picks
 	// direction (+1/-1) from start vs end when no step is given.
-	"gbRange": `func gbRange(start, end, step int64, auto bool) []int64 {
+	"gbRange": `func gbRange(start, end, step int64, auto bool) *transpilert.List[int64] {
 	if auto {
 		if start > end {
 			step = -1
@@ -651,7 +723,7 @@ var helperRegistry = map[string]string{
 			out = append(out, i)
 		}
 	}
-	return out
+	return transpilert.NewList(out)
 }`,
 	// 1-rune string at a code-point boundary, negative index wraps; matches interpreter string indexing.
 	"gbStringIndex": `func gbStringIndex(s string, i int64) string {
@@ -705,13 +777,13 @@ func (t *gbTask[T]) gbAwaitAny() any { return t.Await() }`,
 		return nil
 	})
 }`,
-	"gbAllTasks": `func gbAllTasks(tasks []any) *gbTask[[]any] {
-	return gbRunTask(func() []any {
+	"gbAllTasks": `func gbAllTasks(tasks []any) *gbTask[*transpilert.List[any]] {
+	return gbRunTask(func() *transpilert.List[any] {
 		out := make([]any, len(tasks))
 		for i, t := range tasks {
 			out[i] = t.(gbAwaitable).gbAwaitAny()
 		}
-		return out
+		return transpilert.NewList(out)
 	})
 }`,
 	"gbRaceTasks": `func gbRaceTasks(tasks []any) *gbTask[any] {

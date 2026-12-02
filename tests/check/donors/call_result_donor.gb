@@ -1,0 +1,20 @@
+module call_result_donor;
+
+export class Crate {
+    func open(): Crate {
+        return Crate();
+    }
+
+    static func make(): Crate {
+        return Crate();
+    }
+}
+
+export class Shelf {
+    int slots = 0;
+    static int total = 0;
+}
+
+export func newCrate(): Crate {
+    return Crate();
+}

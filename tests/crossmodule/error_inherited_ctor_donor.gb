@@ -1,0 +1,21 @@
+module error_inherited_ctor_donor;
+
+export let calls = [];
+
+export class Base extends Error {
+    func Base() { calls.push("Base"); }
+}
+
+export class Mid extends Base {}
+
+export class Leaf extends Mid {
+    int code = 3;
+}
+
+export class Plain extends RuntimeError {}
+
+export class WithMsg extends Error {
+    func WithMsg() { parent("default msg"); }
+}
+
+export class Quiet extends WithMsg {}

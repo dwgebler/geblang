@@ -1,0 +1,67 @@
+/**
+ * @title From-imported generic interfaces at typed boundaries
+ * @summary A generic interface brought in with `from ... import` (plain or
+ *          aliased) is accepted at parameters, returns, declarations, fields
+ *          and constructor arguments exactly like the qualified name, and a
+ *          mismatched type argument is still rejected.
+ */
+import test;
+import from_import_generic_iface_donor as G;
+from from_import_generic_iface_donor import Holder, SubHolder, TextImpl, IntImpl;
+from from_import_generic_iface_donor import Holder as H2;
+
+class Local implements Holder<string> {
+    func get(): string { return "local"; }
+}
+
+class Aliased implements H2<string> {
+    func get(): string { return "aliased"; }
+}
+
+class Sub implements SubHolder<string> {
+    func get(): string { return "sub"; }
+    func more(): string { return "more"; }
+}
+
+class Kid extends Local {}
+
+class Box {
+    Holder<string> h;
+    func Box(Holder<string> h) { this.h = h; }
+}
+
+func takes(Holder<string> h): string { return h.get(); }
+func takesAlias(H2<string> h): string { return h.get(); }
+func takesQualified(G.Holder<string> h): string { return h.get(); }
+func made(): Holder<string> { return Local(); }
+
+class FromImportGenericIfaceTest extends test.Test {
+    @test
+    func parameters(): void {
+        this.assertEquals("local", takes(Local()));
+        this.assertEquals("aliased", takes(Aliased()));
+        this.assertEquals("local", takesAlias(Local()));
+        this.assertEquals("aliased", takesQualified(Aliased()));
+        this.assertEquals("impl", takes(TextImpl()));
+        this.assertEquals("sub", takes(Sub()));
+        this.assertEquals("local", takes(Kid()));
+    }
+
+    @test
+    func returnsDeclarationsFieldsAndConstructors(): void {
+        this.assertEquals("local", made().get());
+        Holder<string> d = Kid();
+        this.assertEquals("local", d.get());
+        Box b = Box(Sub());
+        this.assertEquals("sub", b.h.get());
+        b.h = Aliased();
+        this.assertEquals("aliased", b.h.get());
+    }
+
+    @test
+    func mismatchedArgumentRejected(): void {
+        any bad = IntImpl();
+        this.assertThrows(func(): void { takes(bad); });
+        this.assertThrows(func(): void { Holder<string> h = bad; });
+    }
+}

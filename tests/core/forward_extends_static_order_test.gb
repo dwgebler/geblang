@@ -1,0 +1,55 @@
+/**
+ * @title Static initialisers run in source order with forward extends
+ * @summary A class that extends one declared later in the module does not
+ *          pull the later class's static initialisers or method decorators
+ *          forward: each runs when its own declaration is reached.
+ */
+import test;
+
+list<string> order = [];
+
+func mark(string name): string {
+    order.push(name);
+    return name;
+}
+
+func wrap(callable fn): callable {
+    order.push("wrap");
+    return fn;
+}
+
+class Late extends Mid {
+    static string tag = mark("Late");
+}
+
+order.push("after Late");
+
+class Mid extends Base {
+    static string tag = mark("Mid");
+}
+
+class Base {
+    @wrap
+    func hello(): string {
+        return "hi";
+    }
+
+    static string tag = mark("Base");
+}
+
+class Other {
+    static string tag = mark("Other");
+}
+
+class ForwardExtendsStaticOrderTest extends test.Test {
+    @test
+    func staticInitialisersFollowDeclarationOrder(): void {
+        this.assertEquals(["Late", "after Late", "Mid", "wrap", "Base", "Other"], order);
+    }
+
+    @test
+    func forwardBuiltClassesStillWork(): void {
+        this.assertEquals("LateMidBase", Late.tag + Mid.tag + Base.tag);
+        this.assertEquals("hi", Late().hello());
+    }
+}

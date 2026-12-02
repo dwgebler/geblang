@@ -1,0 +1,40 @@
+/**
+ * @title Mutating through from-imported names
+ * @summary A from-imported list or dict is the exporting module's own object,
+ * so mutations through the imported name are visible to the module; a local
+ * declaration may shadow the imported name.
+ */
+import test;
+import import_write_rule_core_donor as donor;
+from import_write_rule_core_donor import notes, seen;
+from import_write_rule_core_donor import notes as journal;
+
+class ImportWriteRuleCoreTest extends test.Test {
+    @test
+    func mutationIsSharedWithTheModule(): void {
+        donor.restart();
+        notes.push("a");
+        journal.push("b");
+        seen["x"] = 2;
+        this.assertEquals(2, donor.entries());
+        this.assertEquals(2, donor.hits("x"));
+        this.assertEquals(["a", "b"], donor.notes);
+    }
+
+    @test
+    func restartIsSeenThroughTheImportedName(): void {
+        notes.push("z");
+        donor.restart();
+        this.assertEquals([], notes);
+        notes.push("y");
+        this.assertEquals(1, donor.entries());
+    }
+
+    @test
+    func localNamesShadowImports(): void {
+        list<string> notes = ["local"];
+        notes = ["again"];
+        this.assertEquals(["again"], notes);
+        this.assertFalse(donor.notes is notes);
+    }
+}

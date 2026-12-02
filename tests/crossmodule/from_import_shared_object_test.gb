@@ -1,0 +1,36 @@
+/**
+ * @title from-import shares the exporter's objects
+ * @summary Importing a module variable with `from` never freezes the
+ * module's own list, dict, set or instance: the module keeps mutating it and
+ * the importer sees each change.
+ */
+import test;
+import freeze;
+from from_import_shared_donor import items, totals, seen, counter, subCounter, bump, summary;
+
+class FromImportSharedObjectTest extends test.Test {
+    @test
+    func exporterKeepsMutatingItsOwnObjects(): void {
+        bump();
+        bump();
+        this.assertEquals("[1, 1] {\"n\": 2} set{0, 1, 2} 2 2", summary());
+    }
+
+    @test
+    func importerSeesTheSharedObjects(): void {
+        let before = items.length();
+        bump();
+        this.assertEquals(before + 1, items.length());
+        this.assertEquals(items.length(), totals["n"]);
+        this.assertTrue(seen.contains(items.length()));
+        this.assertEquals(items.length(), counter.hits);
+        this.assertEquals(items.length(), subCounter.hits);
+    }
+
+    @test
+    func importedObjectsAreNotFrozen(): void {
+        this.assertFalse(freeze.isFrozen(items));
+        this.assertFalse(freeze.isFrozen(totals));
+        this.assertFalse(freeze.isFrozen(seen));
+    }
+}

@@ -1,0 +1,33 @@
+module magic_call_inherited_donor;
+
+export class Base {
+    func add(int n): int {
+        return n + 1;
+    }
+    func named(int a, int b = 2): int {
+        return a * 10 + b;
+    }
+    static func make(int n): int {
+        return n * 100;
+    }
+}
+
+export interface Greeter {
+    func greet(int n): string {
+        return "hi ${n}";
+    }
+}
+
+export class MidMagic extends Base {
+    func __call(string name, list args): string {
+        return "mid " + name;
+    }
+}
+
+export func callAdd(any o): any {
+    return o.add(11);
+}
+
+export func callMissing(any o): any {
+    return o.qqq(11);
+}

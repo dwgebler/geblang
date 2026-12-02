@@ -1,0 +1,85 @@
+/**
+ * @title reflect.location reports the decorated value
+ * @summary For a function, method, static method or destructor whose
+ *          decorator returns a new callable, `reflect.location` reports
+ *          where that callable was written, however the value is reached:
+ *          by name, through an `any` binding, as a bound method, or via
+ *          `reflect.method` / `reflect.staticMethod` / `reflect.function`.
+ *          A decorator that returns its target keeps the declaration's
+ *          position, and lambdas and closures report their own position.
+ */
+import test;
+import reflect;
+
+func wrap(any fn): any {
+    return (int x) => fn(x) * 10;
+}
+
+func wrapDtor(any fn): any {
+    return () => { fn(); };
+}
+
+func keep(any fn): any { return fn; }
+
+any wrapperAt = reflect.location(wrap(func(int x): int { return x; }));
+any dtorWrapperAt = reflect.location(wrapDtor(func(): void {}));
+
+@wrap
+func wrapped(int x): int { return x; }
+
+@keep
+func kept(int x): int { return x; }
+
+func undecorated(int x): int { return x; }
+
+class Box {
+    @wrap
+    func scaled(int x): int { return x; }
+
+    @wrap
+    static func make(int x): int { return x; }
+
+    @wrapDtor
+    func ~Box() {}
+}
+
+func closureMaker(int k): any {
+    return (int a) => a + k;
+}
+
+class DecoratedLocationTest extends test.Test {
+    @test
+    func decoratedFunction(): void {
+        any v = wrapped;
+        this.assertEquals(wrapperAt, reflect.location(wrapped));
+        this.assertEquals(wrapperAt, reflect.location(v));
+        this.assertEquals(wrapperAt, reflect.location(reflect.function("wrapped")));
+        this.assertEquals(20, wrapped(2));
+    }
+
+    @test
+    func decoratedMembers(): void {
+        this.assertEquals(wrapperAt, reflect.location(Box().scaled));
+        this.assertEquals(wrapperAt, reflect.location(Box.make));
+        this.assertEquals(wrapperAt, reflect.location(reflect.method(Box, "scaled")));
+        this.assertEquals(wrapperAt, reflect.location(reflect.method(Box(), "scaled")));
+        this.assertEquals(wrapperAt, reflect.location(reflect.staticMethod(Box, "make")));
+        this.assertEquals(dtorWrapperAt, reflect.location(reflect.method(Box, "~Box")));
+    }
+
+    @test
+    func identityDecoratorKeepsDeclaration(): void {
+        let at = reflect.location(kept);
+        this.assertEquals(31, at["line"]);
+        this.assertEquals(1, at["column"]);
+        this.assertEquals(33, reflect.location(undecorated)["line"]);
+    }
+
+    @test
+    func lambdasAndClosures(): void {
+        let lam = (int a) => a;
+        this.assertEquals(80, reflect.location(lam)["line"]);
+        this.assertEquals(47, reflect.location(closureMaker(1))["line"]);
+        this.assertEquals(15, wrapperAt["line"]);
+    }
+}

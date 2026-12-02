@@ -1,0 +1,14 @@
+/**
+ * @category Tests
+ * @summary geblang check MUST flag a field initialiser whose method result
+ *          cannot fit the declared field type.
+ */
+class Crate {
+    func open(): Crate {
+        return Crate();
+    }
+}
+
+class Shelf {
+    int slots = Crate().open();
+}

@@ -1,0 +1,15 @@
+import inherited_hooks_donor as donor;
+
+class DirectHooksTest extends donor.HookedBase {
+    @test
+    func setupRanBeforeTest(): void {
+        this.assertEquals(["setup"], this.events);
+    }
+}
+
+class IndirectHooksTest extends donor.MidHookedBase {
+    @test
+    func setupRanThroughIntermediateParent(): void {
+        this.assertEquals(["setup"], this.events);
+    }
+}

@@ -1,0 +1,18 @@
+module instanceof_nullable_donor;
+
+export interface Shape {}
+
+export class Square implements Shape {}
+
+export type MaybeSquare = ?Square;
+
+export type MaybeText = ?string;
+
+export class Holder<T> {
+    func holds(any x): bool {
+        return x instanceof T;
+    }
+    func mayHold(any x): bool {
+        return x instanceof ?T;
+    }
+}

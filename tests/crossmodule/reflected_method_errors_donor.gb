@@ -1,0 +1,15 @@
+module reflected_method_errors_donor;
+
+import reflect;
+
+/** A class whose methods are reflected from another module. */
+export class Remote {
+    func m(int x, int y): int { return x + y; }
+    static func s(int x, int y): int { return x + y; }
+}
+
+/** Calls a method reflected inside the donor with one argument. */
+export func callShort(): any {
+    let f = reflect.method(Remote(), "m");
+    return f(1);
+}

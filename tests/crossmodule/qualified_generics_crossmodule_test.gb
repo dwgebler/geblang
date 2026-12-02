@@ -8,6 +8,10 @@ import test;
 import qualified_generics_boxes as boxes;
 import qualified_generics_goods as goods;
 
+func dyn(any v): any {
+    return v;
+}
+
 class Larder {
     boxes.Crate<goods.Apple> apples;
 
@@ -38,6 +42,6 @@ class QualifiedGenericsCrossModuleTest extends test.Test {
     @test
     func aMismatchedTypeArgumentIsRejected(): void {
         let larder = Larder();
-        this.assertThrowsOf(func(): void { larder.apples = boxes.Crate<goods.Pear>(); }, "TypeError");
+        this.assertThrowsOf(func(): void { larder.apples = dyn(boxes.Crate<goods.Pear>()); }, "TypeError");
     }
 }

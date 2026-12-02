@@ -1,0 +1,61 @@
+/**
+ * @title A missing argument is reported before an argument's type
+ * @summary A call that both omits a required argument and passes one of the
+ * wrong type reports the missing argument, whether it is a field or static
+ * field decorator write or a call through any, a lambda, an arrow or a bound
+ * method, on own and inherited members.
+ */
+import test;
+
+func labelled(string label, int v): int { return v; }
+
+class Ledger {
+    @labelled
+    int amount;
+
+    @labelled
+    static int total;
+
+    func take(string label, int v): int { return v; }
+}
+
+class SubLedger extends Ledger {}
+
+func failure(any fn): string {
+    try {
+        fn();
+    } catch (Error e) {
+        return "${typeof(e)}: ${e.message}";
+    }
+    return "no error";
+}
+
+class DecoratorCallArityOrderTest extends test.Test {
+    @test
+    func fieldDecoratorWritesReportTheMissingArgument(): void {
+        Ledger l = Ledger();
+        SubLedger s = SubLedger();
+        this.assertEquals("RuntimeError: labelled missing argument v", failure(() => { l.amount = 5; }));
+        this.assertEquals("RuntimeError: labelled missing argument v", failure(() => { s.amount = 5; }));
+        this.assertEquals("RuntimeError: labelled missing argument v", failure(() => { Ledger.total = 5; }));
+        this.assertEquals("RuntimeError: labelled missing argument v", failure(() => { SubLedger.total = 5; }));
+    }
+
+    @test
+    func dynamicCallsReportTheMissingArgument(): void {
+        any direct = labelled;
+        any lambda = func(string a, int b): int { return b; };
+        any arrow = (string a, int b) => b;
+        any bound = SubLedger().take;
+        this.assertEquals("RuntimeError: labelled missing argument v", failure(() => direct(5)));
+        this.assertEquals("RuntimeError: <closure> missing argument b", failure(() => lambda(5)));
+        this.assertEquals("RuntimeError: <closure> missing argument b", failure(() => arrow(5)));
+        this.assertEquals("RuntimeError: Ledger.take missing argument v", failure(() => bound(5)));
+    }
+
+    @test
+    func aTypeMismatchAloneIsStillATypeError(): void {
+        any direct = labelled;
+        this.assertEquals("TypeError: labelled expects string for parameter 'label', got int", failure(() => direct(5, 6)));
+    }
+}

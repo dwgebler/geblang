@@ -1,0 +1,15 @@
+module reflect_method_overload_location_donor;
+
+export class Widget {
+    func draw(int x): int { return x; }
+    func draw(string x): string { return x; }
+
+    func size(): int { return 1; }
+
+    static func create(int x): int { return x; }
+    static func create(string x): string { return x; }
+
+    static func blank(): int { return 0; }
+}
+
+export class Button extends Widget {}

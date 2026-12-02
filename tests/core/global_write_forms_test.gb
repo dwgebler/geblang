@@ -1,0 +1,70 @@
+/**
+ * @title Entry-script global writes from functions
+ * @summary String literal and variable appends, ++/--, compound int, float
+ * and decimal ops, ??= and index updates applied by functions and methods to
+ * the entry script's own globals are visible to later reads.
+ */
+import test;
+
+string label = "a";
+int count = 0;
+float ratio = 1.0f;
+decimal money = 1.0;
+?string maybe = null;
+list<int> items = [0];
+
+func appendLiteral(): void { label += "b"; }
+func appendLiteralValue(): string { return label += "c"; }
+func bump(): void { count++; --count; count += 3; }
+func floats(): void { ratio += 0.5f; money += 0.25; }
+func coalesce(): void { maybe ??= "set"; }
+func indexWrite(): void { items[0] += 1; }
+
+class Writer {
+    func write(): void { label += "m"; count++; }
+}
+
+class SubWriter extends Writer {}
+
+class GlobalWriteFormsTest extends test.Test {
+    @test
+    func functionWritesPersist(): void {
+        label = "a";
+        count = 0;
+        appendLiteral();
+        appendLiteral();
+        this.assertEquals("abb", label);
+        this.assertEquals("abbc", appendLiteralValue());
+        bump();
+        bump();
+        this.assertEquals(6, count);
+        floats();
+        floats();
+        this.assertEquals(2.0f, ratio);
+        this.assertEquals(1.5 as decimal, money);
+        coalesce();
+        this.assertEquals("set", maybe);
+        indexWrite();
+        indexWrite();
+        this.assertEquals([2], items);
+    }
+
+    @test
+    func methodWritesPersistOnBaseAndSubclass(): void {
+        label = "";
+        count = 0;
+        Writer().write();
+        SubWriter().write();
+        this.assertEquals("mm", label);
+        this.assertEquals(2, count);
+    }
+
+    @test
+    func closureWritesPersist(): void {
+        label = "x";
+        let add = func(): void { label += "y"; };
+        add();
+        add();
+        this.assertEquals("xyy", label);
+    }
+}

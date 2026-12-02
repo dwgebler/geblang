@@ -46,11 +46,50 @@ func testFailureWithTrace(err error) string {
 	return msg
 }
 
-func (vm *VM) hasTestAncestor(classInfo ClassInfo) bool {
-	if classInfo.ParentIndex >= 0 && int(classInfo.ParentIndex) < len(vm.chunk.Classes) {
-		return vm.hasTestAncestor(vm.chunk.Classes[classInfo.ParentIndex])
+type testAncestorKey struct {
+	loader ModuleLoader
+	class  string
+}
+
+func (vm *VM) hasTestAncestor(classInfo *ClassInfo) bool {
+	meta := vm.chunk.sharedMeta
+	key := testAncestorKey{loader: vm.moduleLoader, class: classInfo.Name}
+	if meta != nil {
+		if cached, ok := meta.testAncestors.Load(key); ok {
+			return cached.(bool)
+		}
 	}
-	return strings.EqualFold(classInfo.ParentName, "test.Test")
+	result, settled := vm.walkTestAncestor(classInfo)
+	if settled && meta != nil {
+		meta.testAncestors.Store(key, result)
+	}
+	return result
+}
+
+// walkTestAncestor reports settled=false when a cross-module parent could not be resolved yet, so the answer is not cached.
+func (vm *VM) walkTestAncestor(classInfo *ClassInfo) (bool, bool) {
+	chunk := &vm.chunk
+	for depth := 0; depth < 64; depth++ {
+		if classInfo.ParentIndex >= 0 {
+			if int(classInfo.ParentIndex) >= len(chunk.Classes) {
+				return false, true
+			}
+			classInfo = &chunk.Classes[classInfo.ParentIndex]
+			continue
+		}
+		if strings.EqualFold(classInfo.ParentName, "test.Test") {
+			return true, true
+		}
+		if _, _, qualified := splitQualifiedClassName(classInfo.ParentName); !qualified || vm.moduleLoader == nil {
+			return false, true
+		}
+		next, parent, ok := vm.crossModuleParentClass(classInfo)
+		if !ok {
+			return false, false
+		}
+		chunk, classInfo = next, parent
+	}
+	return false, false
 }
 
 func (vm *VM) assertThrowsOfImpl(args []runtime.Value) (runtime.Value, error) {
@@ -71,15 +110,15 @@ func (vm *VM) assertThrowsOfImpl(args []runtime.Value) (runtime.Value, error) {
 	}
 	_, err = vm.callCallable(args[0], nil)
 	if err == nil {
-		return nil, fmt.Errorf("expected callable to throw %s, but it returned normally", expectedClass)
+		return nil, runtime.AssertionFailure("expected callable to throw %s, but it returned normally", expectedClass)
 	}
 	actualClass := extractThrownErrorClass(err)
 	text := thrownErrorText(err)
 	if !vm.errorTypeMatchesClass(actualClass, expectedClass) {
-		return nil, fmt.Errorf("expected %s, got %s", expectedClass, text)
+		return nil, runtime.AssertionFailure("expected %s, got %s", expectedClass, text)
 	}
 	if expectedSub != "" && !strings.Contains(text, expectedSub) {
-		return nil, fmt.Errorf("expected error containing %q, got %q", expectedSub, text)
+		return nil, runtime.AssertionFailure("expected error containing %q, got %q", expectedSub, text)
 	}
 	return runtime.Null{}, nil
 }
@@ -166,10 +205,10 @@ func (vm *VM) assertThrowsImpl(args []runtime.Value) (runtime.Value, error) {
 	}
 	_, err := vm.callCallable(args[0], nil)
 	if err == nil {
-		return nil, fmt.Errorf("expected callable to throw, but it returned normally")
+		return nil, runtime.AssertionFailure("expected callable to throw, but it returned normally")
 	}
 	if text := thrownErrorText(err); expectedSub != "" && !strings.Contains(text, expectedSub) {
-		return nil, fmt.Errorf("expected error containing %q, got %q", expectedSub, text)
+		return nil, runtime.AssertionFailure("expected error containing %q, got %q", expectedSub, text)
 	}
 	return runtime.Null{}, nil
 }
@@ -184,8 +223,33 @@ func (vm *VM) HasInstanceMethod(instance *runtime.Instance, name string) bool {
 	if _, ok := vm.lookupMethod(classInfo, name); ok {
 		return true
 	}
+	if vm.crossModuleChainHasMethod(vm.curMod.Chunk, *classInfo, strings.ToLower(name)) {
+		return true
+	}
 	_, handled, _ := vm.callBuiltinParentMethod(classInfo, instance, name, nil)
 	return handled
+}
+
+// crossModuleChainHasMethod follows parents declared in other modules, which ParentIndex cannot reach.
+func (vm *VM) crossModuleChainHasMethod(chunk Chunk, info ClassInfo, lowered string) bool {
+	for depth := 0; depth < 64; depth++ {
+		if _, ok := info.Methods[lowered]; ok {
+			return true
+		}
+		if info.ParentIndex >= 0 {
+			if int(info.ParentIndex) >= len(chunk.Classes) {
+				return false
+			}
+			info = chunk.Classes[info.ParentIndex]
+			continue
+		}
+		next, parent, ok := vm.crossModuleParentClass(&info)
+		if !ok {
+			return false
+		}
+		chunk, info = *next, *parent
+	}
+	return false
 }
 
 // CallInstanceMethod calls a named method on instance via the VM.
@@ -327,8 +391,8 @@ func (vm *VM) RunTestClassAt(classIndex int64, tagFilter []string, methodFilter 
 		}
 		if info.ParentIndex >= 0 && int(info.ParentIndex) < len(chunk.Classes) {
 			collectMethods(chunk, chunk.Classes[info.ParentIndex])
-		} else if parentChunk, parentInfo, ok := vm.crossModuleParentClass(info); ok {
-			collectMethods(parentChunk, parentInfo)
+		} else if parentChunk, parentInfo, ok := vm.crossModuleParentClass(&info); ok {
+			collectMethods(*parentChunk, *parentInfo)
 		}
 	}
 	collectMethods(vm.chunk, classInfo)
@@ -502,27 +566,27 @@ func (vm *VM) RunTestClassAt(classIndex int64, tagFilter []string, methodFilter 
 	return runtime.DictFromEntries(entries, nil), nil
 }
 
-func (vm *VM) crossModuleParentClass(info ClassInfo) (Chunk, ClassInfo, bool) {
+func (vm *VM) crossModuleParentClass(info *ClassInfo) (*Chunk, *ClassInfo, bool) {
 	if info.ParentIndex >= 0 || vm.moduleLoader == nil {
-		return Chunk{}, ClassInfo{}, false
+		return nil, nil, false
 	}
 	module, className, ok := splitQualifiedClassName(info.ParentName)
 	if !ok {
-		return Chunk{}, ClassInfo{}, false
+		return nil, nil, false
 	}
 	if _, err := vm.moduleLoader.LoadModule(module, module); err != nil {
-		return Chunk{}, ClassInfo{}, false
+		return nil, nil, false
 	}
 	chunk, ok := vm.moduleLoader.ModuleChunk(module)
 	if !ok {
-		return Chunk{}, ClassInfo{}, false
+		return nil, nil, false
 	}
-	for _, candidate := range chunk.Classes {
-		if candidate.Name == className {
-			return chunk, candidate, true
+	for i := range chunk.Classes {
+		if chunk.Classes[i].Name == className {
+			return chunk, &chunk.Classes[i], true
 		}
 	}
-	return Chunk{}, ClassInfo{}, false
+	return nil, nil, false
 }
 
 func methodKeysInSourceOrder(chunk Chunk, info ClassInfo) []string {

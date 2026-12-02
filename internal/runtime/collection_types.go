@@ -16,8 +16,25 @@ type CollectionTyping struct {
 }
 
 type collectionType struct {
-	ref  *ast.TypeRef
-	tags []string
+	ref      *ast.TypeRef
+	fallback bool
+	tagsOnce sync.Once
+	tags     []string
+}
+
+// elementTags is computed on first use; a published ref is never mutated afterwards.
+func (t *collectionType) elementTags() []string {
+	t.tagsOnce.Do(func() {
+		t.tags = make([]string, len(t.ref.Arguments))
+		for i, arg := range t.ref.Arguments {
+			if t.fallback {
+				t.tags[i] = fallbackArgumentTag(arg)
+			} else {
+				t.tags[i] = collectionArgumentTag(arg)
+			}
+		}
+	})
+	return t.tags
 }
 
 var collectionBindingMu sync.Mutex
@@ -61,7 +78,7 @@ func collectionRef(ref *ast.TypeRef) *ast.TypeRef {
 		elem.ListAlias, elem.Nullable = false, false
 		return &ast.TypeRef{Name: "list", Nullable: ref.Nullable, Arguments: []*ast.TypeRef{&elem}}
 	}
-	switch strings.ToLower(ref.Name) {
+	switch collectionName(ref.Name) {
 	case "list", "set":
 		if len(ref.Arguments) == 1 {
 			return ref
@@ -74,6 +91,16 @@ func collectionRef(ref *ast.TypeRef) *ast.TypeRef {
 	return nil
 }
 
+// collectionName lowercases only names that could be list, set or dict.
+// Built-in names are normalised before this point, so a capitalised name is a user type.
+func collectionName(name string) string {
+	switch name {
+	case "list", "set", "dict":
+		return name
+	}
+	return ""
+}
+
 func collectionTypeShape(ref *ast.TypeRef) bool {
 	if ref == nil {
 		return false
@@ -84,7 +111,7 @@ func collectionTypeShape(ref *ast.TypeRef) bool {
 	if ref.ListAlias {
 		return true
 	}
-	switch strings.ToLower(ref.Name) {
+	switch collectionName(ref.Name) {
 	case "list", "set":
 		return len(ref.Arguments) == 1
 	case "dict":
@@ -94,7 +121,7 @@ func collectionTypeShape(ref *ast.TypeRef) bool {
 }
 
 func typeIdentity(ref *ast.TypeRef) string {
-	if strings.EqualFold(ref.Name, "callable") || strings.EqualFold(ref.Name, "function") {
+	if ref.Name == "callable" || ref.Name == "function" {
 		return "func"
 	}
 	if ref.CanonicalName != "" {
@@ -161,7 +188,7 @@ func CollectionTypeAccepts(have, want *ast.TypeRef) bool {
 		want = c
 	}
 	haveName, wantName := typeIdentity(have), typeIdentity(want)
-	if !strings.EqualFold(haveName, wantName) {
+	if !TypeNamesMatch(haveName, wantName) {
 		for _, parent := range have.Supertypes {
 			if CollectionTypeAccepts(parent, want) {
 				return true
@@ -176,7 +203,15 @@ func CollectionTypeAccepts(have, want *ast.TypeRef) bool {
 		return false
 	}
 	for i, arg := range have.Arguments {
-		if collectionRef(have) != nil {
+		if have.LooseArguments {
+			bound := arg.String()
+			if arg.Inferred {
+				bound = ""
+			}
+			if !interfaceArgumentAccepts(bound, want.Arguments[i]) {
+				return false
+			}
+		} else if collectionRef(have) != nil {
 			if !CollectionTypeAccepts(arg, want.Arguments[i]) {
 				return false
 			}
@@ -233,9 +268,35 @@ type collectionBinding struct {
 type collectionCheck struct {
 	pending   []collectionBinding
 	fallbacks []collectionBinding
-	seen      map[*CollectionTyping]*ast.TypeRef
+	index     map[*CollectionTyping]int
+	indexed   int
 	leaf      func(Value, *ast.TypeRef) bool
 	dynamic   bool
+}
+
+const collectionCheckLinearMax = 8
+
+// pendingIndex finds state's binding; bindings are replaced, never mutated, so a published ref may be shared.
+func (c *collectionCheck) pendingIndex(state *CollectionTyping) int {
+	if len(c.pending) <= collectionCheckLinearMax {
+		for i, binding := range c.pending {
+			if binding.state == state {
+				return i
+			}
+		}
+		return -1
+	}
+	if c.index == nil {
+		c.index = make(map[*CollectionTyping]int, len(c.pending))
+		c.indexed = 0
+	}
+	for ; c.indexed < len(c.pending); c.indexed++ {
+		c.index[c.pending[c.indexed].state] = c.indexed
+	}
+	if i, ok := c.index[state]; ok {
+		return i
+	}
+	return -1
 }
 
 // CheckCollectionType publishes nested guarantees only after the entire validation succeeds.
@@ -298,7 +359,7 @@ func checkCollectionBoundaries(boundaries []CollectionBoundary, leaf func(Value,
 		return true, 0
 	}
 	for {
-		combined := collectionCheck{seen: map[*CollectionTyping]*ast.TypeRef{}}
+		combined := collectionCheck{}
 		for i, boundary := range boundaries {
 			check := collectionCheck{leaf: leaf}
 			if !check.match(boundary.Value, boundary.Type) || (strict && check.dynamic) {
@@ -310,17 +371,17 @@ func checkCollectionBoundaries(boundaries []CollectionBoundary, leaf func(Value,
 				continue
 			}
 			for _, binding := range check.pending {
-				if previous, ok := combined.seen[binding.state]; ok {
+				if at := combined.pendingIndex(binding.state); at >= 0 {
+					previous := combined.pending[at].typ
 					if CollectionTypeAccepts(previous, binding.typ) {
 						continue
 					}
 					if !CollectionTypeAccepts(binding.typ, previous) {
 						return false, i
 					}
-					*previous = *binding.typ
+					combined.pending[at].typ = binding.typ
 					continue
 				}
-				combined.seen[binding.state] = binding.typ
 				combined.pending = append(combined.pending, binding)
 			}
 		}
@@ -345,29 +406,11 @@ func (c *collectionCheck) publish() bool {
 	}
 	declarations := make([]*collectionType, len(c.pending))
 	for i, binding := range c.pending {
-		tags := make([]string, len(binding.typ.Arguments))
-		for j, arg := range binding.typ.Arguments {
-			tags[j] = collectionArgumentTag(arg)
-		}
-		declarations[i] = &collectionType{binding.typ, tags}
+		declarations[i] = &collectionType{ref: binding.typ}
 	}
 	fallbacks := make([]*collectionType, len(c.fallbacks))
 	for i, binding := range c.fallbacks {
-		tags := make([]string, len(binding.typ.Arguments))
-		for j, arg := range binding.typ.Arguments {
-			tags[j] = arg.Name
-			if arg.CanonicalName != "" && arg.Operator == "" && !arg.ListAlias {
-				module, _ := SplitCanonicalTypeName(arg.CanonicalName)
-				tags[j] = IdentityTag(arg.Name, module)
-			}
-			if arg.ListAlias {
-				tags[j] = "list"
-			}
-			if arg.Nullable && !strings.HasPrefix(tags[j], "?") {
-				tags[j] = "?" + tags[j]
-			}
-		}
-		fallbacks[i] = &collectionType{binding.typ, tags}
+		fallbacks[i] = &collectionType{ref: binding.typ, fallback: true}
 	}
 
 	// Serialize publication without holding a global lock during content scans.
@@ -397,8 +440,8 @@ func (c *collectionCheck) retainFallback(value Value) {
 	if state == nil || state.declared.Load() != nil {
 		return
 	}
-	if ref := c.seen[state]; ref != nil {
-		c.fallbacks = append(c.fallbacks, collectionBinding{state, ref})
+	if at := c.pendingIndex(state); at >= 0 {
+		c.fallbacks = append(c.fallbacks, collectionBinding{state, c.pending[at].typ})
 	}
 }
 
@@ -427,12 +470,7 @@ func (c *collectionCheck) match(value Value, typ *ast.TypeRef) bool {
 	if typ.Operator == "|" {
 		previous := collectionCheck{leaf: c.leaf, dynamic: c.dynamic}
 		if len(c.pending) > 0 {
-			previous.seen = map[*CollectionTyping]*ast.TypeRef{}
-			for _, binding := range c.pending {
-				ref := *binding.typ
-				previous.pending = append(previous.pending, collectionBinding{binding.state, &ref})
-				previous.seen[binding.state] = &ref
-			}
+			previous.pending = append([]collectionBinding(nil), c.pending...)
 		}
 		if c.match(value, typ.Left) {
 			return true
@@ -465,7 +503,7 @@ func (c *collectionCheck) match(value Value, typ *ast.TypeRef) bool {
 		}
 		return c.leaf(value, typ)
 	}
-	if !strings.EqualFold(value.TypeName(), ref.Name) {
+	if !TypeNamesMatch(value.TypeName(), ref.Name) {
 		return false
 	}
 	state := collectionTyping(value)
@@ -479,39 +517,47 @@ func (c *collectionCheck) match(value Value, typ *ast.TypeRef) bool {
 			}
 			c.dynamic = true
 		}
-		if pending, ok := c.seen[state]; ok {
+		if at := c.pendingIndex(state); at >= 0 {
+			pending := c.pending[at].typ
 			if CollectionTypeAccepts(pending, ref) {
 				return true
 			}
 			if !CollectionTypeAccepts(ref, pending) {
 				return false
 			}
-			*pending = *ref
-			pending.Nullable = false
+			c.pending[at].typ = nonNullableRef(ref)
 		} else {
-			concrete := *ref
-			concrete.Nullable = false
-			if c.seen == nil {
-				c.seen = map[*CollectionTyping]*ast.TypeRef{}
-			}
-			c.seen[state] = &concrete
-			c.pending = append(c.pending, collectionBinding{state, &concrete})
+			c.pending = append(c.pending, collectionBinding{state, nonNullableRef(ref)})
 		}
 	}
 	switch v := value.(type) {
 	case *List:
+		if plainAny(ref.Arguments[0]) {
+			return true
+		}
 		for _, item := range v.Elements {
 			if !c.match(item, ref.Arguments[0]) {
 				return false
 			}
 		}
 	case Set:
+		if plainAny(ref.Arguments[0]) {
+			return true
+		}
 		for _, item := range v.Elements {
 			if !c.match(item.Value, ref.Arguments[0]) {
 				return false
 			}
 		}
 	case Dict:
+		if plainAny(ref.Arguments[1]) {
+			if plainAny(ref.Arguments[0]) {
+				return true
+			}
+			if plainString(ref.Arguments[0]) {
+				return v.HasOnlyStringKeys()
+			}
+		}
 		matched := true
 		v.ForEachEntry(func(_ string, entry DictEntry) bool {
 			matched = c.match(entry.Key, ref.Arguments[0]) && c.match(entry.Value, ref.Arguments[1])
@@ -520,6 +566,23 @@ func (c *collectionCheck) match(value Value, typ *ast.TypeRef) bool {
 		return matched
 	}
 	return true
+}
+
+func nonNullableRef(ref *ast.TypeRef) *ast.TypeRef {
+	if !ref.Nullable {
+		return ref
+	}
+	concrete := *ref
+	concrete.Nullable = false
+	return &concrete
+}
+
+func plainAny(ref *ast.TypeRef) bool {
+	return ref.Name == "any" && ref.Operator == "" && !ref.ListAlias && len(ref.Arguments) == 0
+}
+
+func plainString(ref *ast.TypeRef) bool {
+	return ref.Name == "string" && ref.Operator == "" && !ref.ListAlias && !ref.Nullable && len(ref.Arguments) == 0
 }
 
 func collectionTypeIsDynamic(ref *ast.TypeRef) bool {
@@ -590,7 +653,7 @@ func collectionElementMatches(value Value, typ *ast.TypeRef) bool {
 		}
 		if len(typ.Arguments) > 0 {
 			for class := instance.Class; class != nil; class = class.Parent {
-				if !strings.EqualFold(class.Name, bareTypeName(name)) {
+				if !TypeNamesMatch(class.Name, bareTypeName(name)) {
 					continue
 				}
 				if typ.CanonicalName != "" || strings.Contains(name, ".") {
@@ -611,18 +674,30 @@ func collectionElementMatches(value Value, typ *ast.TypeRef) bool {
 				}
 				return true
 			}
-			return false
+			module := ""
+			if typ.CanonicalName != "" || strings.Contains(name, ".") {
+				module, _ = SplitCanonicalTypeName(name)
+			}
+			return interfaceArgumentsAccept(value, module, bareTypeName(name), typ.Arguments)
 		}
 		return true
 	}
 	if enum, ok := value.(EnumVariant); ok && enum.Enum != nil {
+		module, bare := "", name
 		if typ.CanonicalName != "" || strings.Contains(name, ".") {
-			module, bare := SplitCanonicalTypeName(name)
-			return EnumMatchesExact(enum.Enum, module, bare)
+			module, bare = SplitCanonicalTypeName(name)
+			if !EnumMatchesExact(enum.Enum, module, bare) {
+				return false
+			}
+		} else if !strings.EqualFold(enum.Enum.Name, name) && !EnumImplements(enum.Enum, name) {
+			return false
 		}
-		return strings.EqualFold(enum.Enum.Name, name) || EnumImplements(enum.Enum, name)
+		if len(typ.Arguments) > 0 && !strings.EqualFold(enum.Enum.Name, bare) {
+			return interfaceArgumentsAccept(value, module, bareTypeName(bare), typ.Arguments)
+		}
+		return true
 	}
-	if strings.EqualFold(value.TypeName(), name) {
+	if TypeNamesMatch(value.TypeName(), name) {
 		return true
 	}
 
@@ -630,6 +705,31 @@ func collectionElementMatches(value Value, typ *ast.TypeRef) bool {
 		return ErrorValueIsA(err, bareTypeName(name), strings.EqualFold)
 	}
 	return ValueSatisfiesHierarchyLeaf(value, name)
+}
+
+// interfaceArgumentsAccept reports whether value implements (module, bare) with arguments matching want; an unbound argument or a wanted any matches every argument.
+func interfaceArgumentsAccept(value Value, module, bare string, want []*ast.TypeRef) bool {
+	bound, ok := InterfaceTypeArguments(value, module, bare)
+	if !ok || len(want) > len(bound) {
+		return false
+	}
+	for i, arg := range want {
+		if !interfaceArgumentAccepts(bound[i], arg) {
+			return false
+		}
+	}
+	return true
+}
+
+func interfaceArgumentAccepts(bound string, want *ast.TypeRef) bool {
+	if bound == "" || (want.Operator == "" && want.Name == "any") {
+		return true
+	}
+	if typealias.EquivalentNames(bound, want.String()) || typealias.EquivalentNames(bound, typealias.Qualified(want).String()) {
+		return true
+	}
+	ref, err := parser.ParseTypeRef(bound)
+	return err == nil && CollectionTypeAccepts(ref, want) && CollectionTypeAccepts(want, ref)
 }
 
 func collectionPrimitiveMatches(value Value, typ *ast.TypeRef) (bool, bool) {
@@ -689,10 +789,10 @@ func PreserveCollectionType(source, target Value) Value {
 func CollectionElementTypes(value Value) []string {
 	if state := collectionTyping(value); state != nil {
 		if declared := state.declared.Load(); declared != nil {
-			return declared.tags
+			return declared.elementTags()
 		}
 		if fallback := state.fallback.Load(); fallback != nil {
-			return fallback.tags
+			return fallback.elementTags()
 		}
 	}
 	switch v := value.(type) {
@@ -717,6 +817,7 @@ func NominalSupertypes(value Value, args []*ast.TypeRef) []*ast.TypeRef {
 			names = append(names, ref)
 		}
 	}
+	var argumentsOf func(*Interface) ([]string, bool)
 	seen := map[*Interface]bool{}
 	var iface func(*Interface)
 	iface = func(v *Interface) {
@@ -724,7 +825,15 @@ func NominalSupertypes(value Value, args []*ast.TypeRef) []*ast.TypeRef {
 			return
 		}
 		seen[v] = true
-		add(QualifiedTypeName(v.Module, bareTypeName(v.Name)))
+		name := QualifiedTypeName(v.Module, bareTypeName(v.Name))
+		add(name)
+		if argumentsOf != nil && len(v.TypeParameters) > 0 {
+			if bound, ok := argumentsOf(v); ok {
+				if ref := looseInterfaceSupertype(name, bound); ref != nil {
+					names = append(names, ref)
+				}
+			}
+		}
 		for _, parent := range v.Parents {
 			iface(parent)
 		}
@@ -736,6 +845,9 @@ func NominalSupertypes(value Value, args []*ast.TypeRef) []*ast.TypeRef {
 			if i < len(args) {
 				instance.TypeBindings[param] = typealias.Qualified(args[i]).String()
 			}
+		}
+		argumentsOf = func(target *Interface) ([]string, bool) {
+			return InterfaceTypeArguments(instance, target.Module, bareTypeName(target.Name))
 		}
 		for class := v; class != nil; class = class.Parent {
 			name := QualifiedTypeName(class.DeclaringModule(), class.Name)
@@ -757,8 +869,31 @@ func NominalSupertypes(value Value, args []*ast.TypeRef) []*ast.TypeRef {
 			}
 		}
 	case *Interface:
+		clause := map[string]string{}
+		for i, param := range v.TypeParameters {
+			if i < len(args) {
+				clause[param] = typealias.Qualified(args[i]).String()
+			}
+		}
+		argumentsOf = func(target *Interface) ([]string, bool) {
+			found, bindings, ok := interfaceChainBindings(v, clause, target.Module, bareTypeName(target.Name), map[*Interface]bool{})
+			if !ok {
+				return nil, false
+			}
+			out := make([]string, len(found.TypeParameters))
+			for j, param := range found.TypeParameters {
+				if bound, ok := lookupBinding(bindings, param); ok && !isTypeParameter(found.TypeParameters, bound) {
+					out[j] = bound
+				}
+			}
+			return out, true
+		}
 		iface(v)
 	case *EnumDef:
+		variant := EnumVariant{Enum: v}
+		argumentsOf = func(target *Interface) ([]string, bool) {
+			return InterfaceTypeArguments(variant, target.Module, bareTypeName(target.Name))
+		}
 		for _, implemented := range v.Interfaces() {
 			iface(implemented)
 		}
@@ -773,6 +908,41 @@ func NominalSupertypes(value Value, args []*ast.TypeRef) []*ast.TypeRef {
 		}
 	}
 	return names
+}
+
+func looseInterfaceSupertype(name string, bound []string) *ast.TypeRef {
+	ref, err := parser.ParseTypeRef(name)
+	if err != nil {
+		return nil
+	}
+	for _, arg := range bound {
+		if arg == "" {
+			ref.Arguments = append(ref.Arguments, &ast.TypeRef{Name: "any", Inferred: true})
+			continue
+		}
+		parsed, err := parser.ParseTypeRef(arg)
+		if err != nil {
+			return nil
+		}
+		ref.Arguments = append(ref.Arguments, parsed)
+	}
+	ref.LooseArguments = true
+	return ref
+}
+
+func fallbackArgumentTag(arg *ast.TypeRef) string {
+	tag := arg.Name
+	if arg.CanonicalName != "" && arg.Operator == "" && !arg.ListAlias {
+		module, _ := SplitCanonicalTypeName(arg.CanonicalName)
+		tag = IdentityTag(arg.Name, module)
+	}
+	if arg.ListAlias {
+		tag = "list"
+	}
+	if arg.Nullable && !strings.HasPrefix(tag, "?") {
+		tag = "?" + tag
+	}
+	return tag
 }
 
 func collectionArgumentTag(arg *ast.TypeRef) string {

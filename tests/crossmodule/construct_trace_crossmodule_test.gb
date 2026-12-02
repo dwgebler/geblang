@@ -14,7 +14,7 @@ func makePositional(): any {
 }
 
 func makeNamed(): any {
-    return donor.Point(z: 9);
+    return donor.Point(...{"z": 9});
 }
 
 func wrapperB(): any {
@@ -34,12 +34,12 @@ func makeZeroPositional(): any {
 }
 
 func callStaticMiss(): any {
-    return donor.Widget.sMethod(1, 2, 3);
+    return donor.Widget.sMethod(...[dyn(1), 2, 3]);
 }
 
 func callInstanceMiss(): any {
     let w = donor.Widget();
-    return w.iMethod(1, 2, 3);
+    return w.iMethod(...[dyn(1), 2, 3]);
 }
 
 func callFunctionMiss(): any {
@@ -49,94 +49,118 @@ func callFunctionMiss(): any {
 class ConstructTraceCrossModuleTest extends test.Test {
     @test
     func positionalMissHasCallerLine(): void {
+        bool thrown = false;
         try {
             makePositional();
         } catch (RuntimeError e) {
+            thrown = true;
             let frames = e.stackTrace().frames();
             this.assertEquals("makePositional", frames[0].function());
             this.assertEquals(13, frames[0].line());
             this.assertEquals("no matching overload for Point", e.message);
         }
+        this.assertTrue(thrown);
     }
 
     @test
     func namedMissHasCallerLine(): void {
+        bool thrown = false;
         try {
             makeNamed();
         } catch (RuntimeError e) {
+            thrown = true;
             let frames = e.stackTrace().frames();
             this.assertEquals("makeNamed", frames[0].function());
             this.assertEquals(17, frames[0].line());
         }
+        this.assertTrue(thrown);
     }
 
     @test
     func twoFrameMissKeepsBothCallerLines(): void {
+        bool thrown = false;
         try {
             wrapperA();
         } catch (RuntimeError e) {
+            thrown = true;
             let frames = e.stackTrace().frames();
             this.assertEquals("wrapperB", frames[0].function());
             this.assertEquals(21, frames[0].line());
             this.assertEquals("wrapperA", frames[1].function());
             this.assertEquals(25, frames[1].line());
         }
+        this.assertTrue(thrown);
     }
 
     @test
     func genericConstructorTypeMismatchHasCallerLine(): void {
+        bool thrown = false;
         try {
             makeGenericBox();
         } catch (TypeError e) {
+            thrown = true;
             let frames = e.stackTrace().frames();
             this.assertEquals("makeGenericBox", frames[0].function());
             this.assertEquals(29, frames[0].line());
         }
+        this.assertTrue(thrown);
     }
 
     @test
     func zeroCtorPositionalWordingAndLine(): void {
+        bool thrown = false;
         try {
             makeZeroPositional();
         } catch (RuntimeError e) {
+            thrown = true;
             let frames = e.stackTrace().frames();
             this.assertEquals("makeZeroPositional", frames[0].function());
             this.assertEquals(33, frames[0].line());
             this.assertEquals("Zero constructor expects no arguments", e.message);
         }
+        this.assertTrue(thrown);
     }
 
     @test
     func staticMethodMissHasCallerLine(): void {
+        bool thrown = false;
         try {
             callStaticMiss();
         } catch (RuntimeError e) {
+            thrown = true;
             let frames = e.stackTrace().frames();
             this.assertEquals("callStaticMiss", frames[0].function());
             this.assertEquals(37, frames[0].line());
         }
+        this.assertTrue(thrown);
     }
 
     @test
     func instanceMethodMissHasCallerLine(): void {
+        bool thrown = false;
         try {
             callInstanceMiss();
         } catch (RuntimeError e) {
+            thrown = true;
             let frames = e.stackTrace().frames();
             this.assertEquals("callInstanceMiss", frames[0].function());
             this.assertEquals(42, frames[0].line());
         }
+        this.assertTrue(thrown);
     }
 
     @test
     func functionArityMissHasCallerLine(): void {
+        bool thrown = false;
         try {
             callFunctionMiss();
         } catch (RuntimeError e) {
+            thrown = true;
             let frames = e.stackTrace().frames();
             this.assertEquals("callFunctionMiss", frames[0].function());
             this.assertEquals(46, frames[0].line());
         }
+        this.assertTrue(thrown);
     }
 }
 

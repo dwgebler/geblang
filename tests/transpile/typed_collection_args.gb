@@ -1,0 +1,73 @@
+import io;
+
+# An existing typed list or dict passed where a wider element type is declared.
+
+class Summary {
+    int size;
+    string first;
+
+    func Summary(list<any> xs) {
+        this.size = xs.length();
+        this.first = "${xs[0]}";
+    }
+
+    func describe(dict<string, any> d): string {
+        string out = "";
+        for (k in d.keys()) {
+            out = out + k + "=" + "${d[k]};";
+        }
+        return out;
+    }
+}
+
+func total(list<int | float> xs): float {
+    float sum = 0;
+    for (x in xs) {
+        sum = sum + (x as float);
+    }
+    return sum;
+}
+
+func count(list<any> xs): int {
+    return countAgain(xs);
+}
+
+func countAgain(list<any> xs): int {
+    return xs.length();
+}
+
+func show(list<any> xs): string {
+    io.println(xs);
+    return "${xs}";
+}
+
+func firstInner(list<any> rows): string {
+    return "${rows[0]}";
+}
+
+export func main() {
+    list<int> p = [1, 2, 3];
+    io.println(count(p));
+    p.push(4);
+    io.println(count(p));
+    io.println(p);
+
+    io.println(total(p));
+    io.println(show(p));
+
+    Summary s = Summary(p);
+    io.println("${s.size} ${s.first}");
+
+    dict<string, int> d = {"a": 1, "b": 2};
+    io.println(s.describe(d));
+    d["c"] = 3;
+    io.println(s.describe(d));
+
+    list<list<int>> grid = [[1, 2], [3]];
+    io.println(firstInner(grid));
+    io.println(grid);
+
+    list<any> view = p;
+    io.println(view.length());
+    io.println("${view}");
+}

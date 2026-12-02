@@ -239,7 +239,7 @@ func registerDatetime(r *Registry) {
 		if err != nil {
 			return nil, err
 		}
-		return instantPlus(runtime.DateTimeInstant{}, 0, ms*1_000_000), nil
+		return instantPlus(runtime.DateTimeInstant{}, ms/1000, (ms%1000)*1_000_000), nil
 	})
 	r.Register("datetime", "fromUnixNanos", func(args []runtime.Value) (runtime.Value, error) {
 		ns, err := singleInt64(args, "datetime.fromUnixNanos")

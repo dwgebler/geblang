@@ -1,0 +1,27 @@
+module bound_method_decorator_donor;
+
+export class Wrap {
+    any n;
+    int bonus;
+
+    func Wrap(any n, int bonus) {
+        this.n = n;
+        this.bonus = bonus;
+    }
+
+    func call(int x): int { return (this.n)(x) + this.bonus; }
+}
+
+export func plusOne(any next): any {
+    return Wrap(next, 1).call;
+}
+
+export class Decorated {
+    int base = 100;
+
+    @plusOne
+    func m(int x): int { return x + this.base; }
+
+    @plusOne
+    static func s(int x): int { return x * 10; }
+}

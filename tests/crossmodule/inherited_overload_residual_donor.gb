@@ -1,0 +1,22 @@
+module inherited_overload_residual_donor;
+
+export class Base {
+    func pair(float x, int y): string {
+        return "base pair";
+    }
+    func only(int x): string {
+        return "base only";
+    }
+    func part(int x): string {
+        return "base part int";
+    }
+    func part(string s): string {
+        return "base part string";
+    }
+    func one(string s): string {
+        return "base one string";
+    }
+    func one(bool b): string {
+        return "base one bool";
+    }
+}

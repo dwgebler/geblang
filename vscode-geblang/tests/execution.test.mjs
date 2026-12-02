@@ -5,7 +5,7 @@ import { transform } from 'esbuild';
 
 const source = readFileSync(new URL('../src/execution.ts', import.meta.url), 'utf8');
 const { code } = await transform(source, { loader: 'ts', format: 'esm', target: 'node18' });
-const { buildInvocation, resolveExecutablePath, toWslPath, usesWsl } = await import(
+const { buildInvocation, resolveExecutablePath, serverHostError, toWslPath, usesWsl } = await import(
     `data:text/javascript;base64,${Buffer.from(code).toString('base64')}`
 );
 
@@ -83,4 +83,13 @@ test('relative Windows output separators become Linux separators for WSL builds'
     const invocation = buildInvocation('/usr/local/bin/geblang', 'C:\\My App', 'app.main', 'build\\My App', true);
 
     assert.equal(invocation.args.at(-1), 'build/My App');
+});
+
+test('server host validation rejects empty and wildcard bind addresses', () => {
+    for (const host of ['', '  ', '0.0.0.0', '::', '[::]', '0:0:0:0:0:0:0:0', '::0', '::ffff:0.0.0.0', '::%eth0']) {
+        assert.match(serverHostError(host) ?? '', /concrete interface address/, host);
+    }
+    for (const host of ['127.0.0.1', '::1', '[::1]', 'localhost', '172.20.0.5', 'fe80::1%eth0', '::ffff:127.0.0.1']) {
+        assert.equal(serverHostError(host), undefined, host);
+    }
 });

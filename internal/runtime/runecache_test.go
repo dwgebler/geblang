@@ -52,7 +52,7 @@ func TestRuneInfoASCII(t *testing.T) {
 }
 
 func TestRuneInfoMultiByte(t *testing.T) {
-	s := "aé中z" // a=1 byte, é=2, 中=3, z=1; 4 runes
+	s := "aé中z" // a=1 byte, \u{e9}=2, \u{4e2d}=3, z=1; 4 runes
 	ri := StringRuneInfo(s)
 	if ri.ascii {
 		t.Fatal("expected non-ascii")

@@ -1,0 +1,15 @@
+module bound_return_message_donor;
+
+export interface Holder<T> {
+    func back(any x): T {
+        return x;
+    }
+}
+
+export class IntHolder implements Holder<int> {}
+
+export class Box<T> {
+    func get(any v): T {
+        return v;
+    }
+}

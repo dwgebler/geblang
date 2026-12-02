@@ -1,0 +1,14 @@
+module reflect_decorated_method_donor;
+
+export func twice(func f): func { return func(any ...args): any { return f(...args) * 2; }; }
+
+export class Box {
+    int k = 1;
+
+    /** Box doc. */
+    @twice
+    func dec(int a, int b = 3): int { return a + b + this.k; }
+
+    @twice
+    static func sdec(int a): int { return a; }
+}

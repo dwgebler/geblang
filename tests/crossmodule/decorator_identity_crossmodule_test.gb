@@ -1,0 +1,73 @@
+/**
+ * @title Imported decorators may return their target unchanged
+ * @summary A decorator imported with `from m import f` (or an alias) that
+ * returns its target keeps the declaration as written, and an imported
+ * module's class decorators run in source order with its top-level code.
+ */
+import test;
+import reflect;
+import decorator_identity_donor as donor;
+from decorator_identity_donor import post, keep, wrapOne;
+from decorator_identity_donor import keep as kept;
+
+@post("/y")
+func handler(): string { return "h"; }
+
+@kept
+func aliased(): string { return "a"; }
+
+@post("/s")
+@wrapOne
+func stacked(): string { return "s"; }
+
+@donor.keep
+func metadataOnly(): string { return "m"; }
+
+@keep
+class Box {
+    @keep
+    func Box() {}
+
+    @post("/m")
+    func two(int x): int { return x * 2; }
+
+    @kept
+    static func make(): string { return "made"; }
+}
+
+class Sub extends Box {}
+
+class Remote extends donor.Svc {
+    @keep
+    func run(): string { return "remote"; }
+}
+
+class DecoratorIdentityCrossModuleTest extends test.Test {
+    @test
+    func importedFunctionDecorators(): void {
+        this.assertEquals("h", handler());
+        this.assertEquals("a", aliased());
+        this.assertEquals("w:s", stacked());
+        this.assertEquals("m", metadataOnly());
+        this.assertEquals("/y", reflect.decorators(handler)[0]["args"][0]);
+    }
+
+    @test
+    func importedMemberDecorators(): void {
+        this.assertEquals(8, Box().two(4));
+        this.assertEquals("made", Box.make());
+        this.assertEquals(10, Sub().two(5));
+    }
+
+    @test
+    func crossModuleClasses(): void {
+        this.assertEquals("run", donor.Svc().run());
+        this.assertEquals("remote", Remote().run());
+        this.assertEquals("kept", Remote().kept());
+    }
+
+    @test
+    func donorDecoratorsRanInSourceOrder(): void {
+        this.assertEquals(["donor-start", "Svc.ctor", "Svc.run", "Svc", "donor-end"], donor.seenOrder());
+    }
+}

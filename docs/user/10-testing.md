@@ -54,6 +54,10 @@ geblang test tests/calculator_test.gb
 You can pass either a single file or a directory. Directory paths are
 walked recursively for files matching `*_test.gb`.
 
+Each test file is checked like a script before it runs: an error that
+`geblang check` or `geblang run` reports, such as a module used without an
+import, fails the file.
+
 ## Parallel test files
 
 Use `--jobs N` to run up to N files concurrently:
@@ -86,8 +90,11 @@ process; use sequential execution when profiling test execution.
 ## Assertions
 
 `test.Test` exposes a fluent set of assertion methods. Each raises an
-error with a descriptive message on failure; the runner counts the
-failure and continues to the next method.
+`AssertionError` with a descriptive message on failure; the runner counts
+the failure and continues to the next method. `AssertionError` extends
+`Error` but not `RuntimeError`, so a `catch (RuntimeError e)` around an
+assertion does not hide the failure. Usage errors such as a wrong argument
+count are still `RuntimeError`.
 
 | Method | Meaning |
 |--------|---------|
@@ -155,6 +162,36 @@ class DivideTest extends test.Test {
 }
 ```
 
+### Keep assertions out of broad catch clauses
+
+A `catch (Error e)`, `catch (AssertionError e)` or untyped `catch` also
+catches the assertion's own `AssertionError`, so an assertion inside that
+`try` can never fail the test:
+
+```gb
+# The fail() is caught by the catch clause: the test passes when it should not.
+try {
+    parse(input);
+    this.fail("expected a parse error");
+} catch (Error e) {}
+```
+
+Record the outcome inside the `try` and assert after it, or use
+`assertThrowsOf`:
+
+```gb
+let threw = false;
+try {
+    parse(input);
+} catch (ParseError e) {
+    threw = true;
+}
+this.assertTrue(threw);
+```
+
+`geblang check` reports an assertion inside such a `try` as a
+`swallowed-assertion` warning.
+
 ## Skipping a test
 
 Call `this.skip()` (optionally with a reason) to abandon the current
@@ -210,6 +247,9 @@ class DatabaseTest extends test.Test {
 
 Every `@test` method runs on a new instance of the class, constructed just
 before its `setup`, so fields set by one test are never seen by the next.
+Lifecycle hook names are matched case-insensitively: `setUp` also runs as
+`setup`. Use the canonical spellings `setup`, `teardown`, `setupClass` and
+`teardownClass` consistently.
 Tests therefore do not depend on the order they run in. `setupClass` and
 `teardownClass` run on an instance of their own; to share something they
 prepare, such as a connection opened once for the whole class, keep it in a
@@ -397,9 +437,14 @@ Tests that exercise code which writes to stdout, stderr, or reads
 from stdin can intercept those streams in-process. The capture
 helpers are in-process on both runtimes; they do not touch the real terminal.
 
+<!-- doctest:check -->
 ```gb
 import io;
 import test;
+
+func greet(string name): void {
+    io.println("Hello, ${name}");
+}
 
 class GreetTest extends test.Test {
     @test
@@ -445,6 +490,10 @@ geblang test --runtime=evaluator tests/
 A few constructs behave differently on the two backends by design, or hit a VM
 gap that is documented and temporarily accepted. Such a file may opt out of the
 VM lane with a comment naming a key:
+
+Annotation syntax only: add this comment to a real test file and record the
+same key in its divergence ledger. The elided test body is not a runnable
+test.
 
 ```gb
 # @vm-divergence: example-key

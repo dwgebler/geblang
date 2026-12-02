@@ -15,7 +15,9 @@ import (
 func (e *Evaluator) builtinModules() map[string]map[string]builtinFunc {
 	modules := e.builtinModuleTable()
 	for name, fn := range modules["io"] {
-		modules["io"][name] = unwrapStreamArgs(fn)
+		if ioHandleFunctions[name] {
+			modules["io"][name] = unwrapStreamArgs(name, fn)
+		}
 	}
 	return modules
 }
@@ -991,7 +993,7 @@ func (e *Evaluator) builtinModuleTable() map[string]map[string]builtinFunc {
 			"class":            reflectLookupRequiresEvaluator,
 			"module":           reflectLookupRequiresEvaluator,
 			"method":           e.reflectMethodBound,
-			"staticMethod":     reflectStaticMethod,
+			"staticMethod":     e.reflectStaticMethod,
 		}),
 		"log": {
 			"stdout":   e.logStdout,
@@ -1292,12 +1294,21 @@ func (e *Evaluator) builtinModuleTable() map[string]map[string]builtinFunc {
 	}
 }
 
-// unwrapStreamArgs lets io functions take a streams.IOStream wrapper in place of its handle.
-func unwrapStreamArgs(fn builtinFunc) builtinFunc {
+var ioHandleFunctions = map[string]bool{
+	"read": true, "readBytes": true, "readAll": true, "readLine": true, "readLines": true,
+	"write": true, "writeBytes": true, "writeln": true, "flush": true, "sync": true, "dataSync": true,
+	"lock": true, "tryLock": true, "unlock": true, "close": true, "seek": true, "tell": true,
+	"truncate": true, "atEnd": true, "toString": true,
+	"redirectStdout": true, "redirectStderr": true, "redirectStdin": true,
+}
+
+// unwrapStreamArgs lets handle-taking io functions take a streams.IOStream wrapper in place of its handle.
+func unwrapStreamArgs(name string, fn builtinFunc) builtinFunc {
 	return func(call *ast.CallExpression, args []runtime.Value) (runtime.Value, error) {
 		var unwrapped []runtime.Value
+		var wrappers []*runtime.Instance
 		for i, arg := range args {
-			handle, ok := streamWrapperHandle(arg)
+			wrapper, handle, ok := streamWrapperHandle(arg)
 			if !ok {
 				continue
 			}
@@ -1305,23 +1316,31 @@ func unwrapStreamArgs(fn builtinFunc) builtinFunc {
 				unwrapped = append([]runtime.Value(nil), args...)
 			}
 			unwrapped[i] = handle
+			wrappers = append(wrappers, wrapper)
 		}
 		if unwrapped != nil {
 			args = unwrapped
 		}
-		return fn(call, args)
+		result, err := fn(call, args)
+		if err == nil && name == "close" {
+			for _, wrapper := range wrappers {
+				wrapper.SetField("_closed", runtime.Bool{Value: true})
+			}
+		}
+		return result, err
 	}
 }
 
-func streamWrapperHandle(value runtime.Value) (runtime.Value, bool) {
+func streamWrapperHandle(value runtime.Value) (*runtime.Instance, runtime.Value, bool) {
 	instance, ok := value.(*runtime.Instance)
 	if !ok {
-		return nil, false
+		return nil, nil, false
 	}
 	for class := instance.Class; class != nil; class = class.Parent {
 		if class.Name == "IOStream" && (class.Module == "streams" || class.DefinitionModule == "streams") {
-			return instance.GetField("handle")
+			handle, ok := instance.GetField("handle")
+			return instance, handle, ok
 		}
 	}
-	return nil, false
+	return nil, nil, false
 }

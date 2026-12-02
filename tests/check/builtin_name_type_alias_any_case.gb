@@ -1,0 +1,6 @@
+/**
+ * @category Tests
+ * @summary geblang check MUST reject a type alias whose name matches a
+ * built-in type in a different letter case, since alias lookup ignores case.
+ */
+type Any = float;

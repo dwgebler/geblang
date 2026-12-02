@@ -27,6 +27,8 @@ type Expression interface {
 
 type Program struct {
 	Statements []Statement
+	// CaseVariantTypes marks a parsed program that writes a built-in type name in another letter case.
+	CaseVariantTypes bool
 }
 
 func (p *Program) TokenLiteral() string {
@@ -59,6 +61,8 @@ type TypeRef struct {
 	CanonicalName string
 	// Supertypes records resolved nominal ancestry for collection type comparisons.
 	Supertypes []*TypeRef
+	// LooseArguments marks an interface supertype whose Inferred (unbound) arguments match any argument.
+	LooseArguments bool
 	// Inferred marks an arrow parameter written without a type; it reads as any until inference fills it in.
 	Inferred bool
 }
@@ -88,11 +92,29 @@ func (t *TypeRef) ListForm() *TypeRef {
 	return &TypeRef{Token: t.Token, Name: "list", Nullable: t.Nullable, Arguments: []*TypeRef{&elem}}
 }
 
+// NullableForm returns a copy of t that also accepts null; a union or intersection carries the `?` on each member because the type syntax has no grouping.
+func (t *TypeRef) NullableForm() *TypeRef {
+	if t == nil {
+		return nil
+	}
+	out := *t
+	if t.Operator == "" {
+		out.Nullable = out.Nullable || out.Name != "null"
+		return &out
+	}
+	out.Nullable = false
+	out.Left, out.Right = t.Left.NullableForm(), t.Right.NullableForm()
+	return &out
+}
+
 func (t *TypeRef) String() string {
 	if t == nil {
 		return ""
 	}
 	if t.Operator != "" {
+		if t.Nullable {
+			return t.NullableForm().String()
+		}
 		return t.Left.String() + " " + t.Operator + " " + t.Right.String()
 	}
 	var out strings.Builder
@@ -373,6 +395,7 @@ type DestructuringStatement struct {
 	Keys   []string // for dict pattern: keys to extract (parallel to Names)
 	IsList bool     // true = list pattern [a,b], false = dict pattern {a,b}
 	Define bool     // true for let destructuring, false for assignment
+	Const  bool     // true for const destructuring
 	Bare   bool     // true when written without brackets (`let a, b = ...`)
 	Value  Expression
 }
@@ -386,7 +409,9 @@ func (s *DestructuringStatement) String() string {
 	}
 	joined := strings.Join(names, ", ")
 	prefix := ""
-	if s.Define {
+	if s.Const {
+		prefix = "const "
+	} else if s.Define {
 		prefix = "let "
 	}
 	if s.IsList {
@@ -483,7 +508,7 @@ func (s *WhileStatement) String() string {
 	return "while (" + s.Condition.String() + ") " + s.Body.String()
 }
 
-// DelStatement represents `del x;` — a binding terminator that
+// DelStatement represents `del x;` - a binding terminator that
 // invokes the destructor of the value bound to `x` (if its class
 // declares one) and removes the binding from the current scope.
 // Subsequent references to `x` in the same control-flow path are
@@ -604,6 +629,29 @@ type ClassStatement struct {
 func (*ClassStatement) statementNode()         {}
 func (s *ClassStatement) TokenLiteral() string { return s.Token.Literal }
 func (s *ClassStatement) String() string       { return "class " + s.Name.String() + " {...}" }
+
+// DestructorNext returns the first member declared after the destructor, or nil when the destructor is absent or last.
+func (s *ClassStatement) DestructorNext() Statement {
+	if s.Destructor == nil {
+		return nil
+	}
+	at := s.Destructor.Token
+	for _, member := range s.Members {
+		var tok token.Token
+		switch m := member.(type) {
+		case *FunctionStatement:
+			tok = m.Token
+		case *DeclarationStatement:
+			tok = m.Token
+		default:
+			continue
+		}
+		if tok.Line > at.Line || (tok.Line == at.Line && tok.Column > at.Column) {
+			return member
+		}
+	}
+	return nil
+}
 
 type Decorator struct {
 	Token     token.Token
@@ -1095,7 +1143,7 @@ type CallExpression struct {
 	// TypeArguments are the explicit generic type arguments written between
 	// the callee and the argument list, e.g. `Box<int>(...)` or
 	// `assertIs<string>("hi")`. nil when no explicit `<...>` clause is
-	// present (the call may still be a call to a generic function/class —
+	// present (the call may still be a call to a generic function/class -
 	// inference fills in the bindings).
 	TypeArguments []*TypeRef
 	Callee        Expression
@@ -1443,7 +1491,29 @@ func HasIntegerLiteralBranch(expr Expression) bool {
 	return IsIntegerLiteral(expr)
 }
 
-// IsIntegerLiteral reports whether expr is an integer literal, optionally negated, or a conditional of two.
+// HasIntegerLiteralResult is HasIntegerLiteralBranch plus match-arm values, which the native transpiler does not lower.
+func HasIntegerLiteralResult(expr Expression) bool {
+	switch e := expr.(type) {
+	case *TernaryExpression:
+		return HasIntegerLiteralResult(e.ThenExpr) || HasIntegerLiteralResult(e.ElseExpr)
+	case *InfixExpression:
+		return e.Operator == "??" && (HasIntegerLiteralResult(e.Left) || HasIntegerLiteralResult(e.Right))
+	case *MatchExpression:
+		for _, c := range e.Cases {
+			if c.Value != nil && HasIntegerLiteralResult(c.Value) {
+				return true
+			}
+		}
+		return false
+	}
+	return IsIntegerLiteral(expr)
+}
+
+// IsBranchIntegerLiteral reports an expression whose integer-literal-ness depends on the branch taken at run time.
+func IsBranchIntegerLiteral(expr Expression) bool {
+	return !IsIntegerLiteral(expr) && HasIntegerLiteralResult(expr)
+}
+
 // IsConstantDefault reports a default the bytecode compiler stores as a constant rather than evaluating per use.
 func IsConstantDefault(expr Expression) bool {
 	switch e := expr.(type) {
@@ -1472,6 +1542,7 @@ func IsConstantDefault(expr Expression) bool {
 	return false
 }
 
+// IsIntegerLiteral reports whether expr is an integer literal, optionally negated, or a conditional of two.
 func IsIntegerLiteral(expr Expression) bool {
 	switch e := expr.(type) {
 	case *PrefixExpression:

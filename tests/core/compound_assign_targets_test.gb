@@ -1,0 +1,147 @@
+/**
+ * @title Compound assignment evaluates its target once
+ * @summary Every compound operator evaluates the receiver of a field or
+ *          static-field target and the receiver and key of an index target
+ *          exactly once, in methods, constructors, static methods and
+ *          through magic accessors, and yields the stored value.
+ */
+import test;
+
+class Box {
+    int n = 1;
+    decimal m = 0.5;
+    ?int gap = null;
+    string label = "a";
+    list<int> xs = [1, 2, 3];
+    static int total = 10;
+
+    func Box() {
+        this.xs[Probe.key()] += 10;
+    }
+
+    func grow(): int {
+        return this.xs[Probe.key()] *= 2;
+    }
+
+    static func shrink(): int {
+        return Probe.cls().total -= 3;
+    }
+}
+
+class Sub extends Box {}
+
+class Recorder {
+    list<string> log = [];
+    dict<string, any> values = {"n": 10};
+    func __get(string name): any {
+        this.log.push("get " + name);
+        return this.values[name];
+    }
+    func __set(string name, any value): void {
+        this.log.push("set " + name + "=" + "${value}");
+        this.values[name] = value;
+    }
+}
+
+class Probe {
+    static int calls = 0;
+    static any held = null;
+    static func key(): int {
+        Probe.calls += 1;
+        return 1;
+    }
+    static func name(): string {
+        Probe.calls += 1;
+        return "a";
+    }
+    static func box(): any {
+        Probe.calls += 1;
+        return Probe.held;
+    }
+    static func cls(): any {
+        Probe.calls += 1;
+        return Sub;
+    }
+}
+
+class CompoundAssignTargetsTest extends test.Test {
+    @test
+    func fieldTargetsEvaluateTheReceiverOnce(): void {
+        let b = Sub();
+        Probe.held = b;
+        Probe.calls = 0;
+        Probe.box().n += 5;
+        Probe.box().m -= 0.25;
+        Probe.box().label += "b";
+        Probe.box().gap ??= 7;
+        Probe.box().gap ??= 9;
+        this.assertEquals(5, Probe.calls);
+        this.assertEquals(6, b.n);
+        this.assertEquals(0.25, b.m);
+        this.assertEquals("ab", b.label);
+        this.assertEquals(7, b.gap);
+    }
+
+    @test
+    func everyOperatorOnAnIndexTarget(): void {
+        let b = Box();
+        Probe.held = b;
+        Probe.calls = 0;
+        Probe.box().xs[Probe.key()] -= 2;
+        Probe.box().xs[Probe.key()] *= 3;
+        Probe.box().xs[Probe.key()] //= 2;
+        Probe.box().xs[Probe.key()] %= 7;
+        Probe.box().xs[Probe.key()] **= 2;
+        Probe.box().xs[Probe.key()] &= 12;
+        Probe.box().xs[Probe.key()] |= 3;
+        Probe.box().xs[Probe.key()] ^= 1;
+        Probe.box().xs[Probe.key()] <<= 2;
+        Probe.box().xs[Probe.key()] >>= 1;
+        this.assertEquals(20, Probe.calls);
+        this.assertEquals([1, 4, 3], b.xs);
+    }
+
+    @test
+    func dictKeysAndStaticTargets(): void {
+        dict<string, int> counts = {"a": 1};
+        Probe.calls = 0;
+        counts[Probe.name()] += 4;
+        Probe.cls().total += 1;
+        this.assertEquals(2, Probe.calls);
+        this.assertEquals({"a": 5}, counts);
+        this.assertEquals(11, Box.total);
+        Box.total = 10;
+    }
+
+    @test
+    func methodsAndConstructorsYieldTheStoredValue(): void {
+        Probe.calls = 0;
+        let b = Box();
+        this.assertEquals(1, Probe.calls);
+        this.assertEquals(24, b.grow());
+        this.assertEquals(7, Box.shrink());
+        this.assertEquals(3, Probe.calls);
+        let v = (b.xs[Probe.key()] += 1);
+        this.assertEquals(25, v);
+        Box.total = 10;
+    }
+
+    @test
+    func magicAccessorsReadAndWriteOnce(): void {
+        let r = Recorder();
+        Probe.held = r;
+        Probe.calls = 0;
+        Probe.box().n += 1;
+        this.assertEquals(1, Probe.calls);
+        this.assertEquals(["get n", "set n=11"], r.log);
+    }
+
+    @test
+    func nestedIndexTargetsRunSideEffectsOnce(): void {
+        let grid = [[1, 2], [3, 4]];
+        int j = 0;
+        grid[j++][j++] += 100;
+        this.assertEquals([[1, 102], [3, 4]], grid);
+        this.assertEquals(2, j);
+    }
+}

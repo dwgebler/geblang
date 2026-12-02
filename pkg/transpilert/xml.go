@@ -126,7 +126,7 @@ func xmlNodeValue(node *xmlNode) *OrderedDict[string, any] {
 	}
 	d := NewOrderedDict[string, any]()
 	d.Set("attributes", attrs)
-	d.Set("children", children)
+	d.Set("children", NewList(children))
 	d.Set("name", node.name)
 	d.Set("text", strings.TrimSpace(node.text.String()))
 	return d
@@ -179,18 +179,10 @@ func xmlWriteValue(out *bytes.Buffer, value any) {
 	out.WriteByte('>')
 }
 
-// xmlChildList normalizes the children value to []any; a list of element dicts
-// lowers to a homogeneous []*OrderedDict slice, not []any.
+// xmlChildList returns the children of any list shape as boxed values.
 func xmlChildList(v any) []any {
-	switch list := v.(type) {
-	case []any:
-		return list
-	case []*OrderedDict[string, any]:
-		out := make([]any, len(list))
-		for i, e := range list {
-			out[i] = e
-		}
-		return out
+	if list, ok := v.(AnyList); ok {
+		return list.AnyItems()
 	}
 	return nil
 }

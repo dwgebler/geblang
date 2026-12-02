@@ -1,0 +1,64 @@
+/**
+ * @title Enums call imported interface defaults
+ * @summary An enum implementing an imported interface, directly, through
+ * interface extends, or through a chain of modules, calls the inherited
+ * defaults with positional and named arguments, reflects them, and names
+ * itself in their stack frames.
+ */
+import test;
+import reflect;
+import enum_imported_defaults_base_donor as base;
+import enum_imported_defaults_mid_donor as mid;
+
+enum Local implements base.Sub {
+    A;
+
+    func kind(): string { return "L"; }
+}
+
+class EnumImportedDefaultsCrossmoduleTest extends test.Test {
+    @test
+    func callsImportedDefaults(): void {
+        this.assertEquals("typed:1:L", Local.A.typed(1));
+        this.assertEquals("sub d L", Local.A.sub());
+        this.assertEquals("typed:3:R", mid.Remote.R.typed(3));
+        this.assertEquals("mid R", mid.Remote.R.mid());
+    }
+
+    @test
+    func bindsNamedArguments(): void {
+        this.assertEquals("typed-2-L", Local.A.typed(n: 2, sep: "-"));
+        this.assertEquals("sub x L", Local.A.sub(s: "x"));
+        this.assertEquals("sub y R", mid.Remote.R.sub(s: "y"));
+        this.assertEquals(5, mid.Remote.R.own(b: 4, a: 1));
+    }
+
+    @test
+    func dispatchesFromAnotherModule(): void {
+        this.assertEquals("typed:7:L", mid.call(Local.A));
+        this.assertEquals("typed:7:R", mid.call(mid.Remote.R));
+    }
+
+    @test
+    func reflectsInheritedDefaults(): void {
+        let typed = reflect.method(Local.A, "typed");
+        this.assertEquals("<func typed>", "${typed}");
+        this.assertEquals("func", typeof(typed));
+        this.assertEquals("describes", reflect.doc(typed));
+        this.assertEquals(["n", "sep"], reflect.parameters(typed).map(func(any p): string { return p["name"]; }));
+        this.assertEquals("typed:6:L", typed(n: 6));
+        this.assertEquals("<func sub>", "${reflect.method(mid.Remote.R, "sub")}");
+        this.assertNull(reflect.method(Local.A, "missing"));
+    }
+
+    @test
+    func framesNameTheEnum(): void {
+        try {
+            Local.A.boom();
+            this.fail("expected a ValueError");
+        } catch (ValueError e) {
+            this.assertEquals("boom in L", e.message);
+            this.assertEquals("Local.boom", e.stackTrace().frames()[0].function());
+        }
+    }
+}

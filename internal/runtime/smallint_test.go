@@ -25,7 +25,7 @@ func TestSmallIntTypeProperties(t *testing.T) {
 }
 
 // TestSmallIntAndIntShareTypeName verifies that SmallInt and Int both report
-// "int" as their type name — this is the behaviour that type-checked collections
+// "int" as their type name - this is the behaviour that type-checked collections
 // and generic functions rely on.
 func TestSmallIntAndIntShareTypeName(t *testing.T) {
 	small := SmallInt{Value: 1}

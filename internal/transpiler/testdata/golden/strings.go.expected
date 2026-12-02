@@ -4,10 +4,24 @@ package main
 import (
 	"fmt"
 	"geblang/pkg/transpilert"
+	"os"
 	"strings"
 )
 
+func gbUncaught() {
+	r := recover()
+	if r == nil {
+		return
+	}
+	if e, ok := r.(*transpilert.Error); ok {
+		fmt.Fprintln(os.Stderr, e.Render())
+		os.Exit(1)
+	}
+	panic(r)
+}
+
 func main() {
+	defer gbUncaught()
 	var s string = "Hello, World!"
 	fmt.Println(transpilert.Show(int64(len([]rune(s)))))
 	fmt.Println(transpilert.Show((s == "")))
@@ -21,8 +35,8 @@ func main() {
 	fmt.Println(transpilert.Show(int64(strings.Index(s, "World"))))
 	fmt.Println(transpilert.Show(strings.TrimSpace("  spaces  ")))
 	fmt.Println(transpilert.Show(strings.Repeat("ab", int(3))))
-	parts := strings.Split("a,b,c", ",")
-	fmt.Println(transpilert.Show(int64(len(parts))))
-	fmt.Println(transpilert.Show(parts[0]))
-	fmt.Println(transpilert.Show(parts[2]))
+	parts := transpilert.StringSplit("a,b,c", ",")
+	fmt.Println(transpilert.Show(int64(parts.Len())))
+	fmt.Println(transpilert.Show(parts.At(0)))
+	fmt.Println(transpilert.Show(parts.At(2)))
 }

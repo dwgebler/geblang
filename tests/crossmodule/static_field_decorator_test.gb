@@ -1,0 +1,39 @@
+/**
+ * @title Static field decorators across modules
+ * @summary A decorated static field declared in another module runs its
+ *          decorator (resolved in its own module) for writes made by the
+ *          importer, through a qualified name, a `from` import or a local
+ *          subclass, and for writes made inside the donor; a decorator
+ *          error raises at the importer's write.
+ */
+import test;
+import static_field_decorator_donor as D;
+from static_field_decorator_donor import Counter;
+
+class LocalCounter extends Counter {}
+
+class StaticFieldDecoratorCrossmoduleTest extends test.Test {
+    @test
+    func initialiserRanInTheDonor(): void {
+        this.assertEquals(10, D.Counter.total);
+    }
+
+    @test
+    func importerWritesRunTheDonorBarrier(): void {
+        Counter.total = 5;
+        this.assertEquals(50, Counter.total);
+        D.Counter.total = 6;
+        this.assertEquals(60, D.Counter.total);
+        LocalCounter.total = 7;
+        this.assertEquals(70, Counter.total);
+        D.bumpTotal();
+        this.assertEquals(710, Counter.total);
+    }
+
+    @test
+    func donorErrorsRaiseAtTheWrite(): void {
+        Counter.total = 2;
+        this.assertThrowsOf(() => { Counter.total = 1000; }, "ValueError");
+        this.assertEquals(20, Counter.total);
+    }
+}

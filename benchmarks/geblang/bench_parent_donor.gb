@@ -1,0 +1,14 @@
+module bench_parent_donor;
+
+/* Parent class for the call_inherited_import and call_imported_method benchmarks; not a benchmark case itself. */
+export class Base {
+    int v;
+
+    func Base(int v) {
+        this.v = v;
+    }
+
+    func add(int x): int {
+        return this.v + x;
+    }
+}

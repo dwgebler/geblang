@@ -1,0 +1,29 @@
+module function_decorator_order_donor;
+
+list<string> events = ["donor-start"];
+string base = "/v1";
+
+func route(any target, string path): any {
+    events.push("route " + base + path);
+    return target;
+}
+
+export func wrap(any target): any {
+    events.push("wrap");
+    return func(): string { return "w(" + target() + ")"; };
+}
+
+string earlyCall = handler();
+
+@route("/items")
+@wrap
+export func handler(): string { return "items"; }
+
+string lateCall = handler();
+
+init {
+    events.push("donor-end");
+}
+
+export func order(): list<string> { return events; }
+export func calls(): list<string> { return [earlyCall, lateCall]; }

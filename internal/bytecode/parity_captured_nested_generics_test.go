@@ -100,14 +100,14 @@ arr: [1]
 nullableArr: null
 named: {"k": 1}
 class: 1
-wrongArr: rejected: <closure> expects T[] return, got list<string>
-wrongNested: rejected: <closure> expects dict<string, list<T>> return, got dict<string,list>
+wrongArr: rejected: <closure> expects list<int> return, got list<string>
+wrongNested: rejected: <closure> expects dict<string, list<int>> return, got dict<string,list>
 ownArr: [1]
 ownArrParam: 2
 paramList: 2
 paramWrong: rejected: <closure> expects list<int> for parameter 'xs', got list (element at index 0 is string)
 donorList: ["s"]
-donorWrong: rejected: <closure> expects list<T> return, got list<string>
+donorWrong: rejected: <closure> expects list<int> return, got list<string>
 donorParam: 1
 donorMixed: {"k": 1}
 baseMethod: ["b"]

@@ -1,0 +1,17 @@
+/**
+ * @category Tests
+ * @summary geblang check MUST flag a class whose local interface extends an
+ *          imported generic interface with `int` where the imported alias
+ *          for `Holder<string>` is the declared return type.
+ */
+import donors.generic_holder_donor as gh;
+
+interface Labelled<B> extends gh.Titled<B> {}
+
+class Local implements Labelled<int> {
+    func get(): int { return 1; }
+}
+
+func make(): gh.TextHolder {
+    return Local();
+}

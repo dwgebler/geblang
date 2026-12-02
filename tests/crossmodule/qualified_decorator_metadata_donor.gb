@@ -1,0 +1,17 @@
+module qualified_decorator_metadata_donor;
+
+list<string> calls = [];
+
+export func shout(any target): any {
+    calls.push("shout");
+    return func(any ... args): string { return "SHOUTED"; };
+}
+
+export func swap(any cls): any {
+    calls.push("swap");
+    return func(): string { return "swapped"; };
+}
+
+export func callsMade(): list<string> {
+    return calls;
+}

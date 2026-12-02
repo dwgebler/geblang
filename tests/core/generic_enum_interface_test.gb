@@ -1,0 +1,130 @@
+/**
+ * @title Enums implementing generic interfaces
+ * @summary An enum written `enum E implements Holder<int>` keeps its
+ *          implements type arguments: a `Holder<string>` declaration,
+ *          parameter, return or cast rejects it, `instanceof` and match
+ *          patterns compare the arguments, and inherited interface
+ *          defaults see `T` bound to `int`. A raw `implements Holder`
+ *          stays unbound and is accepted.
+ */
+import test;
+
+interface Holder<T> {
+    func get(): T;
+
+    func twice(): list<T> {
+        return [this.get(), this.get()];
+    }
+
+    func accepts(T value): bool {
+        return value instanceof T;
+    }
+}
+
+interface Titled<A> extends Holder<A> {}
+
+enum Digit implements Holder<int> {
+    One, Two;
+
+    func get(): int {
+        return 1;
+    }
+}
+
+enum Word implements Titled<string> {
+    Hi;
+
+    func get(): string {
+        return "hi";
+    }
+}
+
+enum Loose implements Holder {
+    Any;
+
+    func get(): any {
+        return 5;
+    }
+}
+
+type TextHolder = Holder<string>;
+
+func dyn(any v): any {
+    return v;
+}
+
+func takesText(Holder<string> h): string {
+    return h.get();
+}
+
+func asText(any v): Holder<string> {
+    return dyn(v);
+}
+
+func kind(any v): string {
+    return match (v) {
+        case Holder<string> s => "text";
+        case Holder<int> i => "int";
+        default => "other";
+    };
+}
+
+class GenericEnumInterfaceTest extends test.Test {
+    @test
+    func argumentsAreChecked(): void {
+        Holder<int> digit = Digit.One;
+        this.assertEquals(1, digit.get());
+        this.assertThrows(func(): void {
+            Holder<string> bad = dyn(Digit.One);
+        });
+        this.assertThrows(func(): void {
+            takesText(dyn(Digit.Two));
+        });
+        this.assertEquals("hi", takesText(Word.Hi));
+        this.assertThrows(func(): void {
+            asText(Digit.One);
+        });
+        this.assertThrows(func(): void {
+            TextHolder bad = dyn(Digit.One);
+        });
+        this.assertThrows(func(): void {
+            Titled<int> bad = dyn(Word.Hi);
+        });
+        this.assertThrows(func(): void {
+            let cast = dyn(Digit.One) as Holder<string>;
+        });
+        this.assertEquals(1, (dyn(Digit.One) as Holder<int>).get());
+        this.assertEquals("hi", (dyn(Word.Hi) as Holder).get());
+    }
+
+    @test
+    func rawImplementsIsUnbound(): void {
+        Holder<string> loose = dyn(Loose.Any);
+        this.assertEquals(5, loose.get());
+        this.assertEquals([5, 5], Loose.Any.twice());
+        this.assertTrue(Loose.Any instanceof Holder<int>);
+    }
+
+    @test
+    func instanceofAndMatchAgree(): void {
+        this.assertEquals([true, false], [Digit.One instanceof Holder<int>, Digit.One instanceof Holder<string>]);
+        this.assertEquals([true, false], [Word.Hi instanceof Holder<string>, Word.Hi instanceof Titled<int>]);
+        this.assertEquals([false, true], [dyn(Digit.One) instanceof TextHolder, dyn(Word.Hi) instanceof TextHolder]);
+        this.assertEquals(["int", "text", "other"], [kind(Digit.Two), kind(Word.Hi), kind(5)]);
+    }
+
+    @test
+    func defaultsSeeTheBoundArgument(): void {
+        this.assertEquals([1, 1], Digit.One.twice());
+        this.assertEquals(["hi", "hi"], Word.Hi.twice());
+        let bound = Digit.Two.twice;
+        this.assertEquals([1, 1], bound());
+        this.assertTrue(Digit.One.accepts(3));
+        this.assertThrows(func(): void {
+            Digit.One.accepts(dyn("three"));
+        });
+        this.assertThrows(func(): void {
+            Word.Hi.accepts(dyn(3));
+        });
+    }
+}

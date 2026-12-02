@@ -1,0 +1,96 @@
+/**
+ * @title collection checks over native dicts and shared containers
+ * @summary Typed collection parameters and casts accept or reject a native
+ * (reflect-built) dict exactly as before, keep its sorted key order through
+ * inserts and removals, and bind a container shared by two typed slots to
+ * the narrower type without changing the other slot's type.
+ */
+import test;
+import reflect;
+
+func reflectedTarget(int a, string b = "x"): int { return a; }
+func countAny(dict<string, any> d): int { return d.length(); }
+func countInts(dict<string, int> d): int { return d.length(); }
+func countAnyKeys(dict<any, any> d): int { return d.length(); }
+func countList(list<any> xs): int { return xs.length(); }
+func countPair(list<any> a, list<int> b): int { return a.length() + b.length(); }
+func countMaybe(?list<int> a): int { return a == null ? 0 : a.length(); }
+
+class CollectionCheckPathsTest extends test.Test {
+    @test
+    func nativeDictKeepsSortedKeysAcrossEdits(): void {
+        let p = reflect.parameters(reflectedTarget)[0] as dict<string, any>;
+        this.assertEquals("[\"class\", \"elementClass\", \"hasDefault\", \"name\", \"type\", \"variadic\"]", "${p.keys()}");
+        p["aaa"] = 1;
+        p["zzz"] = 2;
+        this.assertEquals("[\"aaa\", \"class\", \"elementClass\", \"hasDefault\", \"name\", \"type\", \"variadic\", \"zzz\"]", "${p.keys()}");
+        p.remove("name");
+        list<string> seen = [];
+        for (k, v in p) {
+            seen.push(k);
+        }
+        this.assertEquals("[\"aaa\", \"class\", \"elementClass\", \"hasDefault\", \"type\", \"variadic\", \"zzz\"]", "${seen}");
+    }
+
+    @test
+    func nativeDictParameterChecks(): void {
+        let p = reflect.parameters(reflectedTarget)[1];
+        this.assertEquals(6, countAny(p as dict<string, any>));
+        this.assertEquals(6, countAnyKeys(p as dict<string, any>));
+        string message = "";
+        try {
+            countInts(p as dict<string, any>);
+        } catch (TypeError e) {
+            message = e.message;
+        }
+        this.assertEquals("countInts expects dict<string, int> for parameter 'd', got dict (value for key class is null)", message);
+        try {
+            let bad = p as dict<string, string>;
+        } catch (TypeError e) {
+            message = e.message;
+        }
+        this.assertEquals("cannot cast dict to dict<string, string>: [\"class\"] is null, not string", message);
+    }
+
+    @test
+    func anyElementTypesStillCheckKeys(): void {
+        dict<any, any> mixed = {1: "a", "b": 2};
+        this.assertThrows(func(): void {
+            countAny(mixed);
+        });
+        this.assertEquals(2, countAnyKeys(mixed));
+        this.assertEquals(3, countList([1, "x", null]));
+    }
+
+    @test
+    func sharedContainerBindsNarrowerType(): void {
+        any inner = [1, 2];
+        this.assertEquals(4, countPair(inner, inner));
+        this.assertThrows(func(): void {
+            (inner as list<any>).push("x");
+        });
+        this.assertEquals(2, countList(["s", 1]));
+        any fresh = ["s"];
+        this.assertEquals(2, countPair(fresh, [1]));
+    }
+
+    @test
+    func nullableParameterBindsNonNullableType(): void {
+        any shared = [3];
+        this.assertEquals(1, countMaybe(shared));
+        this.assertThrows(func(): void {
+            (shared as list<any>).push("y");
+        });
+        this.assertEquals(0, countMaybe(null));
+    }
+
+    @test
+    func aliasedElementsInUnionCast(): void {
+        any once = [1];
+        any pair = [once, once];
+        this.assertEquals(2, (pair as list<list<string>|list<int>>).length());
+        this.assertThrows(func(): void {
+            (once as list<any>).push("z");
+        });
+    }
+}

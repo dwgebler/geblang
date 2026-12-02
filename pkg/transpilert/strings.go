@@ -71,7 +71,7 @@ func StringReplace(s, old, new string, count int) string {
 	return strings.Replace(s, old, new, count)
 }
 
-func StringSplit(s, sep string) []string { return strings.Split(s, sep) }
+func StringSplit(s, sep string) *List[string] { return NewList(strings.Split(s, sep)) }
 
 // StringRepeat repeats s n times (negative n yields empty).
 func StringRepeat(s string, n int) string {
@@ -91,23 +91,23 @@ func StringReverse(s string) string {
 }
 
 // StringChars returns each code point as a single-rune string.
-func StringChars(s string) []string {
+func StringChars(s string) *List[string] {
 	r := []rune(s)
 	out := make([]string, len(r))
 	for i, c := range r {
 		out[i] = string(c)
 	}
-	return out
+	return NewList(out)
 }
 
 // StringCodePoints returns the Unicode code point of each rune.
-func StringCodePoints(s string) []int64 {
+func StringCodePoints(s string) *List[int64] {
 	r := []rune(s)
 	out := make([]int64, len(r))
 	for i, c := range r {
 		out[i] = int64(c)
 	}
-	return out
+	return NewList(out)
 }
 
 // StringSlice extracts code points from start up to (not including) end, with
@@ -210,7 +210,9 @@ func StringIsBlank(s string) bool { return strings.TrimSpace(s) == "" }
 
 // StringLines splits on \n and \r\n; a trailing newline yields no final empty
 // element, and the empty string yields no lines.
-func StringLines(s string) []string {
+func StringLines(s string) *List[string] { return NewList(stringLines(s)) }
+
+func stringLines(s string) []string {
 	if s == "" {
 		return []string{}
 	}

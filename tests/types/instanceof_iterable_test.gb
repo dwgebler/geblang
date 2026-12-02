@@ -1,0 +1,95 @@
+/**
+ * @title instanceof iterable
+ * @summary `instanceof iterable`, match type patterns and `as iterable` accept
+ * exactly the values an `iterable` parameter accepts: anything a for-in loop
+ * can walk, including user classes with `__iter` or `__next`.
+ */
+import test;
+import instanceof_iterable_donor as donor;
+
+class Bag {
+    func __iter(): any { return [1, 2]; }
+}
+
+class SubBag extends Bag {}
+
+class LocalTicks extends donor.Ticks {}
+
+class Plain {}
+
+func steps(): generator<int> {
+    yield 1;
+    yield 2;
+}
+
+func accepts(iterable xs): bool { return true; }
+
+func kind(any v): string {
+    return match (v) {
+        case string s => "string";
+        case iterable it => "iterable";
+        default => "other";
+    };
+}
+
+func walked(any v): int {
+    int n = 0;
+    if (v instanceof iterable) {
+        for (x in v) {
+            n += 1;
+        }
+    }
+    return n;
+}
+
+func boundCheck<T>(any v): bool { return v instanceof T; }
+
+class InstanceofIterableTest extends test.Test {
+    @test
+    func matchesWhatTheParameterAccepts(): void {
+        list<any> values = [[1], {1}, {"a": 1}, "s", 1..3, steps(), Bag(), SubBag(), donor.Pages(), donor.Ticks(), LocalTicks()];
+        for (v in values) {
+            this.assertTrue(v instanceof iterable);
+            this.assertTrue(accepts(v));
+        }
+        list<any> others = [1, 2.5, true, Plain(), func(): int { return 1; }];
+        for (v in others) {
+            this.assertFalse(v instanceof iterable);
+            this.assertThrows(func(): void { accepts(v); });
+        }
+        this.assertFalse(null instanceof iterable);
+        this.assertTrue(null instanceof ?iterable);
+    }
+
+    @test
+    func crossModuleAndGenericTargets(): void {
+        this.assertTrue(donor.isIterable(Bag()));
+        this.assertTrue(donor.isIterable([1]));
+        this.assertFalse(donor.isIterable(Plain()));
+        this.assertTrue(boundCheck<iterable>(SubBag()));
+        this.assertFalse(boundCheck<iterable>(3));
+    }
+
+    @test
+    func elementTypedTargets(): void {
+        this.assertTrue([1, 2] instanceof iterable<int>);
+        this.assertFalse(["a"] instanceof iterable<int>);
+        this.assertTrue(steps() instanceof iterable<int>);
+        this.assertTrue(3 instanceof iterable | int);
+        this.assertTrue([1] instanceof iterable & list);
+    }
+
+    @test
+    func matchPatternsNarrowingAndCasts(): void {
+        this.assertEquals("iterable", kind([1]));
+        this.assertEquals("string", kind("x"));
+        this.assertEquals("iterable", kind(donor.Pages()));
+        this.assertEquals("other", kind(3));
+        this.assertEquals(2, walked(Bag()));
+        this.assertEquals(2, walked(LocalTicks()));
+        this.assertEquals(0, walked(7));
+        this.assertEquals("list", "${typeof([1] as iterable)}");
+        this.assertEquals("Bag", "${typeof(Bag() as iterable)}");
+        this.assertThrows(func(): void { let x = 3 as iterable; });
+    }
+}

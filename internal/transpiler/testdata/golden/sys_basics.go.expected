@@ -16,5 +16,5 @@ func main() {
 	fmt.Println(transpilert.Show((int64(len([]rune(transpilert.SysHostname()))) > 0)))
 	env := transpilert.SysEnviron()
 	fmt.Println(transpilert.Show(func() bool { _, __ok := env.Get("GB_TRANSPILE_TEST"); return __ok }()))
-	fmt.Println(transpilert.Show(func() string { __v, _ := env.Get("GB_TRANSPILE_TEST"); return __v }()))
+	fmt.Println(transpilert.Show(env.GetAny("GB_TRANSPILE_TEST")))
 }

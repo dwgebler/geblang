@@ -2,6 +2,23 @@ package transpilert
 
 import "testing"
 
+func TestDateTimeFromUnixMillisNoOverflow(t *testing.T) {
+	big := DateTimeFromUnixMillis(9223372036854775807)
+	if big.Unix != 9223372036854775 || big.Nanos != 807000000 {
+		t.Errorf("max: %d %d", big.Unix, big.Nanos)
+	}
+	small := DateTimeFromUnixMillis(-9223372036854775808)
+	if small.Unix != -9223372036854776 || small.Nanos != 192000000 {
+		t.Errorf("min: %d %d", small.Unix, small.Nanos)
+	}
+	if got := DateTimeFromUnixMillis(9300000000000).ToString(); got != "2264-09-14T21:20:00Z" {
+		t.Errorf("past 2262: %q", got)
+	}
+	if got := DateTimeFromUnixMillis(-1500).ToString(); got != "1969-12-31T23:59:58.5Z" {
+		t.Errorf("negative: %q", got)
+	}
+}
+
 func TestDateTimeInstantAccessors(t *testing.T) {
 	a := NewDateTimeInstant(int64(1700000000))
 	if a.ToString() != "2023-11-14T22:13:20Z" {

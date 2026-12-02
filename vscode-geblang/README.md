@@ -71,8 +71,9 @@ Check the toolchain the extension found with **Geblang: Run Doctor**.
 WSL TCP launches in extension 1.7.2 require Geblang 1.47.1 or later for
 the `--host` option. TCP servers bind to loopback by default; if WSL localhost
 forwarding is disabled, set `geblang.serverHost` to the WSL interface address
-reachable from Windows. Remote clients are unauthenticated, so use a trusted
-interface or tunnel.
+reachable from Windows. Wildcard addresses such as `0.0.0.0` or `::` are
+rejected and the servers are not launched. Remote clients are unauthenticated,
+so use a trusted interface or tunnel.
 
 Use Geblang 1.42.0 or later for image drawing, text and fonts, barcode generation
 and durable jobs. Their completion, hover and signature help come from the
@@ -132,7 +133,7 @@ arguments or the working directory, add a launch configuration:
 |---------|---------|-------------|
 | `geblang.executablePath` | `"geblang"` | Path to the `geblang` executable. |
 | `geblang.executionMode` | `"auto"` | `auto`, `native` or `wsl`. `auto` runs natively except for Linux/WSL paths on Windows. |
-| `geblang.serverHost` | `"127.0.0.1"` | Bind address for WSL LSP/DAP TCP servers. Use the WSL interface address when localhost forwarding is disabled; remote clients are unauthenticated. |
+| `geblang.serverHost` | `"127.0.0.1"` | Bind address for WSL LSP/DAP TCP servers. Use the WSL interface address when localhost forwarding is disabled; wildcard addresses are rejected; remote clients are unauthenticated. |
 | `geblang.format.clean` | `false` | Format with `geblang fmt --clean`: drop redundant parentheses and flatten multi-line chains. |
 | `geblang.gebweb.executablePath` | `"gebweb"` | Path to the `gebweb` CLI used by the Gebweb commands. |
 | `geblang.gebweb.templateDirs` | `["templates"]` | Folders, relative to a Gebweb project's `geblang.yaml`, whose `.html` files open as Gebweb templates. |

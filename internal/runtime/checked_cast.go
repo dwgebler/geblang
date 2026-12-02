@@ -64,12 +64,20 @@ func MatchesCheckedCast(value Value, typ *ast.TypeRef, match func(Value, *ast.Ty
 			return valid
 		}
 	case *Instance:
-		if dot := strings.LastIndexByte(typ.Name, '.'); dot > 0 && !InstanceClassMatchesExact(v.Class, typ.Name[:dot], typ.Name[dot+1:]) {
+		qualified := typ.Name
+		// An import alias (`bx.Box`) names its module through the canonical spelling.
+		if typ.CanonicalName != "" && strings.Contains(typ.Name, ".") {
+			qualified = typ.CanonicalName
+		}
+		if dot := strings.LastIndexByte(qualified, '.'); dot > 0 && !InstanceClassMatchesExact(v.Class, qualified[:dot], qualified[dot+1:]) {
 			return false
 		}
 	}
 	return match(value, typ)
 }
+
+// CastHasQualifiedType reports whether typ names a module-qualified type anywhere, which needs the strict nominal walk.
+func CastHasQualifiedType(typ *ast.TypeRef) bool { return castHasQualifiedType(typ) }
 
 func castHasQualifiedType(typ *ast.TypeRef) bool {
 	if typ == nil {

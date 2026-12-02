@@ -68,6 +68,12 @@ func (e *Evaluator) evalReflectLookupCall(call *ast.CallExpression, env *runtime
 	}
 	targetName, ok := args[0].(runtime.String)
 	if !ok {
+		if name == "class" {
+			return nil, fmt.Errorf("reflect.class expects class, instance, or name string, got %s", args[0].TypeName())
+		}
+		if name == "function" {
+			return nil, fmt.Errorf("reflect.function expects function, got %s", args[0].TypeName())
+		}
 		return nil, fmt.Errorf("reflect.%s argument must be a %s value or name string", name, name)
 	}
 	value, ok, err := e.reflectLookupValue(targetName.Value, env)
@@ -163,7 +169,7 @@ func (e *Evaluator) reflectLookupValue(name string, env *runtime.Environment) (r
 		if !ok {
 			return nil, false, fmt.Errorf("reflect lookup %q: %s is not a module", name, moduleName)
 		}
-		value, ok := module.Exports[exportName]
+		value, ok := module.Export(exportName)
 		return value, ok, nil
 	}
 	value, ok := env.Get(name)
@@ -265,25 +271,21 @@ func dirValue(value runtime.Value) []string {
 		}
 	case *runtime.Class:
 		seen := map[string]bool{}
+		methods := map[string]string{}
 		for class := value; class != nil; class = class.Parent {
 			for _, field := range class.Fields {
 				seen[field.Name] = true
 			}
-			for name := range class.Methods {
-				seen[name] = true
-			}
-			for name := range class.StaticMethods {
-				seen[name] = true
-			}
-			for name := range class.StaticValues {
+			addDeclaredNames(methods, class.Methods)
+			addDeclaredNames(methods, class.StaticMethods)
+			for name := range class.StaticValuesSnapshot() {
 				seen[name] = true
 			}
 		}
-		for name := range seen {
-			names = append(names, name)
-		}
+		names = mergeDirNames(seen, methods)
 	case *runtime.Instance:
 		seen := map[string]bool{}
+		methods := map[string]string{}
 		for name := range value.Fields {
 			seen[name] = true
 		}
@@ -291,12 +293,18 @@ func dirValue(value runtime.Value) []string {
 			for _, field := range class.Fields {
 				seen[field.Name] = true
 			}
-			for name := range class.Methods {
-				seen[name] = true
-			}
+			addDeclaredNames(methods, class.Methods)
 		}
-		for name := range seen {
-			names = append(names, name)
+		names = mergeDirNames(seen, methods)
+	case *runtime.EnumDef:
+		methods := map[string]string{}
+		addDeclaredNames(methods, value.Methods)
+		names = mergeDirNames(dirNameSet(runtime.EnumBuiltinMemberNames(value, false)), methods)
+	case runtime.EnumVariant:
+		if value.Enum != nil {
+			methods := map[string]string{}
+			addDeclaredNames(methods, value.Enum.Methods)
+			names = mergeDirNames(dirNameSet(runtime.EnumBuiltinMemberNames(value.Enum, true)), methods)
 		}
 	case runtime.Dict:
 		names = primitiveMethodNamesFor("dict")
@@ -404,7 +412,7 @@ func (e *Evaluator) reflectHasDecorator(call *ast.CallExpression, args []runtime
 	}
 	if overloaded, ok := args[0].(runtime.OverloadedFunction); ok {
 		for _, overload := range overloaded.Overloads {
-			if hasDecorator(overload.Decorators, name.Value) {
+			if hasExactDecorator(overload.Decorators, name.Value) {
 				return runtime.Bool{Value: true}, nil
 			}
 		}
@@ -414,7 +422,16 @@ func (e *Evaluator) reflectHasDecorator(call *ast.CallExpression, args []runtime
 	if err != nil {
 		return nil, err
 	}
-	return runtime.Bool{Value: hasDecorator(decorators, name.Value)}, nil
+	return runtime.Bool{Value: hasExactDecorator(decorators, name.Value)}, nil
+}
+
+func hasExactDecorator(decorators []ast.Decorator, name string) bool {
+	for _, decorator := range decorators {
+		if decorator.Name != nil && decorator.Name.Value == name {
+			return true
+		}
+	}
+	return false
 }
 
 func (e *Evaluator) reflectDecorator(call *ast.CallExpression, args []runtime.Value) (runtime.Value, error) {
@@ -429,7 +446,7 @@ func (e *Evaluator) reflectDecorator(call *ast.CallExpression, args []runtime.Va
 		for overloadIndex, overload := range overloaded.Overloads {
 			target := reflectFunctionTarget(overload)
 			for position, decorator := range overload.Decorators {
-				if strings.EqualFold(decorator.Name.Value, name.Value) {
+				if decorator.Name.Value == name.Value {
 					return e.decoratorValue(decorator, target, position, overloadIndex, reflectDeclaringEnv(overload))
 				}
 			}
@@ -441,7 +458,7 @@ func (e *Evaluator) reflectDecorator(call *ast.CallExpression, args []runtime.Va
 		return nil, err
 	}
 	for position, decorator := range decorators {
-		if strings.EqualFold(decorator.Name.Value, name.Value) {
+		if decorator.Name.Value == name.Value {
 			return e.decoratorValue(decorator, target, position, 0, env)
 		}
 	}
@@ -751,11 +768,11 @@ func (e *Evaluator) reflectOwnFields(call *ast.CallExpression, args []runtime.Va
 			fd := map[string]runtime.DictEntry{}
 			putDict(fd, "name", runtime.String{Value: field.Name})
 			putDict(fd, "type", runtime.String{Value: typeRefToString(field.Type)})
-			nullable := false
-			if field.Type != nil {
-				nullable = field.Type.Nullable
+			declared := field.CheckType
+			if declared == nil {
+				declared = field.Type
 			}
-			putDict(fd, "nullable", runtime.Bool{Value: nullable})
+			putDict(fd, "nullable", runtime.Bool{Value: runtime.DeclaresNull(declared)})
 			putDict(fd, "hasDefault", runtime.Bool{Value: field.Default != nil})
 			if field.Doc == "" {
 				putDict(fd, "doc", runtime.Null{})
@@ -815,6 +832,11 @@ func typeRefToString(t *ast.TypeRef) string {
 }
 
 func reflectMethods(call *ast.CallExpression, args []runtime.Value) (runtime.Value, error) {
+	if len(args) == 1 {
+		if variant, ok := args[0].(runtime.EnumVariant); ok && variant.Enum != nil {
+			args = []runtime.Value{variant.Enum}
+		}
+	}
 	metadata, err := reflectClassMetadataValue(call, args)
 	if err != nil {
 		return nil, err
@@ -1112,12 +1134,12 @@ func reflectInterfaceParents(call *ast.CallExpression, args []runtime.Value) (ru
 }
 
 func classMetadataFromEnum(enum *runtime.EnumDef) runtime.ClassMetadata {
-	md := runtime.ClassMetadata{Name: enum.Name, Module: enum.Module}
-	for name := range enum.Methods {
-		md.Methods = append(md.Methods, name)
+	methods := map[string]string{}
+	for name, overloads := range enum.Methods {
+		methods[name] = reflectedFunctionName(name, overloads)
 	}
+	md := runtime.ClassMetadata{Name: enum.Name, Module: enum.Module, Methods: sortedStringMapValues(methods)}
 	md.Interfaces = append(md.Interfaces, enum.Implements...)
-	sort.Strings(md.Methods)
 	sort.Strings(md.Interfaces)
 	return md
 }
@@ -1259,6 +1281,34 @@ func classMetadataFromBytecodeClass(class runtime.BytecodeClass) runtime.ClassMe
 	return metadata
 }
 
+// addDeclaredNames records each method's declared spelling under its lowered key; the first (most derived) wins.
+func addDeclaredNames(into map[string]string, methods map[string][]runtime.Function) {
+	for key, overloads := range methods {
+		if _, ok := into[key]; !ok {
+			into[key] = reflectedFunctionName(key, overloads)
+		}
+	}
+}
+
+func dirNameSet(names []string) map[string]bool {
+	set := make(map[string]bool, len(names))
+	for _, name := range names {
+		set[name] = true
+	}
+	return set
+}
+
+func mergeDirNames(seen map[string]bool, methods map[string]string) []string {
+	for _, name := range methods {
+		seen[name] = true
+	}
+	names := make([]string, 0, len(seen))
+	for name := range seen {
+		names = append(names, name)
+	}
+	return names
+}
+
 func reflectedFunctionName(fallback string, overloads []runtime.Function) string {
 	if len(overloads) > 0 && overloads[0].Name != "" {
 		return overloads[0].Name
@@ -1299,29 +1349,6 @@ func reflectedMethodOverloads(class *runtime.Class, name string) []runtime.Funct
 	return nil
 }
 
-func reflectMethod(call *ast.CallExpression, args []runtime.Value) (runtime.Value, error) {
-	if len(args) != 2 {
-		return nil, fmt.Errorf("%s expects class or instance and method name", call.Callee.String())
-	}
-	instance, bound := args[0].(*runtime.Instance)
-	class, err := reflectClassArg(call, args[0])
-	if err != nil {
-		return nil, err
-	}
-	name, ok := args[1].(runtime.String)
-	if !ok {
-		return nil, fmt.Errorf("%s method name must be string", call.Callee.String())
-	}
-	overloads := reflectedMethodOverloads(class, name.Value)
-	if len(overloads) == 0 {
-		return runtime.Null{}, nil
-	}
-	if bound {
-		return boundReflectMethodFunction(class.Name+"."+name.Value, overloads, instance, nil), nil
-	}
-	return reflectFunctionValue(name.Value, overloads), nil
-}
-
 // reflectMethodBound is the evaluator-bound variant. It captures the live
 // Evaluator so the returned bound method runs against the same module
 // loader / state instead of a fresh stub Evaluator that can't resolve
@@ -1330,6 +1357,23 @@ func (e *Evaluator) reflectMethodBound(call *ast.CallExpression, args []runtime.
 	if len(args) != 2 {
 		return nil, fmt.Errorf("%s expects class or instance and method name", call.Callee.String())
 	}
+	if variant, ok := args[0].(runtime.EnumVariant); ok {
+		name, ok := args[1].(runtime.String)
+		if !ok {
+			return nil, fmt.Errorf("%s method name must be string", call.Callee.String())
+		}
+		if method, found := e.lookupEnumMethod(variant.Enum, name.Value); found {
+			return enumMethodValue(method, variant, name.Value), nil
+		}
+		return runtime.Null{}, nil
+	}
+	if enum, ok := args[0].(*runtime.EnumDef); ok {
+		name, ok := args[1].(runtime.String)
+		if !ok {
+			return nil, fmt.Errorf("%s method name must be string", call.Callee.String())
+		}
+		return e.unboundEnumMethodFunction(enum, name.Value), nil
+	}
 	instance, bound := args[0].(*runtime.Instance)
 	class, err := reflectClassArg(call, args[0])
 	if err != nil {
@@ -1339,14 +1383,111 @@ func (e *Evaluator) reflectMethodBound(call *ast.CallExpression, args []runtime.
 	if !ok {
 		return nil, fmt.Errorf("%s method name must be string", call.Callee.String())
 	}
+	if strings.HasPrefix(name.Value, "~") {
+		return e.reflectDestructor(class, instance, name.Value), nil
+	}
 	overloads := reflectedMethodOverloads(class, name.Value)
 	if len(overloads) == 0 {
 		return runtime.Null{}, nil
 	}
 	if bound {
-		return boundReflectMethodFunction(class.Name+"."+name.Value, overloads, instance, e), nil
+		return boundReflectMethodFunction(class.Name+"."+declaredMemberName(overloads, name.Value), lookupMethodOverloads(class, name.Value), instance, e), nil
 	}
-	return reflectFunctionValue(name.Value, overloads), nil
+	method := overloads[0]
+	if len(overloads) > 1 {
+		method = withoutDefinitionPosition(method)
+	}
+	return e.unboundReflectMethodFunction(class, name.Value, method), nil
+}
+
+// withoutDefinitionPosition marks a value standing for an overload set, which has no single declaration to report.
+func withoutDefinitionPosition(fn runtime.Function) runtime.Function {
+	fn.DefinitionLine, fn.DefinitionColumn = 0, 0
+	return fn
+}
+
+// reflectDestructor describes the class's own destructor, bound to instance or, for a class, taking the receiver first.
+func (e *Evaluator) reflectDestructor(class *runtime.Class, instance *runtime.Instance, name string) runtime.Value {
+	if class.Destructor == nil || !strings.EqualFold(class.Destructor.Name, name) {
+		return runtime.Null{}
+	}
+	dtor := *class.Destructor
+	fn := dtor
+	fn.Bound, fn.Async, fn.IsGenerator = nil, false, false
+	fn.Identity = runtime.NewFunctionIdentity()
+	if instance != nil {
+		fn.Native = func(_ *runtime.Instance, args []runtime.Value) (runtime.Value, error) {
+			if len(args) > 0 {
+				return nil, fmt.Errorf("%s.%s expects at most 0 arguments, got %d", class.Name, dtor.Name, len(args))
+			}
+			return e.applyFunctionWithThis(dtor, nil, instance)
+		}
+		return fn
+	}
+	fn.ReceiverFirst = true
+	fn.Native = func(_ *runtime.Instance, args []runtime.Value) (runtime.Value, error) {
+		receiver, err := unboundMethodReceiver(class.DeclaringModule(), class.Name, dtor.Name, args)
+		if err != nil {
+			return nil, err
+		}
+		if len(args) > 1 {
+			return nil, fmt.Errorf("%s.%s expects at most 0 arguments, got %d", class.Name, dtor.Name, len(args)-1)
+		}
+		return e.applyFunctionWithThis(dtor, nil, receiver)
+	}
+	return fn
+}
+
+// unboundReflectMethodFunction keeps the method's own metadata but takes the receiver as its first argument and dispatches on it.
+func (e *Evaluator) unboundReflectMethodFunction(class *runtime.Class, name string, method runtime.Function) runtime.Function {
+	fn := method
+	fn.Bound, fn.Async, fn.IsGenerator, fn.ReceiverFirst = nil, false, false, true
+	fn.UnboundClass = class
+	fn.Identity = runtime.NewFunctionIdentity()
+	fn.Native = func(_ *runtime.Instance, args []runtime.Value) (runtime.Value, error) {
+		receiver, err := unboundMethodReceiver(class.DeclaringModule(), class.Name, name, args)
+		if err != nil {
+			return nil, err
+		}
+		boundMethod := boundReflectMethodFunction(class.Name+"."+name, lookupMethodOverloads(receiver.Class, name), receiver, e)
+		return e.applyFunction(boundMethod, args[1:])
+	}
+	return fn
+}
+
+// unboundEnumMethodFunction is an enum method reflected from its enum: the variant is passed before the declared parameters.
+func (e *Evaluator) unboundEnumMethodFunction(enum *runtime.EnumDef, name string) runtime.Value {
+	overloads := enum.Methods[strings.ToLower(name)]
+	if len(overloads) == 0 {
+		return runtime.Null{}
+	}
+	fn := overloads[0]
+	if len(overloads) > 1 {
+		fn = withoutDefinitionPosition(fn)
+	}
+	declared := declaredMemberName(overloads, name)
+	fn.Bound, fn.Async, fn.IsGenerator, fn.ReceiverFirst, fn.ForwardThis = nil, false, false, true, false
+	fn.Identity = runtime.NewFunctionIdentity()
+	fn.Native = func(_ *runtime.Instance, args []runtime.Value) (runtime.Value, error) {
+		if len(args) > 0 {
+			if variant, ok := args[0].(runtime.EnumVariant); ok && runtime.SameEnumDef(variant.Enum, enum) {
+				return e.evalMethodCall(variant, declared, args[1:])
+			}
+		}
+		return nil, native.UnboundEnumReceiverError(enum.Name, declared, args)
+	}
+	return fn
+}
+
+func unboundMethodReceiver(module, className, method string, args []runtime.Value) (*runtime.Instance, error) {
+	got := "no arguments"
+	if len(args) > 0 {
+		if receiver, ok := args[0].(*runtime.Instance); ok && receiver != nil && runtime.InstanceClassMatchesExact(receiver.Class, module, className) {
+			return receiver, nil
+		}
+		got = args[0].TypeName()
+	}
+	return nil, runtime.ClassifiedError{Class: "TypeError", Message: fmt.Sprintf("%s.%s expects a %s instance as its first argument, got %s", className, method, className, got)}
 }
 
 func boundReflectMethodFunction(label string, overloads []runtime.Function, instance *runtime.Instance, host *Evaluator) runtime.Function {
@@ -1354,11 +1495,20 @@ func boundReflectMethodFunction(label string, overloads []runtime.Function, inst
 	if len(overloads) > 0 {
 		metadataSource = overloads[0]
 	}
+	if len(overloads) > 1 {
+		metadataSource = withoutDefinitionPosition(metadataSource)
+	}
+	returnType := metadataSource.ReturnType
+	if metadataSource.OriginalEnv != nil {
+		returnType = metadataSource.OriginalReturnType
+	}
 	return runtime.Function{
 		Bound:            &runtime.BoundMethod{Label: label, Overloads: overloads, Instance: instance},
 		Name:             metadataSource.Name,
-		Parameters:       append([]ast.Parameter(nil), metadataSource.Parameters...),
-		ReturnType:       metadataSource.ReturnType,
+		OwnerClass:       metadataSource.OwnerClass,
+		Doc:              metadataSource.Doc,
+		Parameters:       append([]ast.Parameter(nil), metadataSource.CallParameters()...),
+		ReturnType:       returnType,
 		Decorators:       append([]ast.Decorator(nil), metadataSource.Decorators...),
 		Target:           reflectFunctionTarget(metadataSource),
 		Async:            metadataSource.Async,
@@ -1380,11 +1530,37 @@ func boundReflectMethodFunction(label string, overloads []runtime.Function, inst
 	}
 }
 
+// overloadSetMethodValue is the value of an overloaded method name; each call selects the overload as a direct call would.
+func (e *Evaluator) overloadSetMethodValue(label string, overloads []runtime.Function, instance *runtime.Instance) runtime.Function {
+	fn := boundReflectMethodFunction(label, overloads, instance, e)
+	fn.Async = false
+	if instance != nil {
+		fn.Identity = runtime.NewFunctionIdentity()
+		return fn
+	}
+	// Static values have no receiver, so repeated reads of one overload set compare identical, as a single static does.
+	key := strings.Builder{}
+	key.WriteString("static-overloads:")
+	for _, overload := range overloads {
+		switch {
+		case overload.Body != nil:
+			fmt.Fprintf(&key, "%p,", overload.Body)
+		case overload.Identity != nil:
+			fmt.Fprintf(&key, "%p,", overload.Identity)
+		default:
+			fn.Identity = runtime.NewFunctionIdentity()
+			return fn
+		}
+	}
+	fn.Identity = runtime.StableFunctionIdentity(key.String())
+	return fn
+}
+
 func evaluatorForNativeMethod(fn runtime.Function) *Evaluator {
 	return &Evaluator{stdout: io.Discard, maxCallDepth: DefaultMaxCallDepth}
 }
 
-func reflectStaticMethod(call *ast.CallExpression, args []runtime.Value) (runtime.Value, error) {
+func (e *Evaluator) reflectStaticMethod(call *ast.CallExpression, args []runtime.Value) (runtime.Value, error) {
 	if len(args) != 2 {
 		return nil, fmt.Errorf("%s expects class and static method name", call.Callee.String())
 	}
@@ -1396,13 +1572,25 @@ func reflectStaticMethod(call *ast.CallExpression, args []runtime.Value) (runtim
 	if !ok {
 		return nil, fmt.Errorf("%s static method name must be string", call.Callee.String())
 	}
-	key := strings.ToLower(name.Value)
-	for owner := class; owner != nil; owner = owner.Parent {
-		if overloads, ok := owner.StaticMethods[key]; ok {
-			return reflectFunctionValue(name.Value, overloads), nil
-		}
+	overloads := lookupStaticMethodOverloads(class, name.Value)
+	if len(overloads) == 0 {
+		return runtime.Null{}, nil
 	}
-	return runtime.Null{}, nil
+	if len(overloads) == 1 {
+		return overloads[0], nil
+	}
+	fn := e.overloadSetMethodValue(class.Name+"."+declaredMemberName(overloads, name.Value), overloads, nil)
+	// Distinct from the Class.name member value, as on the VM.
+	fn.Identity = runtime.StableFunctionIdentity(fmt.Sprintf("reflect:%p", fn.Identity))
+	return fn, nil
+}
+
+// declaredMemberName spells a case-insensitively looked-up member as declared.
+func declaredMemberName(overloads []runtime.Function, name string) string {
+	if len(overloads) > 0 && strings.EqualFold(overloads[0].Name, name) {
+		return overloads[0].Name
+	}
+	return name
 }
 
 func reflectClassArg(call *ast.CallExpression, value runtime.Value) (*runtime.Class, error) {
@@ -1522,7 +1710,7 @@ func optionalDecoratorName(call *ast.CallExpression, args []runtime.Value) (stri
 func (e *Evaluator) decoratorListValue(decorators []ast.Decorator, target string, filter string, env *runtime.Environment) (runtime.Value, error) {
 	values := make([]runtime.Value, 0, len(decorators))
 	for position, decorator := range decorators {
-		if filter != "" && !strings.EqualFold(decorator.Name.Value, filter) {
+		if filter != "" && decorator.Name.Value != filter {
 			continue
 		}
 		value, err := e.decoratorValue(decorator, target, position, 0, env)
@@ -1539,7 +1727,7 @@ func (e *Evaluator) overloadedDecoratorListValue(overloaded runtime.OverloadedFu
 	for overloadIndex, overload := range overloaded.Overloads {
 		target := reflectFunctionTarget(overload)
 		for position, decorator := range overload.Decorators {
-			if filter != "" && !strings.EqualFold(decorator.Name.Value, filter) {
+			if filter != "" && decorator.Name.Value != filter {
 				continue
 			}
 			value, err := e.decoratorValue(decorator, target, position, overloadIndex, reflectDeclaringEnv(overload))
@@ -1698,6 +1886,11 @@ func (e *Evaluator) decoratorArgValue(decoratorName string, expr ast.Expression,
 		default:
 			return nil, fmt.Errorf("unsupported literal %v", expr.Value)
 		}
+	case *ast.PrefixExpression:
+		if ast.InvalidDecoratorArgument(expr) == nil {
+			return e.evalExpression(expr, runtime.NewEnvironment())
+		}
+		return nil, fmt.Errorf("unsupported decorator argument expression %s", expr.String())
 	case *ast.ListLiteral:
 		values := make([]runtime.Value, 0, len(expr.Elements))
 		for _, element := range expr.Elements {

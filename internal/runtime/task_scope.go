@@ -69,6 +69,14 @@ func AwaitTask(t *Task) TaskResult {
 	}
 }
 
+// AwaitPlainValue is the cancellation check for awaiting a value that is not a task.
+func AwaitPlainValue() error {
+	if current := CurrentTask(); current != nil && current.Cancelled() {
+		return ErrTaskCancelled
+	}
+	return nil
+}
+
 // AwaitAll returns every task's value in order, or the first error to occur, cancelling the unfinished tasks.
 func AwaitAll(tasks []*Task) ([]Value, error) {
 	finished := make(chan int, len(tasks))

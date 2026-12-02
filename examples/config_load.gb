@@ -1,0 +1,20 @@
+import config;
+import io;
+import path;
+
+let root = io.tempDir("config-example-*");
+defer io.remove(root);
+io.writeText(path.join(root, "settings.json"), '{"server":{"host":"file"}}');
+io.writeText(path.join(root, "local.toml"), "[server]\nport = 8081\n");
+io.writeText(path.join(root, "site.yaml"), "server:\n  host: yaml\n");
+io.writeText(path.join(root, ".env"), "APP_PORT=8082\n");
+
+let settings = config.load({
+    "baseDir": root,
+    "defaults": {"server": {"host": "localhost", "port": 8080}},
+    "files": [{"path": "settings.json"}, {"path": "local.toml"}, {"path": "site.yaml"}],
+    "dotenvFiles": [".env"],
+    "env": {"server.port": {"name": "APP_PORT", "type": "int"}},
+});
+io.println(settings.get("server.host"));
+io.println(settings.get("server.port"));

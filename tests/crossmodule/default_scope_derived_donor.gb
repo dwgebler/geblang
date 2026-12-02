@@ -1,0 +1,16 @@
+module default_scope_derived_donor;
+
+import default_scope_base_donor as base;
+
+string tag = "derived";
+
+export interface Labeled extends base.Named {
+    func label(): string { return tag + "/" + this.name(); }
+}
+
+export enum Color implements Labeled {
+    Red,
+    Green
+}
+
+export class Mid implements Labeled {}

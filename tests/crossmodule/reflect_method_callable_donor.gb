@@ -1,0 +1,11 @@
+module reflect_method_callable_donor;
+
+export interface Greeter {
+    /** greets */
+    func greet(string who = "you"): string { return "hi " + who; }
+}
+
+export class Base implements Greeter {
+    /** adds */
+    func add(int a, int b = 2): int { return a + b; }
+}

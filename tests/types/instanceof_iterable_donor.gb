@@ -1,0 +1,16 @@
+module instanceof_iterable_donor;
+
+export class Pages {
+    func __iter(): any { return [1, 2]; }
+}
+
+export class Ticks {
+    int n = 0;
+    func __next(): any {
+        this.n += 1;
+        return this.n;
+    }
+    func __done(): bool { return this.n >= 2; }
+}
+
+export func isIterable(any v): bool { return v instanceof iterable; }

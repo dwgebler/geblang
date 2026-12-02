@@ -46,9 +46,15 @@ func netJoinHostPort(call *ast.CallExpression, args []runtime.Value) (runtime.Va
 	if !ok {
 		return nil, fmt.Errorf("%s host must be string", call.Callee.String())
 	}
+	if n, isInt := native.AsInt64(args[1]); isInt {
+		if n < 0 || n > 65535 {
+			return nil, fmt.Errorf("%s port %d is out of range 0-65535", call.Callee.String(), n)
+		}
+		return runtime.String{Value: net.JoinHostPort(host.Value, strconv.FormatInt(n, 10))}, nil
+	}
 	port, ok := args[1].(runtime.String)
 	if !ok {
-		return nil, fmt.Errorf("%s port must be string", call.Callee.String())
+		return nil, fmt.Errorf("%s port must be int or string", call.Callee.String())
 	}
 	return runtime.String{Value: net.JoinHostPort(host.Value, port.Value)}, nil
 }
@@ -479,6 +485,10 @@ func (e *Evaluator) netServe(call *ast.CallExpression, args []runtime.Value) (ru
 	if err != nil {
 		return nil, err
 	}
+	idleTimeout, err := parseNetIdleTimeout(optsArg, call.Callee.String())
+	if err != nil {
+		return nil, err
+	}
 	addr := net.JoinHostPort(host.Value, strconv.FormatInt(port, 10))
 	listener, err := net.Listen("tcp", addr)
 	if err != nil {
@@ -493,7 +503,8 @@ func (e *Evaluator) netServe(call *ast.CallExpression, args []runtime.Value) (ru
 	server.wg.Add(1)
 	go func() {
 		defer server.wg.Done()
-		acceptLoop(listener, func(handlerConn net.Conn) {
+		acceptLoop(listener, func(accepted net.Conn) {
+			handlerConn := withIdleTimeout(accepted, idleTimeout)
 			if pool != nil && !pool.IsUnbounded() {
 				if err := pool.Acquire(context.Background()); err != nil {
 					_ = handlerConn.Close()

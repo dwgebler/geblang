@@ -60,14 +60,14 @@ export func upgradeWithHeaders(any handler, dict<string, any> headers): dict<str
     return response;
 }
 
-## Connects to a WebSocket URL.
-export func connect(string url): Connection {
-    return Connection(websocket.connect(url));
+## Connects to a WebSocket URL. opts: maxMessageBytes, idleTimeoutMs, writeTimeoutMs, pingIntervalMs.
+export func connect(string url, dict<string, any> opts = {}): Connection {
+    return Connection(websocket.connect(url, {}, opts));
 }
 
-## Connects to a WebSocket URL with request headers.
-export func connectWithHeaders(string url, dict<string, any> headers): Connection {
-    return Connection(websocket.connect(url, headers));
+## Connects to a WebSocket URL with request headers and the same opts as connect.
+export func connectWithHeaders(string url, dict<string, any> headers, dict<string, any> opts = {}): Connection {
+    return Connection(websocket.connect(url, headers, opts));
 }
 
 ## Sends a text message.

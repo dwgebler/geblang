@@ -48,7 +48,7 @@ func newVMWithCapacities(chunk Chunk, stdout io.Writer, caps vmCapacities) *VM {
 		vm := &VM{chunk: chunk, stdout: stdout, globals: make([]runtime.VMValue, globalSize), dirtyGlobals: make([]bool, globalSize), localsStack: make([]runtime.VMValue, 0, localsCap), stack: initialStack, maxCallDepth: DefaultMaxCallDepth, frames: make([]callFrame, 0, caps.frames), defers: initialDefers, classIndex: meta.classIndex, natives: native.NewBuiltinRegistry(), nativeCache: make([]native.Function, len(chunk.Constants)), decoratedFuncs: map[int64]runtime.Value{}, decoratedClasses: map[int64]runtime.Value{}, rawFunctionCalls: map[int64]bool{}, methodReceiverFuncs: map[int64]bool{}, interfaceFallbacks: map[int64]map[string]crossModuleDefault{}, interfaceExtraFields: map[int64][]extraField{}, typeSpecCache: map[string]vmTypeSpec{}, runInlineExitDepth: -1}
 		vm.typeAssertSpecs = meta.typeAssertSpecs
 		vm.requiresCallSitePolymorphism = meta.requiresCallSitePolymorphism
-		vm.curMod = &ModuleContext{Chunk: chunk, classIndex: meta.classIndex}
+		vm.curMod = &ModuleContext{Chunk: chunk, classIndex: meta.classIndex, overloads: meta.overloads}
 		vm.curGlobals = vm.globals
 		vm.instanceInvokerFn = vm.invokeInstanceMethod
 		vm.classDeserializerFn = vm.deserializeIntoClass
@@ -58,7 +58,7 @@ func newVMWithCapacities(chunk Chunk, stdout io.Writer, caps vmCapacities) *VM {
 	// Detach Functions so per-VM metadata mutations don't race concurrent VMs sharing the chunk.
 	chunk.Functions = append([]FunctionInfo(nil), chunk.Functions...)
 	vm := &VM{chunk: chunk, stdout: stdout, globals: make([]runtime.VMValue, globalSize), dirtyGlobals: make([]bool, globalSize), localsStack: make([]runtime.VMValue, 0, localsCap), stack: initialStack, maxCallDepth: DefaultMaxCallDepth, frames: make([]callFrame, 0, caps.frames), defers: initialDefers, classIndex: classIndex, natives: native.NewBuiltinRegistry(), nativeCache: make([]native.Function, len(chunk.Constants)), decoratedFuncs: map[int64]runtime.Value{}, decoratedClasses: map[int64]runtime.Value{}, rawFunctionCalls: map[int64]bool{}, methodReceiverFuncs: map[int64]bool{}, interfaceFallbacks: map[int64]map[string]crossModuleDefault{}, interfaceExtraFields: map[int64][]extraField{}, typeSpecCache: map[string]vmTypeSpec{}, runInlineExitDepth: -1}
-	vm.curMod = &ModuleContext{Chunk: chunk, classIndex: classIndex}
+	vm.curMod = &ModuleContext{Chunk: chunk, classIndex: classIndex, overloads: buildOverloadTable(chunk.Classes, chunk.Functions)}
 	vm.curGlobals = vm.globals
 	vm.prepareFunctionTypeMetadata()
 	vm.instanceInvokerFn = vm.invokeInstanceMethod
@@ -261,12 +261,28 @@ func (vm *VM) Cleanup() error {
 				continue
 			}
 			inst.Destroyed = true
-			if _, err := vm.CallFunctionRaw(classInfo.DestructorIndex, []runtime.Value{inst}); err != nil {
+			if _, err := vm.CallDestructor(classInfo.DestructorIndex, inst, false); err != nil {
 				fmt.Fprintln(vm.destructorStderr(), runtime.RenderDestructorFailure(inst.Class.Name, destructorFailure(err)))
 			}
 		}
 	}
 	return nil
+}
+
+// CallDestructor runs a class destructor on instance, through its decorators when it has any.
+func (vm *VM) CallDestructor(index int64, instance *runtime.Instance, inline bool) (runtime.Value, error) {
+	if index >= 0 && int(index) < len(vm.curMod.Chunk.Functions) && len(vm.curMod.Chunk.Functions[index].Decorators) > 0 {
+		if err := vm.ensureCallableDecorators(); err != nil {
+			return nil, err
+		}
+		if decorated, ok := vm.decoratedFuncs[index]; ok {
+			return vm.callDecoratedMethod(index, decorated, nil, instance)
+		}
+	}
+	if inline {
+		return vm.callBytecodeInline(index, []runtime.Value{instance})
+	}
+	return vm.CallFunctionRaw(index, []runtime.Value{instance})
 }
 
 // EnableDestructibleLocking guards this VM's destructible list so a caller==nil cross-module adoption from another goroutine is race-free; used on the entry VM.
@@ -358,7 +374,7 @@ func (vm *VM) RestoreGlobals(globals []runtime.Value) {
 		vm.globals = make([]runtime.VMValue, len(globals))
 	}
 	vm.curGlobals = vm.globals
-	vm.globalsStamp = 0
+	vm.globalsStamp, vm.adoptedStamp = 0, 0
 	for i, v := range globals {
 		vm.globals[i] = runtime.VMValueFromValue(v)
 	}
@@ -378,9 +394,21 @@ func (vm *VM) PersistDirtyGlobals(dst []runtime.VMValue) {
 	}
 	for _, i := range vm.dirtySlots {
 		if i < n {
-			dst[i] = vm.globals[i]
+			dst[i] = detachedGlobal(vm.globals[i])
 		}
 	}
+}
+
+// PersistDirtyGlobalsKeeping is PersistDirtyGlobals for dst named by current; when this VM adopted exactly those contents it ends up holding dst's new contents, named next, so its next adopt can skip the copy.
+func (vm *VM) PersistDirtyGlobalsKeeping(dst []runtime.VMValue, current, next uint64) {
+	vm.PersistDirtyGlobals(dst)
+	if current == 0 || vm.adoptedStamp != current || len(vm.globals) != len(dst) || vm.bridgeActive.Load() {
+		return
+	}
+	for _, i := range vm.dirtySlots {
+		vm.globals[i] = dst[i]
+	}
+	vm.globalsStamp, vm.adoptedStamp = next, next
 }
 
 // MergeDirtyGlobalsFrom writes back only the global slots worker reassigned, so unrelated slots are never overwritten with a stale snapshot.
@@ -395,10 +423,18 @@ func (vm *VM) mergeDirtyGlobalsLocked(worker *VM) {
 		if i >= len(worker.globals) || i >= len(vm.globals) {
 			continue
 		}
-		vm.globals[i] = worker.globals[i]
+		vm.globals[i] = detachedGlobal(worker.globals[i])
 		vm.globalsStamp = 0
 		vm.markGlobalDirtyLocked(i)
 	}
+}
+
+// detachedGlobal materialises a string accumulator so a written-back slot never shares the writer's mutable buffer.
+func detachedGlobal(value runtime.VMValue) runtime.VMValue {
+	if acc, ok := value.Boxed.(*runtime.StringAccumulator); ok && value.Kind == runtime.VMKindBoxed {
+		return runtime.VMValue{Kind: runtime.VMKindBoxed, Boxed: acc.Materialize()}
+	}
+	return value
 }
 
 type globalsTarget struct {
@@ -408,8 +444,13 @@ type globalsTarget struct {
 
 // EndActivation marks this VM's current call as over, so writes still in flight for it go further up the chain.
 func (vm *VM) EndActivation() {
+	// Targets are captured only after MarkBridgeActive, so without it no write-back can be merging into this activation.
+	if !vm.bridgeActive.Load() {
+		vm.activation.Add(1)
+		return
+	}
 	vm.globalsMu.Lock()
-	vm.activation++
+	vm.activation.Add(1)
 	vm.globalsMu.Unlock()
 }
 
@@ -424,7 +465,7 @@ func (vm *VM) writeBackTargets() writeBackTargets {
 	for h, steps := vm, 0; h != nil && steps < 64; h, steps = h.globalsOwner, steps+1 {
 		h.MarkBridgeActive()
 		h.globalsMu.Lock()
-		out.chain = append(out.chain, globalsTarget{vm: h, activation: h.activation})
+		out.chain = append(out.chain, globalsTarget{vm: h, activation: h.activation.Load()})
 		h.globalsMu.Unlock()
 		if h.isolatedGlobals {
 			out.isolated = true
@@ -447,7 +488,7 @@ func (worker *VM) writeBackGlobals() {
 	}
 	for _, t := range worker.writeBackChain {
 		t.vm.globalsMu.Lock()
-		if t.vm.activation == t.activation {
+		if t.vm.activation.Load() == t.activation {
 			t.vm.mergeDirtyGlobalsLocked(worker)
 			t.vm.globalsMu.Unlock()
 			return
@@ -508,18 +549,30 @@ func (vm *VM) RestoreGlobalsVM(globals []runtime.VMValue) {
 	}
 	copy(vm.globals, globals)
 	vm.curGlobals = vm.globals
-	vm.globalsStamp = 0
+	vm.globalsStamp, vm.adoptedStamp = 0, 0
 }
 
 // AdoptGlobalsVM is RestoreGlobalsVM for a source whose contents are named by stamp; it skips the copy when this VM already holds them.
 func (vm *VM) AdoptGlobalsVM(globals []runtime.VMValue, stamp uint64) {
 	vm.adoptGlobals(globals, stamp)
+	vm.classDeclTracking = false
+}
+
+// AdoptStampedGlobals is AdoptGlobalsVM for a VM already holding the contents stamp names; false means the caller must copy them.
+func (vm *VM) AdoptStampedGlobals(stamp uint64) bool {
+	if stamp == 0 || vm.globalsStamp != stamp {
+		return false
+	}
+	vm.adoptedStamp = stamp
+	vm.classDeclTracking = false
+	return true
 }
 
 // ClearGlobals drops every global, including ones a pooled VM kept across reuse.
 func (vm *VM) ClearGlobals() {
 	clear(vm.globals)
-	vm.globalsStamp = 0
+	vm.globalsStamp, vm.adoptedStamp = 0, 0
+	vm.classDeclTracking = false
 }
 
 var globalsStamps atomic.Uint64
@@ -537,10 +590,11 @@ func (vm *VM) stampGlobalsLocked() uint64 {
 
 func (vm *VM) adoptGlobals(globals []runtime.VMValue, stamp uint64) {
 	if stamp != 0 && vm.globalsStamp == stamp && len(vm.globals) == len(globals) {
+		vm.adoptedStamp = stamp
 		return
 	}
 	vm.restoreGlobalsVM(globals)
-	vm.globalsStamp = stamp
+	vm.globalsStamp, vm.adoptedStamp = stamp, stamp
 }
 
 // CopyGlobalsTo hands this VM's globals to a worker VM without boxing them into runtime.Values.
@@ -548,6 +602,10 @@ func (vm *VM) CopyGlobalsTo(dst *VM) {
 	vm.globalsMu.Lock()
 	dst.adoptGlobals(vm.globals, vm.stampGlobalsLocked())
 	vm.globalsMu.Unlock()
+	vm.decoratorMu.Lock()
+	dst.classDeclTracking = vm.classDeclTracking
+	dst.decoratingClasses = snapshotDecoratingClasses(vm.decoratingClasses)
+	vm.decoratorMu.Unlock()
 }
 
 // restoreGlobalsVM is the VM-internal fast path used when one VM hands
@@ -556,7 +614,7 @@ func (vm *VM) CopyGlobalsTo(dst *VM) {
 func (vm *VM) restoreGlobalsVM(globals []runtime.VMValue) {
 	vm.globals = append(vm.globals[:0], globals...)
 	vm.curGlobals = vm.globals
-	vm.globalsStamp = 0
+	vm.globalsStamp, vm.adoptedStamp = 0, 0
 }
 
 func (vm *VM) FunctionDecoratorState() FunctionDecoratorState {
@@ -565,7 +623,14 @@ func (vm *VM) FunctionDecoratorState() FunctionDecoratorState {
 		decoratedClasses:    copyRuntimeValueMap(vm.decoratedClasses),
 		applied:             vm.decoratorsApplied,
 		methodReceiverFuncs: copyBoolMap(vm.methodReceiverFuncs),
+		pending:             copyBoolMap(vm.pendingDecorations),
 	}
+}
+
+// AsApplied marks the state as already decorated so a VM restoring it never runs decorators itself.
+func (state FunctionDecoratorState) AsApplied() FunctionDecoratorState {
+	state.applied = true
+	return state
 }
 
 func (vm *VM) RestoreFunctionDecoratorState(state FunctionDecoratorState) {
@@ -585,6 +650,11 @@ func (vm *VM) RestoreFunctionDecoratorState(state FunctionDecoratorState) {
 		vm.methodReceiverFuncs = copyBoolMap(state.methodReceiverFuncs)
 	} else {
 		vm.methodReceiverFuncs = nil
+	}
+	if len(state.pending) > 0 {
+		vm.pendingDecorations = copyBoolMap(state.pending)
+	} else {
+		vm.pendingDecorations = nil
 	}
 }
 
@@ -613,6 +683,17 @@ func (vm *VM) InterfaceFallbackState() InterfaceFallbackState {
 	return InterfaceFallbackState{fallbacks: fallbacks, extraFields: extras}
 }
 
+// LiveInterfaceFallbackState is InterfaceFallbackState for a worker on another goroutine; workers share the cached copy read-only.
+func (vm *VM) LiveInterfaceFallbackState() InterfaceFallbackState {
+	vm.decoratorMu.Lock()
+	defer vm.decoratorMu.Unlock()
+	if vm.ifaceSnapshot == nil {
+		state := vm.InterfaceFallbackState()
+		vm.ifaceSnapshot = &state
+	}
+	return *vm.ifaceSnapshot
+}
+
 func (vm *VM) RestoreInterfaceFallbackState(state InterfaceFallbackState) {
 	if state.fallbacks != nil {
 		vm.interfaceFallbacks = state.fallbacks
@@ -632,6 +713,9 @@ func (vm *VM) ResetForReuse() { vm.resetForReuse() }
 func (vm *VM) Recyclable() bool { return vm.escapedRefs.Load() == 0 }
 
 func (vm *VM) resetForReuse() {
+	if len(vm.leases) > 0 {
+		vm.releaseLeases()
+	}
 	vm.strAppend.Reset()
 	// A stamped copy is kept so the next borrow of this VM can skip recopying the same globals.
 	if vm.globalsStamp == 0 {
@@ -694,18 +778,25 @@ func (vm *VM) resetForReuse() {
 	vm.pendingTypeBindings = nil
 	vm.pendingCallTypeArgs = nil
 	vm.forwardThis = nil
+	vm.forwardOwner = receiverOwner{}
 	vm.generatorExecution = false
 	vm.generatorYield = nil
 	vm.generatorDone = nil
 	// nil, not a fresh map: the loader path overwrites these via RestoreInterfaceFallbackState and the wrapper-callVM path only reads them; only class-definition (load) writes them, never a pooled worker.
 	vm.interfaceFallbacks = nil
 	vm.interfaceExtraFields = nil
-	vm.bridgeActive.Store(false)
-	vm.escapedRefs.Store(0)
+	// Loads first: a plain atomic load is far cheaper than a store, and these are nearly always already clear.
+	if vm.bridgeActive.Load() {
+		vm.bridgeActive.Store(false)
+	}
+	if vm.escapedRefs.Load() != 0 {
+		vm.escapedRefs.Store(0)
+	}
 	vm.reentryHost = nil
 	vm.profileParent = nil
 	vm.reentryActive = false
 	vm.reentryDepth = 0
+	vm.reentrySaved = vm.reentrySaved[:0]
 	vm.curMod.Chunk = vm.chunk
 }
 
@@ -857,8 +948,25 @@ func (vm *VM) ReentryHost() *VM        { return vm.reentryHost }
 func (vm *VM) SetReentryHost(h *VM)    { vm.reentryHost = h }
 func (vm *VM) ReentryActive() bool     { return vm.reentryActive }
 func (vm *VM) SetReentryActive(b bool) { vm.reentryActive = b }
-func (vm *VM) IncReentryDepth()        { vm.reentryDepth++ }
-func (vm *VM) DecReentryDepth() int    { vm.reentryDepth--; return vm.reentryDepth }
+
+// IncReentryDepth re-enters a borrowed worker for caller, which carries the innermost decorated-call receiver.
+func (vm *VM) IncReentryDepth(caller *VM) {
+	vm.reentryDepth++
+	vm.reentrySaved = append(vm.reentrySaved, forwardState{this: vm.forwardThis, owner: vm.forwardOwner})
+	if caller != nil && caller != vm && caller.forwardThis != nil {
+		vm.forwardThis, vm.forwardOwner = caller.forwardThis, caller.forwardOwner
+	}
+}
+
+func (vm *VM) DecReentryDepth() int {
+	vm.reentryDepth--
+	if n := len(vm.reentrySaved); n > 0 {
+		saved := vm.reentrySaved[n-1]
+		vm.reentrySaved = vm.reentrySaved[:n-1]
+		vm.forwardThis, vm.forwardOwner = saved.this, saved.owner
+	}
+	return vm.reentryDepth
+}
 
 // activeReentryHost returns the nearest borrowed-active worker reachable from vm (vm itself when active), the host a bridged callback re-enters through.
 func (vm *VM) activeReentryHost() *VM {

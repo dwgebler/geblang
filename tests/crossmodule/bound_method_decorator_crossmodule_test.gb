@@ -1,0 +1,45 @@
+/**
+ * @title A bound method decorator keeps its own receiver across modules
+ * @summary A method decorator that returns a bound method value runs that
+ *          method on its own instance, whichever module declares the
+ *          decorator, the wrapper class or the decorated class.
+ */
+import test;
+import reflect;
+import bound_method_decorator_donor as donor;
+from bound_method_decorator_donor import plusOne;
+
+class Local {
+    int base = 1;
+
+    @plusOne
+    func m(int x): int { return x + this.base; }
+
+    @plusOne
+    static func s(int x): int { return x * 2; }
+}
+
+class LocalKid extends Local {}
+
+class DonorKid extends donor.Decorated {}
+
+class BoundMethodDecoratorCrossmoduleTest extends test.Test {
+    @test
+    func importedDecoratorOnLocalClass(): void {
+        this.assertEquals(7, Local().m(5));
+        this.assertEquals(7, LocalKid().m(5));
+        this.assertEquals(11, Local.s(5));
+        let mv = LocalKid().m;
+        this.assertEquals(7, mv(5));
+        this.assertEquals(7, reflect.method(Local(), "m")(5));
+    }
+
+    @test
+    func decoratedClassInTheDonor(): void {
+        this.assertEquals(106, donor.Decorated().m(5));
+        this.assertEquals(106, DonorKid().m(5));
+        this.assertEquals(51, donor.Decorated.s(5));
+        let mv = DonorKid().m;
+        this.assertEquals(106, mv(5));
+    }
+}

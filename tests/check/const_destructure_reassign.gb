@@ -1,0 +1,9 @@
+/**
+ * @category Tests
+ * @summary Reassigning a name bound by a const destructuring is a compile error.
+ */
+func first(): int {
+    const [a, b] = [1, 2];
+    a += b;
+    return a;
+}

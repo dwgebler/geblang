@@ -1,0 +1,68 @@
+/**
+ * @title Interface defaults reach subclasses across several modules
+ * @summary A class extending an imported class that implements an interface
+ *          from a third module inherits its defaults through method calls,
+ *          named arguments, method values and reflect.method; errors name
+ *          the class that implements the interface.
+ */
+import test;
+import reflect;
+import multihop_default_iface_donor as iface;
+import multihop_default_mid_donor as mid;
+
+class Here implements iface.Doer {}
+
+class ViaSub implements mid.SubDoer {}
+
+class Child extends mid.MidDoer {}
+
+class GrandChild extends Child {}
+
+class FromRemote extends mid.RemoteChild {}
+
+class MultihopInterfaceDefaultCrossmoduleTest extends test.Test {
+    func rejects(func f, string message): void {
+        try {
+            f();
+            this.fail("expected a TypeError");
+        } catch (TypeError e) {
+            this.assertEquals(message, e.message);
+        }
+    }
+
+    @test
+    func methodCallsFollowTheWholeChain(): void {
+        this.assertEquals("typed 1", Child().typed(1));
+        this.assertEquals("typed 2", GrandChild().typed(2));
+        this.assertEquals("typed 3", FromRemote().typed(3));
+        this.rejects(func(): any { return Child().typed("x"); }, "MidDoer.typed expects int for parameter 'v', got string");
+        this.rejects(func(): any { return FromRemote().typed("x"); }, "Remote.typed expects int for parameter 'v', got string");
+    }
+
+    @test
+    func namedArgumentsReachImportedDefaults(): void {
+        this.assertEquals("named 1 5", Here().named(b: 5, a: 1));
+        this.assertEquals("named 1 2", Child().named(a: 1));
+        this.assertEquals("named 8 9", FromRemote().named(b: 9, a: 8));
+    }
+
+    @test
+    func methodValuesOfImportedDefaults(): void {
+        for (any m in [Here().typed, ViaSub().typed, Child().typed, mid.Remote().typed, FromRemote().typed]) {
+            this.assertEquals("typed 1", m(1));
+        }
+        let typed = ViaSub().typed;
+        this.rejects(func(): any { return typed("bad"); }, "ViaSub.typed expects int for parameter 'v', got string");
+        let named = Child().named;
+        this.assertEquals("named 1 7", named(b: 7, a: 1));
+        this.assertEquals(["typed 1", "typed 2"], [1, 2].map(Child().typed));
+    }
+
+    @test
+    func reflectMethodFindsImportedDefaults(): void {
+        let r = reflect.method(Child(), "typed");
+        this.assertTrue(r != null);
+        this.assertEquals("typed 4", r(4));
+        this.assertTrue(reflect.method(FromRemote(), "named") != null);
+    }
+}

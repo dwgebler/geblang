@@ -1,0 +1,30 @@
+module import_write_rule_donor;
+
+export class Box {
+    int n = 0;
+}
+
+export int total = 0;
+export list<int> items = [];
+export dict<string, int> counts = {};
+export set<int> tags = [] as set;
+export Box box = Box();
+
+export func reset(): void {
+    total = 0;
+    items = [];
+    counts = {};
+    tags = [] as set;
+    box = Box();
+}
+
+export func size(): int { return items.length(); }
+export func countOf(string key): int { return counts[key] ?? -1; }
+export func hasTag(int tag): bool { return tags.contains(tag); }
+export func boxN(): int { return box.n; }
+
+export func replace(): void {
+    items = [70, 80];
+    box = Box();
+    total += 10;
+}

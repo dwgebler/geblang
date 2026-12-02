@@ -1,0 +1,60 @@
+/**
+ * @title A magic write does not hide the magic read of the same name
+ * @summary Writing an undeclared name through __set and then reading it
+ *          calls __get, on imported classes and local subclasses of them.
+ */
+import test;
+import magic_set_then_get_donor as donor;
+
+class LocalBag extends donor.Bag {}
+
+class LocalFixed extends donor.Fixed {}
+
+class MagicSetThenGetCrossmoduleTest extends test.Test {
+    @test
+    func importedFixedReadsAfterWrite(): void {
+        let r = donor.Fixed();
+        r.x = 5;
+        this.assertEquals(3, r.x);
+    }
+
+    @test
+    func localSubclassOfImportedReadsAfterWrite(): void {
+        let r = LocalFixed();
+        r.x = 5;
+        this.assertEquals(3, r.x);
+        let b = LocalBag();
+        b.x = 5;
+        this.assertEquals(5, b.x);
+        b.x += 1;
+        this.assertEquals(6, b.x);
+        b.x++;
+        this.assertEquals(7, b.x);
+    }
+
+    @test
+    func importedSubclassCompoundAndIncrement(): void {
+        let b = donor.SubBag();
+        b.x = 1;
+        b.x += 2;
+        b.x++;
+        this.assertEquals(4, b.x);
+    }
+
+    @test
+    func roundTripInsideTheDonorModule(): void {
+        this.assertEquals(3, donor.roundTrip(donor.Fixed()));
+        this.assertEquals(5, donor.roundTrip(donor.SubBag()));
+        this.assertEquals(5, donor.roundTrip(LocalBag()));
+    }
+
+    @test
+    func repeatedSiteAlternatesClasses(): void {
+        list<any> seen = [];
+        for (any r in [donor.Fixed(), LocalFixed(), donor.Bag(), LocalBag()]) {
+            r.y = 9;
+            seen.push(r.y);
+        }
+        this.assertEquals([3, 3, 9, 9], seen);
+    }
+}

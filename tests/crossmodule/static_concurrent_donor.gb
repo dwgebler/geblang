@@ -1,0 +1,9 @@
+module static_concurrent_donor;
+
+export class Shared {
+    static int hits = 0;
+}
+
+export func bump(): void {
+    Shared.hits = Shared.hits + 1;
+}

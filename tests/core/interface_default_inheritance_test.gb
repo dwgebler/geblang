@@ -1,0 +1,92 @@
+/**
+ * @title Interface defaults are inherited through the interface hierarchy
+ * @summary A class or enum implementing a sub-interface gets the default
+ *          methods of every ancestor interface; a sub-interface's own
+ *          default overrides its parent's, and conflicting defaults from
+ *          unrelated interfaces still require an override.
+ */
+import test;
+
+interface Named {
+    func name(): string {
+        return "named";
+    }
+    func hi(): string {
+        return "hi " + this.name();
+    }
+}
+
+interface Titled extends Named {
+    func title(): string {
+        return "title";
+    }
+    func name(): string {
+        return "titled";
+    }
+}
+
+interface Ranked extends Titled {
+    func rank(): string {
+        return "rank " + this.title();
+    }
+}
+
+interface Left extends Named {
+    func side(): string {
+        return "left";
+    }
+}
+
+interface Right extends Named {
+    func side(): string {
+        return "right";
+    }
+}
+
+class Person implements Titled {}
+
+class Officer implements Ranked {}
+
+class Heir extends Officer {}
+
+class Both implements Named, Titled {}
+
+class Diamond implements Left, Right {
+    func side(): string {
+        return "own";
+    }
+}
+
+enum Color implements Named, Titled {
+    Red
+}
+
+class InterfaceDefaultInheritanceTest extends test.Test {
+    @test
+    func parentDefaultsReachImplementer(): void {
+        this.assertEquals("hi titled", Person().hi());
+        this.assertEquals("title", Person().title());
+        this.assertEquals("rank title", Officer().rank());
+        this.assertEquals("hi titled", Officer().hi());
+        this.assertEquals("hi titled", Heir().hi());
+    }
+
+    @test
+    func subInterfaceDefaultWins(): void {
+        this.assertEquals("titled", Person().name());
+        this.assertEquals("hi titled", Both().hi());
+        this.assertEquals("hi titled", Color.Red.hi());
+    }
+
+    @test
+    func diamondResolvedByOverride(): void {
+        this.assertEquals("own", Diamond().side());
+        this.assertEquals("hi named", Diamond().hi());
+    }
+
+    @test
+    func typedThroughParentInterface(): void {
+        Named n = Officer();
+        this.assertEquals("hi titled", n.hi());
+    }
+}

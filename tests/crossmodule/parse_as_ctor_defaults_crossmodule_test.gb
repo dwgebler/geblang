@@ -1,0 +1,65 @@
+/**
+ * @title parseAs and row mapping fill constructor defaults across modules
+ * @summary A class imported from another module, and a subclass of it, get
+ * their defaulted constructor parameters filled by json.parseAs and by the db
+ * row mapper when the key or column is absent.
+ */
+import test;
+import json;
+import db;
+import ctordefaults;
+from ctordefaults import Quota;
+
+class LocalQuota extends Quota {
+    bool active;
+
+    func LocalQuota(string owner, bool active = true) {
+        parent(owner);
+        this.active = active;
+    }
+}
+
+class ParseAsCtorDefaultsCrossModuleTest extends test.Test {
+    @test
+    func fillsForeignDefaults(): void {
+        Quota q = json.parseAs("{\"owner\": \"ada\"}", Quota);
+        this.assertEquals("ada", q.owner);
+        this.assertEquals(42, q.limit);
+        this.assertEquals(["read"], q.scopes);
+        Quota given = json.parseAs("{\"owner\": \"bo\", \"scopes\": [\"a\", \"b\"]}", Quota);
+        this.assertEquals(42, given.limit);
+        this.assertEquals(["a", "b"], given.scopes);
+    }
+
+    @test
+    func fillsDefaultsInsideDeclaringModule(): void {
+        let q = ctordefaults.parseLocal("{\"owner\": \"cy\", \"limit\": 3}");
+        this.assertEquals(3, q.limit);
+        this.assertEquals(["read"], q.scopes);
+    }
+
+    @test
+    func fillsForeignSubclassAndLocalSubclassDefaults(): void {
+        ctordefaults.TeamQuota team = json.parseAs("{\"owner\": \"di\"}", ctordefaults.TeamQuota);
+        this.assertEquals(5, team.seats);
+        this.assertEquals(42, team.limit);
+        LocalQuota local = json.parseAs("{\"owner\": \"ed\"}", LocalQuota);
+        this.assertTrue(local.active);
+        this.assertEquals(42, local.limit);
+    }
+
+    @test
+    func rowMapperDefersMissingColumnsToTheConstructor(): void {
+        let conn = db.Connection("sqlite", ":memory:");
+        defer conn.close();
+        conn.exec("create table quotas (owner text, seats integer)");
+        conn.exec("insert into quotas values ('fay', null)");
+        Quota q = conn.queryOne(Quota, "select owner from quotas");
+        this.assertEquals(42, q.limit);
+        this.assertEquals(["read"], q.scopes);
+        let teams = conn.query("select owner from quotas").mapTo(ctordefaults.TeamQuota);
+        this.assertEquals(5, teams[0].seats);
+        LocalQuota local = conn.queryOne(LocalQuota, "select owner from quotas");
+        this.assertTrue(local.active);
+    }
+}

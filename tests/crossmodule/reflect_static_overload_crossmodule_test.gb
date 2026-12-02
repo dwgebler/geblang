@@ -1,0 +1,36 @@
+/**
+ * @title reflect.staticMethod of an imported overloaded static
+ * @summary The reflected overload set of an imported class, and of a local
+ *          subclass that adds an overload, renders as `<func name>` and
+ *          names the declaring class when no overload matches.
+ */
+import test;
+import reflect;
+import reflect_static_overload_donor as D;
+
+class Loud extends D.Maker {
+    static func make(bool b): string { return "b"; }
+}
+
+class ReflectStaticOverloadCrossmoduleTest extends test.Test {
+    func failure(callable f): string {
+        try {
+            f();
+        } catch (Error e) {
+            return "${e.class}: ${e.message}";
+        }
+        return "no error";
+    }
+
+    @test
+    func importedOverloadSet(): void {
+        any m = reflect.staticMethod(D.Maker, "make");
+        any l = reflect.staticMethod(Loud, "make");
+        this.assertEquals("<func make> <func make>", "${m} ${l}");
+        this.assertEquals(["i:1", "s:x"], [m(1), m("x")]);
+        this.assertEquals(["i:1", "s:x", "b"], [l(1), l("x"), l(true)]);
+        any a = [1];
+        this.assertEquals("RuntimeError: no matching overload for Maker.make", this.failure(func(): void { m(a); }));
+        this.assertEquals("RuntimeError: no matching overload for Loud.make", this.failure(func(): void { l(a); }));
+    }
+}

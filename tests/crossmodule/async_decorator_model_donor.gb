@@ -1,0 +1,35 @@
+module async_decorator_model_donor;
+
+export func plus(any next): any { return func(int x): any { return next(x) + 1; }; }
+
+export func five(any next): any { return func(int x): any { return 5; }; }
+
+export func asyncPlain(any next): any { return async func(int x): any { return next(x) + 100; }; }
+
+export func kind(any next): any { return func(int x): any { return typeof(next(x)); }; }
+
+export class Ledger {
+    int base = 20;
+
+    @plus
+    async func m(int x): int { return x + this.base; }
+
+    @asyncPlain
+    async func ap(int x): int { return x + this.base; }
+
+    @plus
+    static async func st(int x): int { return x + 2000; }
+}
+
+@plus
+export async func donorTop(int x): int { return x + 700; }
+
+@five
+export async func donorFive(int x): int { return x; }
+
+export func donorNested(int x): any {
+    @plus
+    async func n(int y): int { return y * 3; }
+
+    return n(x);
+}

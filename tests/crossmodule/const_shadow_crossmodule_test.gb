@@ -1,0 +1,30 @@
+/**
+ * @title const shadowing across modules
+ * @summary A module's exported const keeps its value while module functions
+ * and inherited methods shadow the name with assignable locals.
+ */
+import test;
+import const_shadow_donor as donor;
+
+class Derived extends donor.Base {}
+
+class ConstShadowCrossmoduleTest extends test.Test {
+    @test
+    func exportedConstReadsAcrossModules(): void {
+        this.assertEquals(7, donor.LIMIT);
+    }
+
+    @test
+    func moduleFunctionShadowIsAssignable(): void {
+        this.assertEquals(2, donor.shadowed());
+        this.assertEquals(2, donor.shadowed());
+        this.assertEquals(7, donor.LIMIT);
+    }
+
+    @test
+    func inheritedMethodShadowIsAssignable(): void {
+        this.assertEquals(4, donor.Base().shadowed());
+        this.assertEquals(4, Derived().shadowed());
+        this.assertEquals(7, donor.LIMIT);
+    }
+}

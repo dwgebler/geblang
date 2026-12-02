@@ -1,0 +1,24 @@
+module decorated_signature_error_donor;
+
+export func loose(any f): any { return func(any ...args): any { return "wrapped"; }; }
+
+export class Box {
+    @loose
+    static func one(string label): string { return label; }
+
+    @loose
+    func two(string label): string { return label; }
+
+    @loose
+    async func three(string label): string { return label; }
+}
+
+export enum Tone {
+    Low;
+
+    @loose
+    func em(string label): string { return label; }
+}
+
+@loose
+export func top(string label): string { return label; }

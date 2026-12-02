@@ -1,0 +1,25 @@
+module interface_default_inheritance_donor;
+
+export interface Named {
+    func name(): string {
+        return "named";
+    }
+    func hi(): string {
+        return "hi " + this.name();
+    }
+}
+
+export interface Titled extends Named {
+    func title(): string {
+        return "title";
+    }
+    func name(): string {
+        return "titled";
+    }
+}
+
+export class Person implements Titled {}
+
+export class Late extends Base {}
+
+export class Base implements Titled {}

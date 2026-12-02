@@ -147,6 +147,18 @@ func TestIDEServers_TCPBindingAndProtocol(t *testing.T) {
 				t.Fatalf("%s %v: expected diagnostic, got %v, %s", server, args, err, output)
 			}
 		}
+		for _, host := range []string{"0.0.0.0", "::", "[::]", "0:0:0:0:0:0:0:0", " "} {
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			cmd := exec.CommandContext(ctx, bin, server, "--host", host)
+			var stdout, stderr bytes.Buffer
+			cmd.Stdout, cmd.Stderr = &stdout, &stderr
+			err := cmd.Run()
+			cancel()
+			exit, ok := err.(*exec.ExitError)
+			if !ok || exit.ExitCode() != 2 || stdout.Len() != 0 || !strings.Contains(stderr.String(), server+": ") || !strings.Contains(stderr.String(), "concrete interface address") {
+				t.Fatalf("%s --host %q: want wildcard rejection, got %v, stdout %q, stderr %q", server, host, err, stdout.String(), stderr.String())
+			}
+		}
 		for _, flag := range []string{"--help", "-h"} {
 			output, err := exec.Command(bin, server, flag).CombinedOutput()
 			var want bytes.Buffer

@@ -1,0 +1,23 @@
+module imported_static_check_donor;
+
+export type Key = int | string;
+
+export class Counter {
+    static func label(string name): string {
+        return "label ${name}";
+    }
+
+    static func add(int a, int b): int {
+        return a + b;
+    }
+
+    static func add(string a): string {
+        return "add ${a}";
+    }
+
+    static func keyed(Key k): string {
+        return "keyed ${k}";
+    }
+}
+
+export class SubCounter extends Counter {}

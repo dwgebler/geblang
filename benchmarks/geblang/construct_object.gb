@@ -1,0 +1,22 @@
+import io;
+import sys;
+
+class Point {
+    int x;
+    int y;
+
+    func Point(int x, int y) {
+        this.x = x;
+        this.y = y;
+    }
+}
+
+let args = sys.args();
+int n = args.length() > 0 ? args[0].toInt() : 500000;
+
+int total = 0;
+for (int i = 0; i < n; i++) {
+    let p = Point(i, 1);
+    total = total + p.y;
+}
+io.println(total);

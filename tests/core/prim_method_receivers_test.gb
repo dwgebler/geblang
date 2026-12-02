@@ -57,7 +57,7 @@ class PrimMethodReceiversTest extends test.Test {
         } catch (Error e) {
             message = e.message;
         }
-        this.assertEquals("unknown method null.length", message);
+        this.assertEquals("cannot call method length on null", message);
     }
 
     @test

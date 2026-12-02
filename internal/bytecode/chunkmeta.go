@@ -16,6 +16,7 @@ type chunkSharedMeta struct {
 	once                         sync.Once
 	preparedFunctions            []FunctionInfo
 	classIndex                   map[string]int
+	overloads                    *overloadTable
 	typeAssertSpecs              map[int64]vmTypeSpec
 	requiresCallSitePolymorphism bool
 
@@ -35,6 +36,9 @@ type chunkSharedMeta struct {
 	// mutates a runtime.Class after it is built, so every instance of the
 	// class can share one value instead of rebuilding it per construction.
 	classValues sync.Map
+
+	testAncestors sync.Map
+	abstractness  sync.Map
 }
 
 type classValueKey struct {
@@ -160,6 +164,7 @@ func (meta *chunkSharedMeta) prepare(chunk Chunk) {
 		}
 		meta.preparedFunctions = functions
 		meta.classIndex = classIndex
+		meta.overloads = buildOverloadTable(chunk.Classes, chunk.Functions)
 		meta.typeAssertSpecs = asserts
 		meta.requiresCallSitePolymorphism = hasPoly
 	})

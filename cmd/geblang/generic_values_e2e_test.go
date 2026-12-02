@@ -41,8 +41,8 @@ func TestGenericValuesAcrossCachedAndBuiltPaths(t *testing.T) {
 	}
 	want := strings.Join([]string{
 		`5`,
-		`nestedExplicit expects list<T> return, got list<string>`,
-		`Box.nested expects list<T> return, got list<string>`,
+		`nestedExplicit expects list<int> return, got list<string>`,
+		`Box.nested expects list<int> return, got list<string>`,
 		`[<func top>, <func>, <func m>, <func s>, <func inner>, <class Thing>]`,
 		`[<interface Local>, true, true, <interface Hidden>]`,
 		`area`,

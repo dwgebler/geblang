@@ -1,0 +1,11 @@
+module multihop_default_iface_donor;
+
+export interface Doer {
+    func typed(int v): string {
+        return "typed ${v}";
+    }
+
+    func named(int a, int b = 2): string {
+        return "named ${a} ${b}";
+    }
+}

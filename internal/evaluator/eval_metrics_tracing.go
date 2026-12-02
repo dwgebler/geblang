@@ -374,6 +374,9 @@ func (e *Evaluator) metricsToPrometheus(call *ast.CallExpression, args []runtime
 	}
 	sort.Strings(names)
 	for _, name := range names {
+		if !validPrometheusMetricName(name) {
+			return nil, runtime.ClassifiedError{Class: "ValueError", Message: fmt.Sprintf("metrics.toPrometheus: invalid metric name %q", name)}
+		}
 		entry := e.metricRegistry[name]
 		if entry.help != "" {
 			fmt.Fprintf(&buf, "# HELP %s %s\n", name, escapePromHelp(entry.help))
@@ -396,6 +399,9 @@ func (e *Evaluator) metricsToPrometheus(call *ast.CallExpression, args []runtime
 	}
 	sort.Strings(legacyNames)
 	for _, name := range legacyNames {
+		if !validPrometheusMetricName(name) {
+			return nil, runtime.ClassifiedError{Class: "ValueError", Message: fmt.Sprintf("metrics.toPrometheus: invalid metric name %q", name)}
+		}
 		fmt.Fprintf(&buf, "# TYPE %s untyped\n", name)
 		fmt.Fprintf(&buf, "%s %s\n", name, formatPromFloat(e.metrics[name]))
 	}
@@ -702,7 +708,7 @@ func (e *Evaluator) traceExportOtlp(call *ast.CallExpression, args []runtime.Val
 	for k, v := range opts.headers {
 		req.Header.Set(k, v)
 	}
-	client := &http.Client{Timeout: time.Duration(opts.timeoutMs) * time.Millisecond}
+	client := newHTTPClient(time.Duration(opts.timeoutMs) * time.Millisecond)
 	resp, err := client.Do(req)
 	if err != nil {
 		return nil, err
@@ -1008,4 +1014,17 @@ func profileGC(call *ast.CallExpression, args []runtime.Value) (runtime.Value, e
 	}
 	goruntime.GC()
 	return runtime.Null{}, nil
+}
+
+func validPrometheusMetricName(name string) bool {
+	if name == "" {
+		return false
+	}
+	for i, c := range name {
+		if c == '_' || c == ':' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || i > 0 && c >= '0' && c <= '9' {
+			continue
+		}
+		return false
+	}
+	return true
 }

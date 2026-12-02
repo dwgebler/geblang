@@ -114,7 +114,7 @@ func (a *Analyzer) nativeArgMismatch(callee string, params []nativeParam, args [
 
 func (a *Analyzer) nativeArgAccepts(param nativeParam, actual typeInfo) bool {
 	got := strings.ToLower(baseTypeName(actual.name))
-	if got == "any" || got == "" || nativeTypeIsOpen(param.typ) {
+	if got == "any" || got == "" || nativeTypeIsOpen(param.typ) || a.typeParamScope[baseTypeName(actual.name)] > 0 {
 		return true
 	}
 	if got == "null" {

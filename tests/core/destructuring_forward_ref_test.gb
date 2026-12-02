@@ -1,0 +1,64 @@
+/**
+ * @title Forward references to destructured globals
+ * @summary Functions, methods and closures declared before a top-level
+ * destructuring may refer to the names it binds, like a plain declaration.
+ */
+import test;
+
+func listed(): int {
+    return first + second;
+}
+
+func keyed(): string {
+    return "${host}:${port}";
+}
+
+class Reader {
+    func bare(): int {
+        return left * right;
+    }
+
+    static func constant(): int {
+        return LIMIT;
+    }
+}
+
+class SubReader extends Reader {}
+
+let lambda = func(): int { return first + LIMIT; };
+
+func bump(): void {
+    first += 10;
+    left = 0;
+}
+
+let [first, second] = [1, 2];
+let {host, port} = {"host": "h", "port": 80};
+let left, right = [3, 4];
+const [LIMIT, MAX] = [5, 6];
+
+class DestructuringForwardRefTest extends test.Test {
+    @test
+    func functionsSeeLaterDestructuredNames(): void {
+        this.assertEquals(3, listed() - (first - 1));
+        this.assertEquals("h:80", keyed());
+    }
+
+    @test
+    func methodsAndClosuresSeeThem(): void {
+        this.assertEquals(left * right, Reader().bare());
+        this.assertEquals(left * right, SubReader().bare());
+        this.assertEquals(5, Reader.constant());
+        this.assertEquals(first + 5, lambda());
+        this.assertEquals(6, MAX);
+    }
+
+    @test
+    func forwardWritesUpdateTheGlobals(): void {
+        int before = first;
+        bump();
+        this.assertEquals(before + 10, first);
+        this.assertEquals(0, left);
+        this.assertEquals(0, Reader().bare());
+    }
+}

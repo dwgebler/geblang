@@ -1,0 +1,41 @@
+/**
+ * @title Deep-cloned interfaces keep their metadata
+ * @summary `clone.deep` of an interface value keeps its source location,
+ *          methods and identity, and a class implementing it still
+ *          inherits its default methods.
+ */
+import test;
+import clone;
+import reflect;
+
+interface Shape {
+    string label;
+    func area(): int;
+    func describe(): string {
+        return "shape";
+    }
+}
+
+class Square implements Shape {
+    func area(): int {
+        return 4;
+    }
+}
+
+class CloneInterfaceTest extends test.Test {
+    @test
+    func clonedInterfaceKeepsLocation(): void {
+        any copied = clone.deep(Shape);
+        this.assertEquals(reflect.location(Shape), reflect.location(copied));
+        this.assertEquals(11, reflect.location(copied)["line"]);
+        this.assertEquals(reflect.interfaceMethods(Shape), reflect.interfaceMethods(copied));
+        this.assertTrue(copied == Shape);
+    }
+
+    @test
+    func clonedImplementerKeepsDefaults(): void {
+        any copied = clone.deep(Square);
+        this.assertEquals("shape", copied().describe());
+        this.assertTrue(copied() instanceof Shape);
+    }
+}

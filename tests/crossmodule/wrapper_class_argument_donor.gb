@@ -1,0 +1,40 @@
+module wrapper_class_argument_donor;
+
+import reflect;
+
+func Traced(callable fn): callable {
+    return func(any cls): string { return "traced " + fn(cls); };
+}
+
+export func describe(any cls): string {
+    list<string> names = [];
+    for (f in reflect.fields(cls, inherited: true)) {
+        names.push((f["name"] as string) + ":" + (f["decorators"].length() as string));
+    }
+    return (reflect.className(cls) as string) + " " + names.join(",");
+}
+
+@Traced
+export func tracedDescribe(any cls): string {
+    return describe(cls);
+}
+
+export class Inspector<T> {
+    string seen;
+
+    func Inspector(any cls) {
+        this.seen = describe(cls);
+    }
+
+    func inspect(any cls): string {
+        return describe(cls);
+    }
+}
+
+export class NamedInspector {
+    string seen;
+
+    func NamedInspector(any cls = null) {
+        this.seen = describe(cls);
+    }
+}

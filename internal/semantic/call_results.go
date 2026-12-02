@@ -1,0 +1,221 @@
+package semantic
+
+import (
+	"fmt"
+	"strings"
+
+	"geblang/internal/ast"
+)
+
+// callResultType types a call by its callee's declared return (a class method, an imported function or, when local, a same-file function).
+func (a *Analyzer) callResultType(expr ast.Expression, local bool) (typeInfo, bool) {
+	call, ok := expr.(*ast.CallExpression)
+	if !ok || len(call.TypeArguments) > 0 {
+		return typeInfo{}, false
+	}
+	for _, arg := range call.Arguments {
+		if arg.Spread || arg.Name != nil {
+			return typeInfo{}, false
+		}
+	}
+	switch callee := call.Callee.(type) {
+	case *ast.SelectorExpression:
+		if callee.Name == nil || callee.Optional {
+			return typeInfo{}, false
+		}
+		if ident, ok := callee.Object.(*ast.Identifier); ok && a.moduleAliases[ident.Value] {
+			if _, shadowed := a.lookup(ident.Value); shadowed || a.moduleFuncSigs == nil {
+				return typeInfo{}, false
+			}
+			if a.sourceTypes != nil && a.sourceTypes.isClass(ident.Value+"."+callee.Name.Value) {
+				return typeInfo{}, false
+			}
+			sigs, ok := a.moduleFuncSigs(ident.Value, callee.Name.Value)
+			if !ok {
+				return typeInfo{}, false
+			}
+			return a.agreedReturn(sigs, nil, len(call.Arguments))
+		}
+		recv, ok := a.methodReceiverClass(callee.Object)
+		if !ok || a.classMethodSigs == nil {
+			return typeInfo{}, false
+		}
+		sigs, classTypeParams, ok := a.classMethodSigs(recv, strings.ToLower(callee.Name.Value))
+		if !ok {
+			return typeInfo{}, false
+		}
+		return a.agreedReturn(sigs, classTypeParams, len(call.Arguments))
+	case *ast.Identifier:
+		if bound, shadowed := a.lookup(callee.Value); shadowed && bound.functionDeclaration == nil {
+			return typeInfo{}, false
+		}
+		overloads := a.functions[strings.ToLower(callee.Value)]
+		if len(overloads) == 0 {
+			if !a.importedNames[callee.Value] || a.moduleFuncSigs == nil || (a.sourceTypes != nil && a.sourceTypes.isClass(callee.Value)) {
+				return typeInfo{}, false
+			}
+			sigs, ok := a.moduleFuncSigs("", callee.Value)
+			if !ok {
+				return typeInfo{}, false
+			}
+			return a.agreedReturn(sigs, nil, len(call.Arguments))
+		}
+		if !local {
+			return typeInfo{}, false
+		}
+		var result typeInfo
+		found := false
+		for _, overload := range overloads {
+			if len(call.Arguments) < overload.minArgs || (!overload.variadic && len(call.Arguments) > len(overload.parameters)) {
+				continue
+			}
+			if overload.decorated || overload.async || overload.generator || len(overload.typeParams) > 0 || !overload.returnType.known {
+				return typeInfo{}, false
+			}
+			if found && !sameTypeInfo(result, overload.returnType) {
+				return typeInfo{}, false
+			}
+			result, found = overload.returnType, true
+		}
+		return result, found
+	}
+	return typeInfo{}, false
+}
+
+// methodReceiverClass names the class a method call dispatches on: a statically typed instance, or the class itself for a static call.
+func (a *Analyzer) methodReceiverClass(obj ast.Expression) (string, bool) {
+	if class, ok := a.staticClassReceiver(obj); ok {
+		return class, true
+	}
+	if ident, ok := obj.(*ast.Identifier); ok && ident.Value == "parent" {
+		return "", false
+	}
+	recv := a.expressionTypeName(obj)
+	if !recv.known || recv.nullable || len(recv.union) > 0 || !a.isClassName(recv.name) {
+		return "", false
+	}
+	return recv.name, true
+}
+
+// staticClassReceiver names the class a bare, from-imported or module-qualified class reference denotes.
+func (a *Analyzer) staticClassReceiver(obj ast.Expression) (string, bool) {
+	switch o := obj.(type) {
+	case *ast.Identifier:
+		_, local := a.classes[o.Value]
+		if local || (a.importedNames[o.Value] && a.isClassName(o.Value)) {
+			if bound, shadowed := a.lookup(o.Value); !shadowed || bound.name == o.Value {
+				return o.Value, true
+			}
+		}
+	case *ast.SelectorExpression:
+		if ident, ok := o.Object.(*ast.Identifier); ok && o.Name != nil && !o.Optional && a.moduleAliases[ident.Value] {
+			if _, shadowed := a.lookup(ident.Value); !shadowed && a.isClassName(ident.Value+"."+o.Name.Value) {
+				return ident.Value + "." + o.Name.Value, true
+			}
+		}
+	}
+	return "", false
+}
+
+func (a *Analyzer) isClassName(name string) bool {
+	if _, ok := a.classes[name]; ok {
+		return true
+	}
+	return a.sourceTypes != nil && a.sourceTypes.isClass(name)
+}
+
+// agreedReturn is the return type every overload taking argCount arguments declares, when they agree and none is generic.
+func (a *Analyzer) agreedReturn(sigs []MethodSignature, classTypeParams []string, argCount int) (typeInfo, bool) {
+	var result typeInfo
+	found := false
+	for _, sig := range sigs {
+		if argCount < sig.Required || (!sig.Variadic && argCount > len(sig.Params)) {
+			continue
+		}
+		if sig.Return == nil || refNamesAny(sig.Return, sig.TypeParams) || refNamesAny(sig.Return, classTypeParams) {
+			return typeInfo{}, false
+		}
+		info := a.typeInfoFromRef(sig.Return)
+		if !info.known || (found && !sameTypeInfo(result, info)) {
+			return typeInfo{}, false
+		}
+		result, found = info, true
+	}
+	return result, found
+}
+
+func refNamesAny(ref *ast.TypeRef, names []string) bool {
+	if ref == nil {
+		return false
+	}
+	for _, name := range names {
+		if strings.EqualFold(ref.Name, name) {
+			return true
+		}
+	}
+	for _, arg := range ref.Arguments {
+		if refNamesAny(arg, names) {
+			return true
+		}
+	}
+	return refNamesAny(ref.Left, names) || refNamesAny(ref.Right, names)
+}
+
+// resultMisfits reports a declared call result no value of which fits target; a subclass, interface or null result that might fit stays silent.
+func (a *Analyzer) resultMisfits(target, actual typeInfo) bool {
+	if !target.known || !actual.known || len(target.union) > 0 || len(actual.union) > 0 {
+		return false
+	}
+	if a.typeParamScope[target.name] > 0 || a.typeParamScope[actual.name] > 0 {
+		return false
+	}
+	if actual.nullable && target.acceptsNull() {
+		return false
+	}
+	t := typeInfo{name: target.name, known: true}
+	v := typeInfo{name: actual.name, known: true}
+	if a.isAssignable(t, v) {
+		return false
+	}
+	tk, vk := a.staticKind(t.name), a.staticKind(v.name)
+	switch {
+	case tk == "" || vk == "":
+		return false
+	case tk == "class" && vk == "class":
+		return !a.isAssignable(v, t)
+	}
+	return true
+}
+
+func (a *Analyzer) staticKind(name string) string {
+	switch name {
+	case "int", "float", "decimal", "string", "bool", "bytes", "list", "dict", "set":
+		return "primitive"
+	}
+	if _, isInterface := a.interfaces[name]; isInterface {
+		return ""
+	}
+	if a.isClassName(name) {
+		return "class"
+	}
+	return ""
+}
+
+// checkCallResultInto reports a call whose declared result cannot fit a typed target; format has one %s for the result type.
+func (a *Analyzer) checkCallResultInto(target typeInfo, value ast.Expression, local bool, format string) {
+	if !a.methodChecks {
+		return
+	}
+	if known := a.expressionTypeName(value); known.known {
+		return
+	}
+	actual, ok := a.callResultType(value, local)
+	if !ok || !a.resultMisfits(target, actual) {
+		return
+	}
+	tok := tokenOfExpression(value)
+	if selector, ok := value.(*ast.CallExpression).Callee.(*ast.SelectorExpression); ok {
+		tok = selector.Name.Token
+	}
+	a.errorAt(tok, "%s", fmt.Sprintf(format, actual.display()))
+}

@@ -1,0 +1,21 @@
+module call_resolution_donor;
+
+export class Shape {
+    func area(): int { return 1; }
+
+    func report(): string { return "area=" + (this.area() as string); }
+
+    static func unit(int x): int { return x; }
+}
+
+export class Square extends Shape {
+    int side;
+
+    func Square(int side) { this.side = side; }
+
+    func area(): int { return this.side * this.side; }
+}
+
+export func measure(Shape s): int { return s.area(); }
+
+export func isShape(any v): bool { return v instanceof Shape; }

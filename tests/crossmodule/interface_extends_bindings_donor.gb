@@ -1,0 +1,24 @@
+module interface_extends_bindings_donor;
+
+export interface Holder<T> {
+    func take(T v): string {
+        return "took";
+    }
+    func hold(any v): any {
+        return v as T;
+    }
+}
+
+export interface Named<N> {
+    func named(N v): string {
+        return "named";
+    }
+}
+
+export interface Titled<A> extends Holder<A> {}
+
+export interface Both<X, Y> extends Holder<X>, Named<Y> {}
+
+export class DonorTitled implements Titled<int> {}
+
+export type IntTitled = Titled<int>;

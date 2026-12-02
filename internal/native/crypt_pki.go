@@ -19,6 +19,7 @@ import (
 	"encoding/pem"
 	"fmt"
 	"hash"
+	"math"
 	"math/big"
 	"net"
 	"strings"
@@ -598,7 +599,7 @@ func registerCryptPKI(r *Registry) {
 	})
 }
 
-// — helpers —
+// - helpers -
 
 func marshalPrivKeyPEM(key interface{}) (runtime.Value, error) {
 	der, err := x509.MarshalPKCS8PrivateKey(key)
@@ -1448,20 +1449,20 @@ func jwtVerifyTimed(token string, key runtime.Value, allowedAlgs []string, label
 		return payload, "", nil
 	}
 	if exp, found := dictLookup(claims, "exp"); found {
-		seconds, numeric := jwtNumericDate(exp)
+		seconds, numeric := jwtNumericDate(exp, false)
 		if !numeric {
 			return runtime.Null{}, "invalid_claim", nil
 		}
-		if policy.now >= seconds+policy.leeway {
+		if policy.now >= math.MinInt64+policy.leeway && policy.now-policy.leeway >= seconds {
 			return runtime.Null{}, "expired", nil
 		}
 	}
 	if nbf, found := dictLookup(claims, "nbf"); found {
-		seconds, numeric := jwtNumericDate(nbf)
+		seconds, numeric := jwtNumericDate(nbf, true)
 		if !numeric {
 			return runtime.Null{}, "invalid_claim", nil
 		}
-		if policy.now < seconds-policy.leeway {
+		if policy.now <= math.MaxInt64-policy.leeway && policy.now+policy.leeway < seconds {
 			return runtime.Null{}, "not_yet_valid", nil
 		}
 	}
@@ -1488,17 +1489,32 @@ func jwtVerifyValue(payload runtime.Value, _ string, err error) (runtime.Value, 
 	return payload, nil
 }
 
-// jwtNumericDate reads an RFC 7519 NumericDate, truncating fractional seconds.
-func jwtNumericDate(v runtime.Value) (int64, bool) {
+// jwtNumericDate reads an RFC 7519 NumericDate; fractions round down, or up when ceil is set, so the window never widens.
+func jwtNumericDate(v runtime.Value, ceil bool) (int64, bool) {
 	if seconds, ok := AsInt64(v); ok {
 		return seconds, true
 	}
+	var whole *big.Int
 	switch n := v.(type) {
 	case runtime.Decimal:
-		whole := new(big.Int).Quo(n.Value.Num(), n.Value.Denom())
-		return whole.Int64(), whole.IsInt64()
+		quotient, remainder := new(big.Int).QuoRem(n.Value.Num(), n.Value.Denom(), new(big.Int))
+		if remainder.Sign() < 0 && !ceil {
+			quotient.Sub(quotient, big.NewInt(1))
+		} else if remainder.Sign() > 0 && ceil {
+			quotient.Add(quotient, big.NewInt(1))
+		}
+		whole = quotient
 	case runtime.Float:
-		return int64(n.Value), true
+		if math.IsNaN(n.Value) || math.IsInf(n.Value, 0) {
+			return 0, false
+		}
+		rounded := math.Floor(n.Value)
+		if ceil {
+			rounded = math.Ceil(n.Value)
+		}
+		whole, _ = big.NewFloat(rounded).Int(nil)
+	default:
+		return 0, false
 	}
-	return 0, false
+	return whole.Int64(), whole.IsInt64()
 }

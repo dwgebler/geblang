@@ -1,0 +1,150 @@
+module async_task_context_probe;
+import io;
+import async_task_context_donor as donor;
+
+func require(bool condition, string message): void {
+    if (!condition) {
+        throw AssertionError(message);
+    }
+}
+
+async func value(int number): int {
+    return number;
+}
+
+async func choose(int number): int {
+    return number;
+}
+
+async func choose(string number): string {
+    return number;
+}
+
+async func payload(): dict<string, any> {
+    return {"status": 200};
+}
+
+async func identity<T>(T number): T {
+    return number;
+}
+
+async func failure(): int {
+    throw ValueError("task failed");
+}
+
+async func taskOrGenerator(int number): int {
+    return number;
+}
+
+async func taskOrGenerator(int number): generator<int> {
+    yield number;
+}
+
+func forward(callable next): callable {
+    return func(any ... args): any { return next(...args); };
+}
+
+@forward
+async func decorated(int number): int {
+    return number;
+}
+
+class Base {
+    async func inherited(int number): int {
+        return number;
+    }
+    static async func staticValue(int number): int {
+        return number;
+    }
+}
+
+class Child extends Base {
+    async func own(int number): int {
+        return number;
+    }
+    async func fromParent(int number): int {
+        return await parent.inherited(number);
+    }
+}
+
+class ImportedChild extends donor.Base {
+    async func own(int number): int {
+        return number;
+    }
+}
+
+func returned(int number): Task<int> {
+    return value(number);
+}
+
+func consume(Task<int> task): int {
+    return await task;
+}
+
+async func nested(): Task<int> {
+    return value(20);
+}
+
+type IntTask = Task<int>;
+
+export func verify(): void {
+    Task<int> selectedTask = taskOrGenerator(23);
+    require(await selectedTask == 23, "generator overload is not a task");
+    Task<int> direct = value(1);
+    require(await direct == 1, "typed task from direct async call");
+    Task<int> positional = choose(2);
+    Task<string> named = choose(number: "three");
+    require(await positional == 2 && await named == "three", "typed overloaded calls");
+    Task<dict<string, any>> response = payload();
+    require((await response)["status"] == 200, "nested task type arguments");
+    IntTask alias = value(4);
+    require(await alias == 4, "task alias");
+    require(consume(value(5)) == 5, "task parameter context");
+    require(await returned(6) == 6, "task return context");
+    let callableValue = value;
+    Task<int> dynamic = callableValue(7);
+    require(await dynamic == 7, "stored function value");
+    Task<int> generic = identity<int>(8);
+    require(await generic == 8, "generic async call");
+    Task<int> wrapped = decorated(9);
+    require(await wrapped == 9, "decorated async call");
+    let child = Child();
+    Task<int> own = child.own(10);
+    Task<int> inherited = child.inherited(number: 11);
+    Task<int> parentCall = child.fromParent(12);
+    Task<int> staticCall = Child.staticValue(number: 13);
+    let boundMethod = child.inherited;
+    Task<int> methodValue = boundMethod(number: 14);
+    require(await own == 10 && await inherited == 11, "own and inherited methods");
+    require(
+        await parentCall == 12 && await staticCall == 13 && await methodValue == 14,
+        "parent static and bound methods"
+    );
+    Task<int> imported = donor.value(15);
+    Task<int> importedOverload = donor.choose(number: 16);
+    let importedChild = ImportedChild();
+    Task<int> importedInherited = importedChild.inherited(number: 17);
+    Task<int> importedOwn = importedChild.own(18);
+    Task<int> importedStatic = ImportedChild.staticValue(19);
+    require(await imported == 15 && await importedOverload == 16, "imported functions");
+    require(
+        await importedInherited == 17 && await importedOwn == 18 && await importedStatic == 19,
+        "imported inheritance"
+    );
+    Task<Task<int>> outer = nested();
+    Task<int> inner = await outer;
+    require(await inner == 20, "nested task result");
+    Task<int> literal = (async func(): int { return 21; })();
+    require(await literal == 21, "async function literal");
+    int awaited = await value(22);
+    require(awaited == 22, "awaited result context");
+    Task<int> failed = failure();
+    bool observed = false;
+    try {
+        await failed;
+    } catch (ValueError error) {
+        observed = error.message == "task failed";
+    }
+    require(observed, "typed task preserves failure");
+    io.println("async-task-context-ok");
+}

@@ -1,0 +1,40 @@
+/**
+ * @title instanceof an imported intersection
+ * @summary An imported intersection alias, or an intersection of imported
+ *          interfaces, matches a value that satisfies every member, including
+ *          a local subclass of an imported implementer; the nullable alias
+ *          also matches null.
+ */
+import test;
+import intersection_instanceof_donor as idn;
+from intersection_instanceof_donor import Readable, Closable, Stream;
+
+class LocalFile extends idn.File {}
+
+class LocalBoth implements Readable, Closable {
+    func read(): string { return "lr"; }
+    func close(): string { return "lc"; }
+}
+
+func describe(any v): string {
+    return match (v) {
+        case idn.Stream s => "stream " + s.close();
+        case Readable r => "readable " + r.read();
+        default => "other";
+    };
+}
+
+class IntersectionInstanceofCrossModuleTest extends test.Test {
+    @test
+    func importedAliasAndMembers(): void {
+        this.assertEquals([true, false, true, true], [idn.File() instanceof idn.Stream, idn.Pipe() instanceof idn.Stream, LocalFile() instanceof Stream, LocalBoth() instanceof idn.Stream]);
+        this.assertEquals([true, false], [LocalFile() instanceof Readable & Closable, idn.Pipe() instanceof idn.Readable & idn.Closable]);
+        this.assertEquals([true, true, false], [null instanceof idn.MaybeStream, LocalBoth() instanceof idn.MaybeStream, idn.Pipe() instanceof idn.MaybeStream]);
+        this.assertEquals([true, false], [idn.isStream(LocalBoth()), idn.isStream(idn.Pipe())]);
+    }
+
+    @test
+    func matchPatterns(): void {
+        this.assertEquals(["stream c", "readable p", "stream lc", "other"], [describe(idn.File()), describe(idn.Pipe()), describe(LocalBoth()), describe(3)]);
+    }
+}

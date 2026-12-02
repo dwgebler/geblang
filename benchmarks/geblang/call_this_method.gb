@@ -1,0 +1,27 @@
+import io;
+import sys;
+
+export class Walker {
+    int v;
+
+    func Walker(int v) {
+        this.v = v;
+    }
+
+    func step(int x): int {
+        return this.v + x;
+    }
+
+    func run(int n): int {
+        int total = 0;
+        for (int i = 0; i < n; i++) {
+            total = total + this.step(1);
+        }
+        return total;
+    }
+}
+
+let args = sys.args();
+int n = args.length() > 0 ? args[0].toInt() : 1000000;
+
+io.println(Walker(3).run(n));

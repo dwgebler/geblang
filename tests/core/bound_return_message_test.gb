@@ -1,0 +1,69 @@
+/**
+ * @title Return checks name the bound type
+ * @summary When a generic interface default, class method or function fails
+ *          its return check with the type parameter bound, the error names
+ *          the bound type; an unbound type parameter accepts any value.
+ */
+import test;
+
+interface Holder<T> {
+    func back(any x): T {
+        return x;
+    }
+
+    func backNullable(any x): ?T {
+        return x;
+    }
+}
+
+interface Titled<A> extends Holder<A> {}
+
+class IntHolder implements Holder<int> {}
+
+class Raw<T> implements Holder<T> {}
+
+class ViaTitled implements Titled<string> {}
+
+class Box<T> {
+    func get(any v): T {
+        return v;
+    }
+}
+
+class IntBox extends Box<int> {}
+
+func ident<T>(any x): T {
+    return x;
+}
+
+class BoundReturnMessageTest extends test.Test {
+    func rejects(func f, string message): void {
+        try {
+            f();
+            this.fail("expected a TypeError");
+        } catch (TypeError e) {
+            this.assertEquals(message, e.message);
+        }
+    }
+
+    @test
+    func interfaceDefaultsNameTheBoundType(): void {
+        this.rejects(func(): any { return IntHolder().back("s"); }, "IntHolder.back expects int return, got string");
+        this.rejects(func(): any { return IntHolder().backNullable("s"); }, "IntHolder.backNullable expects ?int return, got string");
+        this.rejects(func(): any { return Raw<int>().back("s"); }, "Raw.back expects int return, got string");
+        this.rejects(func(): any { return ViaTitled().back(1); }, "ViaTitled.back expects string return, got int");
+    }
+
+    @test
+    func classMethodsAndFunctionsNameTheBoundType(): void {
+        this.rejects(func(): any { return Box<int>().get("s"); }, "Box.get expects int return, got string");
+        this.rejects(func(): any { return IntBox().get("s"); }, "Box.get expects int return, got string");
+        this.rejects(func(): any { return ident<int>("s"); }, "ident expects int return, got string");
+    }
+
+    @test
+    func unboundTypeParametersAcceptAnyValue(): void {
+        this.assertEquals("s", Raw().back("s"));
+        this.assertEquals("s", Box().get("s"));
+    }
+}

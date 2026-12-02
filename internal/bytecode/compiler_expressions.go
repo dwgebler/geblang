@@ -11,6 +11,7 @@ import (
 	"maps"
 	"math"
 	"math/big"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -24,7 +25,61 @@ func (c *Compiler) compileExpressionWithExpected(expr ast.Expression, expected s
 	defer func() {
 		c.expectedTypes = c.expectedTypes[:len(c.expectedTypes)-1]
 	}()
+	mark := c.literalMark
+	c.literalMark, c.branchMark = 0, 0
+	if slot, ok := c.literalMarks[expr]; ok {
+		c.emitLiteralMark(expr, slot, false)
+		mark = slot + 1
+	}
+	if mark == 0 {
+		return c.compileExpressionInner(expr)
+	}
+	if ast.IsIntegerLiteral(expr) {
+		if err := c.compileExpressionInner(expr); err != nil {
+			return err
+		}
+		c.emitLiteralMark(expr, mark-1, true)
+		return nil
+	}
+	if ast.HasIntegerLiteralResult(expr) {
+		c.branchMark = mark
+	}
 	return c.compileExpressionInner(expr)
+}
+
+func (c *Compiler) emitLiteralMark(expr ast.Expression, slot int64, taken bool) {
+	line, column := expressionLocation(expr)
+	c.emitConstant(runtime.Bool{Value: taken}, line, column)
+	c.emitAt(OpDefineLocal, line, column, slot)
+}
+
+// takeBranchMark hands a branching expression the mark its integer-literal result branches set.
+func (c *Compiler) takeBranchMark() int64 {
+	mark := c.branchMark
+	c.branchMark = 0
+	return mark
+}
+
+// markBranchLiteralArgs gives each positional argument whose integer-literal-ness depends on its branch a mark local.
+func (c *Compiler) markBranchLiteralArgs(args []ast.CallArgument) func() {
+	var marked []ast.Expression
+	for _, arg := range args {
+		if arg.Spread || !ast.IsBranchIntegerLiteral(arg.Value) {
+			continue
+		}
+		if c.literalMarks == nil {
+			c.literalMarks = map[ast.Expression]int64{}
+		}
+		if _, ok := c.literalMarks[arg.Value]; !ok {
+			c.literalMarks[arg.Value] = c.allocateLocal()
+			marked = append(marked, arg.Value)
+		}
+	}
+	return func() {
+		for _, expr := range marked {
+			delete(c.literalMarks, expr)
+		}
+	}
 }
 
 func (c *Compiler) compileExpressionInner(expr ast.Expression) error {
@@ -34,11 +89,14 @@ func (c *Compiler) compileExpressionInner(expr ast.Expression) error {
 		if err != nil {
 			return err
 		}
-		switch strings.TrimPrefix(c.expandRecordedTypeAlias(c.currentExpectedType()), "?") {
+		switch ast.IntegerLiteralTarget(parsedBindingRef(c.expandRecordedTypeAlias(c.currentExpectedType()))) {
 		case "decimal":
 			c.emitConstant(native.IntToDecimal(value), expr.Token.Line, expr.Token.Column)
 			return nil
 		case "float":
+			if !runtime.IntFitsFloat(value) {
+				return fmt.Errorf("integer literal %s is too large for float", expr.Value)
+			}
 			f, _ := new(big.Rat).SetInt(value.Value).Float64()
 			c.emitConstant(runtime.Float{Value: f}, expr.Token.Line, expr.Token.Column)
 			return nil
@@ -266,6 +324,7 @@ func (c *Compiler) compileExpressionInner(expr ast.Expression) error {
 		if !ok {
 			if classIndex, found := c.classes[strings.ToLower(expr.Value)]; found && int(classIndex) < len(c.chunk.Classes) && c.chunk.Classes[classIndex].Name == expr.Value {
 				classInfo := c.chunk.Classes[classIndex]
+				c.emitAt(OpCheckClassDeclared, expr.Token.Line, expr.Token.Column, classIndex)
 				c.emitConstant(runtime.BytecodeClass{
 					Name:             classInfo.Name,
 					Doc:              classInfo.Doc,
@@ -314,18 +373,7 @@ func (c *Compiler) compileExpressionInner(expr ast.Expression) error {
 			if err != nil {
 				return err
 			}
-			rightType := expr.RightType
-			if rightType != nil {
-				if resolved := c.resolveTypeRef(rightType); resolved.String() != rightType.String() {
-					rightType = resolved
-					typeName = resolved.String()
-				}
-			}
-			if target, ok := c.instanceofExactTarget(rightType); ok {
-				typeName = target
-			}
-			c.emitConstant(runtime.String{Value: typeName}, expr.Token.Line, expr.Token.Column)
-			c.emitAt(OpInstanceOf, expr.Token.Line, expr.Token.Column)
+			c.emitInstanceofTarget(typeName, expr.RightType, expr.Token.Line, expr.Token.Column)
 			return nil
 		}
 		if expr.Operator == "is" || expr.Operator == "is not" {
@@ -477,6 +525,9 @@ func (c *Compiler) compileExpressionInner(expr ast.Expression) error {
 		}
 		return nil
 	case *ast.PrefixExpression:
+		if ast.IsIncrementOperator(expr.Operator) {
+			return c.compileIncrement(expr.Right, expr.Operator, true, expr.Token)
+		}
 		operandExpected := ""
 		if expr.Operator == "-" && ast.IsIntegerLiteral(expr) {
 			operandExpected = c.currentExpectedType()
@@ -496,57 +547,11 @@ func (c *Compiler) compileExpressionInner(expr ast.Expression) error {
 		}
 		return nil
 	case *ast.PostfixExpression:
-		ident, ok := expr.Left.(*ast.Identifier)
-		if !ok {
-			return fmt.Errorf("bytecode compiler only supports identifier postfix increments")
-		}
-		resolved, ok := c.resolveName(ident.Value)
-		if !ok {
-			return fmt.Errorf("unknown bytecode name %s", ident.Value)
-		}
-		if resolved.typ == "int" {
-			switch expr.Operator {
-			case "++":
-				if resolved.kind == "local" {
-					c.emitAt(OpIncLocalInt, expr.Token.Line, expr.Token.Column, resolved.slot)
-				} else {
-					c.emitAt(OpIncGlobalInt, expr.Token.Line, expr.Token.Column, resolved.slot)
-				}
-				return nil
-			case "--":
-				if resolved.kind == "local" {
-					c.emitAt(OpDecLocalInt, expr.Token.Line, expr.Token.Column, resolved.slot)
-				} else {
-					c.emitAt(OpDecGlobalInt, expr.Token.Line, expr.Token.Column, resolved.slot)
-				}
-				return nil
-			}
-		}
-		if resolved.kind == "local" {
-			c.emitAt(OpGetLocal, expr.Token.Line, expr.Token.Column, resolved.slot)
-		} else {
-			c.emitAt(OpGetGlobal, expr.Token.Line, expr.Token.Column, resolved.slot)
-		}
-		c.emitAt(OpDup, expr.Token.Line, expr.Token.Column)
-		c.emitConstant(runtime.SmallInt{Value: 1}, expr.Token.Line, expr.Token.Column)
-		switch expr.Operator {
-		case "++":
-			c.emitAt(OpAdd, expr.Token.Line, expr.Token.Column)
-		case "--":
-			c.emitAt(OpSub, expr.Token.Line, expr.Token.Column)
-		default:
-			return parityErrorf("bytecode compiler does not support postfix operator %q", expr.Operator)
-		}
-		if resolved.kind == "local" {
-			c.emitAt(OpSetLocal, expr.Token.Line, expr.Token.Column, resolved.slot)
-		} else {
-			c.emitAt(OpSetGlobal, expr.Token.Line, expr.Token.Column, resolved.slot)
-		}
-		c.emitAt(OpPop, expr.Token.Line, expr.Token.Column)
-		return nil
+		return c.compileIncrement(expr.Left, expr.Operator, false, expr.Token)
 	case *ast.AssignmentExpression:
 		return c.compileAssignmentExpression(expr)
 	case *ast.CallExpression:
+		defer c.markBranchLiteralArgs(expr.Arguments)()
 		if ident, ok := expr.Callee.(*ast.Identifier); ok {
 			if ident.Value == "parent" {
 				if len(c.classStack) == 0 {
@@ -604,7 +609,7 @@ func (c *Compiler) compileExpressionInner(expr ast.Expression) error {
 			}
 			if ident.Value == "dir" {
 				if len(expr.Arguments) != 1 || expr.Arguments[0].Name != nil {
-					return fmt.Errorf("dir(value) expects one positional argument; dir() scope introspection is evaluator/REPL-only")
+					return parityErrorf("dir(value) expects one positional argument; dir() scope introspection is evaluator/REPL-only")
 				}
 				// A pure-native module alias is not a VM value, so emit its
 				// member list as a compile-time string list. Source-backed
@@ -703,7 +708,7 @@ func (c *Compiler) compileExpressionInner(expr ast.Expression) error {
 			 * lowercased but the language distinguishes case. */
 			if classIndex, ok := c.classes[strings.ToLower(ident.Value)]; ok && c.chunk.Classes[classIndex].Name == ident.Value {
 				classInfo := c.chunk.Classes[classIndex]
-				if c.classExtendsBuiltinError(classInfo) && len(classInfo.FieldNames) == 0 && len(classInfo.ConstructorIndices) == 0 {
+				if c.classExtendsBuiltinError(classInfo) && c.plainUserErrorChain(classInfo) {
 					if len(expr.Arguments) > 1 {
 						return fmt.Errorf("%s expects zero or one argument", ident.Value)
 					}
@@ -756,6 +761,19 @@ func (c *Compiler) compileExpressionInner(expr ast.Expression) error {
 						deferSelection = true
 						orderedArgs = positionalArguments(expr.Arguments)
 					}
+				} else if c.classExtendsBuiltinError(classInfo) {
+					if len(expr.Arguments) > 1 {
+						return fmt.Errorf("%s expects zero or one argument", classInfo.Name)
+					}
+					for _, arg := range expr.Arguments {
+						if arg.Name != nil && !strings.EqualFold(arg.Name.Value, "message") {
+							return fmt.Errorf("%s has no parameter %s", classInfo.Name, arg.Name.Value)
+						}
+						orderedArgs = append(orderedArgs, arg.Value)
+					}
+				} else if len(expr.Arguments) == 1 && expr.Arguments[0].Name != nil && strings.EqualFold(expr.Arguments[0].Name.Value, "message") && c.foreignRootedChain(classInfo) {
+					// Whether an imported ancestor is an error class is known only once its module loads.
+					orderedArgs = []ast.Expression{expr.Arguments[0].Value}
 				} else {
 					orderedArgs = positionalArguments(expr.Arguments)
 					if orderedArgs == nil && len(expr.Arguments) > 0 {
@@ -967,6 +985,9 @@ func (c *Compiler) compileExpressionInner(expr ast.Expression) error {
 					} else {
 						var err error
 						selectedMethod, orderedArgs, err = c.selectFunctionIndicesCall(selector.Name.Value, indices, expr.Arguments, 1)
+						if _, foreignAncestor := c.crossModuleBoundary(parent); err != nil && foreignAncestor && positionalArguments(expr.Arguments) != nil {
+							selectedMethod, orderedArgs, err = -1, positionalArguments(expr.Arguments), nil
+						}
 						if err != nil {
 							return err
 						}
@@ -1020,9 +1041,11 @@ func (c *Compiler) compileExpressionInner(expr ast.Expression) error {
 						var orderedArgs []ast.Expression
 						var functionIndex int64
 						var err error
+						resolvedStatic := false
 						if ok {
 							functionIndex, orderedArgs, err = c.selectFunctionIndicesCall(selector.Name.Value, indices, expr.Arguments, 0)
-							deferred := err != nil && isAmbiguousOverload(err) && positionalArguments(expr.Arguments) != nil
+							_, foreignAncestor := c.crossModuleBoundary(c.chunk.Classes[classIndex])
+							deferred := err != nil && (isAmbiguousOverload(err) || foreignAncestor) && positionalArguments(expr.Arguments) != nil
 							if err != nil && !deferred {
 								return err
 							}
@@ -1035,6 +1058,8 @@ func (c *Compiler) compileExpressionInner(expr ast.Expression) error {
 								}
 							} else if err := c.compileOrderedArguments(c.chunk.Functions[functionIndex], orderedArgs, 0, expr.Token.Line, expr.Token.Column); err != nil {
 								return err
+							} else {
+								resolvedStatic = !foreignAncestor
 							}
 						} else {
 							orderedArgs = make([]ast.Expression, 0, len(expr.Arguments))
@@ -1050,11 +1075,16 @@ func (c *Compiler) compileExpressionInner(expr ast.Expression) error {
 						nameIndex := int64(len(c.chunk.Constants))
 						c.chunk.Constants = append(c.chunk.Constants, runtime.String{Value: selector.Name.Value})
 						c.emitPlantCallTypeArgs(expr)
+						if resolvedStatic && len(expr.TypeArguments) == 0 {
+							c.recordStaticCallSite(classIndex, nameIndex, selector.Name.Value, len(orderedArgs), functionIndex)
+						} else if !resolvedStatic {
+							c.emitPlantIntLiteralArgs(expr, false)
+						}
 						c.emitAt(OpCallStaticMethod, expr.Token.Line, expr.Token.Column, classIndex, nameIndex, int64(len(orderedArgs)))
 						return nil
 					}
 					if enumConstIndex, ok := c.enums[strings.ToLower(object.Value)]; ok {
-						c.emitAt(OpConstant, expr.Token.Line, expr.Token.Column, enumConstIndex)
+						c.emitEnumValue(enumConstIndex, expr.Token.Line, expr.Token.Column)
 						for _, arg := range expr.Arguments {
 							if err := c.compileExpression(arg.Value); err != nil {
 								return err
@@ -1157,7 +1187,11 @@ func (c *Compiler) compileExpressionInner(expr ast.Expression) error {
 			}
 			c.emitPlantIntLiteralArgs(expr, false)
 			c.emitPlantCallTypeArgs(expr)
-			if id := hotPrimitiveMethodID(selector.Name.Value, len(expr.Arguments)); id != 0 && len(expr.TypeArguments) == 0 {
+			if c.importAliasReceiver(selector) && len(expr.TypeArguments) == 0 {
+				c.emitAt(OpCallImported, expr.Token.Line, expr.Token.Column, nameIndex, int64(len(expr.Arguments)))
+			} else if c.recordMethodCallSite(selector, expr, nameIndex) {
+				c.emitAt(OpMethodCall, expr.Token.Line, expr.Token.Column, nameIndex, int64(len(expr.Arguments)))
+			} else if id := hotPrimitiveMethodID(selector.Name.Value, len(expr.Arguments)); id != 0 && len(expr.TypeArguments) == 0 {
 				if fused, slot, ok := c.fusablePrimReceiver(receiverStart, argsStart, len(expr.Arguments)); ok {
 					c.chunk.Instructions = append(c.chunk.Instructions[:receiverStart], c.chunk.Instructions[receiverStart+1:]...)
 					c.emitAt(fused, expr.Token.Line, expr.Token.Column, slot, nameIndex, int64(len(expr.Arguments)), id)
@@ -1241,7 +1275,7 @@ func (c *Compiler) compileExpressionInner(expr ast.Expression) error {
 						return nil
 					}
 					if enumConstIndex, ok := c.enums[strings.ToLower(object.Value)]; ok {
-						c.emitAt(OpConstant, expr.Token.Line, expr.Token.Column, enumConstIndex)
+						c.emitEnumValue(enumConstIndex, expr.Token.Line, expr.Token.Column)
 						nameIndex := int64(len(c.chunk.Constants))
 						c.chunk.Constants = append(c.chunk.Constants, runtime.String{Value: expr.Name.Value})
 						c.emitAt(OpGetField, expr.Token.Line, expr.Token.Column, nameIndex)
@@ -1292,6 +1326,10 @@ func (c *Compiler) compileExpressionInner(expr ast.Expression) error {
 			plainPrimitive = castCodeString
 		}
 		index := c.addConstant(runtime.String{Value: target})
+		if classParams := c.castClassTypeParams(expr.Type); classParams != "" {
+			c.emitAt(OpCast, expr.Token.Line, expr.Token.Column, index, plainPrimitive, c.addConstant(runtime.String{Value: classParams}))
+			return nil
+		}
 		c.emitAt(OpCast, expr.Token.Line, expr.Token.Column, index, plainPrimitive)
 		return nil
 	case *ast.MatchExpression:
@@ -1312,16 +1350,19 @@ func (c *Compiler) compileExpressionInner(expr ast.Expression) error {
 }
 
 func (c *Compiler) compileTernaryExpression(node *ast.TernaryExpression) error {
+	mark := c.takeBranchMark()
 	jumpFalsePos, err := c.compileConditionAndJumpIfFalse(node.Condition, node.Token.Line, node.Token.Column)
 	if err != nil {
 		return err
 	}
 	expected := c.currentExpectedType()
+	c.literalMark = mark
 	if err := c.compileExpressionWithExpected(node.ThenExpr, expected); err != nil {
 		return err
 	}
 	jumpPos := c.emitJump(OpJump, node.Token.Line, node.Token.Column)
 	c.patchJump(jumpFalsePos)
+	c.literalMark = mark
 	if err := c.compileExpressionWithExpected(node.ElseExpr, expected); err != nil {
 		return err
 	}
@@ -1840,67 +1881,36 @@ func (c *Compiler) compileShortCircuitExpression(expr *ast.InfixExpression) erro
 	return nil
 }
 
-// compileBranchedFieldStore stores each conditional or `??` branch separately so only integer-literal branches take the field's numeric type.
+// compileBranchedFieldStore gives the field's numeric type only to a value taken from an integer-literal result branch.
 func (c *Compiler) compileBranchedFieldStore(receiver int64, value ast.Expression, nameIndex int64, line, column int) error {
-	store := func(literal bool) {
-		if literal {
-			c.emitAt(OpSetField, line, column, nameIndex, setFieldIntLiteral)
-		} else {
-			c.emitAt(OpSetField, line, column, nameIndex)
-		}
-	}
-	switch v := value.(type) {
-	case *ast.TernaryExpression:
-		if ast.HasIntegerLiteralBranch(v) && !ast.IsIntegerLiteral(v) {
-			jumpFalse, err := c.compileConditionAndJumpIfFalse(v.Condition, v.Token.Line, v.Token.Column)
-			if err != nil {
-				return err
-			}
-			if err := c.compileBranchedFieldStore(receiver, v.ThenExpr, nameIndex, line, column); err != nil {
-				return err
-			}
-			end := c.emitJump(OpJump, line, column)
-			c.patchJump(jumpFalse)
-			if err := c.compileBranchedFieldStore(receiver, v.ElseExpr, nameIndex, line, column); err != nil {
-				return err
-			}
-			c.patchJump(end)
-			return nil
-		}
-	case *ast.InfixExpression:
-		if v.Operator == "??" && ast.HasIntegerLiteralBranch(v) {
-			c.emitAt(OpGetLocal, line, column, receiver)
-			if err := c.compileExpression(v.Left); err != nil {
-				return err
-			}
-			present := c.emitJump(OpNullCoalesce, v.Token.Line, v.Token.Column)
-			if err := c.compileExpression(v.Right); err != nil {
-				return err
-			}
-			store(ast.IsIntegerLiteral(v.Right))
-			end := c.emitJump(OpJump, line, column)
-			c.patchJump(present)
-			store(ast.IsIntegerLiteral(v.Left))
-			c.patchJump(end)
-			return nil
-		}
-	}
 	c.emitAt(OpGetLocal, line, column, receiver)
+	slot := c.allocateLocal()
+	c.emitLiteralMark(value, slot, false)
+	c.literalMark = slot + 1
 	if err := c.compileExpression(value); err != nil {
 		return err
 	}
-	store(ast.IsIntegerLiteral(value))
+	c.emitAt(OpGetLocal, line, column, slot)
+	plain := c.emitJump(OpJumpIfFalse, line, column)
+	c.emitAt(OpSetField, line, column, nameIndex, setFieldIntLiteral)
+	end := c.emitJump(OpJump, line, column)
+	c.patchJump(plain)
+	c.emitAt(OpSetField, line, column, nameIndex)
+	c.patchJump(end)
 	return nil
 }
 
 func (c *Compiler) compileNullCoalesceExpression(expr *ast.InfixExpression) error {
+	mark := c.takeBranchMark()
 	expected := c.currentExpectedType()
+	c.literalMark = mark
 	if err := c.compileExpressionWithExpected(expr.Left, expected); err != nil {
 		return err
 	}
 	// If left is non-null, jump past right side (leaving left on stack).
 	endJump := c.emitJump(OpNullCoalesce, expr.Token.Line, expr.Token.Column)
 	// Left was null: pop it, then evaluate right side.
+	c.literalMark = mark
 	if err := c.compileExpressionWithExpected(expr.Right, expected); err != nil {
 		return err
 	}
@@ -2048,6 +2058,13 @@ func (c *Compiler) compileReflectCall(expr *ast.CallExpression, name string) err
 			value, handled, err := c.reflectNamedTarget(expr, name)
 			if err != nil {
 				return err
+			}
+			if handled && name == "function" {
+				if c.namesFunctionValue(literal.Value) {
+					// The function value itself, so the result is callable as on the evaluator.
+					expr = &ast.CallExpression{Token: expr.Token, Callee: expr.Callee, Arguments: []ast.CallArgument{{Value: &ast.Identifier{Token: literal.Token, Value: literal.Value}}}}
+					return c.compileReflectCall(expr, name)
+				}
 			}
 			if handled {
 				c.emitConstant(value, expr.Token.Line, expr.Token.Column)
@@ -2230,6 +2247,24 @@ func (c *Compiler) emitModuleValue(canonical string, line int, column int) {
 	c.emitAt(OpLoadModuleValue, line, column, index)
 }
 
+// reflectFunctionTarget finds a declared function by its exact name; the table is keyed case-insensitively.
+func (c *Compiler) reflectFunctionTarget(name string) (runtime.DecoratorTarget, bool) {
+	target, ok := c.reflectFuncs[strings.ToLower(name)]
+	if !ok || target.Function == nil || target.Function.Name != name {
+		return runtime.DecoratorTarget{}, false
+	}
+	return target, true
+}
+
+// reflectClassTarget finds a declared class by its exact name; the table is keyed case-insensitively.
+func (c *Compiler) reflectClassTarget(name string) (runtime.DecoratorTarget, bool) {
+	target, ok := c.reflectClasses[strings.ToLower(name)]
+	if !ok || target.Class == nil || target.Class.Name != name {
+		return runtime.DecoratorTarget{}, false
+	}
+	return target, true
+}
+
 func (c *Compiler) compileReflectTargetArgument(expr ast.Expression) error {
 	if target, ok, err := c.reflectTargetFromExpression(expr); ok || err != nil {
 		if err != nil {
@@ -2244,14 +2279,13 @@ func (c *Compiler) compileReflectTargetArgument(expr ast.Expression) error {
 
 func (c *Compiler) reflectTargetFromExpression(expr ast.Expression) (runtime.DecoratorTarget, bool, error) {
 	if ident, ok := expr.(*ast.Identifier); ok {
-		key := strings.ToLower(ident.Value)
-		if target, ok := c.reflectFuncs[key]; ok {
+		if target, ok := c.reflectFunctionTarget(ident.Value); ok {
 			if err := validateReflectDecorators(target.Decorators); err != nil {
 				return runtime.DecoratorTarget{}, false, err
 			}
 			return target, true, nil
 		}
-		if target, ok := c.reflectClasses[key]; ok {
+		if target, ok := c.reflectClassTarget(ident.Value); ok {
 			if err := validateReflectDecorators(target.Decorators); err != nil {
 				return runtime.DecoratorTarget{}, false, err
 			}
@@ -2288,6 +2322,15 @@ func (c *Compiler) reflectTargetFromExpression(expr ast.Expression) (runtime.Dec
 	return runtime.DecoratorTarget{}, false, nil
 }
 
+// namesFunctionValue reports whether name, exactly as written, compiles to a value: a binding in scope or a top-level function.
+func (c *Compiler) namesFunctionValue(name string) bool {
+	if _, ok := c.resolveName(name); ok {
+		return true
+	}
+	indices, ok := c.funcs[strings.ToLower(name)]
+	return ok && len(indices) > 0 && int(indices[0]) < len(c.chunk.Functions) && c.chunk.Functions[indices[0]].Name == name
+}
+
 func (c *Compiler) reflectNamedTarget(expr *ast.CallExpression, name string) (runtime.Value, bool, error) {
 	if len(expr.Arguments) != 1 {
 		return nil, false, fmt.Errorf("reflect.%s expects exactly one name", name)
@@ -2299,10 +2342,9 @@ func (c *Compiler) reflectNamedTarget(expr *ast.CallExpression, name string) (ru
 	if strings.Contains(nameLiteral.Value, ".") {
 		return nil, false, nil
 	}
-	key := strings.ToLower(nameLiteral.Value)
 	switch name {
 	case "function":
-		target, ok := c.reflectFuncs[key]
+		target, ok := c.reflectFunctionTarget(nameLiteral.Value)
 		if !ok {
 			// Fall through to the runtime path so the VM can look
 			// up the function in another loaded module via the
@@ -2314,7 +2356,7 @@ func (c *Compiler) reflectNamedTarget(expr *ast.CallExpression, name string) (ru
 		}
 		return target, true, nil
 	case "class":
-		target, ok := c.reflectClasses[key]
+		target, ok := c.reflectClassTarget(nameLiteral.Value)
 		if !ok {
 			// Fall through to the runtime path so the VM's
 			// FindClassByName can resolve classes declared in
@@ -2358,7 +2400,8 @@ func (c *Compiler) compileReflectQualifiedLookup(expr *ast.CallExpression, name 
 		if canonical, isModule := c.moduleAliases[moduleName]; isModule {
 			c.emitModuleValue(canonical, expr.Token.Line, expr.Token.Column)
 			c.emitConstant(runtime.String{Value: exportName}, expr.Token.Line, expr.Token.Column)
-			return 2, nil
+			c.emitConstant(runtime.String{Value: nameLiteral.Value}, expr.Token.Line, expr.Token.Column)
+			return 3, nil
 		}
 		// A canonical module.Class name resolves at runtime; other unknown modules yield null like the evaluator.
 		if name == "class" {
@@ -2374,7 +2417,8 @@ func (c *Compiler) compileReflectQualifiedLookup(expr *ast.CallExpression, name 
 		c.emitAt(OpGetGlobal, expr.Token.Line, expr.Token.Column, resolved.slot)
 	}
 	c.emitConstant(runtime.String{Value: exportName}, expr.Token.Line, expr.Token.Column)
-	return 2, nil
+	c.emitConstant(runtime.String{Value: nameLiteral.Value}, expr.Token.Line, expr.Token.Column)
+	return 3, nil
 }
 
 func (c *Compiler) reflectMethodTarget(expr *ast.CallExpression, static bool) (runtime.DecoratorTarget, bool, error) {
@@ -2397,7 +2441,7 @@ func (c *Compiler) reflectMethodTarget(expr *ast.CallExpression, static bool) (r
 		return runtime.DecoratorTarget{}, false, fmt.Errorf("%s method name must be a string literal in bytecode", label)
 	}
 	classKey := strings.ToLower(classIdent.Value)
-	if _, ok := c.reflectClasses[classKey]; !ok {
+	if _, ok := c.reflectClassTarget(classIdent.Value); !ok {
 		return runtime.DecoratorTarget{}, false, nil
 	}
 	methodKey := strings.ToLower(methodName.Value)
@@ -2533,7 +2577,7 @@ func expressionLocation(expr ast.Expression) (int, int) {
 	case *ast.Identifier:
 		return expr.Token.Line, expr.Token.Column
 	case *ast.CallExpression:
-		return expr.Token.Line, expr.Token.Column
+		return expressionLocation(expr.Callee)
 	case *ast.SelectorExpression:
 		return expr.Token.Line, expr.Token.Column
 	default:
@@ -2573,7 +2617,49 @@ func (c *Compiler) singleBuiltinArgument(expr *ast.CallExpression, module, name 
 	return []ast.Expression{expr.Arguments[0].Value}, nil
 }
 
+// nativeModuleWriteError rejects writing a member of a native module, which is not a runtime value, with the analyzer's message.
+func (c *Compiler) nativeModuleWriteError(left ast.Expression) error {
+	selector, ok := left.(*ast.SelectorExpression)
+	if !ok || selector.Name == nil {
+		return nil
+	}
+	object, ok := selector.Object.(*ast.Identifier)
+	if !ok || c.sourceModuleAliases[object.Value] {
+		return nil
+	}
+	if _, imported := c.moduleAliases[object.Value]; !imported {
+		return nil
+	}
+	if _, resolved := c.resolveName(object.Value); resolved {
+		return nil
+	}
+	canonical := c.canonicalModule(object.Value)
+	if !native.IsNativeModule(canonical) {
+		return nil
+	}
+	if members, ok := c.nativeSymbols[canonical]; ok && len(members) > 0 {
+		if _, exists := members[selector.Name.Value]; !exists {
+			return fmt.Errorf("line %d:%d: %s has no exported member %s", selector.Name.Token.Line, selector.Name.Token.Column, canonical, selector.Name.Value)
+		}
+	}
+	return fmt.Errorf("line %d:%d: '%s' is a module, not a value; reference its members as '%s.<name>' or alias the import with 'import %s as <name>'", object.Token.Line, object.Token.Column, object.Value, object.Value, object.Value)
+}
+
 func (c *Compiler) compileAssignmentExpression(expr *ast.AssignmentExpression) error {
+	if err := c.nativeModuleWriteError(expr.Left); err != nil {
+		return err
+	}
+	if lowering, ok := ast.LowerCompound(expr); ok {
+		c.pushScope()
+		defer c.popScope()
+		for _, temp := range lowering.Temps {
+			if err := c.compileExpression(temp.Value); err != nil {
+				return err
+			}
+			c.emitAt(OpDefineLocal, expr.Token.Line, expr.Token.Column, c.defineLocal(temp.Name))
+		}
+		return c.compileAssignmentExpression(lowering.Assign)
+	}
 	switch left := expr.Left.(type) {
 	case *ast.Identifier:
 		resolved, ok := c.resolveName(left.Value)
@@ -2658,7 +2744,7 @@ func (c *Compiler) compileAssignmentExpression(expr *ast.AssignmentExpression) e
 		if err := c.compileExpression(left.Object); err != nil {
 			return err
 		}
-		if !ast.IsIntegerLiteral(expr.Value) && ast.HasIntegerLiteralBranch(expr.Value) {
+		if ast.IsBranchIntegerLiteral(expr.Value) {
 			nameIndex := int64(len(c.chunk.Constants))
 			c.chunk.Constants = append(c.chunk.Constants, runtime.String{Value: left.Name.Value})
 			receiver := c.allocateLocal()
@@ -2935,10 +3021,14 @@ func (c *Compiler) selectFunctionIndicesCallBound(name string, indices []int64, 
 		if index, ordered, ok := c.selectWithTypedIntLiterals(indices, args, paramOffset); ok {
 			return index, ordered, nil
 		}
-		if msg := c.overloadMismatchDetail(name, indices, args, paramOffset); msg != "" {
-			return 0, nil, fmt.Errorf("%s", msg)
+		if mismatch := c.overloadMismatchDetail(name, indices, args, paramOffset); mismatch != nil {
+			return 0, nil, mismatch
 		}
 		return 0, nil, fmt.Errorf("no matching overload for %s", name)
+	}
+	if derived := preferDerived(matches, c.overloadDepth); len(derived) == 1 && len(matches) > 1 {
+		pick := slices.Index(matches, derived[0])
+		return matches[pick], orderedMatches[pick], nil
 	}
 	if len(matches) > 1 {
 		return 0, nil, parityErrorf("ambiguous overload for %s; the evaluator resolves it at runtime, the bytecode VM resolves overloads at compile time", name)
@@ -2951,6 +3041,8 @@ func (c *Compiler) selectWithTypedIntLiterals(indices []int64, args []ast.CallAr
 	found := int64(-1)
 	var foundOrdered []ast.Expression
 	best, tied := -1, false
+	var tiedSet []int64
+	var tiedOrdered map[int64][]ast.Expression
 	for _, index := range indices {
 		function := c.chunk.Functions[index]
 		ordered, err := c.orderFunctionArguments(function, args, paramOffset)
@@ -2964,8 +3056,16 @@ func (c *Compiler) selectWithTypedIntLiterals(indices []int64, args []ast.CallAr
 		switch {
 		case best < 0 || conversions < best:
 			found, foundOrdered, best, tied = index, ordered, conversions, false
+			tiedSet, tiedOrdered = []int64{index}, map[int64][]ast.Expression{index: ordered}
 		case conversions == best:
 			tied = true
+			tiedSet = append(tiedSet, index)
+			tiedOrdered[index] = ordered
+		}
+	}
+	if tied {
+		if derived := preferDerived(tiedSet, c.overloadDepth); len(derived) == 1 {
+			found, foundOrdered, tied = derived[0], tiedOrdered[derived[0]], false
 		}
 	}
 	if found < 0 || tied {
@@ -2983,7 +3083,7 @@ func (c *Compiler) typedIntLiteralArgs(function FunctionInfo, args []ast.Express
 		}
 		line, column := expressionLocation(arg)
 		tok := token.Token{Line: line, Column: column}
-		switch strings.TrimPrefix(c.expandRecordedTypeAlias(function.ParamTypes[i+paramOffset]), "?") {
+		switch ast.IntegerLiteralTarget(parsedBindingRef(c.expandRecordedTypeAlias(function.ParamTypes[i+paramOffset]))) {
 		case "float":
 			typed[i] = &ast.FloatLiteral{Token: tok, Value: "0f"}
 			conversions++
@@ -2998,7 +3098,7 @@ func (c *Compiler) typedIntLiteralArgs(function FunctionInfo, args []ast.Express
 // overloadMismatchDetail mirrors the evaluator's per-parameter error for the
 // lone arity-matching candidate; "" when it cannot pin one mismatch (caller
 // falls back to the generic overload message).
-func (c *Compiler) overloadMismatchDetail(name string, indices []int64, args []ast.CallArgument, paramOffset int) string {
+func (c *Compiler) overloadMismatchDetail(name string, indices []int64, args []ast.CallArgument, paramOffset int) error {
 	var candidate *FunctionInfo
 	var ordered []ast.Expression
 	for _, index := range indices {
@@ -3011,14 +3111,14 @@ func (c *Compiler) overloadMismatchDetail(name string, indices []int64, args []a
 			continue
 		}
 		if candidate != nil {
-			return ""
+			return nil
 		}
 		fn := function
 		candidate = &fn
 		ordered = orderedArgs
 	}
 	if candidate == nil || len(candidate.ParamTypes) == 0 {
-		return ""
+		return nil
 	}
 	variadicIndex := -1
 	if candidate.Variadic {
@@ -3035,7 +3135,7 @@ func (c *Compiler) overloadMismatchDetail(name string, indices []int64, args []a
 		paramIndex := i + paramOffset
 		if paramIndex >= len(candidate.ParamTypes) {
 			if variadicIndex < 0 {
-				return ""
+				return nil
 			}
 			paramIndex = variadicIndex
 		}
@@ -3044,10 +3144,15 @@ func (c *Compiler) overloadMismatchDetail(name string, indices []int64, args []a
 			if paramIndex < len(candidate.ParamNames) {
 				paramName = candidate.ParamNames[paramIndex]
 			}
-			return fmt.Sprintf("%s expects %s for parameter '%s', got %s", name, candidate.ParamTypes[paramIndex], paramName, argType)
+			line, column := expressionLocation(arg)
+			message := fmt.Errorf("%s expects %s for parameter '%s', got %s", name, candidate.ParamTypes[paramIndex], paramName, argType)
+			if line > 0 {
+				return locatedError{line: line, column: column, err: message}
+			}
+			return message
 		}
 	}
-	return ""
+	return nil
 }
 
 func (c *Compiler) staticArgumentsMayMatch(function FunctionInfo, args []ast.Expression, paramOffset int) bool {
@@ -3130,6 +3235,12 @@ func (c *Compiler) expressionStaticType(expr ast.Expression) string {
 			if classIndex, ok := c.classes[strings.ToLower(ident.Value)]; ok && c.chunk.Classes[classIndex].Name == ident.Value {
 				return ident.Value
 			}
+			if typ, proven := c.provenCallReturnType(expr); proven {
+				indices := c.funcs[strings.ToLower(ident.Value)]
+				if _, _, err := c.selectFunctionIndicesCallIgnoringReturn(ident.Value, indices, expr.Arguments, 0); err == nil {
+					return typ
+				}
+			}
 		}
 	case *ast.FunctionLiteral:
 		return "func"
@@ -3140,7 +3251,7 @@ func (c *Compiler) expressionStaticType(expr ast.Expression) string {
 }
 
 func (c *Compiler) staticTypeAssignable(target string, actual string) bool {
-	if target == "" || strings.EqualFold(target, "any") || actual == "" {
+	if target == "" || target == "any" || actual == "" {
 		return true
 	}
 	if c.typeAliasLookup != nil {
@@ -3148,7 +3259,7 @@ func (c *Compiler) staticTypeAssignable(target string, actual string) bool {
 		actual = typealias.ExpandString(actual, c.typeAliasLookup)
 	}
 	// An `any` actual is statically opaque; runtime validation owns it.
-	if strings.EqualFold(strings.TrimPrefix(actual, "?"), "any") {
+	if strings.TrimPrefix(actual, "?") == "any" {
 		return true
 	}
 	// Union actual: any branch may be the runtime value, so only a union with no assignable branch is a static mismatch.
@@ -3186,11 +3297,11 @@ func (c *Compiler) staticTypeAssignable(target string, actual string) bool {
 	if nullable {
 		target = strings.TrimPrefix(target, "?")
 	}
-	if strings.EqualFold(actual, "null") {
+	if actual == "null" {
 		return nullable
 	}
 	actual = strings.TrimPrefix(actual, "?")
-	if strings.EqualFold(target, actual) {
+	if runtime.TypeNamesMatch(target, actual) {
 		return true
 	}
 	// Compare base type names by stripping generic type arguments. The
@@ -3204,13 +3315,13 @@ func (c *Compiler) staticTypeAssignable(target string, actual string) bool {
 	if ltIdx := strings.Index(actual, "<"); ltIdx >= 0 {
 		baseActual = actual[:ltIdx]
 	}
-	if strings.EqualFold(baseTarget, baseActual) || strings.EqualFold(c.staticCanonicalTypeName(baseTarget), c.staticCanonicalTypeName(baseActual)) {
+	if runtime.TypeNamesMatch(baseTarget, baseActual) || runtime.TypeNamesMatch(c.staticCanonicalTypeName(baseTarget), c.staticCanonicalTypeName(baseActual)) {
 		return true
 	}
 	if isGeneratorTypeName(baseTarget) && isGeneratorTypeName(baseActual) {
 		return true
 	}
-	if strings.EqualFold(baseTarget, "iterable") && staticIterableSource(baseActual) {
+	if baseTarget == "iterable" && staticIterableSource(baseActual) {
 		return true
 	}
 	return c.staticClassAssignable(baseTarget, baseActual)
@@ -3240,6 +3351,10 @@ func (c *Compiler) staticFunctionParamAssignable(function FunctionInfo, target s
 }
 
 func (c *Compiler) staticFunctionReturnAssignable(function FunctionInfo, expected string) bool {
+	// Async annotations describe the awaited value; the call itself produces a Task.
+	if function.Async && !function.IsGenerator && c.staticTypeAssignable(expected, "Task") {
+		return true
+	}
 	if functionTypeParameterSetOrNil(function)[strings.ToLower(strings.TrimPrefix(function.ReturnType, "?"))] {
 		return true
 	}
@@ -3247,7 +3362,7 @@ func (c *Compiler) staticFunctionReturnAssignable(function FunctionInfo, expecte
 }
 
 // staticallyResolveMethodCall returns the chunk-function index when
-// the receiver's class is known statically, the named method
+// the receiver's class is known statically and final, the named method
 // resolves to a single non-decorated/non-async/non-generator
 // overload, and no subclass overrides it.
 func (c *Compiler) staticallyResolveMethodCall(selector *ast.SelectorExpression, args []ast.CallArgument) (int64, bool) {
@@ -3256,7 +3371,7 @@ func (c *Compiler) staticallyResolveMethodCall(selector *ast.SelectorExpression,
 		return 0, false
 	}
 	classIndex, ok := c.classes[strings.ToLower(typeName)]
-	if !ok {
+	if !ok || !c.classShapeFinal(classIndex) {
 		return 0, false
 	}
 	// An exported class may be subclassed and its method overridden by an unseen importing module, so devirtualizing its call is unsound.
@@ -3271,8 +3386,11 @@ func (c *Compiler) staticallyResolveMethodCall(selector *ast.SelectorExpression,
 		return 0, false
 	}
 	methodName := selector.Name.Value
-	indices, ok := classInfo.Methods[strings.ToLower(methodName)]
-	if !ok || len(indices) != 1 {
+	indices, ok := c.lookupMethod(classInfo, methodName)
+	if !ok || len(indices) != 1 || len(classInfo.Methods[strings.ToLower(methodName)]) != 1 {
+		return 0, false
+	}
+	if _, foreignParent := c.crossModuleBoundary(classInfo); foreignParent {
 		return 0, false
 	}
 	if c.classHasSubclassOverriding(classIndex, methodName) {
@@ -3338,7 +3456,7 @@ func functionRequiresParamValidation(function FunctionInfo) bool {
 		if typ == "" {
 			continue
 		}
-		if strings.EqualFold(typ, "any") {
+		if typ == "any" {
 			continue
 		}
 		return true
@@ -3356,7 +3474,7 @@ func (c *Compiler) staticClassAssignable(target string, actual string) bool {
 			return false
 		}
 		classInfo := c.chunk.Classes[classIndex]
-		if strings.EqualFold(classInfo.Name, target) {
+		if runtime.TypeNamesMatch(classInfo.Name, target) {
 			return true
 		}
 		for _, iface := range classInfo.Implements {
@@ -3379,6 +3497,9 @@ func (c *Compiler) staticCanonicalTypeName(name string) string {
 	if c.typeAliasLookup != nil {
 		name = typealias.ExpandString(name, c.typeAliasLookup)
 	}
+	if qual, ok := c.fromImports[name]; ok {
+		return qual
+	}
 	return c.resolveQualifiedClassName(name)
 }
 
@@ -3388,7 +3509,9 @@ func (c *Compiler) staticInterfaceAssignable(target string, actual string) bool 
 	}
 	ifaceIndex, ok := c.interfaces[strings.ToLower(actual)]
 	if !ok || ifaceIndex < 0 || int(ifaceIndex) >= len(c.chunk.Interfaces) {
-		return false
+		// A foreign interface's parents are invisible here; the runtime check owns it.
+		_, localClass := c.classes[strings.ToLower(target)]
+		return !ok && strings.Contains(actual, ".") && !localClass && !runtime.IsBuiltinTypeName(target)
 	}
 	for _, parent := range c.chunk.Interfaces[ifaceIndex].Parents {
 		if c.staticInterfaceAssignable(target, parent) {
@@ -3877,6 +4000,7 @@ func (c *Compiler) callExprReturnsType(e *ast.CallExpression, want string) bool 
 		if !ok || len(indices) == 0 {
 			return false
 		}
+		indices = c.mergedClassOverloads(classInfo, strings.ToLower(sel.Name.Value), indices, false)
 		for _, idx := range indices {
 			if idx < 0 || int(idx) >= len(c.chunk.Functions) {
 				return false
@@ -4045,24 +4169,22 @@ func (c *Compiler) methodLiteralHints(selector *ast.SelectorExpression, args []a
 		if arg.Name != nil || arg.Spread {
 			return hints
 		}
-		hasLiteral = hasLiteral || ast.IsIntegerLiteral(arg.Value)
+		hasLiteral = hasLiteral || ast.HasIntegerLiteralResult(arg.Value)
 	}
 	if !hasLiteral {
 		return hints
 	}
 	typeName := c.expressionStaticType(selector.Object)
 	classIndex, ok := c.classes[strings.ToLower(typeName)]
-	if !ok || typeName == "" || c.exportedClasses[strings.ToLower(typeName)] {
+	if !ok || typeName == "" || c.exportedClasses[strings.ToLower(typeName)] || !c.classShapeFinal(classIndex) {
 		return hints
 	}
 	method := strings.ToLower(selector.Name.Value)
-	var candidates []int64
-	for ci := classIndex; ci >= 0 && int(ci) < len(c.chunk.Classes); ci = c.chunk.Classes[ci].ParentIndex {
-		if indices, ok := c.chunk.Classes[ci].Methods[method]; ok {
-			candidates = append(candidates, indices...)
-			break
-		}
+	if _, foreignParent := c.crossModuleBoundary(c.chunk.Classes[classIndex]); foreignParent {
+		return hints
 	}
+	candidates, _ := c.lookupMethod(c.chunk.Classes[classIndex], method)
+	candidates = append([]int64(nil), candidates...)
 	for i := range c.chunk.Classes {
 		for ancestor := c.chunk.Classes[i].ParentIndex; ancestor >= 0 && int(ancestor) < len(c.chunk.Classes); ancestor = c.chunk.Classes[ancestor].ParentIndex {
 			if ancestor == classIndex {
@@ -4075,7 +4197,7 @@ func (c *Compiler) methodLiteralHints(selector *ast.SelectorExpression, args []a
 		}
 	}
 	for i, arg := range args {
-		if !ast.IsIntegerLiteral(arg.Value) {
+		if !ast.HasIntegerLiteralResult(arg.Value) {
 			continue
 		}
 		agreed := ""
@@ -4084,7 +4206,7 @@ func (c *Compiler) methodLiteralHints(selector *ast.SelectorExpression, args []a
 			if fn.Variadic || len(fn.ParamTypes) != len(args)+1 {
 				continue
 			}
-			typ := strings.TrimPrefix(c.expandRecordedTypeAlias(fn.ParamTypes[i+1]), "?")
+			typ := ast.IntegerLiteralTarget(parsedBindingRef(c.expandRecordedTypeAlias(fn.ParamTypes[i+1])))
 			if (typ != "float" && typ != "decimal") || (agreed != "" && agreed != typ) {
 				agreed = ""
 				break
@@ -4135,18 +4257,25 @@ func (c *Compiler) compileCrossModuleParentNamed(expr *ast.CallExpression, nameI
 
 func (c *Compiler) emitPlantIntLiteralArgs(expr *ast.CallExpression, allowNamed bool) {
 	operands := []int64{0}
+	var marks []int64
 	for i, arg := range expr.Arguments {
 		if (arg.Name != nil && !allowNamed) || arg.Spread {
 			return
 		}
 		if ast.IsIntegerLiteral(arg.Value) {
 			operands = append(operands, int64(i))
+		} else if slot, ok := c.literalMarks[arg.Value]; ok {
+			marks = append(marks, int64(i), slot)
 		}
 	}
-	if len(operands) == 1 {
+	if len(operands) == 1 && len(marks) == 0 {
 		return
 	}
 	operands[0] = int64(len(operands) - 1)
+	if len(marks) > 0 {
+		c.emitAt(OpPlantBranchLiteralArgs, expr.Token.Line, expr.Token.Column, append(operands, marks...)...)
+		return
+	}
 	c.emitAt(OpPlantIntLiteralArgs, expr.Token.Line, expr.Token.Column, operands...)
 }
 
@@ -4183,10 +4312,21 @@ func (c *Compiler) compileRuntimeOverloadedCall(indices []int64, expr *ast.CallE
 	return nil
 }
 
-// namedCallToInheritedStatic reports a named-argument call to a static the class only inherits from another module; its names bind at run time against that module's signature.
+// namedCallToInheritedStatic reports a named-argument call that binds at run time: to an undeclared static (a __callStatic hook must reject the names) or to one inherited from another module.
 func (c *Compiler) namedCallToInheritedStatic(classIndex int64, name string, args []ast.CallArgument) bool {
-	if _, ok := c.lookupStaticMethod(c.chunk.Classes[classIndex], name); ok {
+	named := false
+	for _, arg := range args {
+		if arg.Name != nil {
+			named = true
+			break
+		}
+	}
+	if !named {
 		return false
+	}
+	indices, own := c.lookupStaticMethod(c.chunk.Classes[classIndex], name)
+	if !own {
+		return true
 	}
 	top := c.chunk.Classes[classIndex]
 	for top.ParentIndex >= 0 && int(top.ParentIndex) < len(c.chunk.Classes) {
@@ -4195,12 +4335,11 @@ func (c *Compiler) namedCallToInheritedStatic(classIndex int64, name string, arg
 	if !strings.Contains(top.ParentName, ".") {
 		return false
 	}
-	for _, arg := range args {
-		if arg.Name != nil {
-			return true
-		}
+	if _, spread := callSpreadIndex(args); spread {
+		return false
 	}
-	return false
+	_, _, err := c.selectFunctionIndicesCall(name, indices, args, 0)
+	return err != nil
 }
 
 // Omitted bounds use concrete defaults so explicit null operands stay invalid.
@@ -4241,4 +4380,69 @@ func (c *Compiler) fusablePrimReceiver(receiverStart, argsStart, argc int) (Op, 
 		return OpPrimMethodLocal, receiver.Operands[0], true
 	}
 	return 0, 0, false
+}
+
+// emitEnumValue loads a same-module enum through its global so a use before the declaration runs fails as on the evaluator.
+func (c *Compiler) emitEnumValue(enumConstIndex int64, line, column int) {
+	if enumDef, ok := c.chunk.Constants[enumConstIndex].(*runtime.EnumDef); ok {
+		c.emitAt(OpGetGlobal, line, column, c.globalSlot(enumDef.Name))
+		return
+	}
+	c.emitAt(OpConstant, line, column, enumConstIndex)
+}
+
+// withoutNullable returns a copy of a nullable non-operator ref without its `?`.
+func withoutNullable(ref *ast.TypeRef) (*ast.TypeRef, bool) {
+	if ref == nil || !ref.Nullable || ref.Operator != "" {
+		return ref, false
+	}
+	plain := *ref
+	plain.Nullable = false
+	return &plain, true
+}
+
+// emitInstanceofTarget emits the instanceof check of the value on the stack against typeName; match type patterns share it.
+func (c *Compiler) emitInstanceofTarget(typeName string, rightType *ast.TypeRef, line, col int) {
+	// The `?` is applied by the VM ahead of alias expansion, which drops it from a nullable union.
+	rightType, nullable := withoutNullable(rightType)
+	if nullable {
+		typeName = rightType.String()
+	}
+	if rightType != nil {
+		if resolved := c.resolveTypeRef(rightType); resolved.String() != rightType.String() {
+			var resolvedNullable bool
+			rightType, resolvedNullable = withoutNullable(resolved)
+			nullable = nullable || resolvedNullable
+			typeName = rightType.String()
+		}
+	}
+	localName := ""
+	if target, ok := c.instanceofExactTarget(rightType); ok {
+		typeName = target
+		if module, name, _ := parseExactInstanceofTarget(target); module == "" {
+			localName = name
+		}
+	}
+	if nullable {
+		typeName = "?" + typeName
+	}
+	paramRef := rightType
+	if paramRef == nil {
+		paramRef = &ast.TypeRef{Name: typeName}
+	}
+	classParams := c.castClassTypeParams(paramRef)
+	if localName != "" && classParams == "" {
+		nullableFlag := int64(0)
+		if nullable {
+			nullableFlag = 1
+		}
+		c.emitAt(OpInstanceOfLocal, line, col, c.addConstant(runtime.String{Value: typeName}), c.addConstant(runtime.String{Value: localName}), nullableFlag)
+		return
+	}
+	c.emitConstant(runtime.String{Value: typeName}, line, col)
+	if classParams != "" {
+		c.emitAt(OpInstanceOf, line, col, c.addConstant(runtime.String{Value: classParams}))
+		return
+	}
+	c.emitAt(OpInstanceOf, line, col)
 }

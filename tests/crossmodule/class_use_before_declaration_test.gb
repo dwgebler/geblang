@@ -1,0 +1,21 @@
+/**
+ * @title Imported modules declare classes in source order
+ * @summary An imported module's top level runs in order, so a class used
+ * above its declaration raises `"Name" is not declared` during the import,
+ * and works once the declaration has run.
+ */
+import test;
+import class_use_before_declaration_donor as donor;
+
+class ClassUseBeforeDeclarationCrossModuleTest extends test.Test {
+    @test
+    func importRunsInSourceOrder(): void {
+        this.assertEquals(["early: \"Widget\" is not declared", "late: late"], donor.importResults());
+    }
+
+    @test
+    func declaredAfterImport(): void {
+        this.assertEquals("w", donor.build("w").name);
+        this.assertTrue(donor.build("x") instanceof donor.Widget);
+    }
+}

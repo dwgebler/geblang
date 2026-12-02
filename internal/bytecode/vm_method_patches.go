@@ -38,8 +38,12 @@ func (vm *VM) enterMethodPatch(instruction Instruction, ip int, replacement runt
 
 // startStackArgs enters function with arguments sliced off the stack top, then clears the vacated slots except one now holding a patched method's result.
 func (vm *VM) startStackArgs(instruction Instruction, ip int, function *FunctionInfo, stackArgs []runtime.VMValue) (int, error) {
+	return vm.enterStackArgs(instruction, ip, function, stackArgs, false)
+}
+
+func (vm *VM) enterStackArgs(instruction Instruction, ip int, function *FunctionInfo, stackArgs []runtime.VMValue, prevalidated bool) (int, error) {
 	vm.methodPatchPushed = false
-	nextIP, err := vm.startFunctionVMValue(instruction, ip, function, stackArgs, nil)
+	nextIP, err := vm.enterFunctionVMValue(instruction, ip, function, stackArgs, nil, prevalidated)
 	if vm.methodPatchPushed {
 		vm.methodPatchPushed = false
 		releaseBoxed(stackArgs[1:])
@@ -56,7 +60,11 @@ func (vm *VM) callDecoratedMethod(functionIndex int64, decorated runtime.Value, 
 			return vm.callCallable(replacement, append([]runtime.Value{instance}, args...))
 		}
 	}
-	return vm.callCallableWithForwardThis(decorated, args, instance)
+	result, err := vm.callCallableWithForwardThis(decorated, args, instance, functionIndex)
+	if vm.curMod.Chunk.Functions[functionIndex].Async {
+		return settleWrapperTask(result, err)
+	}
+	return result, err
 }
 
 // RuntimeClassFor resolves a class value to the runtime class its instances carry.

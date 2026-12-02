@@ -1,0 +1,12 @@
+/**
+ * @category Tests
+ * @summary A module function reassigning an exported const is a compile error.
+ */
+module const_reassign_module_function;
+
+export const RETRIES = 3;
+
+export func retry(): int {
+    RETRIES -= 1;
+    return RETRIES;
+}

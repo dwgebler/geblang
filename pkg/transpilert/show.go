@@ -55,6 +55,16 @@ func render(v any, nested bool) string {
 		return x.String()
 	case []byte:
 		return hexEncode(x)
+	case AnyList:
+		if reflect.ValueOf(x).IsNil() {
+			return "null"
+		}
+		items := x.AnyItems()
+		parts := make([]string, len(items))
+		for i, el := range items {
+			parts[i] = render(el, true)
+		}
+		return "[" + strings.Join(parts, ", ") + "]"
 	case DateTimeInstant:
 		if nested {
 			return "<datetime.Instant " + dtFormatSecondsNanos(x.Unix, x.Nanos) + ">"

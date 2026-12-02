@@ -230,3 +230,46 @@ func reSplitCore(re *regexp.Regexp, text string) runtime.Value {
 	}
 	return &runtime.List{Elements: elements}
 }
+
+func stringRegexMethodPattern(method string, pattern runtime.Value) (*regexp.Regexp, error) {
+	text, ok := pattern.(runtime.String)
+	if !ok {
+		return nil, fmt.Errorf("string.%s expects a string pattern", method)
+	}
+	re, err := compileCachedRegex(text.Value)
+	if err != nil {
+		return nil, fmt.Errorf("string.%s: invalid pattern: %v", method, err)
+	}
+	return re, nil
+}
+
+// StringRegexMatches implements string.matchesRegex.
+func StringRegexMatches(text string, pattern runtime.Value) (runtime.Value, error) {
+	re, err := stringRegexMethodPattern("matchesRegex", pattern)
+	if err != nil {
+		return nil, err
+	}
+	return reTestCore(re, text), nil
+}
+
+// StringRegexSplit implements string.splitRegex.
+func StringRegexSplit(text string, pattern runtime.Value) (runtime.Value, error) {
+	re, err := stringRegexMethodPattern("splitRegex", pattern)
+	if err != nil {
+		return nil, err
+	}
+	return reSplitCore(re, text), nil
+}
+
+// StringRegexReplace implements string.replaceRegex.
+func StringRegexReplace(text string, pattern, replacement runtime.Value) (runtime.Value, error) {
+	re, err := stringRegexMethodPattern("replaceRegex", pattern)
+	if err != nil {
+		return nil, err
+	}
+	repl, ok := replacement.(runtime.String)
+	if !ok {
+		return nil, fmt.Errorf("string.replaceRegex expects a string replacement")
+	}
+	return reReplaceCore(re, repl.Value, text), nil
+}

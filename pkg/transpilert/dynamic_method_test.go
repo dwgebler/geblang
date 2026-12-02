@@ -26,13 +26,13 @@ func TestCallMethodDict(t *testing.T) {
 	if got := CallMethod(d, "get", []any{"absent"}); got != nil {
 		t.Errorf("get(absent) = %v, want nil", got)
 	}
-	if got := CallMethod(d, "keys", nil); !reflect.DeepEqual(got, []any{"name", "qty"}) {
+	if got := CallMethod(d, "keys", nil); !reflect.DeepEqual(got.(*List[any]).Items(), []any{"name", "qty"}) {
 		t.Errorf("keys = %v, want [name qty]", got)
 	}
 }
 
 func TestCallMethodList(t *testing.T) {
-	xs := []any{"a", "b", "c"}
+	xs := NewList([]any{"a", "b", "c"})
 	if got := CallMethod(xs, "length", nil); got != int64(3) {
 		t.Errorf("length = %v, want 3", got)
 	}
@@ -94,26 +94,26 @@ func TestCallMethodUnknownReceiverUsesTypeName(t *testing.T) {
 }
 
 func TestCallMethodSortBy(t *testing.T) {
-	pairs := []any{[]any{"b", int64(1)}, []any{"a", int64(2)}, []any{"a", int64(1)}}
-	key := func(p any) any { return p.([]any)[0] }
+	pairs := NewList([]any{NewList([]any{"b", int64(1)}), NewList([]any{"a", int64(2)}), NewList([]any{"a", int64(1)})})
+	key := func(p any) any { return p.(*List[any]).At(0) }
 	// Stable ascending: equal keys keep input order.
-	got := CallMethod(pairs, "sortBy", []any{key}).([]any)
+	got := CallMethod(pairs, "sortBy", []any{key}).(*List[any])
 	if Show(got) != `[["a", 2], ["a", 1], ["b", 1]]` {
 		t.Errorf("sortBy = %s", Show(got))
 	}
 	// Descending flag.
-	got = CallMethod(got, "sortBy", []any{key, true}).([]any)
+	got = CallMethod(got, "sortBy", []any{key, true}).(*List[any])
 	if Show(got) != `[["b", 1], ["a", 2], ["a", 1]]` {
 		t.Errorf("sortBy desc = %s", Show(got))
 	}
 }
 
 func TestCallMethodGroupBy(t *testing.T) {
-	xs := []any{
+	xs := NewList([]any{
 		map3("g", "a", "n", int64(3)),
 		map3("g", "b", "n", int64(1)),
 		map3("g", "a", "n", int64(2)),
-	}
+	})
 	got := CallMethod(xs, "groupBy", []any{func(r any) any { return dget(r, "g") }})
 	if Show(got) != `{"a": [{"g": "a", "n": 3}, {"g": "a", "n": 2}], "b": [{"g": "b", "n": 1}]}` {
 		t.Errorf("groupBy = %s", Show(got))
@@ -121,7 +121,7 @@ func TestCallMethodGroupBy(t *testing.T) {
 }
 
 func TestCallMethodPartition(t *testing.T) {
-	xs := []any{int64(1), int64(2), int64(3), int64(4)}
+	xs := NewList([]any{int64(1), int64(2), int64(3), int64(4)})
 	got := CallMethod(xs, "partition", []any{func(v any) bool { return v.(int64) > 2 }})
 	if Show(got) != `[[3, 4], [1, 2]]` {
 		t.Errorf("partition = %s", Show(got))
@@ -129,7 +129,7 @@ func TestCallMethodPartition(t *testing.T) {
 }
 
 func TestCallMethodMaxMinBy(t *testing.T) {
-	xs := []any{int64(3), int64(1), int64(3), int64(2)}
+	xs := NewList([]any{int64(3), int64(1), int64(3), int64(2)})
 	id := func(v any) any { return v }
 	if got := CallMethod(xs, "maxBy", []any{id}); got != int64(3) {
 		t.Errorf("maxBy = %v, want first 3", got)
@@ -137,7 +137,7 @@ func TestCallMethodMaxMinBy(t *testing.T) {
 	if got := CallMethod(xs, "minBy", []any{id}); got != int64(1) {
 		t.Errorf("minBy = %v, want 1", got)
 	}
-	if got := CallMethod([]any{}, "maxBy", []any{id}); got != nil {
+	if got := CallMethod(NewList([]any{}), "maxBy", []any{id}); got != nil {
 		t.Errorf("maxBy empty = %v, want nil", got)
 	}
 }
@@ -145,31 +145,31 @@ func TestCallMethodMaxMinBy(t *testing.T) {
 func TestCallMethodSumByIntStaysInt(t *testing.T) {
 	// The int-sum path the three-way corpus cannot reach (a json int parses to a
 	// small int the evaluator's sumBy rejects); native keeps an exact int.
-	xs := []any{int64(1), int64(2), int64(3)}
+	xs := NewList([]any{int64(1), int64(2), int64(3)})
 	got := CallMethod(xs, "sumBy", []any{func(v any) any { return v }})
 	if Show(got) != "6" {
 		t.Errorf("sumBy int = %s, want 6", Show(got))
 	}
-	if got := CallMethod([]any{}, "sumBy", []any{func(v any) any { return v }}); Show(got) != "0" {
+	if got := CallMethod(NewList([]any{}), "sumBy", []any{func(v any) any { return v }}); Show(got) != "0" {
 		t.Errorf("sumBy empty = %s, want 0", Show(got))
 	}
 }
 
 func TestCallMethodAverageBy(t *testing.T) {
-	xs := []any{int64(1), int64(2), int64(4)}
+	xs := NewList([]any{int64(1), int64(2), int64(4)})
 	// Non-integral average is a decimal.
 	got := CallMethod(xs, "averageBy", []any{func(v any) any { return v }})
 	if Show(got) != "2.3333333333" {
 		t.Errorf("averageBy = %s", Show(got))
 	}
-	if got := CallMethod([]any{}, "averageBy", []any{func(v any) any { return v }}); got != nil {
+	if got := CallMethod(NewList([]any{}), "averageBy", []any{func(v any) any { return v }}); got != nil {
 		t.Errorf("averageBy empty = %v, want nil", got)
 	}
 }
 
 func TestCallMethodUniqueBy(t *testing.T) {
-	xs := []any{"aa", "bb", "ac", "bd"}
-	got := CallMethod(xs, "uniqueBy", []any{func(s any) any { return s.(string)[:1] }}).([]any)
+	xs := NewList([]any{"aa", "bb", "ac", "bd"})
+	got := CallMethod(xs, "uniqueBy", []any{func(s any) any { return s.(string)[:1] }}).(*List[any])
 	if Show(got) != `["aa", "bb"]` {
 		t.Errorf("uniqueBy = %s", Show(got))
 	}
@@ -182,7 +182,7 @@ func TestCallMethodSumByNonNumberPanics(t *testing.T) {
 			t.Fatalf("panic = %v", recover())
 		}
 	}()
-	CallMethod([]any{"x"}, "sumBy", []any{func(v any) any { return v }})
+	CallMethod(NewList([]any{"x"}), "sumBy", []any{func(v any) any { return v }})
 }
 
 func TestCallMethodByConcreteCallbackPanics(t *testing.T) {
@@ -192,7 +192,7 @@ func TestCallMethodByConcreteCallbackPanics(t *testing.T) {
 			t.Fatalf("panic = %v", recover())
 		}
 	}()
-	CallMethod([]any{int64(1)}, "groupBy", []any{func(v int64) int64 { return v }})
+	CallMethod(NewList([]any{int64(1)}), "groupBy", []any{func(v int64) int64 { return v }})
 }
 
 func map3(k1 string, v1 any, k2 string, v2 any) *OrderedDict[string, any] {

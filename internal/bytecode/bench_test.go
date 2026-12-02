@@ -32,7 +32,7 @@ func runChunk(b *testing.B, chunk bytecode.Chunk) {
 	}
 }
 
-// BenchmarkIntLoop measures a tight typed-int arithmetic loop — the primary
+// BenchmarkIntLoop measures a tight typed-int arithmetic loop - the primary
 // target of the SmallInt and OpAddInt/OpLessInt specializations.
 func BenchmarkIntLoop(b *testing.B) {
 	const src = `

@@ -1,0 +1,57 @@
+/**
+ * @title Exported destructuring across modules
+ * @summary Names exported by a destructuring declaration are readable through
+ * the module, an alias, a from-import and a relay module; let names are live,
+ * const values stay frozen, and inherited methods read the module's state.
+ */
+import test;
+import destructuring_export_donor;
+import destructuring_export_donor as d;
+import destructuring_export_relay_donor as relay;
+from destructuring_export_donor import DEFAULTS, NAME, limits, total, items, low as lo;
+
+func readAll(): list<int> {
+    return [destructuring_export_donor.total, d.total, total];
+}
+
+class Reader {
+    func read(): int {
+        return total + lo;
+    }
+}
+
+class Derived extends d.Base {}
+
+class DestructuringExportCrossmoduleTest extends test.Test {
+    @test
+    func constNamesAreExportedAndFrozen(): void {
+        this.assertEquals([1, 2], DEFAULTS);
+        this.assertEquals("donor", d.NAME);
+        this.assertEquals(d.NAME, NAME);
+        this.assertEquals(3, limits["max"]);
+        this.assertEquals("cannot modify frozen list", d.tryGrow());
+        this.assertThrows(func(): void { DEFAULTS.push(4); });
+        this.assertThrows(func(): void { d.limits["max"] = 4; });
+    }
+
+    @test
+    func letNamesReadLiveInEveryContext(): void {
+        int before = d.total;
+        int lowBefore = lo;
+        d.bump();
+        this.assertEquals([before + 1, before + 1, before + 1], readAll());
+        this.assertEquals(before + 1 + lowBefore + 1, Reader().read());
+        this.assertEquals(lowBefore + 1, (func(): int { return lo; })());
+        this.assertEquals([before + 1, before + 1], relay.both());
+        this.assertEquals("donor:${before + 1 + lowBefore + 1}", relay.Watcher().seen());
+        this.assertEquals("donor:${before + 1}:${lowBefore + 1}", Derived().summary());
+    }
+
+    @test
+    func reassignedValuesAreSeen(): void {
+        d.replace();
+        this.assertEquals([90], items);
+        this.assertEquals([90], d.items);
+        this.assertEquals(0, d.high);
+    }
+}

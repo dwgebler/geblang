@@ -2,6 +2,9 @@
 
 ## Crypt
 
+Import syntax only: add these imports to code that uses the listed modules.
+This block by itself performs no work.
+
 ```gb
 import crypt;
 ```
@@ -105,7 +108,9 @@ io.println(crypt.passwordVerify("hunter2", hash));   /* true */
 `"argon2i"`. Choose `"bcrypt"` when another system that reads the hashes
 only understands bcrypt; it emits PHP's `$2y$` prefix. bcrypt only uses the
 first 72 bytes of a password, so instead of silently truncating, a longer
-password (counted in UTF-8 bytes) raises `ValueError`. `opts.cost` tunes bcrypt; `opts.memory` / `opts.time` /
+password (counted in UTF-8 bytes) raises `ValueError`. `opts.cost` tunes bcrypt
+and needs `"algorithm": "bcrypt"`: a `cost` without an `algorithm` raises
+`ValueError` rather than silently hashing with argon2id. `opts.memory` / `opts.time` /
 `opts.parallelism` / `opts.keyLength` / `opts.saltLength` tune the argon2
 variants (same shape as `crypt.argon2idHash`).
 
@@ -318,7 +323,9 @@ crypt.jwtVerify(token, secret, {"allowedAlgs": ["HS256", "none"]});
 while the current time is before `exp` and at or after `nbf`; outside that
 window it returns `null`, the same as for a bad signature. A claim that is
 present but not a number is rejected. Tokens without `exp` or `nbf` are not
-time-limited.
+time-limited. A fractional `exp` rounds down and a fractional `nbf` rounds up,
+so fractions never widen the window, and leeway on a far-future `exp` or
+far-past `nbf` cannot overflow.
 
 Two options adjust the check:
 
@@ -749,6 +756,9 @@ let nonce = crypt.randomHex(16);   # 32-char hex string
 ---
 
 ## Secrets
+
+Import syntax only: add these imports to code that uses the listed modules.
+This block by itself performs no work.
 
 ```gb
 import secrets;

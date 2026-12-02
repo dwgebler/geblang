@@ -7,10 +7,23 @@ import (
 	"os"
 )
 
+func gbUncaught() {
+	r := recover()
+	if r == nil {
+		return
+	}
+	if e, ok := r.(*transpilert.Error); ok {
+		fmt.Fprintln(os.Stderr, e.Render())
+		os.Exit(1)
+	}
+	panic(r)
+}
+
 func main() {
-	args := os.Args[1:]
-	fmt.Println(transpilert.Show(int64(len(args))))
-	if int64(len(args)) > 0 {
-		fmt.Println(transpilert.Show(args[0]))
+	defer gbUncaught()
+	args := transpilert.ListOf(os.Args[1:]...)
+	fmt.Println(transpilert.Show(int64(args.Len())))
+	if int64(args.Len()) > 0 {
+		fmt.Println(transpilert.Show(args.At(0)))
 	}
 }

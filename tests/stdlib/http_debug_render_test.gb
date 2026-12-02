@@ -1,0 +1,49 @@
+/**
+ * @title Remote error renders need opts.debug
+ * @summary A handler error returns a stack trace in the 500 body only when
+ * the server sets `debug: true`; GEBLANG_DEBUG adds traces to the server
+ * log but never to the response.
+ *
+ * Tagged "integration" (binds local ports).
+ */
+import test;
+import http;
+import sys;
+
+func failing(dict<string, any> r): dict<string, any> {
+    throw ValueError("secret detail");
+}
+
+class HttpDebugRenderTest extends test.Test {
+    func bodyOf(dict<string, any> opts): string {
+        let server = http.listen("127.0.0.1:0", failing, opts);
+        try {
+            let resp = http.get("http://${http.serverAddr(server)}/");
+            this.assertEquals(500, resp["status"]);
+            return resp["body"] as string;
+        } finally {
+            http.close(server);
+        }
+    }
+
+    @tag("integration")
+    @test
+    func envDebugDoesNotRenderToClients(): void {
+        let previous = sys.getenv("GEBLANG_DEBUG");
+        sys.setenv("GEBLANG_DEBUG", "1");
+        try {
+            let body = this.bodyOf({});
+            this.assertEquals("Internal Server Error\n", body);
+            this.assertFalse(body.contains("secret detail"));
+        } finally {
+            sys.setenv("GEBLANG_DEBUG", previous ?? "");
+        }
+    }
+
+    @tag("integration")
+    @test
+    func debugOptionRendersTheTrace(): void {
+        let body = this.bodyOf({"debug": true});
+        this.assertTrue(body.contains("uncaught ValueError: secret detail"));
+    }
+}

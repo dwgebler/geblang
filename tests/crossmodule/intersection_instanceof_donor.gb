@@ -1,0 +1,26 @@
+module intersection_instanceof_donor;
+
+export interface Readable {
+    func read(): string;
+}
+
+export interface Closable {
+    func close(): string;
+}
+
+export class File implements Readable, Closable {
+    func read(): string { return "r"; }
+    func close(): string { return "c"; }
+}
+
+export class Pipe implements Readable {
+    func read(): string { return "p"; }
+}
+
+export type Stream = Readable & Closable;
+
+export type MaybeStream = ?Stream;
+
+export func isStream(any v): bool {
+    return v instanceof Stream;
+}

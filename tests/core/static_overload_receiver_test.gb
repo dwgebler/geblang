@@ -1,0 +1,50 @@
+/**
+ * @title A static overload miss names the receiver class
+ * @summary When no inherited static overload accepts the arguments, the
+ *          error names the class the call went through: a direct call on a
+ *          subclass, a class held in `any`, a static method value and
+ *          `reflect.staticMethod`.
+ */
+import test;
+import reflect;
+
+class Shape {
+    static func make(int sides): string { return "sides"; }
+    static func make(string name): string { return "named"; }
+}
+
+class Polygon extends Shape {}
+
+class Square extends Polygon {}
+
+func failure(any fn): string {
+    try {
+        fn();
+    } catch (RuntimeError e) {
+        return e.message;
+    }
+    return "no error";
+}
+
+class StaticOverloadReceiverTest extends test.Test {
+    @test
+    func directCallsNameTheSubclass(): void {
+        any bad = [1];
+        this.assertEquals("no matching overload for Polygon.make", failure(() => Polygon.make(bad)));
+        this.assertEquals("no matching overload for Square.make", failure(() => Square.make(bad)));
+        this.assertEquals("no matching overload for Shape.make", failure(() => Shape.make(bad)));
+        this.assertEquals("sides", Square.make(4));
+    }
+
+    @test
+    func valuesAndReflectionNameTheSubclass(): void {
+        any bad = [1];
+        any cls = Square;
+        this.assertEquals("no matching overload for Square.make", failure(() => cls.make(bad)));
+        let f = Polygon.make;
+        this.assertEquals("no matching overload for Polygon.make", failure(() => f(bad)));
+        let r = reflect.staticMethod(Square, "make");
+        this.assertEquals("no matching overload for Square.make", failure(() => r(bad)));
+        this.assertEquals("named", r("box"));
+    }
+}

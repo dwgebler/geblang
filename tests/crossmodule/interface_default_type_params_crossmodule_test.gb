@@ -1,0 +1,63 @@
+/**
+ * @title Imported interface defaults resolve type parameters through the implementer
+ * @summary A default method compiled in another module takes its type
+ *          parameter's binding from the local implementer's implements
+ *          clause (direct, from-imported, renamed or through an alias); a
+ *          failing bound cast names the bound type.
+ */
+import test;
+import interface_default_type_params_donor as donor;
+from interface_default_type_params_donor import Holder;
+
+class Item {}
+
+class Raw<T> implements donor.Holder<T> {}
+
+class IntHolder implements donor.Holder<int> {}
+
+class Renamed<Z> implements Holder<Z> {}
+
+class ViaAlias implements donor.IntHolder {}
+
+class DonorChild<Q> extends donor.DonorRaw<Q> {}
+
+class LocalBox<W> extends donor.Box<W> {}
+
+class InterfaceDefaultTypeParamsCrossmoduleTest extends test.Test {
+    @test
+    func rawImplementersCastAsAny(): void {
+        let item = Item();
+        this.assertTrue(Raw().hold(item) == item);
+        this.assertTrue(Renamed().hold(item) == item);
+        this.assertTrue(donor.DonorRaw().hold(item) == item);
+        this.assertTrue(DonorChild().hold(item) == item);
+        this.assertTrue(Raw().accepts(item));
+    }
+
+    @test
+    func boundImplementersCheck(): void {
+        for (func f in [
+            func(): any { return Raw<int>().hold(Item()); },
+            func(): any { return IntHolder().hold(Item()); },
+            func(): any { return Renamed<int>().hold(Item()); },
+            func(): any { return ViaAlias().hold(Item()); },
+            func(): any { return donor.DonorInt().hold(Item()); },
+            func(): any { return DonorChild<int>().hold(Item()); }
+        ]) {
+            try {
+                f();
+                this.fail("expected a TypeError");
+            } catch (TypeError e) {
+                this.assertEquals("cannot cast Item to int", e.message);
+            }
+        }
+        this.assertFalse(IntHolder().accepts(Item()));
+    }
+
+    @test
+    func importedClassInstanceofUnbound(): void {
+        this.assertTrue(donor.Box().accepts(Item()));
+        this.assertTrue(LocalBox().accepts(Item()));
+        this.assertFalse(LocalBox<int>().accepts(Item()));
+    }
+}

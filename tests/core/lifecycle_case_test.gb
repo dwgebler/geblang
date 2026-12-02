@@ -1,0 +1,25 @@
+import test;
+
+class LifecycleCaseTest extends test.Test {
+    static int classState = 0;
+    int state = 0;
+
+    func SeTuPcLaSs(): void {
+        LifecycleCaseTest.classState = 1;
+    }
+    func setUp(): void {
+        this.state = 2;
+    }
+    func tearDown(): void {
+        this.assertEquals(2, this.state);
+    }
+    func TeArDoWnClAsS(): void {
+        this.assertEquals(1, LifecycleCaseTest.classState);
+    }
+
+    @test
+    func lifecycleHooksMatchWithoutCaseSensitivity(): void {
+        this.assertEquals(1, LifecycleCaseTest.classState);
+        this.assertEquals(2, this.state);
+    }
+}

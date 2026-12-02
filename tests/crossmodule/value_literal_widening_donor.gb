@@ -1,0 +1,52 @@
+module value_literal_widening_donor;
+
+type Real = float;
+
+export func twice(float x): float {
+    return x * 2;
+}
+
+export func half(decimal x): decimal {
+    return x / 2;
+}
+
+export func pick(float x): string {
+    return "float ${x}";
+}
+
+export func pick(string x): string {
+    return "string ${x}";
+}
+
+export func aliased(Real x): Real {
+    return x + 1;
+}
+
+export func two(string s, float x): string {
+    return "d${s}${x}";
+}
+
+export async func asyncTwice(float x): float {
+    return x * 2;
+}
+
+export func maker(): any {
+    return func(float x): float { return x + 1; };
+}
+
+export class Box {
+    func scale(float x): float {
+        return x * 3;
+    }
+    static func stat(float x): float {
+        return x * 4;
+    }
+}
+
+export func apply(any f): any {
+    return f(5);
+}
+
+export func applyTwo(any f): any {
+    return f(x: 5, s: "z");
+}

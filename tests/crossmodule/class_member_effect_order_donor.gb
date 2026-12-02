@@ -1,0 +1,41 @@
+module class_member_effect_order_donor;
+
+export list<string> calls = [];
+
+func note(any target, string label): any {
+    calls.push(label);
+    return target;
+}
+
+func mk(string label): int {
+    calls.push(label);
+    return calls.length();
+}
+
+func seal(any cls, string label): any {
+    calls.push(label + " sees ${cls.first > 0 && cls.last > 0}");
+    return cls;
+}
+
+@seal("Late")
+export class Late extends Base {
+    static int first = mk("Late.first");
+
+    @note("Late.m")
+    func m(): string { return "late"; }
+
+    static int last = mk("Late.last");
+}
+
+@seal("Base")
+export class Base {
+    static int first = mk("Base.first");
+
+    @note("Base.sm")
+    static func sm(): string { return "sm"; }
+
+    static int last = mk("Base.last");
+
+    @note("Base.m")
+    func m(): string { return "base"; }
+}

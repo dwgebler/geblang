@@ -1,0 +1,32 @@
+/**
+ * @title Decorators of an imported overloaded method
+ * @summary An imported or inherited overloaded method or static reports
+ *          only its first overload's decorators, by every reflection route.
+ */
+import test;
+import reflect;
+import reflect_overload_decorators_donor as D;
+
+class Sub extends D.Svc {}
+
+func names(list<any> decorators): list<string> {
+    return decorators.map(func(any d): string { return "${d["name"]}/${d["overload"]}"; });
+}
+
+class ReflectOverloadDecoratorsCrossmoduleTest extends test.Test {
+    @test
+    func importedClass(): void {
+        this.assertEquals([], names(reflect.decorators(reflect.method(D.Svc(), "m"))));
+        this.assertEquals([], names(reflect.decorators(reflect.method(D.Svc, "m"))));
+        this.assertEquals([], names(reflect.decorators(D.Svc().m)));
+        this.assertEquals(["tagA/0"], names(reflect.decorators(reflect.staticMethod(D.Svc, "s"))));
+        this.assertEquals(["tagA/0"], names(reflect.decorators(D.Svc.s)));
+    }
+
+    @test
+    func localSubclass(): void {
+        this.assertEquals([], names(reflect.decorators(reflect.method(Sub(), "m"))));
+        this.assertEquals(["tagA/0"], names(reflect.decorators(reflect.staticMethod(Sub, "s"))));
+        this.assertFalse(reflect.hasDecorator(reflect.staticMethod(Sub, "s"), "tagB"));
+    }
+}

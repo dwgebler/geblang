@@ -13,7 +13,8 @@ import (
 
 func BytesFromString(s string) []byte { return []byte(s) }
 
-func BytesFromList(elems []int64) []byte {
+func BytesFromList(l *List[int64]) []byte {
+	elems := l.Items()
 	out := make([]byte, len(elems))
 	for i, n := range elems {
 		out[i] = byte(n)
@@ -73,12 +74,12 @@ func BytesGet(b []byte, i int) int64 {
 	return int64(b[i])
 }
 
-func BytesToList(b []byte) []int64 {
+func BytesToList(b []byte) *List[int64] {
 	out := make([]int64, len(b))
 	for i, v := range b {
 		out[i] = int64(v)
 	}
-	return out
+	return NewList(out)
 }
 
 // BytesContains matches either a byte sub-slice or a single int byte (an int

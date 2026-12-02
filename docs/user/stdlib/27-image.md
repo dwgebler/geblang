@@ -1,8 +1,7 @@
 # Image (`image`)
 
-A portable native raster-image module. No system library is required;
-it is backed entirely by Go's standard image packages. PNG, JPEG,
-GIF, and WebP decoding are supported in every normal Geblang build.
+Load, create and draw pixel images without installing a system library.
+PNG, JPEG, GIF and WebP decoding are included in normal Geblang builds.
 
 Load and transform existing images:
 
@@ -102,7 +101,8 @@ Named colors: `black`, `white`, `red`, `green`, `lime`, `blue`, `yellow`,
 hex digits are case-insensitive. An unrecognised color throws
 `RuntimeError`.
 
-Colors with alpha below `ff` blend over what is already on the image.
+Alpha controls opacity: `00` is transparent and `ff` is opaque. Drawing with
+an alpha below `ff` blends the color over the existing pixels.
 `getPixel` always returns the `#rrggbbaa` form.
 
 ## `Image` class
@@ -129,8 +129,8 @@ Returns the image height in pixels.
 
 ### `resize(int w, int h): Image`
 
-Scales the image to `w` x `h` pixels using CatmullRom (bicubic)
-resampling. Returns a new `Image`.
+Returns a new image scaled to `w` x `h` pixels. CatmullRom (bicubic)
+resampling smooths the result when sizes change.
 
 ### `crop(int x, int y, int w, int h): Image`
 
@@ -179,8 +179,8 @@ for long-running programs that process many images.
 
 Coordinates are in pixels with the origin at the top-left; `x` grows
 right and `y` grows down. Coordinates and sizes accept `int`, `float`,
-or `decimal` values. Shapes are anti-aliased, and anything outside the
-image is clipped.
+or `decimal` values. Shape edges are smoothed (anti-aliased); drawing outside
+the image's bounds is discarded.
 
 Shape methods take a trailing options dict:
 
@@ -252,8 +252,8 @@ img.polygon([[0, 50], [25, 20], [50, 60], [75, 30]], {"color": "red", "width": 2
 
 ### `paste(Image source, int x, int y, dict<string, any> opts = {}): Image`
 
-Composites `source` onto this image with its top-left at `(x, y)`,
-respecting the source's transparency. The option `opacity` (0 to 1,
+Draws `source` onto this image with its top-left at `(x, y)`, preserving the
+source's transparency. The option `opacity` (0 to 1,
 default 1) fades the source. Parts falling outside this image are
 clipped.
 

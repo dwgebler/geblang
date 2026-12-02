@@ -1,0 +1,284 @@
+/**
+ * @title Repeated method calls keep their dispatch
+ * @summary A call site that runs many times keeps picking the receiver's own
+ *          method across overrides, overloads, magic, decorators, generics,
+ *          defaults, async and generator methods, imported classes and
+ *          argument errors.
+ */
+import test;
+import method_site_cache_donor as donor;
+
+func trace(any next): any {
+    return func(int n): string { return "traced:" + (next(n) as string); };
+}
+
+interface Named {
+    func label(): string {
+        return "named:" + this.name();
+    }
+
+    func name(): string;
+}
+
+export class Base implements Named {
+    int v;
+
+    func Base(int v) {
+        this.v = v;
+    }
+
+    func get(): int {
+        return this.v;
+    }
+
+    func add(int x): int {
+        return this.v + x;
+    }
+
+    func scale(float f): float {
+        return this.v * f;
+    }
+
+    func pick(int x): string {
+        return "int";
+    }
+
+    func pick(string x): string {
+        return "string";
+    }
+
+    func name(): string {
+        return "base";
+    }
+
+    func step(int i): int {
+        return 1;
+    }
+
+    func run(int n): int {
+        int total = 0;
+        for (int i = 0; i < n; i++) {
+            total = total + this.step(i);
+        }
+        return total;
+    }
+
+    @trace
+    func doubled(int n): string {
+        return "${n * 2}";
+    }
+
+    async func later(): int {
+        return this.v;
+    }
+
+    func gen(): generator<int> {
+        yield this.v;
+        yield this.v + 1;
+    }
+
+    func opt(int a, int b = 5): int {
+        return a + b;
+    }
+
+    func many(int ... xs): int {
+        return xs.length();
+    }
+}
+
+class Sub extends Base {
+    func Sub(int v) {
+        parent(v);
+    }
+
+    func get(): int {
+        return this.v * 10;
+    }
+
+    func step(int i): int {
+        return 2;
+    }
+
+    func name(): string {
+        return "sub";
+    }
+}
+
+class Leaf extends Sub {
+    func Leaf(int v) {
+        parent(v);
+    }
+}
+
+class Magic {
+    func __call(string name, list<any> args): string {
+        return "magic ${name} ${args.length()}";
+    }
+}
+
+export class Box<T> {
+    T value;
+
+    func Box(T value) {
+        this.value = value;
+    }
+
+    func put(T v): void {
+        this.value = v;
+    }
+
+    func take(): T {
+        return this.value;
+    }
+}
+
+class LocalShape extends donor.Shape {
+    func LocalShape(int side) {
+        parent(side);
+    }
+
+    func perimeter(): int {
+        return this.side * 4;
+    }
+
+    func scaled(): int {
+        return -this.side;
+    }
+}
+
+func errorOf(callable body): string {
+    try {
+        body();
+        return "ok";
+    } catch (Error e) {
+        return e.message;
+    }
+}
+
+class MethodSiteCacheTest extends test.Test {
+    @test
+    func overridesAtOneSite(): void {
+        list<Base> objs = [Base(1), Sub(2), Leaf(3), Base(4), Leaf(5)];
+        list<string> seen = [];
+        for (o in objs) {
+            seen.push("${o.get()} ${o.add(1)} ${o.label()} ${o.run(3)}");
+        }
+        this.assertEquals(["1 2 named:base 3", "20 3 named:sub 6", "30 4 named:sub 6", "4 5 named:base 3", "50 6 named:sub 6"], seen);
+    }
+
+    @test
+    func literalAndDefaultArguments(): void {
+        let b = Base(3);
+        list<string> seen = [];
+        for (int i = 0; i < 3; i++) {
+            seen.push("${b.add(i)} ${b.add(1)} ${b.scale(2)} ${b.opt(i)} ${b.many(i, i)}");
+        }
+        this.assertEquals(["3 4 6 5 2", "4 4 6 6 2", "5 4 6 7 2"], seen);
+        this.assertEquals("float", typeof(b.scale(2)));
+    }
+
+    @test
+    func overloadsAndDecoratorsStaySelected(): void {
+        let b = Base(3);
+        list<string> seen = [];
+        for (v in [1, "a", 2, "b"]) {
+            seen.push(b.pick(v));
+        }
+        for (int i = 0; i < 2; i++) {
+            seen.push(b.doubled(i));
+        }
+        this.assertEquals(["int", "string", "int", "string", "traced:0", "traced:2"], seen);
+    }
+
+    @test
+    func argumentErrorsAfterWarmCalls(): void {
+        any ab = Base(3);
+        any bad = "x";
+        list<string> seen = [];
+        for (int i = 0; i < 2; i++) {
+            seen.push("${ab.add(i)}");
+            seen.push(errorOf(func(): void { ab.add(bad); }));
+            seen.push(errorOf(func(): void { ab.add(1, 2); }));
+            seen.push(errorOf(func(): void { ab.nope(); }));
+        }
+        this.assertEquals("3", seen[0]);
+        this.assertEquals("Base.add expects int for parameter 'x', got string", seen[1]);
+        this.assertEquals("no matching overload for Base.add", seen[2]);
+        this.assertEquals("unknown method Base.nope", seen[3]);
+        this.assertEquals("4", seen[4]);
+        this.assertEquals(seen[1], seen[5]);
+        any none = null;
+        this.assertEquals("cannot call method get on null", errorOf(func(): void { none.get(); }));
+    }
+
+    @test
+    func magicReceiverSharesTheSite(): void {
+        list<any> targets = [Base(7), Magic(), Sub(8), Magic()];
+        list<string> seen = [];
+        for (t in targets) {
+            seen.push("${t.get()}");
+        }
+        this.assertEquals(["7", "magic get 0", "80", "magic get 0"], seen);
+    }
+
+    @test
+    func genericReceiverKeepsItsBindings(): void {
+        let box = Box<int>(1);
+        any loose = box;
+        any bad = "s";
+        list<int> seen = [];
+        for (int i = 0; i < 3; i++) {
+            box.put(i);
+            seen.push(box.take());
+        }
+        this.assertEquals([0, 1, 2], seen);
+        this.assertEquals("Box.put expects int for parameter 'v', got string", errorOf(func(): void { loose.put(bad); }));
+    }
+
+    @test
+    func importedClassesAndSubclasses(): void {
+        list<donor.Shape> shapes = [donor.Shape(2), LocalShape(3), donor.Square(2), donor.Shape(4)];
+        list<string> seen = [];
+        for (s in shapes) {
+            seen.push("${s.area()} ${s.describe()}");
+        }
+        this.assertEquals(["4 shape 4", "9 shape 9", "40 shape 40", "16 shape 16"], seen);
+        this.assertEquals(["shape 4", "shape 40", "shape 9"], donor.describeAll([donor.Shape(2), donor.Square(2), donor.Shape(3)]));
+        let local = LocalShape(5);
+        for (int i = 0; i < 2; i++) {
+            this.assertEquals("20 25 -5 10", "${local.perimeter()} ${local.area()} ${local.scaled()} ${local.scaled(2)}");
+        }
+    }
+
+    @test
+    func methodValuesAsyncAndGenerators(): void {
+        let b = Base(3);
+        let f = b.get;
+        for (int i = 0; i < 2; i++) {
+            this.assertEquals(3, f());
+        }
+        for (int i = 0; i < 2; i++) {
+            let task = b.later();
+            this.assertEquals("Task", typeof(task));
+            this.assertEquals(3, await task);
+            list<int> values = [];
+            for (x in b.gen()) {
+                values.push(x);
+            }
+            this.assertEquals([3, 4], values);
+        }
+    }
+
+    @test
+    func patchAppliesToAWarmSite(): void {
+        let b = Base(3);
+        list<int> seen = [];
+        for (int i = 0; i < 4; i++) {
+            if (i == 2) {
+                test.patch(Base, "add", func(Base self, int x): int { return -x; });
+            }
+            seen.push(b.add(i));
+        }
+        this.assertEquals([3, 4, -2, -3], seen);
+    }
+}

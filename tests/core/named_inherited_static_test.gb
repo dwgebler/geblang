@@ -1,0 +1,60 @@
+/**
+ * @title Named calls over local and inherited static overloads
+ * @summary A named-argument call that no overload of a subclass static and
+ *          its inherited ancestor static accepts names the receiver class,
+ *          and a selected inherited overload runs, throws included.
+ */
+import test;
+
+class P {
+    static func pick(int x): string { return "int"; }
+}
+
+class PT {
+    static func pick(int x): string { throw RuntimeError("boom ${x}"); }
+}
+
+class L extends P {
+    static func pick(bool flag): string { return "bool"; }
+}
+
+class LT extends PT {
+    static func pick(bool flag): string { return "bool"; }
+}
+
+class K extends L {}
+
+class NamedInheritedStaticTest extends test.Test {
+    func rejects(func f, string message): void {
+        try {
+            f();
+            this.fail("expected an error");
+        } catch (Error e) {
+            this.assertEquals(message, e.message);
+        }
+    }
+
+    @test
+    func noMatchNamesTheReceiver(): void {
+        any bad = 1.5;
+        for (list<any> pair in [[L, "L"], [K, "K"], [LT, "LT"]]) {
+            any k = pair[0];
+            string want = "no matching overload for ${pair[1]}.pick";
+            this.rejects(func(): any { return k.pick(flag: bad); }, want);
+            this.rejects(func(): any { return k.pick(x: bad); }, want);
+            this.rejects(func(): any { return k.pick(...{"flag": bad}); }, want);
+            this.rejects(func(): any { return k.pick(bad); }, want);
+        }
+        this.rejects(func(): any { let f = K.pick; return f(flag: bad); }, "no matching overload for K.pick");
+    }
+
+    @test
+    func selectedOverloadRuns(): void {
+        any one = 1;
+        any k = K;
+        any t = LT;
+        this.assertEquals("int", k.pick(x: one));
+        this.assertEquals("bool", k.pick(flag: true));
+        this.rejects(func(): any { return t.pick(x: one); }, "boom 1");
+    }
+}

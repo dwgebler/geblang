@@ -1,0 +1,40 @@
+module shop.app.cart;
+
+import shop.app.model as model;
+from shop.app.model import Item, Priced;
+
+export class Discounted extends model.Item {
+    int off;
+    func Discounted(string name, int cents, int off) {
+        parent(name, cents);
+        this.off = off;
+    }
+    func price(): int { return parent.price() - this.off; }
+}
+
+export class Cart {
+    list<Item> items = [];
+    ?model.Item last = null;
+    string owner;
+    func Cart(string owner = "anon") { this.owner = owner; }
+    func add(Item it): Cart {
+        this.items.push(it);
+        this.last = it;
+        return this;
+    }
+    func total(): int {
+        int sum = 0;
+        for (it in this.items) { sum += it.price(); }
+        return sum;
+    }
+}
+
+export func cheapest(list<Priced> ps): int {
+    int best = ps[0].price();
+    for (p in ps) { if (p.price() < best) { best = p.price(); } }
+    return best;
+}
+
+export func sized(model.Size s): string {
+    return s == model.Size.Large ? "L" : "S";
+}

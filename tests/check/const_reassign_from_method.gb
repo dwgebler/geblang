@@ -1,0 +1,11 @@
+/**
+ * @category Tests
+ * @summary Reassigning a const from a method is a compile error, even when the const is declared after the class.
+ */
+class Counter {
+    func reset(): void {
+        start = 0;
+    }
+}
+
+const start = 1;

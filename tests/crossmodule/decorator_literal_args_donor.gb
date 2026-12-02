@@ -1,0 +1,17 @@
+module decorator_literal_args_donor;
+
+export func offset(int delta, int v): int { return v + delta; }
+
+@Range(-1, 5)
+export class Gauge {
+    @offset(-10)
+    int adjusted = 0;
+
+    @offset(-3)
+    static int base = 0;
+
+    func calibrate(@Bias(-4) int bias): void {}
+}
+
+@Range(-100, [-2])
+export func clamp(int v): int { return v; }

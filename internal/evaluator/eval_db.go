@@ -830,23 +830,23 @@ func scanSQLRow(rows *sql.Rows, columns []string, kinds []sqlColumnKind) (runtim
 	if err := rows.Scan(dest...); err != nil {
 		return nil, err
 	}
-	entries := map[string]runtime.DictEntry{}
+	row := runtime.NewDictHint(len(columns))
 	for i, column := range columns {
 		kind := sqlColumnText
 		if i < len(kinds) {
 			kind = kinds[i]
 		}
 		if converted, ok := sqlKindValue(raw[i], kind).(runtime.Value); ok {
-			putDict(entries, column, converted)
+			putDictV(row, column, converted)
 			continue
 		}
 		value, err := sqlValueToRuntime(sqlKindValue(raw[i], kind))
 		if err != nil {
 			return nil, err
 		}
-		putDict(entries, column, value)
+		putDictV(row, column, value)
 	}
-	return runtime.DictFromEntries(entries, nil), nil
+	return row, nil
 }
 
 func (e *Evaluator) dbClose(call *ast.CallExpression, args []runtime.Value) (runtime.Value, error) {
@@ -1281,7 +1281,7 @@ func dbNormalizeQuery(query, driver string) (string, []string, error) {
 	for i := 0; i < len(query); {
 		ch := query[i]
 		if ch == '\'' || ch == '"' || ch == '`' {
-			escapes := driver == "mysql" || (driver == "pgx" && ch == '\'' && i > 0 && (query[i-1] == 'E' || query[i-1] == 'e'))
+			escapes := (driver == "mysql" && ch != '`') || (driver == "pgx" && ch == '\'' && isPostgresEscapeStringPrefix(query, i))
 			i = copyQuotedSQL(&out, query, i, ch, escapes)
 			continue
 		}
@@ -1293,7 +1293,7 @@ func dbNormalizeQuery(query, driver string) (string, []string, error) {
 			i = copySQLBlockComment(&out, query, i)
 			continue
 		}
-		if ch == '$' && driver == "pgx" {
+		if ch == '$' && driver == "pgx" && (i == 0 || !isSQLIdentifierByte(query[i-1])) {
 			if next, ok := copyDollarQuotedSQL(&out, query, i); ok {
 				i = next
 				continue
@@ -1367,8 +1367,7 @@ func copyDollarQuotedSQL(out *strings.Builder, query string, start int) (int, bo
 	tag := query[start : j+1]
 	closing := strings.Index(query[j+1:], tag)
 	if closing < 0 {
-		out.WriteString(query[start:])
-		return len(query), true
+		return start, false
 	}
 	end := j + 1 + closing + len(tag)
 	out.WriteString(query[start:end])
@@ -1395,6 +1394,18 @@ func copySQLBlockComment(out *strings.Builder, query string, start int) int {
 		}
 	}
 	return len(query)
+}
+
+// isPostgresEscapeStringPrefix reports whether the quote at i opens E'...', with E a standalone token.
+func isPostgresEscapeStringPrefix(query string, i int) bool {
+	if i == 0 || (query[i-1] != 'E' && query[i-1] != 'e') {
+		return false
+	}
+	return i == 1 || !isSQLIdentifierByte(query[i-2])
+}
+
+func isSQLIdentifierByte(ch byte) bool {
+	return isDBParamPart(ch) || ch == '$' || ch >= 0x80
 }
 
 func isDBParamStart(ch byte) bool {
@@ -1523,6 +1534,30 @@ func dbArrayArg(list *runtime.List) (any, error) {
 	return out, nil
 }
 
+const dbRepeatingDecimalPlaces = 20
+
+// dbDecimalText renders a terminating decimal exactly; a repeating one is rounded to dbRepeatingDecimalPlaces.
+func dbDecimalText(r *big.Rat) string {
+	denom := new(big.Int).Set(r.Denom())
+	twos := int(denom.TrailingZeroBits())
+	denom.Rsh(denom, uint(twos))
+	five := big.NewInt(5)
+	fives := 0
+	quotient, remainder := new(big.Int), new(big.Int)
+	for {
+		quotient.QuoRem(denom, five, remainder)
+		if remainder.Sign() != 0 {
+			break
+		}
+		denom.Set(quotient)
+		fives++
+	}
+	if denom.Cmp(big.NewInt(1)) != 0 {
+		return r.FloatString(dbRepeatingDecimalPlaces)
+	}
+	return r.FloatString(max(twos, fives))
+}
+
 func dbArg(value runtime.Value) (any, error) {
 	switch value := value.(type) {
 	case runtime.Null:
@@ -1537,7 +1572,7 @@ func dbArg(value runtime.Value) (any, error) {
 		}
 		return value.Value.Int64(), nil
 	case runtime.Decimal:
-		return value.Value.FloatString(10), nil
+		return dbDecimalText(value.Value), nil
 	case runtime.Float:
 		return value.Value, nil
 	case runtime.String:

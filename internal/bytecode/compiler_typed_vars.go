@@ -39,7 +39,7 @@ func (c *Compiler) emitTypedAssert(declRef *ast.TypeRef, proven bool, line, colu
 		return
 	}
 	if !isCollectionTypeRef(declRef) {
-		if declRef.Operator == "" && strings.EqualFold(declRef.Name, "any") {
+		if declRef.Operator == "" && declRef.Name == "any" {
 			return
 		}
 		if runtime.TypeRefUsesTypeParameter(declRef, c.inScopeTypeParams()) {

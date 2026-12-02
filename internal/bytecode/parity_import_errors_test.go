@@ -33,7 +33,7 @@ init {
 		{"ImportInsideFunction", map[string]string{"throwing": throwing}, "func load(): void {\n    import throwing;\n}\nload();\n",
 			"uncaught ValueError: module boom\n  at boom (line 3)\n  at <module throwing> (line 5)\n  at load (line 2)\n  at <top level> (line 4)"},
 		{"StaticRejection", map[string]string{"direct": "module direct;\nthrow ValueError(\"x\");\n"}, "import direct;\n",
-			"uncaught RuntimeError: module direct: free-standing top-level statement is not allowed in a module file; wrap imperative setup in an init { ... } block\n  at <top level> (line 1)"},
+			"uncaught RuntimeError: module direct: line 2:1: free-standing top-level statement is not allowed in a module file; wrap imperative setup in an init { ... } block\n  at <top level> (line 1)"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -51,13 +51,16 @@ func TestParityImportTimeErrorIsCatchable(t *testing.T) {
 func boom(): int { throw ValueError("module boom"); }
 let value = boom();
 `)
-	runParityModulesDir(t, dir, `import io;
+	ev, vm := parityOutputsModulesDir(t, dir, `import io;
 try {
     import throwing;
 } catch (ValueError e) {
     io.println("caught ${e.message}");
 }
-`, "caught module boom\n")
+`)
+	if want := "caught module boom\n"; ev != vm || vm != want {
+		t.Fatalf("evaluator=%q\nvm=%q\nwant=%q", ev, vm, want)
+	}
 }
 
 func TestParityInheritedConstructors(t *testing.T) {
@@ -90,7 +93,7 @@ export class Z { int z = 4; func Z() { this.z = 12; } }
 export class D extends Z {}
 export class Req { int r = 1; func Req(int v) { this.r = v; } }
 `)
-	runParityModulesDir(t, dir, `import io;
+	ev, vm := parityOutputsModulesDir(t, dir, `import io;
 import bases;
 class E extends bases.Z { func E() {} }
 class C extends bases.Z {}
@@ -98,7 +101,10 @@ class CD extends bases.D {}
 class X extends bases.D { func X() {} }
 class R extends bases.Req {}
 io.println("${E().z} ${C().z} ${CD().z} ${X().z} ${bases.D().z} ${R().r}");
-`, "12 12 12 12 12 1\n")
+`)
+	if want := "12 12 12 12 12 1\n"; ev != vm || vm != want {
+		t.Fatalf("evaluator=%q\nvm=%q\nwant=%q", ev, vm, want)
+	}
 }
 
 func TestUncaughtInheritedConstructorTraces(t *testing.T) {

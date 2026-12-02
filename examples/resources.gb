@@ -1,0 +1,18 @@
+import bytes;
+import io;
+import path;
+import resources;
+
+let root = io.tempDir("resources-example-*");
+defer io.remove(root);
+io.writeText(path.join(root, "message.txt"), "Hello from a resource");
+io.writeBytes(path.join(root, "raw.bin"), bytes.fromHex("00ff"));
+
+let assets = resources.withRoot(root);
+io.println(assets.readText("message.txt"));
+io.println(bytes.toHex(assets.readBytes("raw.bin")));
+io.println(assets.exists("missing.txt"));
+
+let stream = assets.open("message.txt");
+io.println(stream.read(5));
+stream.close();

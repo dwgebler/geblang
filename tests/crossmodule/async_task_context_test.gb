@@ -1,0 +1,9 @@
+import test;
+import async_task_context_probe;
+
+class AsyncTaskContextTest extends test.Test {
+    @test
+    func typedAsyncCallsReturnTasks(): void {
+        async_task_context_probe.verify();
+    }
+}

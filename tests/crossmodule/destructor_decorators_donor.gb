@@ -1,0 +1,38 @@
+module destructor_decorators_donor;
+
+export list<string> calls = [];
+
+func mk(string label): int {
+    calls.push("static " + label);
+    return 1;
+}
+
+export func traced(any dtor): any {
+    calls.push("deco traced");
+    return () => {
+        calls.push("before");
+        dtor();
+        calls.push("after");
+    };
+}
+
+export class Early extends Pool {
+    static int first = mk("Early.first");
+
+    @traced
+    func ~Early() {
+        calls.push("bye early");
+    }
+}
+
+export class Pool {
+    static int first = mk("Pool.first");
+
+    /** Returns the pool. */
+    @traced
+    func ~Pool() {
+        calls.push("bye pool");
+    }
+
+    static int last = mk("Pool.last");
+}

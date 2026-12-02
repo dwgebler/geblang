@@ -1,0 +1,21 @@
+module from_import_generic_iface_donor;
+
+/** Holds one value. */
+export interface Holder<T> {
+    func get(): T;
+}
+
+/** A holder with a second accessor. */
+export interface SubHolder<T> extends Holder<T> {
+    func more(): T;
+}
+
+/** A string holder declared in the donor. */
+export class TextImpl implements Holder<string> {
+    func get(): string { return "impl"; }
+}
+
+/** An int holder declared in the donor. */
+export class IntImpl implements Holder<int> {
+    func get(): int { return 7; }
+}

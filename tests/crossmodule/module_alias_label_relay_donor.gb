@@ -1,0 +1,7 @@
+module module_alias_label_relay_donor;
+
+import imported_named_check_donor as q;
+
+export func relay(any value): string {
+    return q.make(value);
+}

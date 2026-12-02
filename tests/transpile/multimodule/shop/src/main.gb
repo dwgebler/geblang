@@ -1,0 +1,62 @@
+import io;
+import shop.app.model as model;
+import shop.app.cart as cart;
+from shop.app.model import Item, Box, Priced as P, OutOfStock;
+from shop.app.cart import Cart as Basket, Discounted;
+from shop.app.model import Item as Product, Ledger, Size;
+
+class Service implements P {
+    func price(): int { return 7; }
+}
+
+class Gift extends Item {
+    func Gift(string name) { parent(name, 1); }
+    func label(): string { return "gift " + parent.label(); }
+}
+
+func describe(model.Item it): string { return it.label(); }
+
+export func main() {
+    Item a = Item("pen", 150);
+    model.Item b = model.Item("ink", 300);
+    Basket c = Basket();
+    c.add(a).add(b).add(Discounted("pad", 500, 120)).add(Gift("card"));
+    io.println(c.total());
+    io.println(c.last?.label());
+    io.println(describe(Item.free("sample")));
+    io.println(model.Item.free("x").price());
+    io.println(Ledger.note());
+    io.println(model.Ledger.note(4));
+    Ledger.count += 10;
+    io.println(model.Ledger.reset());
+    io.println(model.Ledger.count);
+    Product q = Product("quill", 2);
+    io.println(q.label());
+    io.println(Product.free("z").label());
+    io.println(Item(cents: 5, name: "named").label());
+    io.println(Basket().owner + " " + Basket(owner: "zoe").owner + " " + cart.Cart("ann").owner);
+    list<P> ps = [a, Service(), Discounted("mug", 90, 10)];
+    io.println(cart.cheapest(ps));
+    Box<int> bi = Box<int>(4);
+    model.Box<string> bs = model.Box<string>("s");
+    io.println(bi.get() + 1);
+    io.println(bs.get());
+    io.println(cart.sized(model.Size.Large));
+    io.println(cart.sized(Size.Small));
+    dict<string, Item> byName = {"pen": a};
+    io.println(byName["pen"].name);
+    cart.Cart other = cart.Cart();
+    io.println(other.total());
+    io.println(other instanceof Basket);
+    io.println(other instanceof cart.Cart);
+    try {
+        throw OutOfStock("pen");
+    } catch (model.OutOfStock e) {
+        io.println(e.message);
+    }
+    try {
+        throw model.OutOfStock("ink");
+    } catch (OutOfStock e) {
+        io.println(e.message);
+    }
+}

@@ -92,21 +92,24 @@ class NamedCtorCrossModuleTest extends test.Test {
     @test
     func unknownParamRejected(): void {
         this.assertThrows(func(): void {
-            named_ctor_donor.Point(z: 9).show();
+            any make = named_ctor_donor.Point;
+            make(z: 9).show();
         });
     }
 
     @test
     func duplicateParamRejected(): void {
         this.assertThrows(func(): void {
-            named_ctor_donor.Point(x: 1, x: 2).show();
+            any make = named_ctor_donor.Point;
+            make(x: 1, x: 2).show();
         });
     }
 
     @test
     func missingRequiredRejected(): void {
         this.assertThrows(func(): void {
-            named_ctor_donor.Point(y: 2).show();
+            any make = named_ctor_donor.Point;
+            make(y: 2).show();
         });
     }
 

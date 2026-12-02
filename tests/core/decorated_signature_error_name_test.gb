@@ -1,0 +1,74 @@
+/**
+ * @title Argument errors name the decorated member
+ * @summary A decorated function, method, static or enum method still checks
+ *          its declared signature, and a wrong argument type names the
+ *          decorated member however it is called.
+ */
+import test;
+import reflect;
+
+func loose(any f): any { return func(any ...args): any { return "wrapped"; }; }
+
+class Labels {
+    @loose
+    static func one(string label): string { return label; }
+
+    @loose
+    func two(string label): string { return label; }
+
+    @loose
+    async func three(string label): string { return label; }
+}
+
+class MoreLabels extends Labels {}
+
+enum Kind {
+    A;
+
+    @loose
+    func em(string label): string { return label; }
+}
+
+@loose
+func top(string label): string { return label; }
+
+func failure(func f): string {
+    try {
+        f();
+    } catch (Error e) {
+        return e.message;
+    }
+    return "no error";
+}
+
+class DecoratedSignatureErrorNameTest extends test.Test {
+    @test
+    func directCalls(): void {
+        any x = 1;
+        this.assertEquals("Labels.one expects string for parameter 'label', got int", failure(func(): void { Labels.one(x); }));
+        this.assertEquals("Labels.two expects string for parameter 'label', got int", failure(func(): void { Labels().two(x); }));
+        this.assertEquals("Labels.two expects string for parameter 'label', got int", failure(func(): void { Labels().two(label: x); }));
+        this.assertEquals("Labels.three expects string for parameter 'label', got int", failure(func(): void { await Labels().three(x); }));
+        this.assertEquals("Labels.two expects string for parameter 'label', got int", failure(func(): void { MoreLabels().two(x); }));
+        this.assertEquals("Labels.one expects string for parameter 'label', got int", failure(func(): void { MoreLabels.one(x); }));
+        this.assertEquals("Kind.em expects string for parameter 'label', got int", failure(func(): void { Kind.A.em(x); }));
+        this.assertEquals("top expects string for parameter 'label', got int", failure(func(): void { top(x); }));
+        this.assertEquals("wrapped", Labels().two("ok"));
+    }
+
+    @test
+    func valuesAndReflection(): void {
+        any x = 1;
+        let two = Labels().two;
+        let one = Labels.one;
+        let em = Kind.A.em;
+        this.assertEquals("Labels.two expects string for parameter 'label', got int", failure(func(): void { two(x); }));
+        this.assertEquals("Labels.one expects string for parameter 'label', got int", failure(func(): void { one(x); }));
+        this.assertEquals("Kind.em expects string for parameter 'label', got int", failure(func(): void { em(x); }));
+        this.assertEquals("Labels.two expects string for parameter 'label', got int", failure(func(): void { reflect.method(Labels(), "two")(x); }));
+        this.assertEquals("Labels.two expects string for parameter 'label', got int", failure(func(): void { reflect.method(Labels, "two")(Labels(), x); }));
+        this.assertEquals("Labels.one expects string for parameter 'label', got int", failure(func(): void { reflect.staticMethod(Labels, "one")(x); }));
+        this.assertEquals("top expects string for parameter 'label', got int", failure(func(): void { reflect.function("top")(x); }));
+        this.assertEquals("Kind.em expects string for parameter 'label', got int", failure(func(): void { reflect.method(Kind.A, "em")(x); }));
+    }
+}

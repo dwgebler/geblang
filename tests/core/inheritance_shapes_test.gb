@@ -1,0 +1,57 @@
+/**
+ * @title Acyclic inheritance shapes still link
+ * @summary Inheritance cycles are rejected before a program runs, so these
+ *          legal shapes (deep chains, alias parents, forward parents and
+ *          diamond interface hierarchies) must keep linking unchanged.
+ *          The cycle diagnostics themselves are covered by tests/check.
+ */
+import test;
+
+class Root {
+    func who(): string {
+        return "root";
+    }
+}
+
+type RootAlias = Root;
+
+class Leaf extends Middle {}
+
+class Middle extends RootAlias {
+    func who(): string {
+        return "middle>" + parent.who();
+    }
+}
+
+interface Top {
+    func top(): string {
+        return "top";
+    }
+}
+
+interface LeftSide extends Top {}
+
+interface RightSide extends Top {}
+
+interface Diamond extends LeftSide, RightSide {}
+
+class DiamondImpl implements Diamond {}
+
+class DiamondChild extends DiamondImpl implements Top {}
+
+class InheritanceShapesTest extends test.Test {
+    @test
+    func deepChainThroughAliasLinks(): void {
+        this.assertEquals("middle>root", Leaf().who());
+        this.assertTrue(Leaf() instanceof Root);
+        this.assertTrue(Leaf() instanceof RootAlias);
+    }
+
+    @test
+    func diamondInterfacesLink(): void {
+        this.assertEquals("top", DiamondImpl().top());
+        this.assertEquals("top", DiamondChild().top());
+        this.assertTrue(DiamondChild() instanceof LeftSide);
+        this.assertTrue(DiamondChild() instanceof RightSide);
+    }
+}

@@ -1,0 +1,27 @@
+module from_import_shared_donor;
+
+export list<int> items = [];
+export dict<string, int> totals = {};
+export set<int> seen = {0};
+
+export class Counter {
+    int hits = 0;
+    func hit(): void { this.hits += 1; }
+}
+
+export class SubCounter extends Counter {}
+
+export Counter counter = Counter();
+export SubCounter subCounter = SubCounter();
+
+export func bump(): void {
+    items.push(1);
+    totals["n"] = items.length();
+    seen.add(items.length());
+    counter.hits += 1;
+    subCounter.hit();
+}
+
+export func summary(): string {
+    return "${items} ${totals} ${seen} ${counter.hits} ${subCounter.hits}";
+}

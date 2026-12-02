@@ -1,0 +1,37 @@
+/**
+ * @title Assertions in an imported test base raise AssertionError
+ * @summary Assertions made by helpers inherited from a test base declared in
+ * another module raise AssertionError, which a catch (RuntimeError e) in that
+ * module cannot swallow.
+ */
+import test;
+import assertion_error_donor as donor;
+
+func errorClass(callable fn): string {
+    try {
+        fn();
+    } catch (RuntimeError e) {
+        return "RuntimeError";
+    } catch (AssertionError e) {
+        return "AssertionError: " + e.message;
+    }
+    return "none";
+}
+
+class ImportedBaseAssertionTest extends donor.CheckedSuite {
+    @test
+    func inheritedHelperRaisesAssertionError(): void {
+        this.requirePositive(2);
+        this.assertEquals("AssertionError: expected true", errorClass(func(): void { this.requirePositive(0); }));
+    }
+
+    @test
+    func runtimeErrorCatchInBaseDoesNotSwallow(): void {
+        this.assertEquals("AssertionError: kept", errorClass(func(): void { this.failGuarded("kept"); }));
+    }
+
+    @test
+    func ownAssertionsRaiseAssertionError(): void {
+        this.assertEquals("AssertionError: expected a, got b", errorClass(func(): void { this.assertEquals("a", "b"); }));
+    }
+}

@@ -6,6 +6,35 @@ import (
 	"geblang/pkg/transpilert"
 )
 
+type Shape interface {
+	area() int64
+	describe() string
+}
+
+type Shape_impl struct {
+	self Shape
+}
+
+func NewShape() Shape {
+	this := &Shape_impl{}
+	this.self = this
+	return this
+}
+
+func (this *Shape_impl) area() int64 {
+	return 0
+}
+
+func (this *Shape_impl) describe() string {
+	return ("shape area=" + fmt.Sprintf("%v", this.self.area()))
+}
+
+var __decorators_Shape = []*transpilert.OrderedDict[string, any]{}
+
+var __methods_Shape = []string{"area", "describe"}
+
+var __fields_Shape = []string{}
+
 type Square interface {
 	area() int64
 	describe() string
@@ -40,35 +69,6 @@ var __decorators_Square = []*transpilert.OrderedDict[string, any]{}
 var __methods_Square = []string{"area"}
 
 var __fields_Square = []string{"side"}
-
-type Shape interface {
-	area() int64
-	describe() string
-}
-
-type Shape_impl struct {
-	self Shape
-}
-
-func NewShape() Shape {
-	this := &Shape_impl{}
-	this.self = this
-	return this
-}
-
-func (this *Shape_impl) area() int64 {
-	return 0
-}
-
-func (this *Shape_impl) describe() string {
-	return ("shape area=" + fmt.Sprintf("%v", this.self.area()))
-}
-
-var __decorators_Shape = []*transpilert.OrderedDict[string, any]{}
-
-var __methods_Shape = []string{"area", "describe"}
-
-var __fields_Shape = []string{}
 
 func main() {
 	var sq Square = NewSquare(4)

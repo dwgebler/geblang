@@ -1,0 +1,5 @@
+module aliased_generic_holder_donor;
+
+export interface Holder<T> {
+    func get(): T;
+}

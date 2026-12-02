@@ -204,17 +204,13 @@ func urlQueryValues(arg any) url.Values {
 		switch value := raw.(type) {
 		case string:
 			query.Add(k, value)
-		case []any:
-			for _, item := range value {
+		case AnyList:
+			for _, item := range value.AnyItems() {
 				s, ok := item.(string)
 				if !ok {
 					panic(NewError("RuntimeError", "url.URL: query list values must be strings"))
 				}
 				query.Add(k, s)
-			}
-		case []string:
-			for _, item := range value {
-				query.Add(k, item)
 			}
 		default:
 			panic(NewError("RuntimeError", "url.URL: query values must be strings or lists of strings"))

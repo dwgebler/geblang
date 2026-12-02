@@ -1,0 +1,79 @@
+/**
+ * @title instanceof against an unbound class type parameter
+ * @summary In a generic class created without type arguments, `v instanceof T`
+ *          is true for any non-null value, matching `v as T`. null stays
+ *          false, a bound T still checks, and a generic function or method
+ *          type parameter is unchanged.
+ */
+import test;
+
+class Item {}
+
+class Box<T> {
+    func accepts(any v): bool {
+        return v instanceof T;
+    }
+    func acceptsNullable(any v): bool {
+        return v instanceof ?T;
+    }
+    func acceptsList(any v): bool {
+        return v instanceof list<T>;
+    }
+    func viaClosure(any v): bool {
+        let f = func(any x): bool {
+            return x instanceof T;
+        };
+        return f(v);
+    }
+    func own<U>(any v): bool {
+        return v instanceof U;
+    }
+    static func fromStatic(any v): bool {
+        return v instanceof T;
+    }
+}
+
+class Sub<X> extends Box<X> {
+    func mine(any v): bool {
+        return v instanceof X;
+    }
+}
+
+class IntBox extends Box<int> {}
+
+func matches<U>(any v): bool {
+    return v instanceof U;
+}
+
+class UnboundTypeParamInstanceofTest extends test.Test {
+    @test
+    func unboundMatchesAnyNonNull(): void {
+        this.assertTrue(Box().accepts(Item()));
+        this.assertTrue(Box().accepts(5));
+        this.assertFalse(Box().accepts(null));
+        this.assertTrue(Box().acceptsNullable(null));
+        this.assertTrue(Box().acceptsList([Item()]));
+        this.assertFalse(Box().acceptsList(5));
+        this.assertTrue(Box().viaClosure(Item()));
+        this.assertTrue(Box.fromStatic(Item()));
+        this.assertTrue(Sub().accepts(Item()));
+        this.assertTrue(Sub().mine(Item()));
+    }
+
+    @test
+    func boundStillChecks(): void {
+        this.assertFalse(Box<int>().accepts(Item()));
+        this.assertTrue(Box<int>().accepts(3));
+        this.assertFalse(Sub<int>().mine(Item()));
+        this.assertFalse(IntBox().accepts(Item()));
+        this.assertTrue(IntBox().accepts(2));
+    }
+
+    @test
+    func functionTypeParametersUnchanged(): void {
+        this.assertFalse(Box().own(Item()));
+        this.assertFalse(matches(Item()));
+        this.assertTrue(matches<int>(5));
+        this.assertFalse(matches<int>(Item()));
+    }
+}

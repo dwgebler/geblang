@@ -1,0 +1,204 @@
+/**
+ * @title Method values of overloaded methods
+ * @summary A method value or static method value of an overloaded name
+ * selects the overload on each call, exactly like a direct call: own and
+ * inherited overloads, the most-derived tie-break, named arguments, spreads,
+ * defaults, native callbacks, stored values, reflection and enum methods.
+ */
+import test;
+import reflect;
+
+class Base {
+    func fmt(string s): string { return "base-str:" + s; }
+    func fmt(bool b): string { return "base-bool"; }
+    static func make(int n): string { return "make-int"; }
+    static func make(string s): string { return "make-str"; }
+}
+
+class Mid extends Base {
+    func fmt(int n, int pad = 2): string { return "mid-int${n}/${pad}"; }
+}
+
+class Kid extends Mid {
+    func fmt(string s): string { return "kid-str:" + s; }
+    func fmt(decimal d): string { return "kid-dec"; }
+    static func make(bool b): string { return "kid-make-bool"; }
+}
+
+class Single {
+    func only(int n): string { return "only${n}"; }
+    static func once(int n): string { return "once${n}"; }
+}
+
+class Holder {
+    any cb;
+    func Holder(any cb) { this.cb = cb; }
+    func run(any v): any {
+        any c = this.cb;
+        return c(v);
+    }
+}
+
+class Pair<T> {
+    func put(T v): string { return "put:${v}"; }
+    func put(T v, int times): string { return "put:${v}x${times}"; }
+}
+
+class Work {
+    async func twice(int n): int { return n * 2; }
+    async func twice(string s): string { return s + s; }
+}
+
+class Nums {
+    func conv(float f): string { return "float:${f}"; }
+    func conv(string s): string { return "str"; }
+}
+
+func wrap(any next): any {
+    return func(any x): any { return "w(" + next(x) + ")"; };
+}
+
+class Decorated {
+    @wrap
+    func run(int x): string { return "int:${x}"; }
+    func run(string s): string { return "str:" + s; }
+}
+
+enum Color {
+    Red;
+    func paint(string s): string { return "paint-str:" + s; }
+    func paint(int n): string { return "paint-int:${n}"; }
+}
+
+func apply(any f, any v): any {
+    return f(v);
+}
+
+class OverloadedMethodValuesTest extends test.Test {
+    @test
+    func instanceValueSelectsOwnAndInherited(): void {
+        Kid k = Kid();
+        any f = k.fmt;
+        this.assertEquals("kid-str:x", f("x"));
+        this.assertEquals("base-bool", f(true));
+        this.assertEquals("mid-int3/2", f(3));
+        this.assertEquals("kid-dec", f(1.5));
+        Base asBase = k;
+        any g = asBase.fmt;
+        this.assertEquals("kid-str:y", g("y"));
+    }
+
+    @test
+    func namedSpreadAndDefaults(): void {
+        any f = Kid().fmt;
+        this.assertEquals("mid-int4/7", f(n: 4, pad: 7));
+        this.assertEquals("mid-int4/9", f(4, pad: 9));
+        list<any> spread = [5, 6];
+        this.assertEquals("mid-int5/6", f(...spread));
+    }
+
+    @test
+    func passedToNativesAndStored(): void {
+        any f = Kid().fmt;
+        this.assertEquals(["kid-str:a", "mid-int1/2", "base-bool"], ["a", 1, false].map(f));
+        this.assertEquals("kid-str:z", apply(f, "z"));
+        this.assertEquals("kid-str:held", Holder(f).run("held"));
+        this.assertEquals(["make-int", "make-str"], [1, "z"].map(Base.make));
+    }
+
+    @test
+    func staticValueSelectsOwnAndInherited(): void {
+        any mk = Kid.make;
+        this.assertEquals("make-int", mk(1));
+        this.assertEquals("make-str", mk("s"));
+        this.assertEquals("kid-make-bool", mk(true));
+        this.assertEquals("make-int", mk(n: 2));
+    }
+
+    @test
+    func noMatchingOverloadNamesTheReceiver(): void {
+        any bad = [1];
+        any mk = Kid.make;
+        this.assertThrows(func(): void { let ignored = mk(bad); }, "no matching overload for Kid.make");
+        any bf = Base().fmt;
+        this.assertThrows(func(): void { let ignored = bf(bad); }, "no matching overload for Base.fmt");
+    }
+
+    @test
+    func reflectedValuesSelectToo(): void {
+        Kid k = Kid();
+        any rm = reflect.method(k, "fmt");
+        this.assertEquals("mid-int1/2", rm(n: 1));
+        this.assertEquals(["base-bool", "mid-int3/2"], [true, 3].map(rm));
+        any um = reflect.method(Kid, "fmt");
+        this.assertEquals("base-bool", um(k, true));
+        this.assertEquals("mid-int2/3", um(k, 2, pad: 3));
+        any sm = reflect.staticMethod(Kid, "make");
+        this.assertEquals("kid-make-bool", sm(false));
+        this.assertEquals("make-str", sm("q"));
+    }
+
+    @test
+    func reflectionOfAnOverloadSet(): void {
+        any f = Kid().fmt;
+        any mk = Kid.make;
+        this.assertEquals("func", typeof(f));
+        this.assertEquals("<func fmt>", "${f}");
+        this.assertEquals("<func make>", "${mk}");
+        this.assertNull(reflect.location(f));
+        this.assertNull(reflect.location(mk));
+        this.assertEquals("string", reflect.returnType(f));
+        this.assertEquals(["b"], reflect.parameters(mk).map(func(dict<string, any> p): any { return p["name"]; }));
+    }
+
+    @test
+    func identity(): void {
+        Kid k = Kid();
+        any f = k.fmt;
+        this.assertTrue(f is f);
+        this.assertFalse(k.fmt is k.fmt);
+        this.assertTrue(Kid.make is Kid.make);
+        this.assertTrue(Single.once is Single.once);
+    }
+
+    @test
+    func singleOverloadValuesUnchanged(): void {
+        any so = Single().only;
+        this.assertEquals("only1", so(1));
+        this.assertNotNull(reflect.location(so));
+        this.assertEquals(["n"], reflect.parameters(so).map(func(dict<string, any> p): any { return p["name"]; }));
+        this.assertThrows(func(): void { let ignored = so("x"); }, "Single.only expects int for parameter 'n', got string");
+        any once = Single.once;
+        this.assertEquals("once2", once(2));
+        this.assertNotNull(reflect.location(once));
+    }
+
+    @test
+    func genericAsyncLiteralsAndDecorators(): void {
+        Pair<string> p = Pair<string>();
+        any put = p.put;
+        this.assertEquals("put:v", put("v"));
+        this.assertEquals("put:vx2", put("v", 2));
+        any w = Work().twice;
+        this.assertEquals(8, await w(4));
+        this.assertEquals("abab", await w("ab"));
+        any c = Nums().conv;
+        this.assertEquals("float:1", c(1));
+        this.assertEquals("str", c("s"));
+        any d = Decorated().run;
+        this.assertEquals("w(int:1)", d(1));
+        this.assertEquals("str:s", d("s"));
+    }
+
+    @test
+    func enumMethodValues(): void {
+        any p = Color.Red.paint;
+        this.assertEquals("paint-str:a", p("a"));
+        this.assertEquals("paint-int:2", p(2));
+        this.assertEquals("paint-int:3", Color.Red.paint(3));
+        this.assertEquals(["paint-int:1", "paint-str:b"], [1, "b"].map(p));
+        any rp = reflect.method(Color.Red, "paint");
+        this.assertEquals("paint-int:5", rp(5));
+        this.assertEquals("paint-int:6", p(n: 6));
+    }
+}

@@ -1,0 +1,108 @@
+/**
+ * @title Calls see constructors, statics and parents declared later
+ * @summary A constructor, static or parent call compiled before the member,
+ * its later overloads, or the whole class is declared picks the overload the
+ * full program defines, including named arguments and generic functions.
+ */
+import test;
+
+class Point {
+    float x;
+    func Point(float x) {
+        this.x = x;
+    }
+    static func origin(): Point {
+        return Point(1);
+    }
+    func Point(int x) {
+        this.x = (x * 10) as float;
+    }
+    static func make(float x): string {
+        return "float";
+    }
+    static func viaStatic(): string {
+        return Point.make(1) + " " + Point.make("s");
+    }
+    static func make(int x): string {
+        return "int";
+    }
+    static func make(string s): string {
+        return "string";
+    }
+    static func viaLater(): string {
+        return Point.later(1);
+    }
+    static func later(float x): string {
+        return "later ${x}";
+    }
+}
+
+func buildPoint(): Point {
+    return Point(1);
+}
+
+func namedLabel(): Label {
+    return Label(text: "named");
+}
+
+func identity<T>(T x): T {
+    return x;
+}
+
+func boxed(): string {
+    return "${identity(1)} ${Holder<int>(2).get()} ${Holder(3).get()}";
+}
+
+class Label {
+    string text;
+    static func make(): Label {
+        return Label(text: "static");
+    }
+    func Label(string text) {
+        this.text = text;
+    }
+}
+
+class Leaf extends Root {
+    func who(): string {
+        return "Leaf<" + parent.who() + ">";
+    }
+}
+
+class Root {
+    func who(): string {
+        return "Root";
+    }
+}
+
+class Holder<T> {
+    T v;
+    func Holder(T v) {
+        this.v = v;
+    }
+    func get(): T {
+        return this.v;
+    }
+}
+
+class ForwardMemberSignaturesTest extends test.Test {
+    @test
+    func constructorsDeclaredLater(): void {
+        this.assertEquals(10.0f, buildPoint().x);
+        this.assertEquals(10.0f, Point.origin().x);
+        this.assertEquals("named", namedLabel().text);
+        this.assertEquals("static", Label.make().text);
+    }
+
+    @test
+    func staticsDeclaredLater(): void {
+        this.assertEquals("int string", Point.viaStatic());
+        this.assertEquals("later 1", Point.viaLater());
+    }
+
+    @test
+    func parentAndGenericsDeclaredLater(): void {
+        this.assertEquals("Leaf<Root>", Leaf().who());
+        this.assertEquals("1 2 3", boxed());
+    }
+}

@@ -7,10 +7,12 @@ and the other irregularities of pages in the wild. Reach for `html` when you
 are scraping or extracting data from a page; use the `xml` module only for
 strict, well-formed XML.
 
+<!-- doctest:check -->
 ```gb
 import html;
 import io;
 
+let pageSource = '<h1>Links</h1><a href="https://example.com">Example</a>';
 let doc = html.parse(pageSource);
 let heading = doc.selectFirst("h1").text();
 for (link in doc.select("a[href]")) {
@@ -70,8 +72,8 @@ p.parent().tag();     # "article"
 doc.selectFirst("article").children().length();  # 2  (h1 and p)
 ```
 
-`select` returns every match; `selectFirst` short-circuits to the first and
-returns `null` when nothing matches, so guard it before use:
+`select` returns every match. `selectFirst` stops at the first match and
+returns `null` if nothing matches, so check its result before use:
 
 ```gb
 let nav = doc.selectFirst("nav");
@@ -109,10 +111,12 @@ typo fails loudly rather than silently matching nothing.
 
 Extract every link with its text:
 
+<!-- doctest:check -->
 ```gb
 import html;
 import io;
 
+let pageSource = '<h1>Links</h1><a href="https://example.com">Example</a>';
 let doc = html.parse(pageSource);
 for (a in doc.select("a[href]")) {
     io.println(a.text() + " -> " + (a.attr("href") as string));

@@ -32,8 +32,8 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 
 # ---- Benchmark cases (parallel arrays so we stay portable bash). ----
-CASE_NAMES=(numeric_loop recursive_fib list_pipeline string_concat dict_ops class_dispatch regex_match json_roundtrip list_functional string_build method_calls dict_delete dict_literal)
-CASE_ARGS=("2000000"     "28"          "5000"        "20000"        "10000"  "50000"        "100000"     "100"           "10000"         "50000"      "500000"     "40000"     "200000")
+CASE_NAMES=(numeric_loop recursive_fib list_pipeline string_concat dict_ops class_dispatch regex_match json_roundtrip list_functional string_build method_calls dict_delete dict_literal call_generic_noarg call_generic_localarg call_generic_literal call_this_method call_static call_inherited_import construct_object instanceof_check call_imported_function typed_dict_check module_var_read from_import_read call_imported_method call_function_value call_closure_value call_bound_method_value map_bound_method construct_subclass construct_many_fields)
+CASE_ARGS=("2000000" "28" "5000" "20000" "10000" "50000" "100000" "100" "10000" "50000" "500000" "40000" "200000" "1000000" "1000000" "1000000" "1000000" "1000000" "500000" "500000" "1000000" "500000" "500000" "2000000" "2000000" "500000" "1000000" "1000000" "1000000" "200000" "500000" "200000")
 
 # ---- CLI parsing. ----
 REPEATS=5

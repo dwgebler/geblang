@@ -143,16 +143,10 @@ func templateData(v any) any {
 		return m
 	}
 	switch x := v.(type) {
-	case []any:
-		items := make([]any, 0, len(x))
-		for _, item := range x {
+	case AnyList:
+		items := make([]any, 0, x.Len())
+		for _, item := range x.AnyItems() {
 			items = append(items, templateData(item))
-		}
-		return items
-	case []string:
-		items := make([]any, 0, len(x))
-		for _, item := range x {
-			items = append(items, item)
 		}
 		return items
 	default:

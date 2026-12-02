@@ -1,0 +1,61 @@
+/**
+ * @title Exported variables set only during module init
+ * @summary An exported variable that only its declaration and init blocks
+ * assign reads the same through the module, an alias, a from-import, a
+ * closure, a method and a subclass, keeps a collection's identity, and sits
+ * beside variables the module keeps reassigning, which stay live.
+ */
+import test;
+import snapshot_exports_donor;
+import snapshot_exports_donor as d;
+from snapshot_exports_donor import fixed, initOnly, items, counts, label, live, reader, Base;
+from snapshot_exports_donor import fixed as f2;
+
+class Reader {
+    func read(): int {
+        return fixed + d.initOnly + live;
+    }
+}
+
+class SubBase extends Base {
+    func readTwice(): int {
+        return this.read() * 2;
+    }
+}
+
+class SnapshotExportsTest extends test.Test {
+    @test
+    func initValuesReadTheSameEverywhere(): void {
+        this.assertEquals([1, 1, 1, 1, 5], [snapshot_exports_donor.fixed, d.fixed, fixed, f2, initOnly]);
+        this.assertEquals("ab", label);
+        this.assertEquals("ab", d.label);
+        this.assertEquals(6, reader());
+        this.assertEquals(6, d.reader());
+    }
+
+    @test
+    func collectionsKeepTheirIdentity(): void {
+        let held = d.items;
+        int before = held.length();
+        d.add(7);
+        this.assertTrue(items is held);
+        this.assertTrue(snapshot_exports_donor.items is held);
+        this.assertEquals(before + 1, items.length());
+        this.assertEquals(7, counts["k"]);
+    }
+
+    @test
+    func reassignedNeighboursStayLive(): void {
+        int before = live;
+        d.add(2);
+        this.assertEquals(before + 2, live);
+        this.assertEquals(before + 2, d.live);
+        this.assertEquals(1 + 5 + before + 2, Reader().read());
+        this.assertEquals(2 * (1 + 5 + before + 2), SubBase().readTwice());
+        int seen = d.withCallback(func(): int {
+            return d.live + live + fixed;
+        });
+        this.assertEquals(2 * (before + 2 + 100) + 1, seen);
+        this.assertEquals(before + 2, (func(): int { return live; })());
+    }
+}

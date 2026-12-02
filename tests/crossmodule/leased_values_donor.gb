@@ -1,0 +1,68 @@
+module leased_values_donor;
+
+int counter = 0;
+string trail = "";
+
+export func get(int a): int { return a + 1; }
+export func scaled(int a, int factor = 10): int { return a * factor; }
+export func summed(int... xs): int {
+    int s = 0;
+    for (x in xs) {
+        s = s + x;
+    }
+    return s;
+}
+export async func later(int v): int { return v * 2; }
+export func bump(): int {
+    counter = counter + 1;
+    return counter;
+}
+export func count(): int { return counter; }
+export func reset(): void {
+    counter = 0;
+    trail = "";
+}
+export func failAfterWrite(int v): int {
+    counter = counter + v;
+    throw ValueError("fail ${v}");
+}
+export func trailText(): string { return trail; }
+
+export class Util {
+    static int calls = 0;
+
+    static func triple(int x): int {
+        Util.calls = Util.calls + 1;
+        return x * 3;
+    }
+    static func scaled(int a, int factor = 10): int { return a * factor; }
+    static func pick(int x): string { return "int"; }
+    static func pick(string x): string { return "string"; }
+    static func fail(int x): int {
+        counter = counter + x;
+        throw ValueError("static ${x}");
+    }
+    static func callsSoFar(): int { return Util.calls; }
+}
+
+export class SubUtil extends Util {
+    static func own(): int { return 7; }
+}
+
+export func adder(int k): any {
+    return func(int a): int { return a + k; };
+}
+export func tally(): any {
+    int n = 0;
+    return func(int step): int {
+        n = n + step;
+        counter = counter + 1;
+        return n;
+    };
+}
+export func thrower(): any {
+    return func(int v): int {
+        defer func() { trail = trail + "c"; }();
+        throw ValueError("closure ${v}");
+    };
+}

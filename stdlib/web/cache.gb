@@ -6,13 +6,14 @@ import db;
 import io;
 import json;
 import store;
+import time;
 import async.sync as sync;
 
-func cacheExpired(dict<string, any> payload): bool {
+func cacheExpired(dict<string, any> payload, int now): bool {
     if (!payload.hasKey("expiresAt")) {
         return false;
     }
-    return (payload["expiresAt"] as int) <= datetime.nowUnix();
+    return (payload["expiresAt"] as int) <= now;
 }
 
 func cachePayloadAt(any value, int expiresAt): string {
@@ -23,9 +24,9 @@ func cachePayload(any value, int ttl): string {
     return cachePayloadAt(value, datetime.nowUnix() + ttl);
 }
 
-func cacheValueFromPayload(string value): any {
+func cacheValueFromPayload(string value, int now): any {
     let payload = json.parse(value) as dict<string, any>;
-    if (cacheExpired(payload)) {
+    if (cacheExpired(payload, now)) {
         return null;
     }
     if (!payload.hasKey("value")) {
@@ -55,7 +56,7 @@ export class RedisCacheStore {
         if (value == null) {
             return null;
         }
-        return cacheValueFromPayload(value as string);
+        return cacheValueFromPayload(value as string, datetime.nowUnix());
     }
 
     func set(string name, any value): bool {
@@ -124,7 +125,7 @@ export class FileCacheStore {
         if (!io.exists(path)) {
             return null;
         }
-        let value = cacheValueFromPayload(io.readText(path));
+        let value = cacheValueFromPayload(io.readText(path), datetime.nowUnix());
         if (value == null) {
             io.remove(path);
         }
@@ -173,7 +174,7 @@ export class MemoryCacheStore {
         try {
             let payload = this._bounded == null ? this.store.get(name) : store._cacheGet(this._bounded, name);
             if (payload == null) { return null; }
-            let value = cacheValueFromPayload(payload as string);
+            let value = cacheValueFromPayload(payload as string, time.monotonic());
             if (value == null) { this._delete(name); }
             return value;
         } finally { this._lock.unlock(); }
@@ -181,7 +182,7 @@ export class MemoryCacheStore {
 
     func set(string name, any value): bool {
         /* User serializers run before the lock so callbacks can use the cache. */
-        int expiresAt = datetime.nowUnix() + this.ttl;
+        int expiresAt = time.monotonic() + this.ttl * 1000;
         string payload = cachePayloadAt(value, expiresAt);
         this._lock.lock();
         try {

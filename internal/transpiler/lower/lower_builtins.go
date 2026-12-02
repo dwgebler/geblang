@@ -503,9 +503,15 @@ func lowerStringGraphemeDiagnose(l *Lowerer, sel *ast.SelectorExpression, _ *typ
 	return true
 }
 
-func lowerCollectionLength(l *Lowerer, sel *ast.SelectorExpression, _ *types.Type, args []ast.CallArgument) bool {
+func lowerCollectionLength(l *Lowerer, sel *ast.SelectorExpression, ty *types.Type, args []ast.CallArgument) bool {
 	if len(args) != 0 {
 		return false
+	}
+	if ty.Kind == types.KindList {
+		l.w.WriteString("int64(")
+		l.lowerExpression(sel.Object)
+		l.w.WriteString(".Len())")
+		return true
 	}
 	l.w.WriteString("int64(len(")
 	l.lowerExpression(sel.Object)
@@ -513,9 +519,15 @@ func lowerCollectionLength(l *Lowerer, sel *ast.SelectorExpression, _ *types.Typ
 	return true
 }
 
-func lowerCollectionIsEmpty(l *Lowerer, sel *ast.SelectorExpression, _ *types.Type, args []ast.CallArgument) bool {
+func lowerCollectionIsEmpty(l *Lowerer, sel *ast.SelectorExpression, ty *types.Type, args []ast.CallArgument) bool {
 	if len(args) != 0 {
 		return false
+	}
+	if ty.Kind == types.KindList {
+		l.w.WriteString("(")
+		l.lowerExpression(sel.Object)
+		l.w.WriteString(".Len() == 0)")
+		return true
 	}
 	l.w.WriteString("(len(")
 	l.lowerExpression(sel.Object)
@@ -527,8 +539,8 @@ func lowerListContains(l *Lowerer, sel *ast.SelectorExpression, _ *types.Type, a
 	if len(args) != 1 {
 		return false
 	}
-	l.Module.AddImport("slices")
-	l.w.WriteString("slices.Contains(")
+	l.Module.AddImport(types.OrderedDictImport)
+	l.w.WriteString("transpilert.ListContains(")
 	l.lowerExpression(sel.Object)
 	l.w.WriteString(", ")
 	l.lowerExpression(args[0].Value)
@@ -573,7 +585,7 @@ func lowerDictKeys(l *Lowerer, sel *ast.SelectorExpression, _ *types.Type, args 
 		return false
 	}
 	l.lowerExpression(sel.Object)
-	l.w.WriteString(".Keys()")
+	l.w.WriteString(".KeyList()")
 	return true
 }
 
@@ -582,53 +594,37 @@ func lowerDictValues(l *Lowerer, sel *ast.SelectorExpression, _ *types.Type, arg
 		return false
 	}
 	l.lowerExpression(sel.Object)
-	l.w.WriteString(".Values()")
+	l.w.WriteString(".ValueList()")
 	return true
 }
 
 // lowerDictItems yields insertion-ordered [key, value] pairs like the interpreter.
-func lowerDictItems(l *Lowerer, sel *ast.SelectorExpression, ty *types.Type, args []ast.CallArgument) bool {
+func lowerDictItems(l *Lowerer, sel *ast.SelectorExpression, _ *types.Type, args []ast.CallArgument) bool {
 	if len(args) != 0 {
 		return false
 	}
-	keyGo := types.ToGo(ty.Key, l.Module.IntMode)
-	valGo := types.ToGo(ty.Value, l.Module.IntMode)
-	l.w.WriteString("func() [][2]any { __out := [][2]any{}; ")
 	l.lowerExpression(sel.Object)
-	l.w.WriteString(".Entries(func(__k ")
-	l.w.WriteString(keyGo.Source)
-	l.w.WriteString(", __v ")
-	l.w.WriteString(valGo.Source)
-	l.w.WriteString(") bool { __out = append(__out, [2]any{__k, __v}); return true }); return __out }()")
+	l.w.WriteString(".ItemList()")
 	return true
 }
 
-// lowerDictGet returns the zero value of V on a miss, like the interpreter's null.
 func lowerDictGet(l *Lowerer, sel *ast.SelectorExpression, ty *types.Type, args []ast.CallArgument) bool {
 	if len(args) != 1 {
 		return false
 	}
-	l.w.WriteString("func() ")
-	valGo := types.ToGo(ty.Value, l.Module.IntMode)
-	l.Module.AddTypeImports(valGo)
-	l.w.WriteString(valGo.Source)
-	l.w.WriteString(" { __v, _ := ")
-	l.lowerExpression(sel.Object)
-	l.w.WriteString(".Get(")
-	l.lowerExpression(args[0].Value)
-	l.w.WriteString("); return __v }()")
+	l.emitDictRead(sel, sel.Object, args[0].Value, ty)
 	return true
 }
 
-func lowerDictSet(l *Lowerer, sel *ast.SelectorExpression, _ *types.Type, args []ast.CallArgument) bool {
+func lowerDictSet(l *Lowerer, sel *ast.SelectorExpression, ty *types.Type, args []ast.CallArgument) bool {
 	if len(args) != 2 {
 		return false
 	}
 	l.lowerExpression(sel.Object)
 	l.w.WriteString(".Set(")
-	l.lowerExpression(args[0].Value)
+	l.lowerValueAs(ty.Key, args[0].Value)
 	l.w.WriteString(", ")
-	l.lowerExpression(args[1].Value)
+	l.lowerValueAs(ty.Value, args[1].Value)
 	l.w.WriteString(")")
 	return true
 }
@@ -762,8 +758,8 @@ func lowerStringSplit(l *Lowerer, sel *ast.SelectorExpression, _ *types.Type, ar
 	if len(args) != 1 {
 		return false
 	}
-	l.Module.AddImport("strings")
-	l.w.WriteString("strings.Split(")
+	l.Module.AddImport(types.OrderedDictImport)
+	l.w.WriteString("transpilert.StringSplit(")
 	l.lowerExpression(sel.Object)
 	l.w.WriteString(", ")
 	l.lowerExpression(args[0].Value)
@@ -1332,6 +1328,8 @@ func builtinMethodReturnType(method string, recv *types.Type) *types.Type {
 			return &types.Type{Kind: types.KindList, Elem: recv.Key}
 		case "values":
 			return &types.Type{Kind: types.KindList, Elem: recv.Value}
+		case "items", "entries":
+			return &types.Type{Kind: types.KindList, Elem: &types.Type{Kind: types.KindList, Elem: types.Any()}}
 		case "get":
 			return recv.Value
 		}

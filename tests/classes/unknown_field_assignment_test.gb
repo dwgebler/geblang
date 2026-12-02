@@ -1,7 +1,7 @@
 /**
  * @title Assigning undeclared members
  * @summary Writing a field the class does not declare, or assigning to a
- * method, throws "unknown field" on both backends; callable fields can be
+ * method, throws "C has no field x" on both backends; callable fields can be
  * reassigned and `__set` still receives undeclared writes.
  */
 import test;
@@ -60,7 +60,7 @@ class UnknownFieldAssignmentTest extends test.Test {
     @test
     func methodCannotBeReassigned(): void {
         let s = Service() as any;
-        this.assertEquals("unknown field Service.greet", failure(() => {
+        this.assertEquals("Service has no field greet", failure(() => {
             s.greet = () => "fake";
         }));
         this.assertEquals("real", s.greet());
@@ -69,10 +69,10 @@ class UnknownFieldAssignmentTest extends test.Test {
     @test
     func undeclaredFieldThrows(): void {
         let s = Service() as any;
-        this.assertEquals("unknown field Service.nope", failure(() => {
+        this.assertEquals("Service has no field nope", failure(() => {
             s.nope = 1;
         }));
-        this.assertEquals("unknown field Service.extra", failure(() => {
+        this.assertEquals("Service has no field extra", failure(() => {
             s.poke();
         }));
     }
@@ -87,10 +87,10 @@ class UnknownFieldAssignmentTest extends test.Test {
     @test
     func subclassInheritsTheRule(): void {
         let s = SubService() as any;
-        this.assertEquals("unknown field SubService.greet", failure(() => {
+        this.assertEquals("SubService has no field greet", failure(() => {
             s.greet = 1;
         }));
-        this.assertEquals("unknown field SubService.nope", failure(() => {
+        this.assertEquals("SubService has no field nope", failure(() => {
             s.nope = 1;
         }));
         s.n = 5;
@@ -107,10 +107,10 @@ class UnknownFieldAssignmentTest extends test.Test {
     @test
     func importedClassRejectsUndeclaredWrites(): void {
         let b = donor.Base() as any;
-        this.assertEquals("unknown field Base.nope", failure(() => {
+        this.assertEquals("Base has no field nope", failure(() => {
             b.nope = 1;
         }));
-        this.assertEquals("unknown field Base.greet", failure(() => {
+        this.assertEquals("Base has no field greet", failure(() => {
             b.greet = 1;
         }));
     }
@@ -118,13 +118,13 @@ class UnknownFieldAssignmentTest extends test.Test {
     @test
     func localSubclassOfImportedClass(): void {
         let l = LocalBase() as any;
-        this.assertEquals("unknown field LocalBase.nope", failure(() => {
+        this.assertEquals("LocalBase has no field nope", failure(() => {
             l.nope = 1;
         }));
         l.n = 4;
         this.assertEquals(4, l.n);
         this.assertEquals("ok", donor.write(LocalBase(), "n"));
-        this.assertEquals("unknown field LocalBase.nope", donor.write(LocalBase(), "nope"));
+        this.assertEquals("LocalBase has no field nope", donor.write(LocalBase(), "nope"));
     }
 
     @test

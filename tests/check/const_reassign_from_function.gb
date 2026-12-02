@@ -1,0 +1,9 @@
+/**
+ * @category Tests
+ * @summary Reassigning a const from a function body is a compile error.
+ */
+const LIMIT = 3;
+
+func bump(): void {
+    LIMIT += 1;
+}

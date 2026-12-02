@@ -1,7 +1,8 @@
 # Money
 
-Import `money` for currency-aware arithmetic (1.40.0). A `money.Money` value
-stores an arbitrary-size integer count of minor units plus a currency code.
+Import `money` for arithmetic that keeps track of currency and rounding.
+A `money.Money` value stores an integer count of minor units plus a currency
+code; the integer has no fixed size limit.
 For GBP, 123 minor units means GBP 1.23; JPY has zero fraction digits and KWD
 has three. Currency metadata comes from the same pinned data as `locale`.
 
@@ -42,7 +43,7 @@ mode explicitly when discarding a fractional minor unit is part of your policy.
 ## Totals
 
 `money.sum(values, currency = null)` totals a `list<money.Money>` by accumulating
-integer minor units, constructing one result. Every value must use the same
+integer minor units into one result. Every value must use the same
 currency. An optional currency is normalized and checked against each value.
 Empty input requires that currency and returns zero; missing or mixed currencies
 raise `ValueError`.

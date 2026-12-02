@@ -1,0 +1,10 @@
+/**
+ * @category Tests
+ * @summary geblang check MUST reject a function or method type parameter
+ * named after a built-in type, which would rebind `int` inside its body.
+ */
+func castTo<int>(any value): any { return value as int; }
+
+class Converter {
+    func convert<bytes>(any value): any { return value; }
+}

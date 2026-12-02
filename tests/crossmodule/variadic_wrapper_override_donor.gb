@@ -1,0 +1,14 @@
+module variadic_wrapper_override_donor;
+
+export func wrap(any target): any {
+    return func(any ...args): any {
+        return "w(" + target(...args) + ")";
+    };
+}
+
+export class Base {
+    func m1(): string { return "a1"; }
+    func m2(int x): string { return "a2:${x}"; }
+    func m3(int x): string { return "ai:${x}"; }
+    func m3(string x): string { return "as:${x}"; }
+}

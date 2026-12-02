@@ -1,0 +1,46 @@
+module throw_global_writes_donor;
+
+int count = 0;
+
+export func current(): int {
+    return count;
+}
+
+export func reset(): void {
+    count = 0;
+}
+
+export class Base {
+    func fail() {
+        count = count + 1;
+        throw Error("boom");
+    }
+
+    func failWith(any cb) {
+        count = count + 1;
+        throw Error("boom");
+    }
+
+    async func afail() {
+        count = count + 1;
+        throw Error("boom");
+    }
+
+    func gen(): any {
+        count = count + 1;
+        yield 1;
+        count = count + 1;
+        throw Error("boom");
+    }
+}
+
+export func runWith(any f): void {
+    f();
+}
+
+export func deferFail(): void {
+    defer func(): void {
+        count = count + 1;
+    }();
+    throw Error("boom");
+}

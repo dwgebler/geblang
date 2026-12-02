@@ -1,0 +1,14 @@
+module inherited_overloads_donor;
+
+export class Formatter {
+    func format(string s): string { return "str:" + s; }
+    func format(int n): string { return "int:${n}"; }
+    func label(string s, int width = 0): string { return "label:${s}:${width}"; }
+    static func make(string s): string { return "smake:" + s; }
+    static func make(int n): string { return "imake:${n}"; }
+}
+
+export class Box<T> {
+    func put(T value): string { return "box:${value}"; }
+    func put(T value, int times): string { return "box:${value}x${times}"; }
+}

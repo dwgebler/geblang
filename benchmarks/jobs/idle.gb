@@ -1,0 +1,28 @@
+import db;
+import jobs;
+import store;
+import time;
+import async;
+import io;
+
+class CountingQueue extends jobs.Queue {
+    store.Store counters;
+    func CountingQueue(db.Connection conn) {
+        parent(conn, {"namespace": "idle"});
+        this.counters = store.Store();
+    }
+    func _begin(): db.Transaction {
+        this.counters.incr("transactions");
+        return parent._begin();
+    }
+}
+
+let conn = db.Connection("sqlite", ":memory:");
+defer conn.close();
+let queue = CountingQueue(conn);
+let handle = jobs.Worker(queue).start();
+async.await(async.sleep(2200));
+handle.requestStop();
+let result = handle.wait(5000);
+io.println(queue.counters.get("transactions"));
+io.println(result.drained);

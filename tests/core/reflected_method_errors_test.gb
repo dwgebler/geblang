@@ -1,0 +1,71 @@
+/**
+ * @title Reflected methods report argument errors like method values
+ * @summary Calling a method reflected with `reflect.method` (bound or
+ *          unbound) or `reflect.staticMethod` with a wrong argument type,
+ *          a missing argument or too many arguments raises the same error
+ *          as calling the method value, own or inherited. An overloaded
+ *          method with no matching overload still reports
+ *          `no matching overload`.
+ */
+import test;
+import reflect;
+
+class Base {
+    func m(int x, int y): int { return x + y; }
+    func ov(int x): int { return x; }
+    func ov(string s): string { return s; }
+    static func s(int x, int y): int { return x + y; }
+}
+
+class Sub extends Base {}
+
+func messageOf(any fn): string {
+    try {
+        fn();
+    } catch (Error e) {
+        return e.message;
+    }
+    return "no error";
+}
+
+class ReflectedMethodErrorsTest extends test.Test {
+    @test
+    func boundMatchesTheMethodValue(): void {
+        any bad = "no";
+        let value = Base().m;
+        let bound = reflect.method(Base(), "m");
+        this.assertEquals(messageOf(() => value(1, bad)), messageOf(() => bound(1, bad)));
+        this.assertEquals("Base.m expects int for parameter 'y', got string", messageOf(() => bound(1, bad)));
+        this.assertEquals("Base.m missing argument y", messageOf(() => bound(1)));
+        this.assertEquals(messageOf(() => value(1)), messageOf(() => bound(1)));
+        this.assertEquals("Base.m expects at most 2 arguments, got 3", messageOf(() => bound(1, 2, 3)));
+        this.assertEquals("Base.m missing argument y", messageOf(() => bound(x: 1)));
+        this.assertThrowsOf(() => bound(1, bad), "TypeError");
+    }
+
+    @test
+    func unboundAndInherited(): void {
+        any bad = "no";
+        let unbound = reflect.method(Base, "m");
+        this.assertEquals("Base.m expects int for parameter 'y', got string", messageOf(() => unbound(Base(), 1, bad)));
+        this.assertEquals("Base.m missing argument y", messageOf(() => unbound(Base(), 1)));
+        this.assertEquals("Base.m missing argument y", messageOf(() => reflect.method(Sub(), "m")(1)));
+        this.assertEquals("Base.m missing argument y", messageOf(() => reflect.method(Sub, "m")(Sub(), 1)));
+        this.assertEquals(3, unbound(Base(), 1, 2));
+    }
+
+    @test
+    func staticMethods(): void {
+        any bad = "no";
+        let s = reflect.staticMethod(Base, "s");
+        this.assertEquals("Base.s expects int for parameter 'y', got string", messageOf(() => s(1, bad)));
+        this.assertEquals("Base.s missing argument y", messageOf(() => s(1)));
+        this.assertEquals(3, s(1, 2));
+    }
+
+    @test
+    func overloadsKeepNoMatchingOverload(): void {
+        this.assertEquals("no matching overload for Base.ov", messageOf(() => reflect.method(Base(), "ov")(1.5)));
+        this.assertEquals("s", reflect.method(Sub(), "ov")("s"));
+    }
+}

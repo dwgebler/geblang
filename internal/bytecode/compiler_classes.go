@@ -155,6 +155,8 @@ func appendReflectFunctionTarget(target runtime.DecoratorTarget, fn runtime.Func
 		target.Function = &copied
 	} else {
 		target.Function.Decorators = append(target.Function.Decorators, fn.Decorators...)
+		// An overload set has no single declaration to point at.
+		target.Function.DefLine, target.Function.DefColumn = 0, 0
 	}
 	target.Decorators = append(target.Decorators, fn.Decorators...)
 	return target
@@ -203,6 +205,7 @@ func (c *Compiler) declareNativeInterface(name string, methods []runtime.Functio
 func (c *Compiler) compileClassStatement(stmt *ast.ClassStatement) error {
 	index := c.declareClass(stmt.Name.Value)
 	class := c.chunk.Classes[index]
+	reserved := class
 	class.Doc = stmt.Doc
 	class.ParentIndex = -1
 	class.DefLine = int64(stmt.Token.Line)
@@ -212,6 +215,7 @@ func (c *Compiler) compileClassStatement(stmt *ast.ClassStatement) error {
 	class.Methods = map[string][]int64{}
 	class.StaticValues = map[string]int64{}
 	class.StaticMethods = map[string][]int64{}
+	class.ConstructorIndices = nil
 	callableDecorators := make([]ast.Decorator, 0, len(stmt.Decorators))
 	for _, dec := range stmt.Decorators {
 		if dec.Name.Value == "immutable" && len(dec.Arguments) == 0 {
@@ -228,29 +232,37 @@ func (c *Compiler) compileClassStatement(stmt *ast.ClassStatement) error {
 	class.MethodDecorators = map[string][]runtime.DecoratorMetadata{}
 	class.StaticDecorators = map[string][]runtime.DecoratorMetadata{}
 	if stmt.Extends != nil {
-		parentIndex, ok := c.classes[strings.ToLower(stmt.Extends.Name)]
+		extends := c.nominalTypeRef(stmt.Extends)
+		parentIndex, ok := c.classes[strings.ToLower(extends.Name)]
 		if ok {
 			class.ParentIndex = parentIndex
 			class.ParentName = c.chunk.Classes[parentIndex].Name
-		} else if isBuiltinErrorClass(stmt.Extends.Name) || strings.Contains(stmt.Extends.Name, ".") {
-			// Cross-module parent (e.g. `extends pluginmod.Plugin`). Resolve
-			// the alias prefix to its canonical module so the VM can look
-			// up the parent class at runtime via the module loader.
-			class.ParentName = c.resolveQualifiedClassName(stmt.Extends.Name)
-		} else if qual, ok := c.fromImports[stmt.Extends.Name]; ok {
+		} else if isBuiltinErrorClass(extends.Name) || strings.Contains(extends.Name, ".") {
+			// Canonical module prefix lets the VM find a cross-module parent through the loader.
+			class.ParentName = c.resolveQualifiedClassName(extends.Name)
+			class.WrittenParent = stmt.Extends.Name
+		} else if qual, ok := c.fromImports[extends.Name]; ok {
 			class.ParentName = qual
+			class.WrittenParent = stmt.Extends.Name
 		} else {
 			return fmt.Errorf("bytecode compiler parent class %s is not declared", stmt.Extends.Name)
 		}
-		if len(stmt.Extends.Arguments) > 0 {
-			args := make([]string, 0, len(stmt.Extends.Arguments))
-			for _, arg := range stmt.Extends.Arguments {
+		if len(extends.Arguments) > 0 {
+			args := make([]string, 0, len(extends.Arguments))
+			for _, arg := range extends.Arguments {
 				args = append(args, arg.String())
 			}
 			class.ParentArguments = args
 		}
 	}
-	for _, ifaceRef := range stmt.Implements {
+	for _, written := range stmt.Implements {
+		ifaceRef := c.nominalTypeRef(written)
+		class.WrittenImplements = append(class.WrittenImplements, written.Name)
+		var clauseArgs []string
+		for _, arg := range ifaceRef.Arguments {
+			clauseArgs = append(clauseArgs, arg.String())
+		}
+		class.ImplementsArguments = append(class.ImplementsArguments, clauseArgs)
 		if _, ok := c.interfaces[strings.ToLower(ifaceRef.Name)]; !ok {
 			if strings.Contains(ifaceRef.Name, ".") {
 				// Canonicalize the alias so module-exact instanceof agrees with the RHS's declaring module.
@@ -260,21 +272,32 @@ func (c *Compiler) compileClassStatement(stmt *ast.ClassStatement) error {
 				class.Implements = append(class.Implements, qual)
 				continue
 			} else {
-				return fmt.Errorf("bytecode compiler interface %s is not declared", ifaceRef.Name)
+				return fmt.Errorf("bytecode compiler interface %s is not declared", written.Name)
 			}
 		}
 		class.Implements = append(class.Implements, ifaceRef.Name)
 	}
-	if err := c.injectInterfaceMembers(stmt); err != nil {
+	members, err := c.interfaceMembers(stmt)
+	if err != nil {
 		return err
 	}
-	c.chunk.Classes[index] = class
+	for _, member := range stmt.Members {
+		if decl, ok := member.(*ast.DeclarationStatement); ok && !strings.HasPrefix(decl.Kind, "static") {
+			class.OwnFieldCount++
+		}
+	}
+	c.chunk.Classes[index] = withReservedMembers(class, reserved)
 	c.classStack = append(c.classStack, index)
 	defer func() {
 		c.classStack = c.classStack[:len(c.classStack)-1]
 	}()
-	var computedStatics []*ast.DeclarationStatement
-	for _, member := range stmt.Members {
+	var effects []classEffect
+	dtorNext := stmt.DestructorNext()
+	dtorEffectAt := -1
+	for _, member := range members {
+		if dtorNext != nil && member == dtorNext {
+			dtorEffectAt = len(effects)
+		}
 		switch member := member.(type) {
 		case *ast.DeclarationStatement:
 			if member.Kind == "static const" || member.Kind == "static let" {
@@ -290,12 +313,24 @@ func (c *Compiler) compileClassStatement(stmt *ast.ClassStatement) error {
 				if member.Value != nil {
 					parsed, err := c.constantValueFromExpression(member.Value)
 					if err != nil {
-						computedStatics = append(computedStatics, member)
+						effects = append(effects, classEffect{funcIndex: -1, static: member})
 					} else {
 						value = parsed
 						if ast.IsIntegerLiteral(member.Value) {
 							value = typedIntLiteralConstant(value, staticType)
 						}
+						if len(member.Decorators) > 0 {
+							// A literal holds from definition; its decorators run in member order.
+							effects = append(effects, classEffect{funcIndex: -1, static: member})
+						}
+					}
+				}
+				if len(member.Decorators) > 0 {
+					if metas, err := c.decoratorsMetadata(member.Decorators, "field", 0); err == nil {
+						if class.StaticFieldDecorators == nil {
+							class.StaticFieldDecorators = map[string][]runtime.DecoratorMetadata{}
+						}
+						class.StaticFieldDecorators[member.Name.Value] = metas
 					}
 				}
 				class.StaticValues[member.Name.Value] = int64(len(c.chunk.Constants))
@@ -354,8 +389,9 @@ func (c *Compiler) compileClassStatement(stmt *ast.ClassStatement) error {
 			// Flush field metadata into chunk.Classes before compiling
 			// methods so staticIntExpr / staticStringExpr can resolve
 			// `this.field` against the up-to-date class info.
-			c.chunk.Classes[index] = class
+			c.chunk.Classes[index] = withReservedMembers(class, reserved)
 			functionName := stmt.Name.Value + "." + member.Name.Value
+			slot := c.functionCursors[strings.ToLower(functionName)]
 			compiledMember := *member
 			compiledMember.Static = false
 			var receiverName string
@@ -387,17 +423,21 @@ func (c *Compiler) compileClassStatement(stmt *ast.ClassStatement) error {
 					return nil
 				}
 			}
-			if err := c.compileFunctionWithPrologue(&compiledMember, functionName, receiverName, prologue); err != nil {
+			c.defaultOwner = c.injectedDefaults[member]
+			err := c.compileFunctionWithPrologue(&compiledMember, functionName, receiverName, prologue)
+			c.defaultOwner = nil
+			if err != nil {
 				return c.withStatementLocation(member, err)
 			}
-			functionIndex, err := c.lastFunctionIndex(functionName)
-			if err != nil {
-				return err
+			functionIndex := c.funcs[strings.ToLower(functionName)][slot]
+			c.chunk.Functions[functionIndex].ImplicitParentCall = prologue != nil
+			if len(c.chunk.Functions[functionIndex].Decorators) > 0 {
+				effects = append(effects, classEffect{funcIndex: functionIndex, line: member.Token.Line, column: member.Token.Column})
 			}
 			if member.Static {
 				key := strings.ToLower(member.Name.Value)
 				class.StaticMethods[key] = append(class.StaticMethods[key], functionIndex)
-				staticDec, err := c.decoratorsMetadata(member.Decorators, "staticMethod", nextOverloadIndex(class.StaticDecorators[key]))
+				staticDec, err := c.decoratorsMetadata(member.Decorators, "staticMethod", int64(len(class.StaticMethods[key])-1))
 				if err != nil {
 					return c.withStatementLocation(member, err)
 				}
@@ -407,7 +447,7 @@ func (c *Compiler) compileClassStatement(stmt *ast.ClassStatement) error {
 			} else {
 				key := strings.ToLower(member.Name.Value)
 				class.Methods[key] = append(class.Methods[key], functionIndex)
-				methodDec, err := c.decoratorsMetadata(member.Decorators, "method", nextOverloadIndex(class.MethodDecorators[key]))
+				methodDec, err := c.decoratorsMetadata(member.Decorators, "method", int64(len(class.Methods[key])-1))
 				if err != nil {
 					return c.withStatementLocation(member, err)
 				}
@@ -430,10 +470,26 @@ func (c *Compiler) compileClassStatement(stmt *ast.ClassStatement) error {
 			return err
 		}
 		class.DestructorIndex = functionIndex
+		if len(c.chunk.Functions[functionIndex].Decorators) > 0 {
+			if dtorEffectAt < 0 {
+				dtorEffectAt = len(effects)
+			}
+			effects = append(effects[:dtorEffectAt], append([]classEffect{{funcIndex: functionIndex, line: dtor.Token.Line, column: dtor.Token.Column}}, effects[dtorEffectAt:]...)...)
+		}
 	}
+	class.DeclMarker = c.globalSlot("class "+stmt.Name.Value) + 1
 	c.chunk.Classes[index] = class
+	delete(c.pendingClasses, index)
 	c.emitAt(OpDefineClass, stmt.Token.Line, stmt.Token.Column, index)
-	for _, member := range computedStatics {
+	for _, effect := range effects {
+		if effect.static == nil {
+			if c.chunk.Functions[effect.funcIndex].UpvalueCount == 0 {
+				c.chunk.Functions[effect.funcIndex].SourceOrderDecorated = true
+				c.emitAt(OpDecorateFunction, effect.line, effect.column, effect.funcIndex)
+			}
+			continue
+		}
+		member := effect.static
 		if err := c.compileExpressionWithExpected(member.Value, class.StaticTypes[member.Name.Value]); err != nil {
 			return c.withStatementLocation(member, err)
 		}
@@ -442,10 +498,21 @@ func (c *Compiler) compileClassStatement(stmt *ast.ClassStatement) error {
 		c.emitAt(OpSetStaticValue, member.Token.Line, member.Token.Column, index, nameIndex)
 		c.emitAt(OpPop, member.Token.Line, member.Token.Column)
 	}
+	if len(class.Decorators) > 0 {
+		c.emitAt(OpDecorateClass, stmt.Token.Line, stmt.Token.Column, index)
+	}
 	return nil
 }
 
-func (c *Compiler) injectInterfaceMembers(stmt *ast.ClassStatement) error {
+// classEffect is one definition-time side effect of a class body, replayed in declaration order after OpDefineClass.
+type classEffect struct {
+	funcIndex    int64
+	static       *ast.DeclarationStatement
+	line, column int
+}
+
+// interfaceMembers returns the class members plus the fields and defaults its same-module interfaces provide.
+func (c *Compiler) interfaceMembers(stmt *ast.ClassStatement) ([]ast.Statement, error) {
 	declaredMethods := map[string]bool{}
 	declaredFields := map[string]bool{}
 	for _, member := range stmt.Members {
@@ -458,26 +525,45 @@ func (c *Compiler) injectInterfaceMembers(stmt *ast.ClassStatement) error {
 			}
 		}
 	}
-	defaultSource := map[string]string{}
+	defaultOwner := map[string]*ast.InterfaceStatement{}
 	defaultMethod := map[string]*ast.FunctionStatement{}
+	var defaultOrder []string
 	fieldSource := map[string]string{}
 	fieldDecl := map[string]*ast.DeclarationStatement{}
 	for _, ifaceRef := range stmt.Implements {
-		iface, ok := c.interfaceAST[strings.ToLower(ifaceRef.Name)]
+		iface, ok := c.interfaceAST[strings.ToLower(c.nominalTypeRef(ifaceRef).Name)]
 		if !ok {
 			continue
 		}
-		for _, def := range iface.Defaults {
+		for _, inherited := range c.inheritedInterfaceDefaults(iface, nil) {
+			def := inherited.method
 			key := strings.ToLower(def.Name.Value)
 			if declaredMethods[key] {
 				continue
 			}
-			if prev, seen := defaultSource[key]; seen && prev != iface.Name.Value {
-				return c.withStatementLocation(stmt, fmt.Errorf("class %s inherits multiple defaults for %s from %s and %s; class must override", stmt.Name.Value, def.Name.Value, prev, iface.Name.Value))
+			if prev, seen := defaultMethod[key]; seen && prev != def {
+				if c.interfaceASTExtends(defaultOwner[key], inherited.owner, nil) {
+					continue
+				}
+				if !c.interfaceASTExtends(inherited.owner, defaultOwner[key], nil) {
+					return nil, c.withStatementLocation(stmt, fmt.Errorf("class %s inherits multiple defaults for %s from %s and %s; class must override", stmt.Name.Value, def.Name.Value, defaultOwner[key].Name.Value, inherited.owner.Name.Value))
+				}
 			}
-			defaultSource[key] = iface.Name.Value
+			if _, seen := defaultMethod[key]; !seen {
+				defaultOrder = append(defaultOrder, key)
+			}
+			defaultOwner[key] = inherited.owner
 			defaultMethod[key] = def
 		}
+	}
+	members := append([]ast.Statement(nil), stmt.Members...)
+	visited := map[*ast.InterfaceStatement]bool{}
+	var collectFields func(*ast.InterfaceStatement) error
+	collectFields = func(iface *ast.InterfaceStatement) error {
+		if visited[iface] {
+			return nil
+		}
+		visited[iface] = true
 		for _, field := range iface.Fields {
 			key := strings.ToLower(field.Name.Value)
 			if declaredFields[key] {
@@ -492,15 +578,80 @@ func (c *Compiler) injectInterfaceMembers(stmt *ast.ClassStatement) error {
 			}
 			fieldSource[key] = iface.Name.Value
 			fieldDecl[key] = field
+			members = append(members, field)
+		}
+		for _, parentRef := range iface.Parents {
+			if parent, ok := c.interfaceAST[strings.ToLower(c.nominalTypeRef(parentRef).Name)]; ok {
+				if err := collectFields(parent); err != nil {
+					return err
+				}
+			}
+		}
+		return nil
+	}
+	for _, ifaceRef := range stmt.Implements {
+		if iface, ok := c.interfaceAST[strings.ToLower(c.nominalTypeRef(ifaceRef).Name)]; ok {
+			if err := collectFields(iface); err != nil {
+				return nil, err
+			}
 		}
 	}
-	for _, field := range fieldDecl {
-		stmt.Members = append(stmt.Members, field)
+	for _, key := range defaultOrder {
+		c.injectedDefaults[defaultMethod[key]] = defaultOwner[key]
+		members = append(members, defaultMethod[key])
 	}
-	for _, method := range defaultMethod {
-		stmt.Members = append(stmt.Members, method)
+	return members, nil
+}
+
+type astInterfaceDefault struct {
+	method *ast.FunctionStatement
+	owner  *ast.InterfaceStatement
+}
+
+func (c *Compiler) inheritedInterfaceDefaults(iface *ast.InterfaceStatement, visiting map[*ast.InterfaceStatement]bool) []astInterfaceDefault {
+	if visiting[iface] {
+		return nil
 	}
-	return nil
+	if visiting == nil {
+		visiting = map[*ast.InterfaceStatement]bool{}
+	}
+	visiting[iface] = true
+	defer delete(visiting, iface)
+	own := map[string]bool{}
+	var out []astInterfaceDefault
+	for _, def := range iface.Defaults {
+		own[strings.ToLower(def.Name.Value)] = true
+		out = append(out, astInterfaceDefault{def, iface})
+	}
+	for _, parentRef := range iface.Parents {
+		parent, ok := c.interfaceAST[strings.ToLower(c.nominalTypeRef(parentRef).Name)]
+		if !ok {
+			continue
+		}
+		for _, inherited := range c.inheritedInterfaceDefaults(parent, visiting) {
+			if !own[strings.ToLower(inherited.method.Name.Value)] {
+				out = append(out, inherited)
+			}
+		}
+	}
+	return out
+}
+
+func (c *Compiler) interfaceASTExtends(iface, ancestor *ast.InterfaceStatement, visiting map[*ast.InterfaceStatement]bool) bool {
+	if visiting[iface] {
+		return false
+	}
+	if visiting == nil {
+		visiting = map[*ast.InterfaceStatement]bool{}
+	}
+	visiting[iface] = true
+	for _, parentRef := range iface.Parents {
+		parent, ok := c.interfaceAST[strings.ToLower(c.nominalTypeRef(parentRef).Name)]
+		if ok && (parent == ancestor || c.interfaceASTExtends(parent, ancestor, visiting)) {
+			return true
+		}
+	}
+	return false
 }
 
 func (c *Compiler) compileInterfaceStatement(stmt *ast.InterfaceStatement) error {
@@ -511,19 +662,28 @@ func (c *Compiler) compileInterfaceStatement(stmt *ast.InterfaceStatement) error
 	iface.DefLine, iface.DefColumn = int64(stmt.Token.Line), int64(stmt.Token.Column)
 	iface.TypeParameters = typeParameterNames(stmt.Generics)
 	iface.Parents = iface.Parents[:0]
+	iface.ParentArguments = nil
 	iface.Methods = iface.Methods[:0]
 	iface.Fields = iface.Fields[:0]
 	iface.FieldTypes = iface.FieldTypes[:0]
 	iface.Defaults = nil
-	for _, parent := range stmt.Parents {
+	for _, written := range stmt.Parents {
+		parent := c.nominalTypeRef(written)
+		var parentArgs []string
+		for _, arg := range parent.Arguments {
+			parentArgs = append(parentArgs, arg.String())
+		}
+		iface.ParentArguments = append(iface.ParentArguments, parentArgs)
 		if _, ok := c.interfaces[strings.ToLower(parent.Name)]; !ok {
 			if !strings.Contains(parent.Name, ".") {
-				return fmt.Errorf("bytecode compiler parent interface %s is not declared", parent.Name)
+				return fmt.Errorf("bytecode compiler parent interface %s is not declared", written.Name)
 			}
 			// Canonicalize an import alias (as class implements does): the
 			// VM resolves a foreign parent through the loader by module path,
 			// so `extends alias.Base` must be stored as `module.path.Base`.
 			iface.Parents = append(iface.Parents, c.resolveQualifiedClassName(parent.Name))
+			c.emitConstant(runtime.String{Value: written.Name}, written.Token.Line, written.Token.Column)
+			c.emitAt(OpCheckInterfaceParent, written.Token.Line, written.Token.Column, int64(index), int64(len(iface.Parents)-1))
 			continue
 		}
 		iface.Parents = append(iface.Parents, parent.Name)
@@ -542,7 +702,7 @@ func (c *Compiler) compileInterfaceStatement(stmt *ast.InterfaceStatement) error
 	if len(stmt.Defaults) > 0 {
 		iface.Defaults = make(map[string]int64, len(stmt.Defaults))
 		for _, def := range stmt.Defaults {
-			fnIndex, err := c.compileInterfaceDefault(stmt.Name.Value, def)
+			fnIndex, err := c.compileInterfaceDefault(stmt, def)
 			if err != nil {
 				return err
 			}
@@ -553,11 +713,14 @@ func (c *Compiler) compileInterfaceStatement(stmt *ast.InterfaceStatement) error
 	return nil
 }
 
-func (c *Compiler) compileInterfaceDefault(ifaceName string, def *ast.FunctionStatement) (int64, error) {
+func (c *Compiler) compileInterfaceDefault(iface *ast.InterfaceStatement, def *ast.FunctionStatement) (int64, error) {
 	wrapped := *def
 	wrapped.Static = false
-	functionName := ifaceName + "." + def.Name.Value
-	if err := c.compileFunction(&wrapped, functionName, "this"); err != nil {
+	functionName := iface.Name.Value + "." + def.Name.Value
+	c.defaultOwner = iface
+	err := c.compileFunction(&wrapped, functionName, "this")
+	c.defaultOwner = nil
+	if err != nil {
 		return -1, err
 	}
 	return c.lastFunctionIndex(functionName)
@@ -769,12 +932,17 @@ func (c *Compiler) declareInterface(name string) int64 {
 	return index
 }
 
-func (c *Compiler) compileEnumStatement(stmt *ast.EnumStatement) error {
+func (c *Compiler) compileEnumStatement(original *ast.EnumStatement) error {
+	// Injected interface defaults must not leak into the AST the evaluator runs.
+	local := *original
+	local.Methods = append([]*ast.FunctionStatement(nil), original.Methods...)
+	stmt := &local
 	index := c.declareEnum(stmt)
 	enumDef, _ := c.chunk.Constants[index].(*runtime.EnumDef)
 	if err := c.injectEnumInterfaceMethods(stmt); err != nil {
 		return err
 	}
+	var decorated []int64
 	if len(stmt.Methods) > 0 && enumDef != nil {
 		enumDef.MethodIndices = map[string][]int64{}
 		for _, member := range stmt.Methods {
@@ -784,7 +952,10 @@ func (c *Compiler) compileEnumStatement(stmt *ast.EnumStatement) error {
 			functionName := stmt.Name.Value + "." + member.Name.Value
 			compiledMember := *member
 			compiledMember.Static = false
-			if err := c.compileFunctionWithPrologue(&compiledMember, functionName, "this", nil); err != nil {
+			c.defaultOwner = c.injectedDefaults[member]
+			err := c.compileFunctionWithPrologue(&compiledMember, functionName, "this", nil)
+			c.defaultOwner = nil
+			if err != nil {
 				return c.withStatementLocation(member, err)
 			}
 			functionIndex, err := c.lastFunctionIndex(functionName)
@@ -793,11 +964,20 @@ func (c *Compiler) compileEnumStatement(stmt *ast.EnumStatement) error {
 			}
 			key := strings.ToLower(member.Name.Value)
 			enumDef.MethodIndices[key] = append(enumDef.MethodIndices[key], functionIndex)
+			if len(c.chunk.Functions[functionIndex].Decorators) > 0 && c.chunk.Functions[functionIndex].UpvalueCount == 0 {
+				decorated = append(decorated, functionIndex)
+			}
 		}
 	}
 	if enumDef != nil {
 		for _, ifaceRef := range stmt.Implements {
-			name := ifaceRef.Name
+			nominal := c.nominalTypeRef(ifaceRef)
+			name := nominal.Name
+			var clauseArgs []string
+			for _, arg := range nominal.Arguments {
+				clauseArgs = append(clauseArgs, arg.String())
+			}
+			enumDef.ImplementsArguments = append(enumDef.ImplementsArguments, clauseArgs)
 			if _, local := c.interfaces[strings.ToLower(name)]; !local {
 				if strings.Contains(name, ".") {
 					name = c.resolveQualifiedClassName(name)
@@ -810,6 +990,11 @@ func (c *Compiler) compileEnumStatement(stmt *ast.EnumStatement) error {
 		if err := c.checkEnumConformance(stmt, enumDef); err != nil {
 			return err
 		}
+	}
+	for _, functionIndex := range decorated {
+		c.chunk.Functions[functionIndex].SourceOrderDecorated = true
+		info := c.chunk.Functions[functionIndex]
+		c.emitAt(OpDecorateFunction, int(info.DefLine), int(info.DefColumn), functionIndex)
 	}
 	c.emitAt(OpConstant, stmt.Token.Line, stmt.Token.Column, index)
 	slot := c.globalSlot(stmt.Name.Value)
@@ -824,25 +1009,40 @@ func (c *Compiler) injectEnumInterfaceMethods(stmt *ast.EnumStatement) error {
 	for _, m := range stmt.Methods {
 		declared[strings.ToLower(m.Name.Value)] = true
 	}
-	defaultSource := map[string]string{}
+	defaultSource := map[string]*ast.InterfaceStatement{}
+	defaultSlot := map[string]int{}
 	var defaults []*ast.FunctionStatement
 	for _, ifaceRef := range stmt.Implements {
-		iface, ok := c.interfaceAST[strings.ToLower(ifaceRef.Name)]
+		iface, ok := c.interfaceAST[strings.ToLower(c.nominalTypeRef(ifaceRef).Name)]
 		if !ok {
 			continue
 		}
-		for _, def := range iface.Defaults {
+		for _, inherited := range c.inheritedInterfaceDefaults(iface, nil) {
+			def := inherited.method
 			key := strings.ToLower(def.Name.Value)
-			if declared[key] {
+			prev, seen := defaultSource[key]
+			if !seen && declared[key] {
 				continue
 			}
-			if prev, seen := defaultSource[key]; seen && prev != iface.Name.Value {
-				return c.withStatementLocation(stmt, fmt.Errorf("enum %s inherits multiple defaults for %s from %s and %s; enum must override", stmt.Name.Value, def.Name.Value, prev, iface.Name.Value))
+			if seen {
+				if prev == inherited.owner || c.interfaceASTExtends(prev, inherited.owner, nil) {
+					continue
+				}
+				if !c.interfaceASTExtends(inherited.owner, prev, nil) {
+					return c.withStatementLocation(stmt, fmt.Errorf("enum %s inherits multiple defaults for %s from %s and %s; enum must override", stmt.Name.Value, def.Name.Value, prev.Name.Value, inherited.owner.Name.Value))
+				}
+				defaultSource[key] = inherited.owner
+				defaults[defaultSlot[key]] = def
+				continue
 			}
-			defaultSource[key] = iface.Name.Value
+			defaultSource[key] = inherited.owner
+			defaultSlot[key] = len(defaults)
 			defaults = append(defaults, def)
 			declared[key] = true
 		}
+	}
+	for _, def := range defaults {
+		c.injectedDefaults[def] = defaultSource[strings.ToLower(def.Name.Value)]
 	}
 	stmt.Methods = append(stmt.Methods, defaults...)
 	return nil
@@ -862,7 +1062,7 @@ func (c *Compiler) checkEnumMethodCollision(stmt *ast.EnumStatement, name string
 
 func (c *Compiler) checkEnumConformance(stmt *ast.EnumStatement, enumDef *runtime.EnumDef) error {
 	for _, ifaceRef := range stmt.Implements {
-		iface, ok := c.interfaceAST[strings.ToLower(ifaceRef.Name)]
+		iface, ok := c.interfaceAST[strings.ToLower(c.nominalTypeRef(ifaceRef).Name)]
 		if !ok {
 			continue
 		}
@@ -875,7 +1075,7 @@ func (c *Compiler) checkEnumConformance(stmt *ast.EnumStatement, enumDef *runtim
 
 func (c *Compiler) checkEnumImplementsInterface(stmt *ast.EnumStatement, enumDef *runtime.EnumDef, iface *ast.InterfaceStatement) error {
 	for _, parentRef := range iface.Parents {
-		if parent, ok := c.interfaceAST[strings.ToLower(parentRef.Name)]; ok {
+		if parent, ok := c.interfaceAST[strings.ToLower(c.nominalTypeRef(parentRef).Name)]; ok {
 			if err := c.checkEnumImplementsInterface(stmt, enumDef, parent); err != nil {
 				return err
 			}
@@ -952,6 +1152,65 @@ func (c *Compiler) declareTypeAlias(stmt *ast.TypeAliasStatement) {
 		return
 	}
 	c.typeAliases[strings.ToLower(stmt.Name.Value)] = c.resolveTypeRef(stmt.Type)
+}
+
+// resolveReflectClassAliases runs after every alias is declared so a forward alias in extends/implements reflects its target.
+func (c *Compiler) resolveReflectClassAliases(program *ast.Program) {
+	nominal := func(ref *ast.TypeRef) string {
+		name := c.nominalTypeRef(ref).Name
+		if qual, ok := c.fromImports[name]; ok {
+			return qual
+		}
+		return name
+	}
+	for _, stmt := range program.Statements {
+		if export, ok := stmt.(*ast.ExportStatement); ok {
+			stmt = export.Statement
+		}
+		class, ok := stmt.(*ast.ClassStatement)
+		if !ok || class.Name == nil {
+			continue
+		}
+		target, ok := c.reflectClasses[strings.ToLower(class.Name.Value)]
+		if !ok || target.Class == nil {
+			continue
+		}
+		if class.Extends != nil {
+			target.Class.Parent = nominal(class.Extends)
+		}
+		for i, iface := range class.Implements {
+			if i < len(target.Class.Interfaces) {
+				target.Class.Interfaces[i] = nominal(iface)
+			}
+		}
+	}
+}
+
+// nominalTypeRef follows same-module aliases in an extends or implements clause to the type they name.
+func (c *Compiler) nominalTypeRef(ref *ast.TypeRef) *ast.TypeRef {
+	out := ref
+	for depth := 0; depth < 16; depth++ {
+		if out == nil || out.Operator != "" || strings.Contains(out.Name, ".") {
+			return out
+		}
+		key := strings.ToLower(out.Name)
+		if _, ok := c.classes[key]; ok {
+			return out
+		}
+		if _, ok := c.interfaces[key]; ok {
+			return out
+		}
+		alias, ok := c.typeAliases[key]
+		if !ok || alias.Operator != "" || alias.Nullable || alias.ListAlias {
+			return out
+		}
+		next := cloneTypeRef(alias)
+		if len(next.Arguments) == 0 {
+			next.Arguments = out.Arguments
+		}
+		out = next
+	}
+	return out
 }
 
 // appendFieldDecorators grows the parallel FieldDecorators slice up
@@ -1120,6 +1379,30 @@ func decoratorArgToken(expr ast.Expression) token.Token {
 		return e.Token
 	}
 	return token.Token{}
+}
+
+// plainUserErrorChain reports whether no class from classInfo up to its built-in error declares a field or constructor.
+func (c *Compiler) plainUserErrorChain(classInfo ClassInfo) bool {
+	for {
+		if len(classInfo.FieldNames) > 0 || len(classInfo.ConstructorIndices) > 0 {
+			return false
+		}
+		if classInfo.ParentIndex < 0 || int(classInfo.ParentIndex) >= len(c.chunk.Classes) {
+			return true
+		}
+		classInfo = c.chunk.Classes[classInfo.ParentIndex]
+	}
+}
+
+// foreignRootedChain reports whether classInfo's same-chunk chain ends at a parent from another module.
+func (c *Compiler) foreignRootedChain(classInfo ClassInfo) bool {
+	for depth := 0; depth < 256; depth++ {
+		if classInfo.ParentIndex < 0 || int(classInfo.ParentIndex) >= len(c.chunk.Classes) {
+			return strings.Contains(classInfo.ParentName, ".") && !isBuiltinErrorClass(classInfo.ParentName)
+		}
+		classInfo = c.chunk.Classes[classInfo.ParentIndex]
+	}
+	return false
 }
 
 func (c *Compiler) classExtendsBuiltinError(classInfo ClassInfo) bool {

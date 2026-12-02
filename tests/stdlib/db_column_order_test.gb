@@ -1,0 +1,71 @@
+/**
+ * @title db rows keep SELECT column order
+ * @summary Row dict keys follow the result columns on every query path;
+ * duplicate column names keep the first position and the last value.
+ */
+import test;
+import db;
+
+class DbColumnOrderTest extends test.Test {
+    func open(): db.Connection {
+        let conn = db.Connection("sqlite", ":memory:");
+        conn.exec("CREATE TABLE t (zeta INTEGER, alpha TEXT, mid INTEGER)");
+        conn.exec("INSERT INTO t VALUES (1, 'a', 2)");
+        return conn;
+    }
+
+    @test
+    func connectionQueryPathsKeepColumnOrder(): void {
+        let conn = this.open();
+        defer conn.close();
+        string sql = "SELECT zeta, alpha, mid FROM t";
+        list<string> want = ["zeta", "alpha", "mid"];
+        this.assertEquals(want, conn.query(sql).all()[0].keys());
+        this.assertEquals(want, (conn.query(sql).first() as dict<string, any>).keys());
+        this.assertEquals(want, (conn.queryOne(sql) as dict<string, any>).keys());
+        this.assertEquals(want, conn.query(sql).toList()[0].keys());
+        for (row in conn.query("SELECT mid, zeta, alpha FROM t")) {
+            this.assertEquals(["mid", "zeta", "alpha"], (row as dict<string, any>).keys());
+        }
+        let rows = conn.query("SELECT alpha, zeta FROM t");
+        rows.next();
+        this.assertEquals(rows.columns(), (rows.row() as dict<string, any>).keys());
+        rows.close();
+    }
+
+    @test
+    func transactionAndStatementPathsKeepColumnOrder(): void {
+        let conn = this.open();
+        defer conn.close();
+        let tx = conn.begin();
+        this.assertEquals(["mid", "alpha"], tx.query("SELECT mid, alpha FROM t").all()[0].keys());
+        tx.rollback();
+        let stmt = conn.prepare("SELECT zeta, mid, alpha FROM t WHERE zeta = ?");
+        this.assertEquals(["zeta", "mid", "alpha"], stmt.query(1).all()[0].keys());
+        stmt.close();
+    }
+
+    @test
+    func rawFunctionsKeepColumnOrder(): void {
+        let handle = db.open("sqlite", ":memory:");
+        db.exec(handle, "CREATE TABLE t (zeta INTEGER, alpha TEXT)");
+        db.exec(handle, "INSERT INTO t VALUES (1, 'a')");
+        this.assertEquals(["zeta", "alpha"], (db.query(handle, "SELECT zeta, alpha FROM t") as list<dict<string, any>>)[0].keys());
+        let tx = db.begin(handle);
+        this.assertEquals(["alpha", "zeta"], (db.txQuery(tx, "SELECT alpha, zeta FROM t") as list<dict<string, any>>)[0].keys());
+        db.rollback(tx);
+        let stmt = db.prepare(handle, "SELECT alpha, zeta FROM t");
+        this.assertEquals(["alpha", "zeta"], (db.stmtQuery(stmt) as list<dict<string, any>>)[0].keys());
+        db.stmtClose(stmt);
+        db.close(handle);
+    }
+
+    @test
+    func duplicateColumnKeepsFirstPositionAndLastValue(): void {
+        let conn = this.open();
+        defer conn.close();
+        let row = conn.queryOne("SELECT 1 AS b, 2 AS a, 3 AS b") as dict<string, any>;
+        this.assertEquals(["b", "a"], row.keys());
+        this.assertEquals(3, row["b"]);
+    }
+}

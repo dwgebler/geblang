@@ -1,0 +1,129 @@
+/**
+ * @title Generic interface type arguments are enforced
+ * @summary A value typed `Holder<string>` must implement `Holder` with
+ *          `string` bound by its implements clause, through interface
+ *          extends, subclasses and aliases, at declarations, parameters,
+ *          returns, fields and casts. A raw implementer leaves the argument
+ *          unbound and is accepted. `instanceof` and match type patterns
+ *          agree.
+ */
+import test;
+
+interface Holder<T> {
+    func get(): T;
+}
+
+interface Titled<A> extends Holder<A> {}
+
+class IntHolder implements Holder<int> {
+    func get(): int { return 1; }
+}
+
+class TitledInt implements Titled<int> {
+    func get(): int { return 2; }
+}
+
+class SubInt extends IntHolder {}
+
+class Raw<T> implements Holder<T> {
+    func get(): T { return null; }
+}
+
+class TextHolder implements Holder<string> {
+    func get(): string { return "t"; }
+}
+
+type TextAlias = Holder<string>;
+type IntAlias = Holder<int>;
+
+class Slot {
+    Holder<string> held;
+}
+
+func dyn(any v): any {
+    return v;
+}
+
+func takesText(Holder<string> h): string {
+    return "took";
+}
+
+func returnsText(any v): Holder<string> {
+    return dyn(v);
+}
+
+func kind(any v): string {
+    return match (v) {
+        case Holder<string> s => "text";
+        case Holder<int> i => "int";
+        default => "other";
+    };
+}
+
+class GenericInterfaceArgsTest extends test.Test {
+    @test
+    func boundArgumentsAreChecked(): void {
+        Holder<int> ok = dyn(IntHolder());
+        this.assertEquals(1, ok.get());
+        this.assertThrows(func(): void {
+            Holder<string> bad = dyn(IntHolder());
+        });
+        this.assertThrows(func(): void {
+            takesText(dyn(IntHolder()));
+        });
+        this.assertEquals("took", takesText(dyn(TextHolder())));
+        this.assertThrows(func(): void {
+            returnsText(IntHolder());
+        });
+        this.assertThrows(func(): void {
+            Slot slot = Slot();
+            slot.held = dyn(IntHolder());
+        });
+        this.assertThrows(func(): void {
+            let cast = dyn(IntHolder()) as Holder<string>;
+        });
+        this.assertEquals(1, (dyn(IntHolder()) as Holder<int>).get());
+    }
+
+    @test
+    func extendsSubclassesAndAliases(): void {
+        this.assertThrows(func(): void {
+            Holder<string> bad = dyn(TitledInt());
+        });
+        this.assertThrows(func(): void {
+            Titled<string> bad = dyn(TitledInt());
+        });
+        Holder<int> viaParent = dyn(TitledInt());
+        this.assertEquals(2, viaParent.get());
+        this.assertThrows(func(): void {
+            Holder<string> bad = dyn(SubInt());
+        });
+        this.assertThrows(func(): void {
+            TextAlias bad = dyn(IntHolder());
+        });
+        IntAlias aliased = dyn(SubInt());
+        this.assertEquals(1, aliased.get());
+    }
+
+    @test
+    func rawImplementerIsUnbound(): void {
+        Holder<string> raw = dyn(Raw());
+        this.assertTrue(raw.get() == null);
+        this.assertThrows(func(): void {
+            Holder<string> bad = dyn(Raw<int>());
+        });
+        Holder<int> bound = dyn(Raw<int>());
+        this.assertTrue(bound instanceof Holder<int>);
+    }
+
+    @test
+    func instanceofAndMatchAgree(): void {
+        this.assertEquals([true, false], [IntHolder() instanceof Holder<int>, IntHolder() instanceof Holder<string>]);
+        this.assertEquals([true, false], [TitledInt() instanceof Holder<int>, TitledInt() instanceof Holder<string>]);
+        this.assertEquals([true, false], [SubInt() instanceof Holder<int>, SubInt() instanceof Holder<string>]);
+        this.assertEquals([true, false], [Raw() instanceof Holder<string>, Raw<int>() instanceof Holder<string>]);
+        this.assertEquals([false, true], [dyn(IntHolder()) instanceof TextAlias, dyn(IntHolder()) instanceof IntAlias]);
+        this.assertEquals([true, false], [null instanceof ?Holder<string>, IntHolder() instanceof ?Holder<string>]);
+        this.assertEquals(["int", "text", "other"], [kind(IntHolder()), kind(TextHolder()), kind(5)]);
+    }
+}

@@ -1,0 +1,37 @@
+module ctor_chain_donor;
+
+export list<string> events = [];
+
+export func tag(any f): any {
+    return func(any ...a): any { return f(...a); };
+}
+
+export class G {
+    func G() { events.push("G()"); }
+}
+
+export class P extends G {
+    func P() { events.push("P()"); }
+    func P(int x) { events.push("P(int)"); }
+}
+
+export class Mid extends P {}
+
+export class Base {
+    @tag
+    func Base() { events.push("Base()"); }
+
+    @tag
+    func Base(int b) { events.push("Base(int)"); }
+}
+
+export class Explicit {
+    @tag
+    func Explicit(int v) { events.push("Explicit"); }
+}
+
+export func drain(): list<string> {
+    list<string> out = events.copy();
+    events.clear();
+    return out;
+}

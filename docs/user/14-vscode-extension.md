@@ -309,7 +309,7 @@ Open **File > Preferences > Settings** (or Cmd+, on macOS) and search for
 |---|---|---|
 | `geblang.executablePath` | `"geblang"` | Absolute path to the `geblang` binary. Useful when `geblang` is not on the system `PATH`. |
 | `geblang.executionMode` | `"auto"` | Launch mode: `auto`, `native`, or `wsl`. `auto` runs native executables directly and uses `wsl.exe` only for Linux/WSL paths on Windows. |
-| `geblang.serverHost` | `"127.0.0.1"` | Machine setting for the bind address of LSP/DAP TCP servers launched through WSL from Windows. See [WSL2 setup](#wsl2-ubuntu-on-windows). |
+| `geblang.serverHost` | `"127.0.0.1"` | Machine setting for the bind address of LSP/DAP TCP servers launched through WSL from Windows. Must be a concrete interface address; wildcard addresses are rejected. See [WSL2 setup](#wsl2-ubuntu-on-windows). |
 | `geblang.format.clean` | `false` | Format with `geblang fmt --clean`: drop redundant parentheses and flatten multi-line operator and method chains. |
 
 Example `settings.json` entry:
@@ -442,7 +442,10 @@ wsl -d Ubuntu hostname -I
 Set `geblang.serverHost` in **user** settings to the WSL address reachable from
 Windows, then restart the language server and start a new debug session. This
 setting controls both the bind address and the address the client connects to.
-Recheck it after WSL restarts, since the address can change.
+Recheck it after WSL restarts, since the address can change. Wildcard
+addresses such as `0.0.0.0` or `::` are rejected: the extension shows an error
+and does not launch the servers, and `geblang lsp`/`geblang dap` refuse them
+too.
 
 TCP clients are unauthenticated and DAP can evaluate code. Use an explicitly
 chosen trusted interface or tunnel; binding a LAN interface makes the servers

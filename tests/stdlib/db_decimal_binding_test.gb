@@ -1,0 +1,32 @@
+/**
+ * @title Exact decimal parameter binding
+ * @summary A decimal parameter binds as its exact text, so values with more
+ *          than ten fractional digits round-trip unchanged.
+ */
+import test;
+import db;
+
+class DbDecimalBindingTest extends test.Test {
+    @test
+    func decimalsBindAsExactText(): void {
+        let conn = db.Connection("sqlite", ":memory:");
+        conn.exec("create table t (v text)");
+        conn.exec("insert into t (v) values (?)", [0.123456789012345678]);
+        conn.exec("insert into t (v) values (?)", [-12.5]);
+        let rows = conn.query("select v, typeof(v) as k from t order by rowid").toList();
+        this.assertEquals("0.123456789012345678", rows[0]["v"]);
+        this.assertEquals("-12.5", rows[1]["v"]);
+        this.assertEquals("text", rows[0]["k"]);
+        let back = conn.query("select v from t where v = :v", {"v": 0.123456789012345678}).toList();
+        this.assertEquals(1, back.length());
+        conn.close();
+    }
+
+    @test
+    func repeatingDecimalsRoundToTwentyPlaces(): void {
+        let conn = db.Connection("sqlite", ":memory:");
+        let row = conn.query("select ? as v", [1 / 3]).toList()[0];
+        this.assertEquals("0.33333333333333333333", row["v"]);
+        conn.close();
+    }
+}

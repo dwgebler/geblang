@@ -97,6 +97,16 @@ reports them, for your own functions and for stdlib functions alike
 connect("example.com", tsl: false);           # error - no parameter "tsl"
 ```
 
+The same check covers functions and constructors imported from another
+source module, whether called through the module (`shapes.make(size: 2)`,
+an aliased `s.Box(size: 2)`) or by a `from`-imported name. A named call that
+no overload binds, or whose argument types no bound overload accepts, is
+rejected by `geblang check` and before the program runs, as
+`no matching overload for shapes.make: got (sise: int)`. An argument typed
+`any` is checked by name only; its type is checked when the call runs. Calls
+to a decorated imported function, or to an imported class that declares no
+constructor of its own but extends a parent, are checked when the call runs.
+
 A default expression is evaluated **fresh on every call** where the argument
 is omitted, so a mutable default like `[]` or `{}` is a new value each time -
 Geblang has no Python-style "shared mutable default" pitfall:
@@ -367,17 +377,49 @@ a free-function call, or a `class.staticMethod(...)` selector call.
 For each, the pipe value is prepended to whatever arguments are
 already there.
 
+<!-- doctest:run -->
 ```gb
-"hello" |> Util.wrap("[", "]")           # Util.wrap("hello", "[", "]")
-xs |> collections.maxBy(scorer)          # collections.maxBy(xs, scorer)
+import io;
+import collections;
+
+class Util {
+    static func wrap(string value, string before, string after): string {
+        return before + value + after;
+    }
+}
+
+func scorer(int value): int {
+    return value;
+}
+
+let xs = [2, 7, 3];
+io.println("hello" |> Util.wrap("[", "]"));
+io.println(xs |> collections.maxBy(scorer));
+```
+
+```text
+[hello]
+7
 ```
 
 The operator binds at very low precedence (just above assignment), so
 each side absorbs full expressions:
 
+<!-- doctest:run -->
 ```gb
-2 + 3 |> double                          # (2 + 3) |> double  ->  10
-(true ? 5 : 0) |> double                 # parenthesise to control grouping
+import io;
+
+func double(int value): int {
+    return value * 2;
+}
+
+io.println(2 + 3 |> double);       # (2 + 3) |> double
+io.println((true ? 5 : 0) |> double);
+```
+
+```text
+10
+10
 ```
 
 If the right-hand side isn't a call, identifier, or selector, the
@@ -474,6 +516,10 @@ Overload resolution rules:
    `describe(string)` and `describe(any)` and raise "ambiguous overload". The
    same applies to a class overload and an interface overload that one value
    satisfies at once.
+4. For methods, the candidates include the overloads a class inherits and does
+   not override. When candidates declared on different classes all match, the
+   one declared on the most-derived class is chosen instead of raising
+   "ambiguous overload".
 
 When overloads differ only by return type, Geblang needs an expected type from
 the surrounding context. A typed assignment, typed argument, or explicit cast can
@@ -595,6 +641,13 @@ element of each list, and `reduce` and `scan` take the accumulator (typed
 from the initial value) and an element. The type is filled in before the
 program runs and is checked at run time exactly as if you had written it.
 
+The checker also validates explicitly typed callbacks when their signatures
+and the receiver's element types are known. It rejects a callback with the
+wrong arity, incompatible parameter types, or a non-boolean predicate return.
+For example, `values.reduce(0, combine)` is an error: the list method takes
+the callback first. Named arguments may appear in either order. Callbacks
+received through `any` retain runtime validation.
+
 Everywhere else a parameter needs a type. An untyped parameter the checker
 cannot type is an error before the program runs, on both runtimes and in
 `geblang check`:
@@ -696,11 +749,123 @@ func greet(string name): string {
 }
 ```
 
+The wrapper a decorator returns may be a closure, a named nested function, a
+top-level function, a static method or a bound method value, on any decorated
+function, method, static method or nested function:
+
+```gb
+func plusOne(any next): any {
+    func inner(int x): int {
+        return next(x) + 1;
+    }
+    return inner;
+}
+```
+
+A bound method wrapper keeps its own receiver as `this`, and the decorated
+method's original body, called from it, still sees the instance the decorated
+method was called on. That holds when the wrapper is async or a generator, and
+when it calls the original body from an async function or generator it starts.
+An original body a decorator keeps and calls later, outside its own decorated
+call (for example from inside a different decorated method's call), has no
+instance to run against and throws; it never borrows the instance of whichever
+decorated call happens to be running.
+
+### Decorators on async functions
+
+Decorating an `async` function or method keeps the call async: calling it
+(directly, as a method value, through `reflect.method`, or across modules)
+always returns one Task, so its declared signature stays true for callers and
+for `geblang check`. The whole wrapper call runs inside that Task:
+
+- Inside the wrapper, `next(x)` runs the original async body to completion and
+  gives its plain value, not a Task, so `return next(x) + 1;` works. Awaiting
+  that value (`await next(x)`) is harmless and gives the same value.
+- Whatever the wrapper returns is what the Task resolves to, even when the
+  wrapper never calls `next`. If the wrapper returns a Task, the decorated
+  call's Task resolves to that Task's value.
+- A wrapper that is a generator gives a Task that resolves to the generator.
+
+<!-- doctest:run -->
+```gb
+import io;
+
+func plusOne(any next): any {
+    return func(int x): any { return next(x) + 1; };
+}
+
+func fixed(any next): any {
+    return func(int x): any { return 5; };
+}
+
+@plusOne
+async func fetch(int x): int {
+    return x * 10;
+}
+
+@fixed
+async func lookup(int x): int {
+    return x;
+}
+
+io.println(typeof(fetch(4)));
+io.println(await fetch(4));
+io.println(typeof(lookup(1)));
+io.println(await lookup(1));
+```
+
+```text
+Task
+41
+Task
+5
+```
+
+The wrapper of an `async` function or method may itself be async, whatever its
+shape (closure, nested function, static method or bound method, from this module
+or another). It runs inside the decorated call's Task, so awaiting the decorated
+call gives the wrapper's final value, not a Task inside a Task:
+
+```gb
+class Retry {
+    any next;
+    func Retry(any next) {
+        this.next = next;
+    }
+    async func call(int x): int {
+        return await (this.next)(x) + 1;
+    }
+}
+
+func retry(any next): any {
+    return Retry(next).call;
+}
+
+class Jobs {
+    int base = 10;
+
+    @retry
+    async func run(int x): int {
+        return x + this.base;
+    }
+}
+
+io.println(await Jobs().run(1));  # 12
+```
+
+A set of overloaded nested functions, or an instance with `__invoke`, is not a
+valid wrapper (`decorator @name must return function`), and a wrapper must
+accept the decorated function's arguments
+(`decorator @name returned incompatible wrapper for f`).
+
 `reflect.decorators(value)` exposes decorator metadata for functions, classes,
 methods, and static methods.
 
-Decorators are evaluated at declaration time. A decorator can be used as pure
-metadata for reflection, as a callable wrapper, or both. Framework code can scan
+Decorators are evaluated at declaration time, in source order with the
+module's other top-level code (see
+[When decorators run](06-classes-interfaces.md#when-decorators-run)). A
+decorator can be used as pure metadata for reflection, as a callable wrapper,
+or both. Framework code can scan
 metadata with `reflect` and register handlers without introducing framework
 syntax into the language.
 
@@ -708,6 +873,19 @@ A callable decorator's wrapper is transparent to callers: `greet(name: "Ada")`
 binds `name` against the original `greet` function's declared parameters, even
 though the wrapper above names its own parameter `name` too (or, for a
 `func(any ...args)` forwarding wrapper, declares no named parameter at all).
+An argument that does not match the declared signature raises a `TypeError`
+naming the decorated member, not its wrapper: `Shop.add expects string for
+parameter 'label', got int` for a decorated method `add` of class `Shop`, or
+`greet expects ...` for a decorated top-level function.
+
+The wrapper is still what runs, so its own parameter types apply after the
+call has matched the declared signature. That holds for overloads too: when
+each overload of `over(int x)` and `over(string s)` is decorated with a
+wrapper declared `func(int x): int`, `obj.over("z")` selects the string
+overload and then raises the wrapper's
+`TypeError: <closure> expects int for parameter 'x', got string`. Direct
+calls, method values, `reflect.method`, static methods and imported
+functions all behave the same way.
 
 ## @memoize
 

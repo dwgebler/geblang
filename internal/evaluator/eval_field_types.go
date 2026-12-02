@@ -39,7 +39,7 @@ func numericFieldTarget(object runtime.Value, name string) *ast.TypeRef {
 		}
 	case *runtime.Class:
 		for cur := target; cur != nil; cur = cur.Parent {
-			if _, present := cur.StaticValues[name]; present {
+			if cur.HasStaticValue(name) {
 				declared = cur.StaticTypes[name]
 				break
 			}

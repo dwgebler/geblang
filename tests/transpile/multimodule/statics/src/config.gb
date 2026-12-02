@@ -1,0 +1,18 @@
+module statics.app.config;
+
+/* Literal statics of a class in a non-entry module, read and written from either module. */
+
+export class Settings {
+    static int retries = 3;
+    static string mode = "fast";
+    static list<string> tags = [];
+
+    static func bump(): int {
+        Settings.retries += 1;
+        return Settings.retries;
+    }
+}
+
+export func describe(): string {
+    return "${Settings.mode}/${Settings.retries}/${Settings.tags}";
+}

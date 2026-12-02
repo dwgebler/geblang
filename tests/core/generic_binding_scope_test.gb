@@ -1,0 +1,85 @@
+/**
+ * @title Where a class type parameter gets its binding
+ * @summary A raw instance never binds its type parameter from method calls;
+ *          only explicit type arguments, typed declarations, constructor
+ *          parameters and subclass extends clauses bind it. Renamed type
+ *          parameters resolve through every level of the extends chain.
+ */
+import test;
+import reflect;
+
+class Item {}
+
+class Other {}
+
+class Box<T> {
+    func get(any v): T {
+        return v as T;
+    }
+    func take(T v): T {
+        return v;
+    }
+}
+
+class Typed<T> {
+    func Typed(T seed) {}
+    func take(T v): T {
+        return v;
+    }
+}
+
+class SubX<X> extends Box<X> {}
+
+class Deep<Y> extends SubX<Y> {}
+
+class Pair<A, B> extends Box<B> {}
+
+class GenericBindingScopeTest extends test.Test {
+    @test
+    func rawInstanceStaysRawAcrossCalls(): void {
+        let b = Box();
+        b.take(Item());
+        this.assertEquals({}, reflect.typeBindings(b));
+        this.assertTrue(b.take(Other()) instanceof Other);
+    }
+
+    @test
+    func bindingSourcesStillBind(): void {
+        let t = Typed(Item());
+        this.assertEquals({"T": "Item"}, reflect.typeBindings(t));
+        this.assertThrows(func(): void {
+            t.take(Other());
+        });
+        Box<Item> declared = Box();
+        this.assertThrows(func(): void {
+            declared.take(Other());
+        });
+        this.assertThrows(func(): void {
+            Box<Item>().take(Other());
+        });
+    }
+
+    @test
+    func renamedParameterRawLeavesParentUnbound(): void {
+        let item = Item();
+        this.assertTrue(SubX().get(item) == item);
+        this.assertTrue(Deep().take(item) == item);
+        this.assertTrue(Pair().get(item) == item);
+        this.assertEquals({}, reflect.typeBindings(SubX()));
+    }
+
+    @test
+    func renamedParameterBindsParent(): void {
+        this.assertThrows(func(): void {
+            SubX<int>().get(Item());
+        });
+        this.assertThrows(func(): void {
+            Deep<int>().take(Item());
+        });
+        this.assertThrows(func(): void {
+            Pair<Item, int>().get(Item());
+        });
+        this.assertTrue(Pair<int, Item>().get(Item()) instanceof Item);
+        this.assertEquals({"T": "int", "X": "int", "Y": "int"}, reflect.typeBindings(Deep<int>()));
+    }
+}

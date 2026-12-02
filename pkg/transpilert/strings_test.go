@@ -6,7 +6,7 @@ import (
 )
 
 func TestStringLengthCodePoints(t *testing.T) {
-	// "résumé" is 6 code points (two are two-byte runes).
+	// "r\u{e9}sum\u{e9}" is 6 code points (two are two-byte runes).
 	if StringLength("résumé") != 6 {
 		t.Fatalf("length = %d, want 6", StringLength("résumé"))
 	}
@@ -56,7 +56,7 @@ func TestStringSliceRuneAware(t *testing.T) {
 }
 
 func TestStringIndexOfRuneAware(t *testing.T) {
-	// "héllo": 'l' is at code-point index 2 (after h and é).
+	// "h\u{e9}llo": 'l' is at code-point index 2 (after h and \u{e9}).
 	if StringIndexOf("héllo", "l") != 2 {
 		t.Fatalf("indexOf = %d, want 2", StringIndexOf("héllo", "l"))
 	}
@@ -69,10 +69,10 @@ func TestStringIndexOfRuneAware(t *testing.T) {
 }
 
 func TestStringSplitChars(t *testing.T) {
-	if got := StringSplit("a,b,c", ","); !reflect.DeepEqual(got, []string{"a", "b", "c"}) {
+	if got := StringSplit("a,b,c", ","); !reflect.DeepEqual(got.Items(), []string{"a", "b", "c"}) {
 		t.Fatalf("split = %v", got)
 	}
-	if got := StringChars("héllo"); !reflect.DeepEqual(got, []string{"h", "é", "l", "l", "o"}) {
+	if got := StringChars("héllo"); !reflect.DeepEqual(got.Items(), []string{"h", "é", "l", "l", "o"}) {
 		t.Fatalf("chars = %v", got)
 	}
 }
@@ -153,7 +153,7 @@ func TestStringErgonomicDelegation(t *testing.T) {
 }
 
 func TestStringCodePoints(t *testing.T) {
-	if got := StringCodePoints("Aé"); !reflect.DeepEqual(got, []int64{65, 233}) {
+	if got := StringCodePoints("Aé"); !reflect.DeepEqual(got.Items(), []int64{65, 233}) {
 		t.Fatalf("codePoints = %v", got)
 	}
 }

@@ -10,9 +10,11 @@ func greet(name string, greeting string) string {
 	return ((greeting + ", ") + name)
 }
 
-func sum(nums ...int64) int64 {
+func sum(__va_nums ...int64) int64 {
+	nums := transpilert.ListOf(__va_nums...)
+	_ = nums
 	var total int64 = 0
-	for _, n := range nums {
+	for _, n := range nums.Items() {
 		total = (total + n)
 	}
 	return total
@@ -32,9 +34,11 @@ func (this *Calc) add(x int64, y int64) int64 {
 	return ((this.base + x) + y)
 }
 
-func (this *Calc) total(vals ...int64) int64 {
+func (this *Calc) total(__va_vals ...int64) int64 {
+	vals := transpilert.ListOf(__va_vals...)
+	_ = vals
 	var t int64 = this.base
-	for _, v := range vals {
+	for _, v := range vals.Items() {
 		t = (t + v)
 	}
 	return t
@@ -51,12 +55,12 @@ func main() {
 	fmt.Println(transpilert.Show(greet("Bob", "Hi")))
 	fmt.Println(transpilert.Show(sum()))
 	fmt.Println(transpilert.Show(sum(1, 2, 3)))
-	xs := []int64{4, 5, 6}
-	fmt.Println(transpilert.Show(sum(xs...)))
+	xs := transpilert.NewList([]int64{4, 5, 6})
+	fmt.Println(transpilert.Show(sum(xs.Items()...)))
 	c := NewCalc(1)
 	fmt.Println(transpilert.Show(c.add(2, 100)))
 	fmt.Println(transpilert.Show(c.add(2, 3)))
 	fmt.Println(transpilert.Show(c.total(10, 20)))
-	more := []int64{5, 5}
-	fmt.Println(transpilert.Show(c.total(more...)))
+	more := transpilert.NewList([]int64{5, 5})
+	fmt.Println(transpilert.Show(c.total(more.Items()...)))
 }

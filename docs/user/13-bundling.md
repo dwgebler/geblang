@@ -57,6 +57,12 @@ bytecode without their source being parsed: each module's bytecode records the
 bundled files it took type aliases from, and those records are pointed at the
 extracted copies when the bundle is unpacked.
 
+A genuine static error in any bundled module (a type mismatch, an invalid
+decorator argument, and so on) fails the build with the module name and
+position, and no binary is written. Code that is valid but that the bytecode
+VM cannot compile yet is reported as a `warn: compile` line instead, and the
+build continues.
+
 Only imported modules are bundled. `geblang build` does not copy the entire
 package directory, the entire `vendor/` directory, test files, or generated
 artifacts. If a package dependency is declared but no module from that package
@@ -117,6 +123,10 @@ Embedding](#compile-time-file-embedding) below.
 constant, directly in the compiled program. Unlike `resources:`, there is no
 manifest entry, no bundle directory, and nothing to extract at launch: the
 value is simply there, the same as a string literal would be.
+
+Project example: create `assets/banner.txt` with your banner text and
+`assets/icon.png` with a PNG before compiling. Paths are relative to the
+source file; missing assets are compile errors.
 
 ```gb
 import io;
@@ -694,6 +704,44 @@ to `geblang build` if it reports something unsupported.
   list and dict comprehensions, destructuring, closures and arrow functions, optional chaining, spread,
   named/optional/variadic arguments, `with`, string interpolation, slicing, and dynamic navigation of
   `any`-typed values (indexing and `as` casts, e.g. over a `json.parse` result).
+- List and dict literals typed by where they go: `list<any> xs = [1, 2]`,
+  `list<int | float>`, a union alias such as `type Num = int | float;
+  list<Num>`, nested literals, and literals passed as arguments, returned,
+  assigned or used as field defaults all take the declared element type.
+- Lists and dicts are shared by reference exactly as in the interpreter:
+  assignment, parameters, returns, fields, closure captures, collection
+  elements, generators and async functions all alias one collection, so a
+  mutation through any name is visible through every other.
+- An existing typed list or dict (`list<int>`, `dict<string, int>`) used where
+  a wider element type (`list<any>`, `list<int | float>`, `dict<string, any>`)
+  is declared shares the same storage too, and a write through the wider name
+  keeps the original element type (`cannot push string to list<int>`, as in
+  the interpreter). Only the outer element, key or value type may widen:
+  `list<list<int>>` to `list<any>` works, to `list<list<any>>` is a build
+  diagnostic.
+- Classes, interfaces and enums declared in another module of the package,
+  whether imported by name (`from m import Store`, including `as` aliases) or
+  used through the module (`m.Store(...)`, `m.Store` in type annotations,
+  `m.Store.make()`, `catch (m.NotFound e)`): construction, fields, instance
+  and static methods, inheritance, interface implementation and generic
+  classes behave as in a single file. All modules compile into one native
+  namespace, so two modules of one program may not declare a type with the
+  same name (a build diagnostic).
+- Reading a missing key from a typed dict (`d["x"]`, `d.get("x")`, nested,
+  through a wider view) gives `null` as in the interpreter: printed,
+  interpolated, compared with `==`, stored in a nullable or `any` slot, or
+  defaulted with `??`. Where that `null` reaches a non-nullable slot or
+  operator (a typed declaration, assignment, field, argument or return, an
+  arithmetic or comparison operand, a condition, an index or a `for` loop),
+  the program raises the interpreter's own error, such as `type error: cannot
+  assign null to int`.
+- Static fields, read and written through the class (`Config.level`,
+  `Config.level += 1`, `Sub.level` for an inherited static) from top-level
+  code, functions, methods, static methods, closures and other modules
+  (`from m import Config` or `m.Config.level`). As in the interpreter, a class
+  is declared when its statement runs: literal statics hold their value from
+  then, computed ones run in member order, and reaching a static before the
+  class is declared raises `"Config" is not declared`.
 - Standard-library modules backed by the Go standard library: `io`, `sys`,
   `collections`, `math`, `json`, `strings` (including the regex methods),
   `encoding`, `crypt` (the hash functions), `time`, `random`, `re` (including
@@ -719,8 +767,23 @@ to `geblang build` if it reports something unsupported.
   operand to `float` instead.
 - Partial-application `_` placeholder arguments: use a typed wrapper function instead.
 - Set literals, set comprehensions and generator comprehensions: use a list
-  comprehension, or a generator function for lazy production.
+  comprehension, or a generator function for lazy production. A typed set used
+  where a wider element type is declared is also a diagnostic.
 - The identity operators `is` and `is not`.
+- Some static field forms, where the interpreter's `null` has no native
+  equivalent or the initialisation order cannot be reproduced: decorators on a
+  static field, statics on generic or error classes, a static of a
+  non-nullable type without an initializer, a computed (non-literal) static
+  initializer outside the entry module, and a computed initializer that reads
+  a later computed non-nullable static of its own class. A computed
+  non-nullable static read before its initializer runs by any other route
+  stops the program with a runtime error instead of reading `null`.
+- A missing key read from a typed dict of `int`, `float`, `bool`, `string`,
+  list or enum values at a site whose `null` has no native form and whose
+  interpreter error cannot be reproduced (for example a `?T` generic return, a
+  nullable-return function literal, or an operand next to a call with side
+  effects) stops the program with an uncatchable runtime error naming the
+  key. Guard such reads with `hasKey()` or `??`.
 
 ### Performance note
 

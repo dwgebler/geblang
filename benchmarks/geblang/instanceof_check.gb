@@ -1,0 +1,18 @@
+import io;
+import sys;
+
+class Shape {}
+
+class Square extends Shape {}
+
+let args = sys.args();
+int n = args.length() > 0 ? args[0].toInt() : 1000000;
+
+any s = Square();
+int total = 0;
+for (int i = 0; i < n; i++) {
+    if (s instanceof Shape) {
+        total = total + 1;
+    }
+}
+io.println(total);

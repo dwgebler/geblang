@@ -94,12 +94,14 @@ class NDArrayTest extends test.Test {
 
     @test
     func errorsAreCatchable(): void {
+        bool thrown = false;
         try {
             nd.inv(nd.array([[1.0, 2.0], [2.0, 4.0]]));
-            this.fail("singular matrix must throw");
         } catch (RuntimeError e) {
+            thrown = true;
             this.assertTrue(e.message.contains("singular"));
         }
+        this.assertTrue(thrown);
         try {
             nd.array([[1.0], [2.0, 3.0]]);
             this.fail("ragged rows must throw");

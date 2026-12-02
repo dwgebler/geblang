@@ -1,0 +1,82 @@
+/**
+ * @title Enums implementing generic interfaces across modules
+ * @summary An imported enum keeps the type arguments of its implements
+ *          clause, and a local enum binding an imported generic interface
+ *          through a qualified or from-imported name is checked the same
+ *          way, at declarations, parameters, returns, casts and
+ *          `instanceof`; inherited interface defaults see the bound `T`.
+ */
+import test;
+import generic_enum_interface_donor as ge;
+from generic_enum_interface_donor import Source, Named, Digit, dyn;
+
+enum Letter implements ge.Named<string> {
+    A;
+
+    func take(): string {
+        return "a";
+    }
+}
+
+enum Count implements Source<int> {
+    Three;
+
+    func take(): int {
+        return 3;
+    }
+}
+
+func takesText(ge.Source<string> s): string {
+    return s.take();
+}
+
+func asText(any v): Source<string> {
+    return dyn(v);
+}
+
+class GenericEnumInterfaceCrossModuleTest extends test.Test {
+    @test
+    func importedEnumKeepsItsArguments(): void {
+        Source<int> digit = Digit.One;
+        this.assertEquals(1, digit.take());
+        this.assertThrows(func(): void {
+            Source<string> bad = dyn(ge.Digit.Two);
+        });
+        this.assertThrows(func(): void {
+            takesText(dyn(Digit.One));
+        });
+        this.assertEquals("hi", takesText(ge.Word.Hi));
+        this.assertThrows(func(): void {
+            Named<int> bad = dyn(ge.Word.Hi);
+        });
+    }
+
+    @test
+    func localEnumBindsAnImportedInterface(): void {
+        this.assertEquals("a", takesText(Letter.A));
+        this.assertEquals("a", asText(Letter.A).take());
+        this.assertThrows(func(): void {
+            asText(Count.Three);
+        });
+        this.assertThrows(func(): void {
+            let cast = dyn(Count.Three) as ge.Source<string>;
+        });
+        this.assertEquals(3, (dyn(Count.Three) as Source<int>).take());
+    }
+
+    @test
+    func instanceofAndDefaults(): void {
+        this.assertEquals([true, false], [Digit.One instanceof Source<int>, Digit.One instanceof Source<string>]);
+        this.assertEquals([true, false], [Letter.A instanceof ge.Source<string>, Letter.A instanceof Named<int>]);
+        this.assertEquals([1, 1], Digit.Two.both());
+        this.assertEquals(["a", "a"], Letter.A.both());
+        this.assertEquals([3, 3], Count.Three.both());
+        this.assertTrue(Count.Three.fits(4));
+        this.assertThrows(func(): void {
+            Count.Three.fits(dyn("four"));
+        });
+        this.assertThrows(func(): void {
+            Letter.A.fits(dyn(5));
+        });
+    }
+}

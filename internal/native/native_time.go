@@ -59,7 +59,7 @@ func registerTime(r *Registry) {
 		// time.unix (wall clock, which can jump backwards on NTP / VM
 		// clock correction), this never decreases, so it is the correct
 		// source for measuring durations, timeouts, and TTLs.
-		return runtime.NewInt64(time.Since(monoClockStart).Milliseconds()), nil
+		return runtime.NewInt64(monotonicMillis()), nil
 	})
 	r.Register("time", "monotonicNs", func(args []runtime.Value) (runtime.Value, error) {
 		if len(args) != 0 {

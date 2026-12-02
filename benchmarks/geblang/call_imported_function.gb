@@ -1,0 +1,14 @@
+import io;
+import sys;
+import bench_func_donor;
+
+let args = sys.args();
+int n = args.length() > 0 ? args[0].toInt() : 500000;
+
+let f = bench_func_donor.add;
+int total = 0;
+for (int i = 0; i < n; i++) {
+    total = bench_func_donor.add(total, 1);
+    total = f(total, 1);
+}
+io.println(total);

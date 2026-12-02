@@ -49,13 +49,11 @@ func gbTypeName(v any) string {
 		return "string"
 	case []byte:
 		return "bytes"
-	case []any:
+	case AnyList:
 		return "list"
 	}
 	rv := reflect.ValueOf(v)
 	switch rv.Kind() {
-	case reflect.Slice, reflect.Array:
-		return "list"
 	case reflect.Pointer:
 		if !rv.IsNil() && hasPrefix(rv.Type().Elem().Name(), "OrderedDict[") {
 			return "dict"
@@ -69,7 +67,7 @@ func gbTypeName(v any) string {
 // negative-from-end support and out-of-range RuntimeError.
 func Index(v any, key any) any {
 	switch recv := v.(type) {
-	case []any:
+	case AnyList:
 		return indexList(recv, key)
 	case string:
 		return indexString(recv, key)
@@ -89,9 +87,6 @@ func Index(v any, key any) any {
 	if d, ok := orderedDictGet(rv, key); ok {
 		return d
 	}
-	if rv.Kind() == reflect.Slice || rv.Kind() == reflect.Array {
-		return indexReflectSlice(rv, key)
-	}
 	panic(NewError("RuntimeError", gbTypeName(v)+" is not indexable"))
 }
 
@@ -104,15 +99,18 @@ func Index(v any, key any) any {
 // so in-place mutation is safe and matches the interpreter.
 func IndexSet(recv any, key any, value any) {
 	switch r := recv.(type) {
-	case []any:
+	case AnyList:
 		i := indexInt(key)
 		if i < 0 {
-			i += len(r)
+			i += r.Len()
 		}
-		if i < 0 || i >= len(r) {
+		if i < 0 || i >= r.Len() {
 			panic(NewError("RuntimeError", "list index out of range"))
 		}
-		r[i] = value
+		if !r.anyAccepts(value) {
+			panic(&Error{Class: "TypeError", Message: "cannot assign " + gbTypeName(value) + " to " + r.listName(), Parents: []string{"Error"}})
+		}
+		r.anySet(i, value)
 		return
 	case nil:
 		panic(NewError("RuntimeError", "null does not support index assignment"))
@@ -121,23 +119,7 @@ func IndexSet(recv any, key any, value any) {
 	if orderedDictSet(rv, key, value) {
 		return
 	}
-	if rv.Kind() == reflect.Slice || rv.Kind() == reflect.Array {
-		setReflectSlice(rv, key, value)
-		return
-	}
 	panic(NewError("RuntimeError", gbTypeName(recv)+" does not support index assignment"))
-}
-
-func setReflectSlice(rv reflect.Value, key any, value any) {
-	i := indexInt(key)
-	n := rv.Len()
-	if i < 0 {
-		i += n
-	}
-	if i < 0 || i >= n {
-		panic(NewError("RuntimeError", "list index out of range"))
-	}
-	rv.Index(i).Set(reflect.ValueOf(value).Convert(rv.Type().Elem()))
 }
 
 // orderedDictSet calls *OrderedDict.Set(key, value) via reflection, matching the
@@ -171,27 +153,15 @@ func orderedDictSet(rv reflect.Value, key any, value any) bool {
 	return true
 }
 
-func indexList(xs []any, key any) any {
+func indexList(xs AnyList, key any) any {
 	i := indexInt(key)
 	if i < 0 {
-		i += len(xs)
+		i += xs.Len()
 	}
-	if i < 0 || i >= len(xs) {
+	if i < 0 || i >= xs.Len() {
 		panic(NewError("RuntimeError", "list index out of range"))
 	}
-	return xs[i]
-}
-
-func indexReflectSlice(rv reflect.Value, key any) any {
-	i := indexInt(key)
-	n := rv.Len()
-	if i < 0 {
-		i += n
-	}
-	if i < 0 || i >= n {
-		panic(NewError("RuntimeError", "list index out of range"))
-	}
-	return rv.Index(i).Interface()
+	return xs.AnyAt(i)
 }
 
 func indexString(s string, key any) any {
@@ -416,30 +386,17 @@ func AsBool(v any) bool {
 	panic(castError(v, "bool"))
 }
 
-// AsList casts an any-typed value to []any so a navigated value can be iterated
-// or further indexed; a []any passes through, other slices are copied element-
-// wise. Matches valueMatchesType (a list matches `list`/`list<any>`).
-func AsList(v any) []any {
-	switch x := v.(type) {
-	case []any:
-		return x
-	}
-	rv := reflect.ValueOf(v)
-	if rv.Kind() == reflect.Slice || rv.Kind() == reflect.Array {
-		out := make([]any, rv.Len())
-		for i := 0; i < rv.Len(); i++ {
-			out[i] = rv.Index(i).Interface()
-		}
-		return out
+// AsList casts an any-typed value to list<any>, sharing a typed list's storage.
+func AsList(v any) *List[any] {
+	if l, ok := AsAnyList(v); ok {
+		return l
 	}
 	panic(castError(v, "list"))
 }
 
-// AsDict casts an any-typed value to *OrderedDict[string, any] so a navigated
-// object can be iterated or indexed with a concrete type. A string-keyed
-// ordered dict passes through; other shapes are an error.
+// AsDict casts an any-typed value to dict<string, any>, sharing a typed dict's storage.
 func AsDict(v any) *OrderedDict[string, any] {
-	if d, ok := v.(*OrderedDict[string, any]); ok {
+	if d, ok := AsAnyDict(v); ok {
 		return d
 	}
 	panic(castError(v, "dict"))

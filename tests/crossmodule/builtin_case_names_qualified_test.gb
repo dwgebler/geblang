@@ -1,0 +1,35 @@
+/**
+ * @title A module's class named like a built-in type, used qualified
+ * @summary An importer naming the class as module.Set gets the class, while
+ * its own bare Set annotations keep meaning the built-in set.
+ */
+import test;
+import builtin_case_names_donor as donor;
+
+func local(Set s): int {
+    return s.length();
+}
+
+class Mine extends donor.Set {}
+
+class BuiltinCaseNamesQualifiedTest extends test.Test {
+    @test
+    func qualifiedNameIsTheClass(): void {
+        this.assertEquals("donor set", donor.take(Mine()));
+        this.assertEquals("donor set", donor.take(donor.Bag()));
+        this.assertTrue(Mine() instanceof donor.Set);
+        any builtin = {1, 2};
+        this.assertFalse(builtin instanceof donor.Set);
+        this.assertThrows(() => donor.take(builtin), "take expects Set for parameter 's', got set<int>");
+        this.assertEquals(2, donor.count(builtin));
+    }
+
+    @test
+    func bareNameStaysBuiltin(): void {
+        this.assertEquals(2, local({1, 2}));
+        any builtin = {1};
+        this.assertTrue(builtin instanceof Set);
+        any mine = Mine();
+        this.assertThrows(() => local(mine));
+    }
+}

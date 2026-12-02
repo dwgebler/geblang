@@ -126,7 +126,9 @@ func NewDateTimeInstant(args ...any) DateTimeInstant {
 func NewDateTimeInstantNow() DateTimeInstant { return DateTimeInstant{Unix: time.Now().Unix()} }
 
 // DateTimeFromUnixMillis backs datetime.fromUnixMillis(ms).
-func DateTimeFromUnixMillis(ms int64) DateTimeInstant { return DateTimeInstant{}.plus(0, ms*1_000_000) }
+func DateTimeFromUnixMillis(ms int64) DateTimeInstant {
+	return DateTimeInstant{}.plus(ms/1000, (ms%1000)*1_000_000)
+}
 
 // DateTimeFromUnixNanos backs datetime.fromUnixNanos(ns).
 func DateTimeFromUnixNanos(ns int64) DateTimeInstant { return DateTimeInstant{}.plus(0, ns) }

@@ -1,0 +1,23 @@
+module function_identity_donor;
+
+list<any> stored = [];
+any slot = null;
+
+export func echo(any f): any { return f; }
+
+export func keep(any f): void {
+    stored.push(f);
+    slot = f;
+}
+
+export func first(): any { return stored[0]; }
+export func current(): any { return slot; }
+export func inList(any f): list<any> { return [f]; }
+export func inDict(any f): dict<string, any> { return {"f": f}; }
+export func same(any a, any b): bool { return a is b; }
+export func call(any f): any { return f(); }
+
+func helper(): string { return "helper"; }
+
+export func ownSurvivesRoundTrip(any cb): bool { return cb(helper) is helper; }
+export func ownStillCallable(any cb): string { return cb(helper)(); }

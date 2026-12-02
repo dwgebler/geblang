@@ -1,0 +1,9 @@
+/**
+ * @category Tests
+ * @summary A compound write to a missing module member reports the missing member.
+ */
+import donors.module_member_donor as donor;
+
+func bump(): void {
+    donor.nope += 1;
+}

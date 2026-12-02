@@ -1,0 +1,69 @@
+/**
+ * @title Forward extends and implements through type aliases
+ * @summary An extends or implements clause, or an interface extends clause,
+ *          may name a type alias of a class or interface declared later in
+ *          the module, whether the alias is declared before or after the
+ *          clause, including chains of aliases and generic aliases.
+ */
+import test;
+
+class Item {}
+
+type Base = Root;
+
+type Iface = LateIface;
+
+class Mid extends Base {}
+
+class Impl implements Iface {}
+
+interface Wide extends Iface {}
+
+class WideImpl implements Wide {}
+
+class IntBox extends IntBoxAlias {}
+
+type IntBoxAlias = Box<int>;
+
+type Chain = Chain2;
+
+type Chain2 = Root;
+
+class Chained extends Chain {}
+
+class Root {
+    func root(): string {
+        return "root";
+    }
+}
+
+interface LateIface {
+    func hello(): string {
+        return "hello";
+    }
+}
+
+class Box<T> {
+    func get(any v): T {
+        return v as T;
+    }
+}
+
+class ForwardAliasExtendsTest extends test.Test {
+    @test
+    func aliasesLinkToLaterDeclarations(): void {
+        this.assertEquals(["root", "hello", "hello", "root"], [Mid().root(), Impl().hello(), WideImpl().hello(), Chained().root()]);
+        this.assertTrue(Mid() instanceof Root);
+        this.assertTrue(WideImpl() instanceof LateIface);
+    }
+
+    @test
+    func genericAliasesKeepTheirTypeArguments(): void {
+        try {
+            IntBox().get(Item());
+            this.fail("expected a TypeError");
+        } catch (TypeError e) {
+            this.assertEquals("cannot cast Item to int", e.message);
+        }
+    }
+}

@@ -1,0 +1,30 @@
+/**
+ * @title Imported enum methods name the enum
+ * @summary Methods and inherited interface defaults of an enum declared in
+ *          another module report errors and stack frames under the enum.
+ */
+import test;
+import enum_method_label_donor as donor;
+
+func failure(callable f): string {
+    try {
+        f();
+    } catch (Error e) {
+        list<string> names = [];
+        for (frame in e.stackTrace().toList()) {
+            names.push(frame["function"]);
+        }
+        return e.message + " @ " + names.join(",");
+    }
+    return "no error";
+}
+
+class EnumMethodLabelCrossmoduleTest extends test.Test {
+    @test
+    func importedEnumErrorsNameTheEnum(): void {
+        any s = "s";
+        this.assertEquals("Level.typed expects int for parameter 'v', got string", failure(func(): void { donor.Level.Low.typed(s); }).split(" @ ")[0]);
+        this.assertEquals("Level.own expects int for parameter 'v', got string", failure(func(): void { donor.Level.High.own(s); }).split(" @ ")[0]);
+        this.assertTrue(failure(func(): void { donor.Level.High.thrower(); }).startsWith("boom @ Level.thrower,"));
+    }
+}

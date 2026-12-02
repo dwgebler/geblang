@@ -1,0 +1,17 @@
+/**
+ * @category Tests
+ * @summary geblang check MUST flag a call whose declared result cannot fit
+ *          the typed field it is assigned to, through a variable receiver.
+ */
+class Crate {}
+
+func newCrate(): Crate {
+    return Crate();
+}
+
+class Shelf {
+    int slots = 0;
+}
+
+Shelf shelf = Shelf();
+shelf.slots = newCrate();

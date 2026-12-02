@@ -1,0 +1,66 @@
+/**
+ * @title Cancellation reaches await of a plain value
+ * @summary A cancelled task raises CancelledError at its next await even when
+ * the awaited value is not a task, so a loop awaiting plain values stops.
+ */
+import test;
+import async;
+import store;
+
+class AsyncAwaitPlainCancelTest extends test.Test {
+    func waitWhileRunning(store.Store st, string key): void {
+        int polls = 0;
+        while (st.get(key) == "running" && polls < 2000) {
+            await async.sleep(5);
+            polls = polls + 1;
+        }
+    }
+
+    @test
+    func awaitOperatorStops(): void {
+        let st = store.Store();
+        st.set("state", "running");
+        let job = async.run(func(): void {
+            try {
+                int i = 0;
+                while (i < 100000000) {
+                    i = i + (await 1);
+                }
+                st.set("state", "ran away");
+            } catch (CancelledError e) {
+                st.set("state", "stopped");
+            }
+        });
+        await async.sleep(20);
+        job.cancel();
+        this.waitWhileRunning(st, "state");
+        this.assertEquals("stopped", st.get("state"));
+    }
+
+    @test
+    func asyncAwaitStops(): void {
+        let st = store.Store();
+        st.set("state", "running");
+        let job = async.run(func(): void {
+            try {
+                int i = 0;
+                while (i < 100000000) {
+                    i = i + (async.await(1) as int);
+                }
+                st.set("state", "ran away");
+            } catch (CancelledError e) {
+                st.set("state", "stopped");
+            }
+        });
+        await async.sleep(20);
+        job.cancel();
+        this.waitWhileRunning(st, "state");
+        this.assertEquals("stopped", st.get("state"));
+    }
+
+    @test
+    func plainAwaitOutsideTasksIsUnchanged(): void {
+        this.assertEquals(5, await 5);
+        this.assertEquals("x", async.await("x"));
+    }
+}

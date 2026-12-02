@@ -1,0 +1,48 @@
+/**
+ * @title const destructuring across modules
+ * @summary A module's const-destructured values stay frozen when handed to
+ * importers, its functions and inherited methods may shadow the names, and
+ * from-imported names keep their own rules beside local const destructuring.
+ */
+import test;
+import const_destructuring_donor as donor;
+from const_destructuring_donor import defaults, counter;
+
+const [LOCAL, TAG] = [[7], "t"];
+
+class Derived extends donor.Base {}
+
+class ConstDestructuringCrossmoduleTest extends test.Test {
+    @test
+    func moduleValuesStayFrozenAcrossTheBoundary(): void {
+        this.assertEquals("cannot modify frozen list", donor.tryGrow());
+        this.assertEquals([1, 2], donor.defaults());
+        this.assertThrows(func(): void { donor.defaults().push(9); });
+        this.assertThrows(func(): void { defaults().push(9); });
+        this.assertEquals(4, donor.limit());
+    }
+
+    @test
+    func moduleShadowsAreAssignable(): void {
+        this.assertEquals(2, donor.shadowed());
+        this.assertEquals(4, donor.Base().shadowed());
+        this.assertEquals(4, Derived().shadowed());
+        this.assertEquals(4, donor.limit());
+    }
+
+    @test
+    func inheritedMethodFreezesItsLocalConst(): void {
+        this.assertEquals("cannot modify frozen list", donor.Base().frozenLocal());
+        this.assertEquals("cannot modify frozen list", Derived().frozenLocal());
+    }
+
+    @test
+    func fromImportsSitBesideLocalConstDestructuring(): void {
+        this.assertEquals([7], LOCAL);
+        this.assertEquals("t", TAG);
+        this.assertThrows(func(): void { LOCAL.push(1); });
+        donor.shadowed();
+        this.assertTrue(donor.counter >= 1);
+        this.assertEquals(donor.counter, counter);
+    }
+}

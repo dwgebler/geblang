@@ -1,0 +1,93 @@
+/**
+ * @title A decorated async callable is one Task across modules
+ * @summary Imported decorators on local async callables, and decorated async
+ *          callables of an imported module, return one Task resolving to the
+ *          wrapper's result, with next(x) giving the original's plain value.
+ */
+import test;
+import reflect;
+import async_decorator_model_donor as donor;
+from async_decorator_model_donor import plus, five, asyncPlain, kind;
+
+class Account {
+    int base = 10;
+
+    @plus
+    async func m(int x): int { return x + this.base; }
+
+    @five
+    async func f5(int x): int { return x; }
+
+    @asyncPlain
+    async func ap(int x): int { return x + this.base; }
+
+    @plus
+    static async func st(int x): int { return x + 1000; }
+}
+
+class Savings extends Account {
+    func Savings() { this.base = 50; }
+}
+
+class Vault extends donor.Ledger {
+    func Vault() { this.base = 80; }
+}
+
+@plus
+async func top(int x): int { return x + 500; }
+
+@kind
+async func seen(int x): int { return x; }
+
+func nested(int x): any {
+    @plus
+    async func n(int y): int { return y * 2; }
+
+    return n(x);
+}
+
+class AsyncDecoratorModelCrossModuleTest extends test.Test {
+    @test
+    func importedDecoratorsOnLocalCallables(): void {
+        let s = Savings();
+        this.assertEquals("Task", typeof(s.m(1)));
+        this.assertEquals(52, await s.m(1));
+        this.assertEquals(5, await s.f5(1));
+        this.assertEquals(151, await s.ap(1));
+        this.assertEquals(1002, await Account.st(1));
+        this.assertEquals(502, await top(1));
+        this.assertEquals("int", await seen(1));
+        this.assertEquals("Task", typeof(nested(3)));
+        this.assertEquals(7, await nested(3));
+    }
+
+    @test
+    func importedDecoratedCallables(): void {
+        this.assertEquals("Task", typeof(donor.donorTop(1)));
+        this.assertEquals(702, await donor.donorTop(1));
+        this.assertEquals(5, await donor.donorFive(1));
+        this.assertEquals(10, await donor.donorNested(3));
+        this.assertEquals(22, await donor.Ledger().m(1));
+        this.assertEquals(121, await donor.Ledger().ap(1));
+        this.assertEquals(2002, await donor.Ledger.st(1));
+    }
+
+    @test
+    func inheritedAcrossModules(): void {
+        let v = Vault();
+        this.assertEquals("Task", typeof(v.m(1)));
+        this.assertEquals(82, await v.m(1));
+        this.assertEquals(181, await v.ap(1));
+    }
+
+    @test
+    func methodValues(): void {
+        let v = Vault();
+        let mv = v.m;
+        let rm = reflect.method(v, "m");
+        let ru = reflect.method(donor.Ledger, "m");
+        this.assertEquals(83, await mv(2));
+        this.assertEquals(84, await rm(3));
+        this.assertEquals(85, await ru(v, 4));
+    }
+}

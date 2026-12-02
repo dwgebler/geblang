@@ -1,0 +1,26 @@
+/**
+ * @title fromUnixMillis range
+ * @summary datetime.fromUnixMillis accepts every int64 millisecond value,
+ * including instants past the year 2262 and before 1970, without overflow.
+ */
+import test;
+import datetime;
+
+class DatetimeUnixMillisRangeTest extends test.Test {
+    @test
+    func farFutureMillis(): void {
+        this.assertEquals("2264-09-14T21:20:00Z", datetime.fromUnixMillis(9300000000000).toString());
+        let big = datetime.fromUnixMillis(9223372036854775807);
+        this.assertEquals(9223372036854775, big.unix());
+        this.assertEquals(9223372036854775807, big.toUnixMillis());
+    }
+
+    @test
+    func negativeMillis(): void {
+        this.assertEquals("1969-12-31T23:59:58.5Z", datetime.fromUnixMillis(-1500).toString());
+        this.assertEquals(-1, datetime.fromUnixMillis(-1).toUnixMillis());
+        let small = datetime.fromUnixMillis(-9223372036854775807 - 1);
+        this.assertEquals(-9223372036854776, small.unix());
+        this.assertEquals(-9223372036854775807 - 1, small.toUnixMillis());
+    }
+}

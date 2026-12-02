@@ -1,0 +1,393 @@
+package bytecode
+
+import (
+	"strings"
+	"unsafe"
+
+	"geblang/internal/runtime"
+)
+
+const methodSiteCacheSize = 256
+
+type methodSite struct {
+	class *runtime.Class
+	name  string
+	ip    int
+	argc  int
+	index int64
+	// literalSafe: no parameter could widen an int literal argument.
+	literalSafe bool
+	// closure and methodValue mark sites resolved for a closure or bound method value; index is then the function entered.
+	closure     bool
+	methodValue bool
+	direct      bool
+}
+
+// methodSiteCache is per VM, so worker VMs running in parallel never share it.
+type methodSiteCache [methodSiteCacheSize]methodSite
+
+// fastMethodCall enters a plain method on a same-module instance with its arguments left on the stack; handled is false when the generic path must run.
+func (vm *VM) fastMethodCall(instruction Instruction, ip int, name string, nameIndex int64, argc int, literals []bool) (next int, err error, handled bool) {
+	base := len(vm.stack) - 1 - argc
+	if base < 0 || vm.stack[base].Kind != runtime.VMKindBoxed {
+		return 0, nil, false
+	}
+	instance, ok := vm.stack[base].Boxed.(*runtime.Instance)
+	if !ok || instance.Class == nil || instance.Class.Module != vm.moduleName || !(vm.decoratorsApplied || vm.applyingDecorators) {
+		return 0, nil, false
+	}
+	if vm.methodSites == nil {
+		vm.methodSites = new(methodSiteCache)
+	}
+	site := &vm.methodSites[ip&(methodSiteCacheSize-1)]
+	if site.ip != ip || site.class != instance.Class || site.argc != argc || site.name != name {
+		*site = methodSite{class: instance.Class, name: name, ip: ip, argc: argc, index: -1}
+		if index, ok := vm.resolveMethodSite(instance.Class.Name, name, nameIndex, argc); ok {
+			site.index, site.literalSafe = index, vm.literalsNeverWiden(&vm.curMod.Chunk.Functions[index])
+		}
+	}
+	if site.index < 0 {
+		return 0, nil, false
+	}
+	if literals != nil && (!site.literalSafe || len(instance.TypeBindings) > 0) {
+		return 0, nil, false
+	}
+	function := &vm.curMod.Chunk.Functions[site.index]
+	if function.requiresParamValidation && len(instance.TypeBindings) > 0 {
+		return 0, nil, false
+	}
+	if len(vm.decoratedFuncs) > 0 {
+		if _, decorated := vm.decoratedFuncs[site.index]; decorated {
+			return 0, nil, false
+		}
+	}
+	if !vm.stackArgsMatch(function, vm.stack[base+1:]) {
+		return 0, nil, false
+	}
+	stackArgs := vm.stack[base:]
+	vm.stack = vm.stack[:base]
+	depth := len(vm.frames)
+	next, err = vm.enterStackArgs(instruction, ip, function, stackArgs, true)
+	if err != nil {
+		return 0, err, true
+	}
+	if len(vm.frames) > depth {
+		vm.inheritTypeBindings(instance.TypeBindings)
+	}
+	return next, nil, true
+}
+
+// resolveMethodSite picks the lone local overload a site may enter directly; once its arguments match, no cross-module ancestor overload can claim the call.
+func (vm *VM) resolveMethodSite(className, name string, nameIndex int64, argc int) (int64, bool) {
+	classInfo, ok := vm.classInfo(className)
+	if !ok {
+		return 0, false
+	}
+	indices, ok := vm.lookupMethodLower(classInfo, vm.lowerConstantName(nameIndex, name))
+	if !ok || len(indices) != 1 {
+		return 0, false
+	}
+	index := indices[0]
+	if index < 0 || int(index) >= len(vm.curMod.Chunk.Functions) {
+		return 0, false
+	}
+	fn := &vm.curMod.Chunk.Functions[index]
+	if fn.Async || fn.IsGenerator || fn.Variadic || fn.SharesParentFrame || fn.DefaultOwner != "" || len(fn.TypeParameters) > 0 || len(fn.ParamSlots) != argc+1 || len(fn.ParamNames) == 0 || fn.ParamNames[0] != "this" || fn.isCompiledConstructor() {
+		return 0, false
+	}
+	return index, true
+}
+
+func (vm *VM) literalsNeverWiden(function *FunctionInfo) bool {
+	for _, paramType := range function.ParamTypes[min(1, len(function.ParamTypes)):] {
+		if !intLiteralNeverWidens(strings.TrimPrefix(vm.expandTypeAliases(paramType), "?"), nil) {
+			return false
+		}
+	}
+	return true
+}
+
+// stackArgsMatch is runtimeArgumentsMatchWith(function, args, 1, nil) over stack values.
+func (vm *VM) stackArgsMatch(function *FunctionInfo, args []runtime.VMValue) bool {
+	return vm.stackArgsMatchFrom(function, args, 1)
+}
+
+func (vm *VM) stackArgsMatchFrom(function *FunctionInfo, args []runtime.VMValue, first int) bool {
+	if len(function.ParamTypes) == 0 {
+		return true
+	}
+	typeParams := function.matchTypeParams
+	for i := range args {
+		position := i + first
+		if position >= len(function.ParamTypes) {
+			return false
+		}
+		var spec vmTypeSpec
+		if position < len(function.paramTypeSpecs) && function.paramTypeSpecs[position].raw != "" {
+			spec = function.paramTypeSpecs[position]
+		} else {
+			spec = vm.typeSpec(function.ParamTypes[position])
+		}
+		if spec.kind == vmTypeAny || (spec.kind == vmTypeInt && args[i].Kind == runtime.VMKindSmallInt) {
+			continue
+		}
+		value := args[i].ToValue()
+		if isPendingDefault(value) {
+			continue
+		}
+		if !vm.matchValueToTypeSpecWith(typeParams, nil, value, spec) {
+			return false
+		}
+	}
+	return true
+}
+
+// moduleFunctionCall is the generic path's `alias.fn(args)` branch for a plain exported function, taken before the receiver type checks; handled is false for every other shape.
+func (vm *VM) moduleFunctionCall(instruction Instruction, ip int, name string, argc int, literals []bool) (next int, err error, handled bool) {
+	base := len(vm.stack) - 1 - argc
+	if base < 0 || vm.stack[base].Kind != runtime.VMKindBoxed || vm.moduleLoader == nil || name == "__invoke" {
+		return 0, nil, false
+	}
+	module, ok := vm.stack[base].Boxed.(*runtime.Module)
+	if !ok {
+		return 0, nil, false
+	}
+	value, ok := vm.moduleExport(module, name)
+	if !ok {
+		return 0, nil, false
+	}
+	function, ok := value.(runtime.BytecodeFunction)
+	if !ok || (function.Async && !vm.syncMode) {
+		return 0, nil, false
+	}
+	if next, err, handled := vm.leasedModuleCall(instruction, ip, function, base, argc, literals); handled {
+		return next, err, true
+	}
+	args := make([]runtime.Value, argc)
+	for i := range args {
+		args[i] = vm.stack[base+1+i].ToValue()
+	}
+	vm.truncateStackRange(base)
+	vm.literalHandoff = literals
+	result, err := vm.moduleLoader.CallModuleFunction(function, vm.wrapOwnedCallArgs(args), vm)
+	vm.literalHandoff = nil
+	if err != nil {
+		next, err = vm.propagateModuleError(instruction, ip, err)
+		return next, err, true
+	}
+	vm.push(result)
+	return ip, nil, true
+}
+
+const hostedMethodCacheSize = 64
+
+// hostedMethod caches CallMethodFast's lookup for one class and method on this VM's chunk; index < 0 marks a shape the generic path must take.
+type hostedMethod struct {
+	class       *runtime.Class
+	name        string
+	functions   *FunctionInfo
+	index       int64
+	literalSafe bool
+}
+
+// hostedMethodCache is per VM; a pooled worker keeps it across calls since its chunk never changes.
+type hostedMethodCache [hostedMethodCacheSize]hostedMethod
+
+func receiverArgs(instance *runtime.Instance, args []runtime.Value) []runtime.Value {
+	callArgs := make([]runtime.Value, len(args)+1)
+	callArgs[0] = instance
+	copy(callArgs[1:], args)
+	return callArgs
+}
+
+// hostedMethodCall enters a lone, undecorated method of a class with no cross-module ancestor directly, as methodDirectIndex would, without repeating its lookups.
+func (vm *VM) hostedMethodCall(instance *runtime.Instance, name string, args []runtime.Value) (runtime.Value, error, bool) {
+	functions := vm.curMod.Chunk.Functions
+	if instance.Class == nil || len(functions) == 0 {
+		return nil, nil, false
+	}
+	if vm.hostedMethods == nil {
+		vm.hostedMethods = new(hostedMethodCache)
+	}
+	site := &vm.hostedMethods[(uintptr(unsafe.Pointer(instance.Class))>>4^uintptr(len(name)))&(hostedMethodCacheSize-1)]
+	if site.class != instance.Class || site.name != name || site.functions != &functions[0] {
+		*site = hostedMethod{class: instance.Class, name: name, functions: &functions[0], index: -1}
+		site.index, site.literalSafe = vm.resolveHostedMethod(instance.Class.Name, name)
+	}
+	if site.index < 0 {
+		return nil, nil, false
+	}
+	if vm.pendingLiteralArgs != nil && (!site.literalSafe || len(instance.TypeBindings) > 0) {
+		return nil, nil, false
+	}
+	if err := vm.ensureCallableDecorators(); err != nil {
+		return nil, nil, false
+	}
+	if _, decorated := vm.decoratedFuncs[site.index]; decorated {
+		return nil, nil, false
+	}
+	function := &functions[site.index]
+	min, max, variadic := bytecodeFunctionArityRange(function, 1)
+	if len(args) < min || (!variadic && len(args) > max) || !vm.runtimeArgumentsMatchWith(function, args, 1, nil) {
+		return nil, nil, false
+	}
+	// Typing a literal no parameter can widen is a no-op, so the mask is just consumed.
+	vm.pendingLiteralArgs = nil
+	result, err := vm.executeFunctionDirect(site.index, receiverArgs(instance, args))
+	return result, err, true
+}
+
+func (vm *VM) resolveHostedMethod(className, name string) (int64, bool) {
+	classInfo, ok := vm.classInfo(className)
+	if !ok || vm.hasForeignAncestor(classInfo) {
+		return -1, false
+	}
+	indices, ok := vm.lookupMethod(classInfo, name)
+	if !ok || len(indices) != 1 {
+		return -1, false
+	}
+	index := indices[0]
+	if index < 0 || int(index) >= len(vm.curMod.Chunk.Functions) {
+		return -1, false
+	}
+	function := &vm.curMod.Chunk.Functions[index]
+	if function.IsGenerator || function.Async {
+		return -1, false
+	}
+	return index, vm.literalsNeverWiden(function)
+}
+
+// fastClosureCall enters a plain same-module closure value with its upvalues and arguments laid out on the stack; handled is false when the generic path must run.
+func (vm *VM) fastClosureCall(instruction Instruction, ip int, argc int, literals []bool) (next int, err error, handled bool) {
+	base := len(vm.stack) - 1 - argc
+	if base < 0 || vm.stack[base].Kind != runtime.VMKindBoxed {
+		return 0, nil, false
+	}
+	closure, ok := vm.stack[base].Boxed.(runtime.BytecodeClosure)
+	if !ok || closure.Module != vm.moduleName || len(closure.TypeBindings) > 0 || closure.FunctionIndex < 0 || int(closure.FunctionIndex) >= len(vm.curMod.Chunk.Functions) {
+		return 0, nil, false
+	}
+	if vm.methodSites == nil {
+		vm.methodSites = new(methodSiteCache)
+	}
+	site := &vm.methodSites[ip&(methodSiteCacheSize-1)]
+	if site.ip != ip || !site.closure || site.index != closure.FunctionIndex || site.argc != argc {
+		*site = methodSite{ip: ip, argc: argc, index: closure.FunctionIndex, closure: true}
+		site.direct, site.literalSafe = vm.closureSiteDirect(&vm.curMod.Chunk.Functions[closure.FunctionIndex], argc)
+	}
+	if !site.direct || (literals != nil && !site.literalSafe) {
+		return 0, nil, false
+	}
+	if len(vm.decoratedFuncs) > 0 {
+		if _, decorated := vm.decoratedFuncs[closure.FunctionIndex]; decorated {
+			return 0, nil, false
+		}
+	}
+	function := &vm.curMod.Chunk.Functions[closure.FunctionIndex]
+	upvalues := closure.Upvalues
+	if len(upvalues) != int(function.UpvalueCount) {
+		return 0, nil, false
+	}
+	stackArgs := vm.stack[base+1:]
+	if len(upvalues) == 0 {
+		vm.stack[base].Boxed = nil
+	} else {
+		for i := 1; i < len(upvalues); i++ {
+			vm.stack = append(vm.stack, runtime.VMValue{})
+		}
+		if len(vm.stack) > vm.stackHigh {
+			vm.stackHigh = len(vm.stack)
+		}
+		copy(vm.stack[base+len(upvalues):], vm.stack[base+1:base+1+argc])
+		for i, upvalue := range upvalues {
+			vm.stack[base+i] = runtime.VMValueFromValue(upvalue)
+		}
+		stackArgs = vm.stack[base:]
+	}
+	vm.stack = vm.stack[:base]
+	depth := len(vm.frames)
+	next, err = vm.enterStackArgs(instruction, ip, function, stackArgs, false)
+	if err != nil {
+		return 0, err, true
+	}
+	if len(vm.frames) > depth && function.Name == "<closure>" && closure.Name != "<closure>" && closure.Name != "" {
+		vm.frames[len(vm.frames)-1].functionName = closure.Name
+	}
+	return next, nil, true
+}
+
+// closureSiteDirect reports whether a closure's function takes exactly its upvalues plus argc arguments with no async, generator, variadic or generic handling, and whether its parameters never widen an int literal.
+func (vm *VM) closureSiteDirect(fn *FunctionInfo, argc int) (direct, literalSafe bool) {
+	upvalues := int(fn.UpvalueCount)
+	if fn.Async || fn.IsGenerator || fn.Variadic || fn.SharesParentFrame || fn.DefaultOwner != "" || len(fn.TypeParameters) > 0 || len(fn.ParamSlots) != upvalues+argc {
+		return false, false
+	}
+	literalSafe = true
+	for _, paramType := range fn.ParamTypes[min(upvalues, len(fn.ParamTypes)):] {
+		if !intLiteralNeverWidens(strings.TrimPrefix(vm.expandTypeAliases(paramType), "?"), nil) {
+			literalSafe = false
+			break
+		}
+	}
+	return true, literalSafe
+}
+
+// fastMethodValueCall enters a same-module bound method value's method with the receiver in place of the value; handled is false when the generic path must run.
+func (vm *VM) fastMethodValueCall(instruction Instruction, ip int, argc int, literals []bool) (next int, err error, handled bool) {
+	base := len(vm.stack) - 1 - argc
+	if base < 0 || vm.stack[base].Kind != runtime.VMKindBoxed {
+		return 0, nil, false
+	}
+	fn, ok := vm.stack[base].Boxed.(runtime.Function)
+	if !ok || fn.MethodTarget == nil {
+		return 0, nil, false
+	}
+	target := fn.MethodTarget
+	instance := target.Instance
+	if target.Module != vm.moduleName || instance == nil || len(instance.TypeBindings) > 0 || target.Index < 0 || int(target.Index) >= len(vm.curMod.Chunk.Functions) {
+		return 0, nil, false
+	}
+	// Elsewhere the loader runs the method on a different worker, with that worker's globals.
+	if !vm.decoratorsApplied || vm.applyingDecorators || (vm.moduleLoader != nil && !vm.reentryActive && vm.reentryHost != nil) {
+		return 0, nil, false
+	}
+	if vm.methodSites == nil {
+		vm.methodSites = new(methodSiteCache)
+	}
+	site := &vm.methodSites[ip&(methodSiteCacheSize-1)]
+	if site.ip != ip || !site.methodValue || site.index != target.Index || site.argc != argc {
+		*site = methodSite{ip: ip, argc: argc, index: target.Index, methodValue: true}
+		function := &vm.curMod.Chunk.Functions[target.Index]
+		site.direct = methodValueDirect(function, argc)
+		site.literalSafe = site.direct && vm.literalsNeverWiden(function)
+	}
+	if !site.direct || (literals != nil && !site.literalSafe) {
+		return 0, nil, false
+	}
+	if len(vm.decoratedFuncs) > 0 {
+		if _, decorated := vm.decoratedFuncs[target.Index]; decorated {
+			return 0, nil, false
+		}
+	}
+	function := &vm.curMod.Chunk.Functions[target.Index]
+	vm.stack[base] = runtime.VMValueFromValue(instance)
+	stackArgs := vm.stack[base:]
+	vm.stack = vm.stack[:base]
+	depth := len(vm.frames)
+	next, err = vm.enterStackArgs(instruction, ip, function, stackArgs, false)
+	if err != nil {
+		return 0, err, true
+	}
+	if vm.moduleLoader != nil {
+		if len(vm.frames) > depth {
+			vm.frames[len(vm.frames)-1].ownBridgedReturn = true
+		} else if top := len(vm.stack) - 1; top >= 0 && vm.stack[top].Kind == runtime.VMKindBoxed {
+			vm.stack[top] = runtime.VMValueFromValue(vm.OwnBridgedValue(vm.stack[top].Boxed))
+		}
+	}
+	return next, nil, true
+}
+
+func methodValueDirect(fn *FunctionInfo, argc int) bool {
+	return !fn.Async && !fn.IsGenerator && !fn.Variadic && !fn.SharesParentFrame && fn.DefaultOwner == "" && len(fn.TypeParameters) == 0 && len(fn.ParamSlots) == argc+1 && len(fn.ParamNames) > 0 && fn.ParamNames[0] == "this" && !fn.isCompiledConstructor()
+}

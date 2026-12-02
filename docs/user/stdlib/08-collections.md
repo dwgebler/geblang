@@ -200,7 +200,7 @@ io.println("geblang"[::-1]); # gnalbeg
 | `prepend(value)` | `list<T>` | Insert `value` at the front |
 | `unshift(value)` | `list<T>` | Alias for `prepend` |
 | `insert(index, value)` | `list<T>` | Insert `value` before `index` |
-| `removeAt(index)` | `list<T>` | Remove the element at `index` |
+| `removeAt(index)` | `list<T>` | Remove the element at `index`; an index past either end throws `list index out of range` |
 | `remove(value)` | `list<T>` | Remove the first occurrence of `value`; no-op if absent |
 
 **In-place, returning the removed element** (1.35.0):
@@ -1127,6 +1127,10 @@ the cache; entries only leave on access or on capacity-eviction.
 ### Common patterns
 
 **Memoising an expensive call**:
+
+Fragment: provide `func doExpensiveWork(string input): int`. The wrapper
+caches successful results by input and returns the cached value on later
+calls.
 
 ```gb
 import lrucache;

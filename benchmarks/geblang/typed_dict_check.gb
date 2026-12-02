@@ -1,0 +1,17 @@
+import io;
+import sys;
+
+func size(dict<string, any> d): int {
+    return d.length();
+}
+
+let args = sys.args();
+int n = args.length() > 0 ? args[0].toInt() : 500000;
+
+int total = 0;
+for (int i = 0; i < n; i++) {
+    any raw = {"id": i, "name": "x", "tags": [1, 2], "meta": {"a": 1}};
+    dict<string, any> d = raw as dict<string, any>;
+    total += size(d);
+}
+io.println(total);

@@ -1,0 +1,17 @@
+module generic_holder_donor;
+
+export interface Holder<T> {
+    func get(): T;
+}
+
+export interface Titled<A> extends Holder<A> {}
+
+export class IntHolder implements Holder<int> {
+    func get(): int { return 1; }
+}
+
+export class TitledInt implements Titled<int> {
+    func get(): int { return 2; }
+}
+
+export type TextHolder = Holder<string>;

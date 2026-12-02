@@ -1,0 +1,6 @@
+module decorated_receiver_owner_relay;
+import decorated_receiver_owner_donor as donor;
+
+export func viaRelay(int x): any {
+    return donor.invokeSaved(x);
+}

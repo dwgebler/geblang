@@ -1,0 +1,96 @@
+/**
+ * @title An async decorated callable's wrapper across modules
+ * @summary Awaiting an async function or method decorated with an imported
+ *          async wrapper gives the wrapper's value, and a decorated member
+ *          of an imported class does the same.
+ */
+import test;
+import reflect;
+import async_decorator_wrapper_donor as donor;
+from async_decorator_wrapper_donor import boundAsync, boundSync, boundVariadic, closureAsync, nestedAsync, staticAsync;
+
+class Account {
+    int base = 10;
+
+    @boundAsync
+    async func am(int x): int { return x + this.base; }
+
+    @boundAsync
+    func sm(int x): int { return x + this.base; }
+
+    @boundSync
+    async func as2(int x): int { return x + this.base; }
+
+    @closureAsync
+    async func ca(int x): int { return x + this.base; }
+
+    @nestedAsync
+    async func na(int x): int { return x + this.base; }
+
+    @staticAsync
+    async func sa(int x): int { return x; }
+
+    @boundAsync
+    static async func st(int x): int { return x + 1000; }
+
+    @boundVariadic
+    async func ov(int x): int { return x + this.base; }
+
+    @boundVariadic
+    async func ov(int x, int y): int { return x + y + this.base; }
+}
+
+class Savings extends Account {
+    func Savings() { this.base = 50; }
+}
+
+class DonorKid extends donor.Ledger {
+    func DonorKid() { this.base = 80; }
+}
+
+@boundAsync
+async func top(int x): int { return x + 500; }
+
+async func awaitInTask(Account a): int { return await a.am(3); }
+
+class AsyncDecoratorWrapperCrossmoduleTest extends test.Test {
+    @test
+    func importedWrappersOnLocalMembers(): void {
+        let a = Savings();
+        this.assertEquals(12, await Account().am(1));
+        this.assertEquals(52, await a.am(1));
+        this.assertEquals(52, await a.sm(1));
+        this.assertEquals(53, await a.as2(1));
+        this.assertEquals(54, await a.ca(1));
+        this.assertEquals(55, await a.na(1));
+        this.assertEquals(100, await a.sa(1));
+        this.assertEquals(1002, await Account.st(1));
+        this.assertEquals(51, await a.ov(1));
+        this.assertEquals(53, await a.ov(1, 2));
+        this.assertEquals(502, await top(1));
+        this.assertEquals(54, await awaitInTask(a));
+    }
+
+    @test
+    func importedWrappersOnValues(): void {
+        let a = Savings();
+        let mv = a.am;
+        let sv = Account.st;
+        let rm = reflect.method(a, "am");
+        this.assertEquals(53, await mv(2));
+        this.assertEquals(1003, await sv(2));
+        this.assertEquals(54, await rm(3));
+    }
+
+    @test
+    func donorDecoratedMembers(): void {
+        let kid = DonorKid();
+        this.assertEquals(22, await donor.Ledger().am(1));
+        this.assertEquals(82, await kid.am(1));
+        this.assertEquals(84, await kid.ca(1));
+        this.assertEquals(2002, await donor.Ledger.st(1));
+        this.assertEquals(702, await donor.donorTop(1));
+        let mv = kid.am;
+        this.assertEquals(85, await mv(4));
+    }
+}

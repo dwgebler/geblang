@@ -1,0 +1,30 @@
+module stacked_decorator_frames_donor;
+
+export func plus(func f): func {
+    return func(any ...args): any { return f(...args) + 1; };
+}
+
+export func times(func f): func {
+    return func(any ...args): any { return f(...args) * 2; };
+}
+
+@plus @times
+export func top(int x): int { throw RuntimeError("boom"); }
+
+export class Box {
+    @plus @times
+    func m(int x): int { throw RuntimeError("boom"); }
+
+    @plus @times
+    static func s(int x): int { throw RuntimeError("boom"); }
+
+    @plus @times
+    async func am(int x): int { throw RuntimeError("boom"); }
+}
+
+export enum Tone {
+    Low;
+
+    @plus @times
+    func m(int x): int { throw RuntimeError("boom"); }
+}

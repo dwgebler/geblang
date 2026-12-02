@@ -1,0 +1,114 @@
+/**
+ * @title Stacked imported decorators keep the method receiver
+ * @summary Two or more imported decorators, from one or several modules and
+ *          mixed with local ones, stacked on a sync or async method, static,
+ *          enum method or method value, still run the original body against
+ *          the instance the method was called on.
+ */
+import test;
+import reflect;
+import stacked_imported_decorator_donor as donor;
+from stacked_imported_decorator_donor import plus, times;
+from stacked_imported_decorator_minus_donor import minus;
+
+func local10(any next): any { return func(int x): any { return next(x) + 10; }; }
+
+class Calc {
+    int base = 5;
+
+    @plus @times
+    func s(int x): int { return x + this.base; }
+
+    @plus @times
+    async func a(int x): int { return x + this.base; }
+
+    @plus @times
+    static func st(int x): int { return x; }
+
+    @plus @times
+    static async func sta(int x): int { return x; }
+
+    @plus @times @minus
+    async func three(int x): int { return x + this.base; }
+
+    @minus @plus @times @plus
+    func four(int x): int { return x + this.base; }
+
+    @local10 @plus @times
+    async func mixed(int x): int { return x + this.base; }
+
+    @plus @local10 @times
+    async func mixed2(int x): int { return x + this.base; }
+
+    @minus @times
+    async func twoModules(int x): int { return x + this.base; }
+}
+
+class BigCalc extends Calc {
+    func BigCalc() { this.base = 50; }
+}
+
+enum Unit {
+    One, Two;
+
+    @plus @times
+    func s(int x): int { return x; }
+
+    @plus @times
+    async func a(int x): int { return x; }
+}
+
+class Kid extends donor.Pair {}
+
+async func threeInTask(Calc c): int { return await c.three(2); }
+
+class StackedImportedDecoratorCrossmoduleTest extends test.Test {
+    @test
+    func methodsAndStatics(): void {
+        this.assertEquals(13, Calc().s(1));
+        this.assertEquals(13, await Calc().a(1));
+        this.assertEquals(3, Calc.st(1));
+        this.assertEquals(3, await Calc.sta(1));
+        this.assertEquals(7, await Calc().three(1));
+        this.assertEquals(12, Calc().four(1));
+        this.assertEquals(23, await Calc().mixed(1));
+        this.assertEquals(23, await Calc().mixed2(1));
+        this.assertEquals(9, await Calc().twoModules(1));
+    }
+
+    @test
+    func subclassReceivers(): void {
+        this.assertEquals(103, BigCalc().s(1));
+        this.assertEquals(103, await BigCalc().a(1));
+        this.assertEquals(97, await BigCalc().three(1));
+        this.assertEquals(113, await BigCalc().mixed(1));
+        this.assertEquals(99, await BigCalc().twoModules(1));
+        this.assertEquals(99, await threeInTask(BigCalc()));
+    }
+
+    @test
+    func enumMethods(): void {
+        this.assertEquals(3, Unit.One.s(1));
+        this.assertEquals(3, await Unit.Two.a(1));
+    }
+
+    @test
+    func donorClassAndSubclass(): void {
+        this.assertEquals(203, donor.Pair().s(1));
+        this.assertEquals(203, await donor.Pair().a(1));
+        this.assertEquals(203, Kid().s(1));
+        this.assertEquals(203, await Kid().a(1));
+    }
+
+    @test
+    func methodValues(): void {
+        let a = BigCalc().a;
+        let three = BigCalc().three;
+        this.assertEquals(103, await a(1));
+        this.assertEquals(97, await three(1));
+        this.assertEquals(103, await reflect.method(BigCalc(), "a")(1));
+        this.assertEquals(99, await reflect.method(BigCalc(), "twoModules")(1));
+        this.assertEquals(3, await reflect.staticMethod(Calc, "sta")(1));
+        this.assertEquals(203, await reflect.method(Kid(), "a")(1));
+    }
+}

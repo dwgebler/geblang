@@ -1,0 +1,30 @@
+import io;
+import sys;
+
+class Scaler {
+    int factor;
+
+    func Scaler(int factor) {
+        this.factor = factor;
+    }
+
+    func scale(int x): int {
+        return x * this.factor;
+    }
+}
+
+let args = sys.args();
+int n = args.length() > 0 ? args[0].toInt() : 200000;
+
+list<int> items = [];
+for (int i = 0; i < n; i++) {
+    items.push(i % 10);
+}
+
+Scaler s = Scaler(3);
+list<int> scaled = items.map(s.scale);
+int total = 0;
+for (int x in scaled) {
+    total = total + x;
+}
+io.println(total);

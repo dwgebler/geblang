@@ -1,5 +1,899 @@
 # Release Notes
 
+## 1.48.0
+
+### Added
+
+- HTTP request options accept boolean `followRedirects` (default `true`). Set
+  it to `false` to receive the first redirect's status, headers and body
+  without requesting its destination. Request options override client
+  defaults.
+- New `maxConnections` option for `http.serve` / `http.listen` caps open TCP
+  connections. A connection over the cap waits in the listen backlog until an
+  open connection closes. The default is 0 (unlimited).
+- `sockets.serve(host, port, handler, opts)` accepts the `net.serve` options
+  (`maxConcurrent`, `queueSize`, `onOverload`, `ipBlocklist`). New
+  `idleTimeoutMs` option for `net.serve` / `sockets.serve`: a read or write
+  that makes no progress for that long raises `TimeoutError`. It is off by
+  default.
+- `websocket.connect(url, headers, opts)` and `web.websocket` `connect(url,
+  opts)` / `connectWithHeaders(url, headers, opts)` take client limits.
+  `maxMessageBytes` defaults to 1 MiB; this is a behaviour change, since
+  larger messages used to be accepted. `writeTimeoutMs` defaults to 10000.
+  `idleTimeoutMs` and `pingIntervalMs` are off by default.
+- New `store.regenerate(response, data, options, request?)` on
+  FileSessionStore, RedisSessionStore and DatabaseSessionStore saves under a
+  new session id and atomically deletes the previous record.
+- New `session.regenerate(store, response, data, options, request?)` rotates
+  the session id for any store. On a store without `regenerate` it calls
+  `clear` and then `save`.
+- db: rows can be mapped onto classes. `rows.mapTo(User)` returns a list of
+  instances, `rows.as(User)` returns a cursor view whose `row()`, `first()`,
+  `get()`, `all()` and `for-in` yield instances, and `queryOne(User, sql,
+  args...)` returns the first row as an instance or `null`. This works on
+  `Connection`, `Transaction` and `Statement`.
+- db: `Transaction.queryOne` and `Statement.queryOne` return the first row (or
+  `null`) and release the cursor immediately, like `Connection.queryOne`.
+- db: a column such as `created_at` maps to a field `createdAt`. An exact
+  field name also matches and is tried first, `@Column("name")` overrides
+  both, and unknown columns are ignored. A missing column for a non-nullable
+  field without a default throws `ValueError` naming the class, the field and
+  the columns tried.
+- db: mapped values convert to the declared field types: int, float, exact
+  decimal, bool (including 0/1 and true/false text), string, bytes,
+  `datetime.Instant` (from driver timestamps, ISO text and Unix seconds),
+  backed enums by value, plain enums by name, nullable types, and lists, dicts
+  and classes from JSON text columns. A value that cannot convert throws
+  `TypeError` naming the column and the field.
+- db: mapped instances are built the same way as `json.parseAs`, using
+  `__deserialize` when the class defines it. Classes declared in other modules
+  and inherited fields are supported.
+- parseAs spreads a list into a variadic constructor parameter, and uses no
+  elements when the key is absent.
+- `web.session.SessionStore` is a documented interface (`load`, `save`,
+  `regenerate`, `clear`) implemented by every built-in session store.
+- `web.session.memorySessionStore(ttl, maxSessions, cookieName,
+  sweepIntervalSeconds)` keeps sessions in process memory, safe across
+  concurrent requests, with TTL expiry, periodic sweeping, `sweep()` and
+  `size()`, and oldest-first eviction at `maxSessions` (default 10000);
+  sessions are not shared between processes.
+- `web.session.cookieSessionStore(keys, ttl, cookieName, maxBytes)` keeps the
+  whole session in an AES-256-GCM encrypted cookie with the expiry inside; a
+  list of 32-byte keys supports rotation, and a session over `maxBytes`
+  (default 4096) raises `ValueError` instead of being truncated.
+- `web.session.storeFromConfig(config)` builds a file, memory, Redis, database
+  or cookie session store from a `{driver, ...}` dictionary and rejects
+  unknown drivers and options with a `ValueError` naming them.
+
+- Destructors can carry decorators (`@d func ~C() {}`). They run in member
+  order, wrap the destructor called at `del` and at exit, are kept by
+  `geblang fmt`, and are reported by `reflect.method(classOrInstance, "~C")`.
+
+- `++` and `--`, prefix and postfix, work on instance fields, static fields
+  (including inherited and imported ones) and list or dict elements, with the
+  same rules, decorators, magic hooks and errors as `+= 1` / `-= 1`. The
+  receiver and index are evaluated once.
+
+- Enum methods accept decorators and doc comments like class methods. A
+  callable decorator wraps the method, and inside the wrapper `next(...)` runs
+  the original body with `this` bound to the receiving variant, for direct
+  calls, named arguments, method values, `reflect.method`, interface dispatch,
+  async methods (still one Task), generator methods and imported enums.
+  Metadata decorators are readable with `reflect.decorators`. Enum method
+  decorators run once, in member order, when execution reaches the enum.
+
+### Changed
+
+- database row dicts now keep the result-column (SELECT) order on every query
+  path and driver, so `row.keys()` matches `rows.columns()`. Before, keys came
+  back sorted alphabetically. When two columns share a name, the row has one
+  key, in the first column's position, holding the last column's value.
+- a handler error's stack trace and source excerpt are sent in the 500
+  response body only when the server sets `debug: true`. `GEBLANG_DEBUG` now
+  writes the full trace to the server's stderr only and never to clients.
+- `http.serve` / `http.listen` now take a `maxConcurrent` slot before reading
+  the request body. The cap now also bounds how many request bodies are
+  buffered at once. A slow upload holds its slot for at most
+  `readBodyTimeoutMs`.
+- Streamed responses (`http.stream`, `web.sse.streaming`) now apply
+  `writeTimeoutMs` to each write and flush. A client that stops reading makes
+  `streamWrite` / `streamFlush` raise `TimeoutError` instead of pinning the
+  handler. Pauses between writes are not limited.
+- The HTTP client keeps only `Accept`, `Accept-Language`, `Content-Type`,
+  `Referer` and `User-Agent` once a redirect leaves the original host or port,
+  or goes from https to http. `Authorization`, `Cookie`, `Proxy-Authorization`
+  and custom headers are not forwarded. Same-origin redirects and
+  `followRedirects: false` are unchanged.
+- `tls.autoCert` without `autoCertCacheDir` now refuses to start when there is
+  no per-user cache directory, instead of storing ACME keys in a shared
+  temporary directory.
+- web.session: session cookies now default to `HttpOnly` and `SameSite=Lax`
+  (alongside `Path=/` and `Max-Age=<ttl>`). Explicit `httpOnly`, `sameSite`,
+  `secure`, `path`, `domain` and `maxAge` options still win, and the options
+  dict passed in is no longer modified. Behaviour change.
+- Decorator names now resolve by exact case on the bytecode VM, matching the
+  evaluator and call sites: `@Post` beside a function `post` stays metadata
+  instead of failing with "no matching overload"; this applies in every
+  decorator position and to imported and aliased decorators.
+- The default `readBodyTimeoutMs` for `http.serve` / `http.listen` is now
+  15000 (was 60000), limiting how long a slow uploader can hold a concurrency
+  slot; raise it for long uploads.
+- web.session stores now keep the session id across saves:
+  `store.save(response, data, options, request)` overwrites the record behind
+  the request's id in place, so parallel requests carrying the same cookie
+  keep the session. A new id is issued only when there is no live record
+  behind the id: no cookie, an unknown id, or an expired session.
+- `auth.login` now rotates the session id through `session.regenerate`, so a
+  pre-login session id never survives sign-in. `auth.logout` deletes the
+  record, and the next save starts a new id.
+- `reflect.decorators(target, name)`, `reflect.hasDecorator` and
+  `reflect.decorator` now match decorator names exactly, case included.
+  `reflect.hasDecorator(f, "get")` is now false for `@Get`.
+- top-level function decorators now run in source order with the module's
+  other top-level statements, so a decorator can read module variables
+  declared above the function. The function itself is still hoisted; calls and
+  function values taken before its declaration use the undecorated function.
+- a function passed into another module and handed back (returned, read back
+  from where that module stored it, or found in a returned list or dict) is
+  the original function: `is` holds on both sides and reflection sees the
+  original. Calls still run in the declaring module.
+
+- Behaviour change: a subclass inherits every parent method overload it does
+  not override. An override replaces only the parent overload with the same
+  parameter signature; the others stay callable through the subclass, a
+  parent-typed value, named arguments, spreads and `reflect.method`, across
+  modules too. Static methods follow the same rule.
+- Behaviour change: when overloads declared on different classes of a
+  hierarchy all accept a call, the most-derived class's overload is chosen
+  instead of raising "ambiguous overload". Two matching overloads of the same
+  class are still ambiguous.
+- Inside a generic class created without type arguments, including a raw
+  subclass such as `class Sub<T> extends Box<T>`, `v as T`, `v as ?T` and
+  `v as list<T>` return the value unchanged instead of raising
+  `cannot cast X to T`, and `v instanceof T` is true for any non-null value.
+  Bound class type parameters and generic function or method type parameters
+  still check.
+- Interface default methods resolve the interface's type parameters through
+  the implementing class: with a raw implementer `v as T` behaves like `any`;
+  a bound implementer checks and names the bound type
+  (`cannot cast P to int`), including for defaults declared in another module.
+- Interface default methods are inherited through the whole interface
+  hierarchy. A sub-interface's own default replaces its parent's; conflicting
+  defaults from unrelated interfaces still require an override.
+- A class or interface may extend or implement one declared later in the same
+  module on both runtimes. Using a class before its own declaration still
+  raises "not declared".
+- A class can extend, and a class, interface or enum can implement, a type
+  named through a type alias (same-module, imported, from-imported, or an
+  alias of an alias). An alias of a parameterized class carries its type
+  arguments, and `reflect.parent` / `reflect.interfaces` report the target.
+- `v instanceof any` is true for every value, including null, and
+  `v instanceof ?T` is true when `v` is null or `v instanceof T`, for
+  primitive, class, interface, enum, generic, union, alias and type-parameter
+  targets. Match type patterns such as `case ?int n` follow the same rule.
+- Match type patterns (`case T n`) and list-pattern element types
+  (`case [T a]`) resolve type aliases and keep `?` and type arguments, the same
+  as `instanceof`.
+- A nullable alias of a union or intersection (`type MaybeNum = ?Num;` with
+  `type Num = int | float;`) accepts null wherever it is used, including through
+  alias chains and imported aliases. Its expanded type is shown as
+  `?int | ?float` in error messages and reflection, and `reflect.fields`
+  reports `nullable: true` for such fields.
+- Interface type arguments pass through interface `extends` clauses: with
+  `interface Titled<A> extends Holder<A>`, `class C implements Titled<int>`
+  binds `Holder`'s `T` to `int` for inherited defaults, through aliases,
+  several parent interfaces and imported interfaces.
+- Fields declared on a parent interface are added to classes that implement a
+  sub-interface, in the same module or across modules, and appear in
+  `reflect.fields`. Conflicting field types anywhere in the interface hierarchy
+  are a compile-time error, also reported by `geblang check`.
+- A failing return check names the bound type
+  (`Box.get expects int return, got string`) for generic class methods,
+  interface defaults, closures and generic functions called with type
+  arguments. An unbound `T` is still shown as `T`.
+- `geblang check` also checks the project modules a file imports, directly or
+  transitively, and reports their errors at their own file and line, once per
+  module. Circular imports between project modules are reported at the import
+  that closes the cycle. Stdlib modules and package dependencies are not
+  descended into.
+
+- A generic interface type such as `Holder<string>` checks its type
+  arguments against the implementing class's `implements` clause, through
+  parent classes, interface `extends` clauses, aliases and module boundaries,
+  at declarations, parameters, returns, fields and casts. A raw implementer is
+  accepted. `instanceof`, match type patterns and `geblang check` agree.
+- Inside a class body, static initialisers and member decorators run in
+  declaration order on both runtimes, and the class decorator runs last with
+  the finished class. The class name is bound only after its decorators run.
+- `reflect.method(instance, name)` returns a function on both runtimes: it
+  renders as `<func name>`, has typeof `func`, takes named arguments, and
+  `reflect.doc` and `reflect.parameters` report the method.
+- The bytecode cache directory is keyed by the `geblang` binary's build ID as
+  well as its version, so a different build recompiles instead of loading
+  bytecode another build produced. `geblang cache clean` removes all of them.
+- `reflect.method(Class, name)` returns a callable unbound method that takes
+  the receiver as its first argument (positional or named arguments after it),
+  dispatches on the receiver, and raises a `TypeError` for a receiver of the
+  wrong class. `reflect.function("name")` returns the function itself,
+  rendered as `<func name>`.
+- `geblang check` checks call arguments wherever a call appears (initialisers,
+  arguments of other calls, returns, conditions, `${...}` interpolation,
+  constructor arguments, closures) and reports each mismatch at the argument's
+  line and column. It also compares generic interface type arguments across
+  modules, and types constructor calls and enum variants from other modules.
+- An enum implementing a generic interface (`enum E implements Holder<int>`)
+  keeps its type arguments: declarations, parameters, returns, casts,
+  `instanceof` and match patterns compare them like a class, and inherited
+  interface defaults see `T` bound.
+- A callable decorator on a static field is a write barrier: it runs on the
+  field's initialiser (in member order) and on every later write, including
+  compound assignment, writes from methods, through subclasses and from other
+  modules. Metadata decorators are unchanged.
+- `reflect.location` of a function, method, static method or destructor whose
+  decorator returns a new callable reports where that callable was written, on
+  both runtimes and across modules.
+- `geblang check` checks method existence, arity and argument types on
+  receivers typed with module-qualified, aliased or from-imported class names,
+  including methods inherited from classes in other modules. A call whose
+  arguments fit no overload is reported as an argument mismatch, once.
+- The evaluator (`--disable-vm`, `geblang test --runtime=evaluator`) rejects
+  statically known errors before running, such as a type error in a function
+  that is never called, with the same message and position as the VM, for the
+  entry file and every imported module.
+- A decorator argument must be a literal, a literal list/dict/set, a type or a
+  function. Anything else (for example `@scaled(boom())` or `@scaled(xs[3])`)
+  is a compile-time error in every decorator position, on both runtimes and in
+  `geblang check`; field decorators no longer drop such arguments silently on
+  the VM.
+- A module-qualified decorator (`@mod.name`) is metadata only and is never
+  applied. `geblang check` warns (`warning[decorator]`) when it names a
+  decorator function of that module; import the function with `from` to apply
+  it.
+- `geblang check` reports a function or method result that can never fit the
+  typed target it is written to (a field, field initialiser, typed local or
+  declared return), within one module or across modules, and a field
+  initialiser whose value does not fit the declared type. A mismatch is
+  reported once even when the statement spans several lines.
+- `reflect.location` of an overloaded function is `null` on both runtimes, and
+  `reflect.function` and `reflect.class` match names case-sensitively on the
+  VM.
+- `geblang build --native` (experimental): lists and dicts are shared by
+  reference exactly as in the interpreter, so a mutation through an
+  assignment, parameter, return value, field, closure capture or collection
+  element is visible through every other name. A typed list or dict used where
+  a wider element type is declared shares the same collection, and writes
+  through the wider name keep the original element type.
+- Test assertions (`assertEquals`, `assertTrue`, `fail`, `assertThrows`,
+  `assertThrowsOf` and the other `test.Test` assertions) raise `AssertionError`
+  instead of `RuntimeError`. `AssertionError` extends `Error` but not
+  `RuntimeError`, so a `catch (RuntimeError e)` around an assertion no longer
+  hides a failing test, and `assertThrowsOf(fn, "RuntimeError")` no longer
+  accepts a failed assertion inside `fn`. Wrong-argument usage errors are still
+  `RuntimeError`.
+- `geblang check` warns (`swallowed-assertion`) when a test assertion sits
+  inside a `try` whose catch clause would also catch `AssertionError`.
+- Imports are loaded before a module's or script's top-level code runs,
+  wherever the import appears, so a module that fails to load stops the
+  program before any top-level output on both runtimes.
+- `geblang build` fails with the module name and position, and writes no
+  binary, when a bundled module has a static error.
+- `reflect.location` is null for an overloaded method or static method,
+  however it is reached, as for overloaded top-level functions.
+- Calling any method on null, including `toString`, `toInt`, `toBool` and the
+  other conversion methods, raises `RuntimeError`
+  `cannot call method NAME on null` on both runtimes; use `x as string` or `?.`
+  when a value may be null.
+- Method values and static method values of an overloaded method
+  (`let f = obj.m;`, `let g = Cls.s;`) select the overload on each call like a
+  direct call, including inherited and cross-module overloads, named
+  arguments, spreads, defaults, callbacks such as `list.map`, and values from
+  `reflect.method` / `reflect.staticMethod`. Previously they bound only the
+  first overload. `reflect.parameters` and `reflect.returnType` describe the
+  first overload.
+- `geblang check` reports a static field or method used through a typed
+  instance, with the same message the runtimes raise.
+- `geblang run` and `geblang test` include the line and column on
+  static-analysis errors (`line L:C: ...`, prefixed with `module NAME:` for an
+  imported module).
+- Exported module variables are live bindings: reading `module.name`, an
+  aliased module, or a name brought in with `from module import name` returns
+  the exporting module's current value on both runtimes, in cached runs and in
+  built binaries, instead of the value at import time. Exported collections
+  keep their identity until the module reassigns them.
+- A decorated function always applies the wrapper's own parameter types after
+  its declared signature matches, on both runtimes, including for overloads,
+  method values, `reflect.method`, static methods and imported functions.
+  Previously the evaluator skipped this check.
+- `reflect.decorators`, `hasDecorator` and `decorator` on an overloaded method
+  or static method report only the first overload's decorators, however the
+  value is obtained, matching `reflect.parameters`.
+- Postfix `x++` evaluates to the old value on both runtimes (the evaluator
+  returned the new value), and prefix `++x` / `--x` are supported.
+- `geblang check` warns (`unset-field`) when a class with a constructor has a
+  non-nullable class, interface or enum field with no initialiser that no
+  constructor assigns, and reports `++` or `--` on something that is not a
+  variable, field or index as an error.
+- Reassigning a `const` is a compile error on both runtimes and in
+  `geblang check` (`cannot assign to constant "k"`), for `=`, every compound
+  assignment, `++`/`--` and destructuring assignment, in every scope.
+  Previously the VM silently allowed the write.
+- Reassigning a name brought in by `from module import name` (plain or `as`
+  alias) is a compile error on both runtimes and in `geblang check`
+  (`cannot assign to imported name "name"`). A from-imported list, dict, set
+  or instance is the exporting module's own object: mutating it through the
+  imported name updates the module's value. Previously the evaluator froze
+  imported objects and the VM let the importer rebind the name.
+- Compound assignment (`+=`, `??=` and the other `op=` forms) on a field,
+  static field or list/dict element evaluates the receiver and the index once.
+- An assignment, compound assignment or prefix `++`/`--` used as a value
+  yields the value actually stored in a field with a callable decorator (after
+  the decorator ran) on both runtimes.
+- Callable decorators on instance fields also run on the field's initialiser,
+  literal or computed, each time an instance is created, as decorators on
+  static fields already did.
+- A decorator may return a named nested function or a bound method value on
+  the VM, as it already could on the evaluator.
+- Names bound by a const destructuring (`const [a, b] = ...`,
+  `const {x} = ...`, `const a, b = ...`) are constants: reassigning one in any
+  form is a compile error on both runtimes and in `geblang check`, and their
+  values are frozen like a plain `const`. `geblang fmt` keeps the `const`.
+- Writing, compound-assigning or incrementing a member a module does not
+  export reports `m has no exported member x`, the same error as reading it,
+  on both runtimes and in `geblang check`.
+- A static-analysis error inside an imported module shows its line and column
+  on both runtimes (`module NAME: line L:C: ...`).
+- `export` on a destructuring declaration exports every bound name (list, dict
+  and bare forms). Exported `let` names read live like other exported
+  variables; `export const` names stay constant and frozen.
+- A top-level destructured name that repeats an existing top-level declaration
+  is a compile error (`"a" is already declared in this scope`) on both runtimes
+  and in `geblang check`.
+- `geblang check` and the compile step check named-argument method calls,
+  static and instance, against every overload in the class chain, including
+  ones inherited from other modules. A call with an unknown parameter name, a
+  missing argument, or argument types no overload accepts reports
+  `no matching overload for Class.method: got (name: type, ...)` at the call;
+  an argument typed `any` is checked by name only.
+- Calling a decorated `async` function or method returns one Task that
+  resolves to the wrapper's result on both runtimes, for functions, methods,
+  static methods, nested functions, method values, `reflect.method` values and
+  imported callables. Inside a wrapper, `next(x)` gives the original body's
+  plain value, so `return next(x) + 1;` works; `await next(x)` still works. A
+  wrapper that returns a value without calling `next` gives a Task resolving to
+  that value. Previously the evaluator returned the wrapper's raw result and
+  passed a Task as `next(x)`.
+- `geblang check` and the compile step check named arguments in calls to
+  functions and constructors imported from another source module
+  (`mod.f(x: 1)`, aliased modules, `from`-imported names), and the fixed
+  parameters of named calls to variadic functions and methods. A call no
+  overload binds by name reports `no matching overload for mod.f: got
+  (name: type, ...)` before the program runs; arguments typed `any` are checked
+  by name only.
+- Uncaught-error traces label every frame of a decorated call after the
+  decorated function, however many decorators are stacked: the outermost
+  wrapper reads as the call would (`Class.m` for a method, `m` for a function)
+  and inner wrappers and the original body read `m`, on both runtimes,
+  including statics, enum methods, async callables and imported members.
+- `geblang check` and the compile step check arguments against union,
+  nullable union and alias-of-union parameter types, positional or named, for
+  method calls and for functions, constructors and methods imported from
+  another module.
+- `geblang check` and the compile step check static method calls on a class
+  imported from another module (`C.make(...)` after `from m import C`,
+  `m.C.make(...)`, aliased modules), including statics inherited across
+  modules and calls to a static the class does not declare.
+- Method calls, static method calls, calls to methods inherited from an
+  imported class, and object construction are faster on the VM (roughly 15 to
+  40% in micro-benchmarks).
+- A type alias, class, interface or enum can no longer use a built-in type
+  name (string, int, float, decimal, bool, bytes, list, dict, set, range,
+  void, any, null, callable, func, function, iterable, generator), and neither
+  can a type parameter. Such a declaration is a compile error at the name, for
+  example `cannot use built-in type name "string" as a type alias name`.
+  Previously `type string = decimal;` silently changed what `string` meant.
+  Type alias and type parameter names are checked in any letter case; class,
+  interface and enum names such as `Range` or `String` are still allowed.
+- Method calls through `this` or a variable typed as a class from the same
+  module, calls to single-overload static methods, repeated calls to plain
+  methods, and `instanceof` tests against a class, interface or enum from the
+  same module are faster on the VM (roughly 40 to 55% in micro-benchmarks).
+- An integer literal reached through `?:`, `??` or a match arm converts to a
+  `float` or `decimal` parameter, return, field or declaration exactly like a
+  bare literal on both runtimes, including methods called through `this`,
+  inherited methods, `any` receivers, named arguments and overload selection.
+- Extending or implementing a class or interface that another module does not
+  export, directly or through an exported type alias, is rejected on both
+  runtimes and by `geblang check` (`parent class "mod.Hidden" is not
+  declared`).
+- A class, interface or enum named like a built-in type in another letter case
+  (such as `Set`, `Null` or `Callable`) is matched only by its own instances,
+  and built-in values only by the lower-case name, in `instanceof`,
+  parameters, returns, fields, casts, collections and match patterns, on both
+  runtimes. Classes named `Null`, `Any` or `Void` can be used as types.
+- Compiling the same program always produces byte-identical bytecode, and
+  interface default methods are attached in source order.
+- Faster startup when bytecode is not yet cached: each imported module is
+  parsed once for cross-module analysis instead of once per importer, and
+  module path resolution, stdlib path discovery and `geblang.yaml` parsing are
+  cached for the life of a `run`, `test`, `check` or `build` command (a large
+  framework import cold-starts about 2x faster; the REPL and editor tooling
+  still see new files immediately).
+- Typed collection parameters, returns and casts are cheaper: a dict built by
+  native code no longer has its keys re-sorted on every check, and
+  `list<any>`, `set<any>`, `dict<any, any>` and `dict<string, any>` no longer
+  check each element. Results and error messages are unchanged.
+- Reading an exported variable that its module only sets during
+  initialization costs the same as reading an exported const; variables the
+  module reassigns later are still read live.
+- Calls into imported modules are faster on the VM (an `alias.fn(...)` call or
+  a method call on an imported class instance costs about 15 to 25% less),
+  calling a function or closure stored in a variable is about 2x faster, and
+  calling a same-module method stored as a value is about 4 to 5x faster.
+- `instanceof iterable`, `instanceof iterable<T>`, `case iterable` match
+  patterns and `as iterable` accept exactly the values an `iterable` parameter
+  accepts (lists, sets, dicts, strings, ranges, generators and classes with
+  `__iter` or `__next`), on both runtimes.
+- `web.session` `MemorySessionStore` and `web.cache` `MemoryCacheStore`
+  (including the bounded cache) time expiry and sweeps on the monotonic clock,
+  so a system clock adjustment no longer lengthens or shortens a session or
+  cache entry. The Redis, file, database and cookie stores keep Unix-time
+  expiry.
+- `reflect.methods` lists enum method names, including adopted interface
+  defaults, with their declared spelling instead of in lower case, and accepts
+  an enum variant, listing its enum's methods.
+- Calls into another module are much faster on the VM: a caller now reuses a
+  worker for each module it calls and passes arguments without boxing.
+  `alias.fn(...)` calls are about 3x faster; method calls on imported
+  instances, methods inherited from an imported class, interface defaults,
+  static methods and function or closure values from another module are about
+  2.5 to 5x faster. A module function that writes a module global no longer
+  makes the next call recopy all of that module's globals.
+- Object construction is faster on the VM (per-class facts such as the class
+  value, abstractness, field initialiser plan and single-constructor match are
+  computed once): about 25% for a simple class.
+- `dir()` reports class and instance member names with their declared
+  spelling instead of in lower case; `dir(Enum)` lists the variants, `values`,
+  `fromName` (plus `from` and `tryFrom` on a backed enum) and the methods, and
+  `dir(variant)` lists `variant`, `fields` (plus `value`) and the methods.
+- `reflect.method(Enum, name)` returns the method unbound: it takes a variant
+  of that enum first, then the method's arguments.
+- Bytecode caches from earlier builds are recompiled automatically.
+
+### Fixed
+
+- On the evaluator, a subclass method whose parameter names a class or
+  interface through another module's exported `type` alias now overrides the
+  parent method, as it already did on the VM. Calls to it no longer fail with
+  "ambiguous overload".
+- `geblang test` reports semantic errors in a test file, such as using `io` or
+  `sys` without importing it. The test runner's own imports previously hid
+  them, so a file `geblang check` rejected could still pass.
+- `io.stdout()` and `io.stderr()` handles write to the program's original
+  streams. Redirecting stdout or stderr to such a handle while already
+  redirected no longer crashes the process with a stack overflow; output sent
+  to it reaches the terminal.
+- `geblang check` and the runtimes accept native-function arguments typed by a
+  generic type parameter again (`math.abs(x)` with `T x`); the static argument
+  check had rejected them.
+- An async (non-generator) call is typed as `Task` of its declared return
+  type: `Task<int> t = work(1);` is accepted, including for overloads, while
+  `int x = work(1);` and a `Task<string>` for an `int` result are reported by
+  `geblang check`.
+- On the VM, test classes run `setup`, `teardown`, `setupClass` and
+  `teardownClass` hooks inherited from a base class in another module, as on
+  the evaluator.
+- `math.min`, `math.max` and `math.clamp` accept strings in static checking,
+  as they always did at runtime; `net.joinHostPort` accepts an int port
+  (0-65535).
+- Handle-taking `io` functions still accept a `streams.IOStream` in place of
+  its handle, but `io.print` / `io.println` print the stream object itself on
+  every runtime. `io.close(stream)` on a `streams.IOStream` marks it closed,
+  so a later `stream.close()` does nothing.
+- `datetime.fromUnixMillis` no longer overflows past the year 2262; every
+  int64 millisecond value, including negative ones, maps to the correct
+  instant.
+- Decimal database parameters bind as their exact decimal text instead of
+  being rounded to 10 places; a repeating decimal such as `1 / 3` is rounded
+  to 20 fractional digits.
+- The placeholder binder no longer applies MySQL backslash escapes inside
+  backtick identifiers, ignores a PostgreSQL `$` that continues an identifier
+  or has no closing tag, and treats `E'...'` as an escape string only when `E`
+  stands alone, so placeholders after these constructs bind correctly.
+- JWT `exp` / `nbf` checks no longer overflow with a leeway on extreme claims,
+  and fractional NumericDates never widen the valid window (`exp` rounds down,
+  `nbf` rounds up).
+- `crypt.passwordHash` raises `ValueError` when `cost` is given without an
+  `algorithm`; pass `"algorithm": "bcrypt"` to use a bcrypt cost.
+- Archive entry names with a component ending in `.` or a space, containing
+  `:`, or naming a Windows device (`CON`, `PRN`, `AUX`, `NUL`, `COM1`-`COM9`,
+  `LPT1`-`LPT9`, with or without an extension) report `safeName` false and are
+  refused by `archive.extract` and the streaming writer on every platform.
+- A cancelled task raises `CancelledError` at an `await` (or `async.await`) of
+  a plain non-task value too, so a loop of such awaits stops.
+- `jobs` workers claim due work with an indexed `run_at_ms` range lookup
+  again; the clock-rollback-safe check for immediate and zero-delay retry jobs
+  runs only when nothing is due.
+- `geblang lsp` and `geblang dap` reject wildcard `--host` values (`0.0.0.0`,
+  `::` and other unspecified forms) and ask for a concrete interface address.
+- `geblang build --native` (experimental) supports `json.stringify` with the
+  `indent` and `sortKeys` options.
+- Cancelling a task interrupts `Mutex.lock`, `RWMutex.lock` / `rlock` and
+  `WaitGroup.wait` with `CancelledError`. An abandoned lock wait never
+  acquires the lock later, and cancelling a group wait preserves its count.
+- `metrics.toPrometheus` raises `ValueError` identifying an invalid metric
+  name without changing stored data or emitting malformed exposition.
+- Undefined functions produce one source-located diagnostic. Single-signature
+  generic argument errors explain invariance and show expected and actual
+  types. Nested-call argument errors name the rejecting outer function.
+- Primitive method calls validate statically known callback signatures and
+  argument types, including callback/initial-value order for `reduce`.
+- Reflection errors for a non-function export include its requested name on
+  both runtimes, including import aliases and names read from variables.
+- Union parameters contextually type integer literals: prefer `int` when
+  accepted, otherwise use the sole `float` or `decimal` alternative. When both
+  are possible, use an explicit cast. Integer variables retain their type.
+- Behind `trustedProxies`, an `X-Forwarded-For` / `-Proto` / `-Host` header
+  sent on several lines is read as one comma-separated list, so a
+  client-supplied first line cannot hide the address a proxy appended.
+- `web.sse` treats CRLF, CR and LF all as line breaks in `data` bodies and
+  comments, so every line becomes its own field. An event name or `id`
+  containing CR or LF throws `ValueError`.
+- A dotted decorator name such as `@Tag.mark` is always metadata on the VM
+  too; previously it could call a static method of the same name.
+- `geblang check` no longer counts a decorator whose case differs from an
+  imported name as a use of that import, so the unused-import warning now
+  reports it.
+- Session store `clear` also deletes any session id set earlier on the same
+  response.
+- `json.parseAs`, `yaml.parseAs` and `toml.parseAs` on the VM now use a
+  constructor parameter's default when its key is absent, matching the
+  evaluator. Previously they failed with `missing field`.
+- parseAs now matches keys to constructor parameters by their declared names
+  on the VM (`userId` reads `userId`), and a default can refer to earlier
+  parameters on both runtimes.
+- Db row mapping (`Rows.as`, `mapTo`, `queryOne(Class, ...)`) needs columns
+  only for required constructor parameters. A defaulted constructor parameter
+  with no column takes its default.
+- Db row mapping reads class metadata once per class, so repeated
+  `queryOne(Class, ...)` calls are faster, and mapping is safe from concurrent
+  tasks and request handlers.
+- A decorator that returns its target unchanged now works on the bytecode VM
+  in every position (function, method, static method, constructor, class),
+  including when the decorator is imported with `from m import f` or an alias.
+- Class and member decorators now run on the bytecode VM when the class
+  declaration is reached, in source order with top-level variable
+  initialisers, also when a module runs on import. They can read module
+  variables declared above the class, as on the evaluator.
+- The bytecode VM now raises the catchable `"Name" is not declared` error when
+  code reaches a class or enum before its declaration has run (construction,
+  static member access, use as a value), matching the evaluator; `instanceof`
+  against such a class is `false`.
+- A subclass override decorated with a forwarding wrapper such as `func(any
+  ...args)` now replaces the parent method on the evaluator instead of failing
+  with `ambiguous overload`, matching the VM.
+- A module's decorators now run once per declaration on the VM; calls into the
+  module from other modules, async tasks and concurrent request handlers reuse
+  the decorated results instead of running the decorators again.
+- `reflect.class` given a value that is not a class, instance or name string
+  now raises `reflect.class expects class, instance, or name string, got
+  <type>` on both runtimes.
+- A decorated top-level function used as a value now calls the decorated
+  function on the VM, matching the evaluator.
+- a method of a generic class whose parameter or return type names a generic
+  class through an import alias, such as `bx.Box<T>`, now accepts the matching
+  instance once `T` is bound, on both backends. A same-named class from
+  another module is still rejected.
+- a class value from the entry file passed to a parent constructor, a parent
+  method or a decorated function in another module keeps its identity.
+  `reflect.fields` and decorator reflection there now see the right class.
+- Calling an inherited overload through a parent-typed variable or parameter
+  no longer fails with a TypeError on the VM, and `geblang check` no longer
+  reports "no matching overload" for a call an inherited overload accepts.
+  Inherited overload errors name the receiver's class on both runtimes.
+- On the VM, an imported class that extends a class from another module now
+  inherits default methods from a cross-module interface it implements.
+- Implementing an imported class or extending an imported interface, directly
+  or through an alias, raises "is not an interface" / "is not a class" on the
+  VM as it did on the evaluator, and `geblang check` reports it statically.
+- On the evaluator, calling methods on a raw generic instance no longer binds
+  its type parameter; `reflect.typeBindings` stays `{}` as on the VM.
+- A subclass that renames an inherited type parameter
+  (`class Sub<X> extends Box<X>`) leaves the parent's parameter unbound when
+  created raw and binds it through every level when given type arguments.
+- A class or interface whose `extends` chain loops back on itself, including
+  through a type alias, is rejected before the program runs with
+  `inheritance cycle: A -> B -> A`. Previously the VM and `geblang check` could
+  hang.
+- Errors and stack frames raised inside an interface default method inherited
+  from another module name the implementing class rather than the interface.
+- Interface defaults reach classes across chains of several modules (a class
+  extending an imported class that implements an interface from a third
+  module) on the VM, through method calls, named arguments, method values and
+  `reflect.method`. A class's own interface defaults take precedence over a
+  method on an imported parent class.
+- Method values of inherited interface defaults (`let f = obj.method;`) work on
+  the VM.
+- Fields from imported interfaces are type-checked on write and listed by
+  `reflect.fields` on the VM.
+- On the evaluator, errors and stack frames from enum methods and the
+  interface defaults an enum inherits name the enum (`Mode.typed`).
+- On the evaluator, a class extending one declared later in the module no
+  longer runs the later class's static initialisers and method decorators
+  early; they run in source order, as on the VM.
+- On the evaluator, `extends` and `implements` clauses may name a type alias
+  of a class or interface declared later in the module.
+- Fields an interface declares, directly, through interface `extends` or from
+  an imported interface, can be assigned from outside the class, including
+  compound assignment. Writes are type-checked at run time and by
+  `geblang check`.
+- Enums can call default methods of imported interfaces and their ancestors
+  from any module, with named arguments; stack frames inside the default name
+  the enum. `reflect.method(variant, name)` returns the method bound to that
+  variant.
+- Reading a method off an enum variant without calling it
+  (`let f = Status.Active.describe;`) gives a function bound to that variant,
+  for own methods and inherited interface defaults.
+- On the VM, calling a method on an enum variant declared in the main script
+  from inside an imported module no longer runs the wrong function.
+- `v instanceof A & B` and an intersection alias are true when the value
+  satisfies every member, including nullable aliases, mixed unions and imported
+  aliases. Match type patterns agree, and `geblang check` no longer reports a
+  false error after narrowing to an intersection.
+- `geblang check` resolves a generic class's type arguments through `extends`
+  clauses, so `Box<int> b = Pair<string, int>()` with
+  `class Pair<A, B> extends Box<B>` is accepted and `Box<string>` is rejected.
+- `clone.deep` of an interface keeps its source location, default methods and
+  fields.
+- `geblang build --native` (experimental): type aliases used as generic type
+  arguments (`list<Id>`, `dict<Name, Id>`, `Id[]`) are resolved; an alias of a
+  union or intersection used as a type argument reports a diagnostic instead of
+  failing in the Go build.
+- Static initialisers can refer to their own class by name on both runtimes:
+  earlier statics are visible, literal statics hold their value from the
+  start, and computed statics read as null until their initialiser runs.
+- A field decorator that cannot accept its arguments, or throws, raises its
+  own error and error type on both runtimes, with a single stack frame.
+- `reflect.function("name")` and `reflect.method(Class, name)` are callable on
+  the VM, and `reflect.function(value)` accepts user functions there.
+- An enum value can be cast to an interface it implements, including a parent
+  interface, on both runtimes, and a default returning `list<T>` works on
+  enums.
+- `geblang check` no longer rejects a class whose local interface extends an
+  imported generic interface as unrelated to that interface.
+- Diagnostics for expressions inside `${...}` interpolation point at their real
+  source column.
+- `geblang build --native` (experimental): list and dict literals take the
+  declared element type, so `list<any> xs = [1, 2]`, `list<int | float>` and
+  union aliases such as `list<Num>` build and run, including nested literals,
+  arguments, returns, assignments and field defaults.
+- Collection element checks honour generic interface arguments:
+  `list<Holder<int>>` (and dict, set, `T[]` and nested shapes) accepts
+  classes, subclasses, extending-interface implementers and enums that bind
+  `int`, rejects ones that bind another argument, and accepts raw implementers.
+- A generic interface imported with `from ... import` (plain or aliased) is no
+  longer wrongly rejected by the VM's compile-time argument, return, field and
+  declaration checks.
+- `reflect.location` works on cached modules and built binaries; it returned
+  null there for functions and classes reached by name.
+- Calling a method from `reflect.method` or `reflect.staticMethod` with bad
+  arguments raises the same errors as calling the method value: a
+  per-parameter `TypeError`, `Class.m missing argument x`, or
+  `Class.m expects at most N arguments, got M`.
+- `geblang build --native` (experimental): an existing typed list or dict can
+  be passed where a wider element type such as `list<any>` or
+  `dict<string, any>` is declared, as an argument or a typed local's initial
+  value, when the receiving name is only read. Other such uses get a build
+  diagnostic instead of a Go compile failure.
+- Negative number decorator arguments such as `@range(-1, 5)` work on the
+  evaluator as well as the VM.
+- A call that both omits a required argument and passes a mistyped one,
+  including a field decorator write or a call through `any`, reports the
+  missing argument on both runtimes.
+- Generic interfaces imported with `from m import Holder as RH` keep their
+  type arguments: `RH<int>` rejects a class implementing `RH<string>` on the
+  VM, and `instanceof RH<string>` and `match` cases on aliased generic
+  interfaces match on both runtimes.
+- Zero-argument `dir()` in a script runs on the evaluator fallback and is
+  reported by `geblang check` as a `vm-unsupported` warning instead of a
+  compile error.
+- An enum implementing a generic interface with default methods no longer
+  fails with an unbound `list<T>` return error on the evaluator fallback path.
+- `geblang build --native` (experimental): static fields are supported,
+  including reads, writes and compound assignment from methods, static
+  methods, functions, closures and other modules, inherited statics, and the
+  interpreter's declaration order. List mutation through a parameter or a call
+  result, negative list indexes, and arguments to functions in other modules
+  build. Forms the native build cannot reproduce faithfully are build
+  diagnostics.
+- Reading, assigning or calling a static member through an instance gives the
+  same error on both runtimes, naming the form to use:
+  `Config.level is a static field; read it as Config.level`.
+- `list.removeAt` with an out-of-range index reports `list index out of range`
+  on both runtimes, and non-int index errors from `removeAt` and `insert` read
+  `index must be int, got <type>`.
+- `geblang check` reports a line and column for every semantic error,
+  including reassignment type mismatches, duplicate overloads, missing
+  interface methods and failed generic constraints.
+- `geblang build --native` (experimental): a missing typed dict key reads as
+  null, and classes, interfaces and enums imported from another module build.
+- On the VM, static field writes are no longer lost when the writing code runs
+  through a decorated member, a generator or async method, a deferred call, a
+  callback run by a native function such as `list.map`, or, across modules,
+  through named arguments or a `parent()` constructor or method chain.
+- On the VM, `assertThrows` and `assertThrowsOf` run their callable when the
+  test class extends a `test.Test` subclass imported from another module.
+- Calling a method that a built-in type does not have reports
+  `unknown method TYPE.NAME` on both runtimes whatever the argument count, and
+  reading a missing member of a built-in value as a field reports
+  `TYPE has no field NAME`.
+- On the evaluator, calling an overloaded enum method positionally selects the
+  matching overload.
+- Values returned by `reflect.method` accept named arguments for overloaded
+  methods and can be passed to native callbacks such as `list.map`.
+- Static method calls on a subclass find overloads it inherits from a parent
+  class declared in another module.
+- `toString()` works on lists, dicts, sets and ranges on both runtimes and
+  returns the same text as `as string`.
+- `string.matchesRegex`, `splitRegex` and `replaceRegex`, `list.concat`,
+  `list.chunk` and `list.windowed` raise the same method-named argument errors
+  on both runtimes (for example `string.matchesRegex expects a string
+  pattern`).
+- A static call that matches no overload, where some overloads come from a
+  parent class in another module, raises `no matching overload for
+  Class.name` on both runtimes, and `reflect.staticMethod` of an overloaded
+  static renders as `<func name>` on both.
+- `++` and `--` on a decimal or float variable work on the evaluator, and
+  `geblang fmt` keeps the space in `- -x`.
+- On the VM, writes a module's own functions made to that module's globals are
+  no longer lost between calls (string-literal appends such as
+  `label += "b"`, and `++`/`--` used as a statement).
+- On the evaluator, `from m import items` no longer freezes the module's own
+  list or instance, so the module's later mutations work.
+- Reading, writing, compound-assigning or incrementing an instance field that
+  does not exist raises `C has no field x` on both runtimes.
+- When no inherited static overload accepts the arguments, the error names the
+  class the call went through (`no matching overload for B.s`), including
+  through a class held in `any`, static method values and
+  `reflect.staticMethod`.
+- On the VM, reading a name after writing it through `__set` calls `__get`
+  instead of failing with `has no field`.
+- A method decorator that returns a bound method value keeps that method's own
+  receiver as `this`, and the decorated method's body still sees the instance
+  it was called on, on both runtimes.
+- Overloaded static methods inherited from a class in another module work
+  through every call form on a local subclass (direct, through `any`, named
+  arguments, spread, static method values and `reflect.staticMethod`); a
+  failed selection names the class the call was made on, once, with the
+  method's declared case.
+- Functions, methods and closures may refer to names bound by a top-level
+  destructuring declared later in the file, as with a plain `let`.
+- A method decorator that returns a bound method value passes the decorated
+  call's instance to the original method body when the wrapper is async or a
+  generator, or calls the body from an async function or generator it starts,
+  including across modules.
+- A named-argument static call that neither a class's own overload nor one
+  inherited from a class in another module accepts reports
+  `no matching overload for <Class>.<method>` on the VM, as on the evaluator.
+- Awaiting an async function or method whose decorator returns an async
+  wrapper (a bound method, closure, nested function or static method, from any
+  module) gives the wrapper's final value on the VM instead of a nested Task.
+- Calling a `reflect.method` value of an async method returns a single Task on
+  the evaluator, so awaiting it gives the method's value.
+- A named-argument call to a static method compiles and runs when only an
+  overload inherited from a class in another module accepts the names.
+- Inside the wrapper of a decorated nested async function, `next(x)` returns
+  the body's value on the VM instead of a Task.
+- Assigning an overloaded decorated async function's call to a `Task` variable
+  no longer reports "no matching overload" on the evaluator.
+- On the evaluator, calling a generator or async enum method no longer gives
+  its variant as `this` to the next call, such as a bound method value.
+- `reflect.function` accepts a method reflected with `reflect.method` on the
+  VM, as on the evaluator, and rejects any other value with
+  `reflect.function expects function, got <type>` on both runtimes.
+- A module imported under two names (`import shapes; import shapes as geo;`)
+  names itself in call errors the way the call was written, on both runtimes.
+- Async methods with two or more stacked decorators imported from other
+  modules keep their receiver on the VM instead of failing with
+  `method receiver is not available`.
+- On the evaluator, `reflect.method` and `reflect.staticMethod` values of a
+  decorated method call through the decorator chain like a direct call, and
+  `reflect.parameters` and `reflect.returnType` report the declared signature.
+- A wrong argument type passed to a decorated method, static or enum method
+  raises a `TypeError` naming the member (`C.two expects string for parameter
+  'label', got int`) on both runtimes.
+- On the VM, a method call compiled before a subclass declared later in the
+  same file that overrides the method ran the base class method instead of
+  the override. This had been the case since 1.0.4.
+- A method, static or constructor call compiled before a later overload in the
+  same class body picked the wrong overload on the VM, or failed with a type
+  error; an integer literal passed to a method where a subclass declared later
+  adds an int overload now selects that overload.
+- Constructors, static methods and parent methods declared after the code that
+  calls them, including calls with named arguments, compile and select the
+  right overload on both runtimes, and calling a generic function before its
+  declaration no longer fails with `expects T`.
+- A class named like a built-in type in another case, such as `Set` or
+  `List`, is accepted as a parameter, return, field, collection element and
+  cast type on the VM.
+- A method wrapped by an async decorator from another module, called by many
+  tasks at once, no longer sometimes runs against another task's instance, and
+  the related data race is fixed.
+- A decorated method's original body kept by an imported decorator and later
+  called from an async task with no receiver no longer picks up the receiver
+  of an unrelated decorated call, and a cross-module function reached through a
+  callback from an async task no longer runs with another call's state.
+- On the VM, an integer literal passed to a float or decimal parameter widens
+  when a module calls a method on an instance of an importing module's
+  subclass, an inherited interface default, or a static method inherited from
+  another module, and named arguments to such methods bind by name instead of
+  by position.
+- `reflect.methods` and `dir` on the VM list the interface defaults a class,
+  instance or enum adopts, including defaults from interfaces in other modules.
+- On the VM, a function or closure handed out during a decorated method call
+  and later called from an async task no longer runs with that method call's
+  receiver.
+- On the VM, a decorated method's original body kept by a decorator and called
+  from inside an unrelated decorated method's call no longer runs with that
+  other call's instance as `this`; it throws for want of a receiver, as on the
+  evaluator. A decorated method called from inside another decorated method's
+  call runs its original body with its own instance.
+- Calling a missing method on a class that extends `test.Test` reports
+  `unknown method Class.name` on the VM instead of `unknown class Test`, and a
+  missing method called with named arguments reports `unknown method` on the
+  evaluator too.
+- A call that reaches `__call` or `__callStatic` with named arguments raises
+  the same error on both runtimes:
+  `X.name is handled by __call, which does not accept named arguments`.
+  Previously the VM dropped the names from a static call.
+- A callable decorator on a constructor wraps construction on the VM as it
+  already did on the evaluator: the wrapper receives the bound arguments,
+  calling the original runs the constructor body, and construction still
+  returns the instance. The automatic parent constructor runs before the
+  wrapper, and a decorated constructor that calls `parent(...)` itself no
+  longer also runs the parent's no-argument constructor on the evaluator.
+- Editor completion and hover show the correct result types for
+  `reflect.methods`, `reflect.staticMethods`, `reflect.interfaces`,
+  `reflect.interfaceParents` and `reflect.parent`, and `reflect.exports` as
+  taking a module value.
+- A class's own `__call` no longer shadows a method inherited from an imported
+  parent class or an imported interface default on the VM.
+- An integer literal passed to a function value now widens to a `float` or
+  `decimal` parameter on the VM, as a direct call does, including imported
+  functions and overload sets held in variables.
+- A module-global assignment made before a throw is kept on the VM however the
+  call was dispatched.
+- Interface defaults and methods inherited from imported parents can be called
+  from async tasks and generators on the VM.
+- A parent constructor reached through `parent(...)` runs its own automatic
+  parent constructor on the evaluator, as on the VM; a user-defined error
+  subclass also runs its parent's no-argument constructor.
+- Decorated constructor overloads are chosen by their declared signature on
+  the evaluator (also in `parseAs`), so they are no longer reported as
+  ambiguous and a decorated constructor that needs arguments is skipped by the
+  automatic parent search.
+- Reading and writing class static fields from concurrent tasks is no longer
+  a data race on the evaluator. A read-modify-write such as `+= 1` is still not
+  atomic.
+- An interface default method inherited from another module runs in that
+  module's scope on the evaluator, as on the VM: it reads and writes that
+  module's globals and calls its functions and imports.
+- Fixed a data race when the main script defined or decorated classes while
+  other threads were calling its functions, for example from server handlers.
+- An error class that declares no constructor runs the nearest ancestor
+  constructor that takes no arguments, on both runtimes, and keeps the fields
+  its ancestors declare. Its optional message (positional or `message:`)
+  replaces one the ancestor set with `parent(msg)`, also when the class is
+  constructed from another module on the VM.
+- A class that extends an error class from another module, directly or
+  through several modules, is an error class on the VM too: it can be thrown,
+  caught by any ancestor and checked with `instanceof`, and keeps inherited
+  fields and messages.
+- An error class without its own constructor accepts the optional message,
+  positionally or as `message:`, even when it or an ancestor declares fields.
+- Passing more than one argument to an error class without its own
+  constructor raises `X expects zero or one argument` on both runtimes; the
+  evaluator used to ignore the extra arguments.
+
 ## 1.47.1
 
 ### Added
@@ -347,780 +1241,5 @@
   enum variant where another type is expected is reported before the program
   runs.
 
-## 1.46.0
-
-### Added
-
-- Inside generic code a type parameter can be used anywhere a class reference
-  is accepted: `json.parseAs(body, T)` (and the yaml, toml and xml forms),
-  `T(...)`, `reflect` functions, equality and dict keys. A binding to a generic
-  class keeps its type arguments, so `T` bound to `Box<int>` builds and checks a
-  `Box<int>`. A collection, union, nullable or missing binding raises a
-  `TypeError` naming `T`.
-- `geblang check` reports a call that can never bind a type parameter the
-  function uses as a value, such as `make()` for `func make<T>(): T { return T(); }`.
-- `sys.appInfo()` returns the application's `name` and `version`, the Geblang
-  `runtime` version, and the bundled dependency `packages`. A built binary
-  reports its own manifest; otherwise name and version come from the nearest
-  `geblang.yaml`.
-- The `web.session` stores take an optional `cookieName` (default `geb_sid`)
-  for the session-id cookie, on both the factory functions and the store
-  classes, and expose it as `store.cookieName`.
-
-### Changed
-
-- A built binary whose `main` takes arguments passes every argument to the
-  application, including `--help`, `--version` and `--`, so an application's
-  own options no longer need `-- --help`. The runtime's flags are
-  `--geblang-help`, `--geblang-version` and `--geblang-notices`, recognised as
-  the first argument. A binary whose `main` takes no arguments still answers
-  `--help`, `-h`, `--version` and `--notices`.
-
-### Fixed
-
-- `reflect.className` returns an interface's declared name (it returned
-  `"interface"`), and `reflect.location` returns an interface's
-  `{module, line, column}` (it returned `null`), for local and imported
-  interfaces on both runtimes. Older bytecode caches are rebuilt.
-- Errors escaping a catch body on the VM run its finally block, including
-  rethrows and failures from called code. Older bytecode caches are rebuilt.
-
-- On the bytecode VM, explicit type arguments on a generic function with no
-  parameters (`make<User>()`) are now bound inside the function; before, `T`
-  was left unbound there and the arguments carried over into the next call,
-  where they could bind the wrong type.
-- A call with explicit type arguments is a complete operand for prefix
-  operators, `await`, and arithmetic, shift and comparison operators:
-  `await load<User>()`, `-f<int>(x)` and `1 + f<int>(x)` parse as calls. Before,
-  `await` rejected them and the other operators read the `<` as a comparison.
-- Calling a value that is not callable raises `x is not callable`, naming the
-  callee, on both backends and for deferred calls too. The bytecode VM used to
-  report `unknown method int.__invoke`, and a deferred call on the evaluator
-  named the callee `<precomputed>`.
-- When an exported `main` raises an uncaught error, the trace's `<top level>`
-  frame shows the line `main` is declared on, under `geblang run` and in built
-  binaries alike. Before, it showed a line from runtime-generated code that
-  differed between the two.
-
-### Documentation
-
-- Reference signatures with optional arguments are listed as separate typed
-  forms, such as `trim()` and `trim(string chars)`, instead of the `[chars]`
-  bracket notation, which read like a list argument.
-
-## 1.45.0
-
-### Added
-
-- `test.patch(classOrObject, methodName, replacement)` replaces an instance
-  method for the current `@test` method. Patching a class covers every instance
-  and inheriting subclass; patching one object covers only that object. The
-  replacement receives the receiver followed by the call's arguments and runs
-  for every call form, across modules, in place of the whole method including
-  its decorators. Patches roll back after each test method;
-  `test.restore(classOrObject, methodName)` removes one early and
-  `test.restoreAll()` clears them with the mocks.
-
-### Changed
-
-- Faster starts with a warm bytecode cache. A cached imported module now
-  loads without its source being parsed: the cache entry stores its resolved
-  type signatures, its exported type aliases and fingerprints of the modules it
-  read aliases from, and editing any of those files still invalidates it. Type
-  aliases are read once per process rather than once per importing module, and
-  stdlib directory listings are reused. A program that loads a 79-module web
-  framework starts in about 0.07s instead of 0.17s. Binaries built with
-  `geblang build` get the same parse-free loading from their bundled bytecode,
-  and start about twice as fast. Existing cache entries are rebuilt on the
-  first run after upgrading.
-
-### Fixed
-
-- On the bytecode VM, assigning to a field the class does not declare, or to a
-  method, was silently accepted: an undeclared name became an ad-hoc field and
-  a method kept its original body. It now throws `RuntimeError`
-  (`unknown field Class.name`) as the evaluator always has. Classes with
-  `__set` still receive undeclared writes.
-- `geblang check` reports assignments to undeclared fields and to methods when
-  the receiver's class is known (`Svc has no field nope`,
-  `Svc.greet is a method and cannot be assigned`), including members inherited
-  from a parent class in another module.
-
-### Documentation
-
-- The classes chapter explains that instances only have declared fields, how
-  to design classes so behaviour can be swapped (interfaces, subclasses,
-  `callable` fields), and when tests should use `test.patch` instead.
-
-## 1.44.0
-
-### Added
-
-- Decorator arguments can name a class, interface or enum (bare, qualified or
-  from-imported) or be a function literal or arrow function:
-  `@Route(schema: User, retry: (int n) => n * 1000)`. Reflection returns the
-  type value or callable, and behavioural decorators receive it as an argument.
-  They resolve in the declaring module and are allowed on module-level
-  declarations and their members.
-- `Connection.queryOne(sql, args...)` runs a query and returns its first row, or
-  `null`, closing the cursor before it returns.
-- String validation predicates: `isDigits()`, `isAlpha()`, `isAlphanumeric()`,
-  `isLower()`, `isUpper()`, `isAscii()` (ASCII-only character classes),
-  `isHex()`, `isUuid()`, `isEmail()`, `isUrl()` (absolute, with scheme and
-  host) and `isUtf8()`. All but `isUtf8()` are `false` for the empty string.
-- `b.isUtf8()` on `bytes` reports whether `toString()` would succeed.
-- String layout helpers: `words()`, `snakeCase()`, `camelCase()`, `kebabCase()`,
-  `slugify()`, `center(width[, pad])` and `wrap(width)`.
-- `isBetween(lo, hi)` on `int`, `float` and `decimal`; `gcd`, `lcm`, `digits`,
-  `isPowerOfTwo` and `bitCount` on `int`; `isCloseTo(other, relTol, absTol)` on
-  `float`.
-- `b.startsWith`, `b.endsWith` and `b.indexOf` on `bytes`, taking bytes or one
-  byte value like `b.contains`.
-- Set comparisons `isSubsetOf`, `isSupersetOf`, `isDisjointFrom` and
-  `symmetricDifference`, and set `filter`, `map`, `any` and `all`.
-- Dict `filter`, `any` and `all` (callbacks take key and value), `mapValues`,
-  `pick`, `omit` and `invert`.
-- Named arguments on methods of strings, numbers, lists, dicts, sets, bytes and
-  ranges, and on methods of native classes such as `db.Connection`, bound by the
-  documented parameter names: `s.padStart(width: 5, pad: "0")`. On a receiver
-  whose type is known at compile time the call compiles to a plain positional
-  call. Several built-in method parameters were renamed for consistency before
-  becoming nameable: `pad`, `needle`, `count`, `key`, `target`, `transform` and
-  `combine`.
-- A named argument that skips an optional parameter of a native function or
-  built-in method fills it with its documented default
-  (`datetime.make(2024, 1, 2, second: 5)`); this was a "missing argument" error.
-- `process.run(cmd, args, opts)` accepts the documented options dict with `cwd`,
-  `env` and `timeoutMs`.
-
-### Fixed
-
-- `list.sort(null)`, `list.sorted(null)` and `collections.sorted(xs, null)` sort
-  in natural order; a `null` comparator threw "value is not callable".
-- `db.begin(conn, null)` and `Connection.begin(null)` start a transaction without
-  a deadline; a `null` timeout was rejected.
-- `stats.chiSquareTest(observed, [])` treats an empty expected list as uniform,
-  the same as leaving it out.
-- On the VM, a deferred method call on a list, string or other built-in value
-  ignored argument names and passed the values in source order.
-- Editor hover no longer shows `toDecimal(places = 0)`; leaving `places` out keeps
-  full precision, while `0` rounds to a whole number.
-
-- `s.padStart(n)` and `s.padEnd(n)` return a string longer than `n` unchanged;
-  they had cut it to `n` characters. A multi-character pad now repeats from its
-  first character (`"x".padStart(4, "ab")` is `"abax"`), and a pad containing
-  non-ASCII characters no longer produces invalid text on the VM or a
-  different result on the evaluator.
-- Reflection from imported code resolves entry-script decorator arguments and
-  interface metadata in the entry script, including inherited methods.
-- `Rows.first()`, `get(i)` and `isEmpty()` on a cursor that has not been stepped
-  now read the whole result and close the cursor, returning the connection to
-  the pool. Before, the cursor stayed open, so a later statement on an in-memory
-  SQLite database (one connection) waited forever.
-- The editor catalog types `sys.getenv` as `?string`; it returns `null` for an
-  unset variable.
-- The editor catalog types `db.migrate` and `Connection.migrate` as taking a
-  list of `{id, sql}` dicts and returning the applied and skipped ids; it listed
-  a `list<string>` argument and a `void` result. The database reference now
-  documents migrations.
-- `geblang fmt` keeps a dict, list or argument list broken across lines when one
-  of its entries is a closure with a multi-line body; it had pulled the entries
-  up onto the opening line. Closure bodies and broken arguments inside a broken
-  method chain segment are now indented one level past the segment.
-- `geblang fmt` keeps a collection that was broken across lines in an
-  assignment statement (`x = {...}`, `out["k"] = [...]`, `y += [...]`) broken,
-  and breaks an over-wide assigned call or collection, as it already did for
-  `let` and `return`; it had joined them onto one line. An over-wide call with
-  no arguments is no longer split as `trim(` and `)` on separate lines.
-- `geblang fmt` keeps a list, dict or set broken across lines when it sits
-  inside a cast (`{...} as dict<string, any>`), an operator such as `??` or
-  `&&`, a ternary branch, or before a method call (`[...].length()`); it had
-  joined them onto one line.
-- `geblang install <url>` adds or replaces only that dependency in
-  `geblang.yaml`. It had rewritten the whole file, dropping comments and keys it
-  did not recognise and adding empty `workspace`, `package` and `permissions`
-  blocks.
-- An enum used as a value now equals itself under `==`, `is` and
-  `assertEquals`, and equals the `typeof` of its variants. It compared unequal
-  to itself on both runtimes.
-- On the VM, `reflect.method(SomeClass, name)` finds a method inherited from a
-  parent class in another module; it returned `null`. On the evaluator,
-  `reflect.staticMethod` finds an inherited static method; it returned `null`.
-- Field, parameter, constructor and interface reflection report invalid
-  decorator arguments instead of silently omitting them. Interface parameter
-  decorator references resolve in their declaring module.
-
-### Documentation
-
-- The database reference has a pool sizing and concurrency guide: what holds a
-  connection, pool defaults, sizing `maxOpenConns` from the database's limits,
-  deadlines that include the pool wait, reading `stats()` and SQLite limits.
-  The HTTP reference explains how server concurrency limits and queues relate
-  to database pools.
-
-## 1.43.0
-
-### Added
-
-- Generator comprehensions: `(x * 2 for x in xs if x > 0)` builds a lazy
-  `generator` with the same `for` and `if` clauses as list comprehensions. The
-  first source is evaluated, and checked to be iterable, where the
-  comprehension is written; later sources, filters and the body run as values
-  are read.
-- Arrow functions: `(int n) => n * 2`, `(a, b) => { ... }`, `() => value` and
-  `async (int n) => ...`. A parameter may leave out its type when the arrow is
-  passed to a callback method of a list with a known element type (`map`,
-  `filter`, `sortBy`, `reduce` and the rest); the type is filled in before the
-  program runs and checked at run time. Elsewhere an untyped parameter is an
-  error naming the parameter. In the REPL, variables from earlier lines keep
-  their declared or inferred types for this.
-- `trim`, `trimStart` and `trimEnd` take an optional set of characters to
-  remove instead of whitespace: `"/docs/api/".trim("/")` is `"docs/api"`.
-- `upper(n)` and `lower(n)` change the case of the first `n` characters, or the
-  last `-n` when `n` is negative: `"geblang".upper(1)` is `"Geblang"`.
-- `geblang check` reports a built-in method called with an argument count it
-  does not accept, such as `text.substring()` or `xs.length(1)`, when the
-  receiver's type is known.
-- `geblang check` warns (`discarded-task`) when `async.sleep`, `async.all`,
-  `async.race` or `async.timeout` is called without `await`, which silently
-  does not wait.
-
-### Changed
-
-- Decimals print in a shorter default form: up to 10 places with trailing zeros
-  dropped and at least one place kept, so `12.5` prints `12.5` and `7 / 7`
-  prints `1.0` instead of `12.5000000000` and `1.0000000000`. This applies to
-  printing, interpolation, `as string`, `toString()`, JSON, YAML, TOML,
-  MessagePack and CSV output. `toString(n)` and `format(n)` still give exactly
-  `n` places, and `secureRandom` draws are unaffected.
-- A generator declared `generator<T>` or `iterable<T>` checks every value it
-  yields against `T`. A mismatch raises a `TypeError` such as `words expects
-  string yield, got int` when the value is produced, and `geblang check`
-  reports mismatches it can see statically. An `int` literal yielded from a
-  `generator<float>` or `generator<decimal>` widens, as it does for `return`.
-  Previously yields were not checked at all.
-- A predicate passed to `filter`, `find`, `findLast`, `any`, `all`, `count`,
-  `partition`, `takeWhile`, `dropWhile`, `indexBy`, a callable `search`, or
-  `collections.lazyFilter` must return `bool`; any other result raises a
-  `TypeError` naming the method. Previously the two runtimes treated such
-  results differently (`all` could return `true` on one and `false` on the
-  other).
-- A built binary's `--version` (and the header of `--help`) lists the app's
-  name and version, then the Geblang runtime version and each bundled
-  dependency package with its version, one per line. `--help` notes that
-  `-- --help` shows the application's own options.
-- `geblang fmt` keeps a function literal on one line only when its body is a
-  single `return` that fits the width; any other body is expanded onto its own
-  lines, like `if`, loop and function bodies.
-- `geblang fmt` keeps columns the author aligned: consecutive declarations,
-  assignments, match arms, enum backing values, and the values of a multi-line
-  dict or named-argument list that were lined up stay lined up, with the
-  padding recomputed so the result is the same on every run. Other extra
-  spacing is still reduced to one space.
-- `geblang fmt` keeps the spacing before an end-of-line comment, so comments
-  aligned in a column stay aligned (`--clean` still uses one space).
-- `geblang fmt` leaves a field decorator on the field's line when it was
-  written there (`@immutable string id;`).
-- `geblang fmt` keeps a call's leading arguments on the call line when only
-  the last argument is a multi-line collection (`f(a, {` ... `});`) instead of
-  putting every argument on its own line.
-- `geblang fmt` writes an empty class or interface body as `{}` instead of
-  splitting it over two lines.
-
-### Fixed
-
-- Declaring a function, variable, parameter or loop variable named `embed` is
-  reported as a load error, since the name is reserved for the compile-time
-  builtin. A function named `embed` used to be accepted while every call to it
-  went to the builtin instead.
-- `instanceof` honours nullable element types: a `list<?int>` holding `null`
-  satisfies `instanceof list<?int>` and no longer satisfies `instanceof
-  list<int>`, the reverse of before. The same applies to sets and dict values.
-- A class, interface or enum that extends or implements a module-qualified
-  type (`extends test.Test`, `implements rag.Embedder`) without importing the
-  module is reported by `geblang check` and both runtimes. The VM used to
-  accept it while the evaluator failed with "parent class is not declared".
-- A call to a built-in module function with the wrong number of arguments is
-  now rejected before the program runs on both runtimes and by `geblang
-  check`; previously only the VM rejected it. Several built-in signatures were
-  corrected so that every argument count the function accepts is allowed:
-  `random.next`, `random.float`, `random.bool`, `random.choice` and
-  `random.shuffle` take an optional generator first, `watch.wait(path,
-  timeoutMs)` no longer needs a snapshot argument, `collections.range(end)`
-  starts at 0, `cli.password()` and `cli.secret()` take an optional prompt,
-  and `errors.new(class)` takes an optional message. `profiler.delta` rejects
-  extra arguments.
-- A local variable typed with a union alias (`type Id = int | string;
-  Id x = 5;`) accepts any branch of the union; `geblang check` and both
-  runtimes rejected it with "cannot assign int to Id x". Reassigning a
-  union-typed local or parameter is now also checked by `geblang check`.
-- List, set and dict comprehensions iterate classes that implement `__iter` or
-  `__next`/`__done` on the evaluator (`--disable-vm`) too; they failed with
-  "comprehension cannot iterate over". On the VM, a module can iterate an
-  instance of a caller-defined subclass that inherits `__iter` from one of the
-  module's classes; it failed with "unknown class".
-- An `iterable<T>` parameter, return type or variable accepts anything a
-  `for-in` loop accepts: lists, sets, ranges, dicts, strings, streams and
-  classes with `__iter` or `__next`/`__done`, as well as generators.
-  Previously it accepted only generators, and the VM reported the type as
-  `generator<T>`. Elements of an eager collection are checked against `T`.
-- A runtime error inside a generator body, such as a division by zero, reaches
-  the consumer's `catch` with its own message on `geblang run` and in built
-  binaries. Previously `e.message` held the whole rendered report, starting
-  "uncaught RuntimeError:" and followed by a stack trace.
-- A bare `return;` inside a generator ends it early instead of failing
-  `geblang check`, `run` and `test` with "cannot return null". Returning a
-  value from a generator is reported as an error, since the value was
-  silently dropped.
-- A function whose only `yield` is inside a `with` block is now a generator
-  on the evaluator (`--disable-vm`) too, and a `yield` inside a `select` case
-  or `default` makes a function a generator on both runtimes. Previously these
-  failed with "yield can only be used inside a generator function".
-- A generator that iterates another generator (a function, method, static
-  method, interface default, closure or recursive call) now gets that
-  generator's values on `geblang run` and in built binaries. Previously the
-  inner generator's values were yielded straight out of the outer one, and the
-  loop then failed with `null is not iterable`.
-- `difference`, `intersection`, `differenceBy`, `intersectionBy`,
-  `frequencies` and `mode` treat values of different types as different:
-  `["1"].difference([1])` keeps `"1"`, where it used to match the int `1`.
-- A closure created inside a comprehension, such as
-  `[async.run(() => work(n)) for n in xs]`, captures the item it was created
-  for on the VM, as on the evaluator. The VM gave every closure the last item.
-- `geblang check` reports arguments passed to a class that declares no
-  constructor (`class Money { int cents = 0; }` then `Money(5)`), which both
-  runtimes reject.
-- `geblang check` reports a wrong argument count on a method, imported
-  function or imported constructor call even when an argument is typed `any`,
-  and on assertions inherited from `test.Test` (such as
-  `this.assertTrue(ok, "message")`). A test class's own helper methods are now
-  checked too; previously extending `test.Test` switched these checks off.
-- `list.clear(...)` rejects arguments, like `dict.clear`; it used to ignore
-  them.
-- The manual and editor hover describe `containsBy(value, keyFn)` and
-  `indexBy(predicate)` (index of the first match, or `-1`) as they behave, and
-  no longer list `take`, `lazyMap` and `lazyFilter` as list methods (they are
-  `collections` functions). Editor signatures also show the optional `end` of
-  `substring` and `slice`, the optional count of `replace` and the precision of
-  `string.toDecimal`, and `topBy` takes the selector before the count.
-- `geblang check` now examines every expression: ternaries, string
-  interpolation, comprehensions, match subjects, guards and arms, `if`,
-  `else if` and `while` conditions, `for` iterables, `with` and `select`
-  statements, casts, `await`, ranges, spreads, pipes, parameter and field
-  defaults, and interface default methods were previously skipped, so a
-  misspelled method there was only caught when the code ran.
-- `async.rate.throttle` measures its window with the monotonic clock, so a
-  wall-clock correction can no longer make a call after the window return the
-  cached result.
-- On the VM, calling a function value stored in another module's exported
-  variable (`export let f = func(...) {...};` then `mod.f(...)`) now works,
-  with positional, named and spread arguments; it previously failed with
-  "is not callable". An exported callable object (`__invoke`) can now be called
-  the same way on the evaluator.
-- `geblang check` now checks the returned expression in a function or function
-  literal that has no declared return type; it was previously skipped.
-- `geblang build --native` now supports `list.sorted(comparator)`, with a
-  less-than or three-way comparator, including arrow functions.
-- `geblang build --native` now builds a function literal that has no return
-  type but returns a value; it previously produced a Go compile error.
-- Web response middleware (`use` / `after`) now also runs on the `404` for a
-  path no route matches, so its headers apply to missing pages and it can
-  replace the response. Previously that `404` skipped all response middleware.
-- A built binary uses only the standard library bundled inside it. It
-  previously also searched `GEBLANG_STDLIB`, the binary's own directory, and
-  the current directory and its parents for a `stdlib` folder, so running it
-  from inside a Geblang checkout could change how its modules resolved.
-- A module in a bundled dependency package keeps its package-qualified name
-  even when it declares a short one (`module i18n;` in package `webkit` is
-  `webkit.i18n`), as it does when run from source. Previously such a module
-  could be rejected at start-up as shadowing a built-in module name.
-- Passing a named argument to a method on a list, string, dict or other
-  built-in value now raises the same error on both runtimes ("named arguments
-  are only supported for Geblang functions and methods"); the VM previously
-  reported a different message.
-- Editor completion and hover now show `list.reduce(fn, initial)` with its
-  arguments in the order the runtimes take them; they previously listed the
-  initial value first.
-- `geblang fmt` no longer deletes a comment inside a function literal that
-  sits in a multi-line list, dict or argument list.
-- `geblang fmt` keeps comments inside multi-line method chains, operator
-  chains, collections, argument lists and match arms next to the code they
-  follow, and keeps a comment after an opening brace on that line. Previously
-  they were moved after the statement or into the body. When statements that
-  shared a line are split, the line's comment stays with the last of them.
-- `geblang fmt` keeps blank lines between comments and between a comment and
-  the code after it, and keeps a comment that ends a class, interface, enum,
-  function or block body inside that body instead of moving it after the
-  closing brace.
-- `geblang fmt` keeps comments between enum variants and after decorators in
-  place.
-- `geblang fmt` keeps parentheses written around any expression, including
-  inside string interpolation. Previously it dropped them around literals,
-  names, calls and other simple expressions, so `(2.5).round()` became
-  `2.5.round()`.
-- `geblang fmt` keeps a method chain the author split across lines when the
-  chain includes index steps (`resp["headers"]["Set-Cookie"]` then
-  `.split(";")[0]` on the next line); it previously flattened such chains.
-- `geblang fmt` keeps a typed static field as written (`static int n = 0;`)
-  instead of rewriting it to `static let int n = 0;`.
-- `geblang fmt` no longer changes the text inside a block comment; spaces in
-  `/* ... */` are kept as written.
-- `geblang fmt` output is now stable when run twice: a call, chain or list
-  element that follows a multi-line function literal is no longer moved onto
-  a new line by the second run.
-
-## 1.42.3
-
-### Fixed
-
-- On the VM, calling a bound method value (`let m = obj.hit; m();`) or a
-  `reflect.method` handle now keeps the method's writes to module globals.
-  Previously the writes were silently lost when the method belonged to the
-  entry script, or to a module whose state was held further up the call (as in
-  a `geblang build` binary), so a counter or cache updated this way never
-  changed. Handlers that run isolated per request still keep their writes
-  per request.
-- On the VM, module-global assignments made inside an async task
-  (`async.run`), an `async func` or async method, or a generator are now kept.
-  Previously every such write was lost, so a counter bumped in a task was
-  unchanged after `await`. Writes land when the task or generator finishes,
-  so they are visible after `await` or once a generator is exhausted.
-- On the VM, a dict spread in a deferred call (`defer f(...opts)`) now works for
-  functions, methods and closures, ignoring keys the callee does not declare,
-  as a direct call does. Previously it failed with "spread argument must be a
-  list" after the function body had run.
-- On the VM, named arguments and dict spreads now reach a method a class
-  inherits from a class in another module (`class Sub extends lib.Base`,
-  `Sub().go(b: 2, a: 1)`), and a dict spread into a function value from
-  another module ignores undeclared keys. Previously these failed with
-  "unknown method" or "has no parameter".
-- On the VM, a spread into `io.println`, `io.print`, `io.stdoutWrite` or
-  `sys.exit` is now checked like any other call. Previously
-  `io.println(...["x"])` printed the list itself and `io.println(...5)` did
-  not fail.
-- A failing deferred call to a built-in function now keeps its error class
-  (an `IOError` stays catchable as `IOError`), has no extra message prefix,
-  and is reported at the `defer` statement's line on both runtimes.
-- `sys.exit(code)` now runs pending deferred calls in every active function,
-  innermost first, before exiting, on both runtimes. Previously the VM ran
-  none, and `defer sys.exit(...)` did nothing on the VM. A deferred call that
-  exits again replaces the code; one that throws replaces the exit with that
-  error.
-- Calling a method value with the wrong arguments now reports the method as
-  `Class.member` on both runtimes, for arity, missing, unknown and repeated
-  arguments, as type mismatches already did. On the VM the argument counts in
-  the message no longer include the bound receiver (`expects at most 2
-  arguments, got 3` instead of `3 ... got 4`).
-- On the VM, spreading arguments into an overloaded function, constructor or
-  static method (`pick(...xs)`, `Point(...opts)`, `Shape.make(...args)`),
-  including one imported from another module or called from a `defer`, now
-  selects the overload once the spread is expanded, as the evaluator does. A
-  dict spread prefers the overload that drops the fewest unknown keys.
-  Previously the VM rejected these calls ("cannot use spread with overloaded
-  function").
-- A spread call to an overloaded function is no longer rejected by type
-  checking when its result is assigned to a typed variable or returned from a
-  typed function (`string r = pick(...xs);`); only the return type is checked
-  there, since the overload is chosen at run time.
-- On the VM, a deferred constructor call (`defer Report(...)`) now works,
-  with positional, named and spread arguments. Previously it failed to compile
-  with "defer: unknown bytecode function".
-- On the VM, calling a class value with the wrong arguments (`let make = Point;
-  make();`) now raises an error whose message is just the failure, instead of
-  one that contained a rendered `uncaught ...` trace.
-
-## 1.42.2
-
-### Added
-
-- `net.ipSet(entries)` returns a thread-safe `net.IpSet` of IPs and CIDR
-  prefixes (`add` with optional expiry, `remove`, `contains`, `size`,
-  `clear`) with near constant-time lookups.
-- New `ipBlocklist` option on `http.serve`, `http.listen` and `net.serve`
-  takes a `net.IpSet` and drops blocked clients when they connect, before TLS
-  or HTTP parsing, and again per request (using the resolved client IP behind
-  `trustedProxies`).
-- `re.set(patterns)` compiles many patterns into one `RegexSet` that scans
-  text once; `match(text)` returns the index of the matching pattern or -1.
-
-### Security
-
-- `net.serve` no longer stops accepting connections after an accept error. A
-  connection flood that exhausted the process's file descriptors used to stop
-  the listener for good; it now backs off and keeps accepting.
-- `net.serve` now closes each connection when its handler returns or throws.
-  Previously a connection stayed open unless the handler closed it, so a
-  client that made the handler throw leaked a file descriptor.
-- Server WebSockets now have keepalive and timeouts. The server pings every 25
-  seconds, a read that sees no message or pong for 60 seconds raises
-  `TimeoutError`, and a send that cannot complete in 10 seconds raises
-  `TimeoutError`. Previously a silent client, or one that stopped reading,
-  held its handler (and any `maxConcurrent` slot) forever. Tune them with the
-  new `webSocketPingIntervalMs`, `webSocketIdleTimeoutMs` and
-  `webSocketWriteTimeoutMs` server options; `0` disables one.
-- A WebSocket handler error is no longer sent to the client as the close
-  reason. The client sees `internal error` and the error is logged to stderr.
-- `http.serve` / `http.listen` now limit request bodies to 10 MiB by default
-  (`maxBodyBytes`; `0` still means unlimited). Previously the default was
-  unlimited and the whole body was buffered in memory.
-- A request now takes its `maxConcurrent` slot after its body has arrived, so
-  slow uploads can no longer occupy every slot.
-- New `writeTimeoutMs` server option (default 60000): a response that makes no
-  progress for that long is abandoned and the connection closed, so a client
-  that stops reading cannot hold a handler and its slot forever.
-- HTTP client calls now time out after 30 seconds by default (`TimeoutError`)
-  and reject response bodies over 64 MiB with `IOError`. Previously a stalled
-  upstream could hang a caller forever and any response size was buffered.
-  Set `timeoutMs` / the new `maxResponseBytes` option on `requestWithOptions`,
-  `http.newClient` or `Client.request` to change them (`0` removes the limit).
-  `requestStream` keeps streaming bodies unlimited; its default timeout covers
-  only connecting and the response headers.
-- `llm` providers accept a `timeoutMs` option for non-streaming calls,
-  defaulting to ten minutes so long generations are not cut off by the new
-  30 second client default.
-- `compress.gunzip`, `archive.zipRead` and `archive.tarGzRead` now stop at
-  256 MiB of decompressed output by default and raise `IOError`, so a small
-  compressed "bomb" cannot exhaust memory. A new optional `maxBytes` argument
-  raises or (with `0`) removes the limit.
-- `StreamResponse.read()` no longer holds a process-wide lock while waiting
-  for data, so a stream stalled on a slow server no longer blocks every other
-  response stream. `close()` from another task ends a blocked `read()` with
-  `IOError`, and a streamed line over 1 MiB raises `IOError`.
-- An internal runtime failure inside an async task, generator, `net.serve`
-  connection, or signal, file-watch or browser callback no longer terminates
-  the whole process. It surfaces as a `RuntimeError` ("internal error: ...")
-  to the code awaiting that task, or is logged for callbacks.
-- `readAll` and `readLines` on socket streams (`net.serve`, `net.dial`,
-  `sockets`) now stop at 64 MiB in total and raise `IOError`, so a peer that
-  never closes cannot exhaust memory. A new optional `maxBytes` argument
-  changes the cap (`0` removes it). Files and other streams are unaffected.
-  The stdout and stderr of an `ssh` session get the same line and total caps.
-- Line reads on network streams (`readLine`, `readLines` and line iteration on
-  `net.serve` / `net.dial` / `sockets` connections) now raise `IOError` for a
-  line over 1 MiB, so a peer that never sends a newline cannot exhaust memory.
-
-### Changed
-
-- Passing an engine-built dict (an HTTP request, a header map) to a
-  `dict<string, any>` parameter no longer rescans its keys on every call, and
-  type checks for built-in types skip the type-alias lookup. Server request
-  handling spends about 40% less time on runtime type checks.
-- Serving a request allocates less: the per-request evaluator no longer builds
-  state it immediately replaces with its parent's, and copied dicts are sized
-  up front (about 7% fewer bytes allocated per request).
-- VM callbacks such as server handlers reuse their worker VMs across garbage
-  collections and share their call sequences, cutting a further 14% of the
-  bytes allocated per request.
-
-### Fixed
-
-- `net.serve` now logs handler errors to stderr. Previously they were
-  silently dropped.
-- Editor completion and hover for `http.Client` and `http.CookieJar` now list
-  the methods that exist. The `Client` entry described methods it does not
-  have (`put`, `delete`, `send`, `close` and others), gave `request` the wrong
-  signature, and omitted `requestAsync`, `fetchAll`, `setTimeout` and others;
-  `CookieJar` listed `cookiesFor` / `setCookie` instead of `cookies` /
-  `setCookies`.
-- An error raised inside a string interpolation (`"${...}"`) now reports the
-  line the expression is on, in uncaught traces, `e.stackTrace()` and debug
-  output. Previously it often reported line 1, and the VM and the evaluator
-  could disagree.
-- Classes returned by native modules, `re.Pattern`, `pcre.Pattern`, and the
-  new `re.RegexSet` and `net.IpSet`, can now be used as type annotations,
-  parameter and return types, and with `instanceof`. Previously an annotation
-  such as `re.Pattern p = re.compile("a")` failed with "re has no exported
-  type Pattern".
-- On the VM, native handles opened while serving a request or connection
-  (`http.serve` / `http.listen` / `net.serve` handlers, WebSocket handlers,
-  and tasks they start) are now closed when the request ends, as they already
-  were on the evaluator. Previously they stayed open until the program
-  exited, so a handler that forgot to close a socket or file leaked it on
-  every request. Open long-lived resources outside the handler. On the VM, a
-  `shareHandler` handler's module-variable writes now become visible to other
-  requests when its call returns.
-- On the VM, network failures raised by native methods (`Client.get`,
-  `Builder.send`, `StreamResponse.read` and similar) are now `IOError` /
-  `TimeoutError` / `TlsError`, as on the evaluator. Previously the VM raised
-  `RuntimeError`, so `catch (IOError e)` missed them.
-- On the VM, a server handler that throws or faults is now logged as one line,
-  `http.serve: handler error: <Class>: <message>`, as on the evaluator and as
-  documented. Previously the VM logged the full rendered trace under a second
-  `RuntimeError` prefix. The `debug` server option renders the same uncaught
-  error on both backends.
-- With `--disable-vm` (and `geblang test --runtime=evaluator`), native handles
-  now work across async tasks the same way as on the VM. Previously a task
-  could not close or use a WebSocket, socket, trace span or other handle that
-  its parent opened (closing a WebSocket from a task left the reader blocked
-  forever), the parent could not use a handle a task opened, and a task's own
-  connection could take the place of the parent's, so `sendText` from a task
-  could deliver the message to the wrong peer.
-- With `--disable-vm`, `metrics` and `trace` calls made inside async tasks and
-  HTTP request handlers now show up in `metrics.snapshot()`,
-  `metrics.toPrometheus()` and `trace.snapshot()`. Previously they were
-  dropped.
-- `geblang test --method name` now runs only the named methods on the VM, the
-  default test runtime. Previously the filter applied only with
-  `--runtime=evaluator`, and the VM ran every test method. The same fix
-  applies to the `methods` option of `test.run`.
-- WebSocket connection failures now always raise `IOError`, as other network
-  failures do. Previously a peer disconnect, a message over the size limit, a
-  failed handshake, use of a closed connection and a second `close()` raised
-  `RuntimeError`, while a read ended by a local `close()` raised `IOError`. Code
-  that caught `RuntimeError` to detect a disconnect should catch `IOError`.
-
-## 1.42.1
-
-### Security
-
-- `http.serve` and `http.listen` now time out slow clients: 10 seconds to
-  send request headers, 60 seconds to send the request body, and 120 seconds
-  idle on a keep-alive connection. Previously there was no limit, so a client
-  that stalled mid-body held a `maxConcurrent` slot indefinitely. A body that
-  times out is answered with 408. Change the limits with the new
-  `readHeaderTimeoutMs`, `readBodyTimeoutMs` and `idleTimeoutMs` options
-  (`0` disables one); raise `readBodyTimeoutMs` for uploads that take longer
-  than a minute. Handler run time, streamed responses, server-sent events and
-  WebSockets are not affected.
-- WebSocket servers now reject a message larger than 1 MiB by default.
-  Previously a client could send a message of any size, which was read into
-  memory in full. An oversize message closes the connection with status 1009
-  and the handler's read raises an error. Change the limit with the new
-  `maxWebSocketMessageBytes` server option (`0` disables it).
-
-### Fixed
-
-- `geblang fmt` keeps a blank line between the `module` / `import` lines and
-  a following `const`, `let` or other statement, as it already did before a
-  function or class. It was dropped, including above a doc comment.
-- The compiler and `geblang check` reject repeated local declarations in one
-  scope, matching the evaluator. Nested shadowing and rebinding after `del`
-  remain valid; a `catch` body may shadow its catch variable, as a function
-  body may shadow a parameter.
-- `reflect.location` preserves the declaring module and position for function
-  literals, closures, and own or inherited method values across module
-  boundaries. Imported method values also resolve against the correct module
-  when a local class has the same name.
-
-- A caught error inside `finally` or a context manager's `__exit` no longer
-  consumes the original exception being propagated by the bytecode VM. A new
-  uncaught cleanup error and an explicit return still replace the original,
-  matching the evaluator.
-- On the bytecode VM, `if (x % n == 0)` on an `int` local no longer fails
-  with "mod-jump fast path requires int local" when a closure has captured
-  `x` or its value is outside the 64-bit range.
-- On the bytecode VM, appending a string literal to a `string` local
-  (`s += "..."`) works when a closure has captured `s`, including a closure
-  created after earlier appends.
-- On the bytecode VM, the dynamic hooks `__get`, `__set`, `__call`,
-  `__getStatic`, `__setStatic` and `__callStatic` now run for a class defined
-  in another module, for a subclass whose parent is in another module, and
-  for an instance used from a module other than its own. Previously `__get`
-  failed with "has no field", `__set` wrote a plain field instead, and a
-  local class with the same name as an imported one could have its hook
-  called for the imported instance. `__index`, `__setIndex` and `__string`
-  inherited within another module are also found.
-- `Class.name(...)` on a class that defines `__callStatic` is no longer
-  rejected as "has no method" before the program runs.
-- On the bytecode VM, `reflect.decorators`, `reflect.hasDecorator` and
-  `reflect.decorator` accept any function value: a function passed as an
-  argument or stored in a variable, a function literal, a closure, or an
-  overload set. They previously failed with "expects reflect target, got
-  func". Frameworks that read decorators from handler values are affected.
-
-### Performance
-
-- Adding two ints, a cast to the type a value already has, and `length()` on
-  a short string take shorter paths on the bytecode VM. A loop that sums
-  method results runs about 20% faster.
-- An `int` local combined with an integer literal (`n - 1`, `n + 1`,
-  `if (n < 2)`) runs as a single bytecode VM step. Recursive functions of
-  that shape run about 20% faster.
-- Release binaries are linked with 64-byte function alignment, which keeps
-  the bytecode VM's main loop from slowing down by about 5% depending on
-  where the linker happened to place it.
-- Dict literals whose string-literal keys are all different skip the
-  duplicate-key check while they are built.
-- Casting an int to a string (`n as string`) formats the value directly on
-  the bytecode VM; loops that build keys or labels this way run about 10%
-  faster.
-- `re` and `pcre` functions no longer build an error label on every call;
-  a tight matching loop runs about 5% faster.
-- The first garbage collection is deferred until the heap reaches about
-  64 MB, so short programs that allocate many small values spend less time
-  collecting (about 10% on a dict-building loop). Setting `GOGC` or
-  `GOMEMLIMIT` turns this off. `profiler` and `profile.memStats` heap figures
-  are unchanged by it.
-
-## 1.42.0
-
-### Standard library
-
-- `async.waitAny(tasks, timeoutMs)` waits for a completion index without cancelling
-  tasks or consuming their results.
-- New `jobs` module supplies SQL queues, renewable fenced claims, bounded
-  workers, durable UTC schedules, attempt history and explicit migration.
-  `geblang worker --entry app.worker` runs an application-owned bootstrap.
-- Broker handles offer optional managed consumption with cooperative stop and
-  acknowledgement after successful handlers, while preserving existing APIs.
-- A job worker survives transient store errors with backoff
-  (`maxStoreFailures`, default 10), fails a job whose retry policy cannot be
-  evaluated instead of stopping, and records work that returns normally during
-  shutdown as completed. `Scheduler.revision(id)` returns the stored revision.
-- Opening a new SQLite file from several processes at once no longer fails
-  with `SQLITE_BUSY`; the first open waits for the journal-mode switch.
-- `Store.update` passes the callback a deep copy of the current value, so a
-  callback that mutates its argument no longer defeats the compare-and-set.
-- `cron.nextAfter` and `nextN` accept `dayMatch: "and"` in an options dictionary.
-- `db.Connection.driver()` reports the normalized SQL dialect, and transaction
-  `begin(timeoutMs, opts)` can select an explicit isolation level.
-
-- `image` gains drawing. `Image` has `line`, `rect`, `circle`, `ellipse`,
-  `arc`, `polygon`, `paste` and `text`, all anti-aliased, plus `getPixel`,
-  `setPixel` and `fill`. Drawing methods modify the image in place and
-  return it, so calls chain; styles are passed as an options dict
-  (`{"fill": "#3366ff", "color": "black", "width": 2}`).
-- Colors are strings: `#rgb`, `#rgba`, `#rrggbb`, `#rrggbbaa` or a color
-  name. `image.rgba(r, g, b, a)` builds one from channel values.
-- `image.blank(w, h, fill)` takes an optional fill color. New transforms
-  `flipH()`, `flipV()` and `copy()` return a new image.
-- Text rendering needs no font file: `regular`, `bold`, `italic` and
-  `mono` faces are built in. `image.loadFont(path)` and
-  `image.loadFontBytes(data)` load TrueType / OpenType fonts, and
-  `image.measureText(text, opts)` returns the size text would occupy.
-- New `barcode` module: `barcode.qr(data, opts)` and
-  `barcode.encode(data, {"format": ...})` return an `image.Image`.
-  Formats: `qr`, `datamatrix`, `aztec`, `pdf417`, `code128`, `code39`,
-  `code93`, `codabar`, `ean13`, `ean8`, `upca` and `itf`, with scale,
-  exact size, quiet-zone margin, color and error-correction options.
-  `barcode.formats()` lists them.
-- Drawing on a loaded image keeps the exact color of semi-transparent
-  pixels.
-
-### Language
-
-- A member is a constructor only when its name matches the class name
-  exactly. A method differing only by case (`box()` on class `Box`) is
-  now an ordinary method; previously it joined the constructor overloads
-  and calls failed with "ambiguous overload". A class that declared its
-  constructor in a different case from the class name must rename it to
-  match.
-
-### Fixes
-
-- Native class constructors and inherited methods work through module bridges.
-- Native bound methods retain their receiver in callbacks. Inherited reflected
-  methods and callable alias checks behave consistently across runtimes.
-- `store.Store.update` isolates mutable callback snapshots before compare-and-set,
-  preventing endless retries when callbacks mutate nested collections.
-- Evaluator async tasks share broker handle ownership with their parent.
-
-- On the bytecode VM, an error raised by a native function behind a
-  standard library class (for example `image.blank(4, 4).rotate(45)`)
-  now reports its real message instead of "module ... has no export ...".
-- A subclass calling `parent(...)` on a class from another module reaches
-  the constructor when that class also has a method named like the class
-  in a different case.
-
-Older releases (1.20.0 through 1.41.4) are archived: see the
+Older releases (1.40.0 through 1.46.0) are archived: see the
 [release notes archive](https://github.com/dwgebler/geblang/blob/main/docs/user/18-release-notes-archive.md).

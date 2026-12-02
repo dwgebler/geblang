@@ -1,0 +1,66 @@
+/**
+ * @title Nullable union aliases across modules
+ * @summary An exported `?Num` alias over an imported union alias accepts null
+ *          when used qualified, from-imported, through an alias chain or
+ *          re-wrapped locally, in signatures, fields, instanceof, match
+ *          patterns and generic arguments.
+ */
+import test;
+import reflect;
+import nullable_alias_leaf_donor;
+import nullable_alias_facade_donor as nf;
+from nullable_alias_facade_donor import Chain, MaybeFrom, Meter;
+
+type LocalMaybe = ?nullable_alias_leaf_donor.Num;
+
+class Gauge extends Meter {}
+
+func take(nf.MaybeNum a, Chain b, MaybeFrom c, LocalMaybe d): string {
+    return "${a} ${b} ${c} ${d}";
+}
+
+func label(any v): string {
+    return match (v) {
+        case nf.Chain n => "num";
+        case any x => "other";
+    };
+}
+
+class NullableAliasCrossModuleTest extends test.Test {
+    @test
+    func importedAliasesAcceptNull(): void {
+        this.assertEquals("null null null null", take(null, null, null, null));
+        this.assertEquals("null", nf.show(null));
+        this.assertEquals([true, true, true, true, false], [null instanceof nf.MaybeNum, null instanceof Chain, null instanceof MaybeFrom, null instanceof LocalMaybe, "s" instanceof Chain]);
+        list<nf.MaybeNum> xs = [null, 1];
+        this.assertEquals([null, 1], xs);
+        this.assertEquals(["num", "num", "other"], [label(null), label(2), label("s")]);
+    }
+
+    @test
+    func donorClassFieldsAndInheritedMembers(): void {
+        Gauge g = Gauge();
+        g.reading = 4;
+        this.assertEquals(4, g.last());
+        g.reading = null;
+        this.assertNull(g.last());
+        this.assertEquals([true], reflect.fields(Meter).map((dict f) => f["nullable"]));
+    }
+
+    @test
+    func errorsShowNullability(): void {
+        any s = "s";
+        try {
+            take(s, null, null, null);
+            this.fail("expected a TypeError");
+        } catch (TypeError e) {
+            this.assertEquals("take expects ?int | ?float for parameter 'a', got string", e.message);
+        }
+        try {
+            nf.show(s);
+            this.fail("expected a TypeError");
+        } catch (TypeError e) {
+            this.assertEquals("show expects ?int | ?float for parameter 'x', got string", e.message);
+        }
+    }
+}

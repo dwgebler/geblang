@@ -4,23 +4,31 @@ package main
 import (
 	"fmt"
 	"geblang/pkg/transpilert"
-	"slices"
+	"os"
 )
 
+func gbUncaught() {
+	r := recover()
+	if r == nil {
+		return
+	}
+	if e, ok := r.(*transpilert.Error); ok {
+		fmt.Fprintln(os.Stderr, e.Render())
+		os.Exit(1)
+	}
+	panic(r)
+}
+
 func main() {
-	xs := []int64{1, 2, 3}
-	pushed := func(__p *[]int64) []int64 { *__p = append(*__p, 4); return *__p }(&xs)
-	fmt.Println(transpilert.Show(int64(len(pushed))))
-	fmt.Println(transpilert.Show(pushed[3]))
-	popped := func(__p *[]int64) []int64 {
-		if len(*__p) > 0 {
-			*__p = (*__p)[:len(*__p)-1]
-		}
-		return *__p
-	}(&pushed)
-	fmt.Println(transpilert.Show(int64(len(popped))))
-	fmt.Println(transpilert.Show(slices.Contains(xs, 2)))
-	fmt.Println(transpilert.Show(slices.Contains(xs, 99)))
+	defer gbUncaught()
+	xs := transpilert.NewList([]int64{1, 2, 3})
+	pushed := xs.Push(4)
+	fmt.Println(transpilert.Show(int64(pushed.Len())))
+	fmt.Println(transpilert.Show(pushed.At(3)))
+	popped := pushed.Pop()
+	fmt.Println(transpilert.Show(int64(popped.Len())))
+	fmt.Println(transpilert.Show(transpilert.ListContains(xs, 2)))
+	fmt.Println(transpilert.Show(transpilert.ListContains(xs, 99)))
 	d := func() *transpilert.OrderedDict[string, int64] {
 		__d := transpilert.NewOrderedDict[string, int64]()
 		__d.Set("a", 1)
@@ -30,8 +38,8 @@ func main() {
 	}()
 	fmt.Println(transpilert.Show(func() bool { _, __ok := d.Get("b"); return __ok }()))
 	fmt.Println(transpilert.Show(func() bool { _, __ok := d.Get("z"); return __ok }()))
-	ks := d.Keys()
-	fmt.Println(transpilert.Show(int64(len(ks))))
-	vs := d.Values()
-	fmt.Println(transpilert.Show(int64(len(vs))))
+	ks := d.KeyList()
+	fmt.Println(transpilert.Show(int64(ks.Len())))
+	vs := d.ValueList()
+	fmt.Println(transpilert.Show(int64(vs.Len())))
 }

@@ -47,8 +47,10 @@ type boundedCacheStore struct {
 	entries  map[string]*cachePayloadEntry
 	recent   list.List
 	expiry   cacheExpiry
-	now      func() time.Time
+	now      func() int64
 }
+
+func monotonicMillis() int64 { return time.Since(monoClockStart).Milliseconds() }
 
 func (s *boundedCacheStore) remove(entry *cachePayloadEntry) {
 	delete(s.entries, entry.key)
@@ -62,7 +64,7 @@ func cacheDeadlinePassed(deadline *big.Int, now int64) bool {
 	return deadline.Sign() < 0
 }
 func (s *boundedCacheStore) prune() {
-	now := s.now().Unix()
+	now := s.now()
 	for len(s.expiry) > 0 && cacheDeadlinePassed(s.expiry[0].expires, now) {
 		s.remove(s.expiry[0])
 	}
@@ -82,7 +84,7 @@ func (s *boundedCacheStore) set(key string, payload runtime.String, expires *big
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.prune()
-	if cacheDeadlinePassed(expires, s.now().Unix()) {
+	if cacheDeadlinePassed(expires, s.now()) {
 		if old := s.entries[key]; old != nil {
 			s.remove(old)
 		}
@@ -131,7 +133,7 @@ func registerCacheStore(r *Registry) {
 		if !ok || capacity.Sign() <= 0 {
 			return nil, runtime.ClassifiedError{Class: "ValueError", Message: "cache capacity must be a positive integer"}
 		}
-		return runtime.NativeObject{Kind: "MemoryCache", ID: nextSyncID(), Payload: &boundedCacheStore{capacity: new(big.Int).Set(capacity), entries: map[string]*cachePayloadEntry{}, now: time.Now}}, nil
+		return runtime.NativeObject{Kind: "MemoryCache", ID: nextSyncID(), Payload: &boundedCacheStore{capacity: new(big.Int).Set(capacity), entries: map[string]*cachePayloadEntry{}, now: monotonicMillis}}, nil
 	})
 	for _, method := range []string{"_cacheGet", "_cacheSet", "_cacheDelete"} {
 		r.Register("store", method, func(args []runtime.Value) (runtime.Value, error) {

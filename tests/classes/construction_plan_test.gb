@@ -1,0 +1,215 @@
+/**
+ * @title Repeated construction
+ * @summary Constructing the same class many times keeps every per-instance
+ *          rule: fresh container defaults, computed defaults and field
+ *          decorators run per instance, constructor argument checks and
+ *          literal widening, generic bindings, abstract checks, interface
+ *          fields and cross-module parents.
+ */
+import test;
+import construction_plan_donor as donor;
+
+int counter = 0;
+func nextId(): int {
+    counter = counter + 1;
+    return counter;
+}
+
+func upper(string v): string { return v.upper(); }
+
+class Point {
+    int x;
+    int y;
+    func Point(int x, int y) {
+        this.x = x;
+        this.y = y;
+    }
+}
+
+class Animal {
+    string kind = "animal";
+    list<string> tags = [];
+    int id = nextId();
+    func Animal(string kind) {
+        this.kind = kind;
+    }
+}
+
+class Dog extends Animal {
+    int legs = 4;
+    @upper
+    string sound = "woof";
+    func Dog() {
+        parent("dog");
+    }
+}
+
+class Puppy extends Dog {
+    bool small = true;
+}
+
+class Gauge {
+    float level;
+    decimal exact;
+    func Gauge(float level, decimal exact) {
+        this.level = level;
+        this.exact = exact;
+    }
+}
+
+class Pair {
+    string text;
+    func Pair(int a) { this.text = "int ${a}"; }
+    func Pair(string s) { this.text = "string ${s}"; }
+}
+
+class Box<T> {
+    T value;
+    func Box(T value) { this.value = value; }
+}
+
+class Tagged implements donor.Named {
+    func Tagged(string label) { this.label = label; }
+}
+
+class Local extends donor.Base {
+    int extra = 3;
+    func Local(int seed) {
+        parent(seed);
+    }
+}
+
+class Circle extends donor.Shape {
+    int r;
+    func Circle(int r) { this.r = r; }
+    func area(): int { return 3 * this.r * this.r; }
+}
+
+class Broken extends donor.Shape {}
+
+class Failure extends ValueError {
+    int code = 9;
+    func Failure(string message) { parent(message); }
+}
+
+@immutable
+class Frozen {
+    int v;
+    func Frozen(int v) { this.v = v; }
+}
+
+class ConstructionPlanTest extends test.Test {
+    @test
+    func plainClassReconstructs(): void {
+        int total = 0;
+        for (int i = 0; i < 50; i++) {
+            let p = Point(i, 2);
+            total = total + p.x + p.y;
+        }
+        this.assertEquals(1325, total);
+    }
+
+    @test
+    func constructorTypeErrorAfterSuccessfulConstructions(): void {
+        Point(1, 2);
+        Point(3, 4);
+        any bad = "a";
+        this.assertThrowsOf(func(): void { Point(bad, 2); }, "TypeError", "");
+        this.assertEquals(5, Point(5, 6).x);
+    }
+
+    @test
+    func subclassDefaultsAndDecoratorsRunPerInstance(): void {
+        let a = Dog();
+        let b = Dog();
+        a.tags.push("first");
+        this.assertEquals(["first"], a.tags);
+        this.assertEquals([], b.tags);
+        this.assertEquals("dog", b.kind);
+        this.assertEquals("WOOF", b.sound);
+        this.assertEquals(4, b.legs);
+        this.assertEquals(b.id, a.id + 1);
+    }
+
+    @test
+    func inheritedConstructorChainReconstructs(): void {
+        let p = Puppy();
+        let q = Puppy();
+        this.assertEquals("dog", q.kind);
+        this.assertEquals(true, q.small);
+        this.assertEquals("WOOF", q.sound);
+        this.assertEquals(q.id, p.id + 1);
+    }
+
+    @test
+    func intLiteralsWidenOnEveryConstruction(): void {
+        for (int i = 0; i < 3; i++) {
+            let g = Gauge(2, 3);
+            this.assertEquals("float", typeof(g.level));
+            this.assertEquals("decimal", typeof(g.exact));
+        }
+    }
+
+    @test
+    func overloadedConstructorsStillSelect(): void {
+        this.assertEquals("int 1", Pair(1).text);
+        this.assertEquals("string a", Pair("a").text);
+        this.assertEquals("int 2", Pair(2).text);
+    }
+
+    @test
+    func genericBindingsAreCheckedPerConstruction(): void {
+        this.assertEquals(1, Box<int>(1).value);
+        this.assertEquals("a", Box<string>("a").value);
+        this.assertEquals(2, Box(2).value);
+        any bad = "x";
+        this.assertThrowsOf(func(): void { Box<int>(bad); }, "TypeError", "");
+        this.assertEquals(3, Box<int>(3).value);
+    }
+
+    @test
+    func interfaceFieldExistsOnEveryInstance(): void {
+        this.assertEquals("named a", Tagged("a").describe());
+        this.assertEquals("named b", Tagged("b").describe());
+    }
+
+    @test
+    func crossModuleParentDefaultsPerInstance(): void {
+        let a = Local(5);
+        let b = Local(6);
+        a.history.push(1);
+        this.assertEquals([], b.history);
+        this.assertEquals(6, b.seed);
+        this.assertEquals(14, b.computed);
+        this.assertEquals(3, b.extra);
+        this.assertEquals(8, donor.makeBase(8).seed);
+    }
+
+    @test
+    func abstractChecksRepeat(): void {
+        this.assertEquals(12, Circle(2).area());
+        this.assertThrowsOf(func(): void { Broken(); }, "RuntimeError", "abstract method Shape.area");
+        this.assertThrowsOf(func(): void { Broken(); }, "RuntimeError", "abstract method Shape.area");
+        this.assertEquals(27, Circle(3).area());
+    }
+
+    @test
+    func errorSubclassReconstructs(): void {
+        for (int i = 0; i < 2; i++) {
+            try {
+                throw Failure("bad");
+            } catch (Failure e) {
+                this.assertEquals(9, e.code);
+            }
+        }
+    }
+
+    @test
+    func immutableClassFreezesEveryInstance(): void {
+        let a = Frozen(1);
+        let b = Frozen(2);
+        this.assertThrows(func(): void { a.v = 5; });
+        this.assertThrows(func(): void { b.v = 5; });
+        this.assertEquals(2, b.v);
+    }
+}

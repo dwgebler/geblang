@@ -38,24 +38,24 @@ var PrimitiveMethods = map[string][]string{
 		"set", "shift", "slice", "sort", "sortBy", "sorted", "sumBy", "takeAt", "takeFirst", "takeLast", "toList", "topBy",
 		"topK", "unique", "unshift", "upperBound", "zip", "zipWith",
 		"flatMap", "uniqueBy", "takeWhile", "dropWhile", "windowed", "unzip", "scan",
-		"enumerate",
+		"enumerate", "toString",
 	},
 	"dict": {
 		"bfs", "clear", "contains", "copy", "delete", "dfs", "entries", "get",
 		"deepCopy", "hasKey", "insert", "isEmpty", "items", "keys", "length", "merge",
 		"remove", "search", "searchPattern", "set", "shortestPath", "topologicalSort", "values",
-		"filter", "mapValues", "any", "all", "pick", "omit", "invert",
+		"filter", "mapValues", "any", "all", "pick", "omit", "invert", "toString",
 	},
 	"set": {
 		"add", "contains", "copy", "deepCopy", "difference", "intersection", "isEmpty",
 		"length", "remove", "toList", "union",
-		"symmetricDifference", "isSubsetOf", "isSupersetOf", "isDisjointFrom", "filter", "map", "any", "all",
+		"symmetricDifference", "isSubsetOf", "isSupersetOf", "isDisjointFrom", "filter", "map", "any", "all", "toString",
 	},
 	"bytes": {
 		"contains", "endsWith", "get", "indexOf", "isEmpty", "isUtf8", "length", "slice", "startsWith", "toBase64",
 		"toBase64Url", "toHex", "toList", "toString",
 	},
-	"range": {"contains", "first", "isEmpty", "last", "length", "toList"},
+	"range": {"contains", "first", "isEmpty", "last", "length", "toList", "toString"},
 	"int": {
 		"abs", "clamp", "isEven", "isNegative", "isOdd", "isPositive", "isZero",
 		"sign", "toString", "isBetween", "gcd", "lcm", "digits", "isPowerOfTwo", "bitCount",

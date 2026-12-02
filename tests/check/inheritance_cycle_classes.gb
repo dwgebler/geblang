@@ -1,0 +1,11 @@
+/**
+ * @category Tests
+ * @summary geblang check MUST report two classes that extend each other.
+ */
+class A extends B {
+    func a(): int { return 1; }
+}
+
+class B extends A {
+    func b(): int { return 2; }
+}

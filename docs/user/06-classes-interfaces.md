@@ -22,6 +22,73 @@ A member is a constructor only when its name matches the class name
 exactly. A method whose name differs by case, such as `box()` on a class
 `Box`, is an ordinary method.
 
+Functions are hoisted, but classes and enums exist only once execution reaches
+their declaration. A function declared above a class may name it, but calling
+that function before the declaration has run (to construct the class, read,
+write or call a static member, or use the class as a value) throws
+`RuntimeError` (`"Box" is not declared`), and `instanceof` against the class is
+`false`. The same holds for an imported module's top level.
+
+<!-- doctest:run -->
+```gb
+import io;
+
+func make(): any {
+    return Box();
+}
+
+try {
+    make();
+} catch (RuntimeError e) {
+    io.println(e.message);
+}
+
+class Box {}
+
+io.println(make() instanceof Box);
+```
+
+```text
+"Box" is not declared
+true
+```
+
+The `extends` and `implements` clauses are linked across the whole module, so a
+class may extend or implement a class or interface declared further down the
+same module, and an interface may extend a later interface. A clause may also
+name a type alias of such a declaration (`type Base = Root; class Mid extends
+Base {}` above `class Root`), wherever the alias is declared in the module. The
+later class is still not usable before its own declaration runs:
+
+<!-- doctest:run -->
+```gb
+import io;
+
+class Admin extends User {}
+
+io.println(Admin().role());
+
+class User {
+    func role(): string {
+        return "user";
+    }
+}
+```
+
+```text
+user
+```
+
+Linking ahead does not run the later class early: its static initialisers and
+method decorators run when its own declaration is reached, so a module's
+static initialisers always run in source order.
+
+An `extends` chain must not lead back to where it started. A class that extends
+itself, two or more classes that extend each other (directly or through a type
+alias), and interfaces that extend each other in a loop are rejected before the
+program runs, with `inheritance cycle: A -> B -> A` naming the loop. `geblang
+check` reports the same error.
+
 Fields should be declared on the class so instances have a predictable shape:
 
 ```gb
@@ -51,9 +118,85 @@ type is known before the program runs (`account.balance = "lots"` on an `int`
 field), `geblang check` and the compiler report the error up front; values typed
 `any` are checked when the write happens.
 
+A field with no initialiser holds `null` until something assigns it, whatever
+its declared type: `int count;` and `Leaf leaf;` both read as `null` on a new
+instance, and nothing checks that the constructor filled them in. `geblang
+check` warns (`warning[unset-field]`) about a field whose type is a class,
+interface or enum when the class or a parent declared in the same file has a
+constructor, the field has no initialiser, and no such constructor assigns it
+with `this.<field> = ...`:
+
+```gb
+class Leaf {
+    int v = 1;
+}
+
+class Tree {
+    Leaf leaf;   # warning[unset-field]: Tree.leaf has no initialiser and no constructor assigns it
+    int size;
+
+    func Tree(int size) {
+        this.size = size;
+    }
+}
+```
+
+Give the field a default, assign it in the constructor, or declare it nullable
+(`?Leaf leaf;`) when it is filled in later. A class with no constructor at all
+is treated as a data class that `parseAs`, `rows.as(Class)` or a similar mapper
+fills in, and is not warned about. The warning is also skipped for classes with
+a class decorator, for classes whose parent lives in another module, and for
+generic `T` fields; `geblang run` and `geblang test` do not report it.
+
+Primitive fields are no exception, and `unset-field` does not cover them: an
+`int` field with no initialiser reads as `null`, not `0`, so arithmetic on it
+before its first write raises `TypeError`. Declare the field nullable (`?int`)
+when "not set yet" is a meaningful state, and give it an initialiser
+(`int total = 0;`) when it is not:
+
+<!-- doctest:run -->
+```gb
+import io;
+
+class Tally {
+    ?int best;
+    int total = 0;
+    int hits;
+}
+
+let t = Tally();
+io.println(t.best);
+io.println(t.total);
+io.println(t.hits);
+try {
+    t.hits += 1;
+} catch (TypeError e) {
+    io.println(e.message);
+}
+```
+
+```text
+null
+0
+null
+unsupported operands for +: null and int
+```
+
+`geblang check` also reads the declared return type of a function or method
+call written to a typed target: a field written through a variable, `this`,
+the class itself or a module-qualified receiver, a field initialiser (even in a
+class that is never constructed), a typed local and a declared return.
+`account.balance = loadAccount()` on an `int` field, or `int n = box.give()`
+where `give` returns `Box`, is an error before the program runs. A result that
+might still fit at run time stays quiet: a parent-class result written to a
+subclass-typed target, an interface result, a nullable result written to a
+nullable target, and calls whose result depends on a decorator, `async`, a
+generic parameter or an `any` return.
+
 An instance only has the fields its class and its parents declare. Writing any
-other name throws `RuntimeError` (`unknown field User.nickname`) unless the
-class defines [`__set`](#dynamic-access-and-method-dispatch). Methods are not
+other name, like reading one or applying a compound assignment or `++` to it,
+throws `RuntimeError` (`User has no field nickname`) unless the class defines
+[`__set`](#dynamic-access-and-method-dispatch) (or `__get` for reads). Methods are not
 fields, so assigning to one, such as `user.displayName = () => "x"`, throws the
 same error and the method is unchanged. `geblang check` reports both mistakes
 when the receiver's class is known, including members inherited from a parent
@@ -175,6 +318,45 @@ context provides an expected type. For example, assigning the result to a typed
 variable can select the overload. Without that expected type, a call that
 matches only by return type is ambiguous and raises a runtime type error.
 
+Overloads are inherited. A subclass sees its own overloads of a method plus
+every parent overload it does not override, so overriding one signature leaves
+the parent's other signatures callable; see
+[Inherited overloads](#inherited-overloads).
+
+### Method values of overloaded methods
+
+A method value (`p.print`) or static method value (`Class.make`) of an
+overloaded name carries the whole overload set, and every call selects the
+overload exactly as a direct call would: own and inherited overloads (also
+from a parent in another module), the most-derived tie-break, named arguments,
+spreads and defaults. This holds however the value is called later: stored in
+a variable or field, passed to a native callback such as `list.map` or
+`sortBy`, handed to another module, or obtained with `reflect.method` /
+`reflect.staticMethod`. An enum method value of an overloaded enum method
+behaves the same way.
+
+```gb
+let show = p.print;
+show("hello");           # string: hello
+show(42);                # int: 42
+show("count", 7);        # count: 7
+show(n: 5);              # int: 5
+```
+
+A call that no overload accepts raises `no matching overload for
+Printer.print`, the same error as a direct call. A method with a single
+declaration is unaffected: its value still reports that method's own argument
+errors (`Printer.only expects int for parameter 'n', got string` for a
+single `func only(int n)`).
+
+Each read of an instance method value creates a new value (`p.print is
+p.print` is `false`, while a stored value is identical to itself); reads of the
+same static overload set are identical (`Shape.make is Shape.make`).
+`typeof` is `func` and the value renders as `<func print>`. Reflection on an
+overload-set value describes its first overload (as for an overloaded
+top-level function), except `reflect.location`, which is `null`; see
+[Reflection](17-reflection.md).
+
 ## Inheritance
 
 Classes use `extends` to inherit from one parent class:
@@ -228,7 +410,10 @@ class Dog extends Animal {
 `parent.method()` calls the parent implementation from an override. `parent(...)`
 calls the parent constructor. An explicit `parent(...)` call suppresses the
 automatic no-argument parent constructor call, so the parent constructor only
-runs once.
+runs once. The rule applies at every level: a parent constructor reached through
+`parent(...)` that does not call `parent(...)` itself still runs its own parent
+constructor automatically first, so in `G <- P <- S` with `S()` calling
+`parent()`, the order is `G()`, `P()`, then the rest of `S()`.
 
 A class that declares no constructor runs the nearest ancestor constructor
 that can be called without arguments, skipping any ancestors that also declare
@@ -256,11 +441,107 @@ class Child extends Base {
 io.println(Child().count); # 1
 ```
 
+### Inherited overloads
+
+A subclass inherits every parent overload it does not override. An override
+matches by parameter signature: a subclass method with the same name and the
+same parameter types replaces that one parent overload, and the parent's
+overloads with other signatures stay callable on the subclass:
+
+<!-- doctest:run -->
+```gb
+import io;
+
+class Formatter {
+    func format(string s): string {
+        return "text: " + s;
+    }
+
+    func format(int n): string {
+        return "number: ${n}";
+    }
+}
+
+class LoudFormatter extends Formatter {
+    func format(string s): string {
+        return "TEXT: " + s;
+    }
+}
+
+func show(Formatter f): void {
+    io.println(f.format(7));
+}
+
+LoudFormatter loud = LoudFormatter();
+io.println(loud.format("hi"));  # the override
+io.println(loud.format(42));    # inherited from Formatter
+show(loud);                     # inherited, through a Formatter value
+```
+
+```text
+TEXT: hi
+number: 42
+number: 7
+```
+
+The rules:
+
+- Selection runs over the whole visible set: the class's own overloads plus the
+  inherited ones, from every ancestor, including ancestors declared in other
+  modules. It works the same through the subclass's own type, a parent-typed
+  variable or parameter, an `any` value, named arguments and spreads, and
+  `reflect.method(instance, name)`.
+- When more than one overload accepts a call, the one declared on the
+  most-derived class wins. A subclass `format(any)` therefore takes
+  `format("x")` even though the parent also declares `format(string)`. Two
+  overloads of one class that both accept a call are still ambiguous.
+- `parent.method(...)` selects from the parent's own visible set, so it can
+  reach a parent overload that the subclass overrides.
+- Static methods follow the same rules. Constructors are not inherited this
+  way; see the constructor rules above.
+- A method value such as `let f = loud.format;` stands for the whole visible
+  overload set, so each call `f(...)` selects exactly as `loud.format(...)`
+  would (see [Method values of overloaded methods](#method-values-of-overloaded-methods)).
+  `reflect.methods(Class)` still lists the class's own methods.
+- A call that no overload in the whole chain accepts fails as before, with
+  "no matching overload", both in `geblang check` and at run time. The error
+  names the receiver's class (`no matching overload for SameChild.pick`), even
+  when every overload is inherited. For a static method the receiver is the
+  class named in the call (`Child.make(...)`, a class held in `any`, a static
+  method value or `reflect.staticMethod(Child, "make")`), also when the
+  overloads are inherited from a class in another module, and the method is
+  named as declared whatever case the lookup used. Named arguments follow the
+  same rule: when the class declares one overload and an ancestor in another
+  module declares another, a call neither accepts reports `no matching
+  overload`, not the parameter error of either one. A named call that only
+  an inherited overload accepts, such as `Child.pick(x: 1)` where the
+  ancestor in another module declares `pick(int x)` and `Child` declares
+  `pick(bool flag)`, compiles and runs that overload. `geblang check` and
+  the compile step reject a named call (static or instance) when no overload
+  in the chain has the named parameters or accepts the argument types; an
+  argument typed `any` is checked by name only, and its type is checked when
+  the call runs.
+- Static calls on a class imported from another module (`Counter.add(...)`
+  after `from counters import Counter`, `counters.Counter.add(...)` or an
+  aliased module) are checked the same way, positionally and by name,
+  including statics the class inherits from further modules. A name the class
+  does not declare is reported as `counters.Counter has no method nope`. The
+  check stays silent for a decorated static, a class with `__callStatic` or a
+  class-level decorator, and a class whose ancestry cannot be resolved.
+- When no overload accepts an integer literal argument as given, the one that
+  needs the fewest literal conversions (to `float` or `decimal`) wins, wherever
+  in the chain it is declared; on a tie the more derived class wins.
+- When the subclass overrides every parent overload of a method, its own
+  overloads are the whole candidate set: a single override that rejects an
+  argument reports the precise parameter error
+  (`Child.only expects int for parameter 'x', got string`).
+
 ### Cross-module inheritance
 
 A class can extend a parent defined in another module. Two forms are
 equivalent:
 
+<!-- doctest:file shapes.gb -->
 ```gb
 # shapes.gb
 module shapes;
@@ -278,6 +559,11 @@ export class Shape {
 
 Qualified import - use the module prefix in the `extends` clause:
 
+Multi-file example: save the preceding `module shapes` block as `shapes.gb`,
+then put this code in a sibling file. The two import forms below are
+alternatives.
+
+<!-- doctest:check -->
 ```gb
 import shapes;
 
@@ -295,6 +581,11 @@ class Circle extends shapes.Shape {
 
 From-import - bring the name into scope first:
 
+Multi-file example: save the preceding `module shapes` block as `shapes.gb`,
+then put this code in a sibling file. The two import forms below are
+alternatives.
+
+<!-- doctest:check -->
 ```gb
 from shapes import Shape;
 
@@ -311,6 +602,20 @@ class Square extends Shape {
 ```
 
 Both forms give the subclass full access to inherited fields and methods.
+
+A type alias that names a class works as a parent too. A module can re-export
+a class under its own name with `export type Shape = shapes.Shape;`, and both
+that module and its importers can then write `extends Shape` or
+`extends facade.Shape`. The subclass extends the aliased class itself. The same
+holds for interface aliases in `implements` and interface `extends` clauses;
+see [Type Aliases](03-types.md#type-aliases).
+
+The kind must match: `extends` must name a class and `implements` an
+interface, whether written directly, through an import or through an alias.
+`class X implements shapes.Shape` or `class Y extends shapes.Drawable` raises
+`RuntimeError` (`"shapes.Shape" is not an interface`, `"shapes.Drawable" is not
+a class`) when the declaration runs, on both runtimes, and `geblang check`
+reports the same error when the imported module resolves.
 
 `instanceof` is module-exact: its right-hand side resolves to the specific
 class or interface declaration named in scope and matches by identity, walking
@@ -372,8 +677,70 @@ io.println(Counter.errors);          # 5
 Reading static members from inside the class uses the same `ClassName.member`
 syntax; there is no implicit `self` for static methods.
 
+Static members belong to the class, not to its instances. Reading, assigning
+or calling one through an instance throws `RuntimeError` naming the class form
+to use instead: `Counter().count` reports
+`Counter.count is a static field; read it as Counter.count`, an assignment
+says `assign it as Counter.count`, and `Counter().tick()` reports
+`Counter.tick is a static method; call it as Counter.tick`. A class that
+defines `__get`, `__set` or `__call` receives those names through the magic
+method first.
+
+When the receiver has a declared class type (`Counter c = Counter();`),
+`geblang check` reports the same message as an error for reads, assignments,
+compound assignments and static method calls, including statics inherited
+from a class in another module, so `run`, `test` and `build` reject the
+program before it starts. It stays silent when a known subclass redeclares
+the name as an instance member, since an instance of that subclass reads its
+own member.
+
+A class has one set of static values for the whole program. A write is seen by
+every later read however the writing code was reached: from another module,
+with named or spread arguments, through `parent(...)`, a decorated member, a
+method value, `reflect.method`, an interface default, an enum method, an async
+or generator method, or a callback run by a native function such as
+`list.map`.
+
 A static initializer can be any expression. It runs once, when the class
 declaration is reached, and is checked against a declared static type.
+
+Static initializers run in declaration order, and while they run the class
+name already refers to the class being defined, so an initializer can read
+earlier statics, call static methods, or construct the class. Code that the
+initializer calls (a function, a static method) sees the class the same way.
+A static whose initializer is a literal (a number, string, boolean, `null`, an
+embedded file, or an empty list, set or dict) holds its value from the start;
+a computed static reads as `null` until its own initializer has run, which
+raises a `TypeError` when that `null` is stored into a non-nullable typed
+static.
+
+<!-- doctest:run -->
+```gb
+import io;
+
+func base(): int {
+    return 6;
+}
+
+class Limits {
+    static int low = base();
+    static int high = Limits.low + Limits.step;   # 6 + 4: step is a literal
+    static int step = 4;
+    static any early = Limits.late;               # null: late is computed
+    static int late = base() * 2;
+}
+
+io.println(Limits.high);    # 10
+io.println(Limits.early);   # null
+```
+
+```text
+10
+null
+```
+
+Outside the class body, the name is still bound only after the declaration
+(and its class decorators) has run.
 
 ## Immutable Classes
 
@@ -692,6 +1059,68 @@ io.println(User("ada").greet());   /* "hello, ada" */
 io.println(Loud("ada").greet());   /* "HELLO, ada" */
 ```
 
+Defaults are inherited through the interface hierarchy: a class or enum that
+implements a sub-interface also gets the defaults of every ancestor interface,
+in the same module or across modules. A sub-interface's own default replaces
+its parent's, including when a class lists both interfaces:
+
+<!-- doctest:run -->
+```gb
+import io;
+
+interface Named {
+    func name(): string {
+        return "named";
+    }
+    func hi(): string {
+        return "hi " + this.name();
+    }
+}
+
+interface Titled extends Named {
+    func name(): string {
+        return "titled";
+    }
+}
+
+class Person implements Titled {}
+
+class Both implements Named, Titled {}
+
+io.println(Person().hi());
+io.println(Both().hi());
+```
+
+```text
+hi titled
+hi titled
+```
+
+An inherited default behaves as a method of the class that implements the
+interface. Parameter and return type errors raised by it, and its stack frames,
+name that class (`Person.name`, not `Titled.name`), whether the interface is
+declared in the same module or imported. A subclass that inherits the default
+from its parent reports it under the parent, as with any inherited method.
+This holds however the default is reached: a direct call, named arguments, a
+method value (`let f = person.hi;`) or `reflect.method`, and through any chain
+of modules, such as a class extending an imported class that implements an
+interface from a third module. A default the class inherits from its own
+interfaces takes precedence over a method of the same name on an imported
+parent class, as it does for a parent in the same module. An enum's own methods
+and the defaults it inherits are reported under the enum the same way
+(`Mode.typed`).
+
+A default runs in the scope of the module that declares the interface, not
+the module of the implementing class: it reads and writes that module's
+globals and calls its functions, classes and imports, on both runtimes.
+
+A generic interface's default sees the interface's type parameters, bound
+through the implementing class's implements clause and any interface extends
+clauses in between (`class IntT implements Titled<int>` with
+`interface Titled<A> extends Holder<A>` binds `Holder`'s `T` to `int`); see
+[casts to type parameters](03-types.md#runtime-return-checks) for how
+an unbound parameter (a raw implementer) behaves.
+
 ### Interface properties
 
 An interface can declare property requirements as bare field
@@ -715,9 +1144,23 @@ class User implements Greetable {
 }
 ```
 
+Fields are inherited through the interface hierarchy like defaults: a
+class implementing `interface Titled extends Named` also gains the
+fields `Named` declares, in the same module or across modules, and
+`reflect.fields` lists them.
+
+An interface-provided field is an ordinary field of the class: code
+outside the class can read and write it (`user.name = "Ada"`), compound
+assignment works (`user.age += 1`), and writes are checked against the
+declared type, both at runtime and by `geblang check`. A method the
+class declares with the same name still cannot be assigned.
+
 When a class implements multiple interfaces that declare the same
-field name, the runtime keeps one field as long as the declared
-types match. Conflicting types are a compile-time error.
+field name, anywhere in their hierarchies, the runtime keeps one field
+as long as the declared types match. Conflicting types are a
+compile-time error (`class C inherits field tag from A (string) and B
+(int) with conflicting types`), reported by `geblang check` as well. A
+field the class declares itself replaces the interface's.
 
 ### Multi-interface defaults: the diamond
 
@@ -751,6 +1194,11 @@ class C implements A, B {
 The rule only fires for **conflicting defaults**. If only one of
 the interfaces provides a default and the other declares the same
 signature without a body, `C` inherits the default unambiguously.
+Defaults inherited from parent interfaces follow the same rule: if
+`Left` and `Right` both extend `Named` and each adds its own default
+`side()`, a class implementing both must override `side()`. A default
+both reach from the shared `Named` is not a conflict, and when one
+interface extends the other, the more specific default wins.
 
 ## Decorators
 
@@ -769,6 +1217,22 @@ logging, caching, retry, or timing. A function brought in with
 `from module import name` counts as in scope, so a module of reusable
 aspects can be shared across a codebase (`from aspects import retry;` then
 `@retry(3)`). A dotted name such as `@aspects.retry` is always metadata.
+The name must match the function (or its import alias) exactly, case
+included, just like a call: `@Post` beside a function named `post` is
+metadata, not a call to `post`.
+
+A module-qualified decorator is never applied, even when the module does
+export a function by that name. With `import aspects;`, `@aspects.retry` on a
+function, method, constructor or class leaves the declaration exactly as
+written on both runtimes; reflection still reads the decorator under its full
+name `aspects.retry`. To apply the function, import it by name with
+`from aspects import retry;` and write `@retry`. Because the qualified form of
+a real decorator is almost always a mistake, `geblang check` reports it as a
+`warning[decorator]` when the module exports a function of that name whose
+first parameter can take the decorated target (untyped, `any`, `callable` or
+`func`). A function whose first parameter takes something else, such as
+`func Get(string path)` used as `@routes.Get("/")`, is treated as a
+deliberate annotation and is not reported.
 
 <!-- doctest:run -->
 ```gb
@@ -889,6 +1353,167 @@ but typed as both. Useful when one declared type fronts an
 implementation that gets chosen by a decorator at definition time
 (swap-by-config, ORM proxies, test stubs).
 
+A decorator may also return its target unchanged, for example one that only
+records the target somewhere. That leaves the declaration exactly as written, in
+every position (function, method, static method, constructor, class), whether
+the decorator is declared in the same file or imported with `from`.
+
+A callable decorator on a **constructor** wraps the constructor body, not the
+whole construction. The decorator receives the original constructor at class
+definition time and returns a wrapper. Each construction calls the wrapper with
+the arguments as bound to the constructor (named arguments in parameter order,
+defaults filled in); calling the original from the wrapper runs the body on the
+new instance. The wrapper's return value is ignored: construction always yields
+the instance, so a wrapper that never calls the original leaves the fields at
+their defaults. The automatic parent constructor (for a constructor that does not
+call `parent(...)` itself) runs before the wrapper. The wrapper also runs when the
+constructor is reached through `parent(...)`, from a subclass that inherits it,
+through a class value, or from another module. `@immutable`, field locks and
+error classes apply after the wrapper returns. Overload selection, the automatic
+and inherited constructor searches, and `parseAs` all use the constructor's
+declared signature, not the wrapper's: a decorated `func Base(int b)` still
+requires an argument, so it is skipped when an ancestor constructor is called
+without arguments.
+
+<!-- doctest:run -->
+```gb
+import io;
+
+func traced(callable ctor): callable {
+    return func(any ... args): any {
+        io.println("constructing with ${args}");
+        return ctor(...args);
+    };
+}
+
+class Base {
+    func Base() {
+        io.println("Base()");
+    }
+}
+
+class Point extends Base {
+    int x;
+    int y;
+
+    @traced
+    func Point(int x, int y = 0) {
+        this.x = x;
+        this.y = y;
+    }
+}
+
+Point p = Point(y: 2, x: 1);
+io.println("${p.x} ${p.y}");
+```
+
+```text
+Base()
+constructing with [1, 2]
+1 2
+```
+
+A decorated method overrides by its declared parameter types, not its wrapper's.
+An override of `m()` decorated with a `func(any ...args)` forwarding wrapper
+replaces the parent's `m()`, so a call on the subclass runs the wrapper rather
+than failing as an ambiguous overload.
+
+Enum methods take decorators the same way as class methods, with `this` bound
+to the receiving variant inside the original body; see
+[Enum methods](#enum-methods).
+
+### When decorators run
+
+Decorators run when execution reaches the declaration they decorate, in source
+order with the file's other top-level statements. They see every variable
+initialised above the declaration, and a variable declared below it is not yet
+declared (`"name" is not declared`). The same order holds when a module runs on
+import.
+
+A top-level function is still hoisted: it can be called, or used as a value,
+before its declaration. Until execution reaches the declaration, those calls and
+values use the undecorated function; from then on the name refers to the
+decorated function. A function value taken before the declaration stays
+undecorated.
+
+A class is not hoisted. When execution reaches it, its static initialisers and
+member decorators run interleaved in declaration order, then the class
+decorators run last and receive the finished class, statics included. The
+class name is bound once its class decorators have run, so a class decorator
+that refers to the class by name raises `"Name" is not declared`; use the class
+value it receives. Instance field decorators do not run at declaration time;
+they run when an instance initialises the field and when the field is written.
+
+An enum is not hoisted either. Its method decorators run in declaration order
+when execution reaches the enum, and the enum name is bound after them, so a
+method decorator that refers to the enum by name raises `"Name" is not declared`.
+
+Each decorator runs once per declaration. Calls into a module from other
+modules, async tasks and concurrent request handlers reuse the decorated
+results; they never run the module's decorators again.
+
+<!-- doctest:run -->
+```gb
+import io;
+
+list<string> registered = [];
+
+func register(any target, string label): any {
+    registered.push(label);
+    return target;
+}
+
+@register("Users")
+class Users {
+    @register("Users.list")
+    func list(): string {
+        return "all users";
+    }
+}
+
+io.println(registered);
+io.println(Users().list());
+```
+
+```text
+["Users.list", "Users"]
+all users
+```
+
+<!-- doctest:run -->
+```gb
+import io;
+
+string prefix = "/api";
+list<string> routes = [];
+
+func route(any target, string path): any {
+    routes.push(prefix + path);
+    return target;
+}
+
+func shout(any target): any {
+    return func(): string { return target() + "!"; };
+}
+
+io.println(hello());
+
+@route("/hello")
+@shout
+func hello(): string {
+    return "hello";
+}
+
+io.println(hello());
+io.println(routes);
+```
+
+```text
+hello
+hello!
+["/api/hello"]
+```
+
 ### Annotation-only (metadata) decorators
 
 A decorator whose name does **not** resolve to a function in scope is
@@ -921,6 +1546,12 @@ A field decorator whose name resolves to a function in scope is a
 (including the constructor's first write), transforms the incoming
 value, and the transformed value is what gets stored. Use them for
 normalisation, validation, formatting, audit.
+
+The barrier also runs on the field's initialiser, literal or computed,
+each time an instance is created, in member order with the class's other
+initialisers (a parent's fields first). `@upper string code = "eu";` starts
+as `"EU"`. A field without an initialiser holds `null` and the barrier does
+not run until its first write.
 
 ```gb
 func upper(string v): string {
@@ -955,6 +1586,43 @@ earlier parameters come from the decorator's literal args
 the one closest to the field declaration runs first, and each
 transform's output feeds the next.
 
+An assignment used as a value yields what was stored, after the
+decorators ran: `let s = (u.name = "bob");` gives `"BOB"`, and the same
+holds for compound assignment (`u.count += 1`) and prefix `++`/`--`.
+Postfix `++`/`--` yields the value stored before the change. Static
+fields behave the same way.
+
+If a field decorator cannot accept the call (for example a missing
+argument, `labelled missing argument label`, or a parameter type
+mismatch, a `TypeError`) or throws, the assignment raises that error
+as it is, with its own error type, exactly as calling the decorator
+directly would. As with any call, a missing argument is reported before
+the type of an argument that was passed.
+
+A callable decorator on a static field is a write barrier in the same way.
+It runs on the field's initialiser, literal or computed, in member order with
+the class's other static initialisers and member decorators, and on every
+later write: plain and compound assignment (`Config.level += 1`), writes from
+static or instance methods, through a subclass (`Child.level = 2`), through a
+class held in an `any` value, and from other modules. The decorator resolves
+in the module that declares the field, and its errors raise at the write as
+above. A static field with no initialiser keeps `null` until its first write.
+
+```gb
+func clamp(int v): int {
+    return v > 10 ? 10 : v;
+}
+
+class Config {
+    @clamp static int level = 50;
+}
+
+io.println(Config.level);  /* 10 */
+Config.level = 3;
+Config.level += 20;
+io.println(Config.level);  /* 10 */
+```
+
 A field decorator whose name does **not** resolve to a function is
 treated as **pure metadata**: the runtime never executes it, but
 frameworks read it back via reflection to drive
@@ -978,14 +1646,20 @@ in scope, so it stays metadata; `reflect.fields(CreateUserDTO)` returns
 each field's decorator list as `{name, args, namedArgs, ...}` dicts.
 
 **Resolution rule.** When the runtime sees `@foo` on a field, it
-looks up `foo` in scope. Callable -> write barrier. Unresolved ->
+looks up `foo` in scope by its exact name (case included).
+Callable -> write barrier. Unresolved ->
 metadata only. The same name can mean different things in different
 scopes; that's fine.
 
 **Decorator arguments.** Literal values (strings, ints, floats,
-decimals, bools, null), literal list / dict / set composites built
-from those, and the type and function arguments described in
-[Type and function arguments](#type-and-function-arguments).
+decimals, bools, null, and negative numbers such as `-1`), literal list /
+dict / set composites built from those, and the type and function arguments
+described in [Type and function arguments](#type-and-function-arguments).
+Any other argument, such as a call (`@scaled(boom())`), an index
+(`@scaled(xs[3])`), arithmetic, an interpolated string or a spread, is a
+compile-time error in every decorator position (class, method, static method,
+field, static field, parameter, destructor and function), reported by both
+runtimes and `geblang check` at the argument's position before any code runs.
 
 ```gb
 class Item {
@@ -1057,8 +1731,9 @@ rule, every parameter list.
 
 `target` is either a class value, a function/method value, or a class
 instance (in which case the call delegates to the instance's class).
-Names match exactly: `@Assert.email` is the name `"Assert.email"`,
-not `"Assert"` with a sub-key.
+Names match exactly, case included: `@Assert.email` is the name
+`"Assert.email"`, not `"Assert"` with a sub-key, and
+`reflect.hasDecorator(target, "get")` is `false` for `@Get`.
 
 ### Type and function arguments
 
@@ -1187,10 +1862,17 @@ class Bag {
 ```
 
 A declared field or a real method always wins: `__get`, `__set` and `__call`
-run only for names the class does not define. Static access has the same
+run only for names the class does not define, and a method inherited from a
+parent or an interface default counts as defined, even when that parent or
+interface is imported from another module. Static access has the same
 hooks: `static func __getStatic(string name)`, `__setStatic(string name, any
 value)` and `__callStatic(string name, list<any> args)` handle `Class.name`,
 `Class.name = value` and `Class.name(...)` for undeclared static members.
+
+The hook receives the arguments as a positional list, so a call that would
+reach `__call` or `__callStatic` with named arguments (including a dict
+spread) raises a `RuntimeError` such as `Bag.find is handled by __call, which
+does not accept named arguments`.
 
 These hooks belong to the class, wherever it is used. They are inherited by
 subclasses, including a subclass declared in a different module from its
@@ -1468,6 +2150,51 @@ fresh `let x = ...;` re-introduces the name with a new lifetime.
 Destructors that throw during a sweep print the error to stderr but do not
 crash the sweep.
 
+### Decorated destructors
+
+A destructor takes decorators like a method. A behavioural decorator receives
+the destructor and returns its replacement, which is what runs at `del` or at
+the exit sweep; it is applied once, when the class declaration runs, in member
+order with the static initialisers and the other member decorators.
+`reflect.method(classOrInstance, "~ClassName")` returns the class's own
+destructor, with its doc comment and decorators: bound to the instance when
+given one, or taking the instance as its first argument when given the class.
+Calling it runs the destructor (through its decorators) without marking the
+instance destroyed, so it still runs again at `del` or at exit.
+
+<!-- doctest:run -->
+```gb
+import io;
+import reflect;
+
+func traced(any dtor): any {
+    return () => {
+        io.println("closing");
+        dtor();
+    };
+}
+
+class Handle {
+    string name = "h1";
+
+    /** Releases the handle. */
+    @traced
+    func ~Handle() {
+        io.println("closed " + this.name);
+    }
+}
+
+let h = Handle();
+io.println(reflect.doc(reflect.method(Handle, "~Handle")));
+del h;
+```
+
+```text
+Releases the handle.
+closing
+closed h1
+```
+
 ## Iterator Protocol (`__iter`, `__done`, `__next`)
 
 A class becomes usable in `for (x in obj)` by implementing the iterator
@@ -1650,8 +2377,26 @@ class Tagged {
 ```
 
 When no `__deserialize` exists, `parseAs` matches the dict keys to the
-constructor's parameter names and calls the constructor positionally. A
-missing required parameter raises a runtime error.
+parameter names of the class's first constructor, exactly as declared
+(`userId` reads the key `userId`), and calls the constructor. A parameter
+whose key is absent takes its default value, and a variadic parameter takes
+the elements of a list under its name (none when the key is absent). A
+missing parameter with no default raises a runtime error, even when the
+parameter is nullable:
+
+```gb
+class Endpoint {
+    string host;
+    int port;
+    func Endpoint(string host, int port = 8080) {
+        this.host = host;
+        this.port = port;
+    }
+}
+
+let e = json.parseAs("{\"host\": \"example.com\"}", Endpoint);
+io.println(e.port); # 8080
+```
 
 The same machinery applies to `yaml.parseAs`, `toml.parseAs`, and
 `xml.parseAs`.
@@ -1766,6 +2511,56 @@ existing data access: associated values and a backed scalar are read first, so a
 method never shadows them. A method named like a built-in variant accessor
 (`variant`, `fields`, and `value` on backed enums) is a compile error.
 
+Enum methods take named arguments like class methods
+(`s.resize(size: 3)`), and `reflect.method(variant, "name")` returns the method
+bound to that variant, or `null` when the enum has no such method. Reading a
+method without calling it (`let f = s.describe;`) gives the same bound function,
+for own methods and inherited interface defaults alike; it can be stored, passed
+to other functions and modules, and called later.
+
+Enum methods take decorators and doc comments exactly like class methods. A
+decorator that names a function in scope wraps the method: inside the wrapper,
+`next(...)` runs the original body with `this` bound to the receiving variant.
+Any other decorator is metadata that `reflect.decorators` reads back from the
+method value. Decorators run once, in member order, when execution reaches the
+enum declaration, and a decorated `async` method still returns one Task. Enums
+have no static methods, so `static` is not allowed in an enum body.
+
+<!-- doctest:run -->
+```gb
+import io;
+import reflect;
+
+func plusOne(any next): any {
+    return func(int x): int { return next(x) + 1; };
+}
+
+enum Level {
+    Low,
+    High;
+
+    /** The level's weight added to x. */
+    @plusOne
+    @Route("/levels")
+    func lift(int x): int {
+        return x + (this.variant == "Low" ? 1 : 10);
+    }
+}
+
+io.println(Level.Low.lift(1));
+io.println(Level.High.lift(1));
+let lift = Level.High.lift;
+io.println(lift(5));
+io.println(reflect.decorators(lift)[1]["name"]);
+```
+
+```text
+3
+12
+16
+Route
+```
+
 Enums remain immutable value types. A method cannot mutate the receiver; the bare
 `enum Name { A, B }` form is unchanged.
 
@@ -1775,7 +2570,9 @@ An enum may implement one or more interfaces with `implements`, mirroring the
 class form (there is no `extends` for enums). Every interface method must be
 satisfied by a declared enum method of matching arity, or the program is
 rejected; an interface default applies when the enum leaves a method
-unimplemented. A conforming enum value flows into an interface-typed slot, and
+unimplemented. That includes defaults of an imported interface and of its
+ancestors, in any module; inside such a default `this` is the variant, and
+stack frames name the enum (`Status.describe`). A conforming enum value flows into an interface-typed slot, and
 interface-typed dispatch lands on the enum's method:
 
 ```gb
@@ -1798,6 +2595,36 @@ enum Status implements Describable {
 Describable d = Status.Active;
 d.describe();                       # "active"
 Status.Active instanceof Describable;  # true
+```
+
+A generic interface takes its type arguments from the enum's implements
+clause, as for a class. `enum Digit implements Holder<int>` is a
+`Holder<int>`: a `Holder<string>` declaration, parameter, return or cast
+rejects it, `instanceof` and match patterns compare the arguments, and
+`geblang check` reports the contradiction when it is visible. Inside an
+inherited interface default, `T` is bound to `int`. A raw
+`implements Holder` leaves the argument unbound and is accepted anywhere:
+
+```gb
+interface Holder<T> {
+    func get(): T;
+
+    func twice(): list<T> {
+        return [this.get(), this.get()];
+    }
+}
+
+enum Digit implements Holder<int> {
+    One;
+
+    func get(): int {
+        return 1;
+    }
+}
+
+Digit.One.twice();                   # [1, 1]
+Digit.One instanceof Holder<int>;    # true
+Digit.One instanceof Holder<string>; # false
 ```
 
 ### Enum static surface

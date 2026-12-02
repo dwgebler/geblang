@@ -74,7 +74,7 @@ true
 5
 42
 custom a
-err: unknown method null.length
+err: cannot call method length on null
 err2: dict.get expects one argument
 3
 3

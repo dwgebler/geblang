@@ -1,0 +1,106 @@
+/**
+ * @title Decorator names resolve by exact case
+ * @summary A decorator calls a function only when its name matches that
+ * function exactly. `@Post` beside a function `post` stays metadata in every
+ * decorator position, and a dotted name is always metadata.
+ */
+import test;
+import reflect;
+
+func post(callable next, string path): callable {
+    return func(any ...args): any { return path + ":" + next(...args); };
+}
+
+func wrap(any target): any {
+    return target;
+}
+
+func upper(string value): string {
+    return value.upper();
+}
+
+class Tag {
+    static func mark(callable next): callable {
+        return func(any ...args): any { return "marked:" + next(...args); };
+    }
+}
+
+@Wrap
+class Route {
+    @Upper
+    string label;
+
+    @upper
+    string shout;
+
+    func Route(@Post("ctor") string label) {
+        this.label = label;
+        this.shout = label;
+    }
+
+    @Post("/method")
+    func show(): string {
+        return "show";
+    }
+
+    @Post("/static")
+    static func list(): string {
+        return "list";
+    }
+
+    @post("/real")
+    func real(): string {
+        return "real";
+    }
+}
+
+@Post("/function")
+func handler(): string {
+    return "handler";
+}
+
+@post("/function")
+func wrapped(): string {
+    return "wrapped";
+}
+
+@Tag.mark
+func dotted(): string {
+    return "dotted";
+}
+
+class DecoratorNameCaseTest extends test.Test {
+    @test
+    func mismatchedCaseStaysMetadata(): void {
+        let route = Route("ab");
+        this.assertEquals("show", route.show());
+        this.assertEquals("list", Route.list());
+        this.assertEquals("handler", handler());
+    }
+
+    @test
+    func exactCaseStillWraps(): void {
+        this.assertEquals("/real:real", Route("ab").real());
+        this.assertEquals("/function:wrapped", wrapped());
+    }
+
+    @test
+    func metadataKeepsTheWrittenName(): void {
+        this.assertEquals("Post", reflect.decorators(handler)[0]["name"]);
+        this.assertEquals(["/function"], reflect.decorators(handler)[0]["args"]);
+        this.assertEquals("Wrap", reflect.decorators(Route)[0]["name"]);
+    }
+
+    @test
+    func fieldDecoratorsMatchExactCase(): void {
+        let route = Route("ab");
+        this.assertEquals("ab", route.label);
+        this.assertEquals("AB", route.shout);
+    }
+
+    @test
+    func dottedNameIsMetadataEvenWhenAMethodMatches(): void {
+        this.assertEquals("dotted", dotted());
+        this.assertEquals("Tag.mark", reflect.decorators(dotted)[0]["name"]);
+    }
+}

@@ -1,0 +1,2 @@
+module stacked_imported_decorator_minus_donor;
+export func minus(any next): any { return func(int x): any { return next(x) - 3; }; }

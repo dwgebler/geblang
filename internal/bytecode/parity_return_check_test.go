@@ -100,17 +100,21 @@ export class Sub extends Base {
 }
 export func scores(): dict<string, int> { dict x = {"a": "b"}; return x; }
 `})
-	runParityModulesDir(t, dir, `import donor;
+	ev, vm := parityOutputsModulesDir(t, dir, `import donor;
 import io;
 let sub = donor.Sub();
 try { donor.Base().ids(); } catch (TypeError e) { io.println(e.message); }
 try { sub.ids(); } catch (TypeError e) { io.println(e.message); }
 io.println(typeof(sub.ratio()));
 try { donor.scores(); } catch (TypeError e) { io.println(e.message); }
-`, "Base.ids expects list<int> return, got list<string>\n"+
-		"Base.ids expects list<int> return, got list<string>\n"+
-		"float\n"+
-		"scores expects dict<string, int> return, got dict<string,string>\n")
+`)
+	want := "Base.ids expects list<int> return, got list<string>\n" +
+		"Base.ids expects list<int> return, got list<string>\n" +
+		"float\n" +
+		"scores expects dict<string, int> return, got dict<string,string>\n"
+	if ev != want || vm != want {
+		t.Fatalf("evaluator %q, vm %q, want %q", ev, vm, want)
+	}
 }
 
 func TestParityClassInterfaceGenericReturnChecks(t *testing.T) {
@@ -173,12 +177,12 @@ run("gen", func(): any { return gen(); });
 		"fn ok\n" +
 		"int-fn asFn expects func return, got int\n" +
 		"pick-free ok\n" +
-		"pick-bound pick expects T return, got int\n" +
+		"pick-bound pick expects string return, got int\n" +
 		"fall fall expects Dog return, got null\n" +
 		"self ok\n" +
-		"box-bound Box.get expects T return, got int\n" +
+		"box-bound Box.get expects string return, got int\n" +
 		"box-free ok\n" +
-		"closure <closure> expects T return, got int\n" +
+		"closure <closure> expects string return, got int\n" +
 		"gen ok\n"
 	if ev != want {
 		t.Fatalf("evaluator output:\n%s\nwant:\n%s", ev, want)
@@ -214,7 +218,7 @@ export class Box<T> { T v; func Box(T v) { this.v = v; } func get(): T { list ra
 export func make(list xs): Shape { return xs[0]; }
 export class Factory { func Factory() {} func build(list xs): Sq { return xs[0]; } }
 `})
-	runParityModulesDir(t, dir, `import shapes;
+	ev, vm := parityOutputsModulesDir(t, dir, `import shapes;
 import io;
 class Local implements shapes.Shape { func Local() {} func area(): int { return 1; } }
 class Sub extends shapes.Factory { func Sub() { parent(); } }
@@ -230,11 +234,15 @@ run("sub-ok", func(): any { return Sub().build([shapes.Sq()]); });
 run("sub-dog", func(): any { return Sub().build([shapes.Dog()]); });
 shapes.Box<string> b = shapes.Box("x");
 run("box", func(): any { return b.get(); });
-`, "make-local ok\n"+
-		"make-dog make expects Shape return, got Dog\n"+
-		"mine-sq ok\n"+
-		"mine-dog mine expects shapes.Shape return, got Dog\n"+
-		"sub-ok ok\n"+
-		"sub-dog Factory.build expects Sq return, got Dog\n"+
-		"box Box.get expects T return, got int\n")
+`)
+	want := "make-local ok\n" +
+		"make-dog make expects Shape return, got Dog\n" +
+		"mine-sq ok\n" +
+		"mine-dog mine expects shapes.Shape return, got Dog\n" +
+		"sub-ok ok\n" +
+		"sub-dog Factory.build expects Sq return, got Dog\n" +
+		"box Box.get expects string return, got int\n"
+	if ev != want || vm != want {
+		t.Fatalf("evaluator %q, vm %q, want %q", ev, vm, want)
+	}
 }

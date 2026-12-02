@@ -1,0 +1,17 @@
+module const_shadow_donor;
+
+export const LIMIT = 7;
+
+export func shadowed(): int {
+    let LIMIT = 1;
+    LIMIT += 1;
+    return LIMIT;
+}
+
+export class Base {
+    func shadowed(): int {
+        int LIMIT = 3;
+        LIMIT++;
+        return LIMIT;
+    }
+}

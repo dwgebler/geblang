@@ -225,7 +225,7 @@ func (e *Environment) DefineImported(name string, value Value, source string) er
 	if existing, exists := e.lookupLocked(name); exists && !(existing.Imported && existing.ImportSource == source) {
 		return fmt.Errorf("%q is already declared in this scope", name)
 	}
-	e.setLocked(name, Binding{Value: ShallowFreeze(value), Constant: true, Imported: true, ImportSource: source})
+	e.setLocked(name, Binding{Value: value, Constant: true, Imported: true, ImportSource: source})
 	return nil
 }
 
@@ -249,6 +249,34 @@ func (e *Environment) DefineFunction(name string, fn Function) error {
 		}
 	}
 	e.setLocked(name, Binding{Value: fn, Constant: true})
+	return nil
+}
+
+// ReplaceFunction swaps the function or overload declared with body for replacement.
+func (e *Environment) ReplaceFunction(name string, body *ast.BlockStatement, replacement Function) error {
+	locked := e.writeLock()
+	defer e.writeUnlock(locked)
+	binding, exists := e.lookupLocked(name)
+	if !exists {
+		return fmt.Errorf("%q is not declared", name)
+	}
+	switch value := binding.Value.(type) {
+	case Function:
+		if value.Body == body {
+			binding.Value = replacement
+			e.setLocked(name, binding)
+		}
+	case OverloadedFunction:
+		overloads := append([]Function(nil), value.Overloads...)
+		for i := range overloads {
+			if overloads[i].Body == body {
+				overloads[i] = replacement
+			}
+		}
+		value.Overloads = overloads
+		binding.Value = value
+		e.setLocked(name, binding)
+	}
 	return nil
 }
 
@@ -276,6 +304,11 @@ func (e *Environment) Get(name string) (Value, bool) {
 	locked := e.readLock()
 	if binding, exists := e.lookupLocked(name); exists {
 		e.readUnlock(locked)
+		if binding.Imported {
+			if ref, ok := binding.Value.(*ImportedVar); ok {
+				return ref.current(), true
+			}
+		}
 		return binding.Value, true
 	}
 	outer := e.outer
@@ -284,6 +317,18 @@ func (e *Environment) Get(name string) (Value, bool) {
 		return outer.Get(name)
 	}
 	return nil, false
+}
+
+// current reads the exporting module's live binding.
+func (v *ImportedVar) current() Value {
+	if v.Env == nil {
+		return v.Initial
+	}
+	value, ok := v.Env.Get(v.Name)
+	if !ok {
+		return v.Initial
+	}
+	return value
 }
 
 // Delete removes the named binding from the first scope that

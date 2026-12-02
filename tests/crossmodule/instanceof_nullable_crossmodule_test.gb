@@ -1,0 +1,36 @@
+/**
+ * @title instanceof nullable and any targets across modules
+ * @summary An imported class, interface or alias as a `?T` target matches
+ *          null or the target, and an imported generic class's `?T` check
+ *          follows the same rule as a local one.
+ */
+import test;
+import instanceof_nullable_donor as nd;
+from instanceof_nullable_donor import Square;
+
+class LocalSquare extends nd.Square {}
+
+class InstanceofNullableCrossModuleTest extends test.Test {
+    @test
+    func importedClassAndInterfaceTargets(): void {
+        this.assertEquals([true, true, false], [null instanceof ?nd.Square, LocalSquare() instanceof ?nd.Square, 3 instanceof ?nd.Square]);
+        this.assertEquals([true, true], [null instanceof ?Square, LocalSquare() instanceof ?Square]);
+        this.assertEquals([true, true, false], [null instanceof ?nd.Shape, nd.Square() instanceof ?nd.Shape, "s" instanceof ?nd.Shape]);
+        this.assertFalse(null instanceof nd.Square);
+        this.assertTrue(nd.Square() instanceof any);
+    }
+
+    @test
+    func importedAliasTargets(): void {
+        this.assertEquals([true, true, false], [null instanceof nd.MaybeSquare, LocalSquare() instanceof nd.MaybeSquare, "s" instanceof nd.MaybeSquare]);
+        this.assertEquals([true, true, false], [null instanceof nd.MaybeText, "t" instanceof nd.MaybeText, 1 instanceof nd.MaybeText]);
+    }
+
+    @test
+    func importedGenericTypeParameterTargets(): void {
+        let bound = nd.Holder<string>();
+        this.assertEquals([false, true, true, false], [bound.holds(null), bound.mayHold(null), bound.mayHold("x"), bound.mayHold(1)]);
+        let raw = nd.Holder();
+        this.assertEquals([false, true, true], [raw.holds(null), raw.holds(1), raw.mayHold(null)]);
+    }
+}

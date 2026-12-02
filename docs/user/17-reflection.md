@@ -12,6 +12,9 @@ are inspectable rather than erased, generics are reified, and frameworks can
 discover classes, read their fields and decorators, and bind request data to
 typed handler parameters without any framework syntax in the language itself.
 
+Import syntax only: add these imports to code that uses the listed modules.
+This block by itself performs no work.
+
 ```gb
 import reflect;
 ```
@@ -124,6 +127,11 @@ let b = Box<int>(5);
 io.println(reflect.typeBindings(b));   # {"T": "int"}
 ```
 
+A raw instance (created without type arguments and with nothing to infer from)
+reports `{}`, and calling its methods does not change that: only type
+arguments, typed declarations and parameters, constructor arguments and
+subclass extends clauses bind a class's type parameters.
+
 ## Looking things up by name or value
 
 `reflect.class`, `reflect.function`, and `reflect.module` each accept either a
@@ -144,6 +152,10 @@ io.println(reflect.className(byName));   # Dog
 io.println(reflect.className(byValue));  # Dog
 ```
 
+`reflect.class` given any other kind of value (a number, list, function and so
+on) raises a `RuntimeError` such as `reflect.class expects class, instance, or
+name string, got int`.
+
 A class name string is resolved as follows:
 
 - A bare name (`"Dog"`) finds a class in the calling module first (its own
@@ -162,9 +174,16 @@ A class name string is resolved as follows:
   it should use the resolved `class` that `reflect.parameters`,
   `reflect.fields`, `reflect.constructors` and `reflect.returnClass` report.
 
-`reflect.function(name)` returns an inspectable handle for a top-level function.
-Pass the handle to `reflect.parameters`, `reflect.returnType`,
-`reflect.decorators`, and the other introspection calls below:
+`reflect.function(name)` returns the named top-level function itself: it
+renders as `<func name>`, has `typeof` `func`, and can be called. Pass it to
+`reflect.parameters`, `reflect.returnType`, `reflect.decorators`, and the other
+introspection calls below. For a decorated function it is the decorated value,
+the same one the name refers to; for an overloaded name it is the whole
+overload set, which picks the matching overload when called. An imported
+function resolves the same way, by its `from` import name or as
+`"module.name"`. Names match exactly, case included, for `reflect.function`
+and `reflect.class` alike: `reflect.function("Top")` is `null` when only
+`func top` exists:
 
 ```gb
 func helper(int n, string s = "a"): int {
@@ -172,11 +191,19 @@ func helper(int n, string s = "a"): int {
 }
 
 let f = reflect.function("helper");
+io.println(f(3));                     # 3
 io.println(reflect.returnType(f));    # int
 io.println(reflect.parameters(f));    # [{... "name": "n" ...}, {... "name": "s" ...}]
 
 io.println(reflect.function("missing"));   # null
 ```
+
+`reflect.function(value)` returns any function value unchanged: a top-level
+function, an overload set, a closure, a method or static method value
+(`obj.add`, `Shape.create`, `Color.Red.label`), or a method reflected with
+`reflect.method`, bound or unbound, from a class or an enum variant. Any other
+value raises a `RuntimeError` such as `reflect.function expects function, got
+null`.
 
 ### Reflecting over imported native modules
 
@@ -220,6 +247,10 @@ you can reach with `reflect.parent`. `reflect.fields` can also include inherited
 fields (see below). The examples in this section and in
 [Instances and fields](#instances-and-fields) build on these declarations:
 
+Shared declarations: place these above the class and instance reflection
+fragments below, in the same script. The imports are used by those later
+calls.
+
 ```gb
 import io;
 import reflect;
@@ -262,7 +293,9 @@ io.println(reflect.className(Dog));   # Dog
 `reflect.fields(class)` returns one dict per declared field, sorted by name,
 each with `name`, `type`, `nullable`, `hasDefault`, `doc`, `decorators`,
 `class` and `elementClass`. `hasDefault` is `true` when the field declares an
-initial value, literal or computed (`int count = 0;`). A docblock (a `##` line comment or a `/** ... */`
+initial value, literal or computed (`int count = 0;`). `type` is the field's
+type as written; `nullable` is `true` when that type admits `null`, including
+through an alias such as `type MaybeNum = ?Num;`. A docblock (a `##` line comment or a `/** ... */`
 block) written immediately before a field is surfaced as its `doc` string;
 fields without one report `doc` as `null`:
 
@@ -278,7 +311,9 @@ io.println(reflect.fields(Pet));
 
 `class` and `elementClass` are described under
 [parameter metadata](#parameter-metadata); a field's type is resolved in the
-module that declares the field.
+module that declares the field. Fields a class gains from the interfaces it
+implements, including those declared on their parent interfaces, are listed
+with the class's own.
 
 `reflect.fields(class, inherited: true)` also lists inherited fields:
 the class's own fields first, then each ancestor's, nearest first, each group
@@ -302,10 +337,86 @@ for (f in reflect.fields(Dog, inherited: true)) {
 io.println(reflect.methods(Dog));   # ["greet"]
 ```
 
-`reflect.method(classOrInstance, name)` finds an own or inherited method,
-including across module boundaries. Passing an instance returns a bound callable.
+The list includes the interface defaults the class (or enum) adopts from the
+interfaces it implements, including defaults inherited through interface
+`extends` and from interfaces declared in other modules. Methods and defaults
+inherited from a parent class are not listed; `dir(value)` lists those.
+Names keep the spelling they were declared with, for an enum's methods as for
+a class's. Passing an instance lists its class's methods, and passing an enum
+variant (`reflect.methods(Colour.Red)`) lists its enum's methods, including for
+an enum declared in another module.
+
+`reflect.method(target, name)` (a class, instance, enum or enum variant) finds an own or inherited method,
+including across module boundaries. Passing an instance, or an enum variant, returns a bound function
+that renders as `<func name>`, has `typeof` `func`, accepts named arguments, and
+answers `reflect.parameters` and `reflect.doc` like the method itself; this
+holds for an interface default the class inherits too. For a decorated method,
+every value `reflect.method` or `reflect.staticMethod` returns calls through
+the decorator chain exactly as a direct call does, and `reflect.parameters` and
+`reflect.returnType` report the method's declared signature, not the
+wrapper's.
 `reflect.staticMethod(class, name)` also searches ancestors and returns a callable
 that selects the matching overload. Both return `null` for a missing name.
+For an overloaded name, the bound callable from `reflect.method(instance,
+name)`, the unbound one from `reflect.method(class, name)` and the one from
+`reflect.staticMethod` select the overload on every call, with positional,
+named or spread arguments, like the plain method value `instance.name`.
+
+Passing a class to `reflect.method` returns the unbound method: also a `func`
+rendered `<func name>`, with the method's own `reflect.parameters` and
+`reflect.doc`, that takes the receiver as its first argument and the method's
+arguments (positional or named) after it. The call dispatches on the receiver,
+so a subclass override runs, as an ordinary method call would. A receiver that
+is not an instance of the reflected class (or of a subclass) raises a
+`TypeError`. The name `"~ClassName"` finds the class's own destructor the same
+way, with its doc comment and decorators. Static methods are found with
+`reflect.staticMethod`, not `reflect.method`:
+
+```gb
+class Counter {
+    int base = 10;
+    func add(int n, int extra = 0): int {
+        return this.base + n + extra;
+    }
+}
+
+let add = reflect.method(Counter, "add");
+io.println(add);                            # <func add>
+io.println(add(Counter(), 3));              # 13
+io.println(add(Counter(), 3, extra: 2));    # 15
+add(5, 3);   # TypeError: Counter.add expects a Counter instance as its first argument, got int
+```
+
+Passing an enum works the same way: the method (own or an adopted interface
+default) takes a variant of that enum first, and any other first argument
+raises a `TypeError`:
+
+```gb
+enum Colour {
+    Red,
+    Green;
+
+    func tag(string prefix, int n = 1): string {
+        return "${prefix}${this.variant}${n}";
+    }
+}
+
+let tag = reflect.method(Colour, "tag");
+io.println(tag(Colour.Green, "#"));        # #Green1
+io.println(tag(Colour.Red, "#", n: 2));    # #Red2
+tag("Red", "#");   # TypeError: Colour.tag expects a Colour variant as its first argument, got string
+```
+
+Bound, unbound and static reflected methods raise the same argument errors as
+calling the method value (`Counter().add`): a `TypeError` naming the parameter
+for a wrong argument type (`Counter.add expects int for parameter 'n', got
+string`), `Counter.add missing argument n` for a missing one, and `Counter.add
+expects at most 2 arguments, got 3` for too many. An overloaded method with no
+matching overload raises `no matching overload for Counter.add`.
+An overloaded static reflected with `reflect.staticMethod` also renders as
+`<func name>`, and its miss names the class it was reflected from, so
+`reflect.staticMethod(B, "s")` for a `B` that inherits all of `A.s` raises
+`no matching overload for B.s`, as the call `B.s(...)` does.
 `reflect.staticMethods(class)` lists only the class's own static methods.
 
 `reflect.constructors(class)` returns one entry per constructor overload, each a
@@ -400,8 +511,24 @@ module classes such as `http.Request`, `http.Response` and `test.Test`) and
 `false` for every class declared in Geblang source, including classes in other
 modules and in the standard library's Geblang modules such as `pathlib.Path`.
 
+Multi-file example: the companion module defines the qualified type being
+reflected.
+
+<!-- doctest:file shapes.gb -->
 ```gb
-# in shapes.gb: export class Widget { string id; }
+module shapes;
+
+export class Widget {
+    string id;
+}
+```
+
+Save that module as `shapes.gb`, then run this sibling script:
+
+<!-- doctest:run -->
+```gb
+import io;
+import reflect;
 import shapes as geo;
 
 func save(geo.Widget w, list<geo.Widget> batch): void {}
@@ -409,6 +536,11 @@ func save(geo.Widget w, list<geo.Widget> batch): void {}
 let params = reflect.parameters(save);
 io.println(params[0]["class"] == geo.Widget);          # true
 io.println(params[1]["elementClass"] == geo.Widget);   # true
+```
+
+```text
+true
+true
 ```
 
 A framework that binds request bodies or builds schemas should read `class`
@@ -494,11 +626,26 @@ io.println(reflect.decorator(Widget, "immutable"));
 # "namedArgs": {}, "overload": 0, "position": 0, "target": "class"}
 ```
 
+The name argument matches exactly, case included, as does the optional filter of
+`reflect.decorators(target, name)`. For `@Get("/users")`,
+`reflect.hasDecorator(target, "Get")` is `true` and
+`reflect.hasDecorator(target, "get")` is `false`. A dotted decorator is matched
+by its full name, such as `"Assert.email"`. To match names loosely, read
+`reflect.decorators(target)` and compare the `name` fields yourself.
+
 All three accept any function value, however it was obtained. A function
 passed as an argument or stored in a variable keeps its decorators, a function
-literal or closure reports none, and an overloaded function lists the
+literal or closure reports none, and an overloaded top-level function lists the
 decorators of every overload, each tagged with its `overload` index. Any other
 value is an error.
+
+An overloaded method or static method reports only its first overload's
+decorators (`overload` 0), the overload `reflect.parameters` describes: the
+first declared on the most-derived class that declares the name. This holds
+however the value is reached, whether `obj.m`, `Cls.s`, `reflect.method(obj,
+"m")`, `reflect.method(Cls, "m")` or `reflect.staticMethod(Cls, "s")`, and for
+`reflect.hasDecorator` and `reflect.decorator` too. When that first overload is
+undecorated, the list is empty even if a later overload has decorators.
 
 A decorator can act as pure metadata for reflection, as a callable wrapper, or
 both. See [Functions and callables](05-functions-callables.md#decorators) for
@@ -548,18 +695,43 @@ Field docblocks are surfaced separately, through the `doc` key of each
 functions, classes, enums, interfaces and `let` values. Type aliases are not
 listed:
 
-```gb
-# in mymod.gb:
-# export func add(int a, int b): int { return a + b; }
-# export func sub(int a, int b): int { return a - b; }
-# export class Thing { int n; func Thing(int n) { this.n = n; } }
+Multi-file example: declare the exports in a companion module, then inspect
+them from a separate script.
 
+<!-- doctest:file mymod.gb -->
+```gb
+module mymod;
+
+export func add(int a, int b): int {
+    return a + b;
+}
+
+export func sub(int a, int b): int {
+    return a - b;
+}
+
+export class Thing {
+    int n;
+    func Thing(int n) {
+        this.n = n;
+    }
+}
+```
+
+Save that module as `mymod.gb`, then run this sibling script:
+
+<!-- doctest:run -->
+```gb
 import mymod;
 import io;
 import reflect;
 
 let m = reflect.module("mymod");
 io.println(reflect.exports(m));   # ["Thing", "add", "sub"]
+```
+
+```text
+["Thing", "add", "sub"]
 ```
 
 `reflect.location(target)` returns the source position of a function, class
@@ -574,7 +746,28 @@ io.println(reflect.location(cls)["line"]);   # the line Thing was declared on
 Function literals and capturing closures report the position of their `func`
 token. Bound, static and inherited method values report the original method's
 declaring module and position, including when reflected from another module.
-Native functions without source metadata return `null`.
+Native functions without source metadata return `null`, and so does an
+overloaded top-level function: an overload set has no single declaration, so
+`reflect.location(ov)` is `null` whether `ov` is reached by name, through an
+`any` binding, through `reflect.function("ov")` or from another module.
+The same holds for an overloaded method or static method, including one a
+subclass inherits: `reflect.location(obj.area)`, `reflect.location(Shape.make)`,
+`reflect.method(Shape, "area")` and `reflect.staticMethod(Shape, "make")` are
+all `null` when that name has more than one overload, while a method with a
+single declaration keeps its position.
+
+Such an overload-set value has no single signature either.
+`reflect.parameters` and `reflect.returnType` describe its first overload, the
+same rule as for an overloaded top-level function value: for a method, the
+first overload declared on the most-derived class that declares the name.
+Calling the value still selects among all overloads.
+
+A function, method, static method or destructor whose decorator returns a new
+callable reports where that callable was written (for example the lambda a
+wrapping decorator returns), however the value is reached: by name, through an
+`any` binding, as a bound method, or via `reflect.function`, `reflect.method`
+or `reflect.staticMethod`. A decorator that returns its target unchanged keeps
+the declaration's position.
 
 ## dir: the lightweight companion
 
@@ -585,6 +778,26 @@ modules:
 ```gb
 io.println(dir([1, 2, 3]).contains("push"));   # true
 io.println(dir("hi").contains("upper"));        # true
+```
+
+On a class, `dir` lists fields, methods, static methods and static constants
+gathered up the parent chain; on an instance, its fields and methods. On an
+enum it lists the variants, the static surface (`values`, `fromName`, and
+`from` / `tryFrom` on a backed enum) and the methods; on a variant, `variant`,
+`fields` (plus `value` on a backed enum) and the methods. Method names keep the
+spelling they were declared with, interface defaults included:
+
+```gb
+enum Colour {
+    Red;
+
+    func getColour(): string {
+        return "red";
+    }
+}
+
+io.println(dir(Colour));       # ["Red", "fromName", "getColour", "values"]
+io.println(dir(Colour.Red));   # ["fields", "getColour", "variant"]
 ```
 
 `reflect.methods` and `dir` overlap for listing callable members; reach for

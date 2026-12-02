@@ -1,0 +1,55 @@
+/**
+ * @title Constructor chains across modules
+ * @summary parent(...) into an imported constructor still runs that
+ *          constructor's automatic parent, and decorated imported
+ *          constructor overloads are chosen by their declared signatures.
+ */
+import test;
+import ctor_chain_donor as donor;
+from ctor_chain_donor import Mid;
+
+class S extends donor.P {
+    func S() { parent(); donor.events.push("S body"); }
+}
+
+class SArgs extends donor.P {
+    func SArgs() { parent(1); donor.events.push("SArgs body"); }
+}
+
+class SMid extends Mid {
+    func SMid() { parent(); donor.events.push("SMid body"); }
+}
+
+class Child extends donor.Base {
+    func Child() { donor.events.push("Child"); }
+}
+
+class Inherits extends donor.Base {}
+
+class Implicit extends donor.Explicit {}
+
+class CtorChainCrossModuleTest extends test.Test {
+    func setUp(): void { donor.drain(); }
+
+    @test
+    func explicitParentRunsTheImportedGrandparent(): void {
+        S();
+        this.assertEquals(["G()", "P()", "S body"], donor.drain());
+        SArgs();
+        this.assertEquals(["G()", "P(int)", "SArgs body"], donor.drain());
+        SMid();
+        this.assertEquals(["G()", "P()", "SMid body"], donor.drain());
+    }
+
+    @test
+    func decoratedImportedOverloadsUseDeclaredSignatures(): void {
+        Child();
+        this.assertEquals(["Base()", "Child"], donor.drain());
+        Inherits();
+        any cls = Inherits;
+        cls();
+        this.assertEquals(["Base()", "Base()"], donor.drain());
+        Implicit();
+        this.assertEquals([], donor.drain());
+    }
+}

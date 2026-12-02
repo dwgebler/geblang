@@ -19,6 +19,9 @@ The library has two implementation layers:
 Both layers are imported the same way. Modules are not injected into the global
 namespace, so programs should import the capabilities they use:
 
+Import syntax only: add these imports to code that uses the listed modules.
+This block by itself performs no work.
+
 ```gb
 import io;
 import json;
@@ -185,6 +188,9 @@ Packages chapter for details.
 
 Prefer explicit aliases when a module name would otherwise be noisy or collide
 with local names:
+
+Import syntax only: add these imports to code that uses the listed modules.
+This block by itself performs no work.
 
 ```gb
 import web.http as wh;

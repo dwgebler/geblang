@@ -1,0 +1,63 @@
+module decorated_receiver_owner_donor;
+
+let saved = [];
+let fns = [];
+let kept = [];
+
+class Wrap {
+    any n;
+
+    func Wrap(any n) {
+        this.n = n;
+    }
+
+    func call(any a, any b): any {
+        return (this.n)(a, b);
+    }
+}
+
+class Relay {
+    int i;
+
+    func Relay(int i) {
+        this.i = i;
+    }
+
+    func call(int x): any {
+        return kept[this.i](x);
+    }
+}
+
+export func keep(any next): any {
+    saved.push(next);
+    return next;
+}
+
+export func wrap(any next): any {
+    return Wrap(next).call;
+}
+
+export func relayed(any next): any {
+    kept.push(next);
+    return Relay(kept.length() - 1).call;
+}
+
+export func stash(any f): void {
+    fns.push(f);
+}
+
+export func callStashed(int x): any {
+    return fns[fns.length() - 1](x);
+}
+
+export func invokeSaved(int x): any {
+    return saved[0](x);
+}
+
+export func invokeSavedNamed(int x): any {
+    return saved[0](x: x);
+}
+
+export func gen(): any {
+    yield "got ${fns[fns.length() - 1](1)}";
+}

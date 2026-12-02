@@ -1,0 +1,5 @@
+module aspect_donor;
+
+export func logged(any target): any {
+    return target;
+}

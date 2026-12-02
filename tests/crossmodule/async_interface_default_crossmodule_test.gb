@@ -1,0 +1,80 @@
+/**
+ * @title Imported interface defaults inside tasks and generators
+ * @summary An interface default method imported from another module, and a
+ * method inherited from an imported parent, can be called from an async task,
+ * an async method, a structured-concurrency child and a generator.
+ */
+import test;
+import async;
+import async.scope as ascope;
+import async_interface_default_donor as donor;
+
+class Hello implements donor.Greeter {}
+
+class Both extends donor.Base implements donor.Greeter, donor.Named {
+    func label(): string {
+        return "both";
+    }
+    async func agreet(int n): string {
+        return this.greet(n) + this.tag();
+    }
+    func gen(): any {
+        yield this.greet(1);
+        yield this.add(1);
+    }
+}
+
+class AsyncInterfaceDefaultTest extends test.Test {
+    @test
+    func defaultsInTasks(): void {
+        let h = Hello();
+        let b = Both();
+        this.assertEquals("hi 2", async.run(func(): string { return h.greet(2); }).await());
+        this.assertEquals("<both>", async.run(func(): string { return b.tag(); }).await());
+        this.assertEquals(3, async.run(func(): int { return b.add(2); }).await());
+        this.assertEquals("hi 3<both>", b.agreet(3).await());
+        this.assertEquals(
+            "hi 6",
+            async.run(func(): string { return async.run(func(): string { return h.greet(6); }).await(); }).await()
+        );
+        let all = async.all([async.run(func(): string { return h.greet(7); }), async.run(func(): int { return b.add(7); })]).await();
+        this.assertEquals("hi 7", all[0]);
+        this.assertEquals(8, all[1]);
+        let scoped = ascope.scope(func(any group): string {
+            let t = group.spawn(func(): string { return h.greet(12); });
+            return async.await(t);
+        });
+        this.assertEquals("hi 12", scoped);
+    }
+
+    @test
+    func defaultsInGenerators(): void {
+        let b = Both();
+        let out = [];
+        for (any v in b.gen()) {
+            out.push(v);
+        }
+        this.assertEquals("hi 1", out[0]);
+        this.assertEquals(2, out[1]);
+        let viaTask = async.run(func(): any {
+            let inner = [];
+            for (any v in b.gen()) {
+                inner.push(v);
+            }
+            return inner;
+        }).await();
+        this.assertEquals(2, viaTask.length());
+    }
+
+    @test
+    func defaultsReachedFromTheDonorModule(): void {
+        this.assertEquals("hi 1", donor.viaTask(1));
+        string got = "";
+        for (any v in donor.viaGenerator()) {
+            got = v as string;
+        }
+        this.assertEquals("hi 9", got);
+        this.assertEquals("hi 11", donor.runAny(Hello()));
+        this.assertEquals("hi 11", donor.runAny(donor.DonorHello()));
+    }
+}

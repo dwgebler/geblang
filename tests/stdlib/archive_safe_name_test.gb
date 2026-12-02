@@ -2,7 +2,8 @@
  * @title Archive entries report whether their name is safe
  * @summary zipRead, tarRead, tarGzRead and the streaming ArchiveEntry carry
  * safeName, false for any name archive.extract would reject: traversal,
- * absolute, drive-letter and backslash paths.
+ * absolute, drive-letter and backslash paths, components ending in a dot or
+ * space or containing a colon, and Windows device names on every platform.
  */
 import test;
 import archive;
@@ -15,7 +16,32 @@ list<dict<string, any>> mixedEntries = [
     {"name": "a/../../x", "data": "d"},
     {"name": "C:/win.txt", "data": "e"},
     {"name": "dir\\file.txt", "data": "f"},
+    {"name": "trail./x.txt", "data": "g"},
+    {"name": "a/.. /x", "data": "h"},
+    {"name": "a/.../x", "data": "i"},
+    {"name": "space /x", "data": "j"},
+    {"name": "file.txt ", "data": "k"},
+    {"name": "stream.txt:ads", "data": "l"},
+    {"name": "CON", "data": "m"},
+    {"name": "logs/con.txt", "data": "n"},
+    {"name": "Nul.tar.gz", "data": "o"},
+    {"name": "com1", "data": "p"},
+    {"name": "LPT9.log", "data": "q"},
+    {"name": "aux /x", "data": "r"},
+    {"name": "console.txt", "data": "s"},
+    {"name": "com10.txt", "data": "t"},
+    {"name": "lpt0", "data": "u"},
+    {"name": ".hidden", "data": "v"},
+    {"name": "a.b/c..d.txt", "data": "w"},
 ];
+
+list<string> unsafeNames = [
+    "../evil.txt", "/abs.txt", "a/../../x", "C:/win.txt", "dir\\file.txt",
+    "trail./x.txt", "a/.. /x", "a/.../x", "space /x", "file.txt ", "stream.txt:ads",
+    "CON", "logs/con.txt", "Nul.tar.gz", "com1", "LPT9.log", "aux /x",
+];
+
+list<string> safeNames = ["ok/file.txt", "console.txt", "com10.txt", "lpt0", ".hidden", "a.b/c..d.txt"];
 
 class ArchiveSafeNameTest extends test.Test {
     func verdicts(list<dict<string, any>> entries): dict<string, bool> {
@@ -27,9 +53,11 @@ class ArchiveSafeNameTest extends test.Test {
     }
 
     func expectVerdicts(dict<string, bool> got): void {
-        this.assertEquals(true, got["ok/file.txt"]);
-        for (string bad in ["../evil.txt", "/abs.txt", "a/../../x", "C:/win.txt", "dir\\file.txt"]) {
-            this.assertEquals(false, got[bad]);
+        for (string good in safeNames) {
+            this.assertEquals([good, true], [good, got[good]]);
+        }
+        for (string bad in unsafeNames) {
+            this.assertEquals([bad, false], [bad, got[bad]]);
         }
     }
 
@@ -54,5 +82,19 @@ class ArchiveSafeNameTest extends test.Test {
         reader.close();
         io.remove(path);
         this.expectVerdicts(got);
+    }
+
+    @test
+    func extractRefusesWindowsUnsafeNames(): void {
+        for (string bad in ["CON.txt", "a/b. /c.txt", "x:y.txt", "dir./f.txt"]) {
+            let root = io.tempDir("archive-unsafe-*");
+            let location = root + "/in.tar";
+            io.writeBytes(location, archive.tarWrite([{"name": bad, "data": "z"}]));
+            bool rejected = false;
+            try { archive.extract(location, root + "/out"); }
+            catch (Error e) { rejected = e.message.contains("invalid entry name"); }
+            this.assertEquals([bad, true], [bad, rejected]);
+            io.remove(root);
+        }
     }
 }

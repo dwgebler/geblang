@@ -1,0 +1,22 @@
+module interface_default_type_params_donor;
+
+export interface Holder<T> {
+    func hold(any v): any {
+        return v as T;
+    }
+    func accepts(any v): bool {
+        return v instanceof T;
+    }
+}
+
+export class DonorRaw<T> implements Holder<T> {}
+
+export class DonorInt implements Holder<int> {}
+
+export type IntHolder = Holder<int>;
+
+export class Box<T> {
+    func accepts(any v): bool {
+        return v instanceof T;
+    }
+}

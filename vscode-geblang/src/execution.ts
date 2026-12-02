@@ -1,3 +1,5 @@
+import { isIPv6 } from 'net';
+
 function wslUncToPosix(p: string): string | undefined {
     const match = /^\\\\wsl(?:\$|\.localhost)?\\[^\\]+\\(.+)$/.exec(p);
     return match ? '/' + match[1].replace(/\\/g, '/') : undefined;
@@ -47,4 +49,35 @@ export function buildInvocation(executable: string, folder: string, entry: strin
         return { command: 'wsl.exe', args: ['--cd', toWslPath(folder), '-e', resolveExecutablePath(executable), ...args] };
     }
     return { command: executable, args, cwd: folder };
+}
+
+function isUnspecifiedAddress(value: string): boolean {
+    const bare = value.replace(/^\[(.*)\]$/, '$1').replace(/%.*$/, '').toLowerCase();
+    if (bare === '0.0.0.0') {
+        return true;
+    }
+    if (!isIPv6(bare)) {
+        return false;
+    }
+    const groups = bare.split(':').filter(group => group !== '');
+    if (groups.length > 0 && groups[groups.length - 1].includes('.')) {
+        if (groups.pop() !== '0.0.0.0') {
+            return false;
+        }
+        if (groups.length > 0 && groups[groups.length - 1] === 'ffff') {
+            groups.pop();
+        }
+    }
+    return groups.every(group => /^0+$/.test(group));
+}
+
+export function serverHostError(host: string): string | undefined {
+    const trimmed = host.trim();
+    if (!trimmed) {
+        return 'geblang.serverHost is empty; set it to a concrete interface address such as 127.0.0.1.';
+    }
+    if (isUnspecifiedAddress(trimmed)) {
+        return `geblang.serverHost "${host}" is a wildcard address that listens on every interface; set it to a concrete interface address such as 127.0.0.1.`;
+    }
+    return undefined;
 }

@@ -1,17 +1,18 @@
 # Localization and translation
 
 Import `locale` for formatting and collation, and `i18n` for message catalogs.
-Every call takes an explicit BCP 47 locale tag. The initial supported language
-families are English (`en`), French (`fr`), and German (`de`), including regional
+Every call takes a locale tag (a BCP 47 language/region identifier such as
+`en-GB`). Supported language families are English (`en`), French (`fr`), and German (`de`), including regional
 tags such as `en-GB`, `fr-CA`, and `de-CH`. The APIs do not change process-wide
 locale or time zone settings.
 
-The implementation pins `golang.org/x/text v0.37.0` and CLDR 32. Date patterns,
+Formatting uses fixed versions of `golang.org/x/text` (v0.37.0) and Unicode's
+Common Locale Data Repository (CLDR 32). Date patterns,
 names, number symbols, and currency placement are a selected copy of
 [Unicode CLDR 32](https://github.com/unicode-cldr/cldr-dates-full/tree/32.0.0)
 and its [number data](https://github.com/unicode-cldr/cldr-numbers-full/tree/32.0.0).
-The selected data is modified for this runtime; its Unicode license and
-provenance notice ship beside the data file.
+The selected data is adapted for this runtime; its Unicode license and
+source attribution ship beside the data file.
 Collation, currency symbols and fraction digits, and plural rules come from the
 pinned Go package. Tags outside the three supported language families raise an
 error.

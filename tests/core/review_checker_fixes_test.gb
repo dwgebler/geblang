@@ -1,0 +1,62 @@
+import math;
+import net;
+import test;
+
+func magnitude<T>(T value): any {
+    return math.abs(value);
+}
+
+class Holder<T> {
+    T value;
+
+    func Holder(T value) {
+        this.value = value;
+    }
+
+    func magnitude(): any {
+        return math.abs(this.value);
+    }
+}
+
+async func work(int value): int {
+    return value * 2;
+}
+
+async func work(string value): string {
+    return value + "!";
+}
+
+class ReviewCheckerFixesTest extends test.Test {
+    @test
+    func genericArgumentsReachNatives(): void {
+        this.assertEquals(4, magnitude<int>(-4));
+        this.assertEquals(4.5, magnitude<decimal>(-4.5));
+        this.assertEquals(3, Holder<int>(-3).magnitude());
+    }
+
+    @test
+    func asyncOverloadsInitializeTypedTasks(): void {
+        Task<int> number = work(2);
+        Task<string> text = work("x");
+        Task untyped = work(3);
+        this.assertEquals(4, await number);
+        this.assertEquals("x!", await text);
+        this.assertEquals(6, await untyped);
+    }
+
+    @test
+    func minMaxClampCompareStrings(): void {
+        this.assertEquals("b", math.max("a", "b"));
+        this.assertEquals("a", math.min("b", "a", "c"));
+        this.assertEquals("k", math.clamp("m", "a", "k"));
+    }
+
+    @test
+    func joinHostPortAcceptsIntPorts(): void {
+        this.assertEquals("[::1]:8080", net.joinHostPort("::1", 8080));
+        this.assertEquals("h:80", net.joinHostPort("h", "80"));
+        this.assertThrows(func(): void {
+            net.joinHostPort("h", 70000);
+        }, "out of range");
+    }
+}

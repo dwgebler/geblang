@@ -15,10 +15,18 @@ Embed a corpus with a cloud LLM, persist the vectors, and search them. The
 embeddings come straight from `llm` (`embedBatch` for the corpus, `embed` for
 the query); everything downstream is provider-agnostic.
 
+Configured-service example: set `OPENAI_API_KEY` for the embedding model. This
+indexes the sample corpus by making cloud embedding requests; storage itself
+stays in memory.
+
+<!-- doctest:check -->
 ```gb
 import llm;
 import vectorstore;
 import io;
+import sys;
+
+let apiKey = sys.getenv("OPENAI_API_KEY") as string;
 
 let client = llm.client({"provider": "openai", "apiKey": apiKey});
 let model  = "text-embedding-3-small";
@@ -117,13 +125,18 @@ let hits = store.searchFilter(queryVector, 5, {"lang": "en", "year": {"gte": 202
 
 A persistent store is a drop-in replacement:
 
+<!-- doctest:check -->
 ```gb
 import db;
 import vectorstore;
 
-let conn  = db.connect("sqlite", "vectors.db");
+list<float> embedding = [0.1f, 0.2f, 0.3f];
+list<float> queryVector = [0.1f, 0.2f, 0.4f];
+
+let conn = db.connect("sqlite", "vectors.db");
+defer conn.close();
 let store = vectorstore.SqliteVectorStore(conn);
-store.add("doc-1", embedding, {"text": "..."});
+store.add("doc-1", embedding, {"text": "Example document"});
 let hits = store.search(queryVector, 5);
 ```
 
@@ -136,6 +149,10 @@ similarity score between two vectors.
 [pgvector](https://github.com/pgvector/pgvector) extension for real
 approximate-nearest-neighbour search. It rides on the `db` module (no new
 dependency) and is a drop-in `VectorStore`.
+
+Configured-service fragment: supply a PostgreSQL `dsn` with pgvector
+installed, plus 1536-element `embedding` and `queryVector` lists from the same
+embedding model.
 
 ```gb
 import db;
@@ -166,8 +183,12 @@ with no external service. It is the middle ground between the brute-force
 more vectors than brute force handles comfortably but do not want to run
 Postgres.
 
+<!-- doctest:check -->
 ```gb
 import vectorstore;
+
+list<float> embedding = [0.1f, 0.2f, 0.3f];
+list<float> queryVector = [0.1f, 0.2f, 0.4f];
 
 let store = vectorstore.HnswVectorStore("cosine");   /* or "dot" / "euclidean" */
 store.add("doc-1", embedding, {"text": "..."});
@@ -196,10 +217,19 @@ interface Embedder {
 `LlmEmbedder` adapts an `llm` client to that interface; the options dict carries
 the embedding model.
 
+Configured-service example: set `OPENAI_API_KEY` for the embedding and chat
+models. This indexes the sample handbook text, retrieves it and asks the
+provider to answer using that context.
+
+<!-- doctest:check -->
 ```gb
 import llm;
 import rag;
 import vectorstore;
+import sys;
+
+let key = sys.getenv("OPENAI_API_KEY") as string;
+let longText = "To reset your password, open account settings and choose Reset password.";
 
 let store    = vectorstore.MemoryVectorStore();
 let embedder = rag.LlmEmbedder(
@@ -221,6 +251,10 @@ let answer = llm.client({"provider": "openai", "apiKey": key})
 sentence-transformer model (see [Local Models](25-onnx-transformers.md)) instead
 of an API, so the whole index/retrieve loop runs on-device. It is a drop-in
 `Embedder`, so nothing else changes:
+
+Local-model example: set `longText` to the document to index and install the
+model at the shown directory. Run with `--allow-onnx`; this requires model
+files, even though it makes no cloud API calls.
 
 ```gb
 import rag;

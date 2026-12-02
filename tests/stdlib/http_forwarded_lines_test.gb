@@ -1,0 +1,63 @@
+/**
+ * @title Repeated X-Forwarded-* lines
+ * @summary Behind a trusted proxy, an X-Forwarded-For sent on several
+ * header lines is one list in line order, so a client-supplied first line
+ * cannot hide the address the proxy appended.
+ *
+ * Tagged "integration" (binds local ports).
+ */
+import test;
+import http;
+import sockets;
+
+class HttpForwardedLinesTest extends test.Test {
+    func rawGet(any server, string headers): string {
+        let port = http.serverAddr(server).split(":")[1] as int;
+        let conn = sockets.dial("127.0.0.1", port);
+        conn.write("GET / HTTP/1.1\r\nHost: origin\r\nConnection: close\r\n" + headers + "\r\n");
+        string reply = conn.readAll();
+        conn.close();
+        return reply.split("\r\n\r\n")[1] as string;
+    }
+
+    @tag("integration")
+    @test
+    func dictHandlerJoinsRepeatedLines(): void {
+        let server = http.listen("127.0.0.1:0", func(dict<string, any> r): dict<string, any> {
+            return {"status": 200, "body": "${r["clientIp"]} ${r["scheme"]} ${r["host"]}"};
+        }, {"trustedProxies": ["127.0.0.1"]});
+        try {
+            string headers = "X-Forwarded-For: 203.0.113.66\r\nX-Forwarded-For: 198.51.100.9, 127.0.0.1\r\n"
+                + "X-Forwarded-Proto: https\r\nX-Forwarded-Proto: http\r\nX-Forwarded-Host: api.example.com\r\n";
+            this.assertEquals("198.51.100.9 https api.example.com", this.rawGet(server, headers));
+        } finally {
+            http.close(server);
+        }
+    }
+
+    @tag("integration")
+    @test
+    func requestObjectJoinsRepeatedLines(): void {
+        let server = http.listen("127.0.0.1:0", func(Request req): Response {
+            return http.jsonResponse(req.clientIp());
+        }, {"trustedProxies": ["127.0.0.1"]});
+        try {
+            this.assertEquals("\"198.51.100.9\"", this.rawGet(server, "X-Forwarded-For: 203.0.113.66\r\nX-Forwarded-For: 198.51.100.9\r\n"));
+        } finally {
+            http.close(server);
+        }
+    }
+
+    @tag("integration")
+    @test
+    func untrustedPeerStillIgnoresEveryLine(): void {
+        let server = http.listen("127.0.0.1:0", func(dict<string, any> r): dict<string, any> {
+            return {"status": 200, "body": r["clientIp"] as string};
+        });
+        try {
+            this.assertEquals("127.0.0.1", this.rawGet(server, "X-Forwarded-For: 203.0.113.66\r\nX-Forwarded-For: 198.51.100.9\r\n"));
+        } finally {
+            http.close(server);
+        }
+    }
+}

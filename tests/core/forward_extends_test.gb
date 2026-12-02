@@ -1,0 +1,80 @@
+/**
+ * @title Extending a class declared later in the module
+ * @summary A class may extend or implement a class or interface declared
+ *          further down the same module, and an interface may extend a
+ *          later interface. The later class itself is still not usable
+ *          before its own declaration runs.
+ */
+import test;
+import reflect;
+
+list<string> early = [];
+
+class Late extends Base {
+    func Late() {
+        parent("late");
+    }
+    func describe(): string {
+        return this.tag + " " + this.base();
+    }
+}
+
+try {
+    early.push(Late().describe());
+} catch (RuntimeError e) {
+    early.push(e.message);
+}
+
+try {
+    early.push(Base("x").base());
+} catch (RuntimeError e) {
+    early.push(e.message);
+}
+
+interface Wide extends Narrow {
+    func wide(): string {
+        return "wide " + this.narrow();
+    }
+}
+
+class Impl implements Wide {}
+
+class Base implements Wide {
+    string tag;
+
+    func Base(string tag) {
+        this.tag = tag;
+    }
+
+    func base(): string {
+        return "base";
+    }
+}
+
+interface Narrow {
+    func narrow(): string {
+        return "narrow";
+    }
+}
+
+class ForwardExtendsTest extends test.Test {
+    @test
+    func earlyUseFollowsDeclarationOrder(): void {
+        this.assertEquals(["late base", "\"Base\" is not declared"], early);
+    }
+
+    @test
+    func laterParentIsLinked(): void {
+        let late = Late();
+        this.assertEquals("late base", late.describe());
+        this.assertEquals("wide narrow", late.wide());
+        this.assertTrue(late instanceof Base);
+        this.assertTrue(late instanceof Narrow);
+        this.assertEquals("Base", reflect.className(reflect.parentClass(Late)));
+    }
+
+    @test
+    func laterInterfaceParentIsLinked(): void {
+        this.assertEquals("wide narrow", Impl().wide());
+    }
+}

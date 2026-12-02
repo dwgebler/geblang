@@ -16,10 +16,10 @@ func main() {
 	}()
 	d.Set("delta", 4)
 	d.Set("epsilon", 5)
-	for _, k := range d.Keys() {
+	for _, k := range d.KeyList().Items() {
 		fmt.Println(transpilert.Show(k))
 	}
-	for _, v := range d.Values() {
+	for _, v := range d.ValueList().Items() {
 		fmt.Println(transpilert.Show(v))
 	}
 	for _, key := range d.Keys() {
@@ -27,13 +27,13 @@ func main() {
 		fmt.Println(transpilert.Show(fmt.Sprintf("%v=%v", transpilert.Show(key), transpilert.Show(value))))
 	}
 	fmt.Println(transpilert.Show(int64(d.Len())))
-	fmt.Println(transpilert.Show(func() int64 { __v, _ := d.Get("alpha"); return __v }()))
+	fmt.Println(transpilert.Show(d.GetAny("alpha")))
 	fmt.Println(transpilert.Show(func() bool { _, __ok := d.Get("zeta"); return __ok }()))
-	fmt.Println(transpilert.Show(func() int64 { __v, _ := d.Get("beta"); return __v }()))
+	fmt.Println(transpilert.Show(d.GetAny("beta")))
 	d.Delete("gamma")
 	fmt.Println(transpilert.Show(int64(d.Len())))
 	fmt.Println(transpilert.Show(func() bool { _, __ok := d.Get("gamma"); return __ok }()))
-	for _, k := range d.Keys() {
+	for _, k := range d.KeyList().Items() {
 		fmt.Println(transpilert.Show(k))
 	}
 }

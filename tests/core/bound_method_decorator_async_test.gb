@@ -1,0 +1,128 @@
+/**
+ * @title A bound method decorator forwards the receiver into tasks
+ * @summary When a bound-method decorator wrapper calls the decorated
+ *          method's original body from an async task or a generator it
+ *          starts, that body still sees the instance it was called on.
+ */
+import test;
+
+class AsyncInner {
+    any next;
+
+    func AsyncInner(any next) { this.next = next; }
+
+    func call(int x): any {
+        async func inner(): int { return (this.next)(x) + 1000; }
+        return inner();
+    }
+}
+
+class GenInner {
+    any next;
+
+    func GenInner(any next) { this.next = next; }
+
+    func call(int x): any {
+        func inner(): any {
+            yield 0;
+            yield (this.next)(x);
+        }
+        return inner();
+    }
+}
+
+class GenWrap {
+    any next;
+
+    func GenWrap(any next) { this.next = next; }
+
+    func call(int x): any {
+        for (v in (this.next)(x)) { yield v * 2; }
+    }
+}
+
+class AsyncWrap {
+    any next;
+
+    func AsyncWrap(any next) { this.next = next; }
+
+    async func call(int x): int { return (this.next)(x) + 100; }
+}
+
+func asyncInner(any next): any { return AsyncInner(next).call; }
+
+func genInner(any next): any { return GenInner(next).call; }
+
+func genWrap(any next): any { return GenWrap(next).call; }
+
+func asyncWrap(any next): any { return AsyncWrap(next).call; }
+
+class Account {
+    int base = 10;
+
+    @asyncInner
+    func viaAsync(int x): int { return x + this.base; }
+
+    @genInner
+    func viaGen(int x): int { return x + this.base; }
+
+    @genWrap
+    func gen(int x): any {
+        yield x + this.base;
+        yield x + this.base + 1;
+    }
+
+    @asyncWrap
+    func viaAsyncWrap(int x): int { return x + this.base; }
+}
+
+class Savings extends Account {
+    func Savings() { this.base = 50; }
+}
+
+func collect(any gen): list<any> {
+    let out = [];
+    for (v in gen) { out.push(v); }
+    return out;
+}
+
+async func awaitElsewhere(Account a): int {
+    return await a.viaAsync(1);
+}
+
+async func iterateElsewhere(Account a): list<any> {
+    return collect(a.viaGen(2));
+}
+
+class BoundMethodDecoratorAsyncTest extends test.Test {
+    @test
+    func asyncClosureInWrapper(): void {
+        this.assertEquals(1011, await Account().viaAsync(1));
+        this.assertEquals(1051, await Savings().viaAsync(1));
+    }
+
+    @test
+    func generatorClosureInWrapper(): void {
+        this.assertEquals([0, 12], collect(Account().viaGen(2)));
+        let g = Savings().viaGen(2);
+        this.assertEquals(0, g.next());
+        this.assertEquals(52, g.next());
+    }
+
+    @test
+    func generatorAndAsyncWrappers(): void {
+        this.assertEquals([22, 24], collect(Account().gen(1)));
+        this.assertEquals([102, 104], collect(Savings().gen(1)));
+        this.assertEquals(111, await Account().viaAsyncWrap(1));
+        this.assertEquals(151, await Savings().viaAsyncWrap(1));
+    }
+
+    @test
+    func awaitAndIterateInAnotherTask(): void {
+        this.assertEquals(1011, await awaitElsewhere(Account()));
+        this.assertEquals(1051, await awaitElsewhere(Savings()));
+        this.assertEquals([0, 52], await iterateElsewhere(Savings()));
+        let mv = Savings().viaAsync;
+        this.assertEquals(1053, await mv(3));
+    }
+}

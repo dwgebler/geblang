@@ -5,15 +5,19 @@ import (
 )
 
 // constructFrom runs the nearest constructor at or above classInfo that takes no arguments; one requiring arguments is skipped.
-func (vm *VM) constructFrom(classInfo ClassInfo, instance *runtime.Instance, line int32, inline bool) error {
+func (vm *VM) constructFrom(classInfo *ClassInfo, instance *runtime.Instance, line int32, inline bool) error {
 	if len(classInfo.ConstructorIndices) == 0 {
 		return vm.constructAbove(classInfo, instance, line, inline)
 	}
-	functionIndex, err := vm.selectRuntimeFunction(Instruction{}, classInfo.Name, classInfo.ConstructorIndices, nil, 1)
+	functionIndex, err := vm.selectRuntimeFunction(Instruction{}, plainOverload(classInfo.Name), classInfo.ConstructorIndices, nil, 1)
 	if err != nil {
 		return nil
 	}
-	if inline {
+	if decorated, ok, derr := vm.decoratedConstructor(functionIndex); derr != nil {
+		return derr
+	} else if ok {
+		err = vm.runDecoratedConstructor(classInfo, functionIndex, decorated, nil, instance, line)
+	} else if inline {
 		saved := vm.hofCallLine
 		vm.hofCallLine = int(line)
 		_, err = vm.callBytecodeInline(functionIndex, []runtime.Value{instance})
@@ -31,9 +35,9 @@ func (vm *VM) constructFrom(classInfo ClassInfo, instance *runtime.Instance, lin
 }
 
 // constructAbove runs the inherited zero-argument constructor of a class that declares none.
-func (vm *VM) constructAbove(classInfo ClassInfo, instance *runtime.Instance, line int32, inline bool) error {
+func (vm *VM) constructAbove(classInfo *ClassInfo, instance *runtime.Instance, line int32, inline bool) error {
 	if classInfo.ParentIndex >= 0 && int(classInfo.ParentIndex) < len(vm.curMod.Chunk.Classes) {
-		return vm.constructFrom(vm.curMod.Chunk.Classes[classInfo.ParentIndex], instance, line, inline)
+		return vm.constructFrom(&vm.curMod.Chunk.Classes[classInfo.ParentIndex], instance, line, inline)
 	}
 	module, parentClass, ok := splitQualifiedClassName(classInfo.ParentName)
 	if classInfo.ParentIndex >= 0 || !ok || vm.moduleLoader == nil {
@@ -55,5 +59,5 @@ func (vm *VM) ConstructInheritedFrom(className string, instance *runtime.Instanc
 	if !ok {
 		return nil
 	}
-	return vm.constructFrom(classInfo, instance, 0, false)
+	return vm.constructFrom(&*classInfo, instance, 0, false)
 }

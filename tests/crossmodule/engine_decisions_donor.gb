@@ -1,0 +1,8 @@
+module engine_decisions_donor;
+
+export string selfReference = "engine_decisions_donor.selfReference";
+export string otherReference = "engine_decisions_donor.target";
+
+export func target(): int {
+    return 7;
+}

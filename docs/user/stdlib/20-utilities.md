@@ -35,12 +35,14 @@ requests: build it once, `freeze.deep` it, and put it in a `store.Store`. The
 store hands out deeply frozen values by reference instead of copying them (see
 `05-async`).
 
+<!-- doctest:check -->
 ```gb
 import freeze;
 import store;
 
+let configuration = {"limits": {"requestsPerMinute": 100}};
 let shared = store.Store();
-shared.set("rules", freeze.deep(loadRules()));
+shared.set("rules", freeze.deep(configuration));
 
 # In any request or task: no copy is made.
 let rules = shared.get("rules");

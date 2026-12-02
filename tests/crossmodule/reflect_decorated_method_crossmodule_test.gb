@@ -1,0 +1,43 @@
+/**
+ * @title reflect.method of a decorated method across modules
+ * @summary A reflected decorated method of an imported class, its subclass,
+ *          or a local class using an imported decorator calls through the
+ *          decorator chain and reports the declared signature.
+ */
+import test;
+import reflect;
+import reflect_decorated_method_donor as donor;
+from reflect_decorated_method_donor import twice;
+
+class Kid extends donor.Box {}
+
+class Local {
+    @twice
+    func dec(int a): int { return a; }
+}
+
+func signature(any f): list<any> {
+    return [reflect.parameters(f).map(func(any p): string { return "${p["name"]}:${p["type"]}"; }), reflect.returnType(f)];
+}
+
+class ReflectDecoratedMethodCrossmoduleTest extends test.Test {
+    @test
+    func calls(): void {
+        let m = reflect.method(Kid(), "dec");
+        this.assertEquals([16, 10], [m(4), m(4, b: 0)]);
+        this.assertEquals(10, reflect.method(donor.Box(), "dec")(1));
+        this.assertEquals(10, reflect.method(donor.Box, "dec")(Kid(), 1));
+        this.assertEquals(6, reflect.staticMethod(Kid, "sdec")(3));
+        this.assertEquals(6, reflect.method(Local(), "dec")(3));
+    }
+
+    @test
+    func signatures(): void {
+        let declared = [["a:int", "b:int"], "int"];
+        this.assertEquals(declared, signature(reflect.method(Kid(), "dec")));
+        this.assertEquals(declared, signature(reflect.method(donor.Box, "dec")));
+        this.assertEquals([["a:int"], "int"], signature(reflect.staticMethod(Kid, "sdec")));
+        this.assertEquals([["a:int"], "int"], signature(reflect.method(Local(), "dec")));
+        this.assertEquals("Box doc.", reflect.doc(reflect.method(Kid(), "dec")));
+    }
+}

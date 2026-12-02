@@ -28,6 +28,9 @@ Metric names are free-form strings. Dot-separated names
 (`"jobs.completed"`) read well in `snapshot()`, but if the metrics are
 exported with `toPrometheus()`, use letters, digits and underscores
 (`"http_requests_total"`), because Prometheus rejects names containing `.`.
+`toPrometheus()` raises `ValueError` naming an invalid metric instead of
+returning malformed output. Export does not rename or remove stored metrics.
+The supported metric-name syntax is `[A-Za-z_:][A-Za-z0-9_:]*`.
 
 ### Recording Values
 

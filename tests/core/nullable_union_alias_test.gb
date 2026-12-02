@@ -1,0 +1,128 @@
+/**
+ * @title Nullable aliases of union types
+ * @summary `type MaybeNum = ?Num;` over a union alias accepts null wherever
+ *          the alias is used: parameters, returns, fields, variables, casts,
+ *          instanceof, match type patterns and generic arguments, through
+ *          alias chains, and type text renders the `?` on each member.
+ */
+import test;
+import reflect;
+
+interface Readable {}
+
+interface Closable {}
+
+class Stream implements Readable, Closable {}
+
+type Num = int | float;
+
+type MaybeNum = ?Num;
+
+type Chain = MaybeNum;
+
+type Twice = ?MaybeNum;
+
+type MaybeNums = MaybeNum[];
+
+type Both = Readable & Closable;
+
+type MaybeBoth = ?Both;
+
+class Box<T> {
+    T v;
+    func Box(T v) {
+        this.v = v;
+    }
+}
+
+class Reading {
+    MaybeNum value = null;
+    Chain previous = null;
+}
+
+func show(MaybeNum x): string {
+    return "${x}";
+}
+
+func showBoth(MaybeBoth x): bool {
+    return x == null;
+}
+
+func nothing(): Chain {
+    return null;
+}
+
+func bare(): MaybeNum {
+    return;
+}
+
+func label(any v): string {
+    return match (v) {
+        case MaybeNum n => "num";
+        case any x => "other";
+    };
+}
+
+func pair(any v): string {
+    return match (v) {
+        case [Chain a, int b] => "pair";
+        case any x => "other";
+    };
+}
+
+class NullableUnionAliasTest extends test.Test {
+    @test
+    func parametersAndReturnsAcceptNull(): void {
+        this.assertEquals(["null", "2"], [show(null), show(2)]);
+        this.assertNull(nothing());
+        this.assertNull(bare());
+        this.assertEquals([true, false], [showBoth(null), showBoth(Stream())]);
+    }
+
+    @test
+    func instanceofAcceptsNullThroughChains(): void {
+        this.assertEquals([true, true, true, true], [null instanceof MaybeNum, null instanceof Chain, null instanceof Twice, 1 instanceof Chain]);
+        this.assertEquals([false, false], ["s" instanceof MaybeNum, null instanceof Num]);
+    }
+
+    @test
+    func variablesFieldsCastsAndGenerics(): void {
+        MaybeNum v = null;
+        Chain w = null;
+        list<MaybeNum> xs = [1, null];
+        MaybeNums ys = [null, 2];
+        Box<MaybeNum> box = Box<MaybeNum>(null);
+        Reading r = Reading();
+        r.value = 3;
+        r.value = null;
+        this.assertEquals([null, null, [1, null], [null, 2], null, null, null, null], [v, w, xs, ys, box.v, r.value, r.previous, null as MaybeNum]);
+    }
+
+    @test
+    func matchTypePatterns(): void {
+        this.assertEquals(["num", "num", "other"], [label(null), label(1), label("s")]);
+        this.assertEquals(["pair", "pair", "other"], [pair([null, 1]), pair([2, 1]), pair(["s", 1])]);
+    }
+
+    @test
+    func errorsAndReflectionShowNullability(): void {
+        any s = "s";
+        let message = "";
+        try {
+            show(s);
+        } catch (TypeError e) {
+            message = e.message;
+        }
+        this.assertEquals("show expects ?int | ?float for parameter 'x', got string", message);
+        message = "";
+        try {
+            s as MaybeNum;
+        } catch (Error e) {
+            message = e.message;
+        }
+        this.assertEquals("cannot cast string to ?int | ?float", message);
+        this.assertEquals("?int | ?float", reflect.parameters(show)[0]["type"]);
+        this.assertEquals("?int | ?float", reflect.returnType(nothing));
+        this.assertEquals([true, true], reflect.fields(Reading).map((dict f) => f["nullable"]));
+    }
+}

@@ -1,6 +1,10 @@
 package runtime
 
-import "strings"
+import (
+	"strings"
+
+	"geblang/internal/ast"
+)
 
 // Module-exact instanceof: match by (declaring module, name) so a same-named type from another module does not match.
 
@@ -42,4 +46,35 @@ func InterfaceMatchesExact(iface *Interface, module, name string) bool {
 		}
 	}
 	return false
+}
+
+// InstanceofNullable decides `v instanceof any` and a null `v instanceof ?T`; otherwise it returns target without its leading `?`.
+func InstanceofNullable(value Value, target string) (rest string, result, decided bool) {
+	for {
+		target = strings.TrimSpace(target)
+		if target == "any" {
+			return target, true, true
+		}
+		if !strings.HasPrefix(target, "?") {
+			return target, false, false
+		}
+		if IsNull(value) {
+			return target, true, true
+		}
+		target = target[1:]
+	}
+}
+
+// DeclaresNull reports whether a declared type admits null through `?` or a null member.
+func DeclaresNull(ref *ast.TypeRef) bool {
+	if ref == nil {
+		return false
+	}
+	switch ref.Operator {
+	case "|":
+		return DeclaresNull(ref.Left) || DeclaresNull(ref.Right)
+	case "&":
+		return DeclaresNull(ref.Left) && DeclaresNull(ref.Right)
+	}
+	return ref.Nullable || ref.Name == "null"
 }

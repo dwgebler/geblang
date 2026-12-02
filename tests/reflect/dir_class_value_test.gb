@@ -1,7 +1,7 @@
 /**
  * @title dir() on class values (1.32.1)
  * @summary dir(Class) lists the class member surface: fields, method and
- * static-method names (lowercased map keys), and static const names, gathered
+ * static-method names (declared spelling), and static const names, gathered
  * up the parent chain. Interface names are not members. dir(instance) keeps its
  * fields-plus-methods surface (no statics). Previously empty on the bytecode VM.
  */
@@ -32,16 +32,16 @@ class DirClassValueTest extends test.Test {
 
     @test
     func baseClassListsFieldsMethodsStaticsConsts(): void {
-        this.assertEquals("[\"VERSION\", \"greet\", \"greetuser\", \"label\", \"makebase\", \"value\"]", "${dir(Base)}");
+        this.assertEquals("[\"VERSION\", \"greet\", \"greetUser\", \"label\", \"makeBase\", \"value\"]", "${dir(Base)}");
     }
 
     @test
-    func staticAndMethodNamesAreLowercased(): void {
+    func staticAndMethodNamesKeepDeclaredSpelling(): void {
         let members = dir(Base);
-        this.assertContains(members, "makebase");
-        this.assertContains(members, "greetuser");
-        this.assertNotContains(members, "makeBase");
-        this.assertNotContains(members, "greetUser");
+        this.assertContains(members, "makeBase");
+        this.assertContains(members, "greetUser");
+        this.assertNotContains(members, "makebase");
+        this.assertNotContains(members, "greetuser");
     }
 
     @test
@@ -59,19 +59,19 @@ class DirClassValueTest extends test.Test {
 
     @test
     func subclassIncludesInheritedAndOwn(): void {
-        this.assertEquals("[\"VERSION\", \"buildsub\", \"dobonus\", \"extra\", \"greet\", \"greetuser\", \"label\", \"makebase\", \"value\"]", "${dir(Sub)}");
+        this.assertEquals("[\"VERSION\", \"buildSub\", \"doBonus\", \"extra\", \"greet\", \"greetUser\", \"label\", \"makeBase\", \"value\"]", "${dir(Sub)}");
     }
 
     @test
     func classValueViaVariableRehydrates(): void {
         let alias = Base;
-        this.assertContains(dir(alias), "makebase");
+        this.assertContains(dir(alias), "makeBase");
         this.assertContains(dir(alias), "VERSION");
     }
 
     @test
     func instanceKeepsFieldsAndMethodsOnly(): void {
         let s = Sub();
-        this.assertEquals("[\"dobonus\", \"extra\", \"greet\", \"greetuser\", \"label\", \"value\"]", "${dir(s)}");
+        this.assertEquals("[\"doBonus\", \"extra\", \"greet\", \"greetUser\", \"label\", \"value\"]", "${dir(s)}");
     }
 }

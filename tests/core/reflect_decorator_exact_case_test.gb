@@ -1,0 +1,58 @@
+/**
+ * @title Decorator lookup by name is exact-case
+ * @summary reflect.decorators, reflect.hasDecorator and reflect.decorator
+ * match a decorator only when the name is written exactly as declared.
+ */
+import test;
+import reflect;
+
+@Route("GET")
+@tag("x")
+func index(): string { return "ok"; }
+
+@tag("int")
+func over(int v): string { return "i"; }
+@tag("string")
+func over(string v): string { return "s"; }
+
+@Service
+class Users {
+    @Get("/u")
+    func list(): string { return "l"; }
+
+    @Get("/s")
+    static func make(): string { return "m"; }
+}
+
+class ReflectDecoratorExactCaseTest extends test.Test {
+    @test
+    func functions(): void {
+        this.assertTrue(reflect.hasDecorator(index, "Route"));
+        this.assertFalse(reflect.hasDecorator(index, "route"));
+        this.assertEquals(1, reflect.decorators(index, "Route").length());
+        this.assertEquals(0, reflect.decorators(index, "ROUTE").length());
+        this.assertEquals("x", reflect.decorator(index, "tag")["args"][0]);
+        this.assertEquals(null, reflect.decorator(index, "Tag"));
+    }
+
+    @test
+    func overloads(): void {
+        this.assertEquals(2, reflect.decorators(over, "tag").length());
+        this.assertEquals(0, reflect.decorators(over, "Tag").length());
+        this.assertFalse(reflect.hasDecorator(over, "TAG"));
+        this.assertEquals(null, reflect.decorator(over, "Tag"));
+    }
+
+    @test
+    func classesAndMembers(): void {
+        this.assertTrue(reflect.hasDecorator(Users, "Service"));
+        this.assertFalse(reflect.hasDecorator(Users, "service"));
+        let method = reflect.method(Users, "list");
+        this.assertTrue(reflect.hasDecorator(method, "Get"));
+        this.assertFalse(reflect.hasDecorator(method, "get"));
+        this.assertEquals(null, reflect.decorator(method, "get"));
+        let staticMethod = reflect.staticMethod(Users, "make");
+        this.assertEquals(1, reflect.decorators(staticMethod, "Get").length());
+        this.assertEquals(0, reflect.decorators(staticMethod, "GET").length());
+    }
+}

@@ -1,0 +1,12 @@
+import io;
+import mailer;
+import mailparse;
+
+let outgoing = mailer.Message("Status")
+    .fromAddress("sender@example.com")
+    .toAddress("reader@example.com")
+    .withText("All systems ready.");
+let incoming = mailparse.parse(outgoing.render());
+io.println(incoming.subject());
+io.println(incoming.from()[0]);
+io.println(incoming.textBody().trim());

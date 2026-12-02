@@ -12,7 +12,7 @@ class Counter {
 }
 
 func top(): int { return 9223372036854775807; }
-func castToParam<int>(any v): any { return v as int; }
+func castToParam<T>(any v): any { return v as T; }
 
 let one = Counter(1);
 let c = Counter(40);

@@ -1,0 +1,35 @@
+/**
+ * @title Imported negative decorator arguments
+ * @summary Negative number decorator arguments declared in another module
+ * reflect identically, and an imported callable field decorator applies them
+ * to the imported class, a local subclass and a local field.
+ */
+import test;
+import reflect;
+import decorator_literal_args_donor as donor;
+from decorator_literal_args_donor import offset;
+
+class Dial extends donor.Gauge {
+    @offset(-1)
+    int local = 0;
+}
+
+class DecoratorLiteralArgsCrossmoduleTest extends test.Test {
+    @test
+    func importedArgumentsReflect(): void {
+        this.assertEquals([-1, 5], reflect.decorators(donor.Gauge)[0]["args"]);
+        this.assertEquals([-100, [-2]], reflect.decorators(donor.clamp)[0]["args"]);
+        this.assertEquals([-4], reflect.parameters(Dial().calibrate)[0]["decorators"][0]["args"]);
+    }
+
+    @test
+    func importedCallableDecoratorsApplyNegativeArguments(): void {
+        Dial d = Dial();
+        d.adjusted = 15;
+        d.local = 15;
+        this.assertEquals(5, d.adjusted);
+        this.assertEquals(14, d.local);
+        donor.Gauge.base = 10;
+        this.assertEquals(7, donor.Gauge.base);
+    }
+}

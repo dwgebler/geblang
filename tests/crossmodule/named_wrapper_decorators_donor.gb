@@ -1,0 +1,19 @@
+module named_wrapper_decorators_donor;
+
+export func plusOne(any next): any {
+    func inner(int x): int { return next(x) + 1; }
+    return inner;
+}
+
+export func times(any next, int factor): any {
+    func wrapped(int x): int { return next(x) * factor; }
+    return wrapped;
+}
+
+export class Base {
+    @plusOne
+    func value(int x): int { return x * 10; }
+}
+
+@plusOne
+export func donorDecorated(int x): int { return x; }

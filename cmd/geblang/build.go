@@ -231,7 +231,7 @@ func runBuild(args []string) {
 			if err == nil {
 				pending = append(pending, pendingChunk{canonical: canonical, zipPath: prefix + "/" + strings.ReplaceAll(canonical, ".", "/") + ".gbc", chunk: chunk, program: prog, source: src})
 			} else {
-				fmt.Fprintf(os.Stderr, "geblang build: warn: compile %s: %v\n", canonical, err)
+				reportBuildCompileError(canonical, err)
 			}
 		}
 
@@ -249,7 +249,7 @@ func runBuild(args []string) {
 			// An alias source outside the bundle cannot be revalidated after extraction, so this module keeps the parse-on-load path.
 			plain, err := bytecode.CompileWithOptions(p.program, p.source, version, bytecode.CompileOptions{NativeSymbols: evaluator.CachedNativeModuleSymbols(), TypeAliasLookup: check.TypeAliasLookup(p.program, resolver, nil)})
 			if err != nil {
-				fmt.Fprintf(os.Stderr, "geblang build: warn: compile %s: %v\n", p.canonical, err)
+				reportBuildCompileError(p.canonical, err)
 				continue
 			}
 			chunk = plain
@@ -848,4 +848,14 @@ func collectResources(root string, specs []resourceSpec) (map[string][]byte, err
 	}
 
 	return out, nil
+}
+
+// reportBuildCompileError fails the build on a genuine static error; a VM capability gap only warns.
+func reportBuildCompileError(canonical string, err error) {
+	if bytecode.IsParityError(err) {
+		fmt.Fprintf(os.Stderr, "geblang build: warn: compile %s: %v\n", canonical, err)
+		return
+	}
+	fmt.Fprintf(os.Stderr, "geblang build: module %s: %v\n", canonical, err)
+	os.Exit(1)
 }

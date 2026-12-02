@@ -1,0 +1,36 @@
+/**
+ * @title Reflected overload sets name the member as declared
+ * @summary A failed selection through reflect.method or reflect.staticMethod
+ *          names the receiver class and the member in its declared case,
+ *          whatever case the lookup used.
+ */
+import test;
+import reflect;
+
+class A {
+    static func makeIt(int x): int { return 1; }
+    static func makeIt(string x): int { return 2; }
+    func inst(int x): int { return 1; }
+    func inst(string x): int { return 2; }
+}
+
+class B extends A {}
+
+class ReflectOverloadDeclaredCaseTest extends test.Test {
+    func rejects(func f, string message): void {
+        try {
+            f();
+            this.fail("expected a RuntimeError");
+        } catch (RuntimeError e) {
+            this.assertEquals(message, e.message);
+        }
+    }
+
+    @test
+    func staticAndInstanceSets(): void {
+        this.rejects(func(): any { return reflect.staticMethod(A, "MAKEIT")(true); }, "no matching overload for A.makeIt");
+        this.rejects(func(): any { return reflect.staticMethod(B, "makeit")(true); }, "no matching overload for B.makeIt");
+        this.rejects(func(): any { return reflect.method(B(), "INST")(true); }, "no matching overload for B.inst");
+        this.assertEquals(2, reflect.staticMethod(B, "MAKEIT")("s"));
+    }
+}

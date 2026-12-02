@@ -1,6 +1,10 @@
 package runtime
 
-import "strings"
+import (
+	"strings"
+
+	"geblang/internal/ast"
+)
 
 // ClassImplementsInterface walks the class parent chain and each
 // class's interface graph for a name match.
@@ -42,7 +46,7 @@ func ValueSatisfiesHierarchyLeaf(value Value, leaf string) bool {
 	switch v := value.(type) {
 	case *Instance:
 		for c := v.Class; c != nil; c = c.Parent {
-			if strings.EqualFold(c.Name, leaf) || ClassImplementsInterface(c, leaf) {
+			if TypeNamesMatch(c.Name, leaf) || ClassImplementsInterface(c, leaf) {
 				return true
 			}
 		}
@@ -61,6 +65,11 @@ func ValueSatisfiesHierarchyLeaf(value Value, leaf string) bool {
 		}
 	}
 	return false
+}
+
+// TypeNamesMatch ignores letter case except for a built-in type name, whose other spellings name user types.
+func TypeNamesMatch(a, b string) bool {
+	return a == b || (strings.EqualFold(a, b) && !ast.IsBuiltinTypeName(a))
 }
 
 // bareTypeName drops a module qualifier: shapes.Shape -> Shape.

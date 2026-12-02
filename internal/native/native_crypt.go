@@ -210,6 +210,8 @@ func registerCrypt(r *Registry) {
 			haveOpts = true
 			if alg := dictString(opts, "algorithm"); alg != "" {
 				algorithm = alg
+			} else if _, found := dictLookup(opts, "cost"); found {
+				return nil, runtime.ClassifiedError{Class: "ValueError", Message: `crypt.passwordHash: cost applies to bcrypt; pass "algorithm": "bcrypt"`}
 			}
 		}
 		switch algorithm {

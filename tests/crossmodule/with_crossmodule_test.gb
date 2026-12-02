@@ -52,11 +52,14 @@ class CrossModuleWithTest extends test.Test {
 
     @test
     func enterFaultTracePreserved(): void {
+        bool thrown = false;
         try {
             with (r = cm.WEnterFault()) { }
         } catch (RuntimeError e) {
+            thrown = true;
             let frames = e.stackTrace().frames();
             this.assertEquals("WEnterFault.__enter", frames[0].function());
         }
+        this.assertTrue(thrown);
     }
 }

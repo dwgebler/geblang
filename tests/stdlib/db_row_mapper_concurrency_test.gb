@@ -1,0 +1,83 @@
+/**
+ * @title db row mapping under concurrent tasks
+ * @summary Tasks running in parallel map rows onto the same classes (including
+ * the first mapping of each class) while the caller keeps running reflection,
+ * and every task gets correctly typed instances.
+ */
+import test;
+import db;
+import async;
+import reflect;
+import async.tasks as task;
+
+enum Kind: string {
+    A = "a",
+    B = "b"
+}
+
+class Entity {
+    int id;
+}
+
+class Product extends Entity {
+    string name;
+    Kind kind;
+    int stock;
+
+    func Product(int id, string name, Kind kind, int stock = 3) {
+        this.id = id;
+        this.name = name;
+        this.kind = kind;
+        this.stock = stock;
+    }
+}
+
+class Label {
+    int id;
+    ?string text;
+}
+
+func mapRows(int seed): int {
+    let conn = db.Connection("sqlite", ":memory:");
+    defer conn.close();
+    conn.exec("create table products (id integer, name text, kind text, text text)");
+    for (int i = 1; i <= 10; i++) {
+        conn.exec("insert into products values (?, ?, ?, null)", i, "p${i}", "b");
+    }
+    let total = 0;
+    for (product in conn.query("select id, name, kind from products").mapTo(Product)) {
+        if (product.kind == Kind.B) {
+            total = total + product.id + product.stock;
+        }
+    }
+    for (int i = 1; i <= 10; i++) {
+        Label label = conn.queryOne(Label, "select id, text from products where id = ?", i) as Label;
+        total = total + label.id;
+    }
+    return total + seed;
+}
+
+class DbRowMapperConcurrencyTest extends test.Test {
+    @test
+    func parallelTasksMapRows(): void {
+        let seeds = [0, 1, 2, 3, 4, 5, 6, 7];
+        let out = task.map(seeds, func(int seed): int { return mapRows(seed); }, {"concurrency": 8});
+        this.assertEquals([140, 141, 142, 143, 144, 145, 146, 147], out);
+    }
+
+    @test
+    func tasksMapWhileCallerReflects(): void {
+        list<any> pending = [];
+        for (int t = 0; t < 6; t++) {
+            let seed = t * 10;
+            pending.push(async.run(func(): any { return mapRows(seed); }));
+        }
+        let fieldCount = 0;
+        for (int i = 0; i < 100; i++) {
+            fieldCount = fieldCount + reflect.fields(Product, true).length() + reflect.fields(Label).length();
+        }
+        let results = async.await(async.all(pending)) as list<any>;
+        this.assertEquals([140, 150, 160, 170, 180, 190], results);
+        this.assertEquals(600, fieldCount);
+    }
+}

@@ -1,0 +1,84 @@
+/**
+ * @title Decorator call errors are the decorator's own
+ * @summary A field decorator that cannot accept the call, or that throws,
+ * raises its own error and error type, unwrapped, from every write context.
+ * A declaration-time decorator that rejects its target names the target's
+ * type the way typeof does.
+ */
+import test;
+
+func labelled(any v, string label): any { return v; }
+
+func onlyText(string v, int n): any { return v; }
+
+func refuse(any v): any { throw ValueError("refused ${v}"); }
+
+func pick(int v): any { return v; }
+func pick(string v): any { return v; }
+
+class Account {
+    @labelled
+    int n;
+
+    @onlyText(1)
+    int t;
+
+    @refuse
+    int r;
+
+    @pick
+    bool p;
+
+    func setN(int v): void { this.n = v; }
+}
+
+class Savings extends Account {}
+
+class Strict {
+    @refuse
+    int v;
+
+    func Strict(int v) { this.v = v; }
+}
+
+func failure(any fn): string {
+    try {
+        fn();
+    } catch (Error e) {
+        return "${typeof(e)}: ${e.message}";
+    }
+    return "no error";
+}
+
+class FieldDecoratorErrorTest extends test.Test {
+    @test
+    func missingArgumentIsUnwrapped(): void {
+        Account a = Account();
+        this.assertEquals("RuntimeError: labelled missing argument label", failure(() => { a.n = 3; }));
+    }
+
+    @test
+    func typeMismatchKeepsTypeError(): void {
+        Account a = Account();
+        this.assertEquals("TypeError: onlyText expects string for parameter 'v', got int", failure(() => { a.t = 3; }));
+    }
+
+    @test
+    func thrownErrorPassesThrough(): void {
+        Account a = Account();
+        this.assertEquals("ValueError: refused 3", failure(() => { a.r = 3; }));
+    }
+
+    @test
+    func overloadedDecoratorWithNoMatch(): void {
+        Account a = Account();
+        this.assertEquals("RuntimeError: no matching overload for pick", failure(() => { a.p = true; }));
+    }
+
+    @test
+    func everyWriteContext(): void {
+        this.assertEquals("RuntimeError: labelled missing argument label", failure(() => { Account().setN(2); }));
+        this.assertEquals("RuntimeError: labelled missing argument label", failure(() => { Savings().n = 2; }));
+        this.assertEquals("ValueError: refused 5", failure(() => { Strict(5); }));
+    }
+}

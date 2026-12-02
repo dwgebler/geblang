@@ -1,0 +1,88 @@
+/**
+ * @title HTTP client redirect header stripping
+ * @summary A redirect that leaves the original origin (host or port) or
+ * downgrades from https keeps only Accept, Accept-Language, Content-Type,
+ * Referer and User-Agent; same-origin redirects keep every header, and
+ * followRedirects: false still returns the redirect itself.
+ *
+ * Tagged "integration" (binds local ports).
+ */
+import test;
+import http;
+
+func headerEcho(dict<string, any> r): dict<string, any> {
+    let h = r["headers"] as dict<string, any>;
+    list<string> seen = [];
+    for (name in ["Authorization", "Cookie", "Proxy-Authorization", "X-Api-Key", "Accept", "User-Agent"]) {
+        if (h.hasKey(name)) { seen.push(name); }
+    }
+    return {"status": 200, "body": seen.join(",")};
+}
+
+class HttpRedirectHeadersTest extends test.Test {
+    any target;
+    any origin;
+
+    func start(): void {
+        this.target = http.listen("127.0.0.1:0", headerEcho);
+        string elsewhere = "http://${http.serverAddr(this.target)}/";
+        this.origin = http.listen("127.0.0.1:0", func(dict<string, any> r): dict<string, any> {
+            if (r["path"] == "/same") { return {"status": 302, "headers": {"Location": "/final"}}; }
+            if (r["path"] == "/final") { return headerEcho(r); }
+            if (r["path"] == "/bounce") { return {"status": 302, "headers": {"Location": elsewhere + "?back"}}; }
+            return {"status": 307, "headers": {"Location": elsewhere}};
+        });
+    }
+
+    func stop(): void {
+        http.close(this.origin);
+        http.close(this.target);
+    }
+
+    func url(string p): string {
+        return "http://${http.serverAddr(this.origin)}${p}";
+    }
+
+    dict<string, any> creds = {"Authorization": "Bearer secret", "Cookie": "sid=1", "Proxy-Authorization": "Basic x", "X-Api-Key": "k", "Accept": "text/plain"};
+
+    @tag("integration")
+    @test
+    func crossOriginRedirectStripsCredentials(): void {
+        this.start();
+        try {
+            this.assertEquals("Accept,User-Agent", http.requestWithOptions({"url": this.url("/"), "headers": this.creds})["body"]);
+            this.assertEquals("Accept,User-Agent", http.requestWithOptions({"url": this.url("/bounce"), "method": "POST", "body": "x", "headers": this.creds})["body"]);
+            this.assertEquals("User-Agent", http.request(this.url("/")).withHeader("Authorization", "Bearer s").withHeader("X-Api-Key", "k").send().text());
+            let client = http.newClient({"headers": {"X-Api-Key": "k", "Authorization": "Bearer c"}});
+            this.assertEquals("User-Agent", client.get(this.url("/")).text());
+        } finally {
+            this.stop();
+        }
+    }
+
+    @tag("integration")
+    @test
+    func sameOriginRedirectKeepsHeaders(): void {
+        this.start();
+        try {
+            this.assertEquals("Authorization,Cookie,Proxy-Authorization,X-Api-Key,Accept,User-Agent",
+                http.requestWithOptions({"url": this.url("/same"), "headers": this.creds})["body"]);
+        } finally {
+            this.stop();
+        }
+    }
+
+    @tag("integration")
+    @test
+    func followRedirectsFalseStillReturnsTheRedirect(): void {
+        this.start();
+        try {
+            let r = http.requestWithOptions({"url": this.url("/"), "headers": this.creds, "followRedirects": false});
+            this.assertEquals(307, r["status"]);
+            let client = http.newClient({"followRedirects": false});
+            this.assertEquals(307, client.get(this.url("/")).status());
+        } finally {
+            this.stop();
+        }
+    }
+}

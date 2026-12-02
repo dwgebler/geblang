@@ -1,0 +1,32 @@
+/**
+ * @title Imported callers dispatch to overrides declared later or elsewhere
+ * @summary A function compiled before a class and its subclass in its own
+ * module, called with an importer's subclass, runs the overrides and
+ * overloads the receiver's class defines.
+ */
+import test;
+import compile_order_dispatch_donor as donor;
+
+class Cat extends donor.Animal {
+    func sound(): string {
+        return "meow";
+    }
+    func weigh(int grams): string {
+        return "int";
+    }
+}
+
+class CompileOrderDispatchCrossmoduleTest extends test.Test {
+    @test
+    func importerOverridesRun(): void {
+        this.assertEquals("meow int", donor.describe(Cat()));
+        this.assertEquals("meow", donor.describeLocal(Cat()));
+    }
+
+    @test
+    func donorSubclassDeclaredAfterCallerRuns(): void {
+        this.assertEquals("woof float", donor.describe(donor.dog()));
+        this.assertEquals("... float", donor.describe(donor.Animal()));
+        this.assertEquals("yip", donor.puppySound());
+    }
+}

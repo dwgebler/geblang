@@ -81,26 +81,67 @@ func (e *Evaluator) instanceofExact(value runtime.Value, typeName string, env *r
 	return matched, true
 }
 
+// instanceofDecided returns the result of an any or null-nullable target, else strips the target's leading `?`.
+func instanceofDecided(value runtime.Value, typeName *string) (runtime.Value, bool) {
+	rest, result, decided := runtime.InstanceofNullable(value, *typeName)
+	*typeName = rest
+	return runtime.Bool{Value: result}, decided
+}
+
+// valueMatchesTarget is valueMatchesType with instanceof's any and nullable rules applied to typeName.
+func valueMatchesTarget(value runtime.Value, typeName string) bool {
+	rest, result, decided := runtime.InstanceofNullable(value, typeName)
+	if decided {
+		return result
+	}
+	return valueMatchesType(value, rest)
+}
+
 func valueMatchesType(value runtime.Value, typeName string) bool {
 	if typeName == "any" || typeName == "?any" {
 		return true
 	}
 	if arms, ok := splitTopLevelUnion(typeName); ok {
 		for _, arm := range arms {
-			if valueMatchesType(value, arm) {
+			if valueMatchesTarget(value, arm) {
 				return true
 			}
 		}
 		return false
+	}
+	if members, ok := runtime.SplitTopLevelIntersection(typeName); ok {
+		for _, member := range members {
+			if !valueMatchesTarget(value, member) {
+				return false
+			}
+		}
+		return true
 	}
 	if ev, ok := value.(runtime.EnumVariant); ok {
 		if matches, isVariantTest := enumVariantTest(ev, typeName); isVariantTest {
 			return matches
 		}
 	}
+	if typeName == "iterable" {
+		return forInAccepts(value)
+	}
 	if baseName, args, ok := splitGenericTypeName(typeName); ok {
+		if baseName == "iterable" && len(args) == 1 {
+			if !forInAccepts(value) {
+				return false
+			}
+			for _, element := range runtime.IterableElementsToCheck(value) {
+				if !elementValueMatches(element, args[0]) {
+					return false
+				}
+			}
+			return true
+		}
 		if instance, isInstance := value.(*runtime.Instance); isInstance {
 			return instanceMatchesParameterizedClass(instance, baseName, args)
+		}
+		if ev, isEnum := value.(runtime.EnumVariant); isEnum {
+			return runtime.EnumImplements(ev.Enum, simpleTypeName(baseName)) && runtime.InstanceMatchesParameterizedInterface(ev, baseName, args, nil)
 		}
 		return collectionMatchesGenericType(value, baseName, args)
 	}
@@ -114,7 +155,7 @@ func valueMatchesType(value runtime.Value, typeName string) bool {
 				return true
 			}
 		}
-		return false
+		return runtime.EnumImplements(ev.Enum, typeName)
 	}
 	if errValue, ok := value.(runtime.Error); ok {
 		return runtime.ErrorValueIsA(errValue, simpleTypeName(typeName), typeNamesEqual)
@@ -166,7 +207,10 @@ func instanceMatchesParameterizedClass(instance *runtime.Instance, baseName stri
 			break
 		}
 	}
-	if !found || len(declared) == 0 || len(args) > len(declared) {
+	if !found {
+		return runtime.InstanceMatchesParameterizedInterface(instance, base, args, nil)
+	}
+	if len(declared) == 0 || len(args) > len(declared) {
 		return false
 	}
 	for i, arg := range args {
@@ -845,7 +889,7 @@ func returnTypeChecked(fn runtime.Function) bool {
 	if ref.Operator != "" {
 		return true
 	}
-	switch strings.ToLower(ref.Name) {
+	switch ref.Name {
 	case "", "void", "any":
 		return false
 	}
@@ -857,6 +901,9 @@ func functionReturnMatchesExpected(fn runtime.Function, expected *ast.TypeRef) b
 		fn.ReturnType = fn.OriginalReturnType
 	}
 	if expected == nil || expected.Operator != "" || expected.Name == "any" {
+		return true
+	}
+	if (fn.Async || fn.DecoratedAsync) && !fn.IsGenerator && typeRefAssignable(expected, &ast.TypeRef{Name: "Task"}) {
 		return true
 	}
 	if fn.ReturnType == nil {
@@ -927,7 +974,7 @@ func valueMatchesTypeRef(typeParams map[string]bool, value runtime.Value, typ *a
 	if isCallableTypeName(typeName) {
 		return runtime.IsCallableValue(value)
 	}
-	if strings.EqualFold(typeName, "iterable") {
+	if typeName == "iterable" {
 		return forInAccepts(value)
 	}
 	if isGeneratorTypeName(typeName) {
@@ -939,7 +986,7 @@ func valueMatchesTypeRef(typeParams map[string]bool, value runtime.Value, typ *a
 		case *runtime.Instance:
 			return runtime.ValueIsNominalType(v, module, name) && instanceMatchesTypeArgs(typeParams, v, typ)
 		case runtime.EnumVariant:
-			return runtime.ValueIsNominalType(v, module, name)
+			return runtime.ValueIsNominalType(v, module, name) && interfaceTypeArgsMatch(typeParams, v, typ)
 		}
 	}
 	if typeNamesEqual(value.TypeName(), typ.Name) {
@@ -955,7 +1002,7 @@ func valueMatchesTypeRef(typeParams map[string]bool, value runtime.Value, typ *a
 		return runtime.ErrorValueIsA(errValue, simpleTypeName(typ.Name), typeNamesEqual)
 	}
 	if ev, ok := value.(runtime.EnumVariant); ok {
-		return runtime.EnumImplements(ev.Enum, simpleTypeName(typ.Name))
+		return runtime.EnumImplements(ev.Enum, simpleTypeName(typ.Name)) && interfaceTypeArgsMatch(typeParams, ev, typ)
 	}
 	instance, ok := value.(*runtime.Instance)
 	if !ok {
@@ -969,7 +1016,7 @@ func valueMatchesTypeRef(typeParams map[string]bool, value runtime.Value, typ *a
 			return true
 		}
 	}
-	return classImplementsInterface(instance.Class, simpleTypeName(typ.Name))
+	return classImplementsInterface(instance.Class, simpleTypeName(typ.Name)) && instanceMatchesTypeArgs(typeParams, instance, typ)
 }
 
 func nominalIdentity(typ *ast.TypeRef, typeParams map[string]bool) (string, string, bool) {
@@ -999,7 +1046,10 @@ func instanceMatchesTypeArgs(typeParams map[string]bool, instance *runtime.Insta
 	for declaring != nil && !typeNamesEqual(declaring.Name, typ.Name) {
 		declaring = declaring.Parent
 	}
-	if declaring == nil || len(declaring.TypeParameters) == 0 {
+	if declaring == nil {
+		return interfaceTypeArgsMatch(typeParams, instance, typ)
+	}
+	if len(declaring.TypeParameters) == 0 {
 		return true
 	}
 	if len(instance.TypeBindings) == 0 {
@@ -1025,6 +1075,30 @@ func instanceMatchesTypeArgs(typeParams map[string]bool, instance *runtime.Insta
 	return true
 }
 
+// interfaceTypeArgsMatch checks typ's arguments against those the instance's or enum's implements clauses bind; an unbound one accepts anything.
+func interfaceTypeArgsMatch(typeParams map[string]bool, instance runtime.Value, typ *ast.TypeRef) bool {
+	module, name := "", simpleTypeName(typ.Name)
+	if typ.CanonicalName != "" {
+		module, name = runtime.SplitCanonicalTypeName(typ.CanonicalName)
+	}
+	bound, ok := runtime.InterfaceTypeArguments(instance, module, name)
+	if !ok {
+		return true
+	}
+	for i, arg := range typ.Arguments {
+		if i >= len(bound) {
+			break
+		}
+		if arg == nil || (arg.Operator == "" && arg.Name == "") || arg.Name == "any" || typeParams[strings.ToLower(arg.Name)] || bound[i] == "" {
+			continue
+		}
+		if !typealias.EquivalentNames(bound[i], typealias.Qualified(arg).String()) {
+			return false
+		}
+	}
+	return true
+}
+
 // A binding naming the class's own type parameter was never resolved.
 func isOwnTypeParameter(params []string, name string) bool {
 	for _, p := range params {
@@ -1042,16 +1116,17 @@ func simpleTypeName(name string) string {
 	return name
 }
 
+// typeNamesEqual ignores case except for built-in names, whose other spellings name user types.
 func typeNamesEqual(left, right string) bool {
-	return strings.EqualFold(simpleTypeName(left), simpleTypeName(right))
+	return runtime.TypeNamesMatch(simpleTypeName(left), simpleTypeName(right))
 }
 
 func isCallableTypeName(name string) bool {
-	return strings.EqualFold(name, "func") || strings.EqualFold(name, "callable") || strings.EqualFold(name, "function")
+	return name == "func" || name == "callable" || name == "function"
 }
 
 func isGeneratorTypeName(name string) bool {
-	return strings.EqualFold(name, "generator") || strings.EqualFold(name, "iterable")
+	return name == "generator" || name == "iterable"
 }
 
 // descriptiveTypeName returns a type name including element types where detectable,
@@ -1133,7 +1208,7 @@ func matchValueToTypeRef(typeParams map[string]bool, value runtime.Value, typ *a
 			return matched
 		}
 	}
-	if strings.EqualFold(typeName, "iterable") {
+	if typeName == "iterable" {
 		if !forInAccepts(value) {
 			return false
 		}

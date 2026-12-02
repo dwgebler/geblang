@@ -1,0 +1,21 @@
+module reflect_overload_decorators_donor;
+
+/** Marker decorator. */
+export func tagA(any f): any { return f; }
+
+/** Marker decorator. */
+export func tagB(any f): any { return f; }
+
+/** Overloads whose first overload is undecorated, and a decorated static pair. */
+export class Svc {
+    func m(int x): string { return "i"; }
+
+    @tagB
+    func m(string x): string { return "s"; }
+
+    @tagA
+    static func s(int x): string { return "i"; }
+
+    @tagB
+    static func s(string x): string { return "s"; }
+}

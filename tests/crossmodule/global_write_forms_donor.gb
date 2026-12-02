@@ -1,0 +1,45 @@
+module global_write_forms_donor;
+
+export string label = "a";
+export string echoed = "e";
+export string joined = "j";
+export int count = 0;
+export int stepped = 100;
+export int other = 5;
+export float ratio = 1.0f;
+export decimal money = 1.0;
+export int scaled = 1;
+export ?string maybe = null;
+export list<int> items = [0];
+export dict<string, int> totals = {"n": 0};
+export bool flag = false;
+export int solo = 0;
+
+export func appendLiteral(): void { label += "b"; }
+export func appendLiteralValue(): string { return echoed += "f"; }
+export func appendVariable(): void { let tail = "k"; joined += tail; }
+export func incrementForms(): void { count++; ++count; count += 3; count -= 1; }
+export func decrementForms(): void { stepped--; --stepped; stepped -= 2; }
+export func addGlobalAndLocal(): void { let n = 2; stepped += n; stepped += other; stepped = stepped + 1; }
+export func otherArith(): void { scaled *= 3; scaled //= 1; scaled %= 1000; }
+export func floatAndDecimal(): void { ratio += 0.5f; money += 0.25; }
+export func coalesce(): void { maybe ??= "set"; }
+export func indexWrites(): void { items[0] += 1; totals["n"] += 2; }
+export func toggle(): void { flag = !flag; }
+export func postIncrementOnly(): void { solo++; }
+export func preDecrementOnly(): void { --solo; }
+export func postIncrementValue(): int { return solo++; }
+
+export func getLabel(): string { return label; }
+export func getEchoed(): string { return echoed; }
+export func getJoined(): string { return joined; }
+export func getCount(): int { return count; }
+export func getStepped(): int { return stepped; }
+export func getScaled(): int { return scaled; }
+export func getRatio(): float { return ratio; }
+export func getMoney(): decimal { return money; }
+export func getMaybe(): ?string { return maybe; }
+export func getItems(): list<int> { return items; }
+export func getTotals(): dict<string, int> { return totals; }
+export func getFlag(): bool { return flag; }
+export func getSolo(): int { return solo; }

@@ -11,6 +11,7 @@ import (
 
 	"geblang/internal/ast"
 	"geblang/internal/desugar"
+	"geblang/internal/inheritance"
 	"geblang/internal/native"
 	"geblang/internal/runtime"
 	"geblang/internal/typealias"
@@ -41,12 +42,23 @@ type Compiler struct {
 	functionCursors map[string]int
 	classes         map[string]int64
 	// exportedClasses holds lowercased names of classes exported from this chunk; such a class may be subclassed and its methods overridden by an unseen importing module, so the compiler must not devirtualize its method calls.
-	exportedClasses map[string]bool
-	interfaces      map[string]int64
-	interfaceAST    map[string]*ast.InterfaceStatement
-	enums           map[string]int64
-	typeAliases     map[string]*ast.TypeRef
-	inFunc          int
+	exportedClasses  map[string]bool
+	methodSites      map[int64]methodCallSite
+	staticSites      map[int64]staticCallSite
+	pendingClasses   map[int64]bool
+	declaredParents  map[int64]int64
+	interfaces       map[string]int64
+	interfaceAST     map[string]*ast.InterfaceStatement
+	enums            map[string]int64
+	typeAliases      map[string]*ast.TypeRef
+	injectedDefaults map[*ast.FunctionStatement]*ast.InterfaceStatement
+	// defaultOwner is the interface whose default method body is being compiled.
+	defaultOwner *ast.InterfaceStatement
+	inFunc       int
+	// initCode is set while compiling a top-level statement that runs during module initialization.
+	initCode bool
+	// laterGlobalWrites holds global slots written by code that can run after module initialization.
+	laterGlobalWrites map[int64]bool
 	// Registry index of the function body being compiled (-1 at top level); gates TCE to self-calls.
 	currentFuncIndex int64
 	classStack       []int64
@@ -77,6 +89,11 @@ type Compiler struct {
 	AssertionsDisabled bool
 	// embeds dedups embed(...) file records by path across repeated compilation of the same node.
 	embeds map[string][32]byte
+
+	// literalMarks maps a call argument whose integer-literal-ness depends on its branch to the bool local recording it.
+	literalMarks map[ast.Expression]int64
+	literalMark  int64
+	branchMark   int64
 }
 
 type binding struct {
@@ -152,6 +169,7 @@ func Compile(program *ast.Program, source []byte, compilerVersion string) (Chunk
 }
 
 func CompileWithOptions(program *ast.Program, source []byte, compilerVersion string, opts CompileOptions) (Chunk, error) {
+	ast.NormalizeBuiltinTypeCase(program)
 	if err := desugar.Dataclasses(program); err != nil {
 		return Chunk{}, err
 	}
@@ -159,6 +177,12 @@ func CompileWithOptions(program *ast.Program, source []byte, compilerVersion str
 		return Chunk{}, err
 	}
 	if err := desugar.Arrows(program); err != nil {
+		return Chunk{}, err
+	}
+	if cycles := inheritance.Find(program.Statements, true); len(cycles) > 0 {
+		return Chunk{}, locatedError{line: cycles[0].Token.Line, column: cycles[0].Token.Column, err: cycles[0]}
+	}
+	if err := checkDecoratorArguments(program); err != nil {
 		return Chunk{}, err
 	}
 	c := &Compiler{
@@ -185,6 +209,7 @@ func CompileWithOptions(program *ast.Program, source []byte, compilerVersion str
 		interfaceAST:        map[string]*ast.InterfaceStatement{},
 		enums:               map[string]int64{},
 		typeAliases:         map[string]*ast.TypeRef{},
+		injectedDefaults:    map[*ast.FunctionStatement]*ast.InterfaceStatement{},
 		reflectFuncs:        map[string]runtime.DecoratorTarget{},
 		decoratorThunks:     map[ast.Expression]runtime.DecoratorThunk{},
 		reflectClasses:      map[string]runtime.DecoratorTarget{},
@@ -298,6 +323,7 @@ func CompileWithOptions(program *ast.Program, source []byte, compilerVersion str
 				return Chunk{}, fmt.Errorf("line %d:%d: %s", iface.Token.Line, iface.Token.Column, msg)
 			}
 			c.declareInterface(iface.Name.Value)
+			c.interfaceAST[strings.ToLower(iface.Name.Value)] = iface
 		}
 		if enum, ok := stmt.(*ast.EnumStatement); ok {
 			c.declaredDecls[enum.Name.Value] = true
@@ -313,6 +339,14 @@ func CompileWithOptions(program *ast.Program, source []byte, compilerVersion str
 			// Pre-allocate the global slot so a function body compiled before this declaration can resolve a forward reference to it, matching the evaluator.
 			c.globalSlot(decl.Name.Value)
 		}
+		if ds, ok := stmt.(*ast.DestructuringStatement); ok && ds.Define {
+			for _, name := range ds.Names {
+				if msg := c.claimGlobalKind(name.Value, "var", ""); msg != "" {
+					return Chunk{}, fmt.Errorf("line %d:%d: %s", name.Token.Line, name.Token.Column, msg)
+				}
+				c.globalSlot(name.Value)
+			}
+		}
 		if imp, ok := stmt.(*ast.ImportStatement); ok {
 			if alias := imp.ModuleName(); alias != "" {
 				if msg := c.claimGlobalKind(alias, "import", strings.Join(imp.Path, ".")); msg != "" {
@@ -321,14 +355,32 @@ func CompileWithOptions(program *ast.Program, source []byte, compilerVersion str
 			}
 		}
 	}
+	c.resolveReflectClassAliases(program)
+	c.recordClassShapes(program)
+	// Imports load before the module body runs, so a load failure never follows top-level output.
 	for _, stmt := range program.Statements {
+		if !isTopLevelImport(stmt) {
+			continue
+		}
 		if err := c.compileStatement(stmt); err != nil {
+			return Chunk{}, c.withStatementLocation(stmt, err)
+		}
+	}
+	for _, stmt := range program.Statements {
+		if isTopLevelImport(stmt) {
+			continue
+		}
+		c.initCode = runsDuringInit(stmt)
+		err := c.compileStatement(stmt)
+		c.initCode = false
+		if err != nil {
 			return Chunk{}, c.withStatementLocation(stmt, err)
 		}
 	}
 	if err := c.compileDecoratorThunks(); err != nil {
 		return Chunk{}, err
 	}
+	c.markSnapshotExports()
 	c.emit(OpReturn)
 	c.chunk.TopLevelLocalCount = c.locals
 	c.chunk.GlobalCount = int64(len(c.globals))
@@ -355,9 +407,57 @@ func CompileWithOptions(program *ast.Program, source []byte, compilerVersion str
 			}
 		}
 	}
+	c.resolveCallSites()
 	c.chunk.consolidateOperands()
 	c.chunk.sharedMeta = newChunkSharedMeta()
 	return c.chunk, nil
+}
+
+// writesGlobalSlot reports an opcode whose first operand is a global slot it assigns.
+func writesGlobalSlot(op Op) bool {
+	switch op {
+	case OpSetGlobal, OpDefineGlobal, OpIncGlobalInt, OpDecGlobalInt, OpAppendGlobalList,
+		OpAppendGlobalStringConst, OpAppendGlobalStringConstStmt,
+		OpAddGlobalIntGlobal, OpSubGlobalIntGlobal, OpAddGlobalIntLocal, OpSubGlobalIntLocal,
+		OpAddGlobalIntConst, OpSubGlobalIntConst:
+		return true
+	}
+	return false
+}
+
+// runsDuringInit reports a top-level statement whose own code (not nested function bodies) runs only while the module initializes.
+func runsDuringInit(stmt ast.Statement) bool {
+	if export, ok := stmt.(*ast.ExportStatement); ok {
+		stmt = export.Statement
+	}
+	switch stmt.(type) {
+	case *ast.DeclarationStatement, *ast.DestructuringStatement, *ast.ExpressionStatement,
+		*ast.BlockStatement, *ast.InitStatement, *ast.IfStatement, *ast.WhileStatement,
+		*ast.ForStatement, *ast.TryStatement, *ast.MatchStatement, *ast.SimpleStatement:
+		return true
+	}
+	return false
+}
+
+// markSnapshotExports lets importers read an exported variable that nothing reassigns after initialization from its export value, like a const.
+func (c *Compiler) markSnapshotExports() {
+	for i := range c.chunk.Exports {
+		export := &c.chunk.Exports[i]
+		if export.Variable && export.Slot >= 0 && !c.laterGlobalWrites[export.Slot] {
+			export.Variable = false
+		}
+	}
+}
+
+func isTopLevelImport(stmt ast.Statement) bool {
+	if export, ok := stmt.(*ast.ExportStatement); ok {
+		stmt = export.Statement
+	}
+	switch stmt.(type) {
+	case *ast.ImportStatement, *ast.FromImportStatement:
+		return true
+	}
+	return false
 }
 
 // parityError marks a compiler failure that is a VM capability gap rather
@@ -384,6 +484,8 @@ type locatedError struct {
 func (e locatedError) Error() string {
 	return fmt.Sprintf("line %d:%d: %v", e.line, e.column, e.err)
 }
+
+func (e locatedError) Position() (int, int) { return e.line, e.column }
 
 func (e locatedError) Unwrap() error {
 	return e.err
@@ -483,7 +585,7 @@ func functionTypeParameterSetOrNil(function FunctionInfo) map[string]bool {
 
 func (c *Compiler) lookupStaticMethod(classInfo ClassInfo, name string) ([]int64, bool) {
 	if indices, ok := classInfo.StaticMethods[strings.ToLower(name)]; ok {
-		return indices, true
+		return c.mergedClassOverloads(classInfo, strings.ToLower(name), indices, true), true
 	}
 	if classInfo.ParentIndex >= 0 && int(classInfo.ParentIndex) < len(c.chunk.Classes) {
 		return c.lookupStaticMethod(c.chunk.Classes[classInfo.ParentIndex], name)
@@ -493,7 +595,7 @@ func (c *Compiler) lookupStaticMethod(classInfo ClassInfo, name string) ([]int64
 
 func (c *Compiler) lookupMethod(classInfo ClassInfo, name string) ([]int64, bool) {
 	if indices, ok := classInfo.Methods[strings.ToLower(name)]; ok {
-		return indices, true
+		return c.mergedClassOverloads(classInfo, strings.ToLower(name), indices, false), true
 	}
 	if classInfo.ParentIndex >= 0 && int(classInfo.ParentIndex) < len(c.chunk.Classes) {
 		return c.lookupMethod(c.chunk.Classes[classInfo.ParentIndex], name)
@@ -547,6 +649,12 @@ func (c *Compiler) emit(op Op, operands ...int64) {
 }
 
 func (c *Compiler) emitAt(op Op, line int, column int, operands ...int64) {
+	if len(operands) > 0 && writesGlobalSlot(op) && (!c.initCode || c.inFunc > 0) {
+		if c.laterGlobalWrites == nil {
+			c.laterGlobalWrites = map[int64]bool{}
+		}
+		c.laterGlobalWrites[operands[0]] = true
+	}
 	c.chunk.Instructions = append(c.chunk.Instructions, Instruction{Op: op, Operands: operands, Line: int32(line), Column: clampColumn(column)})
 }
 
@@ -672,6 +780,8 @@ func (c *Compiler) populateFunctionSignature(index int64, fn *ast.FunctionStatem
 	}
 	info.ReturnType = c.bytecodeReturnType(fn.ReturnType)
 	info.ReturnCheckType = c.bytecodeReturnCheckType(fn.ReturnType)
+	info.TypeParameters = typeParameterNames(fn.Generics)
+	info.Async = fn.Async
 }
 
 func (c *Compiler) nextFunctionIndex(name string) int64 {
@@ -770,7 +880,7 @@ func typeRefConstraintString(ref *ast.TypeRef) string {
 }
 
 func (c *Compiler) bytecodeTypeName(typ *ast.TypeRef) string {
-	if typ == nil || strings.EqualFold(typ.Name, "any") {
+	if typ == nil || typ.Name == "any" {
 		return "any"
 	}
 	if typ.Operator == "|" || typ.Operator == "&" {
@@ -788,7 +898,7 @@ func (c *Compiler) bytecodeTypeName(typ *ast.TypeRef) string {
 	if isCallableTypeName(name) {
 		name = "func"
 	}
-	if typ.ListAlias || strings.EqualFold(name, "list") {
+	if typ.ListAlias {
 		name = "list"
 	}
 	if typ.Nullable {
@@ -838,7 +948,7 @@ func normalizeCallableTypeName(name string) string {
 }
 
 func isCallableTypeName(name string) bool {
-	return strings.EqualFold(name, "func") || strings.EqualFold(name, "callable") || strings.EqualFold(name, "function")
+	return name == "func" || name == "callable" || name == "function"
 }
 
 // staticIterableSource reports whether a value of the named type can satisfy iterable<T>; classes defer to the runtime __iter check.
@@ -853,7 +963,7 @@ func staticIterableSource(name string) bool {
 }
 
 func isGeneratorTypeName(name string) bool {
-	return strings.EqualFold(name, "generator") || strings.EqualFold(name, "iterable")
+	return name == "generator" || name == "iterable"
 }
 
 func (c *Compiler) bytecodeReturnType(typ *ast.TypeRef) string {
@@ -1086,16 +1196,6 @@ func (c *Compiler) recordEmbed(e *ast.EmbeddedLiteral) {
 		c.embeds = map[string][32]byte{}
 	}
 	c.embeds[e.Path] = SourceHash(e.Content)
-}
-
-func nextOverloadIndex(decorators []runtime.DecoratorMetadata) int64 {
-	next := int64(0)
-	for _, decorator := range decorators {
-		if decorator.Overload >= next {
-			next = decorator.Overload + 1
-		}
-	}
-	return next
 }
 
 func isBytecodeBuiltinModule(name string) bool {

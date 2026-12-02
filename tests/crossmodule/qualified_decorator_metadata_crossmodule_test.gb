@@ -1,0 +1,61 @@
+/**
+ * @title Module-qualified decorators are metadata
+ * @summary `@mod.fn` on a function, method, static method, constructor or
+ *          class never calls `mod.fn`, even when it is a function of that
+ *          module; reflection still reads it. Importing the function with
+ *          `from` applies it. `geblang check` warns on the qualified form.
+ */
+import test;
+import reflect;
+import qualified_decorator_metadata_donor as aspects;
+from qualified_decorator_metadata_donor import shout;
+
+@aspects.shout
+func plain(): string {
+    return "plain";
+}
+
+@aspects.swap
+class Kept {
+    @aspects.shout
+    func Kept() {}
+
+    @aspects.shout
+    func name(): string {
+        return "kept";
+    }
+
+    @aspects.shout
+    static func make(): string {
+        return "made";
+    }
+}
+
+class Sub extends Kept {}
+
+@shout
+func applied(): string {
+    return "applied";
+}
+
+class QualifiedDecoratorMetadataTest extends test.Test {
+    @test
+    func qualifiedDecoratorsAreNotApplied(): void {
+        this.assertEquals("plain", plain());
+        this.assertEquals("kept", Kept().name());
+        this.assertEquals("kept", Sub().name());
+        this.assertEquals("made", Kept.make());
+        this.assertTrue(Kept() instanceof Kept);
+        this.assertEquals(["shout"], aspects.callsMade());
+    }
+
+    @test
+    func reflectionReadsTheQualifiedName(): void {
+        this.assertEquals("aspects.shout", reflect.decorators(plain)[0]["name"]);
+    }
+
+    @test
+    func fromImportedDecoratorIsApplied(): void {
+        this.assertEquals("SHOUTED", applied());
+    }
+}

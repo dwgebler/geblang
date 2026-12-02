@@ -1,0 +1,49 @@
+/**
+ * @title Enum methods take named arguments
+ * @summary Own enum methods and interface defaults bind named arguments
+ * against their declared parameters, engaging defaults, and reflect.method
+ * on a variant returns the bound method.
+ */
+import test;
+import reflect;
+
+interface Shaped {
+    func label(): string;
+
+    func describe(string prefix = "a", string suffix = "."): string {
+        return prefix + " " + this.label() + suffix;
+    }
+}
+
+enum Shape implements Shaped {
+    Circle, Square;
+
+    func label(): string { return this.variant.lower(); }
+
+    func scaled(int size, int factor = 2): int { return size * factor; }
+}
+
+class EnumNamedArgsTest extends test.Test {
+    @test
+    func ownMethodsBindNames(): void {
+        this.assertEquals(6, Shape.Circle.scaled(size: 3));
+        this.assertEquals(12, Shape.Circle.scaled(factor: 4, size: 3));
+        this.assertEquals(9, Shape.Circle.scaled(3, factor: 3));
+    }
+
+    @test
+    func defaultsBindNames(): void {
+        this.assertEquals("a square!", Shape.Square.describe(suffix: "!"));
+        this.assertEquals("the circle.", Shape.Circle.describe(prefix: "the"));
+    }
+
+    @test
+    func reflectMethodOnAVariant(): void {
+        let scaled = reflect.method(Shape.Square, "scaled");
+        this.assertEquals("<func scaled>", "${scaled}");
+        this.assertEquals("func", typeof(scaled));
+        this.assertEquals(10, scaled(size: 5));
+        this.assertEquals("a square.", reflect.method(Shape.Square, "describe")());
+        this.assertNull(reflect.method(Shape.Square, "missing"));
+    }
+}

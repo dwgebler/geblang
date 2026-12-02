@@ -1,0 +1,21 @@
+import io;
+
+func selected(): int {
+    try {
+        return 1;
+    } finally {
+        return 2;
+    }
+}
+
+let values = [1, 2, 3];
+list<int> seen = [];
+for (value in values) {
+    seen.push(value);
+    if (value == 1) {
+        values.push(4);
+        values[1] = 9;
+    }
+}
+io.println(seen);
+io.println(selected());

@@ -1,0 +1,75 @@
+/**
+ * @title Reflecting adopted interface defaults
+ * @summary reflect.methods and dir list the interface defaults a class or enum
+ * adopts, from interfaces in the same module or another one, including
+ * defaults inherited through interface extends.
+ */
+import test;
+import reflect;
+import interface_default_methods_donor as donor;
+
+interface Coloured {
+    func colour(): string { return "red"; }
+}
+
+interface Sized {
+    func size(int n): int { return n; }
+}
+
+interface Large extends Sized {
+    func large(): bool { return true; }
+}
+
+class Widget implements Coloured, Sized {}
+
+class Gadget implements Coloured {
+    func own(): string { return "own"; }
+}
+
+class Thing implements Large {}
+
+class SubWidget extends Widget {}
+
+class Imported implements donor.Big, Coloured {}
+
+enum Tone implements Coloured { Light, Dark }
+
+enum Level implements donor.Big { Low }
+
+class InterfaceDefaultMethodsTest extends test.Test {
+    @test
+    func sameModuleDefaults(): void {
+        this.assertEquals(["colour", "size"], reflect.methods(Widget));
+        this.assertEquals(["colour", "own"], reflect.methods(Gadget));
+        this.assertEquals(["large", "size"], reflect.methods(Thing));
+        this.assertEquals([], reflect.methods(SubWidget));
+        this.assertEquals(["colour"], reflect.methods(Tone));
+        this.assertEquals(["colour", "size"], reflect.methods(Widget()));
+        this.assertEquals(["colour", "size"], reflect.methods(reflect.class("Widget")));
+    }
+
+    @test
+    func crossModuleDefaults(): void {
+        this.assertEquals(["big", "colour", "size"], reflect.methods(Imported));
+        this.assertEquals(["big", "colour", "size"], reflect.methods(Imported()));
+        this.assertEquals(["big", "size"], reflect.methods(Level));
+        this.assertEquals(["big", "getColour", "plain", "size"], reflect.methods(donor.Remote));
+        this.assertEquals(["big", "getColour", "plain", "size"], reflect.methods(donor.Remote()));
+        this.assertEquals(["size"], reflect.methods(donor.Shade));
+    }
+
+    @test
+    func dirListsDefaults(): void {
+        this.assertEquals(["big", "colour", "size"], dir(Imported()));
+        this.assertEquals(["big", "colour", "size"], dir(Imported));
+        this.assertEquals(["colour", "size"], dir(SubWidget()));
+    }
+
+    @test
+    func methodLookupAgrees(): void {
+        this.assertNotNull(reflect.method(Imported, "big"));
+        this.assertNotNull(reflect.method(Thing, "size"));
+        this.assertEquals([], reflect.decorators(reflect.method(Imported, "big")));
+        this.assertEquals("n", reflect.parameters(reflect.method(Imported(), "size"))[0]["name"]);
+    }
+}

@@ -24,21 +24,27 @@ class Sub extends Base {
 class MethodFrameNameTest extends test.Test {
     @test
     func methodFrameIsQualified(): void {
+        bool thrown = false;
         try {
             Worker().work(5);
         } catch (RuntimeError e) {
+            thrown = true;
             let first = e.stackTrace().first();
             this.assertEquals("Worker.work", first.function());
         }
+        this.assertTrue(thrown);
     }
 
     @test
     func inheritedMethodFrameUsesDeclaringClass(): void {
+        bool thrown = false;
         try {
             Sub().boom();
         } catch (RuntimeError e) {
+            thrown = true;
             let first = e.stackTrace().first();
             this.assertEquals("Base.boom", first.function());
         }
+        this.assertTrue(thrown);
     }
 }

@@ -35,7 +35,8 @@ func TestCatalogClassMethodsExistOnConstructedValues(t *testing.T) {
 				continue
 			}
 			probed++
-			lines = append(lines, fmt.Sprintf("import %s;", module))
+			alias := strings.ReplaceAll(module, ".", "_")
+			lines = append(lines, fmt.Sprintf("import %s as %s;", module, alias))
 			methodNames := []string{}
 			for method := range methods {
 				methodNames = append(methodNames, method)
@@ -43,7 +44,7 @@ func TestCatalogClassMethodsExistOnConstructedValues(t *testing.T) {
 			sort.Strings(methodNames)
 			for _, method := range methodNames {
 				label := module + "." + name + "() -> " + fn.Result + "." + method
-				lines = append(lines, fmt.Sprintf("probe(%q, func(): void { any obj = %s.%s(); obj.%s(); });", label, module, name, method))
+				lines = append(lines, fmt.Sprintf("probe(%q, func(): void { any obj = %s.%s(); obj.%s(); });", label, alias, name, method))
 			}
 		}
 	}

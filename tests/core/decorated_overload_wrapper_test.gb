@@ -1,0 +1,91 @@
+/**
+ * @title Decorated overloads run their wrapper
+ * @summary A decorated overload is replaced by its decorator's wrapper, so
+ * a call that matches the overload's declared signature but not the
+ * wrapper's parameters raises the wrapper's TypeError, in every call form.
+ */
+import test;
+import reflect;
+
+func doubler(any next): any {
+    return func(int x): int { return next(x) * 2; };
+}
+
+func loose(any next): any {
+    return func(any x): int { return next(x) + 1; };
+}
+
+class Svc {
+    @doubler
+    func over(int x): int { return x; }
+
+    @doubler
+    func over(string s): int { return 7; }
+
+    @doubler
+    static func make(int x): int { return x; }
+
+    @doubler
+    static func make(string s): int { return 7; }
+
+    @loose @doubler
+    func chained(string s): int { return 7; }
+
+    func viaThis(string s): int { return this.over(s); }
+}
+
+class SubSvc extends Svc {}
+
+@doubler
+func top(int x): int { return x; }
+
+@doubler
+func top(string s): int { return 7; }
+
+@doubler
+func single(string s): int { return 7; }
+
+class DecoratedOverloadWrapperTest extends test.Test {
+    func failure(callable f): string {
+        try {
+            f();
+        } catch (Error e) {
+            return "${e.class}: ${e.message}";
+        }
+        return "no error";
+    }
+
+    @test
+    func wrapperRuns(): void {
+        this.assertEquals(6, Svc().over(3));
+        this.assertEquals(8, SubSvc().over(4));
+        this.assertEquals(10, Svc.make(5));
+        this.assertEquals(12, top(6));
+        let m = Svc().over;
+        this.assertEquals(2, m(1));
+    }
+
+    @test
+    func wrapperRejects(): void {
+        string want = "TypeError: <closure> expects int for parameter 'x', got string";
+        this.assertEquals(want, this.failure(func(): void { Svc().over("z"); }));
+        this.assertEquals(want, this.failure(func(): void { SubSvc().over("z"); }));
+        this.assertEquals(want, this.failure(func(): void { Svc().viaThis("z"); }));
+        this.assertEquals(want, this.failure(func(): void { let m = Svc().over; m("z"); }));
+        this.assertEquals(want, this.failure(func(): void { let m = reflect.method(Svc(), "over"); m("z"); }));
+        this.assertEquals(want, this.failure(func(): void { Svc.make("z"); }));
+        this.assertEquals(want, this.failure(func(): void { let m = Svc.make; m("z"); }));
+        this.assertEquals(want, this.failure(func(): void { top("z"); }));
+        this.assertEquals(want, this.failure(func(): void { let f = top; f("z"); }));
+        this.assertEquals(want, this.failure(func(): void { single("z"); }));
+        this.assertEquals(want, this.failure(func(): void { Svc().chained("z"); }));
+        this.assertEquals(["<closure> expects int for parameter 'x', got string"], ["z"].map(func(string s): string {
+            try {
+                top(s);
+            } catch (TypeError e) {
+                return e.message;
+            }
+            return "no error";
+        }));
+    }
+}

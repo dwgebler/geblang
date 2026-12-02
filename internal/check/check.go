@@ -128,14 +128,19 @@ func CrossModuleAnalysis(file string, program *ast.Program, opts Options) []Diag
 		if cache == nil {
 			cache = NewModuleCache()
 		}
-		analyzer.SetClassRelations(semantic.SourceClassRelations(program, "", func(canonical string) (*ast.Program, bool) {
+		load := func(canonical string) (*ast.Program, bool) {
 			path, err := opts.Resolver.Resolve(canonical)
 			if err != nil {
 				return nil, false
 			}
 			parsed, _, err := cache.load(path)
 			return parsed, err == nil
-		}))
+		}
+		analyzer.SetClassRelations(semantic.SourceClassRelations(program, "", load))
+		analyzer.SetSourceTypeGraph(semantic.NewSourceTypeGraph(program, "", load))
+	}
+	if opts.Lint {
+		analyzer.EnableUnsetFieldWarnings()
 	}
 	if opts.CrossModule {
 		analyzer.EnableMethodChecks()
@@ -147,8 +152,18 @@ func CrossModuleAnalysis(file string, program *ast.Program, opts Options) []Diag
 			graph := buildClassGraph(program, opts, cache)
 			analyzer.SetClassSurfaceResolver(graph.surface)
 			analyzer.SetClassMethodSignatureResolver(graph.methodSignatures)
+			analyzer.SetStaticMethodSignatureResolver(graph.staticMethodSignatures)
 			analyzer.SetClassFieldTypeResolver(graph.fieldType)
+			analyzer.SetClassStaticMemberResolver(graph.staticMember)
 			analyzer.SetModuleFunctionSignatureResolver(moduleFunctionResolver(program, opts, cache))
+			analyzer.SetModuleMemberResolver(func(canonical, name string) (bool, bool) {
+				exports, ok := resolveExportSet(canonical, IsNativeImport(canonical), opts, cache)
+				if !ok {
+					return false, false
+				}
+				_, exists := exports[name]
+				return exists, true
+			})
 		}
 	}
 	for _, sd := range analyzer.Analyze(program) {
@@ -172,9 +187,31 @@ func CrossModuleAnalysis(file string, program *ast.Program, opts Options) []Diag
 			diags = append(diags, checkCrossModuleSymbols(file, program, opts)...)
 			diags = append(diags, checkCrossModuleTypes(file, program, opts)...)
 			diags = append(diags, checkInstanceofTypes(file, program, opts)...)
+			diags = append(diags, checkCrossModuleLinkKinds(file, program, opts)...)
+			diags = append(diags, checkCrossModuleInterfaceFields(file, program, opts)...)
+			diags = append(diags, checkQualifiedDecorators(file, program, opts)...)
 		}
 	}
-	return diags
+	return withoutRepeatedDiagnostics(diags)
+}
+
+// withoutRepeatedDiagnostics drops a diagnostic already reported at the same position, such as a compound write's read and write of one member.
+func withoutRepeatedDiagnostics(diags []Diagnostic) []Diagnostic {
+	type key struct {
+		file, message string
+		line, column  int
+	}
+	seen := map[key]bool{}
+	out := diags[:0]
+	for _, d := range diags {
+		k := key{d.File, d.Message, d.Line, d.Column}
+		if seen[k] {
+			continue
+		}
+		seen[k] = true
+		out = append(out, d)
+	}
+	return out
 }
 
 // Source runs the configured checks against a single source file.
@@ -212,7 +249,7 @@ func Source(file, source string, opts Options) (*ast.Program, []Diagnostic) {
 	}
 	diags = append(diags, CrossModuleAnalysis(file, analysisProgram, opts)...)
 	if _, compileErr := bytecode.CompileWithOptions(analysisProgram, []byte(source), file, bytecode.CompileOptions{NativeSymbols: opts.NativeSymbols, TypeAliasLookup: TypeAliasLookup(analysisProgram, opts.Resolver, opts.ModuleCache)}); compileErr != nil {
-		if d, ok := compileDiagnostic(file, compileErr); ok && !restatesDiagnostic(diags, d) {
+		if d, ok := compileDiagnostic(file, compileErr); ok && !restatesDiagnostic(diags, d, source) {
 			diags = append(diags, d)
 		}
 	}
@@ -405,39 +442,124 @@ func compileDiagnostic(file string, compileErr error) (Diagnostic, bool) {
 		return Diagnostic{}, false
 	}
 	if bytecode.IsParityError(compileErr) {
+		line, column, message := splitLinePrefix(compileErr.Error())
 		return Diagnostic{
 			File:     file,
+			Line:     line,
+			Column:   column,
 			Severity: SeverityWarning,
 			Rule:     "vm-unsupported",
-			Message:  compileErr.Error(),
+			Message:  message,
 		}, true
+	}
+	var located interface {
+		error
+		Position() (int, int)
+		Unwrap() error
+	}
+	if errors.As(compileErr, &located) {
+		line, column := located.Position()
+		return Diagnostic{File: file, Line: line, Column: column, Severity: SeverityError, Rule: "type", Message: located.Unwrap().Error()}, true
 	}
 	var positioned *desugar.PositionError
 	if errors.As(compileErr, &positioned) {
 		return Diagnostic{File: file, Line: positioned.Line, Column: positioned.Column, Severity: SeverityError, Rule: "type", Message: positioned.Message}, true
 	}
+	line, column, message := splitLinePrefix(compileErr.Error())
 	return Diagnostic{
 		File:     file,
+		Line:     line,
+		Column:   column,
 		Severity: SeverityError,
 		Rule:     "type",
-		Message:  compileErr.Error(),
+		Message:  message,
 	}, true
 }
 
+// splitLinePrefix moves the compiler's "line N:M: " message prefix into a position.
+func splitLinePrefix(message string) (int, int, string) {
+	var line, column int
+	if n, _ := fmt.Sscanf(message, "line %d:%d:", &line, &column); n == 2 && line > 0 {
+		if i := strings.Index(message, ": "); i >= 0 {
+			return line, column, message[i+2:]
+		}
+	}
+	return 0, 0, message
+}
+
 // restatesDiagnostic reports whether the compiler's error repeats one the analyzer already gave; the compiler prefixes its own "line N:M: " position.
-func restatesDiagnostic(diags []Diagnostic, d Diagnostic) bool {
+func restatesDiagnostic(diags []Diagnostic, d Diagnostic, source string) bool {
 	message := d.Message
+	line, column := d.Line, d.Column
 	if strings.HasPrefix(message, "line ") {
 		if i := strings.Index(message, ": "); i >= 0 {
+			if line == 0 {
+				fmt.Sscanf(message, "line %d:%d:", &line, &column)
+			}
 			message = message[i+2:]
 		}
 	}
+	if strings.HasPrefix(message, "unknown bytecode function ") {
+		name := strings.TrimPrefix(message, "unknown bytecode function ")
+		for _, existing := range diags {
+			if existing.Severity == SeverityError && existing.Message == fmt.Sprintf("unknown function %q", name) {
+				return true
+			}
+		}
+	}
 	for _, existing := range diags {
-		if existing.Severity == SeverityError && existing.Message == message {
+		if existing.Severity != SeverityError {
+			continue
+		}
+		if existing.Message == message {
+			return true
+		}
+		if line > 0 && existing.Line > 0 && restatesCallMismatch(existing.Message, message) && sameStatement(source, existing.Line, existing.Column, line, column) {
 			return true
 		}
 	}
 	return false
+}
+
+// restatesCallMismatch reports whether a compiler call error repeats the analyzer's positioned overload error for the same callee.
+func restatesCallMismatch(analyzer, compiler string) bool {
+	if callee, ok := strings.CutPrefix(compiler, "no matching overload for "); ok && !strings.Contains(callee, " ") {
+		if strings.HasPrefix(analyzer, compiler+" returning ") || strings.HasPrefix(analyzer, "cannot assign ") || strings.HasPrefix(analyzer, "cannot return ") {
+			return true
+		}
+		if rest, ok := strings.CutPrefix(analyzer, "no matching overload for "); ok && strings.Contains(rest, "."+callee+": got (") {
+			return true
+		}
+	}
+	if callee, _, ok := strings.Cut(compiler, " expects "); ok && !strings.Contains(callee, " ") && strings.Contains(compiler, " for parameter ") {
+		if strings.HasPrefix(analyzer, "no matching overload for "+callee+": got (") {
+			return true
+		}
+		rest, ok := strings.CutPrefix(analyzer, "no matching overload for ")
+		return ok && !strings.Contains(callee, ".") && strings.Contains(rest, "."+callee+": got (")
+	}
+	return false
+}
+
+// sameStatement reports whether two source positions lie in one statement: no `;`, `{` or `}` token separates them.
+func sameStatement(source string, line1, col1, line2, col2 int) bool {
+	if line2 < line1 || (line2 == line1 && col2 < col1) {
+		line1, col1, line2, col2 = line2, col2, line1, col1
+	}
+	lex := lexer.New(source)
+	for tok := lex.NextToken(); tok.Type != token.EOF; tok = lex.NextToken() {
+		if tok.Line > line2 || (tok.Line == line2 && tok.Column >= col2) {
+			return true
+		}
+		if tok.Line < line1 || (tok.Line == line1 && tok.Column <= col1) {
+			continue
+		}
+		switch tok.Type {
+		case token.Semicolon, token.LBrace, token.RBrace:
+			return false
+		}
+	}
+	return true
 }
 
 // suppressRedundantOverloadErrors drops a function's overload-mismatch error

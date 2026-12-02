@@ -1,0 +1,15 @@
+/**
+ * @category Tests
+ * @summary geblang check MUST report interfaces that extend each other in a loop.
+ */
+interface First extends Third {
+    func first(): int {
+        return 1;
+    }
+}
+
+interface Second extends First {}
+
+interface Third extends Second {}
+
+class Impl implements First {}

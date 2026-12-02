@@ -1,0 +1,123 @@
+/**
+ * @title reflect.function and unbound reflect.method values are callable
+ * @summary A function found by name and a method reflected from its class
+ * are callable functions rendered `<func name>`. The unbound method takes
+ * the receiver as its first argument and dispatches on it.
+ */
+import test;
+import reflect;
+
+func tag(any fn, string label): any { return fn; }
+
+/** Adds one. */
+@tag("t")
+func top(int x): int { return x + 1; }
+
+func pick(int x): string { return "int ${x}"; }
+func pick(string x): string { return "string ${x}"; }
+
+interface Greeter {
+    func hi(): string { return "hi from ${this.name()}"; }
+    func name(): string;
+}
+
+class Base implements Greeter {
+    int v = 1;
+
+    /** Adds v. */
+    func m(int y): int { return this.v + y; }
+
+    func ov(int x): string { return "m int ${x}"; }
+    func ov(string x): string { return "m string ${x}"; }
+
+    @tag("d")
+    func deco(int y): int { return y * 2; }
+
+    func named(int a, int b = 5): int { return a * 10 + b; }
+
+    func name(): string { return "base"; }
+
+    static func s(int a): int { return a + 9; }
+}
+
+class Sub extends Base {
+    func m(int y): int { return 100 + y; }
+    func name(): string { return "sub"; }
+}
+
+class Other {
+    func m(int y): int { return y; }
+}
+
+func typeErrorOf(any fn): string {
+    try {
+        fn();
+    } catch (TypeError e) {
+        return e.message;
+    }
+    return "no error";
+}
+
+class ReflectUnboundCallableTest extends test.Test {
+    @test
+    func functionByName(): void {
+        let f = reflect.function("top");
+        this.assertEquals("<func top>", "${f}");
+        this.assertEquals("func", typeof(f));
+        this.assertEquals(2, f(1));
+        this.assertEquals("Adds one.", reflect.doc(f));
+        this.assertEquals("x", reflect.parameters(f)[0]["name"]);
+        this.assertEquals("tag", reflect.decorators(f)[0]["name"]);
+    }
+
+    @test
+    func overloadedFunctionDispatches(): void {
+        let f = reflect.function("pick");
+        this.assertEquals("func", typeof(f));
+        this.assertEquals("int 1", f(1));
+        this.assertEquals("string a", f("a"));
+    }
+
+    @test
+    func unboundMethodTakesReceiverFirst(): void {
+        let m = reflect.method(Base, "m");
+        this.assertEquals("<func m>", "${m}");
+        this.assertEquals("func", typeof(m));
+        this.assertEquals(6, m(Base(), 5));
+        this.assertEquals("Adds v.", reflect.doc(m));
+        this.assertEquals(1, reflect.parameters(m).length());
+    }
+
+    @test
+    func unboundMethodDispatchesOnReceiver(): void {
+        this.assertEquals(105, reflect.method(Base, "m")(Sub(), 5));
+        this.assertEquals(15, reflect.method(Sub, "named")(Sub(), 1));
+        this.assertEquals(12, reflect.method(Sub, "named")(Sub(), 1, b: 2));
+        this.assertEquals("hi from sub", reflect.method(Base, "hi")(Sub()));
+    }
+
+    @test
+    func unboundOverloadedAndDecoratedMethods(): void {
+        let ov = reflect.method(Base, "ov");
+        this.assertEquals("m int 1", ov(Base(), 1));
+        this.assertEquals("m string z", ov(Base(), "z"));
+        let deco = reflect.method(Base, "deco");
+        this.assertEquals(8, deco(Base(), 4));
+        this.assertEquals("d", reflect.decorators(deco)[0]["args"][0]);
+    }
+
+    @test
+    func receiverMustBeAnInstanceOfTheClass(): void {
+        let m = reflect.method(Base, "m");
+        this.assertEquals("Base.m expects a Base instance as its first argument, got Other", typeErrorOf(() => m(Other(), 1)));
+        this.assertEquals("Base.m expects a Base instance as its first argument, got int", typeErrorOf(() => m(5)));
+        this.assertEquals("Base.m expects a Base instance as its first argument, got no arguments", typeErrorOf(() => m()));
+        this.assertEquals("Sub.m expects a Sub instance as its first argument, got Base", typeErrorOf(() => reflect.method(Sub, "m")(Base(), 1)));
+    }
+
+    @test
+    func staticMethodsStayOnStaticMethod(): void {
+        this.assertNull(reflect.method(Base, "s"));
+        this.assertEquals(10, reflect.staticMethod(Base, "s")(1));
+    }
+}

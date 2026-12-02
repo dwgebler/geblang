@@ -39,39 +39,37 @@ func registerAsyncSyncMutex(r *Registry) {
 		if len(args) != 0 {
 			return nil, fmt.Errorf("async.sync.mutexNew expects no arguments")
 		}
-		return runtime.NativeObject{Kind: "AsyncMutex", ID: nextSyncID(), Payload: &sync.Mutex{}}, nil
+		return runtime.NativeObject{Kind: "AsyncMutex", ID: nextSyncID(), Payload: newCancellableLock()}, nil
 	})
 	r.Register("async.sync", "mutexLock", func(args []runtime.Value) (runtime.Value, error) {
 		m, err := lookupMutex(args, "async.sync.mutexLock")
 		if err != nil {
 			return nil, err
 		}
-		m.Lock()
-		return runtime.Null{}, nil
+		return runtime.Null{}, m.lock(false)
 	})
 	r.Register("async.sync", "mutexUnlock", func(args []runtime.Value) (runtime.Value, error) {
 		m, err := lookupMutex(args, "async.sync.mutexUnlock")
 		if err != nil {
 			return nil, err
 		}
-		m.Unlock()
-		return runtime.Null{}, nil
+		return runtime.Null{}, m.unlock(false)
 	})
 	r.Register("async.sync", "mutexTryLock", func(args []runtime.Value) (runtime.Value, error) {
 		m, err := lookupMutex(args, "async.sync.mutexTryLock")
 		if err != nil {
 			return nil, err
 		}
-		return runtime.Bool{Value: m.TryLock()}, nil
+		return runtime.Bool{Value: m.tryLock(false)}, nil
 	})
 }
 
-func lookupMutex(args []runtime.Value, label string) (*sync.Mutex, error) {
+func lookupMutex(args []runtime.Value, label string) (*cancellableLock, error) {
 	obj, err := singleHandleObject(args, "AsyncMutex", label)
 	if err != nil {
 		return nil, err
 	}
-	m, ok := obj.Payload.(*sync.Mutex)
+	m, ok := obj.Payload.(*cancellableLock)
 	if !ok {
 		return nil, fmt.Errorf("%s: unknown handle", label)
 	}
@@ -85,62 +83,58 @@ func registerAsyncSyncRWMutex(r *Registry) {
 		if len(args) != 0 {
 			return nil, fmt.Errorf("async.sync.rwmutexNew expects no arguments")
 		}
-		return runtime.NativeObject{Kind: "AsyncRWMutex", ID: nextSyncID(), Payload: &sync.RWMutex{}}, nil
+		return runtime.NativeObject{Kind: "AsyncRWMutex", ID: nextSyncID(), Payload: newCancellableLock()}, nil
 	})
 	r.Register("async.sync", "rwmutexLock", func(args []runtime.Value) (runtime.Value, error) {
 		m, err := lookupRWMutex(args, "async.sync.rwmutexLock")
 		if err != nil {
 			return nil, err
 		}
-		m.Lock()
-		return runtime.Null{}, nil
+		return runtime.Null{}, m.lock(false)
 	})
 	r.Register("async.sync", "rwmutexUnlock", func(args []runtime.Value) (runtime.Value, error) {
 		m, err := lookupRWMutex(args, "async.sync.rwmutexUnlock")
 		if err != nil {
 			return nil, err
 		}
-		m.Unlock()
-		return runtime.Null{}, nil
+		return runtime.Null{}, m.unlock(false)
 	})
 	r.Register("async.sync", "rwmutexTryLock", func(args []runtime.Value) (runtime.Value, error) {
 		m, err := lookupRWMutex(args, "async.sync.rwmutexTryLock")
 		if err != nil {
 			return nil, err
 		}
-		return runtime.Bool{Value: m.TryLock()}, nil
+		return runtime.Bool{Value: m.tryLock(false)}, nil
 	})
 	r.Register("async.sync", "rwmutexRLock", func(args []runtime.Value) (runtime.Value, error) {
 		m, err := lookupRWMutex(args, "async.sync.rwmutexRLock")
 		if err != nil {
 			return nil, err
 		}
-		m.RLock()
-		return runtime.Null{}, nil
+		return runtime.Null{}, m.lock(true)
 	})
 	r.Register("async.sync", "rwmutexRUnlock", func(args []runtime.Value) (runtime.Value, error) {
 		m, err := lookupRWMutex(args, "async.sync.rwmutexRUnlock")
 		if err != nil {
 			return nil, err
 		}
-		m.RUnlock()
-		return runtime.Null{}, nil
+		return runtime.Null{}, m.unlock(true)
 	})
 	r.Register("async.sync", "rwmutexTryRLock", func(args []runtime.Value) (runtime.Value, error) {
 		m, err := lookupRWMutex(args, "async.sync.rwmutexTryRLock")
 		if err != nil {
 			return nil, err
 		}
-		return runtime.Bool{Value: m.TryRLock()}, nil
+		return runtime.Bool{Value: m.tryLock(true)}, nil
 	})
 }
 
-func lookupRWMutex(args []runtime.Value, label string) (*sync.RWMutex, error) {
+func lookupRWMutex(args []runtime.Value, label string) (*cancellableLock, error) {
 	obj, err := singleHandleObject(args, "AsyncRWMutex", label)
 	if err != nil {
 		return nil, err
 	}
-	m, ok := obj.Payload.(*sync.RWMutex)
+	m, ok := obj.Payload.(*cancellableLock)
 	if !ok {
 		return nil, fmt.Errorf("%s: unknown handle", label)
 	}
@@ -233,7 +227,7 @@ func registerAsyncSyncWaitGroup(r *Registry) {
 		if len(args) != 0 {
 			return nil, fmt.Errorf("async.sync.waitgroupNew expects no arguments")
 		}
-		return runtime.NativeObject{Kind: "AsyncWaitGroup", ID: nextSyncID(), Payload: &sync.WaitGroup{}}, nil
+		return runtime.NativeObject{Kind: "AsyncWaitGroup", ID: nextSyncID(), Payload: newCancellableWaitGroup()}, nil
 	})
 	r.Register("async.sync", "waitgroupAdd", func(args []runtime.Value) (runtime.Value, error) {
 		if len(args) != 2 {
@@ -251,28 +245,25 @@ func registerAsyncSyncWaitGroup(r *Registry) {
 		if err != nil {
 			return nil, fmt.Errorf("async.sync.waitgroupAdd: %s", err.Error())
 		}
-		wg.Add(int(delta))
-		return runtime.Null{}, nil
+		return runtime.Null{}, wg.add(delta)
 	})
 	r.Register("async.sync", "waitgroupDone", func(args []runtime.Value) (runtime.Value, error) {
 		wg, err := lookupWaitGroup(args, "async.sync.waitgroupDone")
 		if err != nil {
 			return nil, err
 		}
-		wg.Done()
-		return runtime.Null{}, nil
+		return runtime.Null{}, wg.add(-1)
 	})
 	r.Register("async.sync", "waitgroupWait", func(args []runtime.Value) (runtime.Value, error) {
 		wg, err := lookupWaitGroup(args, "async.sync.waitgroupWait")
 		if err != nil {
 			return nil, err
 		}
-		wg.Wait()
-		return runtime.Null{}, nil
+		return runtime.Null{}, wg.wait()
 	})
 }
 
-func lookupWaitGroup(args []runtime.Value, label string) (*sync.WaitGroup, error) {
+func lookupWaitGroup(args []runtime.Value, label string) (*cancellableWaitGroup, error) {
 	obj, err := singleHandleObject(args, "AsyncWaitGroup", label)
 	if err != nil {
 		return nil, err
@@ -280,8 +271,8 @@ func lookupWaitGroup(args []runtime.Value, label string) (*sync.WaitGroup, error
 	return waitGroupPayload(obj)
 }
 
-func waitGroupPayload(obj runtime.NativeObject) (*sync.WaitGroup, error) {
-	wg, ok := obj.Payload.(*sync.WaitGroup)
+func waitGroupPayload(obj runtime.NativeObject) (*cancellableWaitGroup, error) {
+	wg, ok := obj.Payload.(*cancellableWaitGroup)
 	if !ok {
 		return nil, fmt.Errorf("unknown handle")
 	}

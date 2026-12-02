@@ -1,0 +1,14 @@
+import io;
+import streams;
+
+let source = streams.memory("alpha\nbeta\n");
+let copy = streams.memory();
+let reader = streams.tee(streams.limit(source, 6, false), copy, false);
+let output = streams.memory();
+io.println(streams.copy(reader, output, 3));
+io.println(output.toString());
+io.println(copy.toString());
+reader.close();
+source.close();
+copy.close();
+output.close();

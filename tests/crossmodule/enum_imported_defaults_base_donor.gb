@@ -1,0 +1,18 @@
+module enum_imported_defaults_base_donor;
+
+export interface Typed {
+    func kind(): string;
+
+    /** describes */
+    func typed(int n, string sep = ":"): string {
+        return "typed" + sep + "${n}" + sep + this.kind();
+    }
+
+    func boom(): string {
+        throw ValueError("boom in " + this.kind());
+    }
+}
+
+export interface Sub extends Typed {
+    func sub(string s = "d"): string { return "sub " + s + " " + this.kind(); }
+}

@@ -1,0 +1,17 @@
+module decorator_once_tally;
+
+int applied = 0;
+
+export func count(any target): any {
+    applied = applied + 1;
+    return target;
+}
+
+export func countWrap(any target): any {
+    applied = applied + 1;
+    return func(): string { return "w(" + target() + ")"; };
+}
+
+export func total(): int {
+    return applied;
+}

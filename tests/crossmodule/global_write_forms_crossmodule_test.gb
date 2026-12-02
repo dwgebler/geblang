@@ -1,0 +1,112 @@
+/**
+ * @title Module-global writes from exported functions persist
+ * @summary Every assignment form an exported function applies to its own
+ * module global (literal and variable string appends, ++/--, compound int,
+ * float and decimal ops, ??=, index updates, plain assignment) is visible on
+ * the next call, through a getter and through the live `module.name` read.
+ */
+import test;
+import global_write_forms_donor as donor;
+
+class GlobalWriteFormsCrossmoduleTest extends test.Test {
+    @test
+    func stringLiteralAppendStatement(): void {
+        donor.appendLiteral();
+        this.assertEquals("ab", donor.getLabel());
+        this.assertEquals("ab", donor.label);
+        donor.appendLiteral();
+        this.assertEquals("abb", donor.getLabel());
+        this.assertEquals("abb", donor.label);
+    }
+
+    @test
+    func stringLiteralAppendValue(): void {
+        this.assertEquals("ef", donor.appendLiteralValue());
+        this.assertEquals("eff", donor.appendLiteralValue());
+        this.assertEquals("eff", donor.getEchoed());
+        this.assertEquals("eff", donor.echoed);
+    }
+
+    @test
+    func stringVariableAppend(): void {
+        donor.appendVariable();
+        donor.appendVariable();
+        this.assertEquals("jkk", donor.getJoined());
+        this.assertEquals("jkk", donor.joined);
+    }
+
+    @test
+    func integerIncrementForms(): void {
+        donor.incrementForms();
+        this.assertEquals(4, donor.getCount());
+        donor.incrementForms();
+        this.assertEquals(8, donor.getCount());
+        this.assertEquals(8, donor.count);
+    }
+
+    @test
+    func integerDecrementAndOperandForms(): void {
+        donor.decrementForms();
+        this.assertEquals(96, donor.getStepped());
+        donor.addGlobalAndLocal();
+        this.assertEquals(104, donor.getStepped());
+        donor.decrementForms();
+        donor.addGlobalAndLocal();
+        this.assertEquals(108, donor.getStepped());
+        this.assertEquals(108, donor.stepped);
+    }
+
+    @test
+    func otherCompoundOperators(): void {
+        donor.otherArith();
+        donor.otherArith();
+        this.assertEquals(9, donor.getScaled());
+        this.assertEquals(9, donor.scaled);
+    }
+
+    @test
+    func floatAndDecimalAppends(): void {
+        donor.floatAndDecimal();
+        donor.floatAndDecimal();
+        this.assertEquals(2.0f, donor.getRatio());
+        this.assertEquals(1.5 as decimal, donor.getMoney());
+        this.assertEquals(2.0f, donor.ratio);
+    }
+
+    @test
+    func coalesceAssignment(): void {
+        donor.coalesce();
+        donor.coalesce();
+        this.assertEquals("set", donor.getMaybe());
+        this.assertEquals("set", donor.maybe);
+    }
+
+    @test
+    func indexUpdates(): void {
+        donor.indexWrites();
+        donor.indexWrites();
+        this.assertEquals([2], donor.getItems());
+        this.assertEquals({"n": 4}, donor.getTotals());
+        this.assertEquals([2], donor.items);
+    }
+
+    @test
+    func plainAssignment(): void {
+        donor.toggle();
+        this.assertTrue(donor.getFlag());
+        donor.toggle();
+        this.assertFalse(donor.getFlag());
+        this.assertFalse(donor.flag);
+    }
+
+    @test
+    func loneIncrementAndDecrement(): void {
+        donor.postIncrementOnly();
+        donor.postIncrementOnly();
+        this.assertEquals(2, donor.getSolo());
+        donor.preDecrementOnly();
+        this.assertEquals(1, donor.getSolo());
+        this.assertEquals(1, donor.postIncrementValue());
+        this.assertEquals(2, donor.solo);
+    }
+}

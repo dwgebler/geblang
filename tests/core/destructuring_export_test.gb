@@ -1,0 +1,34 @@
+/**
+ * @title Exported destructuring declarations
+ * @summary export on a list, dict or bare destructuring exports every bound
+ * name; let names read live through the module, an alias and a from-import.
+ */
+import test;
+import destructuring_export_core_donor;
+import destructuring_export_core_donor as donor;
+from destructuring_export_core_donor import FIRST, count, label, left as l;
+
+class DestructuringExportCoreTest extends test.Test {
+    @test
+    func everyBoundNameIsExported(): void {
+        donor.reset();
+        this.assertEquals(1, destructuring_export_core_donor.FIRST);
+        this.assertEquals(2, donor.SECOND);
+        this.assertEquals(1, FIRST);
+        this.assertEquals("start", donor.label);
+        this.assertEquals(4, donor.right);
+        this.assertEquals(3, l);
+    }
+
+    @test
+    func letNamesReadLive(): void {
+        donor.reset();
+        donor.record("a");
+        donor.record("b");
+        this.assertEquals(2, destructuring_export_core_donor.count);
+        this.assertEquals(2, count);
+        this.assertEquals("b", label);
+        this.assertEquals(12, donor.left);
+        this.assertEquals(12, l);
+    }
+}

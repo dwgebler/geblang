@@ -1,0 +1,77 @@
+/**
+ * @title Aliased from-imported generic interfaces keep their arguments
+ * @summary An interface brought in with `from m import Holder as RH` names
+ * the same type as `Holder`, so `RH<int>` rejects a class or enum that
+ * implements `RH<string>` in declarations, parameters, returns, fields,
+ * static fields, collections, casts, instanceof and match, whether the
+ * alias, the implementer or the check lives in this module or another.
+ */
+import test;
+import aliased_generic_user_donor as users;
+from aliased_generic_holder_donor import Holder as RH;
+from aliased_generic_holder_donor import Holder;
+
+class LocalText implements RH<string> {
+    func LocalText() {}
+    func get(): string { return "s"; }
+}
+
+class LocalChild extends LocalText {}
+
+class Shelf {
+    RH<int> slot;
+    static RH<int> shared;
+}
+
+func dyn(any v): any { return v; }
+
+func takesInt(RH<int> h): string { return "accepted"; }
+
+func givesInt(): RH<int> { return dyn(LocalText()); }
+
+func failure(any fn): string {
+    try {
+        fn();
+    } catch (TypeError e) {
+        return "TypeError";
+    }
+    return "accepted";
+}
+
+class AliasedGenericInterfaceCrossmoduleTest extends test.Test {
+    @test
+    func instanceofAndMatchResolveTheAlias(): void {
+        this.assertTrue(LocalText() instanceof RH<string>);
+        this.assertFalse(LocalText() instanceof RH<int>);
+        this.assertTrue(LocalChild() instanceof Holder<string>);
+        this.assertTrue(users.TextHolder() instanceof RH<string>);
+        this.assertTrue(users.Digit.One instanceof RH<int>);
+        this.assertFalse(users.Digit.One instanceof RH<string>);
+        this.assertTrue(users.isText(LocalChild()));
+        this.assertEquals("string", users.kind(LocalText()));
+        this.assertEquals("int", users.kind(users.Digit.One));
+        this.assertEquals("string", match (dyn(LocalChild())) { case RH<int> h => "int"; case RH<string> h => "string"; default => "none"; });
+    }
+
+    @test
+    func mismatchedArgumentsAreRejectedEverywhere(): void {
+        this.assertEquals("TypeError", failure(() => { RH<int> h = dyn(LocalChild()); }));
+        this.assertEquals("TypeError", failure(() => { RH<int> h = dyn(users.TextHolder()); }));
+        this.assertEquals("TypeError", failure(() => { RH<string> h = dyn(users.Digit.One); }));
+        this.assertEquals("TypeError", failure(() => takesInt(dyn(LocalText()))));
+        this.assertEquals("TypeError", failure(() => users.acceptsInt(dyn(LocalText()))));
+        this.assertEquals("TypeError", failure(() => givesInt()));
+        this.assertEquals("TypeError", failure(() => { Shelf().slot = dyn(LocalText()); }));
+        this.assertEquals("TypeError", failure(() => { Shelf.shared = dyn(LocalText()); }));
+        this.assertEquals("TypeError", failure(() => { list<RH<int>> xs = [dyn(LocalText())]; }));
+        this.assertEquals("TypeError", failure(() => { dict<string, RH<int>> d = {"a": dyn(LocalText())}; }));
+        this.assertEquals("TypeError", failure(() => { any x = dyn(LocalText()) as RH<int>; }));
+    }
+
+    @test
+    func matchingArgumentsAreAccepted(): void {
+        this.assertEquals("accepted", failure(() => { RH<string> h = dyn(LocalChild()); }));
+        this.assertEquals("accepted", failure(() => users.acceptsInt(dyn(users.Digit.One))));
+        this.assertEquals("accepted", failure(() => { list<Holder<string>> xs = [dyn(users.TextHolder())]; }));
+    }
+}

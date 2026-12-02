@@ -1,0 +1,51 @@
+/**
+ * @title Imported decorated destructors
+ * @summary An imported class's destructor decorators run in member order at
+ * module load, the decorated destructor runs at del, and reflection reports
+ * it across the module boundary.
+ */
+import test;
+import reflect;
+import destructor_decorators_donor as donor;
+from destructor_decorators_donor import traced;
+
+class Local {
+    @traced
+    func ~Local() {
+        donor.calls.push("bye local");
+    }
+}
+
+list<string> declared = donor.calls.copy();
+
+class DestructorDecoratorsCrossmoduleTest extends test.Test {
+    @test
+    func importedDecoratorsRunInMemberOrder(): void {
+        this.assertEquals(["static Early.first", "deco traced", "static Pool.first", "deco traced", "static Pool.last", "deco traced"], declared);
+    }
+
+    @test
+    func delRunsImportedDecoratedDestructor(): void {
+        donor.calls.clear();
+        donor.Pool p = donor.Pool();
+        del p;
+        donor.Early e = donor.Early();
+        del e;
+        Local l = Local();
+        del l;
+        this.assertEquals(["before", "bye pool", "after", "before", "bye early", "after", "before", "bye local", "after"], donor.calls);
+    }
+
+    @test
+    func reflectsImportedDestructor(): void {
+        let d = reflect.method(donor.Pool, "~Pool");
+        this.assertEquals("<func ~Pool>", "${d}");
+        this.assertEquals("Returns the pool.", reflect.doc(d));
+        this.assertEquals("traced", reflect.decorators(d)[0]["name"]);
+        donor.calls.clear();
+        donor.Pool p = donor.Pool();
+        d(p);
+        reflect.method(p, "~Pool")();
+        this.assertEquals(["before", "bye pool", "after", "before", "bye pool", "after"], donor.calls);
+    }
+}

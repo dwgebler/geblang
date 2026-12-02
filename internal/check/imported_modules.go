@@ -1,0 +1,233 @@
+package check
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+
+	"geblang/internal/ast"
+	"geblang/internal/modules"
+	"geblang/internal/token"
+)
+
+// ImportedModules reports errors in the project modules checked files import, transitively, and import cycles.
+type ImportedModules struct {
+	options  func(file string) Options
+	checked  map[string]string
+	programs map[string]*ast.Program
+	edges    map[string][]importEdge
+	walked   map[string]bool
+	diags    []Diagnostic
+}
+
+type importEdge struct {
+	canonical string
+	target    string
+	line      int
+	column    int
+}
+
+// NewImportedModules starts a walk; options builds the check options for a file.
+func NewImportedModules(options func(file string) Options) *ImportedModules {
+	return &ImportedModules{options: options, checked: map[string]string{}, programs: map[string]*ast.Program{}, edges: map[string][]importEdge{}, walked: map[string]bool{}}
+}
+
+// AddChecked records a file the caller checked directly; program is nil when it failed to parse.
+func (w *ImportedModules) AddChecked(file string, program *ast.Program) {
+	key := absPath(file)
+	w.checked[key] = file
+	if program != nil {
+		w.programs[key] = program
+	}
+}
+
+// Diagnostics walks the imports of every checked file and returns the imported modules' errors and cycles.
+func (w *ImportedModules) Diagnostics() []Diagnostic {
+	roots := make([]string, 0, len(w.checked))
+	for key := range w.checked {
+		roots = append(roots, key)
+	}
+	sort.Strings(roots)
+	for _, key := range roots {
+		w.walk(key)
+	}
+	w.reportCycles(roots)
+	return w.diags
+}
+
+func (w *ImportedModules) walk(key string) {
+	if w.walked[key] {
+		return
+	}
+	w.walked[key] = true
+	program := w.programs[key]
+	if program == nil {
+		return
+	}
+	file := w.displayPath(key)
+	opts := w.options(file)
+	if opts.Resolver == nil {
+		return
+	}
+	for _, stmt := range program.Statements {
+		path, tok := importPath(stmt)
+		if len(path) == 0 {
+			continue
+		}
+		canonical := strings.Join(path, ".")
+		target, ok := projectModule(file, canonical, opts)
+		if !ok {
+			continue
+		}
+		w.edges[key] = append(w.edges[key], importEdge{canonical: canonical, target: target, line: tok.Line, column: tok.Column})
+		if _, direct := w.checked[target]; !direct && !w.walked[target] {
+			w.checkImported(target)
+		}
+		w.walk(target)
+	}
+}
+
+func (w *ImportedModules) checkImported(key string) {
+	file := w.displayPath(key)
+	source, err := os.ReadFile(file)
+	if err != nil {
+		w.walked[key] = true
+		w.diags = append(w.diags, Diagnostic{File: file, Severity: SeverityError, Rule: "read", Message: err.Error()})
+		return
+	}
+	opts := w.options(file)
+	opts.Lint = false
+	program, diags := Source(file, string(source), opts)
+	for _, d := range diags {
+		if d.Severity == SeverityError {
+			w.diags = append(w.diags, d)
+		}
+	}
+	if program != nil {
+		w.programs[key] = program
+	}
+}
+
+func (w *ImportedModules) displayPath(key string) string {
+	if file, ok := w.checked[key]; ok {
+		return file
+	}
+	if wd, err := os.Getwd(); err == nil {
+		if rel, err := filepath.Rel(wd, key); err == nil && !strings.HasPrefix(rel, "..") {
+			return rel
+		}
+	}
+	return key
+}
+
+// reportCycles flags each import that closes a cycle once, at the closing import statement.
+func (w *ImportedModules) reportCycles(roots []string) {
+	const (
+		unvisited = iota
+		active
+		done
+	)
+	state := map[string]int{}
+	var stack []string
+	var names []string
+	var visit func(key string)
+	visit = func(key string) {
+		state[key] = active
+		stack = append(stack, key)
+		for _, edge := range w.edges[key] {
+			switch state[edge.target] {
+			case active:
+				start := 0
+				for i, k := range stack {
+					if k == edge.target {
+						start = i
+					}
+				}
+				chain := append(append([]string(nil), names[start:]...), edge.canonical)
+				w.diags = append(w.diags, Diagnostic{
+					File: w.displayPath(key), Line: edge.line, Column: edge.column,
+					Severity: SeverityError, Rule: "import",
+					Message: fmt.Sprintf("circular import detected for %s (%s)", edge.canonical, strings.Join(chain, " -> ")),
+				})
+			case unvisited:
+				names = append(names, edge.canonical)
+				visit(edge.target)
+				names = names[:len(names)-1]
+			}
+		}
+		stack = stack[:len(stack)-1]
+		state[key] = done
+	}
+	for _, root := range roots {
+		if state[root] == unvisited {
+			names = append(names[:0], w.moduleName(root))
+			visit(root)
+		}
+	}
+}
+
+func (w *ImportedModules) moduleName(key string) string {
+	if program := w.programs[key]; program != nil {
+		if name := DeclaredModuleName(program); name != "" {
+			return name
+		}
+	}
+	return strings.TrimSuffix(filepath.Base(key), ".gb")
+}
+
+func importPath(stmt ast.Statement) ([]string, token.Token) {
+	switch s := stmt.(type) {
+	case *ast.ImportStatement:
+		return s.Path, s.Token
+	case *ast.FromImportStatement:
+		return s.Path, s.Token
+	}
+	return nil, token.Token{}
+}
+
+// projectModule resolves canonical to a source module of the importer's own project.
+func projectModule(importer, canonical string, opts Options) (string, bool) {
+	if IsNativeImport(canonical) {
+		return "", false
+	}
+	if _, native := opts.NativeSymbols[canonical]; native {
+		return "", false
+	}
+	resolution, err := opts.Resolver.Explain(canonical)
+	if err != nil || resolution.Path == "" {
+		return "", false
+	}
+	if fileUnderStdlib(resolution.Path, opts.Resolver) {
+		return "", false
+	}
+	for _, candidate := range resolution.Candidates {
+		if !candidate.Exists {
+			continue
+		}
+		if candidate.Origin == "stdlib" {
+			return "", false
+		}
+		if strings.HasPrefix(candidate.Origin, "package ") && !ownManifest(importer, candidate.Manifest, opts.Resolver) {
+			return "", false
+		}
+		break
+	}
+	return absPath(resolution.Path), true
+}
+
+func ownManifest(importer, manifest string, resolver *modules.Resolver) bool {
+	own, err := resolver.FindManifest(filepath.Dir(importer))
+	if err != nil || own == nil {
+		return false
+	}
+	return SameFilePath(own.Path, manifest)
+}
+
+func absPath(path string) string {
+	if abs, err := filepath.Abs(path); err == nil {
+		return filepath.Clean(abs)
+	}
+	return filepath.Clean(path)
+}

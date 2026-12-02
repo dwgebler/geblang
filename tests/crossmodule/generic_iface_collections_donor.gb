@@ -1,0 +1,27 @@
+module generic_iface_collections_donor;
+
+/** Holds one value. */
+export interface Holder<T> {
+    func get(): T;
+}
+
+/** An int holder declared in the donor. */
+export class IntImpl implements Holder<int> {
+    func get(): int { return 7; }
+}
+
+/** An enum holding ints. */
+export enum Level implements Holder<int> {
+    Low;
+    func get(): int { return 1; }
+}
+
+/** Builds a typed list of int holders inside the donor. */
+export func holders(): list<Holder<int>> {
+    return [IntImpl(), Level.Low];
+}
+
+/** Counts a typed list of int holders. */
+export func count(list<Holder<int>> xs): int {
+    return xs.length();
+}

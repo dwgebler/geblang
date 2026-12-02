@@ -1,0 +1,33 @@
+import db;
+import jobs;
+import legacy_jobs as legacy;
+import time;
+import io;
+import sys;
+import async;
+
+let arguments = sys.args();
+int delay = arguments.length() > 0 ? arguments[0].toInt() : 0;
+int count = delay > 0 ? 40 : 200;
+for (concurrency in [1, 4]) {
+    let oldConn = db.Connection("sqlite", ":memory:");
+    let old = legacy.newConfig(oldConn, {"pollIntervalMs": 1});
+    old.handlers["work"] = {"method": func(any job): void { if (delay > 0) { async.await(async.sleep(delay)); } }, "priority": "default", "retry": null, "timeoutMs": 0};
+    for (i in 0..<count) { legacy.enqueue(old, "work", {}, {}); }
+    int before = time.monotonic();
+    legacy.runWorker(null, old, {"drainOnce": true, "maxConcurrency": concurrency});
+    int elapsed = time.monotonic() - before;
+    if (legacy.stats(old)["completed"] != count) { throw RuntimeError("legacy benchmark did not complete"); }
+    io.println("legacy," + (concurrency as string) + "," + (count as string) + "," + (elapsed as string));
+    oldConn.close();
+    let conn = db.Connection("sqlite", ":memory:");
+    let queue = jobs.Queue(conn, {"namespace": "bench"});
+    queue.register("work", func(jobs.Job job): void { if (delay > 0) { async.await(async.sleep(delay)); } });
+    for (i in 0..<count) { queue.enqueue("work", {}); }
+    before = time.monotonic();
+    let result = jobs.Worker(queue, {"drainOnce": true, "maxConcurrency": concurrency, "pollIntervalMs": 1}).run();
+    elapsed = time.monotonic() - before;
+    if (result.completed != count) { throw RuntimeError("durable benchmark did not complete"); }
+    io.println("durable," + (concurrency as string) + "," + (count as string) + "," + (elapsed as string));
+    conn.close();
+}

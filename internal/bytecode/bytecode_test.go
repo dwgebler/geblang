@@ -11,6 +11,7 @@ import (
 	"geblang/internal/ast"
 	"geblang/internal/bytecode"
 	"geblang/internal/lexer"
+	"geblang/internal/native"
 	"geblang/internal/parser"
 	"geblang/internal/runtime"
 )
@@ -243,8 +244,8 @@ func (l fakeModuleLoader) ConstructModuleClassNamed(class runtime.BytecodeClass,
 	return runtime.Null{}, fmt.Errorf("unexpected named module class construction %s", class.Name)
 }
 
-func (l fakeModuleLoader) ModuleChunk(module string) (bytecode.Chunk, bool) {
-	return bytecode.Chunk{}, false
+func (l fakeModuleLoader) ModuleChunk(module string) (*bytecode.Chunk, bool) {
+	return nil, false
 }
 
 func (l fakeModuleLoader) RunModuleTestClass(class runtime.BytecodeClass, tagFilter []string, methodFilter []string, caller *bytecode.VM) (runtime.Value, error) {
@@ -291,6 +292,10 @@ func (l fakeModuleLoader) ModuleFunctionInfo(module string, index int64) (byteco
 	return bytecode.FunctionInfo{}, fmt.Errorf("fake loader has no module function metadata")
 }
 
+func (l fakeModuleLoader) DecoratedLocation(module string, line, column int64, caller *bytecode.VM) (string, int64, int64, bool) {
+	return "", 0, 0, false
+}
+
 func (l fakeModuleLoader) ModuleConstructorParamNames(module string, className string) ([]string, error) {
 	return nil, fmt.Errorf("fake loader has no module constructor metadata")
 }
@@ -305,6 +310,14 @@ func (l fakeModuleLoader) CallModuleMethodNamed(module string, className string,
 
 func (l fakeModuleLoader) CallModuleMethodValue(module string, funcIndex int64, instance *runtime.Instance, args []runtime.Value, names []string, caller *bytecode.VM) (runtime.Value, error) {
 	return runtime.Null{}, fmt.Errorf("unexpected module method value call in %s", module)
+}
+
+func (l fakeModuleLoader) CallModuleMethodValueAs(module string, funcIndex int64, receiverClass string, instance *runtime.Instance, args []runtime.Value, names []string, caller *bytecode.VM) (runtime.Value, error) {
+	return runtime.Null{}, fmt.Errorf("unexpected module method value call in %s", module)
+}
+
+func (l fakeModuleLoader) ResolveMethodValue(module, className, name string, caller *bytecode.VM) (runtime.BytecodeFunction, bool) {
+	return runtime.BytecodeFunction{}, false
 }
 
 func (l fakeModuleLoader) CallModuleDestructor(module string, className string, instance *runtime.Instance, caller *bytecode.VM) error {
@@ -353,6 +366,10 @@ func (l fakeModuleLoader) DeserializeModuleClass(class runtime.BytecodeClass, va
 	return nil, fmt.Errorf("module %s is not loaded", class.Module)
 }
 
+func (l fakeModuleLoader) RowMapFieldsForModuleClass(class runtime.BytecodeClass) ([]native.RowMapField, error) {
+	return nil, fmt.Errorf("module %s is not loaded", class.Module)
+}
+
 func (l fakeModuleLoader) ConstructorsForModuleClass(class runtime.BytecodeClass) (runtime.Value, error) {
 	return nil, fmt.Errorf("module %s is not loaded", class.Module)
 }
@@ -373,6 +390,10 @@ func (l fakeModuleLoader) ModuleClassDescendsFrom(module, className, targetSimpl
 
 func (l fakeModuleLoader) StaticValueForModuleClass(module, className, name string) (runtime.Value, bool) {
 	return nil, false
+}
+
+func (l fakeModuleLoader) MethodOverloadApplies(module, className, methodName string, static bool, args []runtime.Value) bool {
+	return false
 }
 
 func (l fakeModuleLoader) CallModuleStaticMethodByName(module, className, methodName string, args []runtime.Value) (runtime.Value, bool, error) {
@@ -1929,7 +1950,11 @@ class Dynamic {
 io.println(Dynamic.value);
 Dynamic.value = 7;
 io.println(Dynamic.make("x", "y"));
-io.println(Dynamic.make(first: "x", second: "y"));
+try {
+    Dynamic.make(first: "x", second: "y");
+} catch (RuntimeError e) {
+    io.println(e.message);
+}
 `)
 	program := parseProgram(t, string(source))
 	chunk, err := bytecode.Compile(program, source, "test")
@@ -1941,7 +1966,7 @@ io.println(Dynamic.make(first: "x", second: "y"));
 	if err := bytecode.NewVM(chunk, &out).Run(); err != nil {
 		t.Fatalf("run: %v", err)
 	}
-	if out.String() != "get:value\nset:value:7\ncall:make:2\ncall:make:2\n" {
+	if out.String() != "get:value\nset:value:7\ncall:make:2\nDynamic.make is handled by __callStatic, which does not accept named arguments\n" {
 		t.Fatalf("output: got %q", out.String())
 	}
 }

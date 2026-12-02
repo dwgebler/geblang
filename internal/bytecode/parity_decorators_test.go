@@ -50,7 +50,7 @@ io.println(fn[0]["name"]);
 io.println(fn[0]["target"]);
 io.println(fn[0]["args"][0]);
 io.println(fn[0]["namedArgs"]["name"]);
-io.println(reflect.hasDecorator(index, "ROUTE"));
+io.println(reflect.hasDecorator(index, "route"));
 
 let cls = reflect.decorators(Controller);
 io.println(cls[0]["name"]);
@@ -330,7 +330,7 @@ func describe(string value): string {
 }
 
 let decorators = reflect.decorators(describe);
-let tags = reflect.decorators(describe, "TAG");
+let tags = reflect.decorators(describe, "tag");
 io.println(decorators.length());
 io.println(decorators[0]["args"][0]);
 io.println(decorators[0]["overload"]);

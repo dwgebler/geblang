@@ -26,8 +26,8 @@ func StringMatchesRegex(text, pattern string) bool {
 }
 
 // StringSplitRegex backs the string.splitRegex method (re.split).
-func StringSplitRegex(text, pattern string) []string {
-	return compileRegex(pattern, "re.split").Split(text, -1)
+func StringSplitRegex(text, pattern string) *List[string] {
+	return NewList(compileRegex(pattern, "re.split").Split(text, -1))
 }
 
 // StringReplaceRegex backs the string.replaceRegex method (re.replace); the
@@ -63,15 +63,15 @@ func (p *RePattern) Find(text string) *string {
 	return &s
 }
 
-func (p *RePattern) FindAll(text string) []string {
+func (p *RePattern) FindAll(text string) *List[string] {
 	matches := p.re.FindAllString(text, -1)
 	if matches == nil {
-		return []string{}
+		matches = []string{}
 	}
-	return matches
+	return NewList(matches)
 }
 
-func (p *RePattern) Split(text string) []string { return p.re.Split(text, -1) }
+func (p *RePattern) Split(text string) *List[string] { return NewList(p.re.Split(text, -1)) }
 
 func (p *RePattern) Replace(replacement, text string) string {
 	return p.re.ReplaceAllString(text, replacement)
@@ -86,7 +86,7 @@ func (p *RePattern) Match(text string) *OrderedDict[string, any] {
 	return p.matchDict(text, idx, newByteRuneOffsets(text))
 }
 
-func (p *RePattern) MatchAll(text string) []*OrderedDict[string, any] {
+func (p *RePattern) MatchAll(text string) *List[*OrderedDict[string, any]] {
 	all := p.re.FindAllStringSubmatchIndex(text, -1)
 	out := make([]*OrderedDict[string, any], 0, len(all))
 	if len(all) > 0 {
@@ -95,7 +95,7 @@ func (p *RePattern) MatchAll(text string) []*OrderedDict[string, any] {
 			out = append(out, p.matchDict(text, idx, bro))
 		}
 	}
-	return out
+	return NewList(out)
 }
 
 // byteRuneOffsets maps byte offsets on rune boundaries to rune indexes; ASCII strings skip the table.
@@ -130,7 +130,7 @@ func (p *RePattern) matchDict(text string, idx []int, bro *byteRuneOffsets) *Ord
 		if from < 0 {
 			return nil
 		}
-		return []int64{bro.runeIndex(from), bro.runeIndex(to)}
+		return NewList([]int64{bro.runeIndex(from), bro.runeIndex(to)})
 	}
 
 	groups := make([]string, n)
@@ -155,8 +155,8 @@ func (p *RePattern) matchDict(text string, idx []int, bro *byteRuneOffsets) *Ord
 	d := NewOrderedDict[string, any]()
 	d.Set("text", groups[0])
 	d.Set("span", spanAt(0))
-	d.Set("groups", groups)
-	d.Set("spans", spans)
+	d.Set("groups", NewList(groups))
+	d.Set("spans", NewList(spans))
 	d.Set("named", named)
 	d.Set("namedSpans", namedSpans)
 	return d

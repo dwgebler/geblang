@@ -1,0 +1,21 @@
+module bridge_host_state_gen_donor;
+
+class Twice {
+    any n;
+
+    func Twice(any n) {
+        this.n = n;
+    }
+
+    func call(int x): int {
+        return (this.n)(x) * 2;
+    }
+}
+
+export func twice(any next): any {
+    return Twice(next).call;
+}
+
+export async func later(any fn, int x): int {
+    return fn(x);
+}

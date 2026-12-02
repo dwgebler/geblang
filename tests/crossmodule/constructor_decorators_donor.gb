@@ -1,0 +1,50 @@
+module constructor_decorators_donor;
+
+export list<string> events = [];
+
+export func traced(any f): any {
+    return func(any ...args): any {
+        events.push("traced ${args}");
+        return f(...args);
+    };
+}
+
+export class Root {
+    int r = 0;
+
+    func Root() {
+        events.push("Root()");
+        this.r = 1;
+    }
+}
+
+export class Base extends Root {
+    int b = 0;
+
+    @traced
+    func Base() {
+        events.push("Base()");
+        this.b = 1;
+    }
+}
+
+export class Sized extends Root {
+    int size = 0;
+
+    @traced
+    func Sized(int size) {
+        parent();
+        events.push("Sized(int)");
+        this.size = size;
+    }
+}
+
+export class Plain {
+    func Plain() { events.push("Plain()"); }
+}
+
+export func drain(): list<string> {
+    list<string> out = events.copy();
+    events.clear();
+    return out;
+}

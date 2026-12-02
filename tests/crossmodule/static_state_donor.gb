@@ -1,0 +1,47 @@
+module static_state_donor;
+
+export int total = 0;
+
+func twice(any target): any {
+    return func(any ...args): any { target(...args); return target(...args); };
+}
+
+export interface Countable {
+    func tick(int n = 1): int { Ledger.count += n; total += n; return Ledger.count; }
+}
+
+export enum Coin {
+    Penny, Pound;
+    func spend(int n = 1): int { Ledger.count += n; return Ledger.count; }
+}
+
+export class Ledger implements Countable {
+    static int count = 0;
+
+    func Ledger(int n = 0) { Ledger.count += 1 + n; }
+
+    static func note(int n = 1): int { Ledger.count += n; return Ledger.count; }
+    static func noteAll(int ...ns): int { for (n in ns) { Ledger.count += n; } return Ledger.count; }
+
+    @twice
+    static func noteTwice(int n = 1): int { Ledger.count += n; return Ledger.count; }
+
+    func add(int n = 1): int { Ledger.count += n; total += n; return Ledger.count; }
+
+    @twice
+    func addTwice(int n = 1): int { Ledger.count += n; return Ledger.count; }
+
+    async func addLater(int n = 1): int { Ledger.count += n; return Ledger.count; }
+    static async func noteLater(int n = 1): int { Ledger.count += n; return Ledger.count; }
+
+    func steps(): any { Ledger.count += 1; yield Ledger.count; Ledger.count += 1; yield Ledger.count; }
+}
+
+export func bump(int n = 1): int { total += n; Ledger.count += n; return total; }
+
+@twice
+export func bumpTwice(int n = 1): int { total += n; Ledger.count += n; return total; }
+
+export func mapper(int x): int { Ledger.count += x; return x; }
+
+export func totalNow(): int { return total; }

@@ -1,30 +1,93 @@
 package transpilert
 
 import (
+	"bytes"
 	"encoding/base64"
+	"encoding/json"
 	"fmt"
 	"math"
 	"math/big"
 	"reflect"
+	"sort"
 	"strconv"
 	"strings"
 )
 
 // JSON encoding/decoding matched byte-for-byte to the interpreter's json
-// module: object keys sorted alphabetically, no spaces, decimals rendered to
+// module: object keys in insertion order, no spaces, decimals rendered to
 // 10 fractional places, floats via shortest 'g', bytes as base64, big ints
 // outside int64 range quoted. Decode classifies fractional/exponent numbers as
 // decimal (*big.Rat) and integers as int64/*big.Int so a parse-then-Show round
 // trip prints identically to the interpreter.
 
-// JSONStringify encodes v as the interpreter's json.stringify does.
-func JSONStringify(v any) string {
+// JSONStringify encodes v as the interpreter's json.stringify does, honouring opts.indent and opts.sortKeys.
+func JSONStringify(v any, opts ...any) string {
+	indent, sortKeys := jsonStringifyOptions(opts)
 	var b strings.Builder
-	encodeJSON(&b, v)
-	return b.String()
+	encodeJSON(&b, v, sortKeys)
+	if indent == "" {
+		return b.String()
+	}
+	var pretty bytes.Buffer
+	if err := json.Indent(&pretty, []byte(b.String()), "", indent); err != nil {
+		panic(NewError("RuntimeError", err.Error()))
+	}
+	return pretty.String()
 }
 
-func encodeJSON(b *strings.Builder, v any) {
+func jsonStringifyOptions(opts []any) (string, bool) {
+	if len(opts) == 0 || opts[0] == nil {
+		return "", false
+	}
+	rv := reflect.ValueOf(opts[0])
+	keysM, valsM := rv.MethodByName("Keys"), rv.MethodByName("Values")
+	if !keysM.IsValid() || !valsM.IsValid() {
+		panic(NewError("RuntimeError", "json.stringify options must be a dict"))
+	}
+	keys, vals := keysM.Call(nil)[0], valsM.Call(nil)[0]
+	indent, sortKeys := "", false
+	for i := 0; i < keys.Len(); i++ {
+		value := vals.Index(i).Interface()
+		switch keys.Index(i).Interface() {
+		case "sortKeys":
+			flag, ok := value.(bool)
+			if !ok {
+				panic(NewError("RuntimeError", "json.stringify options.sortKeys must be bool"))
+			}
+			sortKeys = flag
+		case "indent":
+			indent = jsonIndentValue(value)
+		}
+	}
+	return indent, sortKeys
+}
+
+func jsonIndentValue(value any) string {
+	if s, ok := value.(string); ok {
+		return s
+	}
+	var n int64
+	switch x := value.(type) {
+	case int64:
+		n = x
+	case int:
+		n = int64(x)
+	case Int:
+		if x.Big != nil {
+			n = -1
+		} else {
+			n = x.I64
+		}
+	default:
+		n = -1
+	}
+	if n < 0 || n > 16 {
+		panic(NewError("RuntimeError", "json.stringify options.indent must be a string or an int from 0 to 16"))
+	}
+	return strings.Repeat(" ", int(n))
+}
+
+func encodeJSON(b *strings.Builder, v any, sortKeys bool) {
 	if v == nil {
 		b.WriteString("null")
 		return
@@ -54,7 +117,7 @@ func encodeJSON(b *strings.Builder, v any) {
 		}
 	case Int:
 		if x.Big != nil {
-			encodeJSON(b, x.Big)
+			encodeJSON(b, x.Big, sortKeys)
 		} else {
 			b.WriteString(strconv.FormatInt(x.I64, 10))
 		}
@@ -69,22 +132,35 @@ func encodeJSON(b *strings.Builder, v any) {
 		b.WriteByte('"')
 		b.WriteString(base64.StdEncoding.EncodeToString(x))
 		b.WriteByte('"')
+	case AnyList:
+		if reflect.ValueOf(x).IsNil() {
+			b.WriteString("null")
+			return
+		}
+		b.WriteByte('[')
+		for i, el := range x.AnyItems() {
+			if i > 0 {
+				b.WriteByte(',')
+			}
+			encodeJSON(b, el, sortKeys)
+		}
+		b.WriteByte(']')
 	default:
-		encodeJSONReflect(b, reflect.ValueOf(v))
+		encodeJSONReflect(b, reflect.ValueOf(v), sortKeys)
 	}
 }
 
-func encodeJSONReflect(b *strings.Builder, rv reflect.Value) {
+func encodeJSONReflect(b *strings.Builder, rv reflect.Value, sortKeys bool) {
 	switch rv.Kind() {
 	case reflect.Pointer, reflect.Interface:
 		if rv.IsNil() {
 			b.WriteString("null")
 			return
 		}
-		if encodeOrderedDict(b, rv) {
+		if encodeOrderedDict(b, rv, sortKeys) {
 			return
 		}
-		encodeJSON(b, rv.Elem().Interface())
+		encodeJSON(b, rv.Elem().Interface(), sortKeys)
 	case reflect.Slice, reflect.Array:
 		if rv.Type().Elem().Kind() == reflect.Uint8 {
 			b.WriteByte('"')
@@ -97,17 +173,17 @@ func encodeJSONReflect(b *strings.Builder, rv reflect.Value) {
 			if i > 0 {
 				b.WriteByte(',')
 			}
-			encodeJSON(b, rv.Index(i).Interface())
+			encodeJSON(b, rv.Index(i).Interface(), sortKeys)
 		}
 		b.WriteByte(']')
 	case reflect.String:
 		encodeJSONString(b, rv.String())
 	case reflect.Bool:
-		encodeJSON(b, rv.Bool())
+		encodeJSON(b, rv.Bool(), sortKeys)
 	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
 		b.WriteString(strconv.FormatInt(rv.Int(), 10))
 	case reflect.Float32, reflect.Float64:
-		encodeJSON(b, rv.Float())
+		encodeJSON(b, rv.Float(), sortKeys)
 	default:
 		panic(&Error{Class: "RuntimeError", Message: "json.stringify does not support this value", Parents: []string{"Error"}})
 	}
@@ -115,7 +191,7 @@ func encodeJSONReflect(b *strings.Builder, rv reflect.Value) {
 
 // encodeOrderedDict emits an *OrderedDict's entries in insertion order, as the
 // interpreter does; reports false if rv is not an ordered dict.
-func encodeOrderedDict(b *strings.Builder, rv reflect.Value) bool {
+func encodeOrderedDict(b *strings.Builder, rv reflect.Value, sortKeys bool) bool {
 	if !strings.HasPrefix(rv.Type().Elem().Name(), "OrderedDict[") {
 		return false
 	}
@@ -138,6 +214,9 @@ func encodeOrderedDict(b *strings.Builder, rv reflect.Value) bool {
 		}
 		pairs[i] = pair{ks, vals.Index(i).Interface()}
 	}
+	if sortKeys {
+		sort.Slice(pairs, func(i, j int) bool { return pairs[i].k < pairs[j].k })
+	}
 	b.WriteByte('{')
 	for i, p := range pairs {
 		if i > 0 {
@@ -145,7 +224,7 @@ func encodeOrderedDict(b *strings.Builder, rv reflect.Value) bool {
 		}
 		encodeJSONString(b, p.k)
 		b.WriteByte(':')
-		encodeJSON(b, p.v)
+		encodeJSON(b, p.v, sortKeys)
 	}
 	b.WriteByte('}')
 	return true
@@ -203,7 +282,7 @@ func JSONValidate(text string) bool {
 }
 
 // JSONParse decodes text into native Go values (matching the interpreter's
-// runtime types): object -> *OrderedDict[string, any], array -> []any, integer
+// runtime types): object -> *OrderedDict[string, any], array -> *List[any], integer
 // -> int64 / *big.Int, fractional/exponent number -> *big.Rat (decimal),
 // string -> string, bool -> bool, null -> nil. Panics a RuntimeError on
 // malformed input.
@@ -313,7 +392,7 @@ func (p *jsonDecoder) array() (any, error) {
 	p.skipWS()
 	if p.pos < len(p.src) && p.src[p.pos] == ']' {
 		p.pos++
-		return out, nil
+		return NewList(out), nil
 	}
 	for {
 		p.skipWS()
@@ -332,7 +411,7 @@ func (p *jsonDecoder) array() (any, error) {
 		}
 		if p.src[p.pos] == ']' {
 			p.pos++
-			return out, nil
+			return NewList(out), nil
 		}
 		return nil, fmt.Errorf("expected ',' or ']' in array")
 	}

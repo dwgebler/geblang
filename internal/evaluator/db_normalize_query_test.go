@@ -27,6 +27,17 @@ func TestDBNormalizeQueryRespectsDialectSyntax(t *testing.T) {
 		{"pgx", "select ?, 'x??y', ? -- ??\n", "select $1, 'x??y', $2 -- ??\n", []string{}},
 		{"pgx", "select $$ ?? $$, ??", "select $$ ?? $$, ?", []string{}},
 		{"sqlite", "select ??, ?", "select ?, ?", []string{}},
+		{"mysql", "select 1 as `C:\\`, :x", "select 1 as `C:\\`, ?", []string{"x"}},
+		{"mysql", "select \"a\\\":no\", :x", "select \"a\\\":no\", ?", []string{"x"}},
+		{"pgx", "select a$b$, :x", "select a$b$, $1", []string{"x"}},
+		{"pgx", "select x1$$ :y", "select x1$$ $1", []string{"y"}},
+		{"pgx", "select $tag$ :x", "select $tag$ $1", []string{"x"}},
+		{"pgx", "select $$ :x", "select $$ $1", []string{"x"}},
+		{"pgx", "select 1 where s like'C:\\', :x", "select 1 where s like'C:\\', $1", []string{"x"}},
+		{"pgx", "select case when false then 'x' else'C:\\' end, :x", "select case when false then 'x' else'C:\\' end, $1", []string{"x"}},
+		{"pgx", "select (E'a\\'b :no'), :y", "select (E'a\\'b :no'), $1", []string{"y"}},
+		{"pgx", "select e'\\':no', :y", "select e'\\':no', $1", []string{"y"}},
+		{"pgx", "E'\\'', :y", "E'\\'', $1", []string{"y"}},
 	}
 	for _, c := range cases {
 		got, names, err := dbNormalizeQuery(c.query, c.driver)

@@ -1,0 +1,16 @@
+module inherited_hooks_donor;
+import test;
+
+export class HookedBase extends test.Test {
+    list<string> events = [];
+
+    func setup(): void {
+        this.events.push("setup");
+    }
+
+    func teardown(): void {
+        this.events.push("teardown");
+    }
+}
+
+export class MidHookedBase extends HookedBase {}

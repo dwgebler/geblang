@@ -3,6 +3,7 @@ package parser
 import (
 	"fmt"
 	"strings"
+	"unicode/utf8"
 
 	"geblang/internal/ast"
 	"geblang/internal/lexer"
@@ -91,6 +92,8 @@ type Parser struct {
 	position int
 	errors   []string
 
+	caseVariantTypes bool
+
 	curToken  token.Token
 	peekToken token.Token
 
@@ -106,7 +109,8 @@ func (p *Parser) TrackGrouping() { p.grouped = map[ast.Expression]token.Token{} 
 func (p *Parser) Grouped() map[ast.Expression]token.Token { return p.grouped }
 
 func New(l *lexer.Lexer) *Parser {
-	p := &Parser{l: l}
+	// Typical source averages about five bytes per token.
+	p := &Parser{l: l, tokens: make([]token.Token, 0, l.InputLen()/5+16)}
 	for {
 		tok := l.NextToken()
 		p.tokens = append(p.tokens, tok)
@@ -148,6 +152,7 @@ func (p *Parser) ParseProgram() *ast.Program {
 		}
 		p.nextToken()
 	}
+	program.CaseVariantTypes = p.caseVariantTypes
 	return program
 }
 
@@ -337,12 +342,21 @@ func (p *Parser) parseMultiAssignStatement() ast.Statement {
 }
 
 func (p *Parser) parseDecoratedStatement() ast.Statement {
-	decorators := []ast.Decorator{}
 	doc := p.curToken.Doc
+	decorators, ok := p.parseDecoratorList()
+	if !ok {
+		return nil
+	}
+	return p.finishDecoratedStatement(decorators, doc)
+}
+
+// parseDecoratorList parses consecutive `@name(args)` decorators, leaving the current token on what follows them.
+func (p *Parser) parseDecoratorList() ([]ast.Decorator, bool) {
+	decorators := []ast.Decorator{}
 	for p.curTokenIs(token.At) {
 		decorator := ast.Decorator{Token: p.curToken}
 		if !p.expectPeek(token.Ident) {
-			return nil
+			return nil, false
 		}
 		nameToken := p.curToken
 		name := p.curToken.Literal
@@ -356,7 +370,7 @@ func (p *Parser) parseDecoratedStatement() ast.Statement {
 		for p.peekTokenIs(token.Dot) {
 			p.nextToken()
 			if !p.expectPeekIdentifierName() {
-				return nil
+				return nil, false
 			}
 			name = name + "." + p.curToken.Literal
 		}
@@ -368,6 +382,10 @@ func (p *Parser) parseDecoratedStatement() ast.Statement {
 		decorators = append(decorators, decorator)
 		p.nextToken()
 	}
+	return decorators, true
+}
+
+func (p *Parser) finishDecoratedStatement(decorators []ast.Decorator, doc string) ast.Statement {
 	stmt := p.parseStatement()
 	switch stmt := stmt.(type) {
 	case *ast.FunctionStatement:
@@ -519,6 +537,7 @@ func (p *Parser) parseTypeAliasStatement() ast.Statement {
 		return stmt
 	}
 	stmt.Name = &ast.Identifier{Token: p.curToken, Value: p.curToken.Literal}
+	p.rejectBuiltinTypeName(stmt.Name, "a type alias", true)
 	if !p.expectPeek(token.Assign) {
 		return stmt
 	}
@@ -552,7 +571,9 @@ func (p *Parser) parseDeclarationStatement() ast.Statement {
 			stmt.Kind = "static " + stmt.Kind
 		}
 		if !static && (p.peekTokenIs(token.LBracket) || p.peekTokenIs(token.LBrace)) {
-			return p.parseDestructuringStatement(p.curToken)
+			ds := p.parseDestructuringStatement(p.curToken)
+			ds.Const = stmt.Kind == "const"
+			return ds
 		}
 		if !p.expectPeek(token.Ident) {
 			return stmt
@@ -560,7 +581,7 @@ func (p *Parser) parseDeclarationStatement() ast.Statement {
 		first := &ast.Identifier{Token: p.curToken, Value: p.curToken.Literal}
 		if p.peekTokenIs(token.Comma) {
 			// `let a, b = f()`: bracket-less list-destructuring declaration.
-			ds := &ast.DestructuringStatement{Token: stmt.Token, Define: true, IsList: true, Bare: true}
+			ds := &ast.DestructuringStatement{Token: stmt.Token, Define: true, Const: stmt.Kind == "const", IsList: true, Bare: true}
 			ds.Names = append(ds.Names, first)
 			for p.peekTokenIs(token.Comma) {
 				p.nextToken()
@@ -731,6 +752,7 @@ func (p *Parser) parseClassStatement() ast.Statement {
 		return stmt
 	}
 	stmt.Name = &ast.Identifier{Token: p.curToken, Value: p.curToken.Literal}
+	p.rejectBuiltinTypeName(stmt.Name, "a class", false)
 	stmt.Generics = p.parseGenericNames()
 	if p.peekTokenIs(token.Extends) {
 		p.nextToken()
@@ -756,8 +778,21 @@ func (p *Parser) parseClassStatement() ast.Statement {
 		// ClassStatement.Destructor instead of Members, and the
 		// semantic analyser can validate the name matches the
 		// enclosing class.
+		var decorators []ast.Decorator
+		doc := p.curToken.Doc
+		if p.curTokenIs(token.At) {
+			parsed, ok := p.parseDecoratorList()
+			if !ok {
+				continue
+			}
+			decorators = parsed
+		}
 		if p.curTokenIs(token.Func) && p.peekTokenIs(token.BitNot) {
 			if dtor := p.parseDestructorStatement(stmt.Name.Value); dtor != nil {
+				dtor.Decorators = decorators
+				if dtor.Doc == "" {
+					dtor.Doc = doc
+				}
 				if stmt.Destructor != nil {
 					p.errorf(dtor.Token, "class %s may declare only one destructor", stmt.Name.Value)
 				} else {
@@ -766,7 +801,12 @@ func (p *Parser) parseClassStatement() ast.Statement {
 			}
 			continue
 		}
-		member := p.parseStatement()
+		var member ast.Statement
+		if decorators != nil {
+			member = p.finishDecoratedStatement(decorators, doc)
+		} else {
+			member = p.parseStatement()
+		}
 		if member != nil {
 			stmt.Members = append(stmt.Members, member)
 			/* Field decorators live on DeclarationStatement.Decorators
@@ -825,6 +865,7 @@ func (p *Parser) parseInterfaceStatement() ast.Statement {
 		return stmt
 	}
 	stmt.Name = &ast.Identifier{Token: p.curToken, Value: p.curToken.Literal}
+	p.rejectBuiltinTypeName(stmt.Name, "an interface", false)
 	stmt.Generics = p.parseGenericNames()
 	if p.peekTokenIs(token.Extends) {
 		p.nextToken()
@@ -2245,6 +2286,7 @@ func (p *Parser) parseEnumStatement() ast.Statement {
 		return stmt
 	}
 	stmt.Name = &ast.Identifier{Token: p.curToken, Value: p.curToken.Literal}
+	p.rejectBuiltinTypeName(stmt.Name, "an enum", false)
 	if p.peekTokenIs(token.Colon) {
 		p.nextToken()
 		p.nextToken()
@@ -2302,7 +2344,7 @@ func (p *Parser) parseEnumStatement() ast.Statement {
 			p.nextToken() // consume ','
 		} else if p.peekTokenIs(token.Semicolon) {
 			p.nextToken() // consume ';'
-			if p.peekTokenIs(token.Func) || p.peekTokenIs(token.Async) {
+			if p.peekTokenIs(token.Func) || p.peekTokenIs(token.Async) || p.peekTokenIs(token.At) {
 				break
 			}
 		}
@@ -2313,6 +2355,16 @@ func (p *Parser) parseEnumStatement() ast.Statement {
 			stmt.End = p.curToken
 			break
 		}
+		doc := p.curToken.Doc
+		var decorators []ast.Decorator
+		if p.curTokenIs(token.At) {
+			parsed, ok := p.parseDecoratorList()
+			if !ok {
+				p.synchronize()
+				continue
+			}
+			decorators = parsed
+		}
 		if !p.curTokenIs(token.Func) && !(p.curTokenIs(token.Async) && p.peekTokenIs(token.Func)) {
 			p.errorf(p.curToken, "expected enum method declaration, got %s", p.curToken.Type)
 			p.synchronize()
@@ -2320,6 +2372,12 @@ func (p *Parser) parseEnumStatement() ast.Statement {
 		}
 		member := p.parseStatement()
 		if fn, ok := member.(*ast.FunctionStatement); ok {
+			if len(decorators) > 0 {
+				fn.Decorators = decorators
+				if fn.Doc == "" {
+					fn.Doc = doc
+				}
+			}
 			stmt.Methods = append(stmt.Methods, fn)
 		} else if member != nil {
 			p.errorf(p.curToken, "enum body allows only method declarations")
@@ -2361,10 +2419,18 @@ func (p *Parser) parseEnumVariantPattern() *ast.EnumVariantPattern {
 }
 
 // isConstraintComma reports whether peekToken ',' continues a constraint list
-// (A, B → A & B) rather than starting a new type-param (U implements ...).
+// (A, B -> A & B) rather than starting a new type-param (U implements ...).
 // Looks 3 tokens ahead of curToken: [,] [ident] [?implements].
 func (p *Parser) isConstraintComma() bool {
 	return p.lookaheadToken(3).Type != token.Implements
+}
+
+// rejectBuiltinTypeName matches aliases and type parameters in any case because their lookup ignores case.
+func (p *Parser) rejectBuiltinTypeName(name *ast.Identifier, kind string, anyCase bool) {
+	if !ast.IsBuiltinTypeName(name.Value) || (!anyCase && name.Value != strings.ToLower(name.Value)) {
+		return
+	}
+	p.errorf(name.Token, "cannot use built-in type name %q as %s name", name.Value, kind)
 }
 
 func (p *Parser) parseGenericNames() []*ast.TypeParam {
@@ -2378,11 +2444,12 @@ func (p *Parser) parseGenericNames() []*ast.TypeParam {
 			return params
 		}
 		tp := &ast.TypeParam{Name: &ast.Identifier{Token: p.curToken, Value: p.curToken.Literal}}
+		p.rejectBuiltinTypeName(tp.Name, "a type parameter", true)
 		if p.peekTokenIs(token.Implements) {
 			p.nextToken() // consume implements
 			p.nextToken() // move to constraint type
 			tp.Constraint = p.parseTypeRefFromCurrent()
-			// Handle comma-separated constraints: <T implements A, B> → A & B
+			// Handle comma-separated constraints: <T implements A, B> -> A & B
 			for p.peekTokenIs(token.Comma) && p.isConstraintComma() {
 				p.nextToken() // consume ','
 				p.nextToken() // move to next constraint type name
@@ -2520,6 +2587,9 @@ func (p *Parser) parseTypeRefFromCurrent() *ast.TypeRef {
 			return left
 		}
 		left.Name += "." + p.curToken.Literal
+	}
+	if !p.caseVariantTypes && left.Name != strings.ToLower(left.Name) && ast.IsBuiltinTypeName(left.Name) {
+		p.caseVariantTypes = true
 	}
 	if p.peekTokenIs(token.LT) && !isNonGenericTypeName(left.Name) {
 		left.Arguments = p.parseTypeArguments()
@@ -2792,6 +2862,10 @@ func (p *Parser) parseInterpolatedString(tok token.Token) *ast.InterpolatedStrin
 	node := &ast.InterpolatedString{Token: tok}
 	raw := tok.Raw
 	line := tok.Line
+	delimiter := 1
+	if tok.Triple {
+		delimiter = 3
+	}
 
 	for len(raw) > 0 {
 		start := strings.Index(raw, "${")
@@ -2834,6 +2908,11 @@ func (p *Parser) parseInterpolatedString(tok token.Token) *ast.InterpolatedStrin
 		}
 		exprSrc := raw[start+2 : i]
 		exprLine := line + strings.Count(raw[:start+2], "\n")
+		consumed := tok.Raw[:len(tok.Raw)-len(raw)+start+2]
+		exprColumn := tok.Column + delimiter + utf8.RuneCountInString(consumed)
+		if nl := strings.LastIndex(consumed, "\n"); nl >= 0 {
+			exprColumn = utf8.RuneCountInString(consumed[nl+1:]) + 1
+		}
 		line = exprLine + strings.Count(exprSrc, "\n")
 		raw = raw[i+1:]
 
@@ -2841,7 +2920,7 @@ func (p *Parser) parseInterpolatedString(tok token.Token) *ast.InterpolatedStrin
 		// and isn't being consumed by an enclosing ternary `? ... :`.
 		exprText, spec, hasSpec := splitInterpolationSpec(exprSrc)
 
-		subLexer := lexer.NewAt(exprText, exprLine)
+		subLexer := lexer.NewAtColumn(exprText, exprLine, exprColumn)
 		subParser := New(subLexer)
 		subParser.grouped = p.grouped
 		expr := subParser.parseExpression(lowest)

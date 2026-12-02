@@ -1,0 +1,16 @@
+module shared_analysis_leaf_donor;
+
+export /* a comment between the keywords */ type Score = int;
+
+export class Counter {
+    int count;
+
+    func Counter(int count) {
+        this.count = count;
+    }
+
+    func bump(Score amount): Score {
+        this.count = this.count + amount;
+        return this.count;
+    }
+}

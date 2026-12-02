@@ -76,7 +76,7 @@ func httpRequestFromBuilder(this *runtime.Instance) (*http.Request, *http.Client
 	client := defaultHTTPClient
 	if msField, ok := this.Fields["_timeoutMs"]; ok {
 		if ms, ok := native.AsInt64(msField); ok {
-			client = &http.Client{Timeout: time.Duration(ms) * time.Millisecond}
+			client = newHTTPClient(time.Duration(ms) * time.Millisecond)
 		}
 	}
 	return req, client, nil
@@ -340,9 +340,13 @@ func (e *Evaluator) httpRequestWithOptions(call *ast.CallExpression, args []runt
 		if !ok || n < 0 {
 			return nil, fmt.Errorf("%s options.timeoutMs must be a non-negative int", call.Callee.String())
 		}
-		client = &http.Client{Timeout: time.Duration(n) * time.Millisecond}
+		client = newHTTPClient(time.Duration(n) * time.Millisecond)
 	}
 	maxResponse, err := parseMaxResponseBytes(options, call.Callee.String())
+	if err != nil {
+		return nil, err
+	}
+	client, err = httpClientWithRedirectOptions(client, options, call.Callee.String())
 	if err != nil {
 		return nil, err
 	}
@@ -356,7 +360,24 @@ const (
 )
 
 // defaultHTTPClient replaces http.DefaultClient so a stalled upstream cannot hang a caller forever.
-var defaultHTTPClient = &http.Client{Timeout: defaultHTTPClientTimeout}
+var defaultHTTPClient = newHTTPClient(defaultHTTPClientTimeout)
+
+func httpClientWithRedirectOptions(client *http.Client, opts runtime.Dict, label string) (*http.Client, error) {
+	value, present := dictField(opts, "followRedirects")
+	if !present {
+		return client, nil
+	}
+	follow, ok := value.(runtime.Bool)
+	if !ok {
+		return nil, fmt.Errorf("%s options.followRedirects must be bool", label)
+	}
+	configured := *client
+	configured.CheckRedirect = safeRedirects
+	if !follow.Value {
+		configured.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	}
+	return &configured, nil
+}
 
 // parseMaxResponseBytes reads opts.maxResponseBytes; 0 lifts the cap (returned as -1), absent keeps the default (0).
 func parseMaxResponseBytes(opts runtime.Dict, label string) (int64, error) {
@@ -598,15 +619,26 @@ func httpRetryOptionsFromDict(opts runtime.Dict) (httpRetryOptions, error) {
 }
 
 func (e *Evaluator) websocketConnect(call *ast.CallExpression, args []runtime.Value) (runtime.Value, error) {
-	if len(args) != 1 && len(args) != 2 {
-		return nil, fmt.Errorf("%s expects url and optional headers", call.Callee.String())
+	if len(args) < 1 || len(args) > 3 {
+		return nil, fmt.Errorf("%s expects url, optional headers and optional opts", call.Callee.String())
 	}
 	url, ok := args[0].(runtime.String)
 	if !ok {
 		return nil, fmt.Errorf("%s URL must be string", call.Callee.String())
 	}
+	var optsArg runtime.Value = runtime.Null{}
+	if len(args) == 3 {
+		if _, ok := args[2].(runtime.Dict); !ok {
+			return nil, fmt.Errorf("%s opts must be dict<string, any>", call.Callee.String())
+		}
+		optsArg = args[2]
+	}
+	opts, err := parseWebSocketClientOptions(optsArg, call.Callee.String())
+	if err != nil {
+		return nil, err
+	}
 	headers := http.Header{}
-	if len(args) == 2 {
+	if len(args) >= 2 {
 		headerDict, ok := args[1].(runtime.Dict)
 		if !ok {
 			return nil, fmt.Errorf("%s headers must be dict<string, string>", call.Callee.String())
@@ -625,7 +657,43 @@ func (e *Evaluator) websocketConnect(call *ast.CallExpression, args []runtime.Va
 	if err != nil {
 		return nil, websocketIOError(err)
 	}
-	return e.registerWebSocket(e.callOwner(call), conn), nil
+	return e.registerClientWebSocket(e.callOwner(call), conn, opts), nil
+}
+
+// parseWebSocketClientOptions reads websocket.connect opts; the size and write limits match the server defaults.
+func parseWebSocketClientOptions(opts runtime.Value, label string) (wsOptions, error) {
+	ws := wsOptions{maxMessageBytes: defaultWebSocketMessageBytes, writeTimeout: defaultWebSocketWriteTimeout}
+	dict, ok := opts.(runtime.Dict)
+	if !ok {
+		return ws, nil
+	}
+	if v, ok := dictField(dict, "maxMessageBytes"); ok {
+		n, ok := toInt64(v)
+		if !ok || n < 0 {
+			return wsOptions{}, fmt.Errorf("%s opts.maxMessageBytes must be a non-negative int", label)
+		}
+		ws.maxMessageBytes = n
+	}
+	durations := []struct {
+		name   string
+		target *time.Duration
+	}{
+		{"idleTimeoutMs", &ws.idleTimeout},
+		{"writeTimeoutMs", &ws.writeTimeout},
+		{"pingIntervalMs", &ws.pingInterval},
+	}
+	for _, field := range durations {
+		v, ok := dictField(dict, field.name)
+		if !ok {
+			continue
+		}
+		n, ok := toInt64(v)
+		if !ok || n < 0 {
+			return wsOptions{}, fmt.Errorf("%s opts.%s must be a non-negative int", label, field.name)
+		}
+		*field.target = time.Duration(n) * time.Millisecond
+	}
+	return ws, nil
 }
 
 func websocketUpgradeResponse(call *ast.CallExpression, args []runtime.Value) (runtime.Value, error) {
@@ -659,6 +727,7 @@ type wsHandle struct {
 	writeMu      sync.Mutex
 	idleTimeout  time.Duration
 	writeTimeout time.Duration
+	limitOption  string
 	done         chan struct{}
 	closeOnce    sync.Once
 }
@@ -710,12 +779,33 @@ func (h *wsHandle) startPings(interval time.Duration) {
 	}()
 }
 
-func (e *Evaluator) registerWebSocket(owner *Evaluator, conn *websocket.Conn) runtime.Value {
-	return e.storeWebSocket(owner, &wsHandle{conn: conn})
+func (e *Evaluator) registerClientWebSocket(owner *Evaluator, conn *websocket.Conn, opts wsOptions) runtime.Value {
+	if opts.maxMessageBytes > 0 {
+		conn.SetReadLimit(opts.maxMessageBytes)
+	}
+	h := &wsHandle{conn: conn, idleTimeout: opts.idleTimeout, writeTimeout: opts.writeTimeout, limitOption: "maxMessageBytes", done: make(chan struct{})}
+	if opts.idleTimeout > 0 {
+		// Server pings count as activity, as pongs do on the server side.
+		conn.SetPingHandler(func(data string) error {
+			_ = conn.SetReadDeadline(time.Now().Add(opts.idleTimeout))
+			err := conn.WriteControl(websocket.PongMessage, []byte(data), time.Now().Add(time.Second))
+			if err == websocket.ErrCloseSent {
+				return nil
+			}
+			return err
+		})
+		conn.SetPongHandler(func(string) error {
+			return conn.SetReadDeadline(time.Now().Add(opts.idleTimeout))
+		})
+	}
+	if opts.pingInterval > 0 {
+		h.startPings(opts.pingInterval)
+	}
+	return e.storeWebSocket(owner, h)
 }
 
 func (e *Evaluator) registerServerWebSocket(owner *Evaluator, conn *websocket.Conn, opts wsOptions) runtime.Value {
-	h := &wsHandle{conn: conn, idleTimeout: opts.idleTimeout, writeTimeout: opts.writeTimeout, done: make(chan struct{})}
+	h := &wsHandle{conn: conn, idleTimeout: opts.idleTimeout, writeTimeout: opts.writeTimeout, limitOption: "server's maxWebSocketMessageBytes", done: make(chan struct{})}
 	if opts.idleTimeout > 0 {
 		conn.SetPongHandler(func(string) error {
 			return conn.SetReadDeadline(time.Now().Add(opts.idleTimeout))
@@ -810,7 +900,14 @@ func (e *Evaluator) httpStreamFlush(call *ast.CallExpression, args []runtime.Val
 	if err != nil {
 		return nil, err
 	}
-	if handle.flusher != nil && !handle.closed {
+	if handle.closed {
+		return runtime.Null{}, nil
+	}
+	if fe, ok := handle.writer.(interface{ FlushError() error }); ok {
+		if err := fe.FlushError(); err != nil {
+			return nil, err
+		}
+	} else if handle.flusher != nil {
 		handle.flusher.Flush()
 	}
 	return runtime.Null{}, nil
@@ -846,9 +943,9 @@ func (e *Evaluator) websocketSendText(call *ast.CallExpression, args []runtime.V
 	return runtime.Null{}, nil
 }
 
-func websocketReadError(call *ast.CallExpression, err error) error {
+func websocketReadError(call *ast.CallExpression, h *wsHandle, err error) error {
 	if errors.Is(err, websocket.ErrReadLimit) {
-		err = fmt.Errorf("%s: message exceeds the server's maxWebSocketMessageBytes limit; the connection was closed", call.Callee.String())
+		err = fmt.Errorf("%s: message exceeds the %s limit; the connection was closed", call.Callee.String(), h.limitOption)
 	}
 	return websocketIOError(err)
 }
@@ -872,7 +969,7 @@ func (e *Evaluator) websocketReadText(call *ast.CallExpression, args []runtime.V
 	}
 	messageType, data, err := h.readMessage()
 	if err != nil {
-		return nil, websocketReadError(call, err)
+		return nil, websocketReadError(call, h, err)
 	}
 	if messageType != websocket.TextMessage {
 		return nil, fmt.Errorf("%s received non-text message", call.Callee.String())
@@ -908,7 +1005,7 @@ func (e *Evaluator) websocketReadBytes(call *ast.CallExpression, args []runtime.
 	}
 	_, data, err := h.readMessage()
 	if err != nil {
-		return nil, websocketReadError(call, err)
+		return nil, websocketReadError(call, h, err)
 	}
 	return runtime.Bytes{Value: data}, nil
 }
@@ -968,7 +1065,7 @@ func (e *Evaluator) httpNewClient(call *ast.CallExpression, args []runtime.Value
 		return nil, fmt.Errorf("%s expects optional options dict", call.Callee.String())
 	}
 	h := &httpClientHandle{
-		client:  &http.Client{Timeout: defaultHTTPClientTimeout},
+		client:  newHTTPClient(defaultHTTPClientTimeout),
 		headers: http.Header{},
 	}
 	transport := http.DefaultTransport.(*http.Transport).Clone()
@@ -978,6 +1075,11 @@ func (e *Evaluator) httpNewClient(call *ast.CallExpression, args []runtime.Value
 		if !ok {
 			return nil, fmt.Errorf("%s options must be dict", call.Callee.String())
 		}
+		configured, err := httpClientWithRedirectOptions(h.client, opts, call.Callee.String())
+		if err != nil {
+			return nil, err
+		}
+		h.client = configured
 		if v, ok := dictField(opts, "timeoutMs"); ok {
 			if ms, ok := toInt64(v); ok {
 				h.client.Timeout = time.Duration(ms) * time.Millisecond

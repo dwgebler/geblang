@@ -322,6 +322,7 @@ func (vm *VM) callResolvedMethod(instruction Instruction, ip int) (int, error) {
 		return 0, vm.fatalError(instruction, "stack underflow")
 	}
 	base := n - argc - 1
+	vm.pendingLiteralArgs = nil
 	function := &vm.curMod.Chunk.Functions[functionIndex]
 	if (function.IsGenerator && !vm.generatorExecution) || (function.Async && !vm.syncMode) {
 		callArgs := make([]runtime.Value, argc+1)
@@ -352,7 +353,7 @@ func (vm *VM) callResolvedMethod(instruction Instruction, ip int) (int, error) {
 				if err != nil || len(vm.frames) <= depth {
 					return nextIP, err
 				}
-				vm.inheritInstanceTypeBindings(instance)
+				vm.inheritTypeBindings(vm.instanceBindingsFor(function, instance))
 				return nextIP, nil
 			}
 		}
@@ -363,6 +364,14 @@ func (vm *VM) callResolvedMethod(instruction Instruction, ip int) (int, error) {
 	}
 	vm.truncateStack(base)
 	instance, ok := callArgs[0].(*runtime.Instance)
+	if _, isNull := callArgs[0].(runtime.Null); isNull {
+		vm.pendingCallTypeArgs = nil
+		name := function.Name
+		if dot := strings.LastIndex(name, "."); dot >= 0 {
+			name = name[dot+1:]
+		}
+		return vm.throwTyped(instruction, ip, "RuntimeError", native.NullReceiverError(name).Error())
+	}
 	if !ok {
 		return 0, vm.runtimeError(instruction, "resolved method receiver is not an instance, got %s", callArgs[0].TypeName())
 	}
@@ -372,9 +381,32 @@ func (vm *VM) callResolvedMethod(instruction Instruction, ip int) (int, error) {
 		return 0, err
 	}
 	if len(vm.frames) > depth {
-		vm.inheritInstanceTypeBindings(instance)
+		vm.inheritTypeBindings(vm.instanceBindingsFor(function, instance))
 	}
 	return nextIP, nil
+}
+
+// callGuardedMethod enters the compile-time method when the receiver's class is exactly the one it was resolved on; any other receiver takes the OpMethodCall path.
+func (vm *VM) callGuardedMethod(instruction *Instruction, ip int) (int, error) {
+	ops := instruction.Operands
+	argc := int(ops[1])
+	base := len(vm.stack) - argc - 1
+	if base >= 0 && vm.decoratorsApplied && vm.pendingCallTypeArgs == nil && vm.stack[base].Kind == runtime.VMKindBoxed {
+		if instance, ok := vm.stack[base].Boxed.(*runtime.Instance); ok && instance.Class != nil && instance.Class.Module == vm.moduleName && instance.Class.Name == vm.curMod.Chunk.Classes[ops[2]].Name {
+			vm.pendingLiteralArgs = nil
+			function := &vm.curMod.Chunk.Functions[ops[3]]
+			stackArgs := vm.stack[base:]
+			vm.stack = vm.stack[:base]
+			depth := len(vm.frames)
+			nextIP, err := vm.startStackArgs(*instruction, ip, function, stackArgs)
+			if err != nil || len(vm.frames) <= depth {
+				return nextIP, err
+			}
+			vm.inheritTypeBindings(vm.instanceBindingsFor(function, instance))
+			return nextIP, nil
+		}
+	}
+	return vm.methodCall(Instruction{Op: OpMethodCall, Operands: ops[:2], Line: instruction.Line, Column: instruction.Column}, ip)
 }
 
 // propagateCallbackError surfaces an error from a native method that ran a
@@ -416,24 +448,52 @@ func (vm *VM) propagateDecoratedClassError(instruction Instruction, ip int, err 
 	return vm.jumpToExceptionHandler(instruction, ip)
 }
 
-// restampDecoratedFrames names the outermost anonymous wrapper frame after the decorated function (qualified) and drops the class prefix from its raw body frames, matching how the evaluator renders a decorated call.
+// restampDecoratedFrames labels a decorated call's frames as the evaluator does: the outermost wrapper takes the qualified decorated name, anonymous inner wrappers and the body the bare name.
 func restampDecoratedFrames(fault *runtime.Error, decoratedName string) {
-	n := len(fault.TraceFrames)
+	restampDecoratedTrace(fault.TraceFrames, decoratedName)
+}
+
+func restampDecoratedTrace(frames []runtime.StackFrame, decoratedName string) {
+	n := len(frames)
 	if n == 0 {
 		return
 	}
-	simple := decoratedName
+	owner, simple := "", decoratedName
 	if i := strings.LastIndexByte(decoratedName, '.'); i >= 0 {
-		simple = decoratedName[i+1:]
+		owner, simple = decoratedName[:i], decoratedName[i+1:]
 	}
-	for i := range fault.TraceFrames {
-		if fault.TraceFrames[i].Name == decoratedName {
-			fault.TraceFrames[i].Name = simple
+	outer := frames[n-1].Name
+	for i := range frames {
+		if frames[i].Name == decoratedName {
+			frames[i].Name = simple
 		}
 	}
-	if fault.TraceFrames[n-1].Name == "<closure>" {
-		fault.TraceFrames[n-1].Name = decoratedName
+	switch {
+	case outer == "<closure>" || outer == simple || outer == decoratedName:
+		frames[n-1].Name = decoratedName
+	case owner != "" && !strings.Contains(outer, "."):
+		frames[n-1].Name = owner + "." + outer
 	}
+}
+
+// restampDecoratedError restamps a decorated call's failure, keeping the error's own type.
+func restampDecoratedError(err error, decoratedName string) error {
+	if thrown, ok := err.(vmThrownError); ok {
+		thrown.err.TraceFrames = append([]runtime.StackFrame(nil), thrown.err.TraceFrames...)
+		restampDecoratedFrames(&thrown.err, decoratedName)
+		return thrown
+	}
+	if wrapped, ok := err.(*wrappedError); ok {
+		if thrown, ok := wrapped.inner.(vmThrownError); ok {
+			restamped := restampDecoratedError(thrown, decoratedName).(vmThrownError)
+			return &wrappedError{prefix: restamped.Error(), inner: restamped}
+		}
+	}
+	var rt *vmRuntimeError
+	if errors.As(err, &rt) {
+		restampDecoratedTrace(rt.frames, decoratedName)
+	}
+	return err
 }
 
 // methodCall restores the type-arg handoff explicitly; a defer here is not open-coded and showed in every method call's profile.
@@ -470,6 +530,28 @@ func (vm *VM) dispatchMethodCall(instruction Instruction, ip int, callTypeArgs [
 			return vm.notCallableError(instruction, ip)
 		}
 	}
+	if len(callTypeArgs) == 0 {
+		if nameValue.Value == "__invoke" {
+			if next, err, handled := vm.fastClosureCall(instruction, ip, argc, literalArgs); handled {
+				return next, err
+			}
+			if next, err, handled := vm.fastMethodValueCall(instruction, ip, argc, literalArgs); handled {
+				return next, err
+			}
+			if next, err, handled := vm.leasedValueCall(instruction, ip, argc, literalArgs); handled {
+				return next, err
+			}
+		}
+		if next, err, handled := vm.fastMethodCall(instruction, ip, nameValue.Value, nameIndex, argc, literalArgs); handled {
+			return next, err
+		}
+		if next, err, handled := vm.moduleFunctionCall(instruction, ip, nameValue.Value, argc, literalArgs); handled {
+			return next, err
+		}
+		if next, err, handled := vm.leasedMethodCall(instruction, ip, nameValue.Value, nameIndex, argc, literalArgs); handled {
+			return next, err
+		}
+	}
 	if top := len(vm.stack) - 1; argc == 0 && top >= 0 && isPrimitiveReceiverVM(vm.stack[top]) {
 		receiver := vm.stack[top].Boxed
 		vm.truncateStack(top)
@@ -489,6 +571,9 @@ func (vm *VM) dispatchMethodCall(instruction Instruction, ip int, callTypeArgs [
 		return 0, vm.callPropagate(instruction, err)
 	}
 	slots[0] = receiver
+	if _, isNull := receiver.(runtime.Null); isNull && nameValue.Value != "__invoke" {
+		return vm.throwTyped(instruction, ip, "RuntimeError", native.NullReceiverError(nameValue.Value).Error())
+	}
 	receiver = vm.bindCallableTypeArgs(receiver, callTypeArgs)
 	if bound, ok := receiver.(runtime.BoundClass); ok {
 		receiver, slots[0] = bound.Class, bound.Class
@@ -508,6 +593,9 @@ func (vm *VM) dispatchMethodCall(instruction Instruction, ip int, callTypeArgs [
 		if target.Callable == nil {
 			return 0, vm.runtimeError(instruction, "reflect target is not callable")
 		}
+		if literalArgs != nil {
+			vm.typeValueCallLiterals(target.Callable, args, nil, literalArgs)
+		}
 		result, err := vm.callCallable(target.Callable, args)
 		if err != nil {
 			return vm.propagateModuleError(instruction, ip, err)
@@ -522,6 +610,8 @@ func (vm *VM) dispatchMethodCall(instruction Instruction, ip int, callTypeArgs [
 		if literalArgs != nil && function.NativeTyped != nil {
 			vm.literalHandoff = literalArgs
 			defer func() { vm.literalHandoff = nil }()
+		} else if literalArgs != nil {
+			vm.typeValueCallLiterals(function, args, nil, literalArgs)
 		}
 		result, err := vm.callCallable(function, args)
 		if err != nil {
@@ -533,6 +623,21 @@ func (vm *VM) dispatchMethodCall(instruction Instruction, ip int, callTypeArgs [
 	if overloaded, ok := receiver.(runtime.OverloadedFunction); ok {
 		if nameValue.Value != "__invoke" {
 			return 0, vm.runtimeError(instruction, "%s", native.UnknownMethodError("func", nameValue.Value).Error())
+		}
+		if literalArgs != nil && len(overloaded.Callables) == 0 && len(overloaded.TypeArguments) == 0 && len(overloaded.Indices) > 0 {
+			if overloaded.Module == vm.moduleName {
+				vm.pendingLiteralArgs = literalArgs
+				vm.applyPendingLiterals(overloaded.Name, overloaded.Indices, args, 0, nil)
+			} else if vm.moduleLoader != nil {
+				vm.literalHandoff = literalArgs
+				result, err := vm.moduleLoader.CallModuleOverloaded(overloaded.Module, overloaded.Indices, overloaded.Name, vm.wrapStatefulNativeArgs("", "", args), vm)
+				vm.literalHandoff = nil
+				if err != nil {
+					return vm.propagateModuleError(instruction, ip, err)
+				}
+				vm.push(result)
+				return ip, nil
+			}
 		}
 		result, err := vm.callCallable(overloaded, args)
 		if err != nil {
@@ -565,7 +670,12 @@ func (vm *VM) dispatchMethodCall(instruction Instruction, ip int, callTypeArgs [
 				return 0, vm.runtimeError(instruction, "bytecode module loader is not configured")
 			}
 			vm.literalHandoff = literalArgs
-			result, err := vm.moduleLoader.CallModuleMethod(instance.Class.Module, instance.Class.Name, nameValue.Value, instance, vm.wrapStatefulNativeArgs("", "", args), vm)
+			callArgs := vm.wrapOwnedCallArgs(args)
+			if literalArgs != nil && len(args) > 0 && &callArgs[0] == &args[0] {
+				// Literal typing rewrites arguments in place; the __call fallback below needs the originals.
+				callArgs = append([]runtime.Value(nil), args...)
+			}
+			result, err := vm.moduleLoader.CallModuleMethod(instance.Class.Module, instance.Class.Name, nameValue.Value, instance, callArgs, vm)
 			vm.literalHandoff = nil
 			if err != nil {
 				var notFound *runtime.MethodNotFoundError
@@ -573,7 +683,7 @@ func (vm *VM) dispatchMethodCall(instruction Instruction, ip int, callTypeArgs [
 					if vm.hasForeignMagic(instance, "__call") {
 						return vm.callForeignMagic(instruction, ip, instance, "__call", []runtime.Value{runtime.String{Value: nameValue.Value}, &runtime.List{Elements: args}}, nil)
 					}
-					return vm.throwTyped(instruction, ip, "RuntimeError", fmt.Sprintf("unknown method %s.%s", notFound.Class, notFound.Method))
+					return vm.throwTyped(instruction, ip, "RuntimeError", vm.missingMemberMessage(instance, nameValue.Value, fmt.Sprintf("unknown method %s.%s", notFound.Class, notFound.Method), false))
 				}
 				return vm.propagateModuleError(instruction, ip, err)
 			}
@@ -587,14 +697,6 @@ func (vm *VM) dispatchMethodCall(instruction Instruction, ip int, callTypeArgs [
 		loweredName := vm.lowerConstantName(nameIndex, nameValue.Value)
 		indices, ok := vm.lookupMethodLower(classInfo, loweredName)
 		if !ok {
-			if fallbackIndices, ok := vm.lookupMethodLower(classInfo, "__call"); ok {
-				functionIndex, err := vm.selectRuntimeFunction(instruction, "__call", fallbackIndices, []runtime.Value{runtime.String{Value: nameValue.Value}, &runtime.List{Elements: args}}, 1)
-				if err != nil {
-					return 0, err
-				}
-				callArgs := []runtime.Value{instance, runtime.String{Value: nameValue.Value}, &runtime.List{Elements: args}}
-				return vm.startPrevalidatedFunction(instruction, ip, &vm.curMod.Chunk.Functions[functionIndex], callArgs, nil)
-			}
 			if result, handled, err := vm.callBuiltinParentMethod(classInfo, instance, nameValue.Value, args); handled {
 				if err != nil {
 					/* preserve the TestSkip class so the runner records a
@@ -607,6 +709,9 @@ func (vm *VM) dispatchMethodCall(instruction Instruction, ip int, callTypeArgs [
 				}
 				vm.push(result)
 				return ip, nil
+			}
+			if nextIP, err, handled := vm.callInterfaceDefault(instruction, ip, instance, loweredName, args, literalArgs); handled {
+				return nextIP, err
 			}
 			// Cross-module parent: the method may live in the parent's
 			// own chunk (e.g. `class B extends mod.A` then `b.foo()`).
@@ -627,15 +732,27 @@ func (vm *VM) dispatchMethodCall(instruction Instruction, ip int, callTypeArgs [
 					}
 				}
 			}
-			if nextIP, err, handled := vm.callInterfaceDefault(instruction, ip, instance, loweredName, args); handled {
-				return nextIP, err
+			if fallbackIndices, ok := vm.lookupMethodLower(classInfo, "__call"); ok {
+				functionIndex, err := vm.selectRuntimeFunction(instruction, plainOverload("__call"), fallbackIndices, []runtime.Value{runtime.String{Value: nameValue.Value}, &runtime.List{Elements: args}}, 1)
+				if err != nil {
+					return 0, err
+				}
+				callArgs := []runtime.Value{instance, runtime.String{Value: nameValue.Value}, &runtime.List{Elements: args}}
+				return vm.startPrevalidatedFunction(instruction, ip, &vm.curMod.Chunk.Functions[functionIndex], callArgs, nil)
 			}
 			if vm.inheritsAcrossModules(classInfo) && vm.hasForeignMagic(instance, "__call") {
 				return vm.callForeignMagic(instruction, ip, instance, "__call", []runtime.Value{runtime.String{Value: nameValue.Value}, &runtime.List{Elements: args}}, nil)
 			}
-			return vm.throwTyped(instruction, ip, "RuntimeError", fmt.Sprintf("unknown method %s.%s", instance.Class.Name, nameValue.Value))
+			return vm.throwTyped(instruction, ip, "RuntimeError", vm.missingMemberMessage(instance, nameValue.Value, fmt.Sprintf("unknown method %s.%s", instance.Class.Name, nameValue.Value), false))
 		}
-		functionIndex, err := vm.selectRuntimeFunctionLiterals(instruction, nameValue.Value, indices, args, 1, literalArgs, instance.TypeBindings, callTypeArgs)
+		if result, err, foreign := vm.callForeignOverload(instruction, classInfo, indices, instance, nameValue.Value, args, literalArgs); foreign {
+			if err != nil {
+				return vm.propagateModuleError(instruction, ip, err)
+			}
+			vm.push(result)
+			return ip, nil
+		}
+		functionIndex, err := vm.selectRuntimeFunctionLiterals(instruction, receiverOverload(instance, nameValue.Value), indices, args, 1, literalArgs, instance.TypeBindings, callTypeArgs)
 		if err != nil {
 			return 0, err
 		}
@@ -647,7 +764,7 @@ func (vm *VM) dispatchMethodCall(instruction Instruction, ip int, callTypeArgs [
 		}
 		if decorated, ok := vm.decoratedFuncs[functionIndex]; ok {
 			if vm.curMod.Chunk.Functions[functionIndex].Async && !vm.syncMode {
-				vm.push(vm.startAsyncCallableWithForwardThis(decorated, args, instance))
+				vm.push(vm.startDecoratedAsync(decorated, args, instance, functionIndex, vm.curMod.Chunk.Functions[functionIndex].Name))
 				return ip, nil
 			}
 			result, err := vm.callDecoratedMethod(functionIndex, decorated, args, instance)
@@ -671,7 +788,7 @@ func (vm *VM) dispatchMethodCall(instruction Instruction, ip int, callTypeArgs [
 			return 0, err
 		}
 		if len(vm.frames) > depth {
-			vm.inheritInstanceTypeBindings(instance)
+			vm.inheritTypeBindings(vm.instanceBindingsFor(&vm.curMod.Chunk.Functions[functionIndex], instance))
 		}
 		return nextIP, nil
 	}
@@ -866,7 +983,7 @@ func (vm *VM) dispatchMethodCall(instruction Instruction, ip int, callTypeArgs [
 		return ip, nil
 	}
 	if module, ok := receiver.(*runtime.Module); ok {
-		value, ok := module.Exports[nameValue.Value]
+		value, ok := vm.moduleExport(module, nameValue.Value)
 		if !ok {
 			if module.Canonical != "" && vm.statefulNative != nil {
 				result, err := vm.statefulNative.CallBuiltin(module.Canonical, nameValue.Value, vm.wrapStatefulNativeArgs(module.Canonical, nameValue.Value, args), nil)
@@ -892,7 +1009,7 @@ func (vm *VM) dispatchMethodCall(instruction Instruction, ip int, callTypeArgs [
 				return ip, nil
 			}
 			vm.literalHandoff = literalArgs
-			result, err := vm.moduleLoader.CallModuleFunction(function, vm.wrapStatefulNativeArgs("", "", args), vm)
+			result, err := vm.moduleLoader.CallModuleFunction(function, vm.wrapOwnedCallArgs(args), vm)
 			vm.literalHandoff = nil
 			if err != nil {
 				return vm.propagateModuleError(instruction, ip, err)
@@ -935,7 +1052,7 @@ func (vm *VM) dispatchMethodCall(instruction Instruction, ip int, callTypeArgs [
 				return 0, vm.runtimeError(instruction, "bytecode module loader is not configured")
 			}
 			vm.literalHandoff = literalArgs
-			result, err := vm.moduleLoader.ConstructModuleClass(class, vm.wrapStatefulNativeArgs("", "", args), callTypeArgs, vm)
+			result, err := vm.moduleLoader.ConstructModuleClass(class, vm.wrapOwnedCallArgs(args), callTypeArgs, vm)
 			vm.literalHandoff = nil
 			if err != nil {
 				return vm.propagateModuleError(instruction, ip, err)
@@ -957,6 +1074,9 @@ func (vm *VM) dispatchMethodCall(instruction Instruction, ip int, callTypeArgs [
 		function = vm.bindCallTypeArgs(function, callTypeArgs)
 		if nameValue.Value != "__invoke" {
 			return 0, vm.runtimeError(instruction, "%s", native.UnknownMethodError("func", nameValue.Value).Error())
+		}
+		if literalArgs != nil {
+			vm.typeValueCallLiterals(function, args, nil, literalArgs)
 		}
 		result, err := vm.callCallable(function, args)
 		if err != nil {
@@ -1015,10 +1135,16 @@ func (vm *VM) dispatchMethodCall(instruction Instruction, ip int, callTypeArgs [
 			return 0, vm.runtimeError(instruction, "unknown class %s", class.Name)
 		}
 		indices, ok := vm.lookupStaticMethod(classInfo, nameValue.Value)
+		if !ok || vm.hasForeignAncestor(classInfo) {
+			if index, found := vm.classIndex[strings.ToLower(classInfo.Name)]; found && int(index) < len(vm.curMod.Chunk.Classes) && vm.curMod.Chunk.Classes[index].Name == classInfo.Name {
+				vm.pendingCallTypeArgs = callTypeArgs
+				return vm.callStaticMethodWithArgs(instruction, ip, int64(index), nameValue.Value, args)
+			}
+		}
 		if !ok {
 			return 0, vm.runtimeError(instruction, "unknown static method %s.%s", class.Name, nameValue.Value)
 		}
-		functionIndex, err := vm.selectRuntimeFunctionWith(instruction, nameValue.Value, indices, args, 0, nil, callTypeArgs)
+		functionIndex, err := vm.selectRuntimeFunctionWith(instruction, staticOverload(class.Name, nameValue.Value), indices, args, 0, nil, callTypeArgs)
 		if err != nil {
 			return 0, err
 		}
@@ -1028,10 +1154,10 @@ func (vm *VM) dispatchMethodCall(instruction Instruction, ip int, callTypeArgs [
 		vm.pendingTypeBindings = vm.explicitTypeArgBindings(&vm.curMod.Chunk.Functions[functionIndex], callTypeArgs)
 		if decorated, ok := vm.decoratedFuncs[functionIndex]; ok {
 			if vm.curMod.Chunk.Functions[functionIndex].Async && !vm.syncMode {
-				vm.push(vm.startAsyncCallable(decorated, args))
+				vm.push(vm.startDecoratedAsync(decorated, args, nil, functionIndex, vm.curMod.Chunk.Functions[functionIndex].Name))
 				return ip, nil
 			}
-			result, err := vm.callCallable(decorated, args)
+			result, err := vm.callDecoratedInline(decorated, args, vm.curMod.Chunk.Functions[functionIndex].Async)
 			if err != nil {
 				return vm.propagateDecoratedCallbackError(instruction, ip, err, vm.curMod.Chunk.Functions[functionIndex].Name)
 			}
@@ -1066,10 +1192,10 @@ func (vm *VM) dispatchMethodCall(instruction Instruction, ip int, callTypeArgs [
 			return ip, nil
 		}
 		if literalArgs != nil && int(closure.FunctionIndex) >= 0 && int(closure.FunctionIndex) < len(vm.curMod.Chunk.Functions) {
-			vm.typeLiteralArgs(vm.curMod.Chunk.Functions[closure.FunctionIndex], args, len(closure.Upvalues), literalArgs, nil)
+			vm.typeLiteralArgs(&vm.curMod.Chunk.Functions[closure.FunctionIndex], args, len(closure.Upvalues), literalArgs, nil)
 		}
 		// An async function invoked as a value/callback yields a Task, matching the evaluator and the direct-call path.
-		if !vm.syncMode && int(closure.FunctionIndex) >= 0 && int(closure.FunctionIndex) < len(vm.curMod.Chunk.Functions) && vm.curMod.Chunk.Functions[closure.FunctionIndex].Async {
+		if !vm.syncMode && !closure.AsyncInline && int(closure.FunctionIndex) >= 0 && int(closure.FunctionIndex) < len(vm.curMod.Chunk.Functions) && vm.curMod.Chunk.Functions[closure.FunctionIndex].Async {
 			vm.push(vm.startAsyncCallable(closure, args))
 			return ip, nil
 		}
@@ -1098,11 +1224,19 @@ func (vm *VM) dispatchMethodCall(instruction Instruction, ip int, callTypeArgs [
 	if variant, ok := receiver.(runtime.EnumVariant); ok {
 		indices, ok := variant.Enum.MethodIndices[strings.ToLower(nameValue.Value)]
 		if !ok || len(indices) == 0 {
+			if method, found := vm.resolveEnumMethod(variant.Enum, strings.ToLower(nameValue.Value)); found {
+				result, err := vm.callEnumMethod(variant, method, nameValue.Value, args, nil, vm)
+				if err != nil {
+					return vm.propagateModuleError(instruction, ip, err)
+				}
+				vm.push(result)
+				return ip, nil
+			}
 			return vm.throwTyped(instruction, ip, "RuntimeError", fmt.Sprintf("unknown method %s.%s", variant.Enum.Name, nameValue.Value))
 		}
 		// A foreign enum's method index resolves against its home chunk, not
 		// this one; route through the module loader.
-		if variant.Enum.Module != "" && variant.Enum.Module != vm.moduleName {
+		if variant.Enum.Module != vm.moduleName {
 			if vm.moduleLoader == nil {
 				return 0, vm.runtimeError(instruction, "bytecode module loader is not configured")
 			}
@@ -1119,9 +1253,16 @@ func (vm *VM) dispatchMethodCall(instruction Instruction, ip int, callTypeArgs [
 			vm.push(result)
 			return ip, nil
 		}
-		functionIndex, err := vm.selectRuntimeFunction(instruction, nameValue.Value, indices, args, 1)
+		functionIndex, err := vm.selectRuntimeFunction(instruction, plainOverload(nameValue.Value), indices, args, 1)
 		if err != nil {
 			return 0, err
+		}
+		if result, handled, err := vm.callDecoratedEnumMethod(functionIndex, variant, args); handled {
+			if err != nil {
+				return vm.propagateDecoratedCallbackError(instruction, ip, err, vm.curMod.Chunk.Functions[functionIndex].Name)
+			}
+			vm.push(result)
+			return ip, nil
 		}
 		if task, ok := vm.startAsyncMethod(functionIndex, slots); ok {
 			vm.push(task)
@@ -1375,12 +1516,43 @@ func (vm *VM) methodCallNamed(instruction Instruction, ip int) (int, error) {
 	}
 	if literalArgs != nil {
 		vm.typeNamedLiteralArgs(receiver, nameValue.Value, args, names, literalArgs)
-		if crossModuleReceiver(receiver, vm.moduleName) {
+		if crossModuleReceiver(receiver, vm.moduleName) || vm.inheritsMemberAcrossModules(receiver, nameValue.Value) {
 			vm.literalHandoff = literalArgs
 			defer func() { vm.literalHandoff = nil }()
 		}
 	}
 	return vm.dispatchNamedCall(instruction, ip, receiver, nameValue.Value, args, names)
+}
+
+// inheritsMemberAcrossModules reports a local class or instance whose member name is not declared locally, so a foreign ancestor or interface default binds it.
+func (vm *VM) inheritsMemberAcrossModules(receiver runtime.Value, name string) bool {
+	switch r := receiver.(type) {
+	case *runtime.Instance:
+		if r.Class == nil || r.Class.Module != vm.moduleName {
+			return false
+		}
+		classInfo, ok := vm.classInfo(r.Class.Name)
+		if !ok {
+			return false
+		}
+		_, local := vm.lookupMethod(classInfo, name)
+		if local {
+			return false
+		}
+		_, isDefault := vm.lookupInterfaceFallback(classInfo.Name, strings.ToLower(name))
+		return isDefault || vm.hasForeignAncestor(classInfo)
+	case runtime.BytecodeClass:
+		if r.Module != vm.moduleName {
+			return false
+		}
+		classInfo, ok := vm.classInfo(r.Name)
+		if !ok {
+			return false
+		}
+		_, local := vm.lookupStaticMethod(classInfo, name)
+		return !local && vm.hasForeignAncestor(classInfo)
+	}
+	return false
 }
 
 // crossModuleReceiver reports a named-call receiver whose candidates live in another module's chunk.
@@ -1394,6 +1566,10 @@ func crossModuleReceiver(receiver runtime.Value, module string) bool {
 		return r.Module != module
 	case runtime.BytecodeFunction:
 		return r.Module != module
+	case runtime.Function:
+		return r.NativeTyped != nil
+	case runtime.OverloadedFunction:
+		return len(r.Indices) > 0
 	case *runtime.Module:
 		return !native.IsNativeModule(r.Canonical)
 	}
@@ -1411,7 +1587,7 @@ func (vm *VM) OrderNamedArgs(index int64, paramOffset int, args []runtime.Value,
 		return nil, fmt.Errorf("function index %d out of range", index)
 	}
 	vm.takeNamedLiterals([]int64{index}, paramOffset, args, names)
-	ordered, err := vm.orderRuntimeArguments(Instruction{}, vm.curMod.Chunk.Functions[index], args, names, paramOffset)
+	ordered, err := vm.orderRuntimeArguments(Instruction{}, &vm.curMod.Chunk.Functions[index], args, names, paramOffset)
 	// The caller reports a binding fault at its own call site.
 	var fault *vmRuntimeError
 	if errors.As(err, &fault) {
@@ -1463,6 +1639,10 @@ func bindCatalogNamedArgs(receiver runtime.Value, method string, args []runtime.
 }
 
 func (vm *VM) dispatchNamedCall(instruction Instruction, ip int, receiver runtime.Value, methodName string, args []runtime.Value, names []string) (int, error) {
+	if _, isNull := receiver.(runtime.Null); isNull && methodName != "__invoke" {
+		vm.pendingCallTypeArgs = nil
+		return vm.throwTyped(instruction, ip, "RuntimeError", native.NullReceiverError(methodName).Error())
+	}
 	if ordered, ok, err := bindCatalogNamedArgs(receiver, methodName, args, names); ok {
 		vm.pendingCallTypeArgs = nil
 		if err != nil {
@@ -1495,6 +1675,23 @@ func (vm *VM) dispatchNamedCall(instruction Instruction, ip int, receiver runtim
 			return 0, vm.runtimeError(instruction, "%s", err.Error())
 		}
 		result, err := vm.callCallable(selected, ordered)
+		if err != nil {
+			return vm.propagateModuleError(instruction, ip, err)
+		}
+		vm.push(result)
+		return ip, nil
+	}
+	if set, ok := receiver.(runtime.OverloadedFunction); ok && len(set.Indices) > 0 && methodName == "__invoke" {
+		var result runtime.Value
+		var err error
+		if set.Module != vm.moduleName && vm.moduleLoader != nil {
+			result, err = vm.moduleLoader.CallModuleOverloadedNamed(set.Module, set.Indices, set.Name, args, names, vm)
+		} else {
+			literals := vm.literalHandoff
+			vm.literalHandoff = nil
+			vm.typeNamedLiterals(set.Indices, 0, args, names, literals)
+			result, err = vm.CallOverloadedFastNamed(set.Indices, set.Name, args, names, vm, callTypeArgs)
+		}
 		if err != nil {
 			return vm.propagateModuleError(instruction, ip, err)
 		}
@@ -1546,7 +1743,7 @@ func (vm *VM) dispatchNamedCall(instruction Instruction, ip int, receiver runtim
 			return 0, vm.runtimeError(instruction, "function index out of range")
 		}
 		function := vm.curMod.Chunk.Functions[bytecodeFunction.Index]
-		ordered, err := vm.orderRuntimeArguments(instruction, function, args, names, 0)
+		ordered, err := vm.orderRuntimeArguments(instruction, &function, args, names, 0)
 		if err != nil {
 			return 0, err
 		}
@@ -1581,7 +1778,7 @@ func (vm *VM) dispatchNamedCall(instruction Instruction, ip int, receiver runtim
 		}
 		function := vm.curMod.Chunk.Functions[closure.FunctionIndex]
 		paramOffset := int(function.UpvalueCount)
-		ordered, err := vm.orderRuntimeArguments(instruction, function, args, names, paramOffset)
+		ordered, err := vm.orderRuntimeArguments(instruction, &function, args, names, paramOffset)
 		if err != nil {
 			return 0, err
 		}
@@ -1645,6 +1842,18 @@ func (vm *VM) dispatchNamedCall(instruction Instruction, ip int, receiver runtim
 		vm.push(result)
 		return ip, nil
 	}
+	if variant, ok := receiver.(runtime.EnumVariant); ok && methodName != "__invoke" {
+		method, found := vm.resolveEnumMethod(variant.Enum, strings.ToLower(methodName))
+		if !found {
+			return vm.throwTyped(instruction, ip, "RuntimeError", fmt.Sprintf("unknown method %s.%s", variant.Enum.Name, methodName))
+		}
+		result, err := vm.callEnumMethod(variant, method, methodName, args, names, vm)
+		if err != nil {
+			return vm.propagateModuleError(instruction, ip, err)
+		}
+		vm.push(result)
+		return ip, nil
+	}
 	instance, ok := receiver.(*runtime.Instance)
 	if !ok {
 		// Generic callables (reflect targets, native-wrapped functions):
@@ -1680,7 +1889,13 @@ func (vm *VM) dispatchNamedCall(instruction Instruction, ip int, receiver runtim
 			}
 			// A bridge wrapper over a home-chunk function binds names against the real signature, engaging a default for an omitted middle parameter that positional ordering cannot express.
 			if bridged, isFn := receiver.(runtime.Function); isFn && bridged.NativeNamed != nil {
-				result, cerr := bridged.NativeNamed(nil, args, names)
+				var result runtime.Value
+				var cerr error
+				if bridged.NativeTyped != nil {
+					result, cerr = bridged.NativeTyped(vm, args, names, callTypeArgs)
+				} else {
+					result, cerr = bridged.NativeNamed(nil, args, names)
+				}
 				if cerr != nil {
 					return vm.propagateModuleError(instruction, ip, cerr)
 				}
@@ -1707,6 +1922,10 @@ func (vm *VM) dispatchNamedCall(instruction Instruction, ip int, receiver runtim
 		// Bind names in the home chunk so declared defaults engage, including for an omitted middle parameter that positional ordering cannot express.
 		result, cerr := vm.moduleLoader.CallModuleMethodNamed(instance.Class.Module, instance.Class.Name, methodName, instance, args, names, vm)
 		if cerr != nil {
+			var notFound *runtime.MethodNotFoundError
+			if errors.As(cerr, &notFound) && native.HasNames(names) && vm.hasForeignMagic(instance, "__call") {
+				return vm.throwTyped(instruction, ip, "RuntimeError", native.MagicCallNamedArgsError(instance.Class.Name, methodName, "__call").Error())
+			}
 			return vm.propagateModuleError(instruction, ip, cerr)
 		}
 		vm.push(result)
@@ -1718,6 +1937,13 @@ func (vm *VM) dispatchNamedCall(instruction Instruction, ip int, receiver runtim
 	}
 	indices, ok := vm.lookupMethod(classInfo, methodName)
 	if !ok {
+		if result, handled, cerr := vm.callInterfaceDefaultAs(classInfo.Name, instance, methodName, args, names); handled {
+			if cerr != nil {
+				return vm.propagateModuleError(instruction, ip, cerr)
+			}
+			vm.push(result)
+			return ip, nil
+		}
 		if module, parentClass, mok := vm.crossModuleBoundary(classInfo); mok && vm.moduleLoader != nil {
 			if _, lerr := vm.moduleLoader.LoadModule(module, module); lerr == nil {
 				result, cerr := vm.moduleLoader.CallParentInModuleNamed(module, parentClass, methodName, instance, args, names, vm)
@@ -1731,10 +1957,20 @@ func (vm *VM) dispatchNamedCall(instruction Instruction, ip int, receiver runtim
 				}
 			}
 		}
-		return vm.throwTyped(instruction, ip, "RuntimeError", fmt.Sprintf("unknown method %s.%s", instance.Class.Name, methodName))
+		if native.HasNames(names) && len(vm.OverloadSignatures(classInfo.Name, "__call", false)) > 0 {
+			return vm.throwTyped(instruction, ip, "RuntimeError", native.MagicCallNamedArgsError(instance.Class.Name, methodName, "__call").Error())
+		}
+		return vm.throwTyped(instruction, ip, "RuntimeError", vm.missingMemberMessage(instance, methodName, fmt.Sprintf("unknown method %s.%s", instance.Class.Name, methodName), false))
 	}
-	functionIndex, ordered, err := vm.selectRuntimeNamedFunction(instruction, methodName, indices, args, names, 1, callTypeArgs)
+	functionIndex, ordered, err := vm.selectRuntimeNamedFunction(instruction, receiverOverload(instance, methodName), indices, args, names, 1, callTypeArgs)
 	if err != nil {
+		if result, ferr, foreign := vm.callForeignNamedOverload(classInfo, instance, methodName, args, names); foreign {
+			if ferr != nil {
+				return vm.propagateModuleError(instruction, ip, ferr)
+			}
+			vm.push(result)
+			return ip, nil
+		}
 		return 0, err
 	}
 	if err := vm.ensureCallableDecorators(); err != nil {
@@ -1745,7 +1981,7 @@ func (vm *VM) dispatchNamedCall(instruction Instruction, ip int, receiver runtim
 	}
 	if decorated, ok := vm.decoratedFuncs[functionIndex]; ok {
 		if vm.curMod.Chunk.Functions[functionIndex].Async && !vm.syncMode {
-			vm.push(vm.startAsyncCallableWithForwardThis(decorated, ordered, instance))
+			vm.push(vm.startDecoratedAsync(decorated, ordered, instance, functionIndex, vm.curMod.Chunk.Functions[functionIndex].Name))
 			return ip, nil
 		}
 		result, err := vm.callDecoratedMethod(functionIndex, decorated, ordered, instance)
@@ -1770,13 +2006,13 @@ func (vm *VM) dispatchNamedCall(instruction Instruction, ip int, receiver runtim
 		return 0, err
 	}
 	if len(vm.frames) > depth {
-		vm.inheritInstanceTypeBindings(instance)
+		vm.inheritTypeBindings(vm.instanceBindingsFor(&vm.curMod.Chunk.Functions[functionIndex], instance))
 	}
 	return nextIP, nil
 }
 
-func (vm *VM) callBuiltinParentMethod(classInfo ClassInfo, instance *runtime.Instance, name string, args []runtime.Value) (runtime.Value, bool, error) {
-	if !vm.hasTestAncestor(classInfo) {
+func (vm *VM) callBuiltinParentMethod(classInfo *ClassInfo, instance *runtime.Instance, name string, args []runtime.Value) (runtime.Value, bool, error) {
+	if !isBuiltinTestMethod(name) || !vm.hasTestAncestor(classInfo) {
 		return nil, false, nil
 	}
 	if strings.EqualFold(name, "assertThrows") {
@@ -1788,4 +2024,8 @@ func (vm *VM) callBuiltinParentMethod(classInfo ClassInfo, instance *runtime.Ins
 		return value, true, err
 	}
 	return runtime.RunTestAssertion(name, args)
+}
+
+func isBuiltinTestMethod(name string) bool {
+	return strings.EqualFold(name, "assertThrows") || strings.EqualFold(name, "assertThrowsOf") || runtime.IsTestAssertionName(name)
 }

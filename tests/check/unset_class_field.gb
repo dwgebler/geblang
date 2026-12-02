@@ -1,0 +1,21 @@
+/**
+ * @category Tests
+ * @summary geblang check --strict MUST warn about a non-nullable class-typed
+ *          field with no initialiser that its constructor does not assign.
+ */
+import io;
+
+class Leaf {
+    int v = 1;
+}
+
+class Tree {
+    Leaf leaf;
+    int size;
+
+    func Tree(int size) {
+        this.size = size;
+    }
+}
+
+io.println(Tree(1).leaf);

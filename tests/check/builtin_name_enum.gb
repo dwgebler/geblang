@@ -1,0 +1,5 @@
+/**
+ * @category Tests
+ * @summary geblang check MUST reject an enum named after a built-in type.
+ */
+enum decimal { Small, Large }

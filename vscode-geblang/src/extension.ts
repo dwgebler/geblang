@@ -10,7 +10,7 @@ import {
     TransportKind,
 } from 'vscode-languageclient/node';
 import { activateGebweb } from './gebweb';
-import { buildInvocation, resolveExecutablePath, toWslPath, usesWsl } from './execution';
+import { buildInvocation, resolveExecutablePath, serverHostError, toWslPath, usesWsl } from './execution';
 
 let client: LanguageClient | undefined;
 let lspProcess: cp.ChildProcess | undefined;
@@ -70,6 +70,11 @@ function spawnArgs(subcommand: string, overrideExecutable?: string): { command: 
 function spawnTcpServer(command: string, args: string[]): Promise<{ host: string; port: number; childProcess: cp.ChildProcess }> {
     return new Promise((resolve, reject) => {
         const serverHost = vscode.workspace.getConfiguration('geblang').get<string>('serverHost', '127.0.0.1');
+        const hostError = serverHostError(serverHost);
+        if (hostError) {
+            reject(new Error(hostError));
+            return;
+        }
         const childProcess = cp.spawn(command, [...args, '--tcp', '--host', serverHost], { stdio: ['ignore', 'pipe', 'pipe'] });
         let buf = '';
         childProcess.stdout!.on('data', (chunk: Buffer) => {
@@ -674,6 +679,11 @@ class GeblangDebugAdapterFactory implements vscode.DebugAdapterDescriptorFactory
         const exe = resolveExecutablePath(config.geblangPath || geblangExecutablePath());
         const { command, args } = spawnArgs('dap', config.geblangPath);
         if (shouldUseWsl(exe)) {
+            const hostError = serverHostError(vscode.workspace.getConfiguration('geblang').get<string>('serverHost', '127.0.0.1'));
+            if (hostError) {
+                vscode.window.showErrorMessage(`Geblang: debug adapter not started - ${hostError}`);
+                throw new Error(hostError);
+            }
             const { host, port } = await spawnTcpServer(command, args);
             return new vscode.DebugAdapterServer(port, host);
         }

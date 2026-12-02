@@ -1,0 +1,47 @@
+import io;
+
+class Animal {}
+
+class Dog extends Animal {}
+
+class Cat extends Animal {}
+
+func countAnimals(list<Animal> animals): int {
+    return animals.length();
+}
+
+func sumInts(list<int> values): int {
+    int total = 0;
+    for (value in values) {
+        total += value;
+    }
+    return total;
+}
+
+list<Dog> dogs = [Dog()];
+list<Animal> animals = dogs;
+animals.push(Dog());
+io.println(countAnimals(dogs));
+try {
+    animals.push(Cat());
+} catch (TypeError error) {
+    io.println("The backing list still requires Dogs.");
+}
+
+list<any> dynamic = [1, 2];
+io.println(sumInts(dynamic));
+dynamic.push("three");
+try {
+    sumInts(dynamic);
+} catch (TypeError error) {
+    io.println("Dynamic contents are validated at each specific boundary.");
+}
+
+let inner = [1];
+list<list<int>> nested = [inner];
+try {
+    any alias = inner;
+    alias.push("wrong");
+} catch (TypeError error) {
+    io.println("Nested aliases keep their backing type.");
+}

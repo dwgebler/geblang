@@ -261,8 +261,8 @@ Key `Request` accessors: `req.method`, `req.path`, `req.query("k")`,
 
 The request body is automatically capped at a configurable size
 (`maxBodyBytes`). Enable debug mode during development with the `debug: true`
-server option or `GEBLANG_DEBUG=1` so handler panics return a stack trace to
-the client.
+server option so handler panics return a stack trace to the client.
+`GEBLANG_DEBUG=1` only adds the trace to the server log.
 
 For graceful shutdown:
 

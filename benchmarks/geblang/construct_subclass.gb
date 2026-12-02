@@ -1,0 +1,31 @@
+import io;
+import sys;
+
+class Shape {
+    string name;
+    int sides = 0;
+
+    func Shape(string name) {
+        this.name = name;
+    }
+}
+
+class Square extends Shape {
+    int size;
+
+    func Square(int size) {
+        parent("square");
+        this.sides = 4;
+        this.size = size;
+    }
+}
+
+let args = sys.args();
+int n = args.length() > 0 ? args[0].toInt() : 500000;
+
+int total = 0;
+for (int i = 0; i < n; i++) {
+    let s = Square(i);
+    total = total + s.sides;
+}
+io.println(total);

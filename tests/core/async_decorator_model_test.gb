@@ -1,0 +1,193 @@
+/**
+ * @title A decorated async callable is one Task
+ * @summary Calling a decorated async function, method, static method, nested
+ *          function or method value returns one Task resolving to the
+ *          wrapper's result; inside the wrapper next(x) gives the original
+ *          body's plain value.
+ */
+import test;
+import reflect;
+
+func plus(any next): any { return func(int x): any { return next(x) + 1; }; }
+
+func times(any next): any { return func(int x): any { return next(x) * 10; }; }
+
+func five(any next): any { return func(int x): any { return 5; }; }
+
+func same(any next): any { return next; }
+
+func asyncPlain(any next): any { return async func(int x): any { return next(x) + 100; }; }
+
+func asyncAwaiting(any next): any { return async func(int x): any { return (await next(x)) + 200; }; }
+
+func generatorWrap(any next): any { return func(int x): any { yield next(x); }; }
+
+func kind(any next): any { return func(int x): any { return typeof(next(x)); }; }
+
+async func tripled(int x): int { return x * 3; }
+
+func taskReturning(any next): any { return func(int x): any { return tripled(next(x)); }; }
+
+class Counter {
+    int base = 10;
+
+    @plus
+    async func m(int x): int { return x + this.base; }
+
+    @five
+    async func f5(int x): int { return x; }
+
+    @plus
+    static async func st(int x): int { return x + 1000; }
+
+    @generatorWrap
+    async func g(int x): int { return x + this.base; }
+
+    @asyncPlain
+    async func ap(int x): int { return x + this.base; }
+
+    @plus
+    async func boom(int x): int { throw ValueError("bad ${x}"); }
+
+    async func plain(int x): int { return x + this.base; }
+}
+
+class Child extends Counter {
+    func Child() { this.base = 50; }
+}
+
+@plus
+@times
+async func stacked(int x): int { return x; }
+
+@same
+async func identity(int x): int { return x + 7; }
+
+@asyncAwaiting
+async func awaiting(int x): int { return x; }
+
+@taskReturning
+async func viaTask(int x): int { return x + 1; }
+
+@kind
+async func seen(int x): int { return x; }
+
+@plus
+async func top(int x): int { return x; }
+
+func nested(int x): any {
+    @plus
+    async func n(int y): int { return y * 2; }
+
+    return n(x);
+}
+
+func nestedKind(int x): any {
+    @kind
+    async func n(int y): int { return y; }
+
+    return n(x);
+}
+
+func spread(any next): any { return func(any ...a): any { return next(...a) + 1; }; }
+
+@spread
+async func pair(int x): int { return x; }
+
+@spread
+async func pair(int x, int y): int { return x + y; }
+
+async func inTask(Child c): int { return await c.m(5) + await stacked(1); }
+
+class AsyncDecoratorModelTest extends test.Test {
+    @test
+    func wrapperArithmeticOnNext(): void {
+        this.assertEquals("Task", typeof(top(1)));
+        this.assertEquals(2, await top(1));
+        this.assertEquals(21, await stacked(2));
+        this.assertEquals("int", await seen(1));
+    }
+
+    @test
+    func wrapperValueWithoutNext(): void {
+        let c = Child();
+        this.assertEquals("Task", typeof(c.f5(1)));
+        this.assertEquals(5, await c.f5(1));
+    }
+
+    @test
+    func methodsAndStatics(): void {
+        let c = Child();
+        this.assertEquals("Task", typeof(c.m(1)));
+        this.assertEquals(52, await c.m(1));
+        this.assertEquals(12, await Counter().m(1));
+        this.assertEquals("Task", typeof(Counter.st(1)));
+        this.assertEquals(1002, await Counter.st(1));
+        this.assertEquals(59, await c.plain(9));
+    }
+
+    @test
+    func asyncWrappers(): void {
+        this.assertEquals(151, await Child().ap(1));
+        this.assertEquals(201, await awaiting(1));
+    }
+
+    @test
+    func identityAndTaskReturningWrappers(): void {
+        this.assertEquals("Task", typeof(identity(1)));
+        this.assertEquals(8, await identity(1));
+        this.assertEquals(6, await viaTask(1));
+    }
+
+    @test
+    func generatorWrapperGivesTask(): void {
+        let c = Child();
+        this.assertEquals("Task", typeof(c.g(1)));
+        this.assertEquals("generator", typeof(await c.g(1)));
+    }
+
+    @test
+    func nestedFunctions(): void {
+        this.assertEquals("Task", typeof(nested(3)));
+        this.assertEquals(7, await nested(3));
+        this.assertEquals("int", await nestedKind(3));
+    }
+
+    @test
+    func methodValues(): void {
+        let c = Child();
+        let mv = c.m;
+        let sv = Counter.st;
+        let rm = reflect.method(c, "m");
+        let ru = reflect.method(Counter, "m");
+        this.assertEquals("Task", typeof(mv(2)));
+        this.assertEquals(53, await mv(2));
+        this.assertEquals(1003, await sv(2));
+        this.assertEquals("Task", typeof(rm(3)));
+        this.assertEquals(54, await rm(3));
+        this.assertEquals(55, await ru(c, 4));
+    }
+
+    @test
+    func insideAnotherTask(): void {
+        this.assertEquals(67, await inTask(Child()));
+    }
+
+    @test
+    func overloadsSelectedForTaskTarget(): void {
+        Task one = pair(1);
+        Task two = pair(1, 2);
+        this.assertEquals(2, await one);
+        this.assertEquals(4, await two);
+    }
+
+    @test
+    func errorsReachTheCaller(): void {
+        try {
+            await Child().boom(7);
+            this.fail("expected ValueError");
+        } catch (ValueError e) {
+            this.assertEquals("bad 7", e.message);
+        }
+    }
+}

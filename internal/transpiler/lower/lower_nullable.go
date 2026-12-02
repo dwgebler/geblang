@@ -24,6 +24,12 @@ func nullableValueKind(k types.Kind) bool {
 // type target, taking the address of a concrete value when the slot is a
 // nullable value-type pointer.
 func (l *Lowerer) lowerIntoNullable(target *types.Type, value ast.Expression) {
+	if l.lowerDictSlot(target, value) {
+		return
+	}
+	if l.lowerDictNullCoalesce(target, value) {
+		return
+	}
 	if isNullLiteral(value) {
 		l.lowerTypedNil(target)
 		return
@@ -77,7 +83,12 @@ func (l *Lowerer) lowerOptionalCall(sel *ast.SelectorExpression, e *ast.CallExpr
 // places, nested container strings quoted.
 func (l *Lowerer) lowerDisplay(expr ast.Expression) {
 	l.Module.AddImport(types.OrderedDictImport)
+	l.markMiss(expr, &dictMiss{mode: missAny})
 	l.w.WriteString("transpilert.Show(")
+	if l.lowerDictNullCoalesce(types.Any(), expr) {
+		l.w.WriteString(")")
+		return
+	}
 	l.lowerExpression(expr)
 	l.w.WriteString(")")
 }

@@ -18,7 +18,7 @@ ean.save("ean.png", "png");
 
 ### `barcode.encode(string data, dict<string, any> opts = {}): image.Image`
 
-Encodes `data` in the symbology named by the required `format` option.
+Encodes `data` in the barcode format named by the required `format` option.
 Throws `RuntimeError` when the format is unknown, when `data` is empty or
 not valid for the format (wrong length, unsupported characters, a wrong
 check digit, too much data), or when an option is invalid.
@@ -57,7 +57,7 @@ Sizing and styling apply to every format:
 
 | Option | Meaning | Default |
 |--------|---------|---------|
-| `format` | symbology name (required for `encode`) | none |
+| `format` | barcode format name (required for `encode`) | none |
 | `scale` | pixels per module (the narrowest bar or one 2D cell) | `4` for 2D, `2` for linear |
 | `margin` | quiet zone around the code, in modules | `4` for 2D, `10` for linear |
 | `width` | exact image width in pixels | sized from `scale` |
@@ -65,9 +65,9 @@ Sizing and styling apply to every format:
 | `color` | color of the bars or cells | `"black"` |
 | `background` | background color | `"white"` |
 
-When `width` or `height` is given, the code is drawn at the largest whole
-`scale` that fits and centred on a canvas of exactly that size, so
-modules stay crisp. A size too small to hold the code throws
+When `width` or `height` is given, the code uses the largest whole-number
+`scale` that fits, centred on an image of exactly that size. Each barcode
+cell or bar occupies whole pixels, keeping its edges sharp. A size too small to hold the code throws
 `RuntimeError`, as does a result larger than 16384 pixels on a side. Colors use the same forms as the
 [image module](27-image.md#colors); `"transparent"` is allowed as a
 background.
@@ -82,7 +82,7 @@ Format-specific options:
 | `checksum` | `code39`, `code93` | append the check character(s) | `false` for `code39`, `true` for `code93` |
 | `fullAscii` | `code39`, `code93` | allow the full ASCII set | `false` |
 
-Scanners need dark bars on a light background and an intact quiet zone;
+Scanners need dark bars on a light background and a blank border (the quiet zone);
 keep `margin` at its default unless the surrounding artwork already
 provides the space.
 

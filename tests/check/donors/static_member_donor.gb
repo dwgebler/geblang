@@ -1,0 +1,6 @@
+module static_member_donor;
+
+export class Settings {
+    static int level = 1;
+    static func make(): Settings { return Settings(); }
+}

@@ -1,0 +1,9 @@
+/**
+ * @category Tests
+ * @summary geblang check MUST flag an imported class's static method called
+ *          through a typed instance.
+ */
+import donors.static_member_donor as donor;
+
+donor.Settings s = donor.Settings();
+s.make();

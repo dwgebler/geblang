@@ -3,8 +3,8 @@
  * @summary A bound value of a decorated instance or static method applies the
  * decorator wrapper when called, with the receiver forwarded, in every context:
  * call, store, pass, return, HOF callback. The wrapper runs (its transform is
- * visible), the receiver binds by reference, an overloaded target pins the first
- * overload, and a throwing body surfaces the real domain error.
+ * visible), the receiver binds by reference, an overloaded target selects its
+ * overload per call, and a throwing body surfaces the real domain error.
  */
 import test;
 
@@ -29,6 +29,9 @@ class Svc {
     func over(int x): int { return x; }
     @doubler
     func over(string s): int { return 0; }
+    @doubler
+    func pick(int x): int { return x; }
+    func pick(string s): int { return s.length; }
 }
 
 func apply1(any f, int v): int { return f(v); }
@@ -84,13 +87,13 @@ class DecoratedMethodValueTest extends test.Test {
     }
 
     @test
-    func overloadedDecoratedValuePinsFirst(): void {
+    func overloadedDecoratedValueSelectsOverload(): void {
         let s = Svc(0);
-        let f = s.over;
-        this.assertEquals(10, f(5));
-        this.assertThrows(func(): void {
-            let ignored = f("z");
-        }, "expects int");
+        this.assertEquals(10, s.over(5));
+        let f = s.pick;
+        this.assertEquals(8, f(4));
+        this.assertEquals(3, f("abc"));
+        this.assertEquals([2, 2], [1, "ab"].map(f));
     }
 
     @test

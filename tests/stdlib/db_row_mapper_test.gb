@@ -1,0 +1,387 @@
+/**
+ * @title db rows mapped onto classes
+ * @summary Rows.as, Rows.mapTo and queryOne(Class, ...) convert column values
+ * to declared field types, match snake_case, exact and @Column names, and
+ * report missing columns and unconvertible values.
+ */
+import test;
+import db;
+import datetime;
+
+enum Status: string {
+    Active = "active",
+    Closed = "closed"
+}
+
+enum Level {
+    Low,
+    High
+}
+
+enum Code: int {
+    Ok = 200,
+    Missing = 404
+}
+
+class Address {
+    string city;
+}
+
+class Record {
+    int id;
+}
+
+class Member extends Record {
+    @Column("full_name")
+    string name;
+    ?string email;
+    int score = 5;
+    Status status;
+    Level level;
+    Code code;
+    ?Address home;
+    list<Address> visited;
+    dict<string, int> counts;
+    datetime.Instant createdAt;
+    decimal balance;
+    bool active;
+    bytes avatar;
+    float ratio;
+}
+
+class Naming {
+    int userId;
+    string createdAt;
+    @Column("label")
+    string title;
+    ?int missing;
+    string fallback = "none";
+}
+
+class Point {
+    int x;
+    int y;
+
+    func Point(int x, int y) {
+        this.x = x * 10;
+        this.y = y;
+    }
+}
+
+class Reading {
+    int sensor;
+    int scale;
+    string unit;
+    string note;
+
+    func Reading(int sensor, int scale = 10, string unit = "c") {
+        this.sensor = sensor * scale;
+        this.scale = scale;
+        this.unit = unit;
+        this.note = "built";
+    }
+}
+
+class Flags {
+    bool a;
+    bool b;
+    bool c;
+    bool d;
+}
+
+class Stamps {
+    datetime.Instant iso;
+    datetime.Instant spaced;
+    datetime.Instant day;
+    datetime.Instant unixInt;
+    datetime.Instant unixText;
+}
+
+class Numbers {
+    int fromText;
+    float fromInt;
+    decimal fromInt2;
+    decimal exact;
+    string fromNumber;
+}
+
+class DbRowMapperTest extends test.Test {
+    func open(): db.Connection {
+        let conn = db.Connection("sqlite", ":memory:");
+        conn.exec(
+            "create table members (id integer, full_name text, email text, status text, level text, code integer, home text, visited text, counts text, created_at datetime, balance text, active integer, avatar blob, ratio real, extra text)"
+        );
+        conn.exec(
+            "insert into members values (1, 'Ada', null, 'active', 'High', 404, '{\"city\": \"London\"}', '[{\"city\": \"Paris\"}, {\"city\": \"Rome\"}]', '{\"a\": 1}', '2026-01-31 10:20:30.5', '12.345678901234567890', 1, x'0102', 0.5, 'ignored')"
+        );
+        conn.exec(
+            "insert into members values (2, 'Grace', 'grace@example.com', 'closed', 'Low', 200, null, '[]', '{}', '2026-02-01T08:00:00Z', '0.1', 0, x'', 1.25, null)"
+        );
+        return conn;
+    }
+
+    @test
+    func convertsEveryFieldType(): void {
+        let conn = this.open();
+        defer conn.close();
+        let members = conn.query("select * from members order by id").mapTo(Member);
+        this.assertEquals(2, members.length());
+        Member ada = members[0];
+        this.assertEquals(1, ada.id);
+        this.assertEquals("Ada", ada.name);
+        this.assertNull(ada.email);
+        this.assertEquals(5, ada.score);
+        this.assertEquals(Status.Active, ada.status);
+        this.assertEquals(Level.High, ada.level);
+        this.assertEquals(Code.Missing, ada.code);
+        this.assertEquals("London", (ada.home as Address).city);
+        this.assertEquals(
+            ["Paris", "Rome"],
+            ada.visited.map(func(Address a): string { return a.city; })
+        );
+        this.assertEquals({"a": 1}, ada.counts);
+        this.assertEquals("2026-01-31T10:20:30.5Z", ada.createdAt.toString());
+        this.assertTrue(ada.balance == 12.345678901234567890);
+        this.assertEquals("decimal", typeof(ada.balance));
+        this.assertTrue(ada.active);
+        this.assertEquals(2, ada.avatar.length());
+        this.assertEquals(0.5, ada.ratio);
+        Member grace = members[1];
+        this.assertEquals("grace@example.com", grace.email);
+        this.assertNull(grace.home);
+        this.assertEquals(0, grace.visited.length());
+        this.assertFalse(grace.active);
+        this.assertTrue(grace.balance == 0.1);
+        this.assertEquals("2026-02-01T08:00:00Z", grace.createdAt.toString());
+    }
+
+    @test
+    func mappedInstancesAreTheDeclaredClass(): void {
+        let conn = this.open();
+        defer conn.close();
+        let member = conn.queryOne(Member, "select * from members where id = ?", 1);
+        this.assertTrue(member instanceof Member);
+        this.assertTrue(member instanceof Record);
+        this.assertEquals("Member", typeof(member));
+    }
+
+    @test
+    func namingRules(): void {
+        let conn = db.Connection("sqlite", ":memory:");
+        defer conn.close();
+        conn.exec(
+            "create table r (user_id integer, userId integer, created_at text, label text, title text)"
+        );
+        conn.exec("insert into r values (1, 2, 'snake', 'from-label', 'from-title')");
+        Naming row = conn.queryOne(Naming, "select * from r") as Naming;
+        this.assertEquals(2, row.userId);
+        this.assertEquals("snake", row.createdAt);
+        this.assertEquals("from-label", row.title);
+        this.assertNull(row.missing);
+        this.assertEquals("none", row.fallback);
+        Naming snake = conn.queryOne(Naming, "select user_id, created_at, label from r") as Naming;
+        this.assertEquals(1, snake.userId);
+    }
+
+    @test
+    func columnOverrideReplacesDefaultNames(): void {
+        let conn = db.Connection("sqlite", ":memory:");
+        defer conn.close();
+        try {
+            conn.queryOne(Naming, "select 1 as user_id, 'x' as created_at, 'y' as title");
+            this.fail("expected a missing-column error");
+        } catch (ValueError e) {
+            this.assertEquals(
+                "db: cannot map rows to Naming: field title has no column (expected \"label\")",
+                e.message
+            );
+        }
+    }
+
+    @test
+    func missingColumnNamesClassFieldAndColumns(): void {
+        let conn = this.open();
+        defer conn.close();
+        try {
+            conn.query("select id, full_name from members").mapTo(Member);
+            this.fail("expected a missing-column error");
+        } catch (ValueError e) {
+            this.assertEquals(
+                "db: cannot map rows to Member: field active has no column (expected \"active\")",
+                e.message
+            );
+        }
+        try {
+            conn.query("select 1 as id").as(Naming);
+            this.fail("expected a missing-column error");
+        } catch (ValueError e) {
+            this.assertEquals(
+                "db: cannot map rows to Naming: field createdAt has no column (expected \"createdAt\" or \"created_at\")",
+                e.message
+            );
+        }
+        this.assertEquals(2, conn.queryOne("select count(*) as n from members")["n"]);
+    }
+
+    @test
+    func unconvertibleValueIsTypeError(): void {
+        let conn = this.open();
+        defer conn.close();
+        try {
+            conn.query("select id, full_name, 'bogus' as status, level, code, visited, counts, created_at, balance, active, avatar, ratio from members").mapTo(
+                Member
+            );
+            this.fail("expected a TypeError");
+        } catch (TypeError e) {
+            this.assertEquals(
+                "db: cannot map column \"status\" to Member.status: cannot convert string \"bogus\" to Status",
+                e.message
+            );
+        }
+        try {
+            conn.query("select null as id, full_name, status, level, code, visited, counts, created_at, balance, active, avatar, ratio from members").mapTo(
+                Member
+            );
+            this.fail("expected a TypeError");
+        } catch (TypeError e) {
+            this.assertEquals(
+                "db: cannot map column \"id\" to Member.id: column is NULL but the field is not nullable",
+                e.message
+            );
+        }
+        try {
+            conn.query("select id, full_name, status, level, code, 'not json' as visited, counts, created_at, balance, active, avatar, ratio from members").mapTo(
+                Member
+            );
+            this.fail("expected a TypeError");
+        } catch (TypeError e) {
+            this.assertEquals(
+                "db: cannot map column \"visited\" to Member.visited: cannot convert string \"not json\" to list<Address>",
+                e.message
+            );
+        }
+        try {
+            conn.query("select id, full_name, status, level, code, visited, counts, created_at, balance, 7 as active, avatar, ratio from members").mapTo(
+                Member
+            );
+            this.fail("expected a TypeError");
+        } catch (TypeError e) {
+            this.assertEquals(
+                "db: cannot map column \"active\" to Member.active: cannot convert int 7 to bool",
+                e.message
+            );
+        }
+        this.assertThrowsOf(func(): void {
+            conn.query("select 1 as id").as("Member");
+        }, "TypeError");
+    }
+
+    @test
+    func scalarTextConversions(): void {
+        let conn = db.Connection("sqlite", ":memory:");
+        defer conn.close();
+        Flags flags = conn.queryOne(Flags, "select 'true' as a, 'f' as b, 1 as c, '0' as d") as Flags;
+        this.assertEquals([true, false, true, false], [flags.a, flags.b, flags.c, flags.d]);
+        Stamps stamps = conn.queryOne(Stamps, "select '2026-01-31T10:20:30.25+02:00' as iso, '2026-01-31 10:20:30' as spaced, '2026-01-31' as day, 86400 as unix_int, '60' as unix_text") as Stamps;
+        this.assertEquals("2026-01-31T08:20:30.25Z", stamps.iso.toString());
+        this.assertEquals("2026-01-31T10:20:30Z", stamps.spaced.toString());
+        this.assertEquals("2026-01-31T00:00:00Z", stamps.day.toString());
+        this.assertEquals("1970-01-02T00:00:00Z", stamps.unixInt.toString());
+        this.assertEquals("1970-01-01T00:01:00Z", stamps.unixText.toString());
+        Numbers numbers = conn.queryOne(Numbers, "select '42' as from_text, 3 as from_int, 4 as from_int2, '0.123456789012345678901' as exact, 99 as from_number") as Numbers;
+        this.assertEquals(42, numbers.fromText);
+        this.assertEquals(3.0, numbers.fromInt);
+        this.assertEquals("float", typeof(numbers.fromInt));
+        this.assertEquals("decimal", typeof(numbers.fromInt2));
+        this.assertTrue(numbers.exact == 0.123456789012345678901);
+        this.assertEquals("99", numbers.fromNumber);
+    }
+
+    @test
+    func streamingIteration(): void {
+        let conn = this.open();
+        defer conn.close();
+        list<string> names = [];
+        for (member in conn.query("select * from members order by id").as(Member)) {
+            names.push((member as Member).name);
+        }
+        this.assertEquals(["Ada", "Grace"], names);
+        let rows = conn.query("select * from members order by id").as(Member);
+        this.assertTrue(rows.next());
+        this.assertEquals("Ada", (rows.row() as Member).name);
+        this.assertEquals(
+            ["Grace"],
+            rows.mapTo(Member).map(func(Member m): string { return m.name; })
+        );
+        this.assertNull(rows.row());
+        let first = conn.query("select * from members order by id desc").as(Member).first();
+        this.assertEquals("Grace", (first as Member).name);
+        let second = conn.query("select * from members order by id").as(Member).get(1);
+        this.assertEquals("Grace", (second as Member).name);
+        this.assertEquals(2, conn.query("select * from members").as(Member).all().length());
+        this.assertEquals(2, conn.query("select * from members").as(Member).toList().length());
+    }
+
+    @test
+    func queryOneReturnsNullWithoutRow(): void {
+        let conn = this.open();
+        defer conn.close();
+        this.assertNull(conn.queryOne(Member, "select * from members where id = ?", 99));
+        this.assertNull(conn.query("select * from members where id = 99").as(Member).first());
+        this.assertEquals(
+            0,
+            conn.query("select * from members where id = 99").mapTo(Member).length()
+        );
+    }
+
+    @test
+    func constructorReceivesFieldsByName(): void {
+        let conn = db.Connection("sqlite", ":memory:");
+        defer conn.close();
+        Point p = conn.queryOne(Point, "select 1 as x, 2 as y") as Point;
+        this.assertEquals([10, 2], [p.x, p.y]);
+    }
+
+    @test
+    func transactionsAndStatements(): void {
+        let conn = this.open();
+        defer conn.close();
+        let tx = conn.begin();
+        tx.exec("update members set full_name = 'Ada L' where id = 1");
+        this.assertEquals(
+            "Ada L",
+            (tx.queryOne(Member, "select * from members where id = ?", 1) as Member).name
+        );
+        this.assertEquals(2, tx.query("select * from members").mapTo(Member).length());
+        this.assertNull(tx.queryOne(Member, "select * from members where id = 99"));
+        this.assertEquals(2, tx.queryOne("select count(*) as n from members")["n"]);
+        tx.rollback();
+        let stmt = conn.prepare("select * from members where id = ?");
+        this.assertEquals("Ada", (stmt.queryOne(Member, 1) as Member).name);
+        this.assertNull(stmt.queryOne(Member, 99));
+        this.assertEquals("Grace", stmt.queryOne(2)["full_name"]);
+        this.assertEquals("Grace", (stmt.query(2).as(Member).first() as Member).name);
+        stmt.close();
+    }
+
+    @test
+    func missingColumnUsesConstructorDefault(): void {
+        let conn = db.Connection("sqlite", ":memory:");
+        defer conn.close();
+        Reading r = conn.queryOne(Reading, "select 4 as sensor") as Reading;
+        this.assertEquals([40, 10, "c", "built"], [r.sensor, r.scale, r.unit, r.note]);
+        Reading given = conn.queryOne(Reading, "select 4 as sensor, 2 as scale") as Reading;
+        this.assertEquals([8, 2, "c"], [given.sensor, given.scale, given.unit]);
+        let mapped = conn.query("select 1 as sensor union all select 2").mapTo(Reading);
+        this.assertEquals([10, 20], [mapped[0].sensor, mapped[1].sensor]);
+        try {
+            conn.queryOne(Reading, "select 10 as scale");
+            this.fail("expected a missing column error");
+        } catch (ValueError e) {
+            this.assertEquals(
+                "db: cannot map rows to Reading: field sensor has no column (expected \"sensor\")",
+                e.message
+            );
+        }
+    }
+}

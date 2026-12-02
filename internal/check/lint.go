@@ -20,6 +20,7 @@ type lintImport struct {
 // lintProgram runs the package's optional lint rules:
 // - unused-import warning (when an `import x` alias is never referenced)
 // - unreachable-statement warning (statements after return/throw/break/continue)
+// - swallowed-assertion warning (a test assertion inside a try that catches AssertionError)
 func lintProgram(file, source string, program *ast.Program) []Diagnostic {
 	diagnostics := []Diagnostic{}
 	imports := map[string]*lintImport{}
@@ -83,6 +84,17 @@ func lintProgram(file, source string, program *ast.Program) []Diagnostic {
 			}
 		},
 		typeRef: markType,
+		decorator: func(id *ast.Identifier) {
+			if id == nil {
+				return
+			}
+			// A decorator only resolves to an import of exactly its name; otherwise it is metadata.
+			if strings.Contains(id.Value, ".") {
+				markUsed(id.Value)
+			} else if imp, ok := imports[strings.ToLower(id.Value)]; ok && imp.name == id.Value {
+				imp.used = true
+			}
+		},
 		block: func(block *ast.BlockStatement) {
 			unreachable = append(unreachable, lintUnreachableBlock(file, block)...)
 		},
@@ -101,7 +113,8 @@ func lintProgram(file, source string, program *ast.Program) []Diagnostic {
 			})
 		}
 	}
-	return append(diagnostics, unreachable...)
+	diagnostics = append(diagnostics, unreachable...)
+	return append(diagnostics, lintSwallowedAssertions(file, program)...)
 }
 
 // reflectLookupName returns the "mod.member" literal passed to reflect.function/class/module,

@@ -1,0 +1,32 @@
+module rowmodels;
+import datetime;
+import db;
+
+export enum Tier: string {
+    Free = "free",
+    Pro = "pro"
+}
+
+export class Entity {
+    int id;
+    datetime.Instant createdAt;
+}
+
+export class Account extends Entity {
+    string ownerName;
+    Tier tier;
+    ?string note;
+    @Column("credit_limit")
+    decimal limit;
+}
+
+class Summary {
+    int id;
+    Tier tier;
+}
+
+export func describe(db.Connection conn): string {
+    let summary = conn.queryOne(Summary, "select id, tier from accounts") as Summary;
+    let accounts = conn.query("select * from accounts").mapTo(Account);
+    return "${summary.id} ${summary.tier} ${accounts.length()} ${summary.tier == Tier.Pro}";
+}

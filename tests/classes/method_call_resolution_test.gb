@@ -1,0 +1,136 @@
+/**
+ * @title Method calls resolved at compile time keep dynamic dispatch
+ * @summary A method call through this or a typed receiver may be resolved
+ * when the program is compiled, behind a check of the receiver's class.
+ * Overrides in subclasses, methods declared later in the file, exported
+ * classes, overloads, decorators, async and generator methods, interface
+ * defaults, __call and argument errors behave exactly as with a lookup at
+ * run time.
+ */
+import test;
+
+func plusTen(any next): any { return (int x) => next(x) + 10; }
+
+interface Tagged {
+    func tag(): string { return "default"; }
+
+    func shout(): string { return this.tag() + "!"; }
+}
+
+export class Walker implements Tagged {
+    int v;
+
+    func Walker(int v) { this.v = v; }
+
+    func run(int n): int {
+        int total = 0;
+        for (int i = 0; i < n; i++) {
+            total = total + this.step(1);
+        }
+        return total;
+    }
+
+    func step(int x): int { return this.v + x; }
+
+    func half(float f): float { return f / 2.0f; }
+
+    func kind(int x): string { return "int"; }
+
+    func kind(string s): string { return "string"; }
+
+    @plusTen
+    func boosted(int x): int { return x; }
+
+    async func later(int x): int { return x + 100; }
+
+    func upTo(int n): any {
+        for (int i = 0; i < n; i++) {
+            yield i;
+        }
+    }
+
+    func __call(string name, list<any> args): any { return "magic " + name; }
+}
+
+class Runner extends Walker {
+    func Runner(int v) { parent(v); }
+
+    func step(int x): int { return this.v * 10 + x; }
+
+    func tag(): string { return "runner"; }
+}
+
+class Sprinter extends Runner {
+    func Sprinter(int v) { parent(v); }
+}
+
+func stepThrough(Walker w): int { return w.step(2); }
+
+func shoutThrough(Walker w): string { return w.shout(); }
+
+class MethodCallResolutionTest extends test.Test {
+    @test
+    func thisCallsFollowOverrides(): void {
+        this.assertEquals(6, Walker(1).run(3));
+        this.assertEquals(63, Runner(2).run(3));
+        this.assertEquals(93, Sprinter(3).run(3));
+    }
+
+    @test
+    func typedReceiverFollowsOverrides(): void {
+        this.assertEquals(3, stepThrough(Walker(1)));
+        this.assertEquals(22, stepThrough(Runner(2)));
+        this.assertEquals(32, stepThrough(Sprinter(3)));
+    }
+
+    @test
+    func interfaceDefaultsUseOverrides(): void {
+        this.assertEquals("default!", shoutThrough(Walker(1)));
+        this.assertEquals("runner!", shoutThrough(Sprinter(1)));
+    }
+
+    @test
+    func literalArgumentsAndOverloads(): void {
+        Walker w = Walker(1);
+        this.assertEquals(2.0f, w.half(4));
+        any text = "x";
+        this.assertEquals("string", w.kind(text));
+        this.assertEquals("int", w.kind(1));
+    }
+
+    @test
+    func wrappedMethodsAndMagic(): void {
+        Walker w = Walker(1);
+        this.assertEquals(11, w.boosted(1));
+        this.assertEquals(101, await w.later(1));
+        list<any> seen = [];
+        for (x in w.upTo(3)) {
+            seen.push(x);
+        }
+        this.assertEquals([0, 1, 2], seen);
+        this.assertEquals("magic missing", w.missing(1));
+    }
+
+    @test
+    func argumentErrorsMatchDynamicDispatch(): void {
+        Walker w = Walker(1);
+        any wrong = "w";
+        try {
+            w.step(wrong);
+            this.fail("expected a TypeError");
+        } catch (TypeError e) {
+            this.assertEquals("Walker.step expects int for parameter 'x', got string", e.message);
+        }
+    }
+
+    @test
+    func nullReceiver(): void {
+        ?Walker none = null;
+        try {
+            none.step(1);
+            this.fail("expected a RuntimeError");
+        } catch (RuntimeError e) {
+            this.assertEquals("cannot call method step on null", e.message);
+        }
+    }
+}

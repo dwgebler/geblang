@@ -1,0 +1,12 @@
+/**
+ * @category Tests
+ * @summary geblang check MUST flag a local class that binds a from-imported
+ *          generic interface to `int` where `Holder<string>` is declared.
+ */
+from donors.generic_holder_donor import Holder;
+
+class Local implements Holder<int> {
+    func get(): int { return 1; }
+}
+
+Holder<string> held = Local();

@@ -1,0 +1,49 @@
+module bound_method_value_calls_donor;
+
+int calls = 0;
+
+export class Counter {
+    int step;
+
+    func Counter(int step) {
+        this.step = step;
+    }
+
+    func add(int x): int {
+        calls = calls + 1;
+        return x + this.step;
+    }
+
+    func fail(int x): int {
+        throw ValueError("counter ${x}");
+    }
+}
+
+export func runLocal(int n): int {
+    Counter c = Counter(2);
+    callable add = c.add;
+    int sum = 0;
+    for (int i = 0; i < n; i++) {
+        sum = sum + add(i);
+    }
+    return sum;
+}
+
+export func callCount(): int {
+    return calls;
+}
+
+export func applyTwice(callable f, int x): int {
+    return f(f(x));
+}
+
+export func failLocal(): string {
+    Counter c = Counter(1);
+    callable fail = c.fail;
+    try {
+        fail(5);
+    } catch (ValueError e) {
+        return e.message;
+    }
+    return "none";
+}

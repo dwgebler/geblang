@@ -1,0 +1,43 @@
+/**
+ * @title Reflected methods across modules report argument errors
+ * @summary A method of an imported class, reflected bound, unbound, static or
+ *          through a local subclass, raises the same argument errors as
+ *          calling the method value, and so does a method reflected inside
+ *          the donor module.
+ */
+import test;
+import reflect;
+import reflected_method_errors_donor as D;
+from reflected_method_errors_donor import Remote;
+
+class Local extends Remote {}
+
+func messageOf(any fn): string {
+    try {
+        fn();
+    } catch (Error e) {
+        return e.message;
+    }
+    return "no error";
+}
+
+class ReflectedMethodErrorsCrossmoduleTest extends test.Test {
+    @test
+    func importedClassMethods(): void {
+        any bad = "no";
+        let bound = reflect.method(Remote(), "m");
+        let value = Remote().m;
+        this.assertEquals(messageOf(() => value(1)), messageOf(() => bound(1)));
+        this.assertEquals("Remote.m missing argument y", messageOf(() => bound(1)));
+        this.assertEquals("Remote.m expects int for parameter 'y', got string", messageOf(() => bound(1, bad)));
+        this.assertEquals("Remote.m missing argument y", messageOf(() => reflect.method(Remote, "m")(Remote(), 1)));
+        this.assertEquals("Remote.s missing argument y", messageOf(() => reflect.staticMethod(Remote, "s")(1)));
+        this.assertEquals("Remote.m missing argument y", messageOf(() => reflect.method(Local(), "m")(1)));
+        this.assertEquals(7, bound(y: 2, x: 5));
+    }
+
+    @test
+    func reflectedInsideTheDonor(): void {
+        this.assertEquals("Remote.m missing argument y", messageOf(() => D.callShort()));
+    }
+}

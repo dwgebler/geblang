@@ -29,9 +29,9 @@ export class MyCtl extends base.BaseCtl implements Named {
 
 // reflect.parent returns the bare parent name so a parent-chain walk crosses module boundaries (the VM emitted a qualified name and stopped).
 func TestParityCrossModuleReflectParentWalk(t *testing.T) {
-	runMultiModuleParity(t, map[string]string{
-		"basemod": dirParentBase,
-		"midmod":  dirParentMid,
+	ev, vm := parityModuleOutputs(t, map[string]string{
+		"basemod.gb": dirParentBase,
+		"midmod.gb":  dirParentMid,
 	}, `import io;
 import reflect;
 import midmod;
@@ -54,18 +54,32 @@ let cls = reflect.class(midmod.MyCtl());
 io.println("parent=${reflect.parent(cls)}");
 io.println("ifaces=${collect(cls)}");
 io.println("dir=${dir(cls)}");
-`, "parent=BaseCtl\n"+
-		"ifaces=[\"Named\", \"Greeter\"]\n"+
-		"dir=[\"KIND\", \"extra\", \"greet\", \"mkbase\", \"name\", \"shared\"]\n")
+`)
+	want := "parent=BaseCtl\n" +
+		"ifaces=[\"Named\", \"Greeter\"]\n" +
+		"dir=[\"KIND\", \"extra\", \"greet\", \"mkBase\", \"name\", \"shared\"]\n"
+	if ev != want {
+		t.Fatalf("evaluator output: got %q, want %q", ev, want)
+	}
+	if vm != want {
+		t.Fatalf("vm output: got %q, want %q", vm, want)
+	}
 }
 
 // dir on a cross-module class value reached directly (module.Class) includes the foreign parent's inherited members.
 func TestParityCrossModuleDirDirectClassValue(t *testing.T) {
-	runMultiModuleParity(t, map[string]string{
-		"basemod": dirParentBase,
-		"midmod":  dirParentMid,
+	ev, vm := parityModuleOutputs(t, map[string]string{
+		"basemod.gb": dirParentBase,
+		"midmod.gb":  dirParentMid,
 	}, `import io;
 import midmod;
 io.println(dir(midmod.MyCtl));
-`, "[\"KIND\", \"extra\", \"greet\", \"mkbase\", \"name\", \"shared\"]\n")
+`)
+	want := "[\"KIND\", \"extra\", \"greet\", \"mkBase\", \"name\", \"shared\"]\n"
+	if ev != want {
+		t.Fatalf("evaluator output: got %q, want %q", ev, want)
+	}
+	if vm != want {
+		t.Fatalf("vm output: got %q, want %q", vm, want)
+	}
 }

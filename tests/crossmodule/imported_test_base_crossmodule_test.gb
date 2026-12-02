@@ -1,0 +1,43 @@
+/**
+ * @title Assertions taking a callable work on an imported test base
+ * @summary assertThrows and assertThrowsOf run the callable when the test
+ * class extends a test.Test subclass declared in another module, directly or
+ * through a further module.
+ */
+import test_base_donor as donor;
+import test_base_relay_donor as relay;
+
+class DirectBaseTest extends donor.Base {
+    @test
+    func assertThrowsRunsTheCallable(): void {
+        this.assertThrows(func(): void { throw ValueError("vexed"); });
+        this.assertThrows(func(): void { throw ValueError("vexed"); }, "vex");
+    }
+
+    @test
+    func assertThrowsOfRunsTheCallable(): void {
+        this.assertThrowsOf(func(): void { throw ValueError("v"); }, "ValueError");
+        this.assertThrowsOf(func(): void { throw ValueError("v"); }, "ValueError", "v");
+    }
+
+    @test
+    func baseHelperRunsTheCallable(): void {
+        this.expectFailure(func(): void { throw ValueError("v"); });
+    }
+
+    @test
+    func nonThrowingCallableFails(): void {
+        this.assertThrows(func(): void {
+            this.assertThrows(func(): void { });
+        }, "expected callable to throw");
+    }
+}
+
+class RelayedBaseTest extends relay.Mid {
+    @test
+    func assertionsRunTheCallable(): void {
+        this.assertThrows(func(): void { throw ValueError("v"); }, "v");
+        this.assertThrowsOf(func(): void { throw ValueError("v"); }, "ValueError");
+        this.expectFailure(func(): void { throw ValueError("v"); });
+    }
+}

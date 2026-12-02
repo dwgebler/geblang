@@ -1,0 +1,9 @@
+/**
+ * @category Tests
+ * @summary geblang check MUST reject a class type parameter named after a
+ * built-in type.
+ */
+class Box<string> {
+    any value;
+    func Box(any value) { this.value = value; }
+}

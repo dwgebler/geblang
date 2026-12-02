@@ -1,0 +1,71 @@
+/**
+ * @title ++ and -- on fields of imported classes
+ * @summary Increments work on instance and static fields of classes declared
+ * in another module, through a subclass declared there or here, inside the
+ * donor's own methods, through its decorated (write-barrier) fields, and on
+ * elements of an imported list.
+ */
+import test;
+import increment_targets_donor as donor;
+
+class LocalMeter extends donor.SubMeter {
+    func bumpTwice(): int {
+        this.reading++;
+        return ++this.reading;
+    }
+}
+
+class IncrementTargetsCrossmoduleTest extends test.Test {
+    @test
+    func importedInstanceFields(): void {
+        let m = donor.Meter();
+        this.assertEquals(0, m.reading++);
+        this.assertEquals(2, ++m.reading);
+        this.assertEquals(2, m.tick());
+        this.assertEquals(4, donor.bumpReading(m));
+        m.total--;
+        this.assertEquals(-0.5, m.total);
+    }
+
+    @test
+    func inheritedFieldsAcrossTheBoundary(): void {
+        let s = donor.SubMeter();
+        this.assertEquals(1, s.tock());
+        s.reading--;
+        this.assertEquals(0, s.reading);
+        let local = LocalMeter();
+        this.assertEquals(2, local.bumpTwice());
+        this.assertEquals(2, local.tick());
+        this.assertEquals(3, local.reading);
+    }
+
+    @test
+    func importedStaticFields(): void {
+        donor.Meter.instances = 0;
+        donor.Meter();
+        donor.SubMeter();
+        LocalMeter();
+        this.assertEquals(3, donor.Meter.instances);
+        this.assertEquals(3, donor.SubMeter.instances++);
+        ++donor.Meter.instances;
+        this.assertEquals(5, donor.Meter.instances);
+    }
+
+    @test
+    func importedWriteBarriers(): void {
+        let m = donor.Meter();
+        m.scaled = 2;
+        m.scaled++;
+        this.assertEquals(10, m.scaled);
+        donor.Meter.doubled = 1;
+        donor.Meter.doubled++;
+        this.assertEquals(6, donor.Meter.doubled);
+    }
+
+    @test
+    func importedListElements(): void {
+        this.assertEquals(2, donor.shared[1]++);
+        --donor.shared[0];
+        this.assertEquals([0, 3, 3], donor.shared);
+    }
+}

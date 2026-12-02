@@ -1,0 +1,47 @@
+/**
+ * @title reflect.method returns a function
+ * @summary A method reflected from an instance, including an inherited one
+ * and an interface default, is an ordinary bound function: it renders as
+ * <func name>, its typeof is func, and it can be called and reflected on.
+ */
+import test;
+import reflect;
+
+interface Greeter {
+    /** greets */
+    func greet(string who = "you"): string { return "hi " + who; }
+}
+
+class Base implements Greeter {
+    /** adds */
+    func add(int a, int b = 2): int { return a + b; }
+}
+
+class Child extends Base {}
+
+class ReflectMethodCallableTest extends test.Test {
+    @test
+    func rendersAsAFunction(): void {
+        this.assertEquals("<func add>", "${reflect.method(Base(), "add")}");
+        this.assertEquals("<func add>", "${reflect.method(Child(), "add")}");
+        this.assertEquals("<func greet>", "${reflect.method(Child(), "greet")}");
+        this.assertEquals("func", typeof(reflect.method(Child(), "greet")));
+        this.assertTrue(reflect.method(Child(), "add") instanceof callable);
+    }
+
+    @test
+    func callsLikeTheMethod(): void {
+        let add = reflect.method(Child(), "add");
+        this.assertEquals(3, add(1));
+        this.assertEquals(6, add(a: 1, b: 5));
+        this.assertEquals("hi x", reflect.method(Base(), "greet")(who: "x"));
+    }
+
+    @test
+    func reflectsLikeTheMethod(): void {
+        let add = reflect.method(Child(), "add");
+        this.assertEquals("adds", reflect.doc(add));
+        this.assertEquals(["a", "b"], reflect.parameters(add).map(func(any p): string { return p["name"]; }));
+        this.assertEquals("greets", reflect.doc(reflect.method(Child(), "greet")));
+    }
+}

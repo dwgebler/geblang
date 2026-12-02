@@ -1,0 +1,89 @@
+/**
+ * @title instanceof an intersection
+ * @summary `v instanceof A & B`, and an alias `type AB = A & B`, are true
+ *          when the value satisfies every member, matching what an `AB`
+ *          parameter accepts. `?AB` also matches null, intersections mix
+ *          with unions (`&` binds tighter), and match type patterns agree.
+ */
+import test;
+
+interface A {
+    func a(): int;
+}
+
+interface B {
+    func b(): int;
+}
+
+interface Tagged<T> {}
+
+class Both implements A, B {
+    func a(): int { return 1; }
+    func b(): int { return 2; }
+}
+
+class OnlyA implements A {
+    func a(): int { return 1; }
+}
+
+class TaggedBoth extends Both implements Tagged<int> {}
+
+type AB = A & B;
+type MaybeAB = ?AB;
+type TaggedA = A & Tagged<int>;
+
+func sum(AB x): int {
+    return x.a() + x.b();
+}
+
+func kind(any v): string {
+    return match (v) {
+        case AB x => "ab ${sum(x)}";
+        case A x => "a";
+        default => "other";
+    };
+}
+
+func maybeKind(any v): string {
+    return match (v) {
+        case ?AB x => "maybe ab";
+        default => "other";
+    };
+}
+
+func narrowed(?A v): A {
+    if (v instanceof AB) {
+        return v;
+    }
+    return OnlyA();
+}
+
+class IntersectionInstanceofTest extends test.Test {
+    @test
+    func inlineIntersections(): void {
+        this.assertEquals(3, sum(Both()));
+        this.assertEquals([true, false, true, false], [Both() instanceof A & B, OnlyA() instanceof A & B, TaggedBoth() instanceof A & B, 3 instanceof A & B]);
+        this.assertFalse(null instanceof A & B);
+    }
+
+    @test
+    func aliasedIntersections(): void {
+        this.assertEquals([true, false, true, false], [Both() instanceof AB, OnlyA() instanceof AB, TaggedBoth() instanceof AB, null instanceof AB]);
+        this.assertEquals([true, true, false], [null instanceof ?AB, Both() instanceof ?AB, OnlyA() instanceof ?AB]);
+        this.assertEquals([true, true, false], [null instanceof MaybeAB, Both() instanceof MaybeAB, OnlyA() instanceof MaybeAB]);
+        this.assertEquals([true, false, false], [TaggedBoth() instanceof TaggedA, Both() instanceof TaggedA, TaggedBoth() instanceof A & Tagged<string>]);
+    }
+
+    @test
+    func mixedWithUnions(): void {
+        this.assertEquals([true, false, true], [OnlyA() instanceof A & B | OnlyA, OnlyA() instanceof A & B | int, 5 instanceof A & B | int]);
+        this.assertTrue(Both() instanceof int | AB);
+    }
+
+    @test
+    func matchPatternsAndNarrowing(): void {
+        this.assertEquals(["ab 3", "a", "other"], [kind(Both()), kind(OnlyA()), kind(5)]);
+        this.assertEquals(["maybe ab", "maybe ab", "other"], [maybeKind(null), maybeKind(Both()), maybeKind(OnlyA())]);
+        this.assertEquals(1, narrowed(Both()).a());
+    }
+}

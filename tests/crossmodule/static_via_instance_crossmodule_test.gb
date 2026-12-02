@@ -1,0 +1,51 @@
+/**
+ * @title Static members reached through an instance across modules
+ * @summary A static field or method of a class from another module, or of a
+ * local subclass of one, reached through an instance names the class form to
+ * use, on both runtimes.
+ */
+import test;
+import static_via_instance_donor as donor;
+
+class Derived extends donor.Settings {}
+
+func failure(callable body): string {
+    try {
+        body();
+        return "ok";
+    } catch (Error e) {
+        return e.message;
+    }
+}
+
+class StaticViaInstanceCrossmoduleTest extends test.Test {
+    @test
+    func foreignClassInstance(): void {
+        any s = donor.Settings();
+        this.assertEquals("Settings.level is a static field; read it as Settings.level", failure(() => { return s.level; }));
+        this.assertEquals("Settings.level is a static field; assign it as Settings.level", failure(() => { s.level = 3; }));
+        this.assertEquals("Settings.bump is a static method; call it as Settings.bump", failure(() => { return s.bump(); }));
+        this.assertEquals(2, donor.Settings.bump());
+    }
+
+    @test
+    func foreignSubclassInstance(): void {
+        any s = donor.LocalSettings();
+        this.assertEquals("LocalSettings.level is a static field; read it as LocalSettings.level", failure(() => { return s.level; }));
+        this.assertEquals("LocalSettings.bump is a static method; call it as LocalSettings.bump", failure(() => { return s.bump(); }));
+    }
+
+    @test
+    func localSubclassOfForeignClass(): void {
+        any d = Derived();
+        this.assertEquals("Derived.level is a static field; read it as Derived.level", failure(() => { return d.level; }));
+        this.assertEquals("Derived.level is a static field; assign it as Derived.level", failure(() => { d.level = 3; }));
+        this.assertEquals("Derived.bump is a static method; call it as Derived.bump", failure(() => { return d.bump(); }));
+    }
+
+    @test
+    func insideForeignMethod(): void {
+        let s = donor.Settings();
+        this.assertEquals("Settings.level is a static field; read it as Settings.level", failure(() => { return s.readOwn(); }));
+    }
+}

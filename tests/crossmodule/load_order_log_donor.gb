@@ -1,0 +1,7 @@
+module load_order_log_donor;
+
+list<string> entries = [];
+
+export func record(string entry): void { entries.push(entry); }
+
+export func seen(): list<string> { return entries.copy(); }

@@ -36,7 +36,14 @@ let inferred = 42;
 const VERSION = "0.1.0";
 ```
 
-Variables are mutable. Constants cannot be reassigned.
+Variables are mutable. Constants cannot be reassigned: `=`, every compound
+assignment (`+=`, `??=`, ...), `++`/`--`, and destructuring assignment
+targeting a const are compile errors (`cannot assign to constant "VERSION"`),
+reported by `geblang check` and before either runtime starts. This holds at
+top level and inside functions, closures and methods, including a module
+function writing its module's const. A non-const binding of the same name in
+an inner scope shadows the const and stays assignable. Names bound by a const
+destructuring (`const [a, b] = pair;`) are constants under the same rules.
 
 Use `let` when the type is obvious from the initializer. Use an explicit type
 when it documents an API boundary, narrows a nullable value, or prevents an
@@ -617,6 +624,12 @@ evaluation of an anonymous `func` literal, and each `obj.method` binding,
 creates a new value, so `obj.method is obj.method` is `false`; keep the value in
 a variable to compare it later.
 
+Identity holds across modules. A function passed into another module comes back
+as the same function, whether that module returns it, stores it and hands it
+back later, or puts it in a returned list or dict: `donor.echo(helper) is
+helper` is `true`, inside the other module as well as in yours, and calling the
+function still runs it in the module that declared it.
+
 The ternary operator `condition ? then_expr : else_expr` is a compact inline
 conditional. The condition must be a `bool` - values are never implicitly
 treated as truthy or falsy:
@@ -643,6 +656,39 @@ x <<= 2;
 x >>= 1;
 n ??= "default";   # assigns only if n is null
 ```
+
+When the target is a field, a static field or an element, its receiver and
+index are evaluated once: `next().total += 5` calls `next()` a single time and
+`xs[pick()] *= 2` calls `pick()` a single time, reading and writing the same
+element. A compound assignment used as a value yields the value it stored
+(after any field decorators).
+
+### Increment and decrement
+
+`++` and `--` add or subtract one. They work on variables, instance fields,
+static fields (including ones inherited from a parent class or declared in
+another module) and list or dict elements, and behave exactly like `+= 1` and
+`-= 1`: the same numeric rules for `int`, `decimal` and `float`, the same field
+decorators, `__get`/`__set` and `__index`/`__setIndex` hooks, and the same errors
+(for example a `TypeError` when the field is `null`).
+
+Postfix (`x++`) evaluates to the value before the change; prefix (`++x`) to the
+value after it:
+
+```gb
+let counter = Counter();
+counter.hits++;              # statement form
+let before = counter.hits++; # old value
+let after = ++counter.hits;  # new value
+Counter.created--;           # static field
+scores[i]++;                 # list element
+totals["eu"]--;              # dict entry
+```
+
+The receiver and the index are evaluated once, so `next().count++` calls
+`next()` a single time and `xs[i++]++` advances `i` by one. The operand must be
+a variable, a field or an index expression; `5++` or `(a + b)++` is a compile
+error, and so is `obj?.count++`.
 
 Conditions are explicit. Values are not implicitly treated as truthy or falsy:
 

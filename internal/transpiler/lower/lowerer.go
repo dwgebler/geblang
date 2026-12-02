@@ -62,6 +62,10 @@ type Lowerer struct {
 	// tryCtl, when non-nil, redirects return/break/continue inside a try-region
 	// closure into signal returns so they keep their enclosing-scope meaning.
 	tryCtl *tryControl
+
+	pendingMiss map[any]*dictMiss
+	slotSite    *missSite
+	funcSite    *funcSite
 }
 
 // tryControl tracks redirection inside a try-region closure; the suspended
@@ -290,20 +294,45 @@ func (l *Lowerer) PreregisterClasses(prog *ast.Program) {
 		if alias, ok := s.(*ast.TypeAliasStatement); ok {
 			l.Module.RegisterTypeAlias(alias.Name.Value, alias.Type)
 		}
+		if iface, ok := s.(*ast.InterfaceStatement); ok {
+			l.Module.RegisterInterface(iface.Name.Value)
+			l.Module.RegisterInterfaceDecl(iface.Name.Value, iface)
+		}
+		if enum, ok := s.(*ast.EnumStatement); ok && enum.BackingType == nil {
+			l.registerEnum(enum)
+		}
 	}
 }
 
-// PreregisterModuleReturns records each exported function's return type keyed by
-// the module's Go symbol prefix, so an entry lowered before this module can
-// infer the result type of a cross-module `module.fn()` call.
+func (l *Lowerer) registerEnum(s *ast.EnumStatement) {
+	tagged := false
+	variantNames := make([]string, 0, len(s.Variants))
+	for _, v := range s.Variants {
+		variantNames = append(variantNames, v.Name.Value)
+		tagged = tagged || len(v.FieldTypes) > 0
+	}
+	if tagged {
+		for _, v := range s.Variants {
+			l.Module.RegisterTaggedVariant(s.Name.Value, v.Name.Value, len(v.FieldTypes))
+		}
+		l.Module.RegisterInterface(s.Name.Value)
+	}
+	l.Module.RegisterEnum(s.Name.Value, variantNames)
+}
+
+// PreregisterModuleReturns records each module function's return type and signature so an earlier-lowered caller can type the call.
 func (l *Lowerer) PreregisterModuleReturns(prog *ast.Program, prefix string) {
 	if prog == nil {
 		return
 	}
+	l.Module.MarkModuleMembersKnown(prefix)
 	for _, stmt := range prog.Statements {
 		s := stmt
 		if exp, ok := s.(*ast.ExportStatement); ok {
 			s = exp.Statement
+		}
+		if decl, ok := s.(*ast.DeclarationStatement); ok && decl.Name != nil {
+			l.Module.RegisterModuleVar(prefix + emit.MangleIdent(decl.Name.Value))
 		}
 		fn, ok := s.(*ast.FunctionStatement)
 		if !ok || fn.Name == nil {
@@ -313,7 +342,10 @@ func (l *Lowerer) PreregisterModuleReturns(prog *ast.Program, prefix string) {
 		if fn.Async && ret != nil {
 			ret = &types.Type{Kind: types.KindTask, Elem: ret}
 		}
-		l.Module.RegisterUserModuleReturn(prefix+emit.MangleIdent(fn.Name.Value), ret)
+		key := prefix + emit.MangleIdent(fn.Name.Value)
+		l.Module.RegisterUserModuleReturn(key, ret)
+		l.Module.RegisterCalleeParams(key, paramNames(fn.Parameters))
+		l.Module.RegisterCalleeSignature(key, fn)
 	}
 }
 
@@ -334,7 +366,7 @@ func (l *Lowerer) preregisterTopLevel(stmts []ast.Statement) {
 			l.Module.RegisterFunctionReturnType(emit.MangleIdent(fn.Name.Value), ret)
 			key := l.NamePrefix + emit.MangleIdent(fn.Name.Value)
 			l.Module.RegisterCalleeParams(key, paramNames(fn.Parameters))
-			l.Module.RegisterCalleeSignature(key, fn.Parameters)
+			l.Module.RegisterCalleeSignature(key, fn)
 			l.moduleTopLevel[fn.Name.Value] = true
 		}
 		if decl, ok := s.(*ast.DeclarationStatement); ok {
@@ -644,7 +676,21 @@ func (l *Lowerer) expandTypeAlias(t *ast.TypeRef) *ast.TypeRef {
 		clone.Nullable = clone.Nullable || t.Nullable
 		t = &clone
 	}
-	return t
+	if t != nil && t.ListAlias {
+		if _, aliased := l.Module.TypeAlias(t.Name); aliased {
+			t = t.ListForm()
+		}
+	}
+	if t == nil || (len(t.Arguments) == 0 && t.Left == nil && t.Right == nil) {
+		return t
+	}
+	out := *t
+	out.Left, out.Right = l.expandTypeAlias(t.Left), l.expandTypeAlias(t.Right)
+	out.Arguments = make([]*ast.TypeRef, len(t.Arguments))
+	for i, arg := range t.Arguments {
+		out.Arguments[i] = l.expandTypeAlias(arg)
+	}
+	return &out
 }
 
 func (l *Lowerer) fixupTypeKinds(ty *types.Type) {
@@ -755,6 +801,9 @@ func (l *Lowerer) inferExpressionType(expr ast.Expression) *types.Type {
 	case *ast.CastExpression:
 		return l.resolveTypeRef(e.Type)
 	case *ast.SelectorExpression:
+		if _, decl, ok := l.staticSelector(e); ok {
+			return l.staticType(decl)
+		}
 		if base, ok := e.Object.(*ast.Identifier); ok && l.Module.IsEnum(base.Value) {
 			return &types.Type{Kind: types.KindEnum, Name: emit.MangleIdent(base.Value)}
 		}
@@ -833,6 +882,11 @@ func (l *Lowerer) inferExpressionType(expr ast.Expression) *types.Type {
 				}
 				if l.Module.IsTaggedVariant(base.Value, sel.Name.Value) {
 					return &types.Type{Kind: types.KindInterface, Name: emit.MangleIdent(base.Value)}
+				}
+				if _, bound := l.scope.Lookup(base.Value); !bound && l.Module.IsClass(base.Value) {
+					if ref, ok := l.Module.ClassMethodReturnTypeRef(emit.MangleIdent(base.Value), sel.Name.Value); ok {
+						return l.resolveTypeRef(ref)
+					}
 				}
 				if l.Module.IsEnum(base.Value) {
 					goName := emit.MangleIdent(base.Value)

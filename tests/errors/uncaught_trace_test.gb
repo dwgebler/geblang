@@ -66,9 +66,11 @@ func sortViaCallableInstance(): void {
 class UncaughtTraceTest extends test.Test {
     @test
     func framesReflectThrowAndCallSites(): void {
+        bool thrown = false;
         try {
             middle(5);
         } catch (RuntimeError e) {
+            thrown = true;
             let frames = e.stackTrace().frames();
             this.assertEquals("inner", frames[0].function());
             this.assertEquals(12, frames[0].line());
@@ -77,25 +79,31 @@ class UncaughtTraceTest extends test.Test {
             let last = frames[frames.length() - 1];
             this.assertEquals("<top level>", last.function());
         }
+        this.assertTrue(thrown);
     }
 
     @test
     func faultIsClassedRuntimeErrorWithTrace(): void {
         int zero = 0;
+        bool thrown = false;
         try {
             let x = 10 / zero;
         } catch (RuntimeError e) {
+            thrown = true;
             this.assertEquals("decimal division by zero", e.message);
             this.assertTrue(errors.hasStackTrace(e));
             this.assertTrue(e.stackTrace().length() > 0);
         }
+        this.assertTrue(thrown);
     }
 
     @test
     func tailRecursiveThrowExpandsRepeatedFrames(): void {
+        bool thrown = false;
         try {
             down(50);
         } catch (RuntimeError e) {
+            thrown = true;
             let frames = e.stackTrace().frames();
             int downCount = 0;
             for (f in frames) {
@@ -106,6 +114,7 @@ class UncaughtTraceTest extends test.Test {
             this.assertEquals(51, downCount);
             this.assertEquals("down", frames[0].function());
         }
+        this.assertTrue(thrown);
     }
 
     @test
@@ -113,11 +122,14 @@ class UncaughtTraceTest extends test.Test {
         let f = func(int x): int {
             throw RuntimeError("anon boom");
         };
+        bool thrown = false;
         try {
             f(1);
         } catch (RuntimeError e) {
+            thrown = true;
             this.assertEquals("<closure>", e.stackTrace().first().function());
         }
+        this.assertTrue(thrown);
     }
 
     @test
@@ -128,9 +140,11 @@ class UncaughtTraceTest extends test.Test {
 
     @test
     func nativeCallbackTraceKeepsCallerFrames(): void {
+        bool thrown = false;
         try {
             sortViaCallback();
         } catch (RuntimeError e) {
+            thrown = true;
             let frames = e.stackTrace().frames();
             this.assertEquals("throwingKey", frames[0].function());
             this.assertEquals(28, frames[0].line());
@@ -145,13 +159,16 @@ class UncaughtTraceTest extends test.Test {
             }
             this.assertEquals(1, callerCount);
         }
+        this.assertTrue(thrown);
     }
 
     @test
     func nestedHofTraceCallerLines(): void {
+        bool thrown = false;
         try {
             let m = [1, 2, 3].map(nestedMid);
         } catch (RuntimeError e) {
+            thrown = true;
             let frames = e.stackTrace().frames();
             # Each caller frame reports its own HOF call site.
             this.assertEquals("nestedInner", frames[0].function());
@@ -159,13 +176,16 @@ class UncaughtTraceTest extends test.Test {
             this.assertEquals("nestedMid", frames[1].function());
             this.assertEquals(42, frames[1].line());
         }
+        this.assertTrue(thrown);
     }
 
     @test
     func capturingClosureTraceKeepsCallerFrames(): void {
+        bool thrown = false;
         try {
             sortViaCapturingClosure();
         } catch (RuntimeError e) {
+            thrown = true;
             let frames = e.stackTrace().frames();
             this.assertEquals("<closure>", frames[0].function());
             this.assertEquals(50, frames[0].line());
@@ -180,18 +200,22 @@ class UncaughtTraceTest extends test.Test {
             }
             this.assertEquals(1, callerCount);
         }
+        this.assertTrue(thrown);
     }
 
     @test
     func callableInstanceTraceKeepsCallerFrames(): void {
+        bool thrown = false;
         try {
             sortViaCallableInstance();
         } catch (RuntimeError e) {
+            thrown = true;
             let frames = e.stackTrace().frames();
             this.assertEquals("TraceKeyer.__invoke", frames[0].function());
             this.assertEquals(57, frames[0].line());
             this.assertEquals("sortViaCallableInstance", frames[1].function());
             this.assertEquals(63, frames[1].line());
         }
+        this.assertTrue(thrown);
     }
 }

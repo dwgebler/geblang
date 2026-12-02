@@ -48,9 +48,11 @@ class HofCallbackTraceCrossModuleTest extends test.Test {
 
     @test
     func foreignFunctionTraceKeepsCallerFrames(): void {
+        bool thrown = false;
         try {
             callSortForeignFn();
         } catch (RuntimeError e) {
+            thrown = true;
             let frames = e.stackTrace().frames();
             this.assertEquals("keyFn", frames[0].function());
             # The stitched caller frame reports the HOF call site, present once.
@@ -58,19 +60,23 @@ class HofCallbackTraceCrossModuleTest extends test.Test {
             this.assertEquals(13, frames[1].line());
             this.assertEquals(1, this.countFrames(frames, "callSortForeignFn"));
         }
+        this.assertTrue(thrown);
     }
 
     @test
     func foreignClosureTraceKeepsCallerFrames(): void {
+        bool thrown = false;
         try {
             callSortForeignClosure();
         } catch (RuntimeError e) {
+            thrown = true;
             let frames = e.stackTrace().frames();
             this.assertEquals("<closure>", frames[0].function());
             this.assertEquals("callSortForeignClosure", frames[1].function());
             this.assertEquals(18, frames[1].line());
             this.assertEquals(1, this.countFrames(frames, "callSortForeignClosure"));
         }
+        this.assertTrue(thrown);
     }
 
     @test
@@ -101,9 +107,11 @@ class HofCallbackTraceCrossModuleTest extends test.Test {
 
     @test
     func donorHofNamedCallbackKeepsDonorFrame(): void {
+        bool thrown = false;
         try {
             callRunHofNamed();
         } catch (RuntimeError e) {
+            thrown = true;
             let frames = e.stackTrace().frames();
             this.assertEquals("revKeyFn", frames[0].function());
             this.assertEquals(22, frames[0].line());
@@ -114,13 +122,16 @@ class HofCallbackTraceCrossModuleTest extends test.Test {
             this.assertEquals("callRunHofNamed", frames[2].function());
             this.assertEquals(27, frames[2].line());
         }
+        this.assertTrue(thrown);
     }
 
     @test
     func donorHofClosureCallbackKeepsDonorFrame(): void {
+        bool thrown = false;
         try {
             callRunHofClosure();
         } catch (RuntimeError e) {
+            thrown = true;
             let frames = e.stackTrace().frames();
             this.assertEquals("<closure>", frames[0].function());
             this.assertEquals(33, frames[0].line());
@@ -130,6 +141,7 @@ class HofCallbackTraceCrossModuleTest extends test.Test {
             this.assertEquals("callRunHofClosure", frames[2].function());
             this.assertEquals(32, frames[2].line());
         }
+        this.assertTrue(thrown);
     }
 
     @test

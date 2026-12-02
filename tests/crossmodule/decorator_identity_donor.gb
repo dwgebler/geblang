@@ -1,0 +1,32 @@
+module decorator_identity_donor;
+
+list<string> seen = ["donor-start"];
+
+export func keep(any target): any { return target; }
+export func post(any target, string path): any { return target; }
+export func wrapOne(any target): any {
+    return func(): string { return "w:" + target(); };
+}
+
+func note(any target, string label): any {
+    seen.push(label);
+    return target;
+}
+
+@note("Svc")
+export class Svc {
+    @note("Svc.ctor")
+    func Svc() {}
+
+    @note("Svc.run")
+    func run(): string { return "run"; }
+
+    @keep
+    func kept(): string { return "kept"; }
+}
+
+init {
+    seen.push("donor-end");
+}
+
+export func seenOrder(): list<string> { return seen; }

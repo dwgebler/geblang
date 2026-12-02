@@ -75,6 +75,33 @@ code that reads module-level state after it sees every change the last handler
 made. Use this as the synchronisation barrier instead
 of `sys.sleep`.
 
+`sockets.serve(host, port, handler, opts)` takes the same options as
+`net.serve`:
+
+| Option | Default | Effect |
+|--------|---------|--------|
+| `maxConcurrent`, `queueSize`, `onOverload` | unbounded | Cap simultaneous handlers; over the cap the accepted connection is closed (see [Concurrency limits](14-http-net.md#concurrency-limits)) |
+| `ipBlocklist` | none | A `net.IpSet` of peers to drop on accept |
+| `idleTimeoutMs` | `0` (off) | A read or write that makes no progress for this long raises `TimeoutError` |
+
+```gb
+let limited = sockets.serve("0.0.0.0", 9000, func(sockets.Socket conn): void {
+    for (line in conn) {
+        conn.writeln("echo: " + (line as string));
+    }
+}, {"maxConcurrent": 500, "idleTimeoutMs": 300000});
+```
+
+`idleTimeoutMs` starts its window when each read or write starts, so a
+handler busy between socket calls is not cut off. It is off by default
+because raw TCP protocols differ: push servers and long-lived sessions can
+legitimately stay silent for hours, so no single default fits. Set it on
+any server that accepts untrusted clients, especially with `maxConcurrent`:
+without it a client that connects and never sends holds its handler and
+slot until it disconnects. A handler that sets its own deadline on the
+connection (`net.setDeadline`) takes over from `idleTimeoutMs` for that
+connection.
+
 ## TLS
 
 ```gb

@@ -1,0 +1,37 @@
+/**
+ * @title Module member writes
+ * @summary Importers read module members and change them through the module's
+ * own functions; writing `module.member` directly is a compile error (see
+ * tests/check), while a local that shadows a module name stays writable.
+ */
+import test;
+import math;
+import module_member_write_donor as donor;
+
+class Counter {
+    func shadowedInMethod(): int {
+        dict<string, int> donor = {"count": 1};
+        donor["count"] += 4;
+        return donor["count"];
+    }
+}
+
+class SubCounter extends Counter {}
+
+class ModuleMemberWriteCrossmoduleTest extends test.Test {
+    @test
+    func writesGoThroughModuleFunctions(): void {
+        let before = donor.count;
+        this.assertEquals(before + 2, donor.bump(2));
+        this.assertEquals(before + 2, donor.count);
+    }
+
+    @test
+    func localsShadowingModuleNamesAreWritable(): void {
+        let math = {"abs": 1};
+        math["abs"] += 1;
+        this.assertEquals(2, math["abs"]);
+        this.assertEquals(5, Counter().shadowedInMethod());
+        this.assertEquals(5, SubCounter().shadowedInMethod());
+    }
+}

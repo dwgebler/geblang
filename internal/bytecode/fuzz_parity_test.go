@@ -207,12 +207,16 @@ func (g *fuzzGen) classBlock() (decls string, calls []string) {
 	d.WriteString("  func value(): int { return (this.n + " + base + "); }\n")
 	d.WriteString("  func labeled(): int { return (this.value() * 2); }\n")
 	d.WriteString("  func name(): string { return this.tag; }\n")
+	d.WriteString("  func scaled(float x): string { return \"base ${x}\"; }\n")
 	d.WriteString("}\n")
-	// Sub: overrides value() via parent.value(), overrides name().
+	// A function compiled before the subclasses that override what it calls.
+	d.WriteString("func viaBase(Base b): string { return \"${b.value()} ${b.name()} ${b.scaled(" + g.intLit() + ")}\"; }\n")
+	// Sub: overrides value() via parent.value(), overrides name(), adds an int overload of scaled().
 	d.WriteString("class Sub extends Base {\n")
 	d.WriteString("  func Sub(int n) { parent(n); this.tag = \"sub\"; }\n")
 	d.WriteString("  func value(): int { return (parent.value() + " + bump + "); }\n")
 	d.WriteString("  func name(): string { return (parent.name() + \"!\"); }\n")
+	d.WriteString("  func scaled(int x): string { return \"sub ${x}\"; }\n")
 	d.WriteString("}\n")
 	// Leaf: two levels deep; overrides value() chaining parent.value().
 	d.WriteString("class Leaf extends Sub {\n")
@@ -253,6 +257,9 @@ func (g *fuzzGen) classBlock() (decls string, calls []string) {
 		"io.println(inst instanceof Base);",
 		"let bx = Box("+g.intLit()+"); io.println(bx.get());",
 		"let same = inst; let ids = [inst.n]; let ids2 = ids; io.println(\"${inst is same} ${inst is "+c+"("+g.intLit()+")} ${ids is ids2} ${ids is [inst.n]} ${inst.value is inst.value}\");",
+		// One warm call site seeing several receiver classes in turn.
+		"for (poly in [Base(1), Sub(2), Leaf(3), Base(4), inst]) { io.println(\"${poly.value()} ${poly.labeled()} ${poly.name()}\"); }",
+		"io.println(viaBase(inst)); io.println(viaBase(Base("+g.intLit()+")));",
 	)
 	// Explicit type-arg enforcement + binding-aware instanceof (1.20.0):
 	// matching constructions succeed, mismatching constructor and method
@@ -623,7 +630,43 @@ func (g *fuzzGen) decoratedBlock() (decls string, calls []string) {
 	d.WriteString("  @decoWrap\n  static func shandle(int x): int { if (x < 0) { throw ValueError(\"s ${x}\"); } return x + 3; }\n")
 	d.WriteString("}\n")
 	d.WriteString("func dtry(callable f): void { try { io.println((f as callable)()); io.println(\"ok\"); } catch (Error e) { io.println(e.class); io.println(e.message); } }\n")
+	// Static self-reference, a decorated destructor and an unbound reflected method each once diverged.
+	d.WriteString("import reflect;\nfunc decoKeep(any f): any { return f; }\n")
+	d.WriteString("class DecoStat {\n  static int a = decoFn(" + ok + ");\n  static any early = DecoStat.late;\n  static int b = DecoStat.a + DecoStat.lit;\n")
+	d.WriteString("  @decoKeep\n  func ~DecoStat() { io.println(\"dtor\"); }\n  static int late = decoFn(" + ok + ");\n  static int lit = " + g.intLit() + ";\n")
+	d.WriteString("  func get(int x): int { if (x < 0) { throw ValueError(\"g ${x}\"); } return x + DecoStat.b; }\n}\n")
+	// A decorated async callable is one Task whose wrapper sees next(x) as a plain value; the evaluator once returned the wrapper's value and the VM's nested form a Task.
+	d.WriteString("func decoPlus(any next): any { return func(int x): any { return next(x) + 1; }; }\n")
+	d.WriteString("func decoConst(any next): any { return func(int x): any { return 9; }; }\n")
+	d.WriteString("@decoPlus\nasync func decoAfn(int x): int { if (x < 0) { throw ValueError(\"afn ${x}\"); } return x * 2; }\n")
+	d.WriteString("class DecoAsync {\n  int base = 4;\n")
+	d.WriteString("  @decoPlus\n  async func ah(int x): int { if (x < 0) { throw ValueError(\"ah ${x}\"); } return x + this.base; }\n")
+	d.WriteString("  @decoPlus\n  static async func ash(int x): int { return x * 3; }\n")
+	d.WriteString("  @decoConst\n  async func ac(int x): int { return x; }\n}\n")
+	d.WriteString("func decoNested(int x): any {\n  @decoPlus\n  async func n(int y): int { return y + 5; }\n  return n(x);\n}\n")
+	d.WriteString("enum DecoLevel { Lo, Hi;\n  @decoWrap\n  func lift(int x): int { if (x < 0) { throw ValueError(\"e ${x}\"); } return x + this.step(); }\n")
+	d.WriteString("  @decoPlus\n  async func alift(int x): int { if (x < 0) { throw ValueError(\"ae ${x}\"); } return x * this.step(); }\n")
+	d.WriteString("  func step(): int { return this.variant == \"Lo\" ? 1 : 2; }\n}\n")
 	calls = append(calls,
+		"io.println(typeof(decoAfn("+ok+"))); io.println(typeof(DecoAsync().ac("+ok+"))); io.println(typeof(decoNested("+ok+")));",
+		"dtry(func(): any { return await decoAfn("+ok+"); });",
+		"dtry(func(): any { return await decoAfn("+bad+"); });",
+		"dtry(func(): any { return await DecoAsync().ah("+ok+"); });",
+		"dtry(func(): any { return await DecoAsync().ah("+bad+"); });",
+		"dtry(func(): any { return await DecoAsync.ash("+ok+"); });",
+		"dtry(func(): any { return await DecoAsync().ac("+ok+"); });",
+		"dtry(func(): any { return await decoNested("+ok+"); });",
+		"dtry(func(): any { return DecoLevel.Hi.lift("+ok+"); });",
+		"dtry(func(): any { return DecoLevel.Lo.lift("+bad+"); });",
+		"dtry(func(): any { let f = DecoLevel.Lo.lift; return f("+ok+"); });",
+		"dtry(func(): any { return await DecoLevel.Hi.alift("+ok+"); });",
+		"dtry(func(): any { return await DecoLevel.Hi.alift("+bad+"); });",
+	)
+	calls = append(calls,
+		"io.println(DecoStat.b); io.println(DecoStat.early);",
+		"dtry(func(): any { return reflect.method(DecoStat, \"get\")(DecoStat(), "+ok+"); });",
+		"dtry(func(): any { return reflect.method(DecoStat, \"get\")(DecoStat(), "+bad+"); });",
+		"dtry(func(): any { return reflect.method(DecoStat, \"get\")("+ok+"); });",
 		"dtry(func(): any { return decoFn("+ok+"); });",
 		"dtry(func(): any { return decoFn("+bad+"); });",
 		"dtry(func(): any { return DecoSvc().handle("+ok+"); });",
@@ -839,6 +882,96 @@ func (g *fuzzGen) globalWritesBlock() (decls string, calls []string) {
 	return d.String(), calls
 }
 
+// staticWritesBlock writes a static field through decorated members, named args, generators, tasks, defers and native callbacks; wrapper-path writes were once dropped on the VM.
+func (g *fuzzGen) staticWritesBlock() (decls string, calls []string) {
+	step := g.intLit()
+	var d strings.Builder
+	d.WriteString("func swTwice(any target): any { return func(any ...args): any { target(...args); return target(...args); }; }\n")
+	d.WriteString("class SwBox {\n  static int n = 0;\n")
+	d.WriteString("  static func add(int k = 1): int { SwBox.n += k; return SwBox.n; }\n")
+	d.WriteString("  @swTwice\n  static func dadd(int k = 1): int { SwBox.n += k; return SwBox.n; }\n")
+	d.WriteString("  @swTwice\n  func hit(int k = 1): int { SwBox.n += k; return SwBox.n; }\n")
+	d.WriteString("  async func later(): int { SwBox.n += 2; return SwBox.n; }\n")
+	d.WriteString("  func steps(): any { SwBox.n += 1; yield SwBox.n; SwBox.n += 1; yield SwBox.n; }\n")
+	d.WriteString("}\n")
+	d.WriteString("class SwSub extends SwBox {\n  func SwSub() { SwBox.n += " + step + "; }\n}\n")
+	d.WriteString("func swBump(): void { SwBox.n += 5; }\n")
+	d.WriteString("func swDeferred(): void { defer swBump(); }\n")
+	forms := []string{
+		"SwBox.add(k: " + step + "); io.println(SwBox.n);",
+		"SwBox.dadd(k: 2); io.println(SwBox.n);",
+		"SwSub().hit(3); io.println(SwBox.n);",
+		"await SwSub().later(); io.println(SwBox.n);",
+		"for (v in SwSub().steps()) { io.println(v); } io.println(SwBox.n);",
+		"async.await(async.run(func(): int { return SwBox.add(); })); io.println(SwBox.n);",
+		"swDeferred(); io.println(SwBox.n);",
+		"io.println(\"${[1, 2].map(func(int x): int { return SwBox.add(k: x); })}\"); io.println(SwBox.n);",
+		"let swm = SwSub().hit; swm(k: 1); io.println(SwBox.n);",
+	}
+	g.rng.Shuffle(len(forms), func(i, j int) { forms[i], forms[j] = forms[j], forms[i] })
+	calls = append(calls, forms[:3+g.rng.Intn(len(forms)-2)]...)
+	return d.String(), calls
+}
+
+// incrementBlock applies ++/-- to fields, static fields, inherited fields and indexes, using the values and counting receiver and index evaluations.
+func (g *fuzzGen) incrementBlock() (decls string, calls []string) {
+	start, dec := g.intLit(), g.decimalLit()
+	var d strings.Builder
+	d.WriteString("func incTwice(int v): int { return v * 2; }\n")
+	d.WriteString("class IncBox {\n  int n = " + start + ";\n  decimal m = " + dec + ";\n  ?int gap = null;\n  @incTwice int dbl = 1;\n  static int total = 0;\n")
+	d.WriteString("  func IncBox() { IncBox.total++; this.n++; }\n  func up(): int { return ++this.n; }\n  func down(): int { return this.n--; }\n}\n")
+	d.WriteString("class IncSub extends IncBox {\n  func IncSub() { parent(); --this.n; }\n}\n")
+	d.WriteString("int incCalls = 0;\nlet incHeld = IncSub();\n")
+	d.WriteString("func incRecv(): IncBox { incCalls++; return incHeld; }\nfunc incKey(): int { incCalls++; return 1; }\n")
+	forms := []string{
+		"let ia = IncBox(); io.println(\"${ia.n++} ${++ia.n} ${ia.n--} ${--ia.n} ${ia.n}\");",
+		"let ib = IncSub(); io.println(\"${ib.up()} ${ib.down()} ${ib.n}\");",
+		"io.println(\"${IncBox.total++} ${++IncSub.total} ${IncBox.total}\");",
+		"let ic = IncBox(); ic.m++; --ic.m; ic.m--; io.println(ic.m);",
+		"let id = IncBox(); id.dbl = 1; id.dbl++; io.println(id.dbl);",
+		"let ixs = [" + g.intLit() + ", " + g.intLit() + "]; io.println(\"${ixs[0]++} ${--ixs[1]} ${ixs}\");",
+		"let idd = {\"k\": " + g.intLit() + "}; idd[\"k\"]--; io.println(\"${++idd[\"k\"]} ${idd}\");",
+		"incRecv().n++; ++incRecv().n; let iys = [1, 2]; iys[incKey()]--; io.println(\"${incCalls} ${incHeld.n} ${iys}\");",
+		"let ie = IncBox(); try { ie.gap++; } catch (TypeError e) { io.println(e.message); }",
+		"int ii = " + g.intLit() + "; decimal idm = " + dec + "; io.println(\"${ii++} ${++ii} ${idm--} ${--idm}\");",
+	}
+	g.rng.Shuffle(len(forms), func(i, j int) { forms[i], forms[j] = forms[j], forms[i] })
+	calls = append(calls, forms[:3+g.rng.Intn(len(forms)-2)]...)
+	return d.String(), calls
+}
+
+// compoundTargetBlock applies every compound operator to fields, static fields and indexes behind side-effecting receivers and keys, printing the values and the evaluation count.
+func (g *fuzzGen) compoundTargetBlock() (decls string, calls []string) {
+	var d strings.Builder
+	d.WriteString("func cmpTwice(int v): int { return v * 2; }\n")
+	d.WriteString("class CmpBox {\n  int n = " + g.intLit() + ";\n  decimal m = " + g.decimalLit() + ";\n  ?int gap = null;\n  string s = \"a\";\n  list<int> xs = [3, 5];\n  static int total = 2;\n  @cmpTwice int dbl;\n  @cmpTwice static int sdbl;\n  @cmpTwice int idbl = " + g.intLit() + ";\n  @cmpTwice int cdbl = cmpKey();\n}\n")
+	d.WriteString("class CmpSub extends CmpBox {\n  @cmpTwice int sub = 3;\n}\n")
+	d.WriteString("int cmpCalls = 0;\nlet cmpHeld = CmpSub();\ndict<string, int> cmpDict = {\"k\": 6};\nlist<int> cmpList = [4, 8, 12];\n")
+	d.WriteString("func cmpRecv(): CmpBox { cmpCalls++; return cmpHeld; }\nfunc cmpKey(): int { cmpCalls++; return 1; }\nfunc cmpName(): string { cmpCalls++; return \"k\"; }\n")
+	d.WriteString("func cmpClass(): any { cmpCalls++; return CmpSub; }\nfunc cmpLists(): list<int> { cmpCalls++; return cmpList; }\n")
+	ops := []string{"+=", "-=", "*=", "%=", "&=", "|=", "^=", "<<=", ">>="}
+	op := func() string { return ops[g.rng.Intn(len(ops))] }
+	small := func() string { return fmt.Sprint(1 + g.rng.Intn(3)) }
+	forms := []string{
+		"cmpRecv().n " + op() + " " + small() + "; io.println(\"${cmpCalls} ${cmpHeld.n}\");",
+		"io.println(\"${cmpRecv().n " + op() + " " + small() + "} ${cmpCalls}\");",
+		"cmpRecv().m += " + g.decimalLit() + "; cmpRecv().m -= 1; io.println(\"${cmpCalls} ${cmpHeld.m}\");",
+		"cmpRecv().gap ??= " + g.intLit() + "; cmpRecv().gap ??= 0; io.println(\"${cmpCalls} ${cmpHeld.gap}\");",
+		"cmpRecv().s += \"b\"; io.println(\"${cmpCalls} ${cmpHeld.s}\");",
+		"cmpRecv().xs[cmpKey()] " + op() + " " + small() + "; io.println(\"${cmpCalls} ${cmpHeld.xs}\");",
+		"cmpLists()[cmpKey()] " + op() + " " + small() + "; cmpList[cmpKey()] //= 2; io.println(\"${cmpCalls} ${cmpList}\");",
+		"cmpDict[cmpName()] " + op() + " " + small() + "; io.println(\"${cmpCalls} ${cmpDict}\");",
+		"cmpClass().total " + op() + " " + small() + "; CmpSub.total += 1; io.println(\"${cmpCalls} ${CmpBox.total}\");",
+		"let cmpV = (cmpLists()[cmpKey()] **= 2); io.println(\"${cmpV} ${cmpCalls} ${cmpList}\");",
+		"let cmpA = (cmpRecv().dbl = " + small() + "); let cmpB = (cmpHeld.dbl " + op() + " " + small() + "); io.println(\"${cmpA} ${cmpB} ${++cmpHeld.dbl} ${cmpHeld.dbl--} ${cmpHeld.dbl}\");",
+		"io.println(\"${CmpBox.sdbl = " + small() + "} ${CmpSub.sdbl " + op() + " " + small() + "} ${CmpSub.sdbl++} ${--cmpClass().sdbl} ${cmpCalls}\");",
+		"let cmpI = CmpSub(); io.println(\"${cmpI.idbl} ${cmpI.cdbl} ${cmpI.sub} ${CmpBox().idbl} ${cmpCalls}\");",
+	}
+	g.rng.Shuffle(len(forms), func(i, j int) { forms[i], forms[j] = forms[j], forms[i] })
+	calls = append(calls, forms[:3+g.rng.Intn(len(forms)-2)]...)
+	return d.String(), calls
+}
+
 // enumInterfaceBlock checks enums and classes against an interface hierarchy through parameters, typed-list writes and instanceof (enum interface parents diverged until 1.47.0).
 func (g *fuzzGen) enumInterfaceBlock() (decls string, calls []string) {
 	var d strings.Builder
@@ -878,7 +1011,7 @@ func (g *fuzzGen) program() string {
 	// declarations cannot collide; the rest of the budget is scalar
 	// expressions and fault statements.
 	var sectionCalls []string
-	switch g.rng.Intn(18) {
+	switch g.rng.Intn(21) {
 	case 0:
 		decls, calls := g.classBlock()
 		b.WriteString(decls)
@@ -949,6 +1082,18 @@ func (g *fuzzGen) program() string {
 		sectionCalls = calls
 	case 17:
 		decls, calls := g.enumInterfaceBlock()
+		b.WriteString(decls)
+		sectionCalls = calls
+	case 18:
+		decls, calls := g.staticWritesBlock()
+		b.WriteString(decls)
+		sectionCalls = calls
+	case 19:
+		decls, calls := g.incrementBlock()
+		b.WriteString(decls)
+		sectionCalls = calls
+	case 20:
+		decls, calls := g.compoundTargetBlock()
 		b.WriteString(decls)
 		sectionCalls = calls
 	}

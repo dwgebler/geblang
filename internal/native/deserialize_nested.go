@@ -1,6 +1,7 @@
 package native
 
 import (
+	"fmt"
 	"strings"
 
 	"geblang/internal/ast"
@@ -232,4 +233,17 @@ func hydrateNestedValue(
 		}
 	}
 	return val, nil
+}
+
+// DeserializeVariadicArgs spreads a variadic constructor parameter's list value into positional arguments.
+func DeserializeVariadicArgs(className, paramName, elementType string, value runtime.Value) ([]runtime.Value, error) {
+	list, ok := value.(*runtime.List)
+	if !ok {
+		return nil, fmt.Errorf("deserialize %s: variadic field %q expects a list, got %s", className, paramName, value.TypeName())
+	}
+	out := make([]runtime.Value, len(list.Elements))
+	for i, element := range list.Elements {
+		out[i] = ConvertParsedNumbers(element, elementType)
+	}
+	return out, nil
 }

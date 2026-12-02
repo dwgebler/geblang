@@ -1,7 +1,6 @@
 # stats
 
-Probability distributions as objects (1.27.0). Each constructor returns
-a `Distribution` with a uniform method set: `pdf`, `cdf`, `ppf`, `mean`,
+Each constructor returns a probability `Distribution` with the same methods: `pdf`, `cdf`, `ppf`, `mean`,
 `variance`, `std`, and `sample`.
 
 ```gb
@@ -54,7 +53,7 @@ d.sample();                       /* single scalar */
 | binomial | n*p | n*p*(1-p) |
 | poisson | lambda | lambda |
 
-`mean()` and `variance()` return NaN where the moment is undefined for
+`mean()` and `variance()` return `NaN` when that result is undefined for
 the given parameters (for example, `studentT` mean when df <= 1). This
 follows the `math` module's NaN convention rather than throwing.
 
@@ -63,11 +62,12 @@ follows the `math` module's NaN convention rather than throwing.
 - `pdf(x)` - probability density (continuous) or probability mass (discrete).
   For discrete distributions this is the mass function; `pdf` at a
   non-integer argument returns 0.0.
-- `cdf(x)` - cumulative distribution function.
-- `ppf(p)` - inverse CDF (quantile function); p must be in [0, 1].
-- `mean()`, `variance()`, `std()` - closed-form moments. `std()` is
+- `cdf(x)` - probability of a value less than or equal to `x`.
+- `ppf(p)` - value at cumulative probability `p` (the quantile); `p` must be
+  in [0, 1].
+- `mean()`, `variance()`, `std()` - distribution summaries. `std()` is
   `sqrt(variance())`.
-- `sample(n)` - draw n variates, returned as a 1-D ndarray (`float64` for
+- `sample(n)` - draw `n` samples, returned as a one-dimensional ndarray (`float64` for
   continuous distributions, `int64` for discrete).
 - `sample(n, {"seed": k})` - reproducible draw; the same seed produces the
   same sequence on both the evaluator and the VM.
@@ -152,7 +152,8 @@ stats.confidenceIntervalDiffMeans(a, b, 0.95);           /* CI for difference of
 
 - `alternative` - `"two-sided"` (default), `"less"`, or `"greater"`.
 - `equalVar` - `true` (default, pooled) or `false` (Welch) for `tTestIndependent` and `confidenceIntervalDiffMeans`.
-- `ddof` - integer delta degrees of freedom for `chiSquareTest` (default 0).
+- `ddof` - integer subtracted from the degrees of freedom used by
+  `chiSquareTest`: `number of categories - 1 - ddof` (default 0).
 
 `chiSquareIndependence` returns the matrix of expected cell counts in `expected`
 as a list of lists in addition to `statistic`, `pvalue`, and `df`.
@@ -188,7 +189,8 @@ least 3 elements.
 
 `polyfit(x, y, degree)` fits a polynomial of the given degree (1 to 10) using
 normal equations. Coefficients are returned highest degree first, matching the
-convention used by `polyval`. A singular design matrix raises `RuntimeError`.
+convention used by `polyval`. If the fitting equations are singular (there is
+no unique solution), the call raises `RuntimeError`.
 
 `polyval(coeffs, x)` evaluates a polynomial at a single point using Horner's
 method. `coeffs` is a list of coefficients highest degree first (matching

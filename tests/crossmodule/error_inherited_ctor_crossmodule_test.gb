@@ -1,0 +1,45 @@
+/**
+ * @title Imported error subclasses run inherited constructors
+ * @summary An error class declared in another module without its own
+ *          constructor runs its nearest no-argument ancestor constructor
+ *          when constructed from here, keeps its fields, and accepts an
+ *          optional message positionally or by name.
+ */
+import test;
+import error_inherited_ctor_donor as donor;
+
+class ErrorInheritedCtorCrossmoduleTest extends test.Test {
+    func setUp(): void {
+        donor.calls.clear();
+    }
+
+    @test
+    func runsTheAncestorConstructor(): void {
+        any mid = donor.Mid();
+        this.assertEquals(["Base"], donor.calls);
+        this.assertEquals("", mid.message);
+        this.assertEquals("m", donor.Mid("m").message);
+        this.assertEquals("named", donor.Mid(message: "named").message);
+        this.assertEquals(["Base", "Base", "Base"], donor.calls);
+    }
+
+    @test
+    func keepsFieldsAndCatchesByAncestor(): void {
+        try {
+            throw donor.Leaf();
+        } catch (donor.Base e) {
+            this.assertEquals("Leaf", typeof(e));
+            this.assertEquals(3, e.code);
+        }
+        this.assertEquals(["Base"], donor.calls);
+    }
+
+    @test
+    func messagesFromArgumentsAndAncestors(): void {
+        this.assertEquals("p", donor.Plain("p").message);
+        this.assertEquals("pn", donor.Plain(message: "pn").message);
+        this.assertEquals("default msg", donor.Quiet().message);
+        any q = donor.Quiet;
+        this.assertEquals("q", q("q").message);
+    }
+}

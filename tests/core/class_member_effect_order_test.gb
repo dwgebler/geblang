@@ -1,0 +1,76 @@
+/**
+ * @title Class body side effects run in member order
+ * @summary Static initialisers and member decorators run interleaved in
+ * declaration order, then the class decorator runs last and sees the
+ * finished class, including for a class linked before its declaration.
+ */
+import test;
+
+list<string> calls = [];
+
+func note(any target, string label): any {
+    calls.push(label);
+    return target;
+}
+
+func mk(string label): int {
+    calls.push(label);
+    return calls.length();
+}
+
+func seal(any cls, string label): any {
+    calls.push(label + " sees ${cls.first > 0 && cls.last > 0}");
+    return cls;
+}
+
+calls.push("start");
+
+@seal("Late")
+class Late extends Base {
+    static int first = mk("Late.first");
+
+    @note("Late.m")
+    func m(): string { return "late"; }
+
+    static int last = mk("Late.last");
+}
+
+calls.push("between");
+
+@seal("Base")
+class Base {
+    static int first = mk("Base.first");
+
+    @note("Base.ctor")
+    func Base() {}
+
+    @note("Base.sm")
+    static func sm(): string { return "sm"; }
+
+    static int last = mk("Base.last");
+
+    @note("Base.m")
+    func m(): string { return "base"; }
+}
+
+calls.push("end");
+
+class ClassMemberEffectOrderTest extends test.Test {
+    @test
+    func effectsRunInMemberOrderThenClassDecorator(): void {
+        this.assertEquals([
+            "start",
+            "Late.first", "Late.m", "Late.last", "Late sees true",
+            "between",
+            "Base.first", "Base.ctor", "Base.sm", "Base.last", "Base.m", "Base sees true",
+            "end"
+        ], calls);
+    }
+
+    @test
+    func decoratedMembersStillDispatch(): void {
+        this.assertEquals("late", Late().m());
+        this.assertEquals("base", Base().m());
+        this.assertEquals("sm", Base.sm());
+    }
+}

@@ -1,0 +1,48 @@
+/**
+ * @title Call results written to typed targets across modules
+ * @summary Another module's function and method results are checked against
+ *          typed fields declared in another module, through qualified,
+ *          from-imported and inherited receivers, and against typed locals.
+ *          Fitting results flow through; results that cannot fit raise
+ *          TypeError.
+ */
+import test;
+import call_result_targets_donor as donor;
+from call_result_targets_donor import Crate, Shelf, newCrate;
+
+class LocalShelf extends donor.Shelf {}
+
+class Store {
+    int stock = donor.Crate().count();
+    donor.Crate spare = donor.newCrate();
+}
+
+class CallResultTargetsCrossmoduleTest extends test.Test {
+    @test
+    func fittingResultsFlowThrough(): void {
+        donor.Shelf shelf = donor.Shelf();
+        this.assertEquals(4, shelf.slots);
+        shelf.top = donor.Crate().open();
+        Shelf local = Shelf();
+        local.top = newCrate();
+        LocalShelf inherited = LocalShelf();
+        inherited.slots = Crate().count();
+        donor.Shelf.total = donor.Crate().count();
+        int counted = donor.Crate.make().count();
+        Store store = Store();
+        this.assertEquals(4, inherited.slots);
+        this.assertEquals(4, donor.Shelf.total);
+        this.assertEquals(4, counted);
+        this.assertEquals(4, store.stock);
+        this.assertTrue(store.spare instanceof Crate);
+    }
+
+    @test
+    func mismatchesRaiseTypeError(): void {
+        donor.Shelf shelf = donor.Shelf();
+        this.assertThrowsOf(func(): void { shelf.slots = donor.looseCrate(); }, "TypeError", "cannot assign Crate to int field Shelf.slots");
+        this.assertThrowsOf(func(): void { LocalShelf().slots = Crate().loose(); }, "TypeError", "cannot assign Crate to int field LocalShelf.slots");
+        this.assertThrowsOf(func(): void { donor.Shelf.total = donor.Crate().loose(); }, "TypeError", "cannot assign Crate to int field Shelf.total");
+        this.assertThrowsOf(func(): void { int n = donor.looseCrate(); }, "TypeError", "cannot assign Crate to int");
+    }
+}

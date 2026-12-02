@@ -51,8 +51,8 @@ var __fields_Named = []string{"n"}
 func main() {
 	p := NewPoint(1, 2)
 	fmt.Println(transpilert.Show(p))
-	fmt.Println(transpilert.Show([]*Point{p}))
+	fmt.Println(transpilert.Show(transpilert.NewList([]*Point{p})))
 	nm := NewNamed("bob")
 	fmt.Println(transpilert.Show(nm))
-	fmt.Println(transpilert.Show([]*Named{nm}))
+	fmt.Println(transpilert.Show(transpilert.NewList([]*Named{nm})))
 }

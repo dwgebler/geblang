@@ -6,15 +6,15 @@ import (
 	"geblang/pkg/transpilert"
 )
 
-func pair() []int64 {
-	return []int64{10, 20}
+func pair() *transpilert.List[int64] {
+	return transpilert.NewList([]int64{10, 20})
 }
 
 func main() {
 	__dt1 := pair()
-	a := __dt1[0]
+	a := __dt1.At(0)
 	_ = a
-	b := __dt1[1]
+	b := __dt1.At(1)
 	_ = b
 	fmt.Println(transpilert.Show((a + b)))
 	x := 1
@@ -22,11 +22,11 @@ func main() {
 	y := 2
 	_ = y
 	fmt.Println(transpilert.Show((x + y)))
-	coords := []int64{3, 4, 5}
+	coords := transpilert.NewList([]int64{3, 4, 5})
 	__dt2 := coords
-	p := __dt2[0]
+	p := __dt2.At(0)
 	_ = p
-	q := __dt2[1]
+	q := __dt2.At(1)
 	_ = q
 	fmt.Println(transpilert.Show((p + q)))
 	var d *transpilert.OrderedDict[string, any] = func() *transpilert.OrderedDict[string, any] {

@@ -1,0 +1,118 @@
+/**
+ * @title Decorated destructors
+ * @summary Destructor decorators run once, in member order, and wrap the
+ * destructor that runs at del and at scope exit; reflect.method with
+ * "~ClassName" reports the destructor and its decorators.
+ */
+import test;
+import reflect;
+
+list<string> calls = [];
+
+func note(any target, string label): any {
+    calls.push("deco " + label);
+    return target;
+}
+
+func mk(string label): int {
+    calls.push("static " + label);
+    return 1;
+}
+
+func traced(any dtor): any {
+    calls.push("deco traced");
+    return () => {
+        calls.push("before");
+        dtor();
+        calls.push("after");
+    };
+}
+
+class Res {
+    static int first = mk("first");
+
+    string name = "r";
+
+    /** Releases. */
+    @note("dtor")
+    @traced
+    func ~Res() {
+        calls.push("bye " + this.name);
+    }
+
+    static int last = mk("last");
+
+    @note("m")
+    func m(): int { return 1; }
+}
+
+class Plain {
+    @note("plain")
+    func ~Plain() {
+        calls.push("plain bye");
+    }
+}
+
+class Other {}
+
+list<string> declared = calls.copy();
+
+func scoped(): void {
+    Res r = Res();
+    r.name = "scoped";
+    del r;
+}
+
+class DestructorDecoratorsTest extends test.Test {
+    @test
+    func decoratorsRunOnceInMemberOrder(): void {
+        this.assertEquals(["static first", "deco traced", "deco dtor", "static last", "deco m", "deco plain"], declared);
+    }
+
+    @test
+    func delRunsTheDecoratedDestructor(): void {
+        calls.clear();
+        scoped();
+        this.assertEquals(["before", "bye scoped", "after"], calls);
+    }
+
+    @test
+    func passThroughDecoratorKeepsTheDestructor(): void {
+        calls.clear();
+        Plain p = Plain();
+        del p;
+        this.assertEquals(["plain bye"], calls);
+    }
+
+    @test
+    func reflectionReportsTheDestructor(): void {
+        let d = reflect.method(Res, "~Res");
+        this.assertEquals("<func ~Res>", "${d}");
+        this.assertEquals("func", typeof(d));
+        this.assertEquals("Releases.", reflect.doc(d));
+        this.assertEquals(0, reflect.parameters(d).length());
+        this.assertEquals(["note", "traced"], [x["name"] for x in reflect.decorators(d)]);
+        this.assertEquals("method", reflect.decorators(d)[0]["target"]);
+        this.assertTrue(reflect.hasDecorator(reflect.method(Plain(), "~Plain"), "note"));
+        this.assertNull(reflect.method(Res, "~Other"));
+        this.assertNull(reflect.method(Other, "~Other"));
+    }
+
+    @test
+    func reflectedDestructorIsCallable(): void {
+        calls.clear();
+        Res r = Res();
+        reflect.method(Res, "~Res")(r);
+        reflect.method(r, "~Res")();
+        this.assertEquals(["before", "bye r", "after", "before", "bye r", "after"], calls);
+        try {
+            reflect.method(Res, "~Res")(Other());
+            this.fail("expected TypeError");
+        } catch (TypeError e) {
+            this.assertEquals("Res.~Res expects a Res instance as its first argument, got Other", e.message);
+        }
+        calls.clear();
+        del r;
+        this.assertEquals(["before", "bye r", "after"], calls);
+    }
+}

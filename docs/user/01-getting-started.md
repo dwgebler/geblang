@@ -476,7 +476,9 @@ class SampleTest extends test.Test {
 
 ## Cache And Diagnostics
 
-Bytecode cache files are written under `.geblang-cache/`.
+Bytecode cache files are written under `.geblang-cache/`, in one directory
+per `geblang` binary (named for its version and build ID), so switching
+between builds never loads bytecode another build compiled.
 
 ```sh
 geblang cache stats

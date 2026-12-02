@@ -51,7 +51,7 @@ adapter. Both use stdin/stdout by default. Both accept these TCP options:
 |--------|--------|
 | `--tcp` | Listen on `127.0.0.1` and print the bound address to stdout. |
 | `--port N` | Bind port N; `0` (the default) chooses an available port. Implies `--tcp`. |
-| `--host <addr>` | Bind this host instead of `127.0.0.1`. Implies `--tcp`. |
+| `--host <addr>` | Bind this host instead of `127.0.0.1`. Implies `--tcp`. Must be a concrete interface address. |
 
 ```sh
 geblang lsp --tcp
@@ -61,12 +61,16 @@ geblang dap --host 127.0.0.1 --port 4711
 Each server accepts one client connection. TCP clients are unauthenticated;
 the debug adapter can evaluate code. Bind another interface only deliberately,
 using a trusted interface or tunnel. IPv6 addresses are printed as `[host]:port`.
+Wildcard hosts that listen on every interface (`0.0.0.0`, `::`, `[::]` and other
+unspecified forms) are rejected with exit status 2; pass the address of the
+interface you intend to expose instead.
 
 The VS Code extension uses TCP when launching the servers through WSL from
 Windows. Its `geblang.serverHost` setting defaults to `127.0.0.1`, using WSL
 localhost forwarding. If forwarding is disabled, set it to the WSL interface
-address reachable from Windows. Verify the connection from Windows after
-changing the setting.
+address reachable from Windows. The extension refuses to launch the servers when
+the setting is empty or a wildcard address. Verify the connection from Windows
+after changing the setting.
 
 ## Command-Line Tools
 
@@ -210,6 +214,20 @@ named or spread arguments, arguments whose type isn't statically known (or is
 and subclasses that inherit their constructor. An integer literal is accepted
 for a `float` or `decimal` parameter, as at run time.
 
+Argument checks apply to a call wherever it appears, not only as a statement
+on its own: a `let` or assignment initialiser, another call's argument, a
+`return` value, a condition, a `${...}` interpolation, a method or constructor
+argument and a closure body are all checked the same way, and each diagnostic
+points at the offending argument's line and column. That includes the element
+and type-argument cases the compiler cannot see on its own, such as passing a
+`list<int>` where `list<string>` is expected or a `Box<int>` where
+`Box<string>` is expected:
+
+```sh
+$ geblang check app.gb
+app.gb:9:11: error[semantic]: f expects Box<string> for argument 1, got Box<int>; generic class type arguments are invariant
+```
+
 These checks also run inside class method and constructor bodies, not just
 top-level and free-function code. Inside a method, `this` is typed as the
 enclosing class, so member access and argument types on `this.field` and on
@@ -279,6 +297,15 @@ app.gb:1:1: error[semantic]: unknown function "notAThing"
 app.gb: error[type]: line 1:1: unknown bytecode function notAThing
 ```
 
+`geblang run` stops on the same error before the program starts, giving its
+position the way compile errors do; an error inside an imported module is
+prefixed with `module NAME:`.
+
+```sh
+$ geblang run app.gb
+line 1:1: unknown function "notAThing"
+```
+
 A bare type name in an annotation - parameter, return, field, variable, generic
 argument, nullable, union, catch clause, or `as` cast - that resolves to no
 known type (primitive, declared class, interface, enum, type alias, in-scope
@@ -297,6 +324,24 @@ but does not export that name is also flagged, by `geblang check`:
 $ geblang check app.gb
 app.gb:8:13: error[type]: image has no exported type NopeType
 ```
+
+Checking a file also checks the project modules it imports, directly or
+through other modules, because running the file loads them. An error inside an
+imported module (a parse error, an inheritance cycle, a wrong-kind `extends`)
+is reported at its own file and line, once even when several checked files
+import that module, and makes `check` exit non-zero. Only errors are reported
+for imported modules; their warnings appear when you check those files
+themselves. A circular import between project modules is an error at the
+import that closes the cycle:
+
+```sh
+$ geblang check main.gb
+cb.gb:2:1: error[import]: circular import detected for ca (ca -> cb -> ca)
+```
+
+Standard library modules and the modules of package dependencies (path, git
+or workspace dependencies in `geblang.yaml`) are not descended into; they are
+only resolved for import and member checks, as before.
 
 `--no-lint` disables warning rules while keeping parse, semantic, import, and
 module-layout validation. JSON output includes `severity`, `rule`, `file`,
@@ -333,6 +378,14 @@ warning tells you that until the VM gains support, the file needs
 `geblang test --runtime=evaluator` (or a documented `# @vm-divergence`
 annotation) for its tests.
 
+Every **error** is rejected by both backends before any code runs. The
+evaluator runs the same static checks as the bytecode compiler when it loads
+the entry file and each imported module, so a type error in a function that is
+never called (`takesInt("s")` against `func takesInt(int x)`) stops
+`--disable-vm` and `geblang test --runtime=evaluator` with the same message and
+position as `geblang run`. An imported module is checked once and the result is
+kept in the bytecode cache, so later runs on either backend skip the work.
+
 A `match` over an enum that omits a variant and has no `default` is reported as
 `match-nonexhaustive`, naming the missing variants:
 
@@ -359,6 +412,15 @@ Starting work with `async.run(...)`, or calling an `async` function, without
 `await` is not reported: that is the fire-and-forget form, and the task still
 runs.
 
+A module-qualified decorator on a function, method or class that names a
+decorator-shaped function of that module is reported as `decorator`, because
+the qualified form is metadata and never calls the function (see chapter 6):
+
+```sh
+$ geblang check app.gb
+app.gb:3:1: warning[decorator]: @aspects.logged is metadata only and never calls aspects.logged; use `from aspects import logged` and @logged to apply it
+```
+
 ## Bare Builtins
 
 These functions are available without an import, on both execution backends:
@@ -370,7 +432,7 @@ These functions are available without an import, on both execution backends:
 | `zrange(start, end[, step])`, `zrange(n)` | The exclusive form: `zrange(0, 3)` is `[0, 1, 2]`; `zrange(n)` starts at 0. |
 | `assert(condition[, message])` | Raise `AssertionError` when `condition` is false. See [Errors](08-errors.md#the-assert-builtin). |
 | `parent(args)` | Call the parent class's constructor from a constructor. See [Classes](06-classes-interfaces.md). |
-| `dir(value)` | The sorted list of method names callable on a value. |
+| `dir(value)` | The sorted list of member names on a value: methods, plus fields and statics on a class, variants on an enum. See [Reflection](17-reflection.md#dir-the-lightweight-companion). |
 | `dump(value)` | A type-annotated debug string for a value. |
 | `embed(path)` | Read a file at compile time into a string or bytes constant. See [Compile-Time File Embedding](13-bundling.md#compile-time-file-embedding). |
 

@@ -78,7 +78,8 @@ func (b *NativeBridge) registerDefaults() {
 	b.Register("sys", "args", BridgeEntry{
 		Imports: []string{"os"},
 		Emit: func(args []ast.Expression, ctx *EmitContext) {
-			ctx.Writer.WriteString("os.Args[1:]")
+			ctx.Module.AddImport(types.OrderedDictImport)
+			ctx.Writer.WriteString("transpilert.ListOf(os.Args[1:]...)")
 		},
 		ReturnType: &types.Type{Kind: types.KindList, Elem: &types.Type{Kind: types.KindString}},
 	})
@@ -517,31 +518,24 @@ func emitAnySliceArg(args []ast.Expression, ctx *EmitContext) {
 		ctx.Writer.WriteString("}")
 		return
 	}
-	ctx.Writer.WriteString("func() []any { __src := ")
 	ctx.Lower(args[0])
-	ctx.Writer.WriteString("; __out := make([]any, len(__src)); for __i, __v := range __src { __out[__i] = __v }; return __out }()")
+	ctx.Writer.WriteString(".AnyItems()")
 }
 
 func (b *NativeBridge) registerReflectDefaults() {
 	b.Register("reflect", "decorators", BridgeEntry{
 		Emit: func(args []ast.Expression, ctx *EmitContext) {
 			if len(args) != 1 {
-				ctx.Writer.WriteString("[]map[string]any{}")
+				emitEmptyList(ctx, "*transpilert.OrderedDict[string, any]")
 				return
 			}
 			if id, ok := args[0].(*ast.Identifier); ok {
-				if ctx.Module.IsClass(id.Value) {
-					ctx.Writer.WriteString("__decorators_")
-					ctx.Writer.WriteString(emit.MangleIdent(id.Value))
-					return
-				}
-				if ctx.Module.IsDecoratedFunction(emit.MangleIdent(id.Value)) {
-					ctx.Writer.WriteString("__decorators_")
-					ctx.Writer.WriteString(emit.MangleIdent(id.Value))
+				if ctx.Module.IsClass(id.Value) || ctx.Module.IsDecoratedFunction(emit.MangleIdent(id.Value)) {
+					emitListCopy(ctx, "__decorators_"+emit.MangleIdent(id.Value))
 					return
 				}
 			}
-			ctx.Writer.WriteString("[]map[string]any{}")
+			emitEmptyList(ctx, "*transpilert.OrderedDict[string, any]")
 		},
 		ReturnType: &types.Type{
 			Kind: types.KindList,
@@ -555,30 +549,28 @@ func (b *NativeBridge) registerReflectDefaults() {
 	b.Register("reflect", "methods", BridgeEntry{
 		Emit: func(args []ast.Expression, ctx *EmitContext) {
 			if len(args) != 1 {
-				ctx.Writer.WriteString("[]string{}")
+				emitEmptyList(ctx, "string")
 				return
 			}
 			if id, ok := args[0].(*ast.Identifier); ok && ctx.Module.IsClass(id.Value) {
-				ctx.Writer.WriteString("__methods_")
-				ctx.Writer.WriteString(emit.MangleIdent(id.Value))
+				emitListCopy(ctx, "__methods_"+emit.MangleIdent(id.Value))
 				return
 			}
-			ctx.Writer.WriteString("[]string{}")
+			emitEmptyList(ctx, "string")
 		},
 		ReturnType: &types.Type{Kind: types.KindList, Elem: &types.Type{Kind: types.KindString}},
 	})
 	b.Register("reflect", "fields", BridgeEntry{
 		Emit: func(args []ast.Expression, ctx *EmitContext) {
 			if len(args) != 1 {
-				ctx.Writer.WriteString("[]string{}")
+				emitEmptyList(ctx, "string")
 				return
 			}
 			if id, ok := args[0].(*ast.Identifier); ok && ctx.Module.IsClass(id.Value) {
-				ctx.Writer.WriteString("__fields_")
-				ctx.Writer.WriteString(emit.MangleIdent(id.Value))
+				emitListCopy(ctx, "__fields_"+emit.MangleIdent(id.Value))
 				return
 			}
-			ctx.Writer.WriteString("[]string{}")
+			emitEmptyList(ctx, "string")
 		},
 		ReturnType: &types.Type{Kind: types.KindList, Elem: &types.Type{Kind: types.KindString}},
 	})
@@ -596,6 +588,17 @@ func (b *NativeBridge) registerReflectDefaults() {
 		},
 		ReturnType: &types.Type{Kind: types.KindString},
 	})
+}
+
+// emitListCopy wraps a generated reflection table in a fresh list so callers cannot mutate the table.
+func emitListCopy(ctx *EmitContext, table string) {
+	ctx.Module.AddImport(types.OrderedDictImport)
+	ctx.Writer.WriteString("transpilert.ListOf(" + table + "...)")
+}
+
+func emitEmptyList(ctx *EmitContext, elemGo string) {
+	ctx.Module.AddImport(types.OrderedDictImport)
+	ctx.Writer.WriteString("transpilert.NewList([]" + elemGo + "{})")
 }
 
 func (b *NativeBridge) registerMathDefaults() {

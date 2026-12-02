@@ -1,9 +1,8 @@
 # ndarray
 
-N-dimensional numeric arrays over contiguous typed storage (1.19.0):
-elementwise arithmetic with broadcasting, zero-copy views, reductions,
-linear algebra, and seeded random generation. The compute substrate for
-numeric work in the NumPy mould.
+Numeric arrays with any number of dimensions. Use them for arithmetic across
+whole arrays, row or column summaries, matrix calculations and reproducible
+random samples. Views can share the original array's storage.
 
 ```gb
 import ndarray as nd;
@@ -15,8 +14,8 @@ io.println(a.sum());          # 10
 io.println(a.matmul(nd.eye(2)).toList());
 ```
 
-Arrays come in two dtypes: `float64` and `int64`. `nd.array` infers the
-dtype from its input - any float element gives `float64`, an all-int
+An array's element type (its dtype) is `float64` or `int64`. `nd.array` infers
+the dtype from its input - any float element gives `float64`, an all-int
 input gives `int64`; `astype` converts explicitly. Mixed-dtype binary
 operations promote `int64` to `float64`, and `div` and `pow` always
 produce `float64`.
@@ -43,9 +42,9 @@ produce `float64`.
 (index is one position per dimension: `a.get([1, 0])`).
 
 `slice([[start, stop], ...])`, `t()` (transpose), and `reshape(shape)`
-on a contiguous array are zero-copy views: writing through a view
-mutates the underlying array. `copy()` materialises an independent
-array; `toList()` converts to nested lists.
+on a contiguous array return views that share its storage. Writing through a
+view changes the original array. Use `copy()` for independent storage;
+`toList()` converts to nested lists.
 
 ```gb
 let row = a.slice([[1, 2]]);   # second row, as a view
@@ -55,13 +54,15 @@ row.set([0, 0], 99.0);         # a.get([1, 0]) is now 99.0
 ## Elementwise operations and broadcasting
 
 `add`, `sub`, `mul`, `div`, `pow` accept an array or a scalar and
-broadcast trailing dimensions NumPy-style (a `[2, 1]` column and a
-`[1, 3]` row combine to `[2, 3]`). `addScalar` / `subScalar` /
+combine compatible shapes by broadcasting: compare dimensions from the right,
+allowing a size of 1 to repeat across the other array's dimension. For example,
+a `[2, 1]` column and a `[1, 3]` row combine to `[2, 3]`. `addScalar` / `subScalar` /
 `mulScalar` / `divScalar` are scalar conveniences. Unary: `neg`, `abs`,
 `sqrt`, `exp`, `log`, `clip(lo, hi)`.
 
 Comparisons `gt`, `lt`, `gte`, `lte`, `eq`, `ne` produce an int64 0/1
-mask; `where(mask)` selects the masked elements as a 1-D array:
+mask, with 1 for true and 0 for false. `where(mask)` returns the selected
+elements in a one-dimensional array:
 
 ```gb
 let big = a.where(a.gt(2.0));
@@ -79,8 +80,8 @@ let e = a ** 2;       # a.pow(2)
 let f = -a;           # a.neg()
 ```
 
-The ordering operators return masks, so a NumPy-style selection reads
-naturally:
+Ordering operators also return masks, so you can use them directly in
+`where`:
 
 ```gb
 let big = a.where(a > 2.0);
@@ -109,6 +110,5 @@ running sum flattened to 1-D. Integer arrays keep `int64` for `sum` /
 | `det(a)` | Determinant (`0.0` for a singular matrix) |
 
 `solve` and `inv` throw a catchable `RuntimeError` on a singular
-matrix. The kernels are pure Go; for BLAS-class performance on large
-matrices, measure first - a 1000 x 1000 multiply is in the hundreds of
-milliseconds.
+matrix. The implementations run in Go. Benchmark your own matrix sizes when
+choosing whether they meet your performance needs.

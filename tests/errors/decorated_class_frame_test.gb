@@ -26,26 +26,32 @@ class Bare {
 class DecoratedClassFrameTest extends test.Test {
     @test
     func classDecoratorWrapperFrameAnonymous(): void {
+        bool thrown = false;
         try {
             let b = Box(5);
         } catch (ValueError e) {
+            thrown = true;
             this.assertEquals("blocked", e.message);
             let frames = e.stackTrace().frames();
             this.assertEquals("<closure>", frames[0].function());
             this.assertEquals(11, frames[0].line());
             this.assertEquals("DecoratedClassFrameTest.classDecoratorWrapperFrameAnonymous", frames[1].function());
         }
+        this.assertTrue(thrown);
     }
 
     @test
     func classDecoratorNoConstructorFrame(): void {
+        bool thrown = false;
         try {
             let b = Bare();
         } catch (ValueError e) {
+            thrown = true;
             this.assertEquals("blocked", e.message);
             let frames = e.stackTrace().frames();
             this.assertEquals("<closure>", frames[0].function());
             this.assertEquals(11, frames[0].line());
         }
+        this.assertTrue(thrown);
     }
 }

@@ -62,29 +62,28 @@ func TestStaticOverlayHostWriteVisibleToCalls(t *testing.T) {
 	}
 }
 
-// Static writes inside a CallFunction wrapper stay call-local: each
-// call starts from the host's value (pre-overlay behaviour, pinned).
-func TestStaticOverlayWrapperWritesAreCallLocal(t *testing.T) {
+// Static writes inside a CallFunction wrapper persist, as they do on the evaluator.
+func TestStaticOverlayWrapperWritesPersist(t *testing.T) {
 	chunk, bumpIndex, readIndex := compileStaticOverlay(t)
 	vm := bytecode.NewVM(chunk, io.Discard)
 	if err := vm.Run(); err != nil {
 		t.Fatalf("run: %v", err)
 	}
-	for i := 0; i < 2; i++ {
+	for i, want := range []string{"11", "12"} {
 		got, err := vm.CallFunction(bumpIndex, nil)
 		if err != nil {
 			t.Fatalf("bump: %v", err)
 		}
-		if got.Inspect() != "11" {
-			t.Fatalf("bump call %d: got %s, want 11", i, got.Inspect())
+		if got.Inspect() != want {
+			t.Fatalf("bump call %d: got %s, want %s", i, got.Inspect(), want)
 		}
 	}
 	got, err := vm.CallFunction(readIndex, nil)
 	if err != nil {
 		t.Fatalf("read: %v", err)
 	}
-	if got.Inspect() != "10" {
-		t.Fatalf("read after call-local bumps: got %s, want 10", got.Inspect())
+	if got.Inspect() != "12" {
+		t.Fatalf("read after bumps: got %s, want 12", got.Inspect())
 	}
 }
 

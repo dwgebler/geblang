@@ -56,7 +56,7 @@ func TestHTTPHandlerAllowsConcurrentCallbacks(t *testing.T) {
 	release := make(chan struct{})
 	entered := make(chan struct{}, 2)
 
-	// Native handler — exercises the native short-circuit path (no clone).
+	// Native handler - exercises the native short-circuit path (no clone).
 	handler := gruntime.Function{Native: func(this *gruntime.Instance, args []gruntime.Value) (gruntime.Value, error) {
 		current := atomic.AddInt32(&active, 1)
 		for {
@@ -125,7 +125,7 @@ func TestHTTPClosureHandlerAllowsConcurrentCallbacks(t *testing.T) {
 		return gruntime.Null{}, nil
 	}
 
-	// Geblang closure handler — exercises the clone path.
+	// Geblang closure handler - exercises the clone path.
 	handler := concurrencyHandler(blocker)
 
 	server := newLocalHTTPTestServer(t, e.httpHandler(handler, nil, nil, 0, false, false, handlerLimits{}))

@@ -1,0 +1,104 @@
+/**
+ * @title Casting to a class type parameter that has no binding
+ * @summary Inside a generic class created without type arguments, the
+ *          class's unbound type parameter casts like any: `v as T` returns
+ *          the value unchanged. A bound class type parameter, and a
+ *          function or method type parameter, still check the cast.
+ */
+import test;
+
+class Item {
+    string name = "item";
+}
+
+class Other {}
+
+class Box<T> {
+    func get(any v): T {
+        return v as T;
+    }
+    func maybe(any v): ?T {
+        return v as ?T;
+    }
+    func many(any v): list<T> {
+        return v as list<T>;
+    }
+    func viaClosure(any v): any {
+        let f = func(any x): any {
+            return x as T;
+        };
+        return f(v);
+    }
+    func own<U>(any v): any {
+        return v as U;
+    }
+    static func fromStatic(any v): any {
+        return v as T;
+    }
+}
+
+class Sub<T> extends Box<T> {
+    func mine(any v): any {
+        return v as T;
+    }
+}
+
+class IntBox extends Box<int> {}
+
+func cast<T>(any v): T {
+    return v as T;
+}
+
+class RawGenericCastTest extends test.Test {
+    @test
+    func rawInstanceCastsAsAny(): void {
+        let item = Item();
+        this.assertTrue(Box().get(item) == item);
+        this.assertEquals(5, Box().get(5));
+        this.assertEquals(null, Box().maybe(null));
+        this.assertTrue(Box().maybe(item) == item);
+        this.assertEquals([1, "a"], Box().many([1, "a"]));
+        this.assertTrue(Box().viaClosure(item) == item);
+        this.assertTrue(Box.fromStatic(item) == item);
+    }
+
+    @test
+    func rawSubclassCastsAsAny(): void {
+        let item = Item();
+        this.assertTrue(Sub().get(item) == item);
+        this.assertTrue(Sub().mine(item) == item);
+    }
+
+    @test
+    func boundClassTypeParameterStillChecks(): void {
+        this.assertThrows(func(): void {
+            Box<Item>().get(Other());
+        });
+        this.assertThrows(func(): void {
+            Box<Item>().many([Other()]);
+        });
+        this.assertThrows(func(): void {
+            Box<int>().viaClosure(Item());
+        });
+        this.assertThrows(func(): void {
+            Sub<int>().get(Item());
+        });
+        this.assertThrows(func(): void {
+            IntBox().get(Item());
+        });
+        this.assertEquals("item", Box<Item>().get(Item()).name);
+    }
+
+    @test
+    func functionTypeParameterStillChecks(): void {
+        this.assertThrows(func(): void {
+            cast(Item());
+        });
+        this.assertThrows(func(): void {
+            Box().own(Item());
+        });
+        this.assertThrows(func(): void {
+            cast<Item>(Other());
+        });
+    }
+}

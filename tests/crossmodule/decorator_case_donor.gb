@@ -1,0 +1,17 @@
+module decorator_case_donor;
+
+export func post(callable next, string path): callable {
+    return func(any ...args): any { return path + ":" + next(...args); };
+}
+
+export class Endpoint {
+    @Post("/show")
+    func show(): string {
+        return "show";
+    }
+
+    @post("/wrapped")
+    func wrapped(): string {
+        return "wrapped";
+    }
+}

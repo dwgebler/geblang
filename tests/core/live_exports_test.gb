@@ -1,0 +1,32 @@
+/**
+ * @title Exported variables read live
+ * @summary module.name, an aliased module and a from-imported name all see the
+ * exporting module's current value after its functions change it.
+ */
+import test;
+import live_exports_core_donor;
+import live_exports_core_donor as donor;
+from live_exports_core_donor import count;
+
+class LiveExportsCoreTest extends test.Test {
+    @test
+    func readsFollowTheModule(): void {
+        donor.clear();
+        donor.record("a");
+        donor.record("b");
+        this.assertEquals(2, live_exports_core_donor.count);
+        this.assertEquals(2, donor.count);
+        this.assertEquals(2, count);
+        this.assertEquals(["a", "b"], donor.entries);
+    }
+
+    @test
+    func reassignedCollectionIsSeen(): void {
+        donor.record("x");
+        let before = donor.entries;
+        donor.clear();
+        this.assertEquals(0, count);
+        this.assertEquals([], donor.entries);
+        this.assertFalse(donor.entries is before);
+    }
+}

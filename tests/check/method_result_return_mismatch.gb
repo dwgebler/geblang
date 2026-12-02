@@ -1,0 +1,14 @@
+/**
+ * @category Tests
+ * @summary geblang check MUST flag a returned method result that cannot fit
+ *          the function's declared return type.
+ */
+class Crate {
+    func open(): Crate {
+        return Crate();
+    }
+}
+
+func count(): int {
+    return Crate().open();
+}

@@ -1,0 +1,12 @@
+module renamed_type_params_donor;
+
+export class Box<T> {
+    func get(any v): T {
+        return v as T;
+    }
+    func take(T v): T {
+        return v;
+    }
+}
+
+export class SubX<X> extends Box<X> {}

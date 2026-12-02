@@ -1,0 +1,3 @@
+module nullable_alias_leaf_donor;
+
+export type Num = int | float;

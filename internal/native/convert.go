@@ -229,6 +229,9 @@ func DictKey(value runtime.Value) string {
 	case runtime.Type:
 		return "type:" + strconv.Quote(value.Name)
 	case *runtime.Module:
+		if value.Canonical != "" {
+			return "module:" + strconv.Quote(value.Canonical)
+		}
 		return fmt.Sprintf("module:%p", value)
 	case *runtime.Class:
 		return fmt.Sprintf("class:%p", value)
@@ -654,7 +657,7 @@ func encodeJSONInstance(ctx ConversionContext, buf *bytes.Buffer, instance *runt
 // encodeJSONString writes a JSON-quoted string directly into buf.
 // Fast path: strings with no escape-required bytes (control chars,
 // quote, backslash) emit as a single buf.Grow + raw copy. Bytes
-// >= 0x80 pass through verbatim - RFC 8259 §3 specifies UTF-8 as
+// >= 0x80 pass through verbatim - RFC 8259 section 3 specifies UTF-8 as
 // the default JSON encoding, so valid multi-byte runes do not need
 // escaping. Slow path walks byte-by-byte emitting the RFC-mandated
 // escapes (" and \\ always, control chars 0x00-0x1F via standard

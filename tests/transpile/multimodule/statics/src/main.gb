@@ -1,0 +1,13 @@
+import io;
+import statics.app.config as config;
+from statics.app.config import Settings;
+
+export func main() {
+    io.println(config.describe());
+    Settings.retries = 10;
+    config.Settings.mode = "safe";
+    Settings.tags.push("a");
+    io.println(Settings.bump());
+    io.println(config.Settings.retries);
+    io.println(config.describe());
+}

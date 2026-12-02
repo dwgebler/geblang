@@ -54,6 +54,6 @@ class CrossModuleDirWalkTest extends test.Test {
     @test
     func dirIncludesInheritedCrossModuleMembers(): void {
         let cls = reflect.class(mid.MyCtl());
-        this.assertEquals("[\"KIND\", \"extra\", \"greet\", \"mkbase\", \"name\", \"shared\"]", "${dir(cls)}");
+        this.assertEquals("[\"KIND\", \"extra\", \"greet\", \"mkBase\", \"name\", \"shared\"]", "${dir(cls)}");
     }
 }

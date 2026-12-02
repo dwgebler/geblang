@@ -1,0 +1,30 @@
+/**
+ * @title Imported generic return checks name the bound type
+ * @summary Defaults and methods declared in another module name the bound
+ *          type in a failing return check, however the binding is made.
+ */
+import test;
+import bound_return_message_donor as donor;
+
+class LocalHolder implements donor.Holder<int> {}
+
+class LocalRaw implements donor.Holder {}
+
+class BoundReturnMessageCrossmoduleTest extends test.Test {
+    func rejects(func f, string message): void {
+        try {
+            f();
+            this.fail("expected a TypeError");
+        } catch (TypeError e) {
+            this.assertEquals(message, e.message);
+        }
+    }
+
+    @test
+    func importedReturnChecksNameTheBoundType(): void {
+        this.rejects(func(): any { return LocalHolder().back("s"); }, "LocalHolder.back expects int return, got string");
+        this.rejects(func(): any { return donor.IntHolder().back("s"); }, "IntHolder.back expects int return, got string");
+        this.rejects(func(): any { return donor.Box<int>().get("s"); }, "Box.get expects int return, got string");
+        this.assertEquals("s", LocalRaw().back("s"));
+    }
+}

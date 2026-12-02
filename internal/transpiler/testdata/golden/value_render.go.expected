@@ -16,10 +16,10 @@ func gbDecimalLit(s string) *big.Rat {
 }
 
 func main() {
-	fmt.Println(transpilert.Show([]int64{1, 2, 3}))
-	fmt.Println(transpilert.Show([][]int64{[]int64{1, 2}, []int64{3, 4}}))
-	fmt.Println(transpilert.Show([]string{"a", "b", "c"}))
-	fmt.Println(transpilert.Show([]float64{3.14, 2.0}))
+	fmt.Println(transpilert.Show(transpilert.NewList([]int64{1, 2, 3})))
+	fmt.Println(transpilert.Show(transpilert.NewList([]*transpilert.List[int64]{transpilert.NewList([]int64{1, 2}), transpilert.NewList([]int64{3, 4})})))
+	fmt.Println(transpilert.Show(transpilert.NewList([]string{"a", "b", "c"})))
+	fmt.Println(transpilert.Show(transpilert.NewList([]float64{3.14, 2.0})))
 	d := func() *transpilert.OrderedDict[string, int64] {
 		__d := transpilert.NewOrderedDict[string, int64]()
 		__d.Set("k", 1)
@@ -30,7 +30,7 @@ func main() {
 	nested := func() *transpilert.OrderedDict[string, any] {
 		__d := transpilert.NewOrderedDict[string, any]()
 		__d.Set("name", "alice")
-		__d.Set("tags", []string{"x", "y"})
+		__d.Set("tags", transpilert.NewList([]string{"x", "y"}))
 		return __d
 	}()
 	fmt.Println(transpilert.Show(nested))
@@ -44,9 +44,9 @@ func main() {
 	fmt.Println(transpilert.Show(0.5))
 	fmt.Println(transpilert.Show(3.14))
 	fmt.Println(transpilert.Show(gbDecimalLit("2.5")))
-	fmt.Println(transpilert.Show([]*big.Rat{gbDecimalLit("1.5"), gbDecimalLit("2.0")}))
+	fmt.Println(transpilert.Show(transpilert.NewList([]*big.Rat{gbDecimalLit("1.5"), gbDecimalLit("2.0")})))
 	label := "world"
 	fmt.Println(transpilert.Show(fmt.Sprintf("hello %v", transpilert.Show(label))))
-	xs := []int64{1, 2, 3}
+	xs := transpilert.NewList([]int64{1, 2, 3})
 	fmt.Println(transpilert.Show(fmt.Sprintf("list is %v", transpilert.Show(xs))))
 }

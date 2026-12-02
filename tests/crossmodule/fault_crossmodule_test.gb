@@ -37,22 +37,28 @@ class CrossModuleFaultTest extends test.Test {
 
     @test
     func staticFaultTracePreserved(): void {
+        bool thrown = false;
         try {
             fault.FaultBase.boom();
         } catch (RuntimeError e) {
+            thrown = true;
             let frames = e.stackTrace().frames();
             this.assertEquals("FaultBase.boom", frames[0].function());
         }
+        this.assertTrue(thrown);
     }
 
     @test
     func instanceFaultTracePreserved(): void {
         let b = fault.FaultBase(10);
+        bool thrown = false;
         try {
             b.instBoom();
         } catch (RuntimeError e) {
+            thrown = true;
             let frames = e.stackTrace().frames();
             this.assertEquals("FaultBase.instBoom", frames[0].function());
         }
+        this.assertTrue(thrown);
     }
 }

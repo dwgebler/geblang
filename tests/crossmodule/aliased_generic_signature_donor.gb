@@ -1,0 +1,19 @@
+module aliased_generic_signature_donor;
+
+import qualified_generics_boxes as bx;
+
+export class Shelf<T> {
+    func pack(list<T> items): bx.Crate<T> {
+        let crate = bx.Crate<T>();
+        for (item in items) {
+            crate.add(item);
+        }
+        return crate;
+    }
+
+    func count(bx.Crate<T> crate): int {
+        return crate.contents.length();
+    }
+}
+
+export class FruitShelf<T> extends Shelf<T> {}

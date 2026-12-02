@@ -10,7 +10,9 @@ import (
 // String case/wrap and bytes search helpers mirror internal/native so --native matches the interpreter.
 
 // StringWords splits at non-alphanumerics and case changes, keeping acronyms whole and digits on the preceding word.
-func StringWords(s string) []string {
+func StringWords(s string) *List[string] { return NewList(stringWords(s)) }
+
+func stringWords(s string) []string {
 	words := []string{}
 	var cur []rune
 	runes := []rune(s)
@@ -39,16 +41,16 @@ func StringWords(s string) []string {
 }
 
 func StringSnakeCase(s string) string {
-	return strings.ToLower(strings.Join(StringWords(s), "_"))
+	return strings.ToLower(strings.Join(stringWords(s), "_"))
 }
 
 func StringKebabCase(s string) string {
-	return strings.ToLower(strings.Join(StringWords(s), "-"))
+	return strings.ToLower(strings.Join(stringWords(s), "-"))
 }
 
 func StringCamelCase(s string) string {
 	var b strings.Builder
-	for i, word := range StringWords(s) {
+	for i, word := range stringWords(s) {
 		if i == 0 {
 			b.WriteString(strings.ToLower(word))
 			continue
@@ -71,13 +73,15 @@ func StringCenter(s string, width int64, pad string) string {
 }
 
 // StringWrap greedily wraps each input line to width characters; an over-long word keeps its own line.
-func StringWrap(s string, w int64) []string {
+func StringWrap(s string, w int64) *List[string] { return NewList(stringWrap(s, w)) }
+
+func stringWrap(s string, w int64) []string {
 	if w < 1 {
 		panic(NewError("ValueError", "string.wrap: width must be at least 1"))
 	}
 	width := int(w)
 	out := []string{}
-	for _, line := range StringLines(s) {
+	for _, line := range stringLines(s) {
 		fields := strings.Fields(line)
 		if len(fields) == 0 {
 			out = append(out, "")

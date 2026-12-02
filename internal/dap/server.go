@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"net"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -19,6 +18,7 @@ import (
 	"geblang/internal/bytecode"
 	"geblang/internal/embedfold"
 	"geblang/internal/evaluator"
+	"geblang/internal/idehost"
 	"geblang/internal/lexer"
 	"geblang/internal/parser"
 	"geblang/internal/semantic"
@@ -119,9 +119,9 @@ type Server struct {
 
 // ServeTCP binds only the requested host so remote access is opt-in.
 func ServeTCP(portOut io.Writer, host string, port int) error {
-	ln, err := net.Listen("tcp", net.JoinHostPort(host, strconv.Itoa(port)))
+	ln, err := idehost.Listen(host, port)
 	if err != nil {
-		return fmt.Errorf("listen: %w", err)
+		return err
 	}
 	defer func() { _ = ln.Close() }()
 	if _, err := fmt.Fprintln(portOut, ln.Addr().String()); err != nil {

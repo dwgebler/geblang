@@ -1,0 +1,64 @@
+/**
+ * @title Named calls to imported functions and constructors
+ * @summary Named-argument calls to another module's free functions and
+ *          constructors are checked by name against the imported signatures,
+ *          so every form that binds compiles and runs: qualified, aliased and
+ *          from-imported names, overloads, defaults, variadics, generics,
+ *          any-typed arguments and a decorated wrapper.
+ */
+import test;
+import imported_named_check_donor;
+import imported_named_check_donor as d;
+from imported_named_check_donor import make, Box, Pair, total, first, maybe, wrapped;
+
+class ImportedNamedCheckTest extends test.Test {
+    @test
+    func qualifiedAliasedAndFromImportedFunctions(): void {
+        this.assertEquals("a1", imported_named_check_donor.make(x: 1));
+        this.assertEquals("b2", d.make(label: "b", x: 2));
+        this.assertEquals("c3", make(3, label: "c"));
+        this.assertEquals("flag true", d.make(flag: true));
+    }
+
+    @test
+    func constructorsBindByName(): void {
+        this.assertEquals("Box(2, t)", imported_named_check_donor.Box(size: 2).show());
+        this.assertEquals("Box(4, k)", d.Box(tag: "k", size: 4).show());
+        this.assertEquals("Box(3, abc)", Box(label: "abc").show());
+        this.assertEquals("Pair(1, 2)", Pair<int>(right: 2, left: 1).show());
+        this.assertEquals("Pair(x, y)", d.Pair<string>(left: "x", right: "y").show());
+    }
+
+    @test
+    func classTypedAndLiteralWidenedParameters(): void {
+        Box box = Box(size: 5);
+        this.assertEquals("2x5", d.scale(box: box, factor: 2));
+    }
+
+    @test
+    func variadicGenericAndUnionParameters(): void {
+        this.assertEquals("n=0", total(label: "n"));
+        this.assertEquals("m=6", d.total("m", 1, 2, 3));
+        this.assertEquals(7, first(fallback: 7, items: []));
+        this.assertEquals("s", d.first<string>(items: ["s"], fallback: "t"));
+        this.assertEquals("null/0", maybe());
+        this.assertEquals("n/k", maybe(key: "k", name: "n"));
+        this.assertEquals("null/3", d.maybe(key: 3));
+    }
+
+    @test
+    func anyArgumentsAreCheckedByNameOnly(): void {
+        any iv = 9;
+        any bad = "nope";
+        this.assertEquals("a9", d.make(x: iv));
+        this.assertThrows(func(): void {
+            make(x: bad);
+        });
+    }
+
+    @test
+    func decoratedFunctionsBindTheirDeclaredNames(): void {
+        this.assertEquals(8, wrapped(n: 4));
+        this.assertEquals(6, d.wrapped(n: 3));
+    }
+}

@@ -1,7 +1,7 @@
 /**
  * @title HTTP server body limit, slot order and write timeout (1.42.2)
  * @summary Request bodies default to a 10 MiB limit (0 lifts it), a slow
- * upload does not hold a maxConcurrent slot, and a client that stops
+ * upload holds its maxConcurrent slot only until readBodyTimeoutMs, and a client that stops
  * reading a large response frees its slot at writeTimeoutMs while
  * keep-alive requests continue to work.
  *
@@ -38,16 +38,19 @@ class HttpServerLimitsTest extends test.Test {
 
     @tag("integration")
     @test
-    func slowUploadDoesNotHoldTheOnlySlot(): void {
-        let p = http.listen("127.0.0.1:0", limitsHandler, {"maxConcurrent": 1, "queueSize": 0, "onOverload": "reject"});
+    func slowUploadHoldsItsSlotUntilTheBodyTimeout(): void {
+        let p = http.listen("127.0.0.1:0", limitsHandler, {"maxConcurrent": 1, "queueSize": 0, "onOverload": "reject", "readBodyTimeoutMs": 500});
         let addr = http.serverAddr(p);
         let slow = net.connectTcp(addr);
         net.write(slow, "POST / HTTP/1.1\r\nHost: x\r\nContent-Length: 100\r\n\r\nabc" as bytes);
-        await async.sleep(200);
-        let status = http.get("http://${addr}/")["status"] as int;
+        await async.sleep(150);
+        let during = http.get("http://${addr}/")["status"] as int;
+        await async.sleep(700);
+        let after = http.get("http://${addr}/")["status"] as int;
         net.close(slow);
         http.close(p);
-        this.assertEquals(200, status);
+        this.assertEquals(503, during);
+        this.assertEquals(200, after);
     }
 
     @tag("integration")

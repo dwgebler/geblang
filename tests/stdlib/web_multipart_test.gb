@@ -59,6 +59,7 @@ class WebMultipartTest extends test.Test {
 
     @test
     func missingBoundaryErrors(): void {
+        bool thrown = false;
         try {
             web.parseMultipart({
                 "method": "POST",
@@ -66,10 +67,11 @@ class WebMultipartTest extends test.Test {
                 "headers": {"Content-Type": "multipart/form-data"},
                 "body": "",
             });
-            this.fail("expected error on missing boundary");
         } catch (RuntimeError e) {
+            thrown = true;
             this.assertTrue(e.message.contains("boundary"));
         }
+        this.assertTrue(thrown);
     }
 
     @test

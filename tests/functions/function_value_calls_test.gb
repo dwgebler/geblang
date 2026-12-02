@@ -1,0 +1,196 @@
+/**
+ * @title Calling function and closure values
+ * @summary A function or closure held in a variable is called with the same
+ * argument checks, defaults, literal widening, captured state and error
+ * reporting as a direct call, whatever its shape.
+ */
+import test;
+import function_value_calls_donor as donor;
+
+func inc(int x): int {
+    return x + 1;
+}
+
+func half(float x): float {
+    return x / 2;
+}
+
+func quarter(decimal x): decimal {
+    return x / 4;
+}
+
+func withDefault(int x, int y = 10): int {
+    return x + y;
+}
+
+func total(int ...xs): int {
+    int sum = 0;
+    for (int x in xs) {
+        sum = sum + x;
+    }
+    return sum;
+}
+
+func ident<T>(T x): T {
+    return x;
+}
+
+func upTo(int n) {
+    for (int i = 0; i < n; i++) {
+        yield i;
+    }
+}
+
+async func tripled(int x): int {
+    return x * 3;
+}
+
+func boom(int x): int {
+    throw ValueError("boom ${x}");
+}
+
+func adder(int base): callable {
+    return func(int x): int { return x + base; };
+}
+
+func pair(int a, int b): callable {
+    return func(int x): int { return x + a * 10 + b; };
+}
+
+func counter(): callable {
+    int count = 0;
+    return func(): int {
+        count = count + 1;
+        return count;
+    };
+}
+
+func fact(int n): int {
+    callable self = fact;
+    if (n <= 1) {
+        return 1;
+    }
+    return n * self(n - 1);
+}
+
+class Holder {
+    int v;
+
+    func Holder(int v) {
+        this.v = v;
+    }
+
+    func reader(): callable {
+        return func(int x): int { return this.v + x; };
+    }
+
+    func named(): callable {
+        func read(int x): int {
+            return this.v * x;
+        }
+        return read;
+    }
+}
+
+class FunctionValueCallsTest extends test.Test {
+
+    @test
+    func plainFunctionValues(): void {
+        callable f = inc;
+        int sum = 0;
+        for (int i = 0; i < 5; i++) {
+            sum = sum + f(i);
+        }
+        this.assertEquals(15, sum);
+        this.assertEquals(720, fact(6));
+    }
+
+    @test
+    func literalArgumentsWidenToFloatAndDecimal(): void {
+        callable h = half;
+        callable q = quarter;
+        this.assertEquals("1.5", "${h(3)}");
+        this.assertEquals("float", typeof(h(3)));
+        this.assertEquals("0.75", "${q(3)}");
+    }
+
+    @test
+    func defaultsVariadicsAndGenerics(): void {
+        callable w = withDefault;
+        callable t = total;
+        callable i = ident;
+        this.assertEquals(11, w(1));
+        this.assertEquals(3, w(1, 2));
+        this.assertEquals(6, t(1, 2, 3));
+        this.assertEquals(0, t());
+        this.assertEquals("x", i("x"));
+    }
+
+    @test
+    func generatorAndAsyncValues(): void {
+        callable g = upTo;
+        list<int> seen = [];
+        for (int v in g(3)) {
+            seen.push(v);
+        }
+        this.assertEquals([0, 1, 2], seen);
+        callable a = tripled;
+        this.assertEquals(6, await a(2));
+    }
+
+    @test
+    func closuresSeeTheirCapturedState(): void {
+        callable a = adder(5);
+        callable p = pair(3, 4);
+        callable c = counter();
+        this.assertEquals(6, a(1));
+        this.assertEquals(35, p(1));
+        c();
+        c();
+        this.assertEquals(3, c());
+        let h = Holder(7);
+        callable r = h.reader();
+        callable n = h.named();
+        this.assertEquals(8, r(1));
+        this.assertEquals(21, n(3));
+    }
+
+    @test
+    func argumentErrorsMatchDirectCalls(): void {
+        callable f = inc;
+        callable a = adder(1);
+        callable p = pair(1, 2);
+        any word = "x";
+        this.assertThrowsOf(func(): void { f(word); }, "TypeError", "inc expects int for parameter 'x', got string");
+        this.assertThrowsOf(func(): void { f(); }, "RuntimeError", "inc missing argument x");
+        this.assertThrowsOf(func(): void { f(1, 2); }, "RuntimeError", "inc expects at most 1 arguments, got 2");
+        this.assertThrowsOf(func(): void { a(word); }, "TypeError", "<closure> expects int for parameter 'x', got string");
+        this.assertThrowsOf(func(): void { p(); }, "RuntimeError", "<closure> missing argument x");
+    }
+
+    @test
+    func thrownErrorsReachTheCaller(): void {
+        callable b = boom;
+        this.assertThrowsOf(func(): void { b(4); }, "ValueError", "boom 4");
+        callable a = func(int x): int {
+            if (x > 2) {
+                throw ValueError("anon ${x}");
+            }
+            return x;
+        };
+        this.assertEquals(1, a(1));
+        this.assertThrowsOf(func(): void { a(3); }, "ValueError", "anon 3");
+    }
+
+    @test
+    func importedFunctionAndClosureValues(): void {
+        callable f = donor.twice;
+        callable s = donor.scaler(3);
+        int sum = 0;
+        for (int i = 0; i < 4; i++) {
+            sum = sum + f(i) + s(i);
+        }
+        this.assertEquals(30, sum);
+        this.assertEquals("1.5", "${donor.halver()(3)}");
+    }
+}

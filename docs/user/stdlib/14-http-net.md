@@ -63,8 +63,31 @@ The client follows redirects automatically, up to 10 in a row; a longer
 chain, or a loop, raises `IOError` ("stopped after 10 redirects"). The
 returned `Response` is the final one, and `r.url()` gives its address. A
 `301`, `302` or `303` repeats the request as a `GET` without a body, while
-`307` and `308` repeat the original method and body. There is currently no
-option to stop at the first response.
+`307` and `308` repeat the original method and body.
+
+Headers you set on the request (directly, through the request builder, or as
+a client's default `headers`) are sent to every hop that stays on the
+original origin: the same host and port, or an `http` to `https` upgrade on
+the default ports. Once a redirect leaves that origin (another host, a
+subdomain or another port), or goes from `https` to `http`, the client drops
+every caller header except `Accept`, `Accept-Language`, `Content-Type`,
+`Referer` and `User-Agent`, so `Authorization`, `Cookie`,
+`Proxy-Authorization` and custom headers such as API keys never reach the
+new destination or travel unencrypted. They stay dropped for the rest of the
+chain, even if a later hop comes back. Cookies held in a cookie jar still
+follow their own domain rules. To send credentials to the new destination,
+set `followRedirects` to `false` and repeat the request yourself.
+
+Set `followRedirects`
+to `false` in `http.requestWithOptions` or `http.requestStream` to return the
+first redirect response, including its status, headers, body and original URL.
+The destination is not requested. The option must be a boolean.
+
+`http.newClient({"followRedirects": false})` sets a reusable client's default.
+`Client.request` and `Client.requestAsync` accept per-call overrides without
+changing that default. Timeout overrides preserve the redirect policy.
+Other client methods and batch operations inherit the client default; batch
+request specifications do not accept per-item redirect overrides.
 
 For a single call like `http.get`, a request that never reaches the server
 (DNS failure, connection refused, reset) is raised as an `IOError` (catch it
@@ -291,6 +314,7 @@ shape the underlying connection pool and cookie behaviour:
 | Key            | Type                          | Default | Meaning |
 |----------------|-------------------------------|---------|---------|
 | `timeoutMs`    | int                           | `30000` | Per-request deadline (entire request lifecycle); `0` for none |
+| `followRedirects` | bool | `true` | Follow redirects; `false` returns the first redirect response |
 | `maxResponseBytes` | int                       | `67108864` | Largest response body accepted; larger raises `IOError`. `0` for no limit |
 | `baseUrl`      | string                        | none    | Prefix for relative URLs passed to `client.get(...)` etc. |
 | `headers`      | dict<string, string> / Headers | empty  | Default headers added to every request |
@@ -307,6 +331,7 @@ timeouts in addition to the standard `method`, `url`, `body`, and `headers`:
 | Key                  | Type      | Default                | Meaning |
 |----------------------|-----------|------------------------|---------|
 | `timeoutMs`          | int       | client default         | Overrides the per-request timeout for this call |
+| `followRedirects` | bool | client default | Overrides redirect handling for this call |
 | `maxResponseBytes`   | int       | client default         | Overrides the response size cap for this call; `0` for no limit |
 | `retries`            | int       | `1` (no retry)         | Total attempts including the first |
 | `retryBackoffMs`     | int       | `100`                  | Base backoff before retry 2; doubled each retry, with full jitter |
@@ -392,7 +417,7 @@ certificates automatically with `autoCert`:
 | Key                | Type           | Meaning |
 |--------------------|----------------|---------|
 | `autoCert`         | string / list  | The host (or hosts) to obtain certificates for; this is the allowlist |
-| `autoCertCacheDir` | string         | Directory to persist issued certs (defaults to a per-user cache dir); use a writable, persistent path in production |
+| `autoCertCacheDir` | string         | Directory to persist issued certs and the ACME account key (defaults to `geblang-autocert` in the per-user cache dir); use a private, persistent path in production |
 | `autoCertEmail`    | string         | ACME account contact address (optional) |
 
 ```gb
@@ -412,6 +437,14 @@ via the TLS-ALPN-01 challenge on the same `:443` listener, so no separate
 port-80 challenge server is needed. The host must be publicly resolvable to
 the server for issuance to succeed. `autoCert` cannot be combined with
 `cert`/`key` or `selfSigned`.
+
+The cache holds private keys, so it is created with owner-only permissions
+(`0700`). When the process has no per-user cache directory (for example a
+service started without `HOME` or `XDG_CACHE_HOME`), `http.serve` /
+`http.listen` refuses to start with an error asking for `autoCertCacheDir`
+rather than falling back to a shared temporary directory, where another
+local user could read or plant the keys. Point `autoCertCacheDir` at a
+directory only the server's user can access.
 
 #### HTTP/2
 
@@ -510,6 +543,13 @@ func events(dict<string, any> request): dict<string, any> {
 }
 ```
 
+The server's `writeTimeoutMs` (default 60000) applies to each streamed write
+and flush: a `streamWrite` or `streamFlush` that makes no progress for that
+long, because the client has stopped reading, raises `TimeoutError` and the
+connection is closed, so a stalled client cannot pin the handler. Time
+between writes is not limited, so a quiet event stream stays open. `0`
+disables the deadline.
+
 ### Concurrency limits
 
 `http.listen` and `http.serve` accept an optional opts dict that caps
@@ -537,6 +577,20 @@ WebSocket connections inherit the same cap because the upgrade happens
 inside an HTTP handler. A WebSocket holds its slot for the entire
 connection lifetime, which gives you a hard cap on simultaneous
 WebSocket clients.
+
+`maxConcurrent` counts requests, not connections. To cap open TCP
+connections (including idle keep-alive connections and connections still
+sending headers), set `maxConnections`. A connection over the cap is not
+refused: the server stops accepting until an open connection closes, so
+the new client waits in the operating system's listen backlog. The default
+is `0`, unlimited, because a safe cap depends on the process file-descriptor
+limit and on how many clients sit behind each keep-alive connection; set it
+below the descriptor limit (`ulimit -n`) on public servers. Slow or idle
+clients still release their connection at the read and idle timeouts below:
+
+```gb
+http.listen(":8080", handler, {"maxConnections": 10000, "maxConcurrent": 1000});
+```
 
 Read the pool's running counters with `http.serverStats(server)`:
 
@@ -668,31 +722,31 @@ let id = http.listen(":8080", func(Request req): Response {
 });
 ```
 
-`Request` accessors:
+`Request` accessors, read inside a handler where `req` is the incoming request:
 
-```gb
-req.method          # field: "GET", "POST", ...
-req.path            # field: the URL path
-req.isMethod("POST")
-req.scheme()        # "http" or "https"
-req.isSecure()      # scheme is https
-req.host()          # request host
-req.clientIp()      # client IP (no port)
-req.clientCert()    # ?dict: verified client cert (mTLS), or null
-req.header("Accept")    # ?string, first value
-req.isJson()        # Content-Type is JSON
-req.text()          # body as a string
-req.json()          # body parsed as JSON
-req.cookie("sid")   # ?string
-req.query("q")      # ?string (first value)
-req.queryInt("page")    # ?int
-req.queryBool("debug")  # ?bool
-req.queryAll("tag")     # list<string> (all values)
-req.routeParam("id")    # ?string: a path parameter from a "/users/:id" route
-req.routeParams()       # dict<string, string>: all path parameters
-req.bodyBytes()         # body as raw bytes (text()/bodyText() give a string)
-req.toDict()            # a plain dict<string, any> snapshot
-```
+| Accessor | Result |
+|----------|--------|
+| `req.method` | field: "GET", "POST", ... |
+| `req.path` | field: the URL path |
+| `req.isMethod("POST")` | Whether the method is POST. |
+| `req.scheme()` | "http" or "https" |
+| `req.isSecure()` | scheme is https |
+| `req.host()` | request host |
+| `req.clientIp()` | client IP (no port) |
+| `req.clientCert()` | ?dict: verified client cert (mTLS), or null |
+| `req.header("Accept")` | ?string, first value |
+| `req.isJson()` | Content-Type is JSON |
+| `req.text()` | body as a string |
+| `req.json()` | body parsed as JSON |
+| `req.cookie("sid")` | ?string |
+| `req.query("q")` | ?string (first value) |
+| `req.queryInt("page")` | ?int |
+| `req.queryBool("debug")` | ?bool |
+| `req.queryAll("tag")` | list<string> (all values) |
+| `req.routeParam("id")` | ?string: a path parameter from a "/users/:id" route |
+| `req.routeParams()` | dict<string, string>: all path parameters |
+| `req.bodyBytes()` | body as raw bytes (text()/bodyText() give a string) |
+| `req.toDict()` | a plain dict<string, any> snapshot |
 
 Server Response builders all return a `Response` (the same object the
 client returns, with the `status()` / `ok()` / status-predicate methods):
@@ -722,7 +776,9 @@ Entries are IPs or CIDRs; the keyword `"private"` expands to loopback,
 link-local, and RFC 1918 / ULA ranges. When the immediate peer is trusted,
 `clientIp()` is taken from `X-Forwarded-For` (the rightmost address that is
 not itself a trusted proxy), `scheme()`/`isSecure()` from
-`X-Forwarded-Proto`, and `host()` from `X-Forwarded-Host`. From an
+`X-Forwarded-Proto`, and `host()` from `X-Forwarded-Host`. A header sent on
+several lines is read as one comma-separated list in line order, so an
+address a proxy appends on its own line is still the rightmost. From an
 untrusted peer the socket values win, so a client cannot spoof its IP.
 
 #### Request body limits
@@ -744,7 +800,7 @@ are in milliseconds and `0` disables that timeout:
 | Option                | Default | Bounds                                             |
 |-----------------------|---------|----------------------------------------------------|
 | `readHeaderTimeoutMs` | 10000   | Receiving the request line and headers             |
-| `readBodyTimeoutMs`   | 60000   | Receiving the whole request body                   |
+| `readBodyTimeoutMs`   | 15000   | Receiving the whole request body                   |
 | `idleTimeoutMs`       | 120000  | A keep-alive connection waiting for its next request |
 | `writeTimeoutMs`      | 60000   | Sending a response that makes no progress            |
 
@@ -758,23 +814,28 @@ http.listen(":8080", handler, {
 
 A request whose body does not arrive in time is answered with
 `408 Request Timeout` before the handler runs, and the connection is
-closed. The body is read before the request takes a `maxConcurrent`
-slot, so slow uploads cannot hold every slot. A client that is too slow
-sending headers, or idle too long, is disconnected.
+closed. A request takes its `maxConcurrent` slot before its body is read,
+so the cap also bounds how many request bodies (up to `maxBodyBytes` each)
+are buffered at once and memory stays bounded. The body timeout is what
+bounds how long a slow uploader can hold that slot: with the 15 second
+default, a few clients trickling bodies cannot keep the server's slots
+busy for long. A client that is too slow sending headers, or idle too
+long, is disconnected.
 
 The body timeout covers only reading the request. It does not limit how
 long the handler runs, so streamed responses, server-sent events and
 WebSocket connections are unaffected.
 
 `writeTimeoutMs` applies to responses the handler returns whole,
-including files. It is a progress timeout, not a total: the response
-fails only when no data can be sent to the client for that long, so a
-large download to a slow but live client still completes, while a client
-that has stopped reading is disconnected and frees its handler and slot.
-Streamed responses and WebSockets have their own limits (see
+including files, and to each write and flush of a streamed response
+(`http.stream`, `web.sse.streaming`). It is a progress timeout, not a
+total: the response fails only when no data can be sent to the client for
+that long, so a large download to a slow but live client still completes,
+while a client that has stopped reading is disconnected and frees its
+handler and slot. WebSockets have their own limits (see
 [Timeouts and keepalive](#timeouts-and-keepalive)).
 Raise `readBodyTimeoutMs` if clients legitimately upload for longer
-than a minute.
+than 15 seconds.
 
 #### Connection blocklist (1.42.2)
 
@@ -803,14 +864,17 @@ to stderr (`http.serve: handler error: ValueError: ...`). Error text is
 never sent to clients in this default mode (1.19.0; earlier releases
 returned the raw error text in the 500 body).
 
-During development, enable debug mode to get the full stack trace both
-in the server log and in the 500 response body. Set the `debug` server
-option, or set the `GEBLANG_DEBUG` environment variable to any
-non-empty value other than `0`:
+During development, set the `debug` server option to get the full stack
+trace both in the server log and in the 500 response body:
 
 ```gb
 http.listen(":8080", handler, {"debug": true});
 ```
+
+Only the `debug` option sends traces to clients. The `GEBLANG_DEBUG`
+environment variable (any non-empty value other than `0`) writes the full
+trace to the server's stderr while clients still get the generic body, so
+it is safe to set on a server that remote clients can reach:
 
 ```sh
 GEBLANG_DEBUG=1 geblang server.gb
@@ -855,7 +919,9 @@ listener startup (bad address, missing certificate) are still returned from
 
 Import `net` for DNS, TCP, and UDP:
 
-- address helpers: `joinHostPort`, `splitHostPort`, `lookupHost`
+- address helpers: `joinHostPort`, `splitHostPort`, `lookupHost`.
+  `joinHostPort(host, port)` takes the port as an int (0-65535) or a string and
+  brackets IPv6 hosts: `net.joinHostPort("::1", 8080)` is `"[::1]:8080"`
 - TCP: `listenTcp`, `connectTcp`, `accept`, `read`, `write`, `close`,
   `localAddr`, `remoteAddr`, `setDeadline`, `clearDeadline`
 - UDP: `listenUdp`, `dialUdp`, `readFrom`, `writeTo`
@@ -865,7 +931,10 @@ For task-returning socket calls, import `async.net`.
 `net.serve` accepts the same `maxConcurrent` / `queueSize` /
 `onOverload` opts as `http.listen`. On overload, the listener closes
 the accepted socket immediately (the same effect for `reject` and
-`drop`). `net.serve` returns `{"handle": int, "localAddr": string}`; pass the
+`drop`). `idleTimeoutMs` (default `0`, off) makes a read or write on an
+accepted connection that makes no progress for that long raise
+`TimeoutError`, so a silent client cannot hold a handler forever; see
+[sockets](14a-sockets.md#server-side) for when to set it. `net.serve` returns `{"handle": int, "localAddr": string}`; pass the
 `handle` to `net.serverStats(handle)` to poll counters and to
 `net.closeListener(handle)` to stop the server. `localAddr` reports the bound
 address, useful with port `0`.
@@ -998,7 +1067,10 @@ conn.close();
 ```
 
 `ws.connectWithHeaders(url, headers)` is available when custom headers are
-needed (e.g. for authentication tokens).
+needed (e.g. for authentication tokens). Both take an optional `opts` dict
+with the client limits described under
+[Client limits](#client-limits); the native form is
+`websocket.connect(url, headers, opts)`.
 
 ### Low-level: `websocket`
 
@@ -1104,6 +1176,32 @@ a timeout too.
 When a handler throws, the error is logged to stderr and the client sees a
 close with status 1011 and the reason `internal error`; the error text is not
 sent to the client.
+
+### Client limits
+
+A client connection from `ws.connect`, `ws.connectWithHeaders` or
+`websocket.connect` has its own limits, set in the `opts` dict; `0` disables
+one:
+
+| Option | Default | Effect |
+|--------|---------|--------|
+| `maxMessageBytes` | `1048576` (1 MiB) | A larger incoming message closes the connection with status 1009 and the read raises `IOError` |
+| `idleTimeoutMs` | `0` (off) | A `readText` / `readBytes` that receives no message, ping or pong within this window raises `TimeoutError`; the window starts when the read starts |
+| `writeTimeoutMs` | `10000` | A send the server does not accept within this window raises `TimeoutError` |
+| `pingIntervalMs` | `0` (off) | The client sends a ping this often, so a quiet server answers with pongs that keep `idleTimeoutMs` from firing |
+
+```gb
+let conn = ws.connect("wss://feed.example.com/live", {
+    "maxMessageBytes": 8 * 1024 * 1024,
+    "idleTimeoutMs": 90000,
+    "pingIntervalMs": 30000,
+});
+```
+
+The message limit and write timeout match the server defaults. The idle
+timeout is off by default because many feeds are legitimately quiet for long
+periods; set it (with `pingIntervalMs` when the server does not ping) so a
+dead connection fails instead of blocking a read forever.
 
 ### Errors
 

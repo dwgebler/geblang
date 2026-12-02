@@ -1,0 +1,82 @@
+/**
+ * @title reflect.function accepts every function value
+ * @summary A reflected method (bound, unbound, overloaded, decorated, on a
+ * subclass or an enum variant), a method value, a static method value and a
+ * closure are all functions to reflect.function, which returns them unchanged.
+ */
+import test;
+import reflect;
+
+func twice(func f): func {
+    return func(any ...args): any { return f(...args) * 2; };
+}
+
+class Base {
+    /** adds */
+    func add(int x, int y = 1): int { return x + y; }
+    func over(int a): int { return a; }
+    func over(string a): string { return a; }
+    @twice
+    func dec(int a): int { return a; }
+    static func s(int y): int { return y * 3; }
+}
+
+class Kid extends Base {}
+
+enum Tone {
+    Low;
+    func level(): int { return 1; }
+    @twice
+    func loud(): int { return 5; }
+}
+
+class ReflectFunctionOfMethodTest extends test.Test {
+    @test
+    func reflectedMethods(): void {
+        let bound = reflect.function(reflect.method(Base(), "add"));
+        this.assertEquals("<func add>", "${bound}");
+        this.assertEquals("func", typeof(bound));
+        this.assertEquals(5, bound(4));
+        this.assertEquals("adds", reflect.doc(bound));
+        this.assertEquals(["x", "y"], reflect.parameters(bound).map(func(any p): string { return p["name"]; }));
+        this.assertEquals("int", reflect.returnType(bound));
+        this.assertEquals(9, reflect.function(reflect.method(Kid(), "add"))(4, 5));
+        let unbound = reflect.function(reflect.method(Base, "add"));
+        this.assertEquals("<func add>", "${unbound}");
+        this.assertEquals(3, unbound(Kid(), 2));
+        this.assertEquals("<func over>", "${reflect.function(reflect.method(Base(), "over"))}");
+        this.assertEquals("x", reflect.function(reflect.method(Base(), "over"))("x"));
+        let dec = reflect.function(reflect.method(Kid(), "dec"));
+        this.assertEquals("<func dec>", "${dec}");
+        this.assertEquals(8, reflect.function(Kid().dec)(4));
+        this.assertEquals(["twice"], reflect.decorators(dec).map(func(any d): string { return d["name"]; }));
+    }
+
+    @test
+    func enumMethods(): void {
+        let level = reflect.function(reflect.method(Tone.Low, "level"));
+        this.assertEquals("<func level>", "${level}");
+        this.assertEquals(1, level());
+        this.assertEquals(10, reflect.function(reflect.method(Tone.Low, "loud"))());
+        this.assertEquals(1, reflect.function(Tone.Low.level)());
+    }
+
+    @test
+    func methodAndClosureValues(): void {
+        this.assertEquals("<func add>", "${reflect.function(Kid().add)}");
+        this.assertEquals(6, reflect.function(Base.s)(2));
+        int k = 3;
+        this.assertEquals(5, reflect.function(func(int a): int { return a + k; })(2));
+    }
+
+    @test
+    func nonFunctionIsRejected(): void {
+        string message = "";
+        try {
+            reflect.function(reflect.method(Base, "s"));
+        } catch (Error e) {
+            message = e.message;
+        }
+        this.assertEquals("reflect.function expects function, got null", message);
+    }
+}

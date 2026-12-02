@@ -3,6 +3,9 @@ package bytecode_test
 import (
 	"strings"
 	"testing"
+
+	"geblang/internal/lexer"
+	"geblang/internal/parser"
 )
 
 const constKeyDictProgram = `import io;
@@ -87,7 +90,7 @@ const castFastPathProgram = `import io;
 
 type Flag = bool;
 
-func asIntParam<int>(any v): any { return v as int; }
+func asIntParam<T>(any v): any { return v as T; }
 
 io.println(5 as int);
 io.println(typeof(5 as int));
@@ -117,15 +120,14 @@ io.println(typeof(5 as int));
 `
 
 func TestParityCastFastPathRespectsRebinding(t *testing.T) {
-	for name, program := range map[string]string{"cast": castFastPathProgram, "aliasInt": castAliasIntProgram} {
-		ev, vm := parityOutputs(t, program)
-		if vm != ev {
-			t.Fatalf("%s: vm diverged from evaluator:\nvm:\n%s\nevaluator:\n%s", name, vm, ev)
-		}
+	ev, vm := parityOutputs(t, castFastPathProgram)
+	if vm != ev {
+		t.Fatalf("vm diverged from evaluator:\nvm:\n%s\nevaluator:\n%s", vm, ev)
 	}
-	ev, _ := parityOutputs(t, castAliasIntProgram)
-	if ev != "true\nbool\n" {
-		t.Fatalf("alias int output = %q", ev)
+	p := parser.New(lexer.New(castAliasIntProgram))
+	p.ParseProgram()
+	if got := strings.Join(p.Errors(), "\n"); got != `3:6: cannot use built-in type name "int" as a type alias name` {
+		t.Fatalf("alias int errors = %q", got)
 	}
 }
 

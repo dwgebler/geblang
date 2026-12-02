@@ -16,7 +16,7 @@ import (
 	"geblang/internal/runtime"
 )
 
-// — frame I/O helpers —
+// - frame I/O helpers -
 
 func TestExtFrameRoundtrip(t *testing.T) {
 	var buf bytes.Buffer
@@ -121,7 +121,7 @@ func TestExtWriteFrameRejectsOversizedFrames(t *testing.T) {
 	}
 }
 
-// — value marshaling —
+// - value marshaling -
 
 func TestExtMarshalPrimitives(t *testing.T) {
 	cases := []struct {
@@ -242,7 +242,7 @@ func TestExtMarshalRejectsUnsupportedValues(t *testing.T) {
 	}
 }
 
-// — value unmarshaling —
+// - value unmarshaling -
 
 func TestExtUnmarshalPrimitives(t *testing.T) {
 	cases := []struct {
@@ -359,7 +359,7 @@ func TestExtUnmarshalRejectsMalformedMarkers(t *testing.T) {
 	}
 }
 
-// — marshal roundtrip via JSON —
+// - marshal roundtrip via JSON -
 
 func TestExtMarshalCallRoundtrip(t *testing.T) {
 	positional := []runtime.Value{
@@ -502,7 +502,7 @@ func TestExtCallWithOptionsTimesOut(t *testing.T) {
 	}
 }
 
-// — integration test: real extension subprocess —
+// - integration test: real extension subprocess -
 
 func TestExtIntegration(t *testing.T) {
 	if os.Getenv("GEBLANG_EXT_INTEGRATION") == "" {
@@ -631,7 +631,7 @@ func serveTestExtension(conn net.Conn) {
 	}
 }
 
-// — frame header format test —
+// - frame header format test -
 
 func TestExtFrameHeaderFormat(t *testing.T) {
 	var buf bytes.Buffer

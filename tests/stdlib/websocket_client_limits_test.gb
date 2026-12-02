@@ -1,0 +1,134 @@
+/**
+ * @title WebSocket client limits
+ * @summary websocket.connect / ws.connect cap incoming messages at 1 MiB by
+ * default (maxMessageBytes), fail a silent server's read at idleTimeoutMs,
+ * keep a connection alive with pingIntervalMs, and fail a stalled send at
+ * writeTimeoutMs.
+ *
+ * Tagged "integration" (binds local ports).
+ */
+import test;
+import http;
+import sys;
+import async;
+import websocket;
+import async.channel as ch;
+import web.websocket as ws;
+
+class WebSocketClientLimitsTest extends test.Test {
+    func serverWith(dict<string, any> opts, callable onConn): int {
+        opts["shareHandler"] = true;
+        return http.listen("127.0.0.1:0", func(dict<string, any> request): dict<string, any> {
+            return ws.upgrade(func(ws.Connection conn): void { onConn(conn); });
+        }, opts);
+    }
+
+    func sendsBig(int size): int {
+        return this.serverWith({}, func(ws.Connection conn): void {
+            try { conn.sendText("x".repeat(size)); conn.readText(); } catch (IOError e) { }
+        });
+    }
+
+    @tag("integration")
+    @test
+    func oversizedMessageIsRejectedByDefault(): void {
+        let server = this.sendsBig(2 * 1024 * 1024);
+        let c = ws.connect("ws://${http.serverAddr(server)}/");
+        string outcome = "read";
+        try { c.readText(); } catch (IOError e) { outcome = e.message; }
+        c.close();
+        http.close(server);
+        this.assertTrue(outcome.contains("exceeds the maxMessageBytes limit"));
+    }
+
+    @tag("integration")
+    @test
+    func maxMessageBytesRaisesOrLiftsTheLimit(): void {
+        let server = this.sendsBig(2 * 1024 * 1024);
+        let raised = ws.connect("ws://${http.serverAddr(server)}/", {"maxMessageBytes": 4 * 1024 * 1024});
+        int got = raised.readText().length();
+        raised.close();
+        let unlimited = websocket.connect("ws://${http.serverAddr(server)}/", {}, {"maxMessageBytes": 0});
+        int gotRaw = websocket.readText(unlimited).length();
+        websocket.close(unlimited);
+        http.close(server);
+        this.assertEquals(2 * 1024 * 1024, got);
+        this.assertEquals(2 * 1024 * 1024, gotRaw);
+    }
+
+    @tag("integration")
+    @test
+    func silentServerTimesOutTheRead(): void {
+        let release = ch.Channel<bool>(1);
+        let server = this.serverWith({"webSocketPingIntervalMs": 0}, func(ws.Connection conn): void { release.recv(); });
+        let c = ws.connectWithHeaders("ws://${http.serverAddr(server)}/", {"X-Test": "1"}, {"idleTimeoutMs": 300});
+        string outcome = "read";
+        try { c.readText(); } catch (TimeoutError e) { outcome = "TimeoutError"; }
+        c.close();
+        release.send(true);
+        http.close(server);
+        this.assertEquals("TimeoutError", outcome);
+    }
+
+    @tag("integration")
+    @test
+    func serverPingsKeepAnIdleClientAlive(): void {
+        let server = this.serverWith({"webSocketPingIntervalMs": 100}, func(ws.Connection conn): void {
+            sys.sleep(700);
+            conn.sendText("late");
+            try { conn.readText(); } catch (IOError e) { }
+        });
+        let c = ws.connect("ws://${http.serverAddr(server)}/", {"idleTimeoutMs": 300});
+        string got = c.readText();
+        c.close();
+        http.close(server);
+        this.assertEquals("late", got);
+    }
+
+    @tag("integration")
+    @test
+    func clientPingsKeepTheConnectionAlive(): void {
+        let server = this.serverWith({"webSocketPingIntervalMs": 0}, func(ws.Connection conn): void {
+            string first = conn.readText();
+            /* A pending read answers the client's pings while the handler waits. */
+            let pump = async.run(func(): void { try { conn.readText(); } catch (IOError e) { } });
+            sys.sleep(700);
+            conn.sendText("late " + first);
+            async.await(pump);
+        });
+        let c = ws.connect("ws://${http.serverAddr(server)}/", {"idleTimeoutMs": 300, "pingIntervalMs": 100});
+        c.sendText("hello");
+        string got = c.readText();
+        c.close();
+        http.close(server);
+        this.assertEquals("late hello", got);
+    }
+
+    @tag("integration")
+    @test
+    func stalledSendTimesOut(): void {
+        let release = ch.Channel<bool>(1);
+        let server = this.serverWith({}, func(ws.Connection conn): void { release.recv(); });
+        let c = ws.connect("ws://${http.serverAddr(server)}/", {"writeTimeoutMs": 200});
+        string chunk = "z".repeat(256 * 1024);
+        string outcome = "completed";
+        try {
+            for (i in 0..<4000) { c.sendText(chunk); }
+        } catch (TimeoutError e) {
+            outcome = "TimeoutError";
+        }
+        c.close();
+        release.send(true);
+        http.close(server);
+        this.assertEquals("TimeoutError", outcome);
+    }
+
+    @test
+    func invalidOptionsAreRejected(): void {
+        for (name in ["maxMessageBytes", "idleTimeoutMs", "writeTimeoutMs", "pingIntervalMs"]) {
+            dict<string, any> bad = {};
+            bad[name] = -1;
+            this.assertThrows(func(): void { ws.connect("ws://127.0.0.1:1/", bad); }, "${name} must be a non-negative int");
+        }
+    }
+}

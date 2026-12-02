@@ -1,0 +1,32 @@
+/**
+ * @title Imported static initialisers see their own class
+ * @summary An imported module's static initialisers read their own class by
+ * name, and an importing subclass reads the inherited statics.
+ */
+import test;
+import static_self_reference_donor as donor;
+
+class Local extends donor.Cfg {
+    static int x = Local.a + Local.b + Local.lit;
+}
+
+class StaticSelfReferenceCrossmoduleTest extends test.Test {
+    @test
+    func importedStaticsSeeTheirClass(): void {
+        this.assertEquals(7, donor.Cfg.b);
+        this.assertEquals(60, donor.Cfg.fromHelper);
+        this.assertEquals(9, donor.Cfg.fromStatic);
+        this.assertEquals(null, donor.Cfg.early);
+    }
+
+    @test
+    func importedForwardSubclass(): void {
+        this.assertEquals(null, donor.Late.y);
+        this.assertEquals(5, donor.Late.z);
+    }
+
+    @test
+    func localSubclassOfImportedClass(): void {
+        this.assertEquals(16, Local.x);
+    }
+}

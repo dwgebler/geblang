@@ -1,0 +1,8 @@
+/**
+ * @category Tests
+ * @summary geblang check MUST reject a type alias named after a built-in
+ * type, which would otherwise rebind `string` for the rest of the file.
+ */
+type string = decimal;
+
+func label(int x): string { return "x"; }

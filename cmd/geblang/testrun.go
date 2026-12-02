@@ -57,11 +57,11 @@ func prepareTestProgram(path string, tags []string, classFilter string, methodFi
 		}
 		classes = filtered
 	}
+	// Analyze before appending the runner, whose imports would hide a missing import in the test file.
+	if err := analyzeCrossModule(path, base, resolver); err != nil {
+		return nil, err
+	}
 	if len(classes) == 0 {
-		// Filtered files still need validation even when no runner is emitted.
-		if err := analyzeCrossModule(path, base, resolver); err != nil {
-			return nil, err
-		}
 		return nil, nil
 	}
 	runnerProgram, err := parseOnly(buildTestRunner(classes, tags, methodFilters, format))
@@ -69,15 +69,13 @@ func prepareTestProgram(path string, tags []string, classFilter string, methodFi
 		return nil, err
 	}
 	program := &ast.Program{Statements: append(append([]ast.Statement{}, base.Statements...), runnerProgram.Statements...)}
-	if err := analyzeCrossModule(path, program, resolver); err != nil {
-		return nil, err
-	}
 	return &preparedTest{program: program, source: source, dir: filepath.Dir(path)}, nil
 }
 
 func runTestFileEvaluator(prep *preparedTest, allowFFI []string) (int64, int64, int64, error) {
 	var out strings.Builder
 	ev := evaluator.NewWithArgsAndModulePaths(&out, nil, []string{prep.dir})
+	ev.SetModuleStaticChecker(cachedModuleStaticCheck)
 	applyManifestCapabilities(prep.dir)
 	if policy, perr := ev.BuildFFIPolicy(prep.dir, allowFFI); perr == nil {
 		ev.SetFFIPolicy(policy)

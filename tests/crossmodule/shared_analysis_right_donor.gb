@@ -1,0 +1,8 @@
+module shared_analysis_right_donor;
+
+from shared_analysis_leaf_donor import Counter, Score;
+
+export func twice(Counter c, Score amount): Score {
+    c.bump(amount);
+    return c.bump(amount);
+}

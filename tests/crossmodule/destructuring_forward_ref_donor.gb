@@ -1,0 +1,20 @@
+module destructuring_forward_ref_donor;
+
+export func total(): int {
+    return a + b + c + d;
+}
+
+export func early(): string {
+    return EARLY;
+}
+
+export class Base {
+    func scaled(): int {
+        return c * 10;
+    }
+}
+
+let [a, b] = [1, 2];
+const {c} = {"c": 3};
+let d, e = [4, 5];
+const [EARLY, LATE] = ["early", "late"];

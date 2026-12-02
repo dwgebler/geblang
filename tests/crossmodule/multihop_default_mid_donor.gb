@@ -1,0 +1,11 @@
+module multihop_default_mid_donor;
+
+import multihop_default_iface_donor as iface;
+
+export interface SubDoer extends iface.Doer {}
+
+export class MidDoer implements iface.Doer {}
+
+export class Remote implements SubDoer {}
+
+export class RemoteChild extends Remote {}

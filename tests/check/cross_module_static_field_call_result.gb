@@ -1,0 +1,8 @@
+/**
+ * @category Tests
+ * @summary geblang check MUST flag another module's static method result that
+ *          cannot fit another module's typed static field.
+ */
+import donors.call_result_donor as donor;
+
+donor.Shelf.total = donor.Crate.make();

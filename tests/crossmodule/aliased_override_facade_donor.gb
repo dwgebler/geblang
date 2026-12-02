@@ -1,0 +1,12 @@
+module aliased_override_facade_donor;
+import aliased_override_base_donor as basemod;
+
+export type Ctx = basemod.Ctx;
+export type Named = basemod.Named;
+export type Base = basemod.Base;
+
+export class Mid extends basemod.Base {
+    func run(Ctx c): string {
+        return "mid";
+    }
+}

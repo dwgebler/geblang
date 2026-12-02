@@ -1,0 +1,44 @@
+/**
+ * @title A class taking defaults from several interfaces
+ * @summary Defaults injected from several interfaces, including inherited
+ * ones, each dispatch to their own body on classes, subclasses and enums,
+ * from a fresh compile and from the cached build alike.
+ */
+import test;
+
+interface Named {
+    func name(): string { return "named"; }
+    func title(): string { return "title"; }
+}
+
+interface Sized {
+    func size(): int { return 1; }
+    func width(): int { return 2; }
+    func height(): int { return 3; }
+}
+
+interface Coloured extends Named {
+    func colour(): string { return "red"; }
+    func shade(): string { return "dark"; }
+}
+
+class Widget implements Coloured, Sized {}
+
+class Gadget extends Widget {
+    func width(): int { return 20; }
+}
+
+enum Tone implements Coloured, Sized { Low, High }
+
+class InterfaceDefaultOrderTest extends test.Test {
+    @test
+    func everyDefaultDispatchesToItsOwnBody(): void {
+        Widget w = Widget();
+        this.assertEquals("named title red dark", w.name() + " " + w.title() + " " + w.colour() + " " + w.shade());
+        this.assertEquals(6, w.size() + w.width() + w.height());
+        Gadget g = Gadget();
+        this.assertEquals(24, g.size() + g.width() + g.height());
+        this.assertEquals("title", g.title());
+        this.assertEquals("dark 3", Tone.Low.shade() + " " + "${Tone.High.height()}");
+    }
+}

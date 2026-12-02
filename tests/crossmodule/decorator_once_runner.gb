@@ -1,0 +1,23 @@
+module decorator_once_runner;
+
+import async;
+
+export func callOnce(any svc): string {
+    return svc.handle();
+}
+
+export func callMany(any svc, int n): list<string> {
+    list<any> tasks = [];
+    for (int i in zrange(n)) {
+        tasks.push(async.run(func(): string { return svc.handle(); }));
+    }
+    list<string> results = [];
+    for (any task in tasks) {
+        results.push(await task);
+    }
+    return results;
+}
+
+export func invoke(any f): string {
+    return f();
+}

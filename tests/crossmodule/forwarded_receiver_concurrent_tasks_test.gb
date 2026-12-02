@@ -1,0 +1,54 @@
+/**
+ * @title Concurrent tasks each see their own decorated receiver across modules
+ * @summary Many in-flight tasks calling methods wrapped by imported async
+ *          decorators each run the original body against the instance the
+ *          method was called on, never another task's receiver.
+ */
+import test;
+from bound_method_decorator_async_donor import asyncInner, asyncWrap;
+
+class Acc {
+    int id;
+
+    func Acc(int id) { this.id = id; }
+
+    @asyncInner
+    func viaAsync(int x): int { return x + this.id; }
+
+    @asyncWrap
+    func viaWrap(int x): int { return x + this.id; }
+}
+
+class Sub extends Acc {
+    func Sub(int id) { parent(id + 100000); }
+}
+
+async func relay(Acc a): int {
+    return await a.viaAsync(0);
+}
+
+class ForwardedReceiverConcurrentTasksTest extends test.Test {
+    @test
+    func everyTaskSeesItsOwnReceiver(): void {
+        let tasks = [];
+        let want = [];
+        for (i in range(1, 150)) {
+            let a = i % 2 == 0 ? Acc(i) : Sub(i);
+            tasks.push(a.viaAsync(0));
+            want.push(a.id + 1000);
+            tasks.push(a.viaWrap(0));
+            want.push(a.id + 100);
+            tasks.push(relay(a));
+            want.push(a.id + 1000);
+            let mv = a.viaAsync;
+            tasks.push(mv(1));
+            want.push(a.id + 1001);
+        }
+        let got = [];
+        for (t in tasks) {
+            got.push(await t);
+        }
+        this.assertEquals(600, got.length());
+        this.assertEquals(want, got);
+    }
+}

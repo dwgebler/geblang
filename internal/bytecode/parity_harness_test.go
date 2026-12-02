@@ -44,6 +44,10 @@ func newHarnessLoader(stdout io.Writer, stateful bytecode.StatefulNativeCaller) 
 			if diagnostics := analyzer.Analyze(program); len(diagnostics) > 0 {
 				messages := make([]string, 0, len(diagnostics))
 				for _, d := range diagnostics {
+					if d.Line > 0 {
+						messages = append(messages, fmt.Sprintf("line %d:%d: %s", d.Line, d.Column, d.Message))
+						continue
+					}
 					messages = append(messages, d.Message)
 				}
 				return bytecode.Chunk{}, fmt.Errorf("%s", strings.Join(messages, "\n"))

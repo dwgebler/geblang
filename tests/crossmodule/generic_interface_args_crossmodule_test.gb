@@ -1,0 +1,62 @@
+/**
+ * @title Generic interface type arguments across modules
+ * @summary An imported generic interface's type arguments are checked
+ *          against the implementer's implements clause, through imported
+ *          interface extends, local subclasses and imported aliases.
+ */
+import test;
+import generic_interface_args_donor as gd;
+from generic_interface_args_donor import Source, Item, dyn;
+
+class LocalInt extends gd.IntSource {}
+
+class LocalText implements gd.Source<string> {
+    func take(): string { return "t"; }
+}
+
+func takesText(gd.Source<string> s): string {
+    return s.take();
+}
+
+class GenericInterfaceArgsCrossModuleTest extends test.Test {
+    @test
+    func importedInterfaceArgumentsAreEnforced(): void {
+        gd.Source<int> ok = dyn(gd.IntSource());
+        this.assertEquals(1, ok.take());
+        this.assertThrows(func(): void {
+            gd.Source<string> bad = dyn(gd.IntSource());
+        });
+        this.assertThrows(func(): void {
+            Source<string> bad = dyn(LocalInt());
+        });
+        this.assertThrows(func(): void {
+            takesText(dyn(gd.IntSource()));
+        });
+        this.assertEquals("t", takesText(dyn(LocalText())));
+    }
+
+    @test
+    func importedExtendsAndAliases(): void {
+        Source<Item> items = dyn(gd.ItemSource());
+        this.assertTrue(items.take() instanceof Item);
+        this.assertThrows(func(): void {
+            gd.Named<string> bad = dyn(gd.ItemSource());
+        });
+        this.assertThrows(func(): void {
+            gd.TextSource bad = dyn(gd.IntSource());
+        });
+        gd.TextSource text = dyn(LocalText());
+        this.assertEquals("t", text.take());
+    }
+
+    @test
+    func instanceofAgreesAcrossModules(): void {
+        this.assertEquals([true, false], [gd.IntSource() instanceof gd.Source<int>, gd.IntSource() instanceof gd.Source<string>]);
+        this.assertEquals([true, false], [gd.ItemSource() instanceof Source<Item>, gd.ItemSource() instanceof Source<int>]);
+        this.assertEquals([false, true], [LocalInt() instanceof gd.TextSource, LocalText() instanceof gd.TextSource]);
+        this.assertTrue(gd.RawSource() instanceof gd.Source<string>);
+        this.assertFalse(gd.RawSource<int>() instanceof gd.Source<string>);
+        gd.Source<string> raw = dyn(gd.RawSource());
+        this.assertTrue(raw instanceof gd.Source<string>);
+    }
+}

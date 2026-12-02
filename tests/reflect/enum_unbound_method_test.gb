@@ -1,0 +1,64 @@
+/**
+ * @title reflect.method on an enum
+ * @summary reflect.method(Enum, name) returns the method unbound: it takes a
+ * variant of that enum first, then the method's arguments (positional or
+ * named). Own methods and adopted interface defaults work for an enum declared
+ * here or in another module; a wrong receiver raises TypeError and a missing
+ * name gives null.
+ */
+import test;
+import reflect;
+import enum_method_names_donor as donor;
+
+interface Named {
+    func shoutLabel(): string { return "!" + this.variant; }
+}
+
+enum Colour implements Named {
+    Red,
+    Green;
+
+    func getColour(): string { return "c:" + this.variant; }
+    func tag(string prefix, int n = 1): string { return "${prefix}${this.variant}${n}"; }
+}
+
+enum Other { Red; }
+
+class EnumUnboundMethodTest extends test.Test {
+    @test
+    func ownMethodTakesVariantFirst(): void {
+        let get = reflect.method(Colour, "getColour");
+        this.assertEquals("c:Green", get(Colour.Green));
+        this.assertEquals("<func getColour>", "${get}");
+    }
+
+    @test
+    func defaultsAndNamedArguments(): void {
+        let tag = reflect.method(Colour, "tag");
+        this.assertEquals(">Red1", tag(Colour.Red, ">"));
+        this.assertEquals("<Red3", tag(Colour.Red, prefix: "<", n: 3));
+        this.assertEquals(["prefix", "n"], reflect.parameters(tag).map(func(dict<string, any> p): any { return p["name"]; }));
+    }
+
+    @test
+    func interfaceDefault(): void {
+        let shout = reflect.method(Colour, "shoutLabel");
+        this.assertEquals("!Green", shout(Colour.Green));
+    }
+
+    @test
+    func importedEnum(): void {
+        let tone = reflect.method(donor.Shade, "toneName");
+        let label = reflect.method(donor.Shade, "shortLabel");
+        this.assertEquals("tone", tone(donor.Shade.Dark));
+        this.assertEquals("lbl", label(donor.Shade.Pale));
+    }
+
+    @test
+    func wrongReceiverAndMissingName(): void {
+        let get = reflect.method(Colour, "getColour");
+        this.assertThrowsOf(func(): void { get(Other.Red); }, "TypeError", "Colour.getColour expects a Colour variant as its first argument, got Other");
+        this.assertThrowsOf(func(): void { get(); }, "TypeError", "got no arguments");
+        this.assertNull(reflect.method(Colour, "nope"));
+    }
+}
