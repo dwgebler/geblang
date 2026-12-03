@@ -15,25 +15,25 @@ import (
 
 // WordPiece tokenizer for BERT-family sentence encoders; loads a HuggingFace tokenizer.json (BPE / SentencePiece out of scope).
 type wordPieceTokenizer struct {
-	vocab            map[string]int
-	unkToken         string
-	unkID            int
-	contPrefix       string
-	maxInputChars    int
-	lowercase        bool
-	stripAccents     bool
-	handleChinese    bool
-	clsID, sepID     int
-	clsTok, sepTok   string
-	padID            int
+	vocab          map[string]int
+	unkToken       string
+	unkID          int
+	contPrefix     string
+	maxInputChars  int
+	lowercase      bool
+	stripAccents   bool
+	handleChinese  bool
+	clsID, sepID   int
+	clsTok, sepTok string
+	padID          int
 }
 
 type tokenizerJSON struct {
 	Normalizer *struct {
-		Type            string `json:"type"`
-		Lowercase       *bool  `json:"lowercase"`
-		StripAccents    *bool  `json:"strip_accents"`
-		HandleChinese   *bool  `json:"handle_chinese_chars"`
+		Type          string `json:"type"`
+		Lowercase     *bool  `json:"lowercase"`
+		StripAccents  *bool  `json:"strip_accents"`
+		HandleChinese *bool  `json:"handle_chinese_chars"`
 	} `json:"normalizer"`
 	Model struct {
 		UnkToken      string         `json:"unk_token"`

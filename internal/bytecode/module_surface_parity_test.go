@@ -2,13 +2,16 @@ package bytecode_test
 
 import (
 	"fmt"
+	"io"
 	"strings"
 	"testing"
 
 	"geblang/internal/bytecode"
 	"geblang/internal/evaluator"
 	"geblang/internal/lexer"
+	"geblang/internal/native"
 	"geblang/internal/parser"
+	"geblang/internal/runtime"
 )
 
 // compileOnVM compiles src on the bytecode backend without running it.
@@ -48,5 +51,35 @@ func TestNativeModulesRecognizedByVM(t *testing.T) {
 		if err := compileOnVM(src); isUnsupportedModuleErr(err) {
 			t.Errorf("VM compiler does not recognise canonical native module %q: %v", module, err)
 		}
+	}
+}
+
+// Every native module class export (http.Request, re.Pattern) must construct identically on both backends.
+func TestNativeClassExportsCallableOnVM(t *testing.T) {
+	ev := evaluator.New(io.Discard)
+	checked := 0
+	for module := range native.NativeModuleNames {
+		mod := ev.BuiltinModule(module, module)
+		if mod == nil {
+			continue
+		}
+		for name, value := range mod.Exports {
+			if _, ok := value.(*runtime.Class); !ok {
+				continue
+			}
+			checked++
+			src := fmt.Sprintf("import io;\nimport %s;\nfunc f(): any { return %s.%s(); }\ntry { io.println(typeof(f())); } catch (any e) { io.println(e.message); }\n", module, module, name)
+			if err := compileOnVM(src); err != nil {
+				t.Errorf("%s.%s(): VM compile: %v", module, name, err)
+				continue
+			}
+			evOut, vmOut := parityOutputsStdlib(t, src)
+			if evOut != vmOut {
+				t.Errorf("%s.%s(): evaluator %q, vm %q", module, name, evOut, vmOut)
+			}
+		}
+	}
+	if checked == 0 {
+		t.Fatal("no native class exports found")
 	}
 }

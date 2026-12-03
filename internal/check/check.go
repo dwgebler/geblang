@@ -228,6 +228,8 @@ func Source(file, source string, opts Options) (*ast.Program, []Diagnostic) {
 	analysisProgram := program
 	if merged, ok := SameModuleTestProgram(file, program, opts.Resolver); ok {
 		analysisProgram = merged
+	} else if diags := sameModuleParseErrors(file, program, opts); len(diags) > 0 {
+		return program, diags
 	}
 	diags := []Diagnostic{}
 	if _, foldDiags := embedfold.Fold(analysisProgram, file, embedfold.Validate); len(foldDiags) > 0 {
@@ -247,6 +249,22 @@ func Source(file, source string, opts Options) (*ast.Program, []Diagnostic) {
 		diags = append(diags, lintProgram(file, source, program)...)
 	}
 	return program, diags
+}
+
+// sameModuleParseErrors reports the parse errors of the module a same-module test file declares, since analysis without it misleads.
+func sameModuleParseErrors(file string, program *ast.Program, opts Options) []Diagnostic {
+	if opts.Resolver == nil || !strings.HasSuffix(file, "_test.gb") {
+		return nil
+	}
+	canonical := DeclaredModuleName(program)
+	if canonical == "" {
+		return nil
+	}
+	modulePath, err := opts.Resolver.Resolve(canonical)
+	if err != nil || SameFilePath(modulePath, file) {
+		return nil
+	}
+	return ModuleParseErrors(modulePath, opts.ModuleCache)
 }
 
 // SameModuleTestProgram merges a `*_test.gb` file that declares

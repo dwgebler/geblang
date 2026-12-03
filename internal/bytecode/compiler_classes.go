@@ -1345,7 +1345,7 @@ func (c *Compiler) decoratorThunk(expr ast.Expression, isType bool) (runtime.Val
 	if thunk, ok := c.decoratorThunks[expr]; ok {
 		return thunk, nil
 	}
-	thunk := runtime.DecoratorThunk{Function: c.declareFunction("<closure>"), Type: isType, Source: expr.String()}
+	thunk := runtime.DecoratorThunk{Function: c.declareFunction(inlineFrameName), Type: isType, Source: expr.String()}
 	c.decoratorThunks[expr] = thunk
 	c.pendingThunks = append(c.pendingThunks, expr)
 	return thunk, nil

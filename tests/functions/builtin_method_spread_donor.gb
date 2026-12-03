@@ -1,0 +1,9 @@
+module builtin_method_spread_donor;
+
+export enum Tone {
+    Low, High;
+
+    func shade(int amount, int extra = 0): string {
+        return "t${amount + extra}";
+    }
+}

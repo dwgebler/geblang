@@ -1,0 +1,9 @@
+/**
+ * @category Tests
+ * @summary Dict destructuring into an existing typed variable checks the value type.
+ */
+func rename(dict<string, int> fields): string {
+    string name = "";
+    {name} = fields;
+    return name;
+}

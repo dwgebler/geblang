@@ -1,0 +1,104 @@
+/**
+ * @title A non-callable callee is rejected before its arguments run
+ * @summary Calling a value that is not callable raises RuntimeError without
+ * evaluating any argument, whatever expression produced the callee.
+ */
+import test;
+
+class Recorder {
+    list<string> log = [];
+
+    func note(string what): int {
+        this.log.push(what);
+        return 1;
+    }
+}
+
+class Holder {
+    any v = 5;
+    any nothing = null;
+
+    func get(): any {
+        return 5;
+    }
+
+    func callField(Recorder r): void {
+        (this.v)(r.note("field"));
+    }
+}
+
+class SubHolder extends Holder {}
+
+interface Shape {
+    func area(): int;
+}
+
+class Square implements Shape {
+    func area(): int {
+        return 4;
+    }
+}
+
+func rejected(Recorder r, callable action): string {
+    try {
+        action();
+    } catch (RuntimeError e) {
+        return "${e.message} ${r.log.length()}";
+    }
+    return "no error";
+}
+
+class NotCallableArgumentOrderTest extends test.Test {
+    @test
+    func storedAndComputedCallees(): void {
+        let r = Recorder();
+        let n = 5;
+        any text = "s";
+        any nothing = null;
+        let h = Holder();
+        let xs = [1];
+        let d = {"k": 3};
+        this.assertEquals("n is not callable 0", rejected(r, func(): void { n(r.note("n")); }));
+        this.assertEquals("text is not callable 0", rejected(r, func(): void { text(r.note("t")); }));
+        this.assertEquals("nothing is not callable 0", rejected(r, func(): void { nothing(r.note("null")); }));
+        this.assertEquals("h.v is not callable 0", rejected(r, func(): void { (h.v)(r.note("f")); }));
+        this.assertEquals("h.nothing is not callable 0", rejected(r, func(): void { (h.nothing)(r.note("f")); }));
+        this.assertEquals("xs[0] is not callable 0", rejected(r, func(): void { xs[0](r.note("i")); }));
+        this.assertEquals("d[\"k\"] is not callable 0", rejected(r, func(): void { d["k"](r.note("k")); }));
+        this.assertEquals("h.get() is not callable 0", rejected(r, func(): void { h.get()(r.note("m")); }));
+        this.assertEquals("5 is not callable 0", rejected(r, func(): void { (5)(r.note("lit")); }));
+    }
+
+    @test
+    func spreadAndNamedArguments(): void {
+        let r = Recorder();
+        let n = 5;
+        this.assertEquals("n is not callable 0", rejected(r, func(): void { n(...[r.note("spread")]); }));
+        this.assertEquals("n is not callable 0", rejected(r, func(): void { n(x: r.note("named")); }));
+    }
+
+    @test
+    func fieldsInBaseAndSubclass(): void {
+        let r = Recorder();
+        this.assertEquals("this.v is not callable 0", rejected(r, func(): void { Holder().callField(r); }));
+        this.assertEquals("this.v is not callable 0", rejected(r, func(): void { SubHolder().callField(r); }));
+    }
+
+    @test
+    func interfaceValues(): void {
+        let r = Recorder();
+        Shape s = Square();
+        any held = s;
+        this.assertEquals("s is not callable 0", rejected(r, func(): void { s(r.note("s")); }));
+        this.assertEquals("held is not callable 0", rejected(r, func(): void { held(r.note("h")); }));
+    }
+
+    @test
+    func callableCalleesStillEvaluateArguments(): void {
+        let r = Recorder();
+        callable inc = func(int x): int { return x + 1; };
+        this.assertEquals(2, inc(r.note("call")));
+        this.assertEquals(2, (func(int x): int { return x * 2; })(r.note("literal")));
+        this.assertEquals(["call", "literal"], r.log);
+    }
+}

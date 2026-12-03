@@ -1,0 +1,22 @@
+module eq_membership_donor;
+
+export class Price {
+    int pence;
+    int noise;
+
+    func Price(int pence, int noise = 0) {
+        this.pence = pence;
+        this.noise = noise;
+    }
+
+    func __eq(any other): bool {
+        if (this.pence < 0) {
+            throw ValueError("cannot compare a negative price");
+        }
+        return other instanceof Price && this.pence == (other as Price).pence;
+    }
+}
+
+export func listed(list<any> prices, any price): bool {
+    return prices.contains(price);
+}

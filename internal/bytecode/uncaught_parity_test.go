@@ -317,7 +317,7 @@ for (v in gen()) {
 `,
 			want: `uncaught ValueError: gen boom
   at gen (line 6)
-  at <top level>`,
+  at <top level> (line 9)`,
 		},
 		{
 			name: "ClosureThrow",

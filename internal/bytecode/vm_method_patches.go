@@ -42,8 +42,16 @@ func (vm *VM) startStackArgs(instruction Instruction, ip int, function *Function
 }
 
 func (vm *VM) enterStackArgs(instruction Instruction, ip int, function *FunctionInfo, stackArgs []runtime.VMValue, prevalidated bool) (int, error) {
+	return vm.enterStackArgsChecked(instruction, ip, function, stackArgs, prevalidated, 0)
+}
+
+func (vm *VM) enterStackArgsProven(instruction Instruction, ip int, function *FunctionInfo, stackArgs []runtime.VMValue, proven uint64) (int, error) {
+	return vm.enterStackArgsChecked(instruction, ip, function, stackArgs, false, proven)
+}
+
+func (vm *VM) enterStackArgsChecked(instruction Instruction, ip int, function *FunctionInfo, stackArgs []runtime.VMValue, prevalidated bool, proven uint64) (int, error) {
 	vm.methodPatchPushed = false
-	nextIP, err := vm.enterFunctionVMValue(instruction, ip, function, stackArgs, nil, prevalidated)
+	nextIP, err := vm.enterFunctionVMValueProven(instruction, ip, function, stackArgs, nil, prevalidated, proven)
 	if vm.methodPatchPushed {
 		vm.methodPatchPushed = false
 		releaseBoxed(stackArgs[1:])
@@ -60,7 +68,9 @@ func (vm *VM) callDecoratedMethod(functionIndex int64, decorated runtime.Value, 
 			return vm.callCallable(replacement, append([]runtime.Value{instance}, args...))
 		}
 	}
+	vm.decoratedCall = vm.curMod.Chunk.Functions[functionIndex].Name
 	result, err := vm.callCallableWithForwardThis(decorated, args, instance, functionIndex)
+	vm.decoratedCall = ""
 	if vm.curMod.Chunk.Functions[functionIndex].Async {
 		return settleWrapperTask(result, err)
 	}

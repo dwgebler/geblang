@@ -78,9 +78,9 @@ func (vm *VM) profileLink() *VM {
 // SetProfileParent records the worker that invoked this one on the same goroutine, for the profiler.
 func (vm *VM) SetProfileParent(parent *VM) { vm.profileParent = parent }
 
-// callNativeMethod invokes a native method; while profiling, a cross-module wrapper is told which worker invoked it.
+// callNativeMethod invokes a native method, telling a cross-module wrapper which worker invoked it.
 func (vm *VM) callNativeMethod(method runtime.Function, instance *runtime.Instance, args []runtime.Value) (runtime.Value, error) {
-	if profiling.Active.Load() && method.NativeFrom != nil {
+	if method.NativeFrom != nil {
 		return method.NativeFrom(vm, instance, args)
 	}
 	return method.Native(instance, args)

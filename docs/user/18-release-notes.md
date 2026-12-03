@@ -81,6 +81,26 @@
   async methods (still one Task), generator methods and imported enums.
   Metadata decorators are readable with `reflect.decorators`. Enum method
   decorators run once, in member order, when execution reaches the enum.
+- redis: new pub/sub support. `client.publish(channel, message)`;
+  `client.subscribe(channels...)` and `client.psubscribe(patterns...)` return
+  a `redis.Subscription` that supports `next(timeoutMs)`,
+  `consumeUntil(handler, shouldStop)`, for-in iteration,
+  `subscribe`/`psubscribe`/`unsubscribe`/`punsubscribe`, `count()` and
+  `close()`. Messages are `{channel, pattern, message}` dicts. A subscribed
+  client refuses normal commands until its subscription is closed.
+- New http client options connectTimeoutMs (DNS, connect and TLS handshake)
+  and readTimeoutMs (waiting for response headers, then each wait for body
+  data), for requestWithOptions, requestStream, http.newClient (client
+  defaults), Client.request and Client.requestAsync. Both raise TimeoutError
+  with a message naming the option; timeoutMs remains the overall cap, and 0
+  turns a limit off.
+- New `headerValues(name)` returns every value of a header as a list<string>,
+  as received. It is available on http client and server `Response`,
+  `StreamResponse`, server `Request`, the `web.http`
+  `Request`/`Response`/`Context` wrappers, and as
+  `web.http.headerValues(response, name)`.
+- `crypt.hmac(algorithm, secret, message)` and `crypt.hmacBytes(...)` compute
+  an HMAC with SHA-1, SHA-256, SHA-384 or SHA-512, as hex or bytes.
 
 ### Changed
 
@@ -487,6 +507,66 @@
 - `geblang check` checks modules imported inside functions, methods and
   blocks; such imports never count as an import cycle.
 - Bytecode caches from earlier builds are recompiled automatically.
+- Header dicts passed to http.response hold one entry per header; when two
+  keys differ only in case, the later one wins, keeping its spelling.
+- web.withHeader on a dict response now replaces a differently-cased existing
+  entry and stores the name as spelled in the call.
+- Each cookie is sent to the client as its own Set-Cookie header line. A
+  response's headers dict holds Set-Cookie as a string for one cookie and as a
+  list<string> for several.
+- HTTP client responses and `StreamResponse.headers()` no longer comma-join
+  repeated Set-Cookie headers; several cookies arrive as a list<string>. Other
+  repeated headers keep their comma-joined string.
+- Repeated Cookie request headers are now joined with "; ", so `cookie()` and
+  `cookies()` find every cookie.
+- `web.http` `header()` / `headerValue()` return the first value when a header
+  has several.
+- Faster direct function calls: when the compiler can prove an argument
+  already has the parameter's type, the runtime check for that argument is
+  skipped. This covers literals, constructor calls, and typed variables or
+  parameters that are never reassigned. Such calls are up to about 30% faster.
+  Wrong-typed values still raise the same TypeError.
+- Calling a static method through an import alias (`alias.Class.method(...)`)
+  no longer looks the class up on every call, and calls into imported modules
+  do less per-call bookkeeping when the called module creates no objects with
+  destructors.
+- Warm start of programs with many nested imports is faster: loading a module
+  from the bytecode cache no longer inspects the goroutine stack (about 7% on
+  a large framework import).
+
+
+- `geblang check` (and run, test and build) rejects arithmetic and bitwise
+  operators over primitive types the runtime rejects, such as `"n=" + 5`,
+  `"ab" * 2`, `true + true` or `1.5 & 1`, when both operand types are known,
+  including compound assignment.
+- Destructuring into existing typed variables (`[a, b] = v`, `a, b = x, y`,
+  `{name} = d`) checks each value against the variable's type on both runtimes
+  and in `geblang check`, as a plain assignment does. An int literal widens to
+  a float or decimal target; a missing dict key assigns null.
+- `geblang check` reports a wrongly typed value written through an index into
+  a typed list or dict (`names[0] = 1` on a `list<string>`), and a wrongly
+  typed element written by `push`, `insert`, `extend`, `set.add`, `dict.set`
+  and similar methods, including through fields and inherited fields. Int
+  literals are not widened into float or decimal collection slots, matching
+  the runtime.
+- `geblang check` checks each branch of a `?:` or `??` value on reassignment,
+  `??=` and as a call argument, as declarations already did.
+- `geblang check` accepts any value typed `any` written to a typed variable,
+  union, inferred `let` or return, leaving the check to run time, and treats
+  an untyped `let` that received an `any` value as `any` afterwards.
+- `geblang check` reports the parse errors of an imported package module at
+  that module's file and line, and of a same-module test file's module, and
+  the language server reports an import that reaches a module that does not
+  parse.
+- Bitwise operators on a float or decimal operand raise `TypeError` on both
+  runtimes; the evaluator raised `RuntimeError`.
+- Native module functions and built-in value methods, including the built-in
+  error methods on error subclasses, accept only list spread: a dict spread
+  raises `spread argument must be a list` on both runtimes. User-defined enum
+  methods accept dict spread to named arguments.
+- A dict, set or list literal spread of the wrong source type raises the same
+  `RuntimeError` on both runtimes; objects with an `items()` method are no
+  longer dict spread sources.
 
 ### Fixed
 
@@ -1031,6 +1111,89 @@
   on the VM.
 - An interface that extends an imported class is rejected on the VM and by
   `geblang check` with `"Name" is not an interface`, as on the evaluator.
+- redis: commands no longer fail with TimeoutError when issued more than 5
+  seconds after connecting. Each command now gets its own I/O deadline, set
+  with `redis.connect(address, {timeoutMs})` (default 5000, 0 disables it).
+- redis: a command that times out or loses its connection part-way through a
+  reply now closes the client; later calls raise a clear 'connection is
+  closed' error instead of misreading the stream. `close()` can be called more
+  than once.
+- redis: an error reply nested inside an array reply is now read to the end
+  before it is raised, so the next command's reply is not corrupted.
+- http.Response header names are now case-insensitive and stored once,
+  spelled as most recently set: withHeader replaces a header whatever casing
+  it was set with before, and headers(), header(), toDict() and the response
+  written to the client no longer carry a stale duplicate (for example
+  withHeader("HX-A", "1").withHeader("HX-A", "2") now yields only
+  "HX-A": "2"). Headers received over the network keep Go's canonical names.
+- Assigning to a variable inside a branch narrowed by `instanceof`, a null
+  check or an early-return guard is now checked against the variable's
+  declared type, not the narrowed one: `any v = x; if (v instanceof string) {
+  v = null; }` and `?string s; if (s != null) { s = null; }` are accepted.
+- After such an assignment the variable takes the assigned value's type for
+  the rest of that block, and goes back to its declared type after nested
+  blocks, closures and loops that assign it, so a later method call is checked
+  against the right type.
+- Reassigning `null` to an `any` variable or parameter is accepted by `geblang
+  check`, matching declarations, fields and both runtimes.
+- Setting several cookies on a response now keeps all of them:
+  `withHeader("Set-Cookie", ...)`, `web.withHeader` and the `web.http` cookie
+  helpers (`cookie`, `cookieOptions`, `withCookie`, `withCookieOptions`,
+  `deleteCookie`) add the cookie and replace only an earlier cookie with the
+  same name. Previously only the last cookie was kept.
+- `geblang build` is reproducible: building the same program twice produces
+  byte-identical binaries, and an error in an imported module is always
+  reported in the same form.
+- On the VM, a `let` later assigned a value from an `any` source checks and
+  dispatches on the value actually stored, not its first inferred type.
+- On the VM, an `http.listen` or `http.serve` callback closure whose first
+  parameter is typed `Request` receives a Request object instead of a dict.
+- VM operator errors name the operator (`unsupported operands for +: int and
+  string`) instead of an opcode number.
+- Classes exported by native modules, such as `http.Request(dict)`,
+  `net.IpSet()` and `re.Pattern()`, can be called on the VM directly, through
+  `from ... import` or as a stored value.
+- The VM no longer assumes a call's result type from a top-level function or
+  class of the same name when a local, parameter or loop variable shadows it,
+  and a local named like a class is called as that local.
+- Destructuring into existing variables on the VM no longer leaves values on
+  the stack, which could corrupt a later call.
+- Destructuring a list that is too short, or a value of the wrong shape,
+  raises the same `RuntimeError` on the VM as on the evaluator (`cannot
+  list-destructure T`, `cannot dict-destructure T`), including loop and
+  comprehension binders.
+- Calling a value that is not callable, or an interface exported by a native
+  module, raises `X is not callable` before evaluating the arguments on the
+  VM, as on the evaluator.
+- A call to a missing native module member raises `unknown function
+  module.name` on both runtimes, naming the module canonically when it was
+  imported under an alias.
+- `web.http` `Request.cookies()`, `cookie()`, `query()` and `form()` keep
+  values that contain `=` or `?`.
+- The evaluator supports `**` with a decimal operand, and gives the VM's
+  messages for decimal `//` by zero and a negative int exponent.
+- A fault inside a multi-line statement reports the line of the faulting
+  sub-expression on both runtimes.
+- A fault inside a generator or async task shows the frames and line of the
+  code that resumed it, and a fault in top-level code carries a `<top level>`
+  frame at its line.
+- Errors caught inside implicitly called dunders, decorated functions and
+  methods, higher-order callbacks, imported functions and constructors, test
+  methods and an exported `main()` list every caller frame on the VM, with no
+  line 0 frames, matching the evaluator.
+- Stack traces on the VM no longer show an extra `<closure>` frame for
+  comprehensions or spread literals.
+- List `contains`, `indexOf`, `lastIndexOf`, `remove`, `unique`, `search`,
+  `uniqueBy` and `containsBy`, dict `search`, the `in` operator and
+  `collections.contains` compare through a class's `__eq` on both runtimes,
+  and an error thrown by `__eq` reaches the caller.
+- Error methods (`getMessage` and the rest) can be taken as method values, run
+  under `defer` on the VM, and an override declared in another module is no
+  longer shadowed by the built-in on the VM.
+- A deferred method value of a built-in value checks its named arguments on
+  the VM.
+- The reference manual describes the nested collection write barrier
+  correctly.
 
 Older releases (1.44.0 through 1.47.1) are archived: see the
 [release notes archive](https://github.com/dwgebler/geblang/blob/main/docs/user/18-release-notes-archive.md).

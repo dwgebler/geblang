@@ -1,0 +1,94 @@
+/**
+ * @title Operator errors and fallbacks name the operator
+ * @summary When a value's runtime type differs from what the call site
+ *          suggests (a subclass override returning `any` behind a typed base
+ *          method, or a local closure shadowing a typed function), `+`, `-`,
+ *          `*` and `%` still concatenate, dispatch operator methods, and report
+ *          errors naming the operator, the same on both runtimes.
+ */
+import test;
+
+class Vec {
+    int x = 0;
+    func Vec(int x) { this.x = x; }
+    func __add(any o): string { return "Vec+" + (o as string); }
+}
+
+func asInt(): int { return 1; }
+func asString(): string { return "s"; }
+func asVec(): string { return "v"; }
+
+class Typed {
+    func asInt(): int { return 1; }
+    func asString(): string { return "s"; }
+    func asVec(): string { return "v"; }
+}
+
+class Untyped extends Typed {
+    func asInt(): any { return "t"; }
+    func asString(): any { return 1; }
+    func asVec(): any { return Vec(1); }
+}
+
+class SpecialisedOperatorErrorsTest extends test.Test {
+    func typed(): Typed {
+        return Untyped();
+    }
+
+    func message(callable f): string {
+        try {
+            f();
+        } catch (TypeError e) {
+            return e.message;
+        }
+        return "no error";
+    }
+
+    @test
+    func errorsNameTheOperator(): void {
+        let asString = func(): int { return 1; };
+        let asInt = func(): string { return "t"; };
+        this.assertEquals("unsupported operands for +: int and string", this.message(func(): void { let r = asString() + "x"; }));
+        this.assertEquals("unsupported operands for +: string and int", this.message(func(): void { let r = asInt() + 1; }));
+        this.assertEquals("unsupported operands for -: string and int", this.message(func(): void { let r = asInt() - 1; }));
+        this.assertEquals("unsupported operands for *: string and int", this.message(func(): void { let r = asInt() * 2; }));
+        this.assertEquals("unsupported operands for %: string and int", this.message(func(): void { let r = asInt() % 2; }));
+    }
+
+    @test
+    func fallbacksKeepOperatorMeaning(): void {
+        let asString = func(): int { return 1; };
+        let asInt = func(): string { return "t"; };
+        let asVec = func(): Vec { return Vec(1); };
+        this.assertEquals(2, asString() + asString());
+        this.assertEquals("tt", asInt() + asInt());
+        this.assertEquals("Vec+x", asVec() + "x");
+    }
+
+    @test
+    func overrideErrorsNameTheOperator(): void {
+        Typed t = this.typed();
+        let messages = [];
+        try { let r = t.asString() + "x"; } catch (TypeError e) { messages.push(e.message); }
+        try { let r = t.asInt() + 1; } catch (TypeError e) { messages.push(e.message); }
+        try { let r = t.asInt() - 1; } catch (TypeError e) { messages.push(e.message); }
+        try { let r = t.asInt() * 2; } catch (TypeError e) { messages.push(e.message); }
+        try { let r = t.asInt() % 2; } catch (TypeError e) { messages.push(e.message); }
+        this.assertEquals([
+            "unsupported operands for +: int and string",
+            "unsupported operands for +: string and int",
+            "unsupported operands for -: string and int",
+            "unsupported operands for *: string and int",
+            "unsupported operands for %: string and int"
+        ], messages);
+    }
+
+    @test
+    func overrideFallbacksKeepOperatorMeaning(): void {
+        Typed t = this.typed();
+        this.assertEquals(2, t.asString() + t.asString());
+        this.assertEquals("tt", t.asInt() + t.asInt());
+        this.assertEquals("Vec+x", t.asVec() + "x");
+        this.assertEquals("Vec+<Vec>", t.asVec() + t.asVec());
+    }
+}

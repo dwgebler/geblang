@@ -1,0 +1,120 @@
+/**
+ * @title Set-Cookie and multi-value headers
+ * @summary Each cookie set on a response is kept as its own Set-Cookie
+ * line, and headerValues exposes every value of a repeated header.
+ */
+import test;
+import http;
+import web;
+import web.http as wh;
+
+class HttpSetCookieTest extends test.Test {
+    @test
+    func responseWrapperKeepsEveryCookie(): void {
+        let r = wh.Response(200, "").cookie("a", "1").cookie("b", "2");
+        this.assertEquals({"Set-Cookie": ["a=1", "b=2"]}, r.headers());
+        this.assertEquals("a=1", r.headerValue("set-cookie"));
+    }
+
+    @test
+    func sameCookieNameReplacesOnlyThatCookie(): void {
+        let r = wh.Response(200, "").cookie("a", "1").cookie("b", "2").cookieOptions("a", "3", {"path": "/"});
+        this.assertEquals(["b=2", "a=3; Path=/"], r.headerValues("Set-Cookie"));
+    }
+
+    @test
+    func singleCookieStaysAString(): void {
+        let r = wh.Response(200, "").cookie("a", "1");
+        this.assertEquals({"Set-Cookie": "a=1"}, r.headers());
+        this.assertEquals(["a=1"], r.headerValues("Set-Cookie"));
+    }
+
+    @test
+    func dictCookieHelpersAccumulate(): void {
+        let d = wh.withCookie(wh.withCookieOptions({"status": 200, "body": ""}, "s", "x", {"httpOnly": true}), "t", "y");
+        this.assertEquals(["s=x; HttpOnly", "t=y"], wh.headerValues(d, "set-cookie"));
+        this.assertEquals("s=x; HttpOnly", wh.header(d, "Set-Cookie"));
+        let cleared = wh.deleteCookie(d, "s");
+        this.assertEquals(["t=y", "s=; Path=/; Max-Age=0"], wh.headerValues(cleared, "Set-Cookie"));
+    }
+
+    @test
+    func webWithHeaderAppendsSetCookieAcrossCasings(): void {
+        let d = web.withHeader({"status": 200, "body": "", "headers": {"set-cookie": ["a=1", "b=2"]}}, "Set-Cookie", "c=3");
+        this.assertEquals({"Set-Cookie": ["a=1", "b=2", "c=3"]}, d["headers"]);
+        let other = web.withHeader(web.withHeader({"status": 200, "body": ""}, "X-A", "1"), "x-a", "2");
+        this.assertEquals({"x-a": "2"}, other["headers"]);
+    }
+
+    @test
+    func httpResponseWithHeaderAppendsSetCookie(): void {
+        let r = http.response("", 200).withHeader("Set-Cookie", "a=1").withHeader("set-cookie", "b=2").withHeader("Set-Cookie", "a=9");
+        this.assertEquals({"Set-Cookie": ["b=2", "a=9"]}, r.headers());
+        this.assertEquals("b=2", r.header("Set-Cookie"));
+        this.assertEquals(["b=2", "a=9"], r.headerValues("SET-COOKIE"));
+        this.assertEquals([], r.headerValues("X-Missing"));
+        this.assertEquals(["b=2", "a=9"], r.withStatus(201).withBody("x").headerValues("Set-Cookie"));
+    }
+
+    @test
+    func requestWrapperReadsRepeatedHeaders(): void {
+        let req = wh.Request({"method": "GET", "path": "/", "headers": {"Cookie": ["a=1", "b=2"], "X-M": ["p", "q"]}});
+        this.assertEquals({"a": "1", "b": "2"}, req.cookies());
+        this.assertEquals(["p", "q"], req.headerValues("x-m"));
+        this.assertEquals("p", req.header("X-M"));
+        this.assertEquals(["p", "q"], wh.context(req.toDict()).headerValues("X-M"));
+    }
+
+    @tag("integration")
+    @test
+    func clientReceivesEveryCookieFromServer(): void {
+        let server = http.listen("127.0.0.1:0", func(Request q): Response {
+            return http.response("ok").withHeader("Set-Cookie", "a=1; Path=/").withHeader("Set-Cookie", "b=2");
+        });
+        let resp = http.get("http://" + http.serverAddr(server) + "/");
+        let stream = http.requestStream({"method": "GET", "url": "http://" + http.serverAddr(server) + "/"});
+        let streamHeaders = stream.headers();
+        let streamValues = stream.headerValues("set-cookie");
+        stream.close();
+        http.close(server);
+        this.assertEquals(["a=1; Path=/", "b=2"], resp.headers()["Set-Cookie"]);
+        this.assertEquals("a=1; Path=/", resp.header("Set-Cookie"));
+        this.assertEquals(["a=1; Path=/", "b=2"], resp.headerValues("set-cookie"));
+        this.assertEquals(["a=1; Path=/", "b=2"], streamHeaders["Set-Cookie"]);
+        this.assertEquals(["a=1; Path=/", "b=2"], streamValues);
+    }
+
+    @tag("integration")
+    @test
+    func dictResponseCookiesReachTheClient(): void {
+        let server = http.listen("127.0.0.1:0", func(dict<string, any> q): dict<string, any> {
+            return wh.withCookie(wh.withCookie({"status": 200, "body": "ok"}, "c", "3"), "d", "4");
+        });
+        let resp = http.get("http://" + http.serverAddr(server) + "/");
+        http.close(server);
+        this.assertEquals(["c=3", "d=4"], resp.headerValues("Set-Cookie"));
+    }
+
+    @tag("integration")
+    @test
+    func serverRequestKeepsRepeatedHeaderValues(): void {
+        let server = http.listen("127.0.0.1:0", echoRequestHeaders);
+        let dictServer = http.listen("127.0.0.1:0", echoDictRequestHeaders);
+        let sent = http.Headers().add("Cookie", "a=1").add("Cookie", "b=2").add("X-Multi", "p").add("X-Multi", "q");
+        let rich = http.requestWithOptions({"method": "GET", "url": "http://" + http.serverAddr(server) + "/", "headers": sent});
+        let plain = http.requestWithOptions({"method": "GET", "url": "http://" + http.serverAddr(dictServer) + "/", "headers": sent});
+        http.close(server);
+        http.close(dictServer);
+        this.assertEquals({"cookie": "a=1; b=2", "b": "2", "values": ["p", "q"], "first": "p,q"}, rich.json());
+        this.assertEquals({"cookie": "a=1; b=2", "multi": "p,q", "b": "2"}, plain.json());
+    }
+}
+
+func echoRequestHeaders(Request q): Response {
+    return http.jsonResponse({"cookie": q.header("Cookie"), "b": q.cookie("b"), "values": q.headerValues("X-Multi"), "first": q.header("X-Multi")});
+}
+
+func echoDictRequestHeaders(dict<string, any> q): dict<string, any> {
+    let headers = q["headers"] as dict<string, any>;
+    return wh.jsonResponse({"cookie": headers["Cookie"], "multi": headers["X-Multi"], "b": wh.Request(q).cookie("b")});
+}

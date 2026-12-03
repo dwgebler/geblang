@@ -1,0 +1,118 @@
+/**
+ * @title Writing any values into typed and inferred variables
+ * @summary Every value typed any (a parameter, local, field, element, call,
+ * ternary or ?? branch) is accepted statically and checked at runtime.
+ */
+import test;
+import any_writes_donor as donor;
+
+type IntOrString = int|string;
+
+func anyOf(any value): any {
+    return value;
+}
+
+class Box {
+    any item = 5;
+    list<any> items = [6];
+}
+
+class Holder {
+    func relabel(string label, any value): string {
+        label = value;
+        return label;
+    }
+}
+
+class SubHolder extends Holder {}
+
+func fromParam(any value): string {
+    string s = value;
+    return s;
+}
+
+func fromLocal(any value): string {
+    any held = value;
+    string s = "s";
+    s = held;
+    return s;
+}
+
+func fromField(Box box): string {
+    string s = box.item;
+    return s;
+}
+
+func fromElement(Box box): string {
+    string s = "s";
+    s = box.items[0];
+    return s;
+}
+
+func fromTernary(any value, bool pick): string {
+    string s = pick ? value : "fallback";
+    return s;
+}
+
+func fromCoalesce(?any value): string {
+    string s = "s";
+    s = value ?? "fallback";
+    return s;
+}
+
+func returned(any value): string {
+    return value;
+}
+
+func intoUnion(any value): IntOrString {
+    IntOrString u = "u";
+    u = value;
+    return u;
+}
+
+func letThenTyped(any value): int {
+    let current = "s";
+    current = value;
+    int n = current;
+    return n;
+}
+
+class AnyWritesTest extends test.Test {
+    @test
+    func matchingValuesPass(): void {
+        this.assertEquals("a", fromParam("a"));
+        this.assertEquals("b", fromLocal("b"));
+        this.assertEquals("fallback", fromTernary(1, false));
+        this.assertEquals("fallback", fromCoalesce(null));
+        this.assertEquals("r", returned("r"));
+        this.assertEquals(7, intoUnion(7));
+        this.assertEquals("m", SubHolder().relabel("l", "m"));
+    }
+
+    @test
+    func mismatchesRaiseAtRuntime(): void {
+        this.assertThrowsOf(func(): void { fromParam(1); }, "TypeError", "cannot assign int to string");
+        this.assertThrowsOf(func(): void { fromLocal(2); }, "TypeError", "cannot assign int to string");
+        this.assertThrowsOf(func(): void { fromField(Box()); }, "TypeError", "cannot assign int to string");
+        this.assertThrowsOf(func(): void { fromElement(Box()); }, "TypeError", "cannot assign int to string");
+        this.assertThrowsOf(func(): void { fromTernary(3, true); }, "TypeError", "cannot assign int to string");
+        this.assertThrowsOf(func(): void { fromCoalesce(4); }, "TypeError", "cannot assign int to string");
+        this.assertThrowsOf(func(): void { returned(5); }, "TypeError", "returned expects string return");
+        this.assertThrowsOf(func(): void { intoUnion(true); }, "TypeError", "cannot assign bool to int | string");
+        this.assertThrowsOf(func(): void { SubHolder().relabel("l", 9); }, "TypeError", "cannot assign int to string");
+    }
+
+    @test
+    func letTakesTheStoredValue(): void {
+        this.assertEquals(8, letThenTyped(8));
+        this.assertThrowsOf(func(): void { letThenTyped("x"); }, "TypeError", "cannot assign string to int");
+    }
+
+    @test
+    func crossModuleLetTakesTheStoredValue(): void {
+        donor.store(41);
+        this.assertEquals(42, donor.currentAsInt() + 1);
+        donor.store("x");
+        this.assertThrowsOf(func(): void { donor.currentAsInt(); }, "TypeError", "cannot assign string to int");
+    }
+}

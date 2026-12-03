@@ -501,66 +501,7 @@ func (e *Evaluator) installBuiltinTypes(env *runtime.Environment) error {
 			e.dbRowsClass = class
 		}
 	}
-	e.streamIfaces = map[string]*runtime.Interface{}
-	for _, iface := range streamInterfaces() {
-		e.streamIfaces[strings.ToLower(iface.Name)] = iface
-	}
 	return nil
-}
-
-func streamInterfaces() []*runtime.Interface {
-	return []*runtime.Interface{
-		streamInterface("JsonStreamInterface", []methodSpec{
-			{"onStartObject", nil},
-			{"onEndObject", nil},
-			{"onStartArray", nil},
-			{"onEndArray", nil},
-			{"onKey", []string{"key"}},
-			{"onValue", []string{"value"}},
-			{"onError", []string{"error"}},
-		}),
-		streamInterface("XmlStreamInterface", []methodSpec{
-			{"onStartElement", []string{"name", "attributes"}},
-			{"onEndElement", []string{"name"}},
-			{"onText", []string{"text"}},
-			{"onComment", []string{"text"}},
-			{"onError", []string{"error"}},
-		}),
-		streamInterface("YamlStreamInterface", []methodSpec{
-			{"onStartMap", nil},
-			{"onEndMap", nil},
-			{"onStartList", nil},
-			{"onEndList", nil},
-			{"onKey", []string{"key"}},
-			{"onValue", []string{"value"}},
-			{"onError", []string{"error"}},
-		}),
-		streamInterface("CsvStreamInterface", []methodSpec{
-			{"onHeader", []string{"columns"}},
-			{"onRow", []string{"row"}},
-			{"onError", []string{"error"}},
-		}),
-		streamInterface("LogInterface", []methodSpec{
-			{"handle", []string{"level", "message", "fields"}},
-		}),
-	}
-}
-
-type methodSpec struct {
-	name       string
-	parameters []string
-}
-
-func streamInterface(name string, methods []methodSpec) *runtime.Interface {
-	iface := &runtime.Interface{Name: name}
-	for _, method := range methods {
-		sig := &ast.FunctionSignature{Name: &ast.Identifier{Value: method.name}}
-		for _, param := range method.parameters {
-			sig.Parameters = append(sig.Parameters, ast.Parameter{Name: &ast.Identifier{Value: param}})
-		}
-		iface.Methods = append(iface.Methods, sig)
-	}
-	return iface
 }
 
 func (e *Evaluator) buildEnum(stmt *ast.EnumStatement, env *runtime.Environment) (*runtime.EnumDef, error) {

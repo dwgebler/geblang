@@ -1,0 +1,14 @@
+/**
+ * @category Tests
+ * @summary geblang check MUST flag a statically known value of the wrong type
+ *          written through an index into a typed list or dict.
+ */
+func fill(bool on): void {
+    list<string> names = ["a"];
+    names[0] = 1;
+    dict<string, int> ages = {};
+    ages["x"] = on ? 1 : "y";
+    ages[2] = 3;
+    list<int> nums = [1];
+    nums[0] += 1.5;
+}

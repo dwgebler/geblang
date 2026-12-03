@@ -1,0 +1,15 @@
+module precise_fault_lines_donor;
+
+export func ratio(any z): any {
+    return 1 +
+        10 / z;
+}
+
+export class Base {
+    any items = [1];
+
+    func pick(): any {
+        return 1 +
+            this.items[4];
+    }
+}

@@ -215,7 +215,7 @@ var pureBuiltins = map[string]map[string]struct{}{
 	},
 	"crypt": {
 		"md5": {}, "sha1": {}, "sha256": {}, "sha512": {}, "sha3_256": {},
-		"blake2b": {}, "crc32": {}, "hmacSha256": {}, "hmacSha256Bytes": {}, "randomHex": {},
+		"blake2b": {}, "crc32": {}, "hmac": {}, "hmacBytes": {}, "hmacSha256": {}, "hmacSha256Bytes": {}, "randomHex": {},
 		"bcryptHash": {}, "bcryptVerify": {}, "argon2idHash": {}, "argon2idVerify": {},
 		"passwordHash": {}, "passwordVerify": {},
 		"base64Encode": {}, "base64Decode": {},

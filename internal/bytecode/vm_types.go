@@ -856,7 +856,10 @@ func (vm *VM) cast(instruction Instruction, ip int) (int, error) {
 			return finish(value)
 		}
 		if dunder := castDunderName(target); dunder != "" {
-			if result, handled, err := vm.invokeInstanceMethod(instance, dunder, nil); err != nil {
+			saved := vm.atImplicitCall(instruction.Line)
+			result, handled, err := vm.invokeInstanceMethod(instance, dunder, nil)
+			vm.callSiteLine = saved
+			if err != nil {
 				return 0, vm.callPropagate(instruction, err)
 			} else if handled {
 				if err := checkCastDunderReturn(target, result); err != nil {

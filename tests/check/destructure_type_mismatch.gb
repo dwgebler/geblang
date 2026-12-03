@@ -1,0 +1,9 @@
+/**
+ * @category Tests
+ * @summary Destructuring into an existing typed variable checks the element type.
+ */
+func relabel(list<int> codes): string {
+    string label = "";
+    [label] = codes;
+    return label;
+}

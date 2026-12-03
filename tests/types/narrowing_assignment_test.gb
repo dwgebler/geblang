@@ -1,0 +1,146 @@
+/**
+ * @title Assignment inside a narrowed branch
+ * @summary Writes check the declared type; the narrowing follows the assigned value.
+ */
+import test;
+
+class Shape {
+    string kind = "shape";
+}
+
+class Circle extends Shape {
+    func radius(): int { return 2; }
+}
+
+class Holder {
+    any item = "text";
+}
+
+class NarrowingAssignmentTest extends test.Test {
+    func pick(any input): any {
+        any value = input;
+        if (value instanceof string) {
+            value = null;
+        }
+        return value;
+    }
+
+    @test
+    func nullIntoAnyAfterInstanceof(): void {
+        this.assertEquals(null, this.pick("x"));
+        this.assertEquals(3, this.pick(3));
+    }
+
+    @test
+    func otherTypeIntoAnyAfterInstanceof(): void {
+        any value = "s";
+        if (value instanceof string) {
+            value = 5;
+            value += 1;
+            value++;
+            this.assertEquals(7, value);
+        }
+        this.assertEquals(7, value);
+    }
+
+    @test
+    func narrowingFollowsAssignedValue(): void {
+        any value = 1;
+        string out = "";
+        if (value instanceof int) {
+            value = "abc";
+            out = value.upper();
+        }
+        this.assertEquals("ABC", out);
+    }
+
+    @test
+    func nullIntoNullableAfterNullCheck(): void {
+        ?string s = "x";
+        if (s != null) {
+            s = null;
+        }
+        this.assertEquals(null, s);
+    }
+
+    @test
+    func nullIntoNullableAfterGuard(): void {
+        ?string s = "x";
+        if (s == null) {
+            return;
+        }
+        s = null;
+        this.assertEquals(null, s);
+    }
+
+    @test
+    func andChainAndTernary(): void {
+        any a = "x";
+        any b = 2;
+        if (a instanceof string && b instanceof int) {
+            a = b;
+        }
+        this.assertEquals(2, a);
+        any c = "y";
+        any d = c instanceof string ? (c = 1) : c;
+        this.assertEquals(1, d);
+    }
+
+    @test
+    func baseClassVariableTakesSiblingValue(): void {
+        Shape s = Circle();
+        int r = 0;
+        if (s instanceof Circle) {
+            r = s.radius();
+            s = Shape();
+        }
+        this.assertEquals(2, r);
+        this.assertEquals("shape", s.kind);
+    }
+
+    @test
+    func assignmentInLoopBody(): void {
+        any v = "s";
+        if (v instanceof string) {
+            int i = 0;
+            while (i < 3) {
+                v = i;
+                i++;
+            }
+            for (int j = 0; j < 2; j++) {
+                v = j * 10;
+            }
+        }
+        this.assertEquals(10, v);
+    }
+
+    @test
+    func assignmentInClosure(): void {
+        any v = "s";
+        if (v instanceof string) {
+            let f = func(): void { v = 9; };
+            f();
+        }
+        this.assertEquals(9, v);
+    }
+
+    @test
+    func fieldAssignmentAfterInstanceof(): void {
+        Holder h = Holder();
+        if (h.item instanceof string) {
+            h.item = null;
+        }
+        this.assertEquals(null, h.item);
+    }
+
+    @test
+    func declaredTypeStillEnforcedAtRuntime(): void {
+        any x = 5;
+        string s = "a";
+        this.assertThrows(func(): void {
+            if (s instanceof string) {
+                s = x as any;
+            }
+        });
+    }
+}

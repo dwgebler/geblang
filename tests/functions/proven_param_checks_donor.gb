@@ -1,0 +1,30 @@
+module proven_param_checks_donor;
+
+export class Box {
+    int v;
+
+    func Box(int v) {
+        this.v = v;
+    }
+}
+
+export class BigBox extends Box {
+    func BigBox(int v) {
+        parent(v);
+    }
+}
+
+func describe(string label, Box box): string {
+    return "${label}=${box.v}";
+}
+
+export func local(): string {
+    BigBox big = BigBox(3);
+    return describe("big", big);
+}
+
+export func wrap(string label, Box box): string {
+    string typed = label;
+    Box held = box;
+    return describe(typed, held);
+}

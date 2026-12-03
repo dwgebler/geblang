@@ -1,0 +1,144 @@
+/**
+ * @title Destructuring a value of the wrong shape
+ * @summary List destructuring accepts only a list and dict destructuring only a
+ * dict; any other source raises the same RuntimeError in every form.
+ */
+import test;
+
+class Indexable {
+    func __index(any key): any {
+        return 7;
+    }
+}
+
+func generated(): generator<int> {
+    yield 1;
+    yield 2;
+}
+
+class Splitter {
+    func split(any v): string {
+        let [c, d] = v;
+        return "${c}${d}";
+    }
+}
+
+class SubSplitter extends Splitter {}
+
+class DestructuringNonListSourceTest extends test.Test {
+    @test
+    func listFormsRejectNonLists(): void {
+        any z = 5;
+        int a = 0;
+        int b = 0;
+        this.assertThrowsOf(func(): void {
+            [a, b] = z;
+        }, "RuntimeError", "cannot list-destructure int");
+        this.assertThrowsOf(func(): void {
+            a, b = z;
+        }, "RuntimeError", "cannot list-destructure int");
+        this.assertThrowsOf(func(): void {
+            let [p, q] = z;
+        }, "RuntimeError", "cannot list-destructure int");
+        this.assertThrowsOf(func(): void {
+            const [p, q] = z;
+        }, "RuntimeError", "cannot list-destructure int");
+        this.assertThrowsOf(func(): void {
+            let p, q = z;
+        }, "RuntimeError", "cannot list-destructure int");
+    }
+
+    @test
+    func listSourcesOtherThanListsAreRejected(): void {
+        any s = "ab";
+        any st = {1, 2};
+        any n = null;
+        any dd = {"x": 1};
+        any bytesValue = "ab" as bytes;
+        any boxed = Indexable();
+        this.assertThrowsOf(func(): void {
+            let [c, d] = s;
+        }, "RuntimeError", "cannot list-destructure string");
+        this.assertThrowsOf(func(): void {
+            let [c, d] = st;
+        }, "RuntimeError", "cannot list-destructure set");
+        this.assertThrowsOf(func(): void {
+            let [c, d] = n;
+        }, "RuntimeError", "cannot list-destructure null");
+        this.assertThrowsOf(func(): void {
+            let [c, d] = dd;
+        }, "RuntimeError", "cannot list-destructure dict");
+        this.assertThrowsOf(func(): void {
+            let [c, d] = bytesValue;
+        }, "RuntimeError", "cannot list-destructure bytes");
+        this.assertThrowsOf(func(): void {
+            let [c, d] = generated();
+        }, "RuntimeError", "cannot list-destructure generator");
+        this.assertThrowsOf(func(): void {
+            let [c, d] = boxed;
+        }, "RuntimeError", "cannot list-destructure Indexable");
+    }
+
+    @test
+    func dictFormsRejectNonDicts(): void {
+        any z = 5;
+        any held = 0;
+        any boxed = Indexable();
+        this.assertThrowsOf(func(): void {
+            let {k} = z;
+        }, "RuntimeError", "cannot dict-destructure int");
+        this.assertThrowsOf(func(): void {
+            const {k} = [1];
+        }, "RuntimeError", "cannot dict-destructure list");
+        this.assertThrowsOf(func(): void {
+            {held} = "text";
+        }, "RuntimeError", "cannot dict-destructure string");
+        this.assertThrowsOf(func(): void {
+            let {k} = boxed;
+        }, "RuntimeError", "cannot dict-destructure Indexable");
+    }
+
+    @test
+    func loopsAndComprehensionsNameTheirVariables(): void {
+        any items = [1];
+        any wide = [[1, 2, 3]];
+        this.assertThrowsOf(func(): void {
+            for (c, d in items) {
+            }
+        }, "RuntimeError", "cannot destructure int into 2 loop variables");
+        this.assertThrowsOf(func(): void {
+            for (c, d in wide) {
+            }
+        }, "RuntimeError", "cannot destructure list into 2 loop variables");
+        this.assertThrowsOf(func(): void {
+            let r = [c for c, d in items];
+        }, "RuntimeError", "cannot destructure int into 2 comprehension variables");
+        this.assertThrowsOf(func(): void {
+            let r = {c: d for c, d in wide};
+        }, "RuntimeError", "cannot destructure list into 2 comprehension variables");
+        this.assertThrowsOf(func(): void {
+            for (v in (c + d for c, d in items)) {
+            }
+        }, "RuntimeError", "cannot destructure int into 2 comprehension variables");
+    }
+
+    @test
+    func methodsInBaseAndSubclass(): void {
+        this.assertEquals("12", Splitter().split([1, 2]));
+        this.assertThrowsOf(func(): void {
+            Splitter().split(5);
+        }, "RuntimeError", "cannot list-destructure int");
+        this.assertThrowsOf(func(): void {
+            SubSplitter().split("ab");
+        }, "RuntimeError", "cannot list-destructure string");
+    }
+
+    @test
+    func matchingSourcesStillDestructure(): void {
+        const [a, b] = [1, 2];
+        let {x, missing} = {"x": 3};
+        this.assertEquals(3, a + b);
+        this.assertEquals(3, x);
+        this.assertNull(missing);
+    }
+}

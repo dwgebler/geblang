@@ -411,7 +411,9 @@ func (vm *VM) RunTestClassAt(classIndex int64, tagFilter []string, methodFilter 
 	}
 	// Enter test methods directly on this VM (not a runWrapper callVM) so they observe normal top-level state: async functions used as values wrap in a Task (the wrapper VM forces syncMode), and test.mock patches on this VM's registry are visible to the body.
 	callHook := func(target *runtime.Instance, name string) error {
+		vm.directEntryLine, vm.callSiteLine = topLevelLine, topLevelLine
 		_, err := vm.CallMethodFast(target, name, nil)
+		vm.directEntryLine, vm.callSiteLine = 0, 0
 		return err
 	}
 	bridge, _ := vm.statefulNative.(nativePatchController)
@@ -502,7 +504,7 @@ func (vm *VM) RunTestClassAt(classIndex int64, tagFilter []string, methodFilter 
 					bodyErr = callHook(testInstance, "setup")
 				}
 				if bodyErr == nil {
-					_, bodyErr = vm.CallMethodFast(testInstance, m.callKey, nil)
+					bodyErr = callHook(testInstance, m.callKey)
 				}
 				if hasMethod("teardown") {
 					teardownErr = callHook(testInstance, "teardown")

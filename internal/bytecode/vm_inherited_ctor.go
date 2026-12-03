@@ -23,7 +23,7 @@ func (vm *VM) constructFrom(classInfo *ClassInfo, instance *runtime.Instance, li
 		_, err = vm.callBytecodeInline(functionIndex, []runtime.Value{instance})
 		vm.hofCallLine = saved
 	} else {
-		_, err = vm.CallFunction(functionIndex, []runtime.Value{instance})
+		_, err = vm.callFunctionLinked(functionIndex, []runtime.Value{instance}, vm.wrapperLink())
 	}
 	if err != nil {
 		return err

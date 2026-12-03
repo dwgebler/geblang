@@ -1,0 +1,138 @@
+/**
+ * @title Comprehension frames test
+ * @summary List, set and dict comprehensions, nested comprehensions and
+ *          spread literals add no frame of their own to a caught stack
+ *          trace; the enclosing frame keeps the line inside the
+ *          comprehension.
+ */
+import test;
+
+func boom(int x): int {
+    throw ValueError("boom ${x}");
+}
+
+func listOf(list<int> xs): list<int> {
+    return [boom(x) for x in xs];
+}
+
+class Box {
+    list<int> items = [1, 2];
+
+    func doubled(): list<int> {
+        return [
+            boom(x)
+            for x in this.items
+        ];
+    }
+
+    func nested(): dict<int, list<int>> {
+        return {k: [boom(v) for v in [k]] for k in this.items};
+    }
+}
+
+class SubBox extends Box {}
+
+func deferred(): void {
+    defer listOf([7]);
+}
+
+class ComprehensionFramesTest extends test.Test {
+    func names(any e): list<string> {
+        return [f.function() for f in e.stackTrace().frames()];
+    }
+
+    @test
+    func listInFunction(): void {
+        bool thrown = false;
+        try {
+            listOf([1]);
+        } catch (ValueError e) {
+            thrown = true;
+            this.assertEquals(["boom", "listOf", "ComprehensionFramesTest.listInFunction", "<top level>"], this.names(e));
+            this.assertEquals(15, e.stackTrace().frames()[1].line());
+        }
+        this.assertTrue(thrown);
+    }
+
+    @test
+    func multiLineInMethod(): void {
+        bool thrown = false;
+        try {
+            Box().doubled();
+        } catch (ValueError e) {
+            thrown = true;
+            this.assertEquals("Box.doubled", this.names(e)[1]);
+            this.assertEquals(23, e.stackTrace().frames()[1].line());
+        }
+        this.assertTrue(thrown);
+    }
+
+    @test
+    func nestedInInheritedMethod(): void {
+        bool thrown = false;
+        try {
+            SubBox().nested();
+        } catch (ValueError e) {
+            thrown = true;
+            this.assertEquals(["boom", "Box.nested", "ComprehensionFramesTest.nestedInInheritedMethod", "<top level>"], this.names(e));
+            this.assertEquals(29, e.stackTrace().frames()[1].line());
+        }
+        this.assertTrue(thrown);
+    }
+
+    @test
+    func setAndDictInline(): void {
+        int caught = 0;
+        try {
+            let s = {boom(x) for x in [3]};
+        } catch (ValueError e) {
+            caught = caught + 1;
+            this.assertEquals(["boom", "ComprehensionFramesTest.setAndDictInline", "<top level>"], this.names(e));
+        }
+        try {
+            let d = {x: boom(x) for x in [4]};
+        } catch (ValueError e) {
+            caught = caught + 1;
+            this.assertEquals(["boom", "ComprehensionFramesTest.setAndDictInline", "<top level>"], this.names(e));
+        }
+        this.assertEquals(2, caught);
+    }
+
+    @test
+    func destructureFault(): void {
+        any v = [3];
+        bool thrown = false;
+        try {
+            let r = [x for x, y in v];
+        } catch (RuntimeError e) {
+            thrown = true;
+            this.assertEquals(["ComprehensionFramesTest.destructureFault", "<top level>"], this.names(e));
+        }
+        this.assertTrue(thrown);
+    }
+
+    @test
+    func spreadLiteralFault(): void {
+        any s = 5;
+        bool thrown = false;
+        try {
+            let d = {"a": 1, ...s};
+        } catch (Error e) {
+            thrown = true;
+            this.assertEquals(["ComprehensionFramesTest.spreadLiteralFault", "<top level>"], this.names(e));
+        }
+        this.assertTrue(thrown);
+    }
+
+    @test
+    func deferredComprehension(): void {
+        bool thrown = false;
+        try {
+            deferred();
+        } catch (ValueError e) {
+            thrown = true;
+            this.assertEquals(["boom", "listOf", "deferred", "ComprehensionFramesTest.deferredComprehension", "<top level>"], this.names(e));
+        }
+        this.assertTrue(thrown);
+    }
+}

@@ -1,0 +1,27 @@
+/**
+ * @title crypt.hmac called from an imported module
+ * @summary An imported function, an imported class's method and a local
+ * subclass of it compute the same HMAC as a direct call.
+ */
+import test;
+import crypt;
+import crypt_hmac_donor as d;
+
+class Sha1Signer extends d.Signer {
+    func Sha1Signer() {
+        parent("sha1");
+    }
+}
+
+class CryptHmacCrossModuleTest extends test.Test {
+    @test
+    func importedFunction(): void {
+        this.assertEquals(crypt.hmac("sha1", "Jefe", "what do ya want for nothing?"), d.sign("sha1", "Jefe", "what do ya want for nothing?"));
+    }
+
+    @test
+    func importedAndInheritedMethod(): void {
+        this.assertEquals("effcdf6ae5eb2fa2d27416d5f184df9c259a7c79", d.Signer("sha1").signBytes("Jefe", "what do ya want for nothing?").toHex());
+        this.assertEquals("effcdf6ae5eb2fa2d27416d5f184df9c259a7c79", Sha1Signer().signBytes("Jefe", "what do ya want for nothing?").toHex());
+    }
+}

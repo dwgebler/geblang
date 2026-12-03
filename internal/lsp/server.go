@@ -554,9 +554,15 @@ func (s *server) analyze(uri, source string) []Diagnostic {
 		NativeSymbols: EngineNativeSymbols(),
 		ModuleCache:   s.moduleCache,
 	}
-	_, raw := check.Source(file, source, opts)
+	program, raw := check.Source(file, source, opts)
+	raw = append(raw, check.ImportParseErrors(file, program, opts)...)
 	diags := make([]Diagnostic, 0, len(raw))
 	for _, d := range raw {
+		if d.File != "" && !check.SameFilePath(d.File, file) {
+			// Another file's error, such as the module a same-module test declares, anchors at the top.
+			d.Message = fmt.Sprintf("%s:%d:%d: %s", d.File, d.Line, d.Column, d.Message)
+			d.Line, d.Column = 1, 1
+		}
 		r := lineColRange(d.Line, d.Column)
 		text := splitLine(source, r.Start.Line)
 		r.Start.Character = tokenColumn(text, r.Start.Character)

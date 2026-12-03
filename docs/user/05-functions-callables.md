@@ -349,6 +349,21 @@ overloads can bind, the runtime prefers the overload that drops the
 fewest spread keys. Two overloads tied on that score are still
 reported as ambiguous.
 
+Native module functions and the methods of built-in values (strings,
+numbers, lists, dicts, sets, bytes, ranges, enum variant constructors,
+native objects, and the built-in methods of errors, including on a class
+that extends a built-in error) take list spread only. A dict spread raises
+`spread argument must be a list`, whether the callee is called directly,
+through a method value such as `xs.push`, or in a `defer`, and a direct
+call cannot mix named arguments with a spread. Methods declared on a user
+enum take dict spread like any other Geblang method.
+
+```gb
+[0].push(...[3]);                             # [0, 3]
+[0].push(...{"value": 3});                    # error - spread argument must be a list
+"7".padStart(...[3], pad: "0");               # error - named arguments with a spread
+```
+
 ## Pipe Operator
 
 `x |> f(...)` is shorthand for a call where `x` is passed as the first
@@ -726,6 +741,12 @@ func twice(callable fn, int value): int {
     return fn(fn(value));
 }
 ```
+
+Calling a value that is not a function, class or object with `__invoke` (an
+`int`, a `null`, a field holding a string, an imported variable) raises
+`RuntimeError` naming the callee, such as `n is not callable`. The callee is
+checked first: none of the call's arguments are evaluated, so
+`n(record("x"))` never runs `record`.
 
 ## Decorators
 

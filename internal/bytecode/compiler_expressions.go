@@ -181,7 +181,7 @@ func (c *Compiler) compileExpressionInner(expr ast.Expression) error {
 			c.emitAt(OpBuildList, expr.Token.Line, expr.Token.Column, int64(len(expr.Elements)))
 			return nil
 		}
-		segCount := int64(0)
+		segLines := []int64{}
 		segStart := 0
 		for i, element := range expr.Elements {
 			spread, ok := element.(*ast.SpreadExpression)
@@ -195,12 +195,12 @@ func (c *Compiler) compileExpressionInner(expr ast.Expression) error {
 					}
 				}
 				c.emitAt(OpBuildList, expr.Token.Line, expr.Token.Column, int64(i-segStart))
-				segCount++
+				segLines = append(segLines, int64(expr.Token.Line))
 			}
 			if err := c.compileExpression(spread.Value); err != nil {
 				return err
 			}
-			segCount++
+			segLines = append(segLines, int64(spread.Token.Line))
 			segStart = i + 1
 		}
 		if segStart < len(expr.Elements) {
@@ -210,16 +210,16 @@ func (c *Compiler) compileExpressionInner(expr ast.Expression) error {
 				}
 			}
 			c.emitAt(OpBuildList, expr.Token.Line, expr.Token.Column, int64(len(expr.Elements)-segStart))
-			segCount++
+			segLines = append(segLines, int64(expr.Token.Line))
 		}
-		c.emitAt(OpListConcat, expr.Token.Line, expr.Token.Column, segCount)
+		c.emitAt(OpListConcat, expr.Token.Line, expr.Token.Column, append([]int64{int64(len(segLines))}, segLines...)...)
 		return nil
 	case *ast.SpreadExpression:
 		return fmt.Errorf("spread expression is only valid inside a list literal or function call")
 
 	case *ast.DictLiteral:
 		if dictHasSpread(expr.Entries) {
-			return c.compileExpression(desugarDictLiteralWithSpread(expr))
+			return c.compileDictLiteralWithSpread(expr)
 		}
 		if dictHasDistinctStringLiteralKeys(expr.Entries) {
 			operands := make([]int64, 0, 1+2*len(expr.Entries))
@@ -246,7 +246,7 @@ func (c *Compiler) compileExpressionInner(expr ast.Expression) error {
 		return nil
 	case *ast.SetLiteral:
 		if setHasSpread(expr.Elements) {
-			return c.compileExpression(desugarSetLiteralWithSpread(expr))
+			return c.compileSetLiteralWithSpread(expr)
 		}
 		for _, element := range expr.Elements {
 			if err := c.compileExpression(element); err != nil {
@@ -748,7 +748,7 @@ func (c *Compiler) compileExpressionInner(expr ast.Expression) error {
 			 * `view(...)` is called we must not bind to a `View`
 			 * class. The compiler's internal storage keys are
 			 * lowercased but the language distinguishes case. */
-			if classIndex, ok := c.classes[strings.ToLower(ident.Value)]; ok && c.chunk.Classes[classIndex].Name == ident.Value {
+			if classIndex, ok := c.classes[strings.ToLower(ident.Value)]; ok && c.chunk.Classes[classIndex].Name == ident.Value && !c.isBoundName(ident.Value) {
 				classInfo := c.chunk.Classes[classIndex]
 				if _, hasSpread := callSpreadIndex(expr.Arguments); hasSpread {
 					meta, err := c.compileSpreadCallArguments(expr.Arguments)
@@ -864,6 +864,7 @@ func (c *Compiler) compileExpressionInner(expr ast.Expression) error {
 				default:
 					c.emitAt(OpGetGlobal, expr.Token.Line, expr.Token.Column, resolved.slot)
 				}
+				c.emitCalleeCheck(expr)
 				if _, hasSpread := callSpreadIndex(expr.Arguments); hasSpread {
 					meta, err := c.compileSpreadCallArguments(expr.Arguments)
 					if err != nil {
@@ -930,6 +931,12 @@ func (c *Compiler) compileExpressionInner(expr ast.Expression) error {
 				return err
 			}
 			c.emitPlantCallTypeBindings(expr, c.chunk.Functions[index].TypeParameters)
+			if mask, names := c.provenArgMask(c.chunk.Functions[index], orderedArgs); mask != 0 && c.signatureCompiled[index] {
+				operands := []int64{index, int64(len(orderedArgs)), mask}
+				c.provenSites = append(c.provenSites, provenCallSite{operands: operands, names: names})
+				c.emitAt(OpCall, expr.Token.Line, expr.Token.Column, operands...)
+				return nil
+			}
 			c.emitAt(OpCall, expr.Token.Line, expr.Token.Column, index, int64(len(orderedArgs)))
 			return nil
 		}
@@ -942,6 +949,7 @@ func (c *Compiler) compileExpressionInner(expr ast.Expression) error {
 				if err := c.compileExpression(expr.Callee); err != nil {
 					return err
 				}
+				c.emitCalleeCheck(expr)
 				meta, err := c.compileSpreadCallArguments(expr.Arguments)
 				if err != nil {
 					return err
@@ -955,6 +963,7 @@ func (c *Compiler) compileExpressionInner(expr ast.Expression) error {
 			if err := c.compileExpression(expr.Callee); err != nil {
 				return err
 			}
+			c.emitCalleeCheck(expr)
 			hasNamedArgs := false
 			for _, arg := range expr.Arguments {
 				hasNamedArgs = hasNamedArgs || arg.Name != nil
@@ -1164,6 +1173,9 @@ func (c *Compiler) compileExpressionInner(expr ast.Expression) error {
 			if err := c.compileExpression(selector.Object); err != nil {
 				return err
 			}
+			if c.importAliasReceiver(selector) {
+				c.emitImportedMemberCheck(expr, selector.Name.Value)
+			}
 			argsStart := len(c.chunk.Instructions)
 			var optionalJump int
 			if selector.Optional {
@@ -1214,6 +1226,9 @@ func (c *Compiler) compileExpressionInner(expr ast.Expression) error {
 			c.emitPlantCallTypeArgs(expr)
 			if c.importAliasReceiver(selector) && len(expr.TypeArguments) == 0 {
 				c.emitAt(OpCallImported, expr.Token.Line, expr.Token.Column, nameIndex, int64(len(expr.Arguments)))
+			} else if c.importedMemberReceiver(selector, receiverStart, argsStart) && len(expr.TypeArguments) == 0 {
+				c.chunk.Instructions[argsStart-1].Op = OpGetImportedMember
+				c.emitAt(OpCallImportedStatic, expr.Token.Line, expr.Token.Column, nameIndex, int64(len(expr.Arguments)))
 			} else if c.recordMethodCallSite(selector, expr, nameIndex) {
 				c.emitAt(OpMethodCall, expr.Token.Line, expr.Token.Column, nameIndex, int64(len(expr.Arguments)))
 			} else if id := hotPrimitiveMethodID(selector.Name.Value, len(expr.Arguments)); id != 0 && len(expr.TypeArguments) == 0 {
@@ -1235,6 +1250,7 @@ func (c *Compiler) compileExpressionInner(expr ast.Expression) error {
 			if err := c.compileExpression(expr.Callee); err != nil {
 				return err
 			}
+			c.emitCalleeCheck(expr)
 			meta, err := c.compileSpreadCallArguments(expr.Arguments)
 			if err != nil {
 				return err
@@ -1248,6 +1264,7 @@ func (c *Compiler) compileExpressionInner(expr ast.Expression) error {
 		if err := c.compileExpression(expr.Callee); err != nil {
 			return err
 		}
+		c.emitCalleeCheck(expr)
 		hasNamedArgs := false
 		for _, arg := range expr.Arguments {
 			hasNamedArgs = hasNamedArgs || arg.Name != nil
@@ -1785,7 +1802,11 @@ func (c *Compiler) compileFunctionLiteralAt(expr *ast.FunctionLiteral, reserved 
 
 	index := reserved
 	if index < 0 {
-		index = c.declareFunction("<closure>")
+		name := "<closure>"
+		if expr.Inline {
+			name = inlineFrameName
+		}
+		index = c.declareFunction(name)
 	}
 	c.chunk.Functions[index].DefLine = int64(expr.Token.Line)
 	c.chunk.Functions[index].DefColumn = int64(expr.Token.Column)
@@ -1824,6 +1845,7 @@ func (c *Compiler) compileFunctionLiteralAt(expr *ast.FunctionLiteral, reserved 
 			return fmt.Errorf("function literal parameter has no name")
 		}
 		slot := c.defineTypedLocal(param.Name.Value, c.bytecodeTypeName(param.Type), c.parameterDeclaredType(param))
+		c.markParamChecked(param)
 		if param.Const {
 			constSlots = append(constSlots, slot)
 		}
@@ -2021,6 +2043,15 @@ func validateNativeArity(module, name string, args []ast.CallArgument) error {
 	return fmt.Errorf("%s.%s(%s) does not accept %d argument(s)", module, name, strings.Join(sig.ParamNames, ", "), len(args))
 }
 
+func hasNamedCallArgument(args []ast.CallArgument) bool {
+	for _, arg := range args {
+		if arg.Name != nil {
+			return true
+		}
+	}
+	return false
+}
+
 func (c *Compiler) compileBuiltinCall(expr *ast.CallExpression, module, name string) error {
 	if module == "reflect" {
 		return c.compileReflectCall(expr, name)
@@ -2064,6 +2095,11 @@ func (c *Compiler) compileBuiltinCall(expr *ast.CallExpression, module, name str
 		}
 		c.emitAt(OpExit, expr.Token.Line, expr.Token.Column)
 		return nil
+	case native.ModuleInterfaces(module)[name] != nil:
+		// Arguments stay unevaluated, as the evaluator rejects the callee first.
+		c.emitAt(OpNativeValue, expr.Token.Line, expr.Token.Column, c.addConstant(runtime.String{Value: module}), c.addConstant(runtime.String{Value: name}))
+		c.emitAt(OpMethodCall, expr.Token.Line, expr.Token.Column, c.invokeNameConstant(expr), 0)
+		return nil
 	case native.IsPureBuiltin(module, name), isStatefulBytecodeBuiltin(module, name):
 		if hasSpread {
 			return c.compileNativeSpreadCall(expr, module, name)
@@ -2101,9 +2137,32 @@ func (c *Compiler) compileBuiltinCall(expr *ast.CallExpression, module, name str
 		}
 		c.emitAt(OpNativeCallNamed, expr.Token.Line, expr.Token.Column, operands...)
 		return nil
+	case native.ModuleClasses(module)[name] != nil && !hasNamedCallArgument(expr.Arguments):
+		canonicalIdx := c.addConstant(runtime.String{Value: module})
+		nameIdx := c.addConstant(runtime.String{Value: name})
+		c.emitAt(OpNativeValue, expr.Token.Line, expr.Token.Column, canonicalIdx, nameIdx)
+		for _, arg := range expr.Arguments {
+			if err := c.compileExpression(arg.Value); err != nil {
+				return err
+			}
+		}
+		c.emitAt(OpMethodCall, expr.Token.Line, expr.Token.Column, c.invokeNameConstant(expr), int64(len(expr.Arguments)))
+		return nil
+	case !native.IsKnownBuiltinMember(module, name):
+		c.compileUnknownBuiltinCall(expr, module, name)
+		return nil
 	default:
 		return parityErrorf("bytecode compiler does not support %s.%s; use --disable-vm to run with the tree-walking evaluator", module, name)
 	}
+}
+
+// compileUnknownBuiltinCall throws the evaluator's error before any argument is evaluated.
+func (c *Compiler) compileUnknownBuiltinCall(expr *ast.CallExpression, module, name string) {
+	line, col := expr.Token.Line, expr.Token.Column
+	c.emitConstant(runtime.String{Value: "unknown function " + module + "." + name}, line, col)
+	c.emitAt(OpMakeError, line, col, c.addConstant(runtime.String{Value: "RuntimeError"}), 1)
+	c.emitAt(OpThrow, line, col)
+	c.emitConstant(runtime.Null{}, line, col)
 }
 
 func (c *Compiler) compileReflectCall(expr *ast.CallExpression, name string) error {
@@ -2833,31 +2892,31 @@ func (c *Compiler) compileAssignmentExpression(expr *ast.AssignmentExpression) e
 		c.emitAt(OpSetField, expr.Token.Line, expr.Token.Column, nameIndex)
 		return nil
 	case *ast.ListLiteral:
-		if err := c.compileExpression(expr.Value); err != nil {
+		names := make([]*ast.Identifier, len(left.Elements))
+		for i, element := range left.Elements {
+			names[i], _ = element.(*ast.Identifier)
+		}
+		if err := c.compileDestructuringValue(names, nil, true, expr.Value); err != nil {
 			return err
 		}
 		tempSlot := c.allocateLocal()
 		c.emitAt(OpDefineLocal, expr.Token.Line, expr.Token.Column, tempSlot)
+		c.emitAt(OpCheckUnpackLen, expr.Token.Line, expr.Token.Column, tempSlot, int64(len(left.Elements)))
 		for i, element := range left.Elements {
 			ident, ok := element.(*ast.Identifier)
 			if !ok {
 				return fmt.Errorf("list destructuring target must be identifier")
-			}
-			resolved, ok := c.resolveName(ident.Value)
-			if !ok {
-				return fmt.Errorf("unknown bytecode name %s", ident.Value)
 			}
 			c.emitAt(OpGetLocal, expr.Token.Line, expr.Token.Column, tempSlot)
 			idxConst := int64(len(c.chunk.Constants))
 			c.chunk.Constants = append(c.chunk.Constants, runtime.SmallInt{Value: int64(i)})
 			c.emitAt(OpConstant, expr.Token.Line, expr.Token.Column, idxConst)
 			c.emitAt(OpIndex, expr.Token.Line, expr.Token.Column)
-			if resolved.kind == "local" {
-				c.emitAt(OpSetLocal, expr.Token.Line, expr.Token.Column, resolved.slot)
-			} else {
-				c.emitAt(OpSetGlobal, expr.Token.Line, expr.Token.Column, resolved.slot)
+			if err := c.emitDestructuredStore(ident.Value, expr.Token.Line, expr.Token.Column); err != nil {
+				return err
 			}
 		}
+		c.emitAt(OpGetLocal, expr.Token.Line, expr.Token.Column, tempSlot)
 		return nil
 	default:
 		return fmt.Errorf("bytecode compiler only supports identifier, selector, index, and list destructuring assignment")
@@ -3302,6 +3361,9 @@ func (c *Compiler) expressionStaticType(expr ast.Expression) string {
 		}
 	case *ast.CallExpression:
 		if ident, ok := expr.Callee.(*ast.Identifier); ok {
+			if _, shadowed := c.resolveName(ident.Value); shadowed {
+				return ""
+			}
 			if classIndex, ok := c.classes[strings.ToLower(ident.Value)]; ok && c.chunk.Classes[classIndex].Name == ident.Value {
 				return ident.Value
 			}
@@ -4054,15 +4116,12 @@ func (c *Compiler) staticReceiverType(expr ast.Expression) string {
 // `this.method()` / `typedReceiver.method()` style method calls.
 func (c *Compiler) callExprReturnsType(e *ast.CallExpression, want string) bool {
 	if ident, ok := e.Callee.(*ast.Identifier); ok {
-		indices, found := c.funcs[strings.ToLower(ident.Value)]
-		if !found || len(indices) == 0 {
+		indices, found := c.topLevelCallee(ident.Value)
+		if !found {
 			return false
 		}
 		for _, idx := range indices {
-			if idx < 0 || int(idx) >= len(c.chunk.Functions) {
-				return false
-			}
-			if !strings.EqualFold(c.chunk.Functions[idx].ReturnType, want) {
+			if !returnsDeclaredType(c.chunk.Functions[idx]) || !strings.EqualFold(c.chunk.Functions[idx].ReturnType, want) {
 				return false
 			}
 		}
@@ -4087,13 +4146,35 @@ func (c *Compiler) callExprReturnsType(e *ast.CallExpression, want string) bool 
 			if idx < 0 || int(idx) >= len(c.chunk.Functions) {
 				return false
 			}
-			if !strings.EqualFold(c.chunk.Functions[idx].ReturnType, want) {
+			if !returnsDeclaredType(c.chunk.Functions[idx]) || !strings.EqualFold(c.chunk.Functions[idx].ReturnType, want) {
 				return false
 			}
 		}
 		return true
 	}
 	return false
+}
+
+// topLevelCallee returns the overloads a call to name reaches, or false when a binding in scope shadows the function.
+func (c *Compiler) topLevelCallee(name string) ([]int64, bool) {
+	if _, shadowed := c.resolveName(name); shadowed {
+		return nil, false
+	}
+	indices := c.funcs[strings.ToLower(name)]
+	if len(indices) == 0 {
+		return nil, false
+	}
+	for _, idx := range indices {
+		if idx < 0 || int(idx) >= len(c.chunk.Functions) || c.chunk.Functions[idx].Name != name {
+			return nil, false
+		}
+	}
+	return indices, true
+}
+
+// returnsDeclaredType reports a callable whose call yields its declared return type rather than a Task, generator or decorator result.
+func returnsDeclaredType(fn FunctionInfo) bool {
+	return !fn.Async && !fn.IsGenerator && len(fn.Decorators) == 0
 }
 
 // staticStringExpr reports whether expr is provably of static type
@@ -4159,6 +4240,80 @@ func listHasSpread(elements []ast.Expression) bool {
 		}
 	}
 	return false
+}
+
+// compileDictLiteralWithSpread builds the dict left to right: each run of plain entries is a dict merged in like a spread source.
+func (c *Compiler) compileDictLiteralWithSpread(expr *ast.DictLiteral) error {
+	line, column := expr.Token.Line, expr.Token.Column
+	started := false
+	run := 0
+	flush := func() {
+		if run == 0 && started {
+			return
+		}
+		c.emitAt(OpBuildDict, line, column, int64(run))
+		if started {
+			c.emitAt(OpDictSpread, line, column)
+		}
+		started = true
+		run = 0
+	}
+	for _, entry := range expr.Entries {
+		if entry.Spread {
+			flush()
+			if err := c.compileExpression(entry.Value); err != nil {
+				return err
+			}
+			c.emitAt(OpDictSpread, entry.SpreadLine(line), column)
+			continue
+		}
+		if err := c.compileExpression(entry.Key); err != nil {
+			return err
+		}
+		if err := c.compileExpression(entry.Value); err != nil {
+			return err
+		}
+		run++
+	}
+	if run > 0 {
+		flush()
+	}
+	return nil
+}
+
+func (c *Compiler) compileSetLiteralWithSpread(expr *ast.SetLiteral) error {
+	line, column := expr.Token.Line, expr.Token.Column
+	started := false
+	run := 0
+	flush := func() {
+		if run == 0 && started {
+			return
+		}
+		c.emitAt(OpBuildSet, line, column, int64(run))
+		if started {
+			c.emitAt(OpSetSpread, line, column)
+		}
+		started = true
+		run = 0
+	}
+	for _, element := range expr.Elements {
+		if spread, ok := element.(*ast.SpreadExpression); ok {
+			flush()
+			if err := c.compileExpression(spread.Value); err != nil {
+				return err
+			}
+			c.emitAt(OpSetSpread, spread.Token.Line, spread.Token.Column)
+			continue
+		}
+		if err := c.compileExpression(element); err != nil {
+			return err
+		}
+		run++
+	}
+	if run > 0 {
+		flush()
+	}
+	return nil
 }
 
 func (c *Compiler) selectFunctionCallSpread(name string) (int64, error) {

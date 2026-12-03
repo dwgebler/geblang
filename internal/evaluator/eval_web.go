@@ -9,6 +9,7 @@ import (
 	"io"
 	"mime"
 	"mime/multipart"
+	"net/http"
 	"sort"
 	"strings"
 )
@@ -374,12 +375,52 @@ func webWithHeader(call *ast.CallExpression, args []runtime.Value) (runtime.Valu
 	out := copyDict(response)
 	headersValue, ok := dictField(out, "headers")
 	headers := runtime.DictFromEntries(map[string]runtime.DictEntry{}, nil)
+	canonical := http.CanonicalHeaderKey(name.Value)
+	var cookies []string
 	if ok {
 		existing, ok := headersValue.(runtime.Dict)
 		if !ok {
 			return nil, fmt.Errorf("%s response.headers must be dict", call.Callee.String())
 		}
-		headers = copyDict(existing)
+		entries := map[string]runtime.DictEntry{}
+		var badCookie bool
+		existing.ForEachEntry(func(k string, entry runtime.DictEntry) bool {
+			key, ok := entry.Key.(runtime.String)
+			if !ok || !strings.EqualFold(key.Value, name.Value) {
+				entries[k] = entry
+				return true
+			}
+			if canonical == "Set-Cookie" {
+				switch v := entry.Value.(type) {
+				case runtime.String:
+					cookies = append(cookies, v.Value)
+				case *runtime.List:
+					for _, item := range v.Elements {
+						text, ok := item.(runtime.String)
+						if !ok {
+							badCookie = true
+							return false
+						}
+						cookies = append(cookies, text.Value)
+					}
+				default:
+					badCookie = true
+					return false
+				}
+			}
+			return true
+		})
+		if badCookie {
+			return nil, fmt.Errorf("%s response Set-Cookie must be string or list<string>", call.Callee.String())
+		}
+		headers = runtime.DictFromEntries(entries, nil)
+	}
+	if canonical == "Set-Cookie" {
+		if cookies = appendSetCookie(cookies, value.Value); len(cookies) > 1 {
+			putDictV(headers, name.Value, stringListValue(cookies))
+			putDictV(out, "headers", headers)
+			return out, nil
+		}
 	}
 	putDictV(headers, name.Value, value)
 	putDictV(out, "headers", headers)

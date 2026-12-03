@@ -1,0 +1,128 @@
+/**
+ * @title redis per-command deadlines
+ * @summary Each command arms its own I/O deadline (opts.timeoutMs, default
+ * 5000, 0 = none), so a connection idle for longer than the timeout keeps
+ * working; a command that times out closes the connection; a nested
+ * error reply is consumed whole so the next reply stays in sync.
+ */
+import test;
+import net;
+import async;
+import time;
+import redis;
+
+# Scripted loopback server: each step optionally reads one command, pauses, then writes a canned reply.
+func serveScript(list<dict<string, any>> steps): string {
+    let listener = net.listenTcp("127.0.0.1:0");
+    let addr = net.localAddr(listener) as string;
+    let _ = async.run(func(): void {
+        let conn = net.accept(listener);
+        try {
+            for (step in steps) {
+                if (step.contains("read")) {
+                    net.setDeadline(conn, 5000);
+                    let _ = net.read(conn, 65536);
+                }
+                if (step.contains("sleep")) {
+                    time.sleep(step["sleep"] as int);
+                }
+                if (step.contains("write")) {
+                    net.write(conn, step["write"] as string);
+                }
+            }
+            net.setDeadline(conn, 5000);
+            while (!(net.read(conn, 65536) as bytes).isEmpty()) { }
+        } catch { }
+        try { net.close(conn); } catch { }
+        net.closeListener(listener);
+    });
+    return addr;
+}
+
+class RedisDeadlineTest extends test.Test {
+    @test
+    func idleLongerThanTimeoutStillWorks(): void {
+        let addr = serveScript([
+            {"read": true, "write": "+PONG\r\n"},
+            {"read": true, "write": "+PONG\r\n"}
+        ]);
+        let c = redis.connect(addr, {"timeoutMs": 200});
+        this.assertTrue(c.ping());
+        time.sleep(600);
+        this.assertTrue(c.ping());
+        c.close();
+    }
+
+    @test
+    func slowReplyTimesOutAndClosesConnection(): void {
+        let addr = serveScript([{"read": true, "sleep": 800}]);
+        let c = redis.connect(addr, {"timeoutMs": 200});
+        string first = "";
+        try {
+            c.ping();
+        } catch (TimeoutError e) {
+            first = "timeout";
+        }
+        this.assertEquals("timeout", first);
+        string second = "";
+        try {
+            c.ping();
+        } catch (RuntimeError e) {
+            second = e.message;
+        }
+        this.assertTrue(second.contains("connection is closed"));
+        c.close();
+    }
+
+    @test
+    func zeroTimeoutWaitsIndefinitely(): void {
+        let addr = serveScript([{"read": true, "sleep": 300, "write": "+PONG\r\n"}]);
+        let c = redis.connect(addr, {"timeoutMs": 0});
+        this.assertTrue(c.ping());
+        c.close();
+    }
+
+    @test
+    func rejectsNegativeTimeout(): void {
+        string seen = "";
+        try {
+            redis.connect("127.0.0.1:1", {"timeoutMs": -1});
+        } catch (ValueError e) {
+            seen = e.message;
+        }
+        this.assertTrue(seen.contains("timeoutMs"));
+    }
+
+    @test
+    func nestedErrorReplyKeepsStreamInSync(): void {
+        let addr = serveScript([
+            {"read": true, "write": "*2\r\n-ERR boom\r\n:7\r\n"},
+            {"read": true, "write": "+PONG\r\n"}
+        ]);
+        let c = redis.connect(addr);
+        string seen = "";
+        try {
+            c.command(["EXEC"]);
+        } catch (RuntimeError e) {
+            seen = e.message;
+        }
+        this.assertEquals("ERR boom", seen);
+        this.assertTrue(c.ping());
+        c.close();
+    }
+
+    @test
+    func closeIsIdempotent(): void {
+        let addr = serveScript([]);
+        let c = redis.connect(addr);
+        c.close();
+        c.close();
+        string seen = "";
+        try {
+            c.ping();
+        } catch (RuntimeError e) {
+            seen = e.message;
+        }
+        this.assertTrue(seen.contains("connection is closed"));
+    }
+}

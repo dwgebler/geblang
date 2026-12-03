@@ -245,6 +245,20 @@ func (g *fuzzGen) classBlock() (decls string, calls []string) {
 	d.WriteString("  func Scale() { this.f = 0.0f; }\n")
 	d.WriteString("  func set(float x, int k = 1): float { this.f = x; return this.f * 2.0f; }\n")
 	d.WriteString("}\n")
+	// Destructuring into existing variables once leaked VM stack slots that corrupted a later method receiver.
+	destr := []string{
+		"[a, b] = [" + g.intLit() + ", " + g.intLit() + "];",
+		"a, b = " + g.intLit() + ", " + g.intLit() + ";",
+		"a, b = b, a;",
+		"{a, b} = {\"a\": " + g.intLit() + ", \"b\": " + g.intLit() + "};",
+		"for (int i = 0; i < 3; i++) { [a, b] = [b, a + i]; }",
+		"let f = func(): void { a, b = b, " + g.intLit() + "; }; f();",
+	}[g.rng.Intn(6)]
+	d.WriteString("func destrF(int a): int { int b = " + g.intLit() + "; " + destr + " return a * 3 + b; }\n")
+	d.WriteString("class Dest {\n")
+	d.WriteString("  func pair(int x, int y): string { return \"${x},${y}\"; }\n")
+	d.WriteString("  func run(): string { return this.pair(destrF(" + g.intLit() + "), destrF(" + g.intLit() + ")); }\n")
+	d.WriteString("}\n")
 	ctors := []string{"Base", "Sub", "Leaf"}
 	c := ctors[g.rng.Intn(len(ctors))]
 	inst := "let inst = " + c + "(" + g.intLit() + ");"
@@ -260,6 +274,7 @@ func (g *fuzzGen) classBlock() (decls string, calls []string) {
 		// One warm call site seeing several receiver classes in turn.
 		"for (poly in [Base(1), Sub(2), Leaf(3), Base(4), inst]) { io.println(\"${poly.value()} ${poly.labeled()} ${poly.name()}\"); }",
 		"io.println(viaBase(inst)); io.println(viaBase(Base("+g.intLit()+")));",
+		"io.println(Dest().run());",
 	)
 	// Explicit type-arg enforcement + binding-aware instanceof (1.20.0):
 	// matching constructions succeed, mismatching constructor and method

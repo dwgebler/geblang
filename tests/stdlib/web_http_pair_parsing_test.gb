@@ -1,0 +1,59 @@
+/**
+ * @title Cookie, query and form pair parsing
+ * @summary Request cookies, query strings and form bodies split each pair on
+ * its first separator, so values may contain '=' and queries may contain '?'.
+ */
+import test;
+import http;
+import web.http as wh;
+
+class WebHttpPairParsingTest extends test.Test {
+    @test
+    func cookieValueKeepsEqualsSigns(): void {
+        let r = wh.Request({"method": "GET", "path": "/", "headers": {"Cookie": "t=abc==; u=1; e="}});
+        this.assertEquals("abc==", r.cookie("t"));
+        this.assertEquals({"t": "abc==", "u": "1", "e": ""}, r.cookies());
+    }
+
+    @test
+    func repeatedCookieHeadersKeepEqualsSigns(): void {
+        let r = wh.Request({"method": "GET", "path": "/", "headers": {"Cookie": ["a=x=y", "b=z=="]}});
+        this.assertEquals("x=y", r.cookie("a"));
+        this.assertEquals("z==", r.cookie("b"));
+    }
+
+    @test
+    func contextCookieDelegates(): void {
+        let ctx = wh.Context({"method": "GET", "path": "/", "headers": {"Cookie": "sid=a=b"}});
+        this.assertEquals("a=b", ctx.cookie("sid"));
+    }
+
+    @test
+    func queryValueKeepsEqualsAndQuestionMarks(): void {
+        let r = wh.Request({"method": "GET", "path": "/s?token=abc==&q=a?b"});
+        this.assertEquals("abc==", r.queryParam("token"));
+        this.assertEquals("a?b", r.queryParam("q"));
+        let built = wh.request("get", "/s?token=abc==&q=a?b");
+        this.assertEquals("/s", built["path"]);
+        this.assertEquals({"token": "abc==", "q": "a?b"}, built["query"]);
+        let withBody = wh.requestWithBody("post", "/s?k=v=1", "");
+        this.assertEquals("/s", withBody["path"]);
+        this.assertEquals({"k": "v=1"}, withBody["query"]);
+    }
+
+    @test
+    func formValueKeepsEqualsSigns(): void {
+        let r = wh.Request({"method": "POST", "path": "/", "body": "sig=a%3Db==&n=1"});
+        this.assertEquals("a=b==", r.formValue("sig"));
+        this.assertEquals("1", r.formValue("n"));
+    }
+
+    @test
+    func setCookieValuesKeepEqualsSigns(): void {
+        let c = http.Cookie("sid=a=b==; Path=/; HttpOnly");
+        this.assertEquals("sid", c.name());
+        this.assertEquals("a=b==", c.value());
+        let r = wh.Response(200, "").cookie("a", "x=1").cookie("b", "2").cookie("a", "y=2");
+        this.assertEquals(["b=2", "a=y=2"], r.headerValues("Set-Cookie"));
+    }
+}

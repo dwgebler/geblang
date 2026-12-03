@@ -1,0 +1,102 @@
+/**
+ * @title Destructuring assignment widens integer literals
+ * @summary An integer literal destructured into a float or decimal variable
+ * widens exactly as it does in a plain assignment.
+ */
+import test;
+import destructuring_widening_donor as donor;
+
+type IntOrFloat = int|float;
+
+func anyOf(any value): any {
+    return value;
+}
+
+class Scaler {
+    func scale(float factor): float {
+        decimal offset = 0.5;
+        [factor, offset] = [3, 1];
+        return factor + (offset as float);
+    }
+}
+
+class SubScaler extends Scaler {}
+
+class DestructuringWideningTest extends test.Test {
+    @test
+    func bareTargetsWidenLiterals(): void {
+        int a = 0;
+        float f = 1.0f;
+        a, f = 1, 2;
+        this.assertEquals("float", typeof(f) as string);
+        this.assertEquals(2.0f, f);
+    }
+
+    @test
+    func listTargetsWidenLiterals(): void {
+        decimal d = 0.5;
+        ?float n = null;
+        [d, n] = [4, -5];
+        this.assertEquals("decimal", typeof(d) as string);
+        this.assertEquals("float", typeof(n) as string);
+        this.assertEquals(-5.0f, n);
+    }
+
+    @test
+    func dictTargetsWidenLiterals(): void {
+        float f = 1.0f;
+        decimal d = 0.5;
+        {d, f} = {"f": 6, "d": 7};
+        this.assertEquals("float", typeof(f) as string);
+        this.assertEquals("decimal", typeof(d) as string);
+    }
+
+    @test
+    func ternaryOfLiteralsWidens(): void {
+        bool yes = true;
+        float f = 1.0f;
+        int a = 0;
+        a, f = 1, yes ? 8 : 9;
+        this.assertEquals(8.0f, f);
+    }
+
+    @test
+    func unionAcceptingIntKeepsInt(): void {
+        IntOrFloat u = 1.5f;
+        int a = 0;
+        u, a = 2, 3;
+        this.assertEquals("int", typeof(u) as string);
+    }
+
+    @test
+    func closureCapturedTargetsWiden(): void {
+        float f = 1.0f;
+        let refill = func(): void { [f] = [10]; };
+        refill();
+        this.assertEquals("float", typeof(f) as string);
+    }
+
+    @test
+    func parameterTargetsWidenInSubclass(): void {
+        this.assertEquals(4.0f, SubScaler().scale(2.5f));
+    }
+
+    @test
+    func nonLiteralIntStillRejected(): void {
+        float f = 1.0f;
+        int a = 0;
+        this.assertThrowsOf(func(): void {
+            a, f = 1, anyOf(2);
+        }, "TypeError", "cannot assign int to float");
+        this.assertThrowsOf(func(): void {
+            [a, f] = anyOf([1, 2]);
+        }, "TypeError", "cannot assign int to float");
+    }
+
+    @test
+    func crossModuleGlobalsWiden(): void {
+        donor.reset();
+        this.assertEquals("float", donor.ratioType());
+        this.assertEquals("decimal", donor.totalType());
+    }
+}

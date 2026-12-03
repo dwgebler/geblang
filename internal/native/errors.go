@@ -206,6 +206,9 @@ const maxFrameExpansion = 100
 func buildErrorStackTrace(err runtime.Error) runtime.ErrorStackTrace {
 	raw := err.ResolvedStackTrace()
 	if len(err.TraceFrames) == 0 {
+		if err.TopLevelLine > 0 {
+			return runtime.ErrorStackTrace{Raw: raw, Frames: []runtime.ErrorStackFrame{{Function: "<top level>", Line: int64(err.TopLevelLine)}}}
+		}
 		return ParseErrorStackTrace(raw)
 	}
 	var frames []runtime.ErrorStackFrame

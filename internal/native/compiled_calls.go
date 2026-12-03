@@ -7,6 +7,19 @@ var statefulBytecodeBuiltinModules = map[string]bool{
 	"amqp": true, "kafka": true, "dataframe": true, "onnx": true, "browser": true, "archive_native": true,
 }
 
+// IsKnownBuiltinMember reports whether name is a function, class, interface or object type the native module exports.
+func IsKnownBuiltinMember(module, name string) bool {
+	if IsPureBuiltin(module, name) || IsStatefulBytecodeBuiltin(module, name) || ModuleClasses(module)[name] != nil || ModuleInterfaces(module)[name] != nil {
+		return true
+	}
+	for _, kind := range NativeObjectTypes[module] {
+		if kind == name {
+			return true
+		}
+	}
+	return false
+}
+
 // IsStatefulBytecodeBuiltinModule reports whether the VM calls the module's functions through the stateful native bridge.
 func IsStatefulBytecodeBuiltinModule(name string) bool {
 	return statefulBytecodeBuiltinModules[name]

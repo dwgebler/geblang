@@ -76,12 +76,12 @@ func TestIsGoReserved(t *testing.T) {
 
 func TestPackagePathFromModule(t *testing.T) {
 	cases := map[string]string{
-		"app":             "app",
-		"app.users":       "app/users",
-		"app.users.auth":  "app/users/auth",
-		"":                "",
-		"a.b.c.d":         "a/b/c/d",
-		"package.foo":     "package_/foo",
+		"app":            "app",
+		"app.users":      "app/users",
+		"app.users.auth": "app/users/auth",
+		"":               "",
+		"a.b.c.d":        "a/b/c/d",
+		"package.foo":    "package_/foo",
 	}
 	for in, want := range cases {
 		if got := emit.PackagePathFromModule(in); got != want {

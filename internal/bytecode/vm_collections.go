@@ -54,7 +54,11 @@ func (vm *VM) collectionsNativeCall(fn string, args []runtime.Value) (runtime.Va
 		switch v := args[0].(type) {
 		case *runtime.List:
 			for _, el := range v.Elements {
-				if valuesEqual(el, args[1]) {
+				eq, err := vm.deepEqual(el, args[1])
+				if err != nil {
+					return nil, err
+				}
+				if eq {
 					return runtime.Bool{Value: true}, nil
 				}
 			}
@@ -501,8 +505,40 @@ func (vm *VM) sortElements(elements []runtime.Value, args []runtime.Value) error
 	return sortErr
 }
 
+// listFind compares with the element on the left so a user __eq on the element runs, matching the evaluator.
+func (vm *VM) listFind(list *runtime.List, needle runtime.Value, fromEnd bool) (int, error) {
+	elements := list.Elements
+	n := len(elements)
+	for i := 0; i < n; i++ {
+		index := i
+		if fromEnd {
+			index = n - 1 - i
+		}
+		eq, err := vm.deepEqual(elements[index], needle)
+		if err != nil {
+			return -1, err
+		}
+		if eq {
+			return index, nil
+		}
+	}
+	return -1, nil
+}
+
 func (vm *VM) listHigherOrderMethod(instruction Instruction, list *runtime.List, name string, args []runtime.Value) (runtime.Value, bool, error) {
 	switch name {
+	case "contains", "indexOf", "lastIndexOf":
+		if len(args) != 1 {
+			return nil, true, fmt.Errorf("list.%s expects one argument", name)
+		}
+		index, err := vm.listFind(list, args[0], name == "lastIndexOf")
+		if err != nil {
+			return nil, true, err
+		}
+		if name == "contains" {
+			return runtime.Bool{Value: index >= 0}, true, nil
+		}
+		return runtime.NewInt64(int64(index)), true, nil
 	case "map":
 		if len(args) != 1 {
 			return nil, true, fmt.Errorf("list.map expects one argument (function)")
@@ -556,7 +592,11 @@ func (vm *VM) listHigherOrderMethod(instruction Instruction, list *runtime.List,
 			}
 		} else {
 			for i, el := range list.Elements {
-				if valuesEqual(el, args[0]) {
+				eq, err := vm.deepEqual(el, args[0])
+				if err != nil {
+					return nil, true, err
+				}
+				if eq {
 					matches = append(matches, runtime.NewInt64(int64(i)))
 				}
 			}
@@ -730,7 +770,11 @@ func (vm *VM) listHigherOrderMethod(instruction Instruction, list *runtime.List,
 			return nil, true, vmTypedError{class: "ImmutableError", message: "cannot modify frozen list"}
 		}
 		for i, el := range list.Elements {
-			if valuesEqual(el, args[0]) {
+			eq, err := vm.deepEqual(el, args[0])
+			if err != nil {
+				return nil, true, err
+			}
+			if eq {
 				list.Elements = append(list.Elements[:i], list.Elements[i+1:]...)
 				break
 			}
@@ -758,7 +802,11 @@ func (vm *VM) listHigherOrderMethod(instruction Instruction, list *runtime.List,
 		for _, el := range list.Elements {
 			found := false
 			for _, s := range seen {
-				if valuesEqual(el, s) {
+				eq, err := vm.deepEqual(el, s)
+				if err != nil {
+					return nil, true, err
+				}
+				if eq {
 					found = true
 					break
 				}
@@ -889,7 +937,11 @@ func (vm *VM) listHigherOrderMethod(instruction Instruction, list *runtime.List,
 			}
 			found := false
 			for _, s := range seenKeys {
-				if valuesEqual(key, s) {
+				eq, err := vm.deepEqual(key, s)
+				if err != nil {
+					return nil, true, err
+				}
+				if eq {
 					found = true
 					break
 				}
@@ -1029,7 +1081,11 @@ func (vm *VM) listHigherOrderMethod(instruction Instruction, list *runtime.List,
 			if err != nil {
 				return nil, true, err
 			}
-			if valuesEqual(key, target) {
+			eq, err := vm.deepEqual(key, target)
+			if err != nil {
+				return nil, true, err
+			}
+			if eq {
 				return runtime.Bool{Value: true}, true, nil
 			}
 		}
@@ -1711,7 +1767,12 @@ func (vm *VM) dictCollectionsMethod(graph runtime.Dict, name string, args []runt
 			})
 		} else {
 			graph.ForEachEntry(func(_ string, entry runtime.DictEntry) bool {
-				if valuesEqual(entry.Value, args[0]) {
+				eq, err := vm.deepEqual(entry.Value, args[0])
+				if err != nil {
+					cbErr = err
+					return false
+				}
+				if eq {
 					matches = append(matches, entry.Key)
 				}
 				return true

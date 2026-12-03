@@ -1,0 +1,10 @@
+/**
+ * @category Tests
+ * @summary geblang check MUST flag a conditional branch that does not fit
+ *          the type of a variable being reassigned.
+ */
+func pick(bool yes): string {
+    string s = "a";
+    s = yes ? 5 : "q";
+    return s;
+}

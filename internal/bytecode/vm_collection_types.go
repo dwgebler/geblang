@@ -301,7 +301,7 @@ func (vm *VM) prepareDecoratedCollectionArguments(signature runtime.Value, args 
 		prefix = append(prefix, receiver)
 	}
 	function.ParameterOnly, function.Async = true, false
-	prepared, err := vm.callCallableModeHostedSync(function, append(prefix, args...), true, host, true)
+	prepared, err := vm.callCallableModeHostedSync(function, append(prefix, args...), true, host, true, false)
 	if err != nil {
 		return nil, err
 	}

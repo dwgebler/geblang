@@ -1,0 +1,81 @@
+/**
+ * @title Destructuring assignment type checks
+ * @summary List, bare and dict destructuring into an existing typed variable
+ * checks every value against the declared type, like a plain assignment.
+ */
+import test;
+import destructuring_typecheck_donor as donor;
+
+func anyOf(any value): any {
+    return value;
+}
+
+class Holder {
+    func swapCount(int count, any values): int {
+        [count] = values;
+        return count;
+    }
+}
+
+class SubHolder extends Holder {}
+
+class DestructuringTypecheckTest extends test.Test {
+    @test
+    func listTargetRejectsWrongType(): void {
+        string d = "x";
+        this.assertThrowsOf(func(): void {
+            [d] = anyOf([5]);
+        }, "TypeError", "cannot assign int to string");
+        this.assertEquals("x", d);
+    }
+
+    @test
+    func bareTargetsRejectWrongType(): void {
+        int a = 0;
+        float f = 1.0f;
+        a, f = anyOf([3, 2.5f]);
+        this.assertEquals(3, a);
+        this.assertThrowsOf(func(): void {
+            a, f = anyOf([4, "z"]);
+        }, "TypeError", "cannot assign string to float");
+    }
+
+    @test
+    func dictTargetsRejectWrongTypeAndMissingKeys(): void {
+        string name = "n";
+        ?string nick = "k";
+        this.assertThrowsOf(func(): void {
+            {name} = anyOf({"name": 1});
+        }, "TypeError", "cannot assign int to string");
+        this.assertThrowsOf(func(): void {
+            {name} = anyOf({});
+        }, "TypeError", "cannot assign null to string");
+        {nick} = anyOf({});
+        this.assertNull(nick);
+    }
+
+    @test
+    func collectionTargetChecksElements(): void {
+        list<int> items = [1];
+        this.assertThrowsOf(func(): void {
+            [items] = anyOf([["x"]]);
+        }, "TypeError", "list<int>");
+    }
+
+    @test
+    func parameterTargetsAreChecked(): void {
+        this.assertEquals(5, SubHolder().swapCount(1, [5]));
+        this.assertThrowsOf(func(): void {
+            SubHolder().swapCount(1, ["five"]);
+        }, "TypeError", "cannot assign string to int");
+    }
+
+    @test
+    func crossModuleGlobalTargetIsChecked(): void {
+        this.assertEquals("next", donor.relabel(["next"]));
+        this.assertThrowsOf(func(): void {
+            donor.relabel([9]);
+        }, "TypeError", "cannot assign int to string");
+        this.assertEquals("next", donor.current());
+    }
+}

@@ -11,6 +11,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 
 	"geblang/internal/ast"
@@ -171,12 +172,17 @@ func Write(w io.Writer, manifest Manifest, files map[string][]byte) error {
 		return err
 	}
 
-	for name, data := range files {
+	names := make([]string, 0, len(files))
+	for name := range files {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	for _, name := range names {
 		f, err := zw.Create(name)
 		if err != nil {
 			return err
 		}
-		if _, err := f.Write(data); err != nil {
+		if _, err := f.Write(files[name]); err != nil {
 			return err
 		}
 	}

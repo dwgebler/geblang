@@ -49,6 +49,23 @@ Use `let` when the type is obvious from the initializer. Use an explicit type
 when it documents an API boundary, narrows a nullable value, or prevents an
 accidental wider type.
 
+A `let` takes its initializer's type, and writing a value of another static
+type is a compile error. A value that arrives through `any` is not checked
+when it is written to a `let`; from that write on, `geblang check` treats the
+`let` as `any` (later writes are still checked against the initializer's
+type), and a typed variable, parameter, field or return that later receives
+it checks the value actually stored:
+
+```gb
+func raw(any v): any {
+    return v;
+}
+
+let b = "y";
+b = raw(6);         # accepted: the value comes through any
+string s = b;       # TypeError: cannot assign int to string
+```
+
 ```gb
 let retries = 3;
 dict<string, any> payload = json.parse(text);
@@ -100,6 +117,13 @@ try {
 
 Shadowing hides the outer value for the rest of the block, so read what
 you need from a parameter or caught error before you reuse its name.
+
+A local variable or parameter may also take the name of a class, interface,
+enum or imported class. A call of that name then calls the variable, not the
+constructor, until the block ends. Type positions (`instanceof Foo`,
+`as Foo`, `Foo f = ...`, `case Foo f`) still name the type. The built-in error
+classes such as `RuntimeError` are the exception: calling one always
+constructs the error.
 The body's own scope still allows each name only once: two `let e`
 declarations in the same `catch` body are an error.
 
@@ -548,6 +572,8 @@ Rules:
 - **Dict spread** requires a dict source. Subsequent entries (and later spreads)
   overwrite earlier values on key collision - last write wins.
 - **Set spread** accepts a set or a list source; duplicates collapse naturally.
+- A spread source of any other type raises a `RuntimeError`, for example
+  `dict literal spread source must be dict, got int`.
 - A literal whose entries are all spreads (`{...a}`, `{...a, ...b}`) is treated
   as a dict by default. To force a set, include at least one bare element:
   `{x, ...s}`.
@@ -565,6 +591,17 @@ let city = user?.address?.city;
 let text = value as string;
 let label = count > 0 ? "items" : "empty";
 ```
+
+Arithmetic operators (`+ - * / // % **`) work on any mix of `int`, `float`
+and `decimal` (except `decimal` with `float`, which needs a cast), and `+`
+also joins two strings. Bitwise operators (`& | ^ << >>`) take two ints.
+Nothing else is converted: `"n=" + 5`, `"ab" * 2`, `true + true` and
+`bytes + bytes` throw `TypeError: unsupported operands`. When both operand
+types are known statically, `geblang check` (and `run`/`test`) reports the
+same error before the program runs, for plain expressions and for compound
+assignment to a variable, field or element. Interpolate or cast instead:
+`"n=${5}"` or `"n=" + (5 as string)`. Operands typed `any`, and classes that
+define operator methods such as `__add`, are checked when the operator runs.
 
 The `in` operator tests membership and returns a `bool`: element for lists,
 key for dicts, member for sets, substring for strings, and value-in-range for

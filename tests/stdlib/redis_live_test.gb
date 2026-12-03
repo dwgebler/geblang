@@ -1,11 +1,12 @@
 /**
  * @title Redis live integration test
- * @summary Tests setex and eval against a real Redis server.
+ * @summary Tests setex, eval, idle-past-timeout and pub/sub against a real Redis server.
  *          Gated on GEBLANG_REDIS_TEST_ADDR: skips when unset.
  */
 import test;
 import sys;
 import redis;
+import time;
 
 class RedisLiveTest extends test.Test {
     @test
@@ -23,5 +24,47 @@ class RedisLiveTest extends test.Test {
         this.assertEquals("x", c.eval("return ARGV[1]", [], ["x"]) as string);
         this.assertEquals("k", c.eval("return KEYS[1]", ["k"], []) as string);
         c.close();
+    }
+
+    @test
+    func idleConnectionOutlivesTimeout(): void {
+        let addr = sys.getenv("GEBLANG_REDIS_TEST_ADDR") ?? "";
+        if (addr == "") {
+            this.skip("GEBLANG_REDIS_TEST_ADDR unset");
+            return;
+        }
+        let c = redis.connect(addr, {"timeoutMs": 300});
+        this.assertTrue(c.ping());
+        time.sleep(800);
+        this.assertTrue(c.ping());
+        c.close();
+    }
+
+    @test
+    func publishSubscribeRoundTrip(): void {
+        let addr = sys.getenv("GEBLANG_REDIS_TEST_ADDR") ?? "";
+        if (addr == "") {
+            this.skip("GEBLANG_REDIS_TEST_ADDR unset");
+            return;
+        }
+        let subscriber = redis.connect(addr);
+        let publisher = redis.connect(addr);
+        let sub = subscriber.subscribe("gb:test:ps:a");
+        sub.psubscribe("gb:test:pp:*");
+        this.assertEquals(2, sub.count());
+        this.assertEquals(1, publisher.publish("gb:test:ps:a", "one"));
+        publisher.publish("gb:test:pp:x", "two");
+        let m1 = sub.next(2000) as dict<string, any>;
+        this.assertEquals("gb:test:ps:a", m1["channel"] as string);
+        this.assertEquals("one", m1["message"] as string);
+        let m2 = sub.next(2000) as dict<string, any>;
+        this.assertEquals("gb:test:pp:*", m2["pattern"] as string);
+        this.assertEquals("two", m2["message"] as string);
+        this.assertNull(sub.next(100));
+        sub.close();
+        this.assertTrue(subscriber.ping());
+        this.assertEquals(0, publisher.publish("gb:test:ps:a", "nobody"));
+        subscriber.close();
+        publisher.close();
     }
 }

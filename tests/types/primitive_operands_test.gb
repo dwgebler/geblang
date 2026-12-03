@@ -1,0 +1,52 @@
+/**
+ * @title Primitive operator operands
+ * @summary The runtime rejects arithmetic and bitwise operators over
+ *          primitive pairs it has no rule for (string + int, string * int,
+ *          bool + bool, bytes + bytes, float & int); `geblang check`
+ *          rejects the same pairs when both operand types are known.
+ */
+import test;
+
+class Tag {
+    string label = "t";
+}
+
+class PrimitiveOperandsTest extends test.Test {
+    func rejected(func run): string {
+        try {
+            run();
+        } catch (TypeError e) {
+            return e.message;
+        }
+        return "accepted";
+    }
+
+    @test
+    func unsupportedPairsThrow(): void {
+        any one = 1;
+        any word = "ab";
+        any yes = true;
+        string s = "a";
+        this.assertEquals("unsupported operands for +: string and int", this.rejected(func() { s += one; }));
+        Tag tag = Tag();
+        this.assertEquals("unsupported operands for +: string and int", this.rejected(func() { tag.label += one; }));
+        list<string> names = ["x"];
+        this.assertEquals("unsupported operands for +: string and int", this.rejected(func() { names[0] += one; }));
+        this.assertEquals("unsupported operands for *: string and int", this.rejected(func() { let r = word * 2; }));
+        this.assertEquals("unsupported operands for +: bool and bool", this.rejected(func() { let r = yes + yes; }));
+        this.assertEquals("a", s);
+        this.assertEquals("x", names[0]);
+    }
+
+    @test
+    func supportedPairsWork(): void {
+        string s = "a";
+        s += "b";
+        int i = 7;
+        this.assertEquals("ab", s);
+        this.assertEquals(8.5f, i + 1.5f);
+        this.assertEquals(28, i << 2);
+        this.assertEquals(3, i // 2);
+        this.assertEquals("ab!", s + "!");
+    }
+}

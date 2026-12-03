@@ -1,0 +1,89 @@
+/**
+ * @title Index writes into typed collections
+ * @summary geblang check rejects a statically known value of the wrong type
+ * written through an index into a typed list or dict; values typed any are
+ * checked by the runtime on every write path.
+ */
+import test;
+import index_writes_donor as donor;
+from index_writes_donor import counts;
+
+class Box {
+    list<string> items = ["a"];
+    dict<string, list<int>> nested = {"k": [1]};
+
+    func put(int i, any value): void {
+        this.items[i] = value;
+    }
+}
+
+class Child extends donor.Base {}
+
+class IndexWritesTest extends test.Test {
+    func rejects(any target, any key, any value): string {
+        try {
+            target[key] = value;
+        } catch (TypeError e) {
+            return e.message;
+        }
+        return "accepted";
+    }
+
+    @test
+    func matchingWritesPass(): void {
+        list<?string> names = ["a"];
+        names[0] = null;
+        names[0] ??= "b";
+        list<int | string> mixed = [1];
+        mixed[0] = "s";
+        list<int> nums = [1];
+        nums[0] += 2;
+        dict<string, int> totals = {};
+        totals["a"] ??= 0;
+        totals["a"] += 5;
+        list<float> rates = [1.0f];
+        rates[0] = 2.5f;
+        this.assertEquals("b", names[0]);
+        this.assertEquals("s", mixed[0]);
+        this.assertEquals(3, nums[0]);
+        this.assertEquals(5, totals["a"]);
+        this.assertEquals(2.5f, rates[0]);
+    }
+
+    @test
+    func anyValuesAreRuntimeChecked(): void {
+        list<string> words = ["a"];
+        dict<string, int> ages = {};
+        list<float> rates = [1.0f];
+        this.assertEquals("cannot assign int to list<string>", this.rejects(words, 0, 1));
+        this.assertEquals("cannot assign string to dict<string, int>", this.rejects(ages, "x", "y"));
+        this.assertEquals("cannot use int key in dict<string, int>", this.rejects(ages, 1, 2));
+        this.assertEquals("cannot assign int to list<float>", this.rejects(rates, 0, 2));
+    }
+
+    @test
+    func fieldsAndNestedCollectionsAreRuntimeChecked(): void {
+        let box = Box();
+        let threw = false;
+        try {
+            box.put(0, 7);
+        } catch (TypeError e) {
+            threw = true;
+            this.assertEquals("cannot assign int to list<string>", e.message);
+        }
+        this.assertTrue(threw);
+        this.assertEquals("cannot assign string to list<int>", this.rejects(box.nested["k"], 0, "s"));
+    }
+
+    @test
+    func otherModuleCollectionsAreRuntimeChecked(): void {
+        donor.names[0] = "b";
+        counts["x"] = 3;
+        Child().tags[0] = "u";
+        this.assertEquals("b", donor.names[0]);
+        this.assertEquals(3, donor.counts["x"]);
+        this.assertEquals("cannot assign int to list<string>", this.rejects(donor.names, 0, 1));
+        this.assertEquals("cannot assign string to dict<string, int>", this.rejects(counts, "x", "s"));
+        this.assertEquals("cannot assign int to list<string>", this.rejects(Child().tags, 0, 2));
+    }
+}

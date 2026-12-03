@@ -1,0 +1,12 @@
+/**
+ * @category Tests
+ * @summary geblang check MUST flag a `??` fallback that does not fit the
+ *          type of a nullable field written with `??=`.
+ */
+class Box {
+    ?string tag = null;
+}
+
+func fill(Box b, bool yes): void {
+    b.tag ??= yes ? 2 : "x";
+}

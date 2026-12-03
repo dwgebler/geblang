@@ -1,0 +1,12 @@
+/**
+ * @category Tests
+ * @summary geblang check MUST flag a conditional argument branch that no
+ *          parameter of the called function accepts.
+ */
+func label(string s): string {
+    return s;
+}
+
+func run(bool yes): string {
+    return label(yes ? 1 : "x");
+}

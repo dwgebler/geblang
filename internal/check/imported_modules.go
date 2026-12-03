@@ -19,7 +19,9 @@ type ImportedModules struct {
 	programs map[string]*ast.Program
 	edges    map[string][]importEdge
 	walked   map[string]bool
-	diags    []Diagnostic
+	// dependency marks modules of other packages, whose parse errors alone are reported.
+	dependency map[string]bool
+	diags      []Diagnostic
 }
 
 type importEdge struct {
@@ -31,7 +33,7 @@ type importEdge struct {
 
 // NewImportedModules starts a walk; options builds the check options for a file.
 func NewImportedModules(options func(file string) Options) *ImportedModules {
-	return &ImportedModules{options: options, checked: map[string]string{}, programs: map[string]*ast.Program{}, edges: map[string][]importEdge{}, walked: map[string]bool{}}
+	return &ImportedModules{options: options, checked: map[string]string{}, programs: map[string]*ast.Program{}, edges: map[string][]importEdge{}, walked: map[string]bool{}, dependency: map[string]bool{}}
 }
 
 // AddChecked records a file the caller checked directly; program is nil when it failed to parse.
@@ -71,6 +73,12 @@ func (w *ImportedModules) walk(key string) {
 	if opts.Resolver == nil {
 		return
 	}
+	if w.dependency[key] {
+		for _, path := range append(topLevelImportPaths(program), nestedImportPaths(program)...) {
+			w.visitDependency(strings.Join(path, "."), opts)
+		}
+		return
+	}
 	for _, stmt := range program.Statements {
 		path, tok := importPath(stmt)
 		if len(path) == 0 {
@@ -79,6 +87,7 @@ func (w *ImportedModules) walk(key string) {
 		canonical := strings.Join(path, ".")
 		target, ok := projectModule(file, canonical, opts)
 		if !ok {
+			w.visitDependency(canonical, opts)
 			continue
 		}
 		w.edges[key] = append(w.edges[key], importEdge{canonical: canonical, target: target, line: tok.Line, column: tok.Column})
@@ -88,8 +97,47 @@ func (w *ImportedModules) walk(key string) {
 	for _, path := range nestedImportPaths(program) {
 		if target, ok := projectModule(file, strings.Join(path, "."), opts); ok {
 			w.visit(target)
+		} else {
+			w.visitDependency(strings.Join(path, "."), opts)
 		}
 	}
+}
+
+// visitDependency reports the parse errors of a package-dependency module and of the modules it imports, which the runtimes reject before running.
+func (w *ImportedModules) visitDependency(canonical string, opts Options) {
+	key, ok := sourceModule(canonical, opts)
+	if !ok || w.walked[key] {
+		return
+	}
+	if _, direct := w.checked[key]; direct {
+		return
+	}
+	cache := opts.ModuleCache
+	if cache == nil {
+		cache = NewModuleCache()
+	}
+	entry, err := cache.entry(key)
+	if err != nil {
+		return
+	}
+	w.dependency[key] = true
+	if len(entry.parseErrors) > 0 {
+		w.walked[key] = true
+		w.diags = append(w.diags, ParseDiagnostics(w.displayPath(key), entry.parseErrors)...)
+		return
+	}
+	w.programs[key] = entry.program
+	w.walk(key)
+}
+
+func topLevelImportPaths(program *ast.Program) [][]string {
+	var paths [][]string
+	for _, stmt := range program.Statements {
+		if path, _ := importPath(stmt); len(path) > 0 {
+			paths = append(paths, path)
+		}
+	}
+	return paths
 }
 
 func (w *ImportedModules) visit(target string) {
@@ -235,6 +283,29 @@ func projectModule(importer, canonical string, opts Options) (string, bool) {
 			return "", false
 		}
 		break
+	}
+	return absPath(resolution.Path), true
+}
+
+// sourceModule resolves canonical to a source module outside the standard library.
+func sourceModule(canonical string, opts Options) (string, bool) {
+	if IsNativeImport(canonical) {
+		return "", false
+	}
+	if _, native := opts.NativeSymbols[canonical]; native {
+		return "", false
+	}
+	resolution, err := opts.Resolver.Explain(canonical)
+	if err != nil || resolution.Path == "" || fileUnderStdlib(resolution.Path, opts.Resolver) {
+		return "", false
+	}
+	for _, candidate := range resolution.Candidates {
+		if candidate.Exists {
+			if candidate.Origin == "stdlib" {
+				return "", false
+			}
+			break
+		}
 	}
 	return absPath(resolution.Path), true
 }

@@ -60,7 +60,7 @@ func freshBindingFor(c *ComprehensionFor, inner Statement) Statement {
 	hidden := func(name *Identifier) *Identifier {
 		return &Identifier{Token: name.Token, Value: "__comp_" + name.Value}
 	}
-	loop := &ForStatement{Token: c.Token, VarType: c.VarType, Iterable: c.Iterable}
+	loop := &ForStatement{Token: c.Token, VarType: c.VarType, Iterable: c.Iterable, Comprehension: true}
 	names := c.VarNames
 	if c.VarName != nil {
 		names = []*Identifier{c.VarName}

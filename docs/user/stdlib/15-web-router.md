@@ -121,7 +121,34 @@ Use `web.http` for request builders and response helpers such as `request`,
 | `redirectStatus(location, status)` | A redirect with an explicit status, such as `301` or `307`; `redirect` uses `302`. |
 | `withCookie(response, name, value)` | `response` plus a simple `Set-Cookie` header; use `withCookieOptions` for attributes. |
 | `hasHeader(response, name)` | `true` when the response has the header; names match case-insensitively. |
+| `headerValues(response, name)` | Every value of the header as a `list<string>`, such as each `Set-Cookie` line. |
 | `validateForm(request, rules)` | Validates the request's form body against schema rules; see [Validation](#validation). |
+
+### Cookies and repeated headers
+
+Each cookie set on a response goes out as its own `Set-Cookie` line.
+`withCookie`, `withCookieOptions`, `deleteCookie`, the `Response` wrapper's
+`cookie` / `cookieOptions`, and `withHeader(response, "Set-Cookie", value)`
+all add a cookie and keep the ones already set; setting a cookie name again
+replaces only that cookie. In the response dict, `Set-Cookie` is a string while
+there is one cookie and a `list<string>` once there are several, the same
+shape any header dict uses for a repeated header. `header(response, name)` and
+the wrappers' `header` / `headerValue` return the first value;
+`headerValues(name)` returns them all:
+
+```gb
+import io;
+import web.http as wh;
+
+let r = wh.Response(200, "").cookie("a", "1").cookie("b", "2").cookie("a", "3");
+io.println(r.headers());                    # {"Set-Cookie": ["b=2", "a=3"]}
+io.println(r.headerValues("set-cookie"));   # ["b=2", "a=3"]
+```
+
+The `Request` and `Context` wrappers also have `headerValues(name)`, and
+`cookies()` reads every `Cookie` header the request carries. Cookie pairs,
+query parameters and form fields are split on the first `=` only, and the query
+starts at the first `?`, so a value such as `t=abc==` or `q=a?b` is kept whole.
 
 `web.router.fromApp(app)` wraps an existing native `web.new()` app as a router,
 so routes registered either way share one app.

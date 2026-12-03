@@ -1,0 +1,7 @@
+module class_name_shadowing_donor;
+
+export class Widget {
+    func name(): string {
+        return "widget";
+    }
+}

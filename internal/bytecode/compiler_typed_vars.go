@@ -199,20 +199,14 @@ func (c *Compiler) provenCallReturnType(call *ast.CallExpression) (string, bool)
 	if !ok || len(call.TypeArguments) > 0 {
 		return "", false
 	}
-	if _, shadowed := c.resolveName(ident.Value); shadowed {
-		return "", false
-	}
-	indices := c.funcs[strings.ToLower(ident.Value)]
-	if len(indices) == 0 {
+	indices, found := c.topLevelCallee(ident.Value)
+	if !found {
 		return "", false
 	}
 	result := ""
 	for _, index := range indices {
-		if index < 0 || int(index) >= len(c.chunk.Functions) {
-			return "", false
-		}
 		fn := c.chunk.Functions[index]
-		if fn.Name != ident.Value || fn.Async || fn.IsGenerator || len(fn.Decorators) > 0 || len(fn.TypeParameters) > 0 || fn.ReturnCheckType == "" {
+		if !returnsDeclaredType(fn) || len(fn.TypeParameters) > 0 || fn.ReturnCheckType == "" {
 			return "", false
 		}
 		if result != "" && result != fn.ReturnCheckType {

@@ -1,0 +1,109 @@
+/**
+ * @title Built-in error methods on error subclasses
+ * @summary A user class that extends a built-in error inherits `getMessage`,
+ * `getClass`, `stackTrace`, `frames` and `hasStackTrace` as built-in methods:
+ * they take list spread only, reject named arguments, work as method values
+ * and in `defer`, and a user override still wins.
+ */
+import test;
+
+class CartError extends Error {}
+
+class StockError extends ValueError {}
+
+class LateStockError extends StockError {}
+
+class PoliteError extends Error {
+    func getMessage(): string {
+        return "sorry";
+    }
+}
+
+class ErrorSubclassBuiltinMethodCallsTest extends test.Test {
+    func errors(): list<any> {
+        return [Error("x"), CartError("x"), StockError("x"), LateStockError("x")];
+    }
+
+    @test
+    func listSpreadIsAccepted(): void {
+        for (any e in this.errors()) {
+            this.assertEquals("x", e.getMessage(...[]));
+            this.assertEquals(typeof(e), e.getClass(...[]));
+            this.assertFalse(e.hasStackTrace(...[]));
+        }
+    }
+
+    @test
+    func dictSpreadIsRejected(): void {
+        for (any e in this.errors()) {
+            this.assertThrowsOf(func(): void {
+                e.getMessage(...{"value": 1});
+            }, "RuntimeError", "spread argument must be a list");
+            this.assertThrowsOf(func(): void {
+                e.stackTrace(...{});
+            }, "RuntimeError", "spread argument must be a list");
+            this.assertThrowsOf(func(): void {
+                e.frames(...{"value": 1});
+            }, "RuntimeError", "spread argument must be a list");
+        }
+    }
+
+    @test
+    func namedArgumentsAreRejected(): void {
+        for (any e in this.errors()) {
+            this.assertThrowsOf(func(): void {
+                e.getClass(value: 1);
+            }, "RuntimeError", "named arguments are only supported for Geblang functions and methods");
+            this.assertThrowsOf(func(): void {
+                e.getMessage(...[], value: 1);
+            }, "RuntimeError", "named arguments are only supported for Geblang functions and methods");
+        }
+    }
+
+    @test
+    func methodValuesBindTheReceiver(): void {
+        for (any e in this.errors()) {
+            let message = e.getMessage;
+            let className = e.getClass;
+            this.assertEquals("x", message());
+            this.assertEquals(typeof(e), className(...[]));
+            this.assertThrowsOf(func(): void {
+                message(...{"value": 1});
+            }, "RuntimeError", "spread argument must be a list");
+            this.assertThrowsOf(func(): void {
+                message(value: 1);
+            }, "RuntimeError", "named arguments are only supported for Geblang functions and methods");
+        }
+    }
+
+    @test
+    func deferredCallsRun(): void {
+        list<string> seen = [];
+        any e = LateStockError("late");
+        func record(): void {
+            defer seen.push(e.getMessage());
+            defer e.getMessage();
+        }
+        record();
+        this.assertEquals(["late"], seen);
+        func badSpread(): void {
+            defer e.getMessage(...{"value": 1});
+        }
+        this.assertThrowsOf(badSpread, "RuntimeError", "spread argument must be a list");
+        func badNamed(): void {
+            defer e.getMessage(value: 1);
+        }
+        this.assertThrowsOf(badNamed, "RuntimeError", "named arguments are only supported for Geblang functions and methods");
+    }
+
+    @test
+    func userOverrideWins(): void {
+        any e = PoliteError("x");
+        this.assertEquals("sorry", e.getMessage());
+        let message = e.getMessage;
+        this.assertEquals("sorry", message());
+        this.assertThrowsOf(func(): void {
+            e.getClass(...{"value": 1});
+        }, "RuntimeError", "spread argument must be a list");
+    }
+}

@@ -214,6 +214,14 @@ divides evenly, so `int n = a / b` is a compile-time error. Use `//` (floor
 division) for an integer result, `int n = a // b`, or truncate explicitly with
 `int n = (a / b) as int`.
 
+`**` with a `decimal` on either side yields a `decimal`. An integer exponent is
+exact (`1.5 ** 2` is `2.25`, `2.0 ** -2` is `0.25`); a fractional exponent is
+computed in float precision and converted back (`2 ** 1.5` is `2.8284271247...`).
+Zero to a negative power, a fractional power with no finite real result such as
+`(-2.0) ** 0.5`, and an integer exponent beyond the 64-bit range throw
+`RuntimeError`. `int ** int` needs a non-negative exponent; write `2.0 ** -1`
+for a reciprocal.
+
 Comparisons (`== != < > <= >=`) and membership (`in`, `.contains()`) work across
 *all* numeric types and compare by exact value - they never error and never lose
 precision. This means they tell the truth: `3 == 3.0f` is `true`, `2.5 == 2.5f`
@@ -267,6 +275,42 @@ io.println(missing?.upper());   # null
 io.println(missing as string);  # null
 # missing.upper();              # RuntimeError: cannot call method upper on null
 ```
+
+### Narrowing and assignment
+
+A `!= null` check, an `instanceof` test (also inside `&&` chains and `?:`), or
+an early-return guard narrows a variable for the rest of that branch. An
+assignment inside the branch is checked against the variable's declared type,
+not the narrowed one, and the variable then takes the assigned value's type:
+
+```gb
+func pick(any input): any {
+    any value = input;
+    if (value instanceof string) {
+        value = null;        # ok: value is declared any
+    }
+    return value;
+}
+
+func reset(?string s): ?string {
+    if (s != null) {
+        s = null;            # ok: s is declared ?string
+        # s = 5;             # error: cannot assign int to ?string s
+    }
+    return s;
+}
+```
+
+After an assignment in a nested block, a loop body or a closure, the variable
+goes back to its declared type once that block ends, since the assignment may
+or may not have run. A loop that assigns a narrowed variable drops the
+narrowing for the whole loop, including its condition.
+
+A closure created inside a narrowed branch keeps the narrowing it saw when it
+was created. If the branch reassigns the variable after creating the closure,
+`geblang check` does not flag the closure's use of it; the mismatch surfaces
+when the closure runs. Capture the value in a local before creating the closure
+if the variable changes afterwards.
 
 ## Union types
 
@@ -520,7 +564,10 @@ typed variables too, so reassigning one inside the body is checked. A value
 the compiler can already prove (a literal, arithmetic on typed operands, a
 typed local, a constructor call, a call to a function with a declared return
 type, an `int` range in a loop) is not re-checked. A value arriving through
-`any` is checked, and a mismatch raises a `TypeError`:
+`any` (an `any` parameter, variable or field, an element of a `list<any>`, a
+call returning `any`, or a `?:` or `??` branch of one) is accepted by
+`geblang check` and the compiler, and checked when it is written; a mismatch
+raises a `TypeError`:
 
 ```gb
 func raw(any x): any {
@@ -538,6 +585,23 @@ reassignment as it does on declaration, so `float f = 1.0f; f = 5;` stores a
 `float`. An `int` value is still not a `float`: `float f = raw(5)` raises a
 `TypeError`. Untyped variables (`let x = ...`) and variadic parameters are not
 checked.
+
+`geblang check` reads each branch of a `?:` or `??` value on its own wherever
+the value is written: a reassignment (including `??=`, a field, a union or
+nullable variable, and a `let` whose type was inferred) or an argument to a
+function, constructor, method or built-in. A branch that cannot fit is an
+error even when the other branch fits; a branch typed `any` is left to the
+runtime check:
+
+```gb
+func pick(bool on, ?string maybe): string {
+    string s = "a";
+    s = on ? "b" : "c";  # ok
+    # s = on ? 5 : "c";  # error: cannot assign int to string s
+    # s = maybe ?? 4;    # error: cannot assign int to string s
+    return s;
+}
+```
 
 A type parameter in a variable's declared type (`T x`, `list<T> xs`) is not
 checked against its binding at runtime, and such a collection carries no
@@ -797,10 +861,11 @@ type error: cannot assign list to list<int> (element at index 0 is string)
 If you need a custom error message you can inspect elements yourself before
 calling or assigning.
 
-Typed boundaries attach a tag to primitive collections. Direct writes check
-that tag, including writes through a wider type such as `list<any>`. Nested
-collection writes check only the outer element kind; re-check nested values at
-a typed boundary when their inner element types matter.
+Typed boundaries attach a tag to primitive collections and to the collections
+nested inside them. Direct writes check that tag, including writes through a
+wider type such as `list<any>`, and a write into a collection of collections
+checks the written value's nested element types as well (see the write barrier
+section below).
 
 ### Reified generics on user-defined classes
 
@@ -1549,21 +1614,72 @@ list<Dog> dogs = [Dog()];
 sneak(dogs);
 ```
 
+When the collection's declared type and the written value's type are both
+known statically, `geblang check` (and `run`/`test`, which run the same
+analysis) reports a mismatched index write before the program runs, with the
+runtime's wording. This covers typed variables, parameters, fields, nested
+elements, exported variables of another module, compound assignment, `??=`
+and each `?:`/`??` branch. Int literals do not widen into `float` or
+`decimal` elements. A value typed `any`, or a collection held by an untyped
+`let`, is left to the runtime check:
+
+```gb
+list<string> names = ["a"];
+names[0] = 1;          # error: cannot assign int to list<string>
+dict<string, int> ages = {};
+ages[2] = 30;          # error: cannot use int key in dict<string, int>
+list<float> rates = [1.0f];
+rates[0] = 2;          # error: cannot assign int to list<float>
+```
+
+The same static check covers the collection methods that write an element,
+key or value: `push`, `append`, `prepend`, `unshift`, `insert`, `list.set`,
+`fill`, `extend`, `set.add` and `dict.set`/`dict.insert`, on variables,
+fields and parameters alike. These follow the runtime too, so an int literal
+is not accepted for a `float` or `decimal` slot, including a `?float` or a
+union such as `string | float` that has no `int` member:
+
+```gb
+list<float> samples = [];
+samples.push(2);       # error: cannot use int as list<float>.push element of samples
+samples.push(2.0f);    # ok
+list<int | float> mixed = [];
+mixed.push(2);         # ok - int is a member of the union
+```
+
+A plain variable is different: `float f = 2;` widens the literal.
+
 Writes that *honestly* satisfy the tag pass by hierarchy: a `Dog` or
 anything implementing a tagged interface goes into a `list<Animal>` or
 `list<Scored>` like you would expect. A nullable element type accepts
 null: `null` may be written into a `list<?int>` or a `dict<string, ?int>`,
 while a non-nullable `list<int>` rejects it.
 
-The write barrier checks the *outer* element type only. Writing into a
-`list<list<int>>` verifies the value is a list, not that its elements are
-ints (declaration-time element checking goes deeper; per-write checking
-is shallow to keep mutation cheap).
+When the element type is itself a collection, the write barrier checks the
+whole nested type, not just the outer kind. Writing into a `list<list<int>>`
+(or a `dict<string, list<int>>`, a `set<list<int>>`, a
+`list<list<list<int>>>`) accepts:
 
-Nested element tags are not fully checked on mutation. A value that is a
-`list<string>` can be pushed into a `list<list<int>>` through a dynamic value;
-the outer write only checks that it is a list. Re-validate nested contents
-when that distinction matters.
+- a collection whose own element type is compatible, such as a `list<int>`;
+- an untyped collection, such as a literal held in an `any`, whose contents
+  match the element type at every depth. That collection then takes the
+  element type as its tag, so a later write through any alias is checked.
+
+Anything else throws, even when the outer kind matches: a `list<string>`, a
+`list<any>` (even one holding only ints), or an untyped `[1, "s"]`. The
+message names the outer kind:
+
+```gb
+list<list<int>> grid = [[1]];
+any words = ["s"];
+grid.push(words);      # TypeError: cannot push list to list<list<int>>
+any row = [2, 3];
+grid.push(row);        # ok - row is now a list<int>
+row.push("x");         # TypeError: cannot push string to list<int>
+```
+
+Inner collections keep their tags too: a row read back out of `grid` (even
+into an `any`) still rejects a `string` push.
 
 `instanceof` honours nullable element types: a `list<?int>` satisfies
 `instanceof list<?int>` but not `instanceof list<int>`, while a `list<int>`

@@ -279,6 +279,9 @@ func (e *Evaluator) httpClientObjectClasses() []*runtime.Class {
 		if retry.maxResponseBytes == 0 {
 			retry.maxResponseBytes = h.maxResponseBytes
 		}
+		if retry.phase, err = parseHTTPPhaseTimeouts(opts, "Client.request", h.phase); err != nil {
+			return nil, err
+		}
 		return doHTTPRequestWithRetries(client, req, retry)
 	}}}
 	clientClass.Methods["settimeout"] = []runtime.Function{{Name: "setTimeout", Native: func(this *runtime.Instance, args []runtime.Value) (runtime.Value, error) {
@@ -375,10 +378,10 @@ func (e *Evaluator) httpClientObjectClasses() []*runtime.Class {
 	}}}
 
 	// Helpers for async and batch operations
-	doHTTPRequestAsync := func(h *httpClientHandle, client *http.Client, req *http.Request) *runtime.Task {
+	doHTTPRequestAsync := func(h *httpClientHandle, client *http.Client, req *http.Request, phase httpPhaseTimeouts) *runtime.Task {
 		task := runtime.NewTask()
 		go func() {
-			result, err := h.do(client, req)
+			result, err := h.doWith(client, req, phase)
 			task.Complete(result, err)
 		}()
 		return task
@@ -438,7 +441,7 @@ func (e *Evaluator) httpClientObjectClasses() []*runtime.Class {
 				return nil, err
 			}
 		}
-		return doHTTPRequestAsync(h, h.client, req), nil
+		return doHTTPRequestAsync(h, h.client, req, h.phase), nil
 	}}}
 	clientClass.Methods["postasync"] = []runtime.Function{{Name: "postAsync", Native: func(this *runtime.Instance, args []runtime.Value) (runtime.Value, error) {
 		if len(args) < 2 || len(args) > 3 {
@@ -466,7 +469,7 @@ func (e *Evaluator) httpClientObjectClasses() []*runtime.Class {
 				return nil, err
 			}
 		}
-		return doHTTPRequestAsync(h, h.client, req), nil
+		return doHTTPRequestAsync(h, h.client, req, h.phase), nil
 	}}}
 	clientClass.Methods["requestasync"] = []runtime.Function{{Name: "requestAsync", Native: func(this *runtime.Instance, args []runtime.Value) (runtime.Value, error) {
 		if len(args) != 1 {
@@ -496,7 +499,11 @@ func (e *Evaluator) httpClientObjectClasses() []*runtime.Class {
 		if err != nil {
 			return nil, err
 		}
-		return doHTTPRequestAsync(h, client, req), nil
+		phase, err := parseHTTPPhaseTimeouts(opts, "Client.requestAsync", h.phase)
+		if err != nil {
+			return nil, err
+		}
+		return doHTTPRequestAsync(h, client, req, phase), nil
 	}}}
 
 	// FetchStream class - completion-ordered streaming parallel fetch
@@ -925,6 +932,10 @@ func (e *Evaluator) httpClientObjectClasses() []*runtime.Class {
 // run it from a Builder instance's fields. Shared by Builder.send and the
 
 func (h *httpClientHandle) do(client *http.Client, req *http.Request) (runtime.Value, error) {
+	return h.doWith(client, req, h.phase)
+}
+
+func (h *httpClientHandle) doWith(client *http.Client, req *http.Request, phase httpPhaseTimeouts) (runtime.Value, error) {
 	applyDefaultUserAgent(req)
-	return doHTTPRequestWithRetries(client, req, httpRetryOptions{maxResponseBytes: h.maxResponseBytes})
+	return doHTTPRequestWithRetries(client, req, httpRetryOptions{maxResponseBytes: h.maxResponseBytes, phase: phase})
 }

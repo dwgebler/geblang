@@ -1,0 +1,12 @@
+module destructuring_typecheck_donor;
+
+string label = "start";
+
+export func relabel(any values): string {
+    [label] = values;
+    return label;
+}
+
+export func current(): string {
+    return label;
+}

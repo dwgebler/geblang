@@ -1,0 +1,52 @@
+/**
+ * @title HTTP header name casing
+ * @summary Response header names are case-insensitive and stored once,
+ * spelled as most recently set; withHeader replaces any differently-cased entry.
+ */
+import test;
+import http;
+import web;
+
+class HttpHeaderCasingTest extends test.Test {
+    @test
+    func withHeaderReplacesNonCanonicalName(): void {
+        let r = http.response("", 200).withHeader("HX-A", "1").withHeader("HX-A", "2");
+        this.assertEquals({"HX-A": "2"}, r.headers());
+        this.assertEquals({"HX-A": "2"}, r.toDict()["headers"]);
+        this.assertEquals("2", r.header("HX-A"));
+        this.assertEquals("2", r.header("hx-a"));
+    }
+
+    @test
+    func withHeaderReplacesAcrossCasings(): void {
+        let r = http.response("", 200).withHeader("x-abc", "a").withHeader("X-ABC", "b");
+        this.assertEquals({"X-ABC": "b"}, r.headers());
+        this.assertEquals("b", r.header("x-abc"));
+    }
+
+    @test
+    func constructorHeadersCollapseCasings(): void {
+        let r = http.response("", 200, {"x-y": "1", "X-Y": "2", "content-type": "text/plain"});
+        this.assertEquals({"content-type": "text/plain", "X-Y": "2"}, r.headers());
+        let d = http.response({"status": 200, "body": "", "headers": {"x-z": "1"}}).withHeader("X-Z", "2");
+        this.assertEquals({"X-Z": "2"}, d.headers());
+    }
+
+    @test
+    func webWithHeaderReplacesAcrossCasings(): void {
+        let w = web.withHeader(web.withHeader({"status": 200, "body": "", "headers": {"keep-me": "k"}}, "x-a", "1"), "X-A", "2");
+        this.assertEquals({"X-A": "2", "keep-me": "k"}, w["headers"]);
+    }
+
+    @tag("integration")
+    @test
+    func serverWritesSingleValue(): void {
+        let server = http.listen("127.0.0.1:0", func(dict<string, any> req): any {
+            return http.response("ok", 200).withHeader("x-tag", "first").withHeader("X-TAG", "second");
+        });
+        let resp = http.get("http://" + http.serverAddr(server) + "/");
+        http.close(server);
+        this.assertEquals("second", resp.header("x-tag"));
+        this.assertEquals("second", resp.headers()["X-Tag"]);
+    }
+}

@@ -160,7 +160,7 @@ func (vm *VM) moduleFunctionCall(instruction Instruction, ip int, name string, a
 	if !ok || (function.Async && !vm.syncMode) {
 		return 0, nil, false
 	}
-	if next, err, handled := vm.leasedModuleCall(instruction, ip, function, base, argc, literals); handled {
+	if next, err, handled := vm.leasedModuleCall(instruction, ip, &function, base, argc, literals); handled {
 		return next, err, true
 	}
 	args := make([]runtime.Value, argc)
@@ -338,11 +338,17 @@ func (vm *VM) fastMethodValueCall(instruction Instruction, ip int, argc int, lit
 	if base < 0 || vm.stack[base].Kind != runtime.VMKindBoxed {
 		return 0, nil, false
 	}
-	fn, ok := vm.stack[base].Boxed.(runtime.Function)
-	if !ok || fn.MethodTarget == nil {
+	boxed := vm.stack[base].Boxed
+	// A comma-ok assertion zeroes and copies the whole Function struct even when the value is not one.
+	switch boxed.(type) {
+	case runtime.Function:
+	default:
 		return 0, nil, false
 	}
-	target := fn.MethodTarget
+	target := boxed.(runtime.Function).MethodTarget
+	if target == nil {
+		return 0, nil, false
+	}
 	instance := target.Instance
 	if target.Module != vm.moduleName || instance == nil || len(instance.TypeBindings) > 0 || target.Index < 0 || int(target.Index) >= len(vm.curMod.Chunk.Functions) {
 		return 0, nil, false

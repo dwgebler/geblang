@@ -1,0 +1,82 @@
+/**
+ * @title Exponentiation with decimal operands
+ * @summary `**` with a decimal on either side yields a decimal: exact for an
+ * integer exponent, float64-backed for a fractional one. Zero to a negative
+ * power, a non-finite result and an exponent beyond int64 throw RuntimeError;
+ * bitwise operators reject decimal and float operands with TypeError.
+ */
+import test;
+
+class Ledger {
+    decimal rate = 1.5;
+
+    func squared(): decimal {
+        return this.rate ** 2;
+    }
+}
+
+class DecimalPowTest extends test.Test {
+
+    func failure(func run): string {
+        try {
+            run();
+        } catch (any e) {
+            return "${typeof(e)}: ${e.message}";
+        }
+        return "no error";
+    }
+
+    @test
+    func integerExponentsAreExact(): void {
+        this.assertEquals(2.25, 1.5 ** 2);
+        this.assertEquals(2.25, 1.5 ** 2.0);
+        this.assertEquals(8.0, 2 ** 3.0);
+        this.assertEquals(0.25, 2.0 ** -2);
+        this.assertEquals(0.512, 1.25 ** -3);
+        this.assertEquals(-8.0, (-2.0) ** 3);
+        this.assertEquals(1.0, 0.0 ** 0);
+        this.assertEquals("decimal", "${typeof(2 ** 2.0)}");
+        this.assertEquals("decimal", "${typeof(2.0 ** 2)}");
+    }
+
+    @test
+    func fractionalExponents(): void {
+        this.assertEquals(2.0, 4 ** 0.5);
+        this.assertEquals(0.5, 4.0 ** -0.5);
+        this.assertEquals("2.8284271247", "${2 ** 1.5}");
+    }
+
+    @test
+    func methodsAndCompoundAssignment(): void {
+        this.assertEquals(2.25, Ledger().squared());
+        let ledger = Ledger();
+        ledger.rate **= 3;
+        this.assertEquals(3.375, ledger.rate);
+        decimal d = 1.5;
+        d **= 2;
+        this.assertEquals(2.25, d);
+    }
+
+    @test
+    func errors(): void {
+        any zero = 0.0;
+        any negative = -1;
+        any big = 99999999999999999999999;
+        this.assertEquals("RuntimeError: zero cannot be raised to a negative exponent", this.failure(() => { let r = zero ** negative; }));
+        this.assertEquals("RuntimeError: decimal exponent result is not finite", this.failure(() => { let r = zero ** -0.5; }));
+        this.assertEquals("RuntimeError: decimal exponent is out of int64 range", this.failure(() => { let r = 1.5 ** big; }));
+        this.assertEquals("RuntimeError: exponent must be a non-negative int64", this.failure(() => { let r = 2 ** negative; }));
+        any seven = 7.5;
+        any none = 0;
+        this.assertEquals("RuntimeError: decimal integer division by zero", this.failure(() => { let r = seven // none; }));
+    }
+
+    @test
+    func bitwiseRejectsFractionalOperands(): void {
+        any d = 1.5;
+        any f = 1.5f;
+        this.assertEquals("TypeError: unsupported operands for &: decimal and int", this.failure(() => { let r = d & 1; }));
+        this.assertEquals("TypeError: unsupported operands for >>: float and int", this.failure(() => { let r = f >> 2; }));
+        this.assertEquals("TypeError: unsupported operands for |: int and decimal", this.failure(() => { let r = 2 | d; }));
+    }
+}

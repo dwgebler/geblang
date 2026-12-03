@@ -1,0 +1,151 @@
+/**
+ * @title Generator, task and top-level trace frames
+ * @summary A fault raised in a generator or async task body reports the
+ *          consuming code's frames and line instead of a line-0 top level,
+ *          and a fault raised at top level carries a single top-level frame.
+ */
+import test;
+import errors;
+
+func boom(int x): int {
+    throw ValueError("boom ${x}");
+}
+
+func gen(): generator<int> {
+    yield boom(1);
+}
+
+func outerGen(): generator<int> {
+    for (v in gen()) {
+        yield v;
+    }
+}
+
+async func task(): int {
+    return boom(2);
+}
+
+class Source {
+    func items(): generator<int> {
+        yield boom(3);
+    }
+
+    func drain(): void {
+        for (x in this.items()) {
+        }
+    }
+}
+
+class SubSource extends Source {}
+
+func consumeInFunction(): void {
+    for (y in gen()) {
+    }
+}
+
+any zero = 0;
+any topFault = null;
+try {
+    let q = 1 +
+        10 / zero;
+} catch (Error e) {
+    topFault = e;
+}
+
+any topThrow = null;
+try {
+    throw ValueError("top");
+} catch (Error e) {
+    topThrow = e;
+}
+
+any topLoop = null;
+try {
+    for (y in gen()) {
+    }
+} catch (Error e) {
+    topLoop = e;
+}
+
+class DetachedTraceFramesTest extends test.Test {
+    func describe(any e): list<string> {
+        return ["${f.function()}:${f.line()}" for f in (e as Error).stackTrace().frames()];
+    }
+
+    func caught(func f): any {
+        try {
+            f();
+        } catch (Error e) {
+            return e;
+        }
+        return null;
+    }
+
+    @test
+    func topLevelForLoopOverGenerator(): void {
+        this.assertEquals(["boom:11", "gen:15", "<top level>:64"], this.describe(topLoop));
+    }
+
+    @test
+    func consumerFramesAppended(): void {
+        let e = this.caught(func(): void { consumeInFunction(); });
+        this.assertEquals(["boom:11", "gen:15", "consumeInFunction:42"], this.describe(e).slice(0, 3));
+    }
+
+    @test
+    func nestedGenerators(): void {
+        let e = this.caught(func(): void {
+            for (v in outerGen()) {
+            }
+        });
+        this.assertEquals(["boom:11", "gen:15", "outerGen:19"], this.describe(e).slice(0, 3));
+    }
+
+    @test
+    func generatorMethodsAndInheritance(): void {
+        let own = this.caught(func(): void { Source().drain(); });
+        this.assertEquals(["boom:11", "Source.items:30", "Source.drain:34"], this.describe(own).slice(0, 3));
+        let inherited = this.caught(func(): void { SubSource().drain(); });
+        this.assertEquals(["boom:11", "Source.items:30", "Source.drain:34"], this.describe(inherited).slice(0, 3));
+    }
+
+    @test
+    func nextAndComprehension(): void {
+        let viaNext = this.caught(func(): void {
+            any g = gen();
+            g.next();
+        });
+        this.assertEquals(["boom:11", "gen:15"], this.describe(viaNext).slice(0, 2));
+        this.assertEquals("<closure>:116", this.describe(viaNext)[2]);
+        let viaComp = this.caught(func(): void {
+            let l = [x for x in gen()];
+        });
+        this.assertEquals("<closure>:121", this.describe(viaComp)[2]);
+    }
+
+    @test
+    func awaitedTask(): void {
+        let e = this.caught(func(): void {
+            await task();
+        });
+        this.assertEquals(["boom:11", "task:25"], this.describe(e).slice(0, 2));
+        this.assertEquals("<closure>:129", this.describe(e)[2]);
+        this.assertEquals("DetachedTraceFramesTest.caught:77", this.describe(e)[3]);
+    }
+
+    @test
+    func topLevelFaultHasOneFrame(): void {
+        this.assertTrue(errors.hasStackTrace(topFault as Error));
+        this.assertEquals(["<top level>:50"], this.describe(topFault));
+        this.assertEquals("  at <top level> (line 50)", (topFault as Error).stackTrace().toString());
+        this.assertEquals(["<top level>:57"], this.describe(topThrow));
+        this.assertEquals([{"function": "<top level>", "line": 57}], errors.frames(topThrow as Error));
+    }
+
+    @test
+    func unthrownErrorHasNoTrace(): void {
+        let fresh = ValueError("fresh");
+        this.assertFalse(errors.hasStackTrace(fresh));
+        this.assertEquals(0, fresh.stackTrace().length());
+    }
+}

@@ -1,0 +1,31 @@
+/**
+ * @title Cross-module precise fault lines
+ * @summary A fault in a multi-line statement of an imported function or an
+ *          inherited method reports the faulting operator's line.
+ */
+import test;
+import precise_fault_lines_donor as donor;
+
+class SubBase extends donor.Base {}
+
+class PreciseFaultLinesCrossModuleTest extends test.Test {
+    func firstLine(func f): int {
+        try {
+            f();
+        } catch (Error e) {
+            return e.stackTrace().frames()[0].line();
+        }
+        return -1;
+    }
+
+    @test
+    func importedFunction(): void {
+        this.assertEquals(5, this.firstLine(func(): any { return donor.ratio(0); }));
+    }
+
+    @test
+    func inheritedMethod(): void {
+        this.assertEquals(13, this.firstLine(func(): any { return SubBase().pick(); }));
+        this.assertEquals(13, this.firstLine(func(): any { return donor.Base().pick(); }));
+    }
+}

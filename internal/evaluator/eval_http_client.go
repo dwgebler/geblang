@@ -346,12 +346,16 @@ func (e *Evaluator) httpRequestWithOptions(call *ast.CallExpression, args []runt
 	if err != nil {
 		return nil, err
 	}
+	phase, err := parseHTTPPhaseTimeouts(options, call.Callee.String(), httpPhaseTimeouts{})
+	if err != nil {
+		return nil, err
+	}
 	client, err = httpClientWithRedirectOptions(client, options, call.Callee.String())
 	if err != nil {
 		return nil, err
 	}
 	applyDefaultUserAgent(req)
-	return doHTTPRequestWithRetries(client, req, httpRetryOptions{maxResponseBytes: maxResponse})
+	return doHTTPRequestWithRetries(client, req, httpRetryOptions{maxResponseBytes: maxResponse, phase: phase})
 }
 
 const (
@@ -456,6 +460,7 @@ type httpRetryOptions struct {
 	retryStatuses    map[int]struct{}
 	hasCustomStatus  bool
 	maxResponseBytes int64
+	phase            httpPhaseTimeouts
 }
 
 func defaultRetryStatuses() map[int]struct{} {
@@ -493,7 +498,7 @@ func doHTTPRequestWithRetries(client *http.Client, req *http.Request, opts httpR
 	resetBody()
 	var lastErr error
 	for attempt := 1; attempt <= attempts; attempt++ {
-		resp, err := client.Do(req)
+		resp, err := doWatchedHTTP(client, req, opts.phase)
 		if err != nil {
 			lastErr = err
 			if attempt < attempts {
@@ -520,21 +525,18 @@ func doHTTPRequestWithRetries(client *http.Client, req *http.Request, opts httpR
 			resetBody()
 			continue
 		}
-		headers := map[string]runtime.DictEntry{}
-		for name, values := range resp.Header {
-			key := runtime.String{Value: name}
-			headers[dictKey(key)] = runtime.DictEntry{Key: key, Value: runtime.String{Value: strings.Join(values, ",")}}
-		}
 		status := runtime.NewInt64(int64(resp.StatusCode))
 		body := runtime.String{Value: string(responseBody)}
-		headerDict := runtime.DictFromEntries(headers, nil)
+		headerDict := receivedHeadersDict(resp.Header)
 		finalURL := req.URL.String()
 		if resp.Request != nil && resp.Request.URL != nil {
 			finalURL = resp.Request.URL.String()
 		}
 		urlVal := runtime.String{Value: finalURL}
 		if httpResponseResultClass != nil {
-			return newResponseInstance(httpResponseResultClass, status, body, headerDict, urlVal), nil
+			response := newResponseInstance(httpResponseResultClass, status, body, headerDict, urlVal)
+			response.Fields["_headerValues"] = rawHeaderValuesDict(resp.Header)
+			return response, nil
 		}
 		entries := map[string]runtime.DictEntry{}
 		putDict(entries, "status", status)
@@ -1090,6 +1092,9 @@ func (e *Evaluator) httpNewClient(call *ast.CallExpression, args []runtime.Value
 			return nil, err
 		}
 		h.maxResponseBytes = maxResponse
+		if h.phase, err = parseHTTPPhaseTimeouts(opts, call.Callee.String(), httpPhaseTimeouts{}); err != nil {
+			return nil, err
+		}
 		if base, ok := dictStringField(opts, "baseUrl"); ok {
 			h.baseURL = base
 		}

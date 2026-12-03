@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"geblang/internal/ast"
 	argbinding "geblang/internal/binding"
+	"geblang/internal/native"
 	"geblang/internal/runtime"
 	"maps"
 	"slices"
@@ -132,6 +133,7 @@ func (c *Compiler) compileStatement(stmt ast.Statement) error {
 			declType = c.expressionStaticType(stmt.Value)
 		}
 		declRef := c.resolvedDeclarationType(stmt.Type)
+		var checkedValue ast.Expression
 		if stmt.Value == nil {
 			c.emitConstant(runtime.Null{}, stmt.Token.Line, stmt.Token.Column)
 		} else {
@@ -147,6 +149,7 @@ func (c *Compiler) compileStatement(stmt ast.Statement) error {
 				return err
 			}
 			c.emitTypedVariableCheck(declRef, value, stmt.Token.Line, stmt.Token.Column)
+			checkedValue = value
 		}
 		// When the declared type has explicit type arguments (e.g. Box<int>), emit
 		// OpSetTypeBindings so the constructed instance carries the declared bindings
@@ -181,14 +184,27 @@ func (c *Compiler) compileStatement(stmt ast.Statement) error {
 		if stmt.Kind == "const" {
 			c.emitAt(OpShallowFreeze, stmt.Token.Line, stmt.Token.Column)
 		}
+		checked := stmt.Type != nil && c.checkedDeclaration(declType, declRef, checkedValue)
+		inferred := stmt.Type == nil && stmt.Kind != "const" && declType != "" && declType != "any"
 		if c.inGlobalScope() {
 			slot := c.globalSlot(stmt.Name.Value)
 			c.globalTypes[stmt.Name.Value] = declType
 			c.globalDeclared[stmt.Name.Value] = declRef
+			c.globalChecked[stmt.Name.Value] = checked
+			c.markGlobalInitialized(stmt.Name.Value)
+			if inferred && !c.letTypeStable(stmt, declType) {
+				c.globalTypes[stmt.Name.Value] = ""
+			}
 			c.emitAt(OpDefineGlobal, stmt.Token.Line, stmt.Token.Column, slot)
 			return nil
 		}
 		c.emitLocalDeclaration(stmt.Name.Value, declType, declRef, stmt.Token.Line, stmt.Token.Column)
+		if checked {
+			c.markLocalChecked(stmt.Name.Value)
+		}
+		if inferred && !c.letTypeStable(stmt, declType) {
+			c.clearLocalType(stmt.Name.Value)
+		}
 		return nil
 	case *ast.DestructuringStatement:
 		return c.compileDestructuringStatement(stmt)
@@ -429,13 +445,19 @@ func (c *Compiler) compileWhileStatement(stmt *ast.WhileStatement) error {
 }
 
 func (c *Compiler) compileDestructuringStatement(stmt *ast.DestructuringStatement) error {
-	if err := c.compileExpression(stmt.Value); err != nil {
+	if stmt.Define {
+		if err := c.compileExpression(stmt.Value); err != nil {
+			return err
+		}
+	} else if err := c.compileDestructuringValue(stmt.Names, stmt.Keys, stmt.IsList, stmt.Value); err != nil {
 		return err
 	}
 	tempSlot := c.allocateLocal()
 	c.emitAt(OpDefineLocal, stmt.Token.Line, stmt.Token.Column, tempSlot)
 	if stmt.IsList {
 		c.emitAt(OpCheckUnpackLen, stmt.Token.Line, stmt.Token.Column, tempSlot, int64(len(stmt.Names)))
+	} else {
+		c.emitAt(OpCheckUnpackDict, stmt.Token.Line, stmt.Token.Column, tempSlot)
 	}
 	for i, name := range stmt.Names {
 		c.emitAt(OpGetLocal, stmt.Token.Line, stmt.Token.Column, tempSlot)
@@ -463,22 +485,76 @@ func (c *Compiler) compileDestructuringStatement(stmt *ast.DestructuringStatemen
 			if c.inGlobalScope() {
 				slot := c.globalSlot(name.Value)
 				c.globalTypes[name.Value] = "any"
+				c.markGlobalInitialized(name.Value)
 				c.emitAt(OpDefineGlobal, stmt.Token.Line, stmt.Token.Column, slot)
 			} else {
 				c.emitLocalDeclaration(name.Value, "any", nil, stmt.Token.Line, stmt.Token.Column)
 			}
 		} else {
-			resolved, ok := c.resolveName(name.Value)
-			if !ok {
-				return fmt.Errorf("unknown bytecode name %s", name.Value)
-			}
-			if resolved.kind == "local" {
-				c.emitAt(OpSetLocal, stmt.Token.Line, stmt.Token.Column, resolved.slot)
-			} else {
-				c.emitAt(OpSetGlobal, stmt.Token.Line, stmt.Token.Column, resolved.slot)
+			if err := c.emitDestructuredStore(name.Value, stmt.Token.Line, stmt.Token.Column); err != nil {
+				return err
 			}
 		}
 	}
+	return nil
+}
+
+// emitDestructuredStore writes the value on top of the stack to an existing binding, leaving the stack as before it was pushed.
+func (c *Compiler) emitDestructuredStore(name string, line, column int) error {
+	resolved, ok := c.resolveName(name)
+	if !ok {
+		return fmt.Errorf("unknown bytecode name %s", name)
+	}
+	c.emitTypedVariableCheck(resolved.declared, nil, line, column)
+	if resolved.kind == "local" {
+		c.emitAt(OpSetLocal, line, column, resolved.slot)
+	} else {
+		c.emitAt(OpSetGlobal, line, column, resolved.slot)
+	}
+	c.emitAt(OpPop, line, column)
+	return nil
+}
+
+// compileDestructuringValue compiles each literal element against its target's declared type, as a plain assignment does.
+func (c *Compiler) compileDestructuringValue(names []*ast.Identifier, keys []string, isList bool, value ast.Expression) error {
+	targets := ast.DestructuringTargetsByElement(names, keys, isList, value)
+	if targets == nil {
+		return c.compileExpression(value)
+	}
+	element := func(expr ast.Expression) error {
+		expected := ""
+		if target, ok := targets[expr]; ok {
+			if resolved, ok := c.resolveName(target.Value); ok && resolved.declared != nil {
+				if expected = c.bytecodeTypeName(resolved.declared); expected == "any" {
+					expected = ""
+				}
+			}
+		}
+		return c.compileExpressionWithExpected(expr, expected)
+	}
+	if list, ok := value.(*ast.ListLiteral); ok {
+		for _, expr := range list.Elements {
+			if err := element(expr); err != nil {
+				return err
+			}
+		}
+		c.emitAt(OpBuildList, list.Token.Line, list.Token.Column, int64(len(list.Elements)))
+		return nil
+	}
+	dict := value.(*ast.DictLiteral)
+	if len(dict.Entries) == 0 {
+		return c.compileExpression(dict)
+	}
+	operands := make([]int64, 0, 1+2*len(dict.Entries))
+	operands = append(operands, int64(len(dict.Entries)))
+	for _, entry := range dict.Entries {
+		if err := element(entry.Value); err != nil {
+			return err
+		}
+		key := runtime.String{Value: entry.Key.(*ast.StringLiteral).Value}
+		operands = append(operands, c.addConstant(key), c.addConstant(runtime.String{Value: native.DictKey(key)}))
+	}
+	c.emitAt(OpBuildDictConstKeys, dict.Token.Line, dict.Token.Column, operands...)
 	return nil
 }
 
@@ -578,7 +654,11 @@ func (c *Compiler) compileForInStatement(stmt *ast.ForStatement) error {
 		c.emitAt(OpSetLocal, stmt.Token.Line, stmt.Token.Column, targetSlots[0])
 		c.emitAt(OpPop, stmt.Token.Line, stmt.Token.Column)
 	} else {
-		operands := append([]int64{valueSlot}, targetSlots...)
+		comprehension := int64(0)
+		if stmt.Comprehension {
+			comprehension = 1
+		}
+		operands := append([]int64{valueSlot, comprehension}, targetSlots...)
 		c.emitAt(OpUnpackList, stmt.Token.Line, stmt.Token.Column, operands...)
 		if loopRef != nil {
 			for _, slot := range targetSlots {
@@ -804,6 +884,7 @@ func (c *Compiler) compileFunctionWithPrologue(stmt *ast.FunctionStatement, name
 		paramDisplayNames = append(paramDisplayNames, param.Name.Value)
 		paramType := c.bytecodeTypeNameForParam(param.Type, allTypeParams)
 		paramSlot := c.defineTypedLocal(param.Name.Value, c.bytecodeTypeName(param.Type), c.parameterDeclaredType(param))
+		c.markParamChecked(param)
 		paramSlots = append(paramSlots, paramSlot)
 		if param.Const {
 			constSlots = append(constSlots, paramSlot)
@@ -841,6 +922,7 @@ func (c *Compiler) compileFunctionWithPrologue(stmt *ast.FunctionStatement, name
 	c.chunk.Functions[index].ParamDisplayNames = paramDisplayNames
 	c.chunk.Functions[index].ParamSlots = paramSlots
 	c.chunk.Functions[index].ParamTypes = paramTypes
+	c.signatureCompiled[index] = true
 	c.chunk.Functions[index].ParamDisplayTypes = paramDisplayTypes
 	c.chunk.Functions[index].ParamDecorators = paramDecorators
 	c.chunk.Functions[index].ReturnType = c.bytecodeReturnType(stmt.ReturnType)
@@ -1287,6 +1369,9 @@ func (c *Compiler) compileDeferStatement(stmt *ast.SimpleStatement) error {
 			return nil
 		}
 	}
+	if native.IsPureBuiltinModule(canonical) && !native.IsKnownBuiltinMember(canonical, name) {
+		return c.compileUnknownBuiltinDefer(stmt, call)
+	}
 	if !isBytecodeCallableModule(canonical) {
 		// Local static (Class.method) or any other module-qualified call the native path can't record: defer via a thunk.
 		return c.compileDeferThunk(stmt, call)
@@ -1344,6 +1429,24 @@ func (c *Compiler) namesLocalClass(name string) bool {
 }
 
 // compileDeferThunk defers a module-qualified / nested-selector / local-static call by freezing the callee value and its arguments at registration time (a closure thunk would instead capture them by execution-time reference).
+// compileUnknownBuiltinDefer evaluates the arguments now and raises the unknown-function error at scope exit, as the evaluator does.
+func (c *Compiler) compileUnknownBuiltinDefer(stmt *ast.SimpleStatement, call *ast.CallExpression) error {
+	line, col := stmt.Token.Line, stmt.Token.Column
+	for _, arg := range call.Arguments {
+		if err := c.compileExpression(arg.Value); err != nil {
+			return err
+		}
+		c.emitAt(OpPop, line, col)
+	}
+	raise := &ast.CallExpression{Token: call.Token, Callee: call.Callee}
+	thunk := &ast.FunctionLiteral{Token: call.Token, Body: &ast.BlockStatement{Token: call.Token, Statements: []ast.Statement{&ast.ExpressionStatement{Token: call.Token, Expression: raise}}}, Inline: true}
+	if err := c.compileExpression(thunk); err != nil {
+		return err
+	}
+	c.emitAt(OpDeferCallableCall, line, col, 0)
+	return nil
+}
+
 func (c *Compiler) compileDeferThunk(stmt *ast.SimpleStatement, call *ast.CallExpression) error {
 	if err := c.compileExpression(call.Callee); err != nil {
 		return err

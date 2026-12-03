@@ -1,0 +1,67 @@
+/**
+ * @title Spread into built-in methods
+ * @summary Methods of strings, lists, dicts, sets, numbers and other built-in
+ * values take list spread only, like native module functions; a dict spread
+ * is rejected whether the method is called directly, as a value or deferred.
+ * User enum methods take dict spread like any Geblang method.
+ */
+import test;
+import builtin_method_spread_donor as donor;
+
+enum Shape {
+    Circle(decimal), Dot;
+
+    func scaled(int factor, int offset = 0): int {
+        return factor + offset;
+    }
+}
+
+class BuiltinMethodSpreadTest extends test.Test {
+    @test
+    func listSpreadFillsPositions(): void {
+        this.assertEquals([0, 3], [0].push(...[3]));
+        this.assertEquals("007", "7".padStart(...[3, "0"]));
+        this.assertTrue({1, 2}.contains(...[2]));
+    }
+
+    @test
+    func dictSpreadIsRejected(): void {
+        dict<string, any> opts = {"value": 3};
+        this.assertThrowsOf(func(): void { [0].push(...opts); }, "RuntimeError", "spread argument must be a list");
+        this.assertThrowsOf(func(): void { "abc".contains(...opts); }, "RuntimeError", "spread argument must be a list");
+        this.assertThrowsOf(func(): void { {"a": 1}.get(...{"key": "a"}); }, "RuntimeError", "spread argument must be a list");
+        this.assertThrowsOf(func(): void { (5).clamp(...{"min": 1, "max": 3}); }, "RuntimeError", "spread argument must be a list");
+        this.assertThrowsOf(func(): void { Shape.Circle(...{"value": 1.0}); }, "RuntimeError", "spread argument must be a list");
+    }
+
+    @test
+    func nonListSpreadIsRejected(): void {
+        any five = 5;
+        this.assertThrowsOf(func(): void { [0].push(...five); }, "RuntimeError", "spread argument must be a list");
+    }
+
+    @test
+    func namedArgumentsDoNotMixWithSpread(): void {
+        this.assertThrowsOf(func(): void { "7".padStart(...[3], pad: "0"); }, "RuntimeError", "named arguments are only supported for Geblang functions and methods");
+    }
+
+    @test
+    func methodValuesAndDefersFollowTheSameRule(): void {
+        list<int> xs = [0];
+        let push = xs.push;
+        this.assertThrowsOf(func(): void { push(...{"value": 3}); }, "RuntimeError", "spread argument must be a list");
+        push(...[4]);
+        this.assertEquals([0, 4], xs);
+        this.assertThrowsOf(func(): void {
+            list<int> ys = [0];
+            defer ys.push(...{"value": 3});
+        }, "RuntimeError", "spread argument must be a list");
+    }
+
+    @test
+    func enumMethodsTakeDictSpread(): void {
+        this.assertEquals(2, Shape.Dot.scaled(...{"factor": 2, "junk": 1}));
+        this.assertEquals(3, Shape.Dot.scaled(offset: 1, ...{"factor": 2}));
+        this.assertEquals("t4", donor.Tone.High.shade(...{"amount": 4, "junk": 1}));
+    }
+}

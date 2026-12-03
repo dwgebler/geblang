@@ -9,12 +9,12 @@ import (
 )
 
 type BindingManifest struct {
-	Module    string                    `yaml:"module"`
-	Library   string                    `yaml:"library"`
-	Doc       string                    `yaml:"doc"`
-	Structs   map[string]BindingStruct  `yaml:"structs"`
-	Functions []BindingFunction         `yaml:"functions"`
-	Constants []BindingConstant         `yaml:"constants"`
+	Module    string                   `yaml:"module"`
+	Library   string                   `yaml:"library"`
+	Doc       string                   `yaml:"doc"`
+	Structs   map[string]BindingStruct `yaml:"structs"`
+	Functions []BindingFunction        `yaml:"functions"`
+	Constants []BindingConstant        `yaml:"constants"`
 }
 
 type BindingStruct struct {

@@ -16,7 +16,7 @@ import (
 
 const (
 	Magic   = "GEBBC"
-	Version = uint16(146)
+	Version = uint16(150)
 )
 
 // Spread-call per-argument metadata: a named arg carries its name constant index, others use these sentinels.
@@ -66,6 +66,7 @@ const (
 	OpSlice
 	OpIterInit
 	OpIterNext
+	// OpUnpackList {valueSlot, comprehension 0/1, targetSlots...}
 	OpUnpackList
 	OpBuildRange
 	OpExit
@@ -305,7 +306,7 @@ const (
 	OpNativeValue
 	// OpFreezeLocal freezes a local slot's value (const-parameter prologue).
 	OpFreezeLocal
-	// OpCheckUnpackLen errors when a list is too short to destructure.
+	// OpCheckUnpackLen errors when a value is not a list or is too short to destructure.
 	// Operands: [tempSlot, expectedCount].
 	OpCheckUnpackLen
 	// OpContains implements the `in` operator: pops container then needle,
@@ -389,6 +390,18 @@ const (
 	OpCallImported
 	// OpLoadErrorClass {nameIndex} pushes the named built-in error class as a value.
 	OpLoadErrorClass
+	// OpGetImportedMember {nameIndex} is OpGetField on an import alias receiving a call; an exported class is linked per site.
+	OpGetImportedMember
+	// OpCallImportedStatic {nameIndex, argc} is OpMethodCall on OpGetImportedMember's result; a lone plain static of an imported class enters it directly.
+	OpCallImportedStatic
+	// OpCheckUnpackDict {tempSlot} errors when a value is not a dict to destructure.
+	OpCheckUnpackDict
+	// OpCheckInvokable {[memberIndex]} rejects a non-callable callee on the stack top, or that import alias's member, before its arguments run.
+	OpCheckInvokable
+	// OpDictSpread pops a spread source and merges it into the dict literal beneath it.
+	OpDictSpread
+	// OpSetSpread pops a spread source (set or list) and merges it into the set literal beneath it.
+	OpSetSpread
 )
 
 // Method IDs carried by OpPrimMethod.

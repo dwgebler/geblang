@@ -1,0 +1,52 @@
+module caught_trace_callers_donor;
+
+func labels(Error e): list<string> {
+    return e.stackTrace().frames().map(func(any f): string { return f.function(); });
+}
+
+export func catchHere(): list<string> {
+    any z = 0;
+    try {
+        let q = 1 / z;
+    } catch (Error e) {
+        return labels(e);
+    }
+    return [];
+}
+
+export func viaHelper(): list<string> {
+    return catchHere();
+}
+
+export class Catcher {
+    list<string> built = [];
+
+    func Catcher() {
+        any z = 0;
+        try {
+            let q = 1 / z;
+        } catch (Error e) {
+            this.built = labels(e);
+        }
+    }
+
+    func method(): list<string> {
+        any z = 0;
+        try {
+            let q = 1 / z;
+        } catch (Error e) {
+            return labels(e);
+        }
+        return [];
+    }
+
+    static func make(): list<string> {
+        any z = 0;
+        try {
+            let q = 1 / z;
+        } catch (Error e) {
+            return labels(e);
+        }
+        return [];
+    }
+}

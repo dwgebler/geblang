@@ -218,6 +218,28 @@ for (key, value in data.items()) {
 bind every name as a constant: reassigning one is a compile error, as for a
 plain `const`, and a list, dict, set or object value is frozen the same way.
 
+Destructuring into existing variables (`[a, b] = pair;`, `a, b = 1, 2;`,
+`{name} = person;`) checks each value against the variable's declared type,
+exactly like a plain assignment: a mismatch raises `TypeError` (and is a
+`geblang check` error when the element type is statically known). An integer
+literal written directly in the right-hand side widens to a `float` or
+`decimal` target as it does in a plain assignment (`a, f = 1, 2;` stores
+`2.0f` in a `float f`); an `int` value from anywhere else is not converted. A
+key missing from a dict assigns `null`, so it fails for a non-nullable target.
+The values are assigned left to right, so targets before a failing one keep
+their new values. A list shorter than the target list raises `RuntimeError`
+before anything is assigned; extra elements are ignored. Used as an
+expression, `[a, b] = pair` evaluates to the right-hand list.
+
+List destructuring (`[a, b]`, `a, b`, `let a, b`) accepts only a `list` and
+dict destructuring (`{name}`) only a `dict`. Any other value, including a
+string, set, bytes, generator or an object with `__index`, raises
+`RuntimeError` (`cannot list-destructure string`, `cannot dict-destructure
+int`). A loop or comprehension binder list (`for (k, v in xs)`, `[k for k, v
+in xs]`) needs each element to be a list of exactly that many items, otherwise
+it raises `RuntimeError` (`cannot destructure int into 2 loop variables`, or
+`comprehension variables` in a comprehension).
+
 At the top level of a file, names bound by a destructuring declaration are
 globals like any `let` or `const`: a function, method or closure written
 earlier in the file may refer to them, and calling it before the destructuring

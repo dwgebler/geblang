@@ -1,0 +1,57 @@
+/**
+ * @title Collection writes do not widen ints
+ * @summary An int written into a float or decimal element, key or value
+ *          slot is rejected by the write barrier; `geblang check`
+ *          rejects the literal form of the same writes.
+ */
+import test;
+
+class CollectionWriteIntLiteralTest extends test.Test {
+    func rejected(func write): string {
+        try {
+            write();
+        } catch (TypeError e) {
+            return e.message;
+        }
+        return "accepted";
+    }
+
+    @test
+    func intIntoFloatElementsRejected(): void {
+        any two = 2;
+        list<float> f = [];
+        this.assertEquals("cannot push int to list<float>", this.rejected(func() { f.push(two); }));
+        this.assertEquals("cannot insert int to list<float>", this.rejected(func() { f.insert(0, two); }));
+        this.assertEquals("cannot fill list<float> with int", this.rejected(func() { f.fill(two, 1); }));
+        any ints = [1];
+        this.assertEquals("cannot extend list<float> with int at index 0", this.rejected(func() { f.extend(ints); }));
+        list<decimal> d = [];
+        this.assertEquals("cannot push int to list<decimal>", this.rejected(func() { d.push(two); }));
+        list<?float> nf = [];
+        this.assertEquals("cannot push int to list<?float>", this.rejected(func() { nf.push(two); }));
+        set<float> s = {};
+        this.assertEquals("cannot add int to set<float>", this.rejected(func() { s.add(two); }));
+        dict<string, float> dv = {};
+        this.assertEquals("cannot assign int to dict<string, float>", this.rejected(func() { dv.set("a", two); }));
+        dict<float, int> dk = {};
+        this.assertEquals("cannot use int key in dict<float, int>", this.rejected(func() { dk.set(two, 1); }));
+        this.assertEquals(0, f.length());
+    }
+
+    @test
+    func matchingWritesAccepted(): void {
+        list<float> f = [];
+        f.push(2.0f);
+        f.extend([3.5f]);
+        list<int | float> mixed = [];
+        mixed.push(1);
+        mixed.push(1.5f);
+        list<decimal> d = [];
+        d.push(2.5);
+        float scalar = 2;
+        this.assertEquals(2, f.length());
+        this.assertEquals(2, mixed.length());
+        this.assertEquals(1, d.length());
+        this.assertEquals(2.0f, scalar);
+    }
+}

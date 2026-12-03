@@ -1,0 +1,17 @@
+module comprehension_frames_donor;
+
+export func boom(int x): int {
+    throw ValueError("donor boom ${x}");
+}
+
+export func squares(list<int> xs): list<int> {
+    return [boom(x) for x in xs];
+}
+
+export class Grid {
+    list<int> cells = [4];
+
+    func keyed(): dict<int, int> {
+        return {c: boom(c) for c in this.cells};
+    }
+}

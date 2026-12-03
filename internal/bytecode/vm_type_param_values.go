@@ -28,6 +28,8 @@ func parsedBindingRef(bound string) *ast.TypeRef {
 // execRareOp runs opcodes kept out of the dispatch loop so they do not grow its hot path.
 func (vm *VM) execRareOp(instruction Instruction) error {
 	switch instruction.Op {
+	case OpDisplayString, OpPrint, OpPrintln:
+		return vm.execDisplayOp(instruction)
 	case OpLoadInterface:
 		return vm.loadInterface(instruction)
 	case OpLoadTypeParam:

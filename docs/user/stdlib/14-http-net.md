@@ -33,6 +33,27 @@ with `timeoutMs` / `maxResponseBytes` on `requestWithOptions`,
 `http.newClient` or `Client.request`; `0` removes the limit. For larger or
 open-ended bodies use `requestStream`.
 
+`timeoutMs` caps the whole request. Two finer limits are off by default and
+apply under that cap:
+
+- `connectTimeoutMs` bounds getting a connection: DNS lookup, TCP connect and
+  the TLS handshake (a pooled keep-alive connection is ready at once).
+- `readTimeoutMs` bounds waiting for the server: from sending the request to
+  receiving the response headers, then each wait for more body data. It is an
+  idle limit, so a slow but steady body never trips it.
+
+Both raise `TimeoutError` with a message naming the option, for example
+`http readTimeoutMs (2s) exceeded awaiting response headers from
+api.example.com`. They are accepted by `requestWithOptions`, `requestStream`,
+`http.newClient` (as client defaults) and `Client.request` /
+`Client.requestAsync` (overriding the client's defaults for that call; `0`
+turns one off).
+
+```gb
+let client = http.newClient({"connectTimeoutMs": 2000, "readTimeoutMs": 5000});
+let r = client.request({"url": "https://api.example.com/report", "readTimeoutMs": 30000});
+```
+
 ### The Response object
 
 Client calls (`get`, `post`, `postJson`, `request`, the request builder's
@@ -49,6 +70,7 @@ r.bytes();          # body as raw bytes
 r.json();           # body parsed as JSON
 r.body();           # the raw body value, untyped (same as r["body"])
 r.header("ETag");   # first value of a header, or null
+r.headerValues("Set-Cookie");   # every value of a header, as list<string>
 r.headers();        # all response headers
 r.url();            # the final URL after any redirects (empty for non-request responses)
 
@@ -101,6 +123,28 @@ reported on the Response instead, so one bad request does not abort the batch:
 r.isError();   # true only for a transport-level failure
 r.error();     # the failure message, or null when isError() is false
 ```
+
+#### Repeated headers
+
+A header the server sends more than once appears once in `headers()`, under
+its canonical name. Its values are joined with `,` (as HTTP allows), except
+`Set-Cookie`, which cannot be joined: one cookie is a string and several are a
+`list<string>` with one entry per cookie. `header(name)` returns the first
+`Set-Cookie` line, or the joined value of any other header, as before.
+`headerValues(name)` returns every value exactly as received, in order, and an
+empty list when the header is absent:
+
+```gb
+let r = http.get("https://example.com/login");
+r.headers()["Set-Cookie"];      # ["sid=1; Path=/; HttpOnly", "theme=dark"]
+r.header("Set-Cookie");         # "sid=1; Path=/; HttpOnly"
+r.headerValues("set-cookie");   # ["sid=1; Path=/; HttpOnly", "theme=dark"]
+```
+
+The same convention applies to `StreamResponse.headers()` /
+`headerValues(name)` and to the request headers a server handler receives
+(below), where several `Cookie` headers are joined with `; ` so cookie lookups
+see them all.
 
 The `Response` is also index-compatible with the plain dict shape used in
 earlier versions, so existing code keeps working:
@@ -272,12 +316,15 @@ line-by-line as data arrives. This is the client-side analog of server-sent
 events: long-polling feeds, chunked logs, and LLM token streams. The 64 MiB
 response cap does not apply, and the default 30 second timeout covers only
 connecting and receiving the response headers, so a stream can stay open.
+Set `readTimeoutMs` to make `read()` raise `TimeoutError` when the server
+goes quiet for longer than that.
 
 | Method | Description |
 |--------|-------------|
 | `read()` | The next line of the body (trailing newline stripped), or `null` at end of stream. |
 | `status()` | The HTTP status code. |
-| `headers()` | The response headers as a `dict<string, string>`. |
+| `headers()` | The response headers as a dict; repeated headers follow the convention in [Repeated headers](#repeated-headers). |
+| `headerValues(name)` | Every value of the named header as a `list<string>`. |
 | `done()` | `true` once the stream has been fully read or closed. |
 | `close()` | Closes the underlying connection (call it when you stop early). |
 
@@ -314,6 +361,8 @@ shape the underlying connection pool and cookie behaviour:
 | Key            | Type                          | Default | Meaning |
 |----------------|-------------------------------|---------|---------|
 | `timeoutMs`    | int                           | `30000` | Per-request deadline (entire request lifecycle); `0` for none |
+| `connectTimeoutMs` | int | `0` (off) | Limit on DNS + connect + TLS handshake; raises `TimeoutError` |
+| `readTimeoutMs` | int | `0` (off) | Limit on waiting for response headers and on each wait for body data; raises `TimeoutError` |
 | `followRedirects` | bool | `true` | Follow redirects; `false` returns the first redirect response |
 | `maxResponseBytes` | int                       | `67108864` | Largest response body accepted; larger raises `IOError`. `0` for no limit |
 | `baseUrl`      | string                        | none    | Prefix for relative URLs passed to `client.get(...)` etc. |
@@ -331,6 +380,8 @@ timeouts in addition to the standard `method`, `url`, `body`, and `headers`:
 | Key                  | Type      | Default                | Meaning |
 |----------------------|-----------|------------------------|---------|
 | `timeoutMs`          | int       | client default         | Overrides the per-request timeout for this call |
+| `connectTimeoutMs`   | int       | client default         | Overrides the connect limit for this call; `0` turns it off |
+| `readTimeoutMs`      | int       | client default         | Overrides the read limit for this call; `0` turns it off |
 | `followRedirects` | bool | client default | Overrides redirect handling for this call |
 | `maxResponseBytes`   | int       | client default         | Overrides the response size cap for this call; `0` for no limit |
 | `retries`            | int       | `1` (no retry)         | Total attempts including the first |
@@ -722,6 +773,17 @@ let id = http.listen(":8080", func(Request req): Response {
 });
 ```
 
+Outside a handler, `http.Request(dict)` builds a `Request` from a request dict
+(the same keys as above), which is handy for testing a handler directly. The
+other exported classes (`http.Response`, `re.Pattern`, `process.Result`, ...)
+are called the same way, directly, through `from http import Request`, or as a
+stored value:
+
+```gb
+let req = http.Request({"method": "POST", "path": "/items", "headers": {"X-Id": "7"}});
+io.println(req.method + " " + req.header("X-Id"));   # POST 7
+```
+
 `Request` accessors, read inside a handler where `req` is the incoming request:
 
 | Accessor | Result |
@@ -734,7 +796,8 @@ let id = http.listen(":8080", func(Request req): Response {
 | `req.host()` | request host |
 | `req.clientIp()` | client IP (no port) |
 | `req.clientCert()` | ?dict: verified client cert (mTLS), or null |
-| `req.header("Accept")` | ?string, first value |
+| `req.header("Accept")` | ?string, the header value (repeated headers joined) |
+| `req.headerValues("Accept")` | list<string>: every value of the header, as received |
 | `req.isJson()` | Content-Type is JSON |
 | `req.text()` | body as a string |
 | `req.json()` | body parsed as JSON |
@@ -752,6 +815,34 @@ Server Response builders all return a `Response` (the same object the
 client returns, with the `status()` / `ok()` / status-predicate methods):
 `http.response(body, status=200)`, `http.jsonResponse(payload, status=200)`,
 and `http.redirect(url, status=302)`.
+
+Response header names are case-insensitive and stored once, spelled the way
+they were most recently set: `withHeader("X-Request-ID", id)` stores
+`"X-Request-ID"`, and a later `withHeader("x-request-id", id2)` replaces it
+and stores `"x-request-id"`. `withHeader(name, value)` returns a copy with
+that header replaced whatever casing it was set with before, so `headers()`
+and `toDict()` carry a single entry. Header dicts passed to `http.response`
+are collapsed the same way; when two keys differ only in case, the later one
+wins, with its spelling. `header(name)` looks a header up by any casing.
+`web.withHeader` on a dict response also replaces any differently-cased
+entry. The `http.Headers` object and headers received over the network use
+Go's canonical form (`"X-Request-Id"`).
+
+`Set-Cookie` is the exception to replacement: `withHeader("Set-Cookie", value)`
+(and `web.withHeader`) adds the cookie to those already set, dropping only an
+earlier cookie with the same name, and each cookie is written to the client as
+its own `Set-Cookie` line. Once a response carries several cookies, `headers()`
+holds them as a `list<string>`; a header dict passed to `http.response` may
+also give any header a `list<string>` to send it more than once.
+`headerValues(name)` returns every value of a header.
+
+```gb
+let r = http.response("ok")
+    .withHeader("Set-Cookie", "sid=1; Path=/; HttpOnly")
+    .withHeader("Set-Cookie", "theme=dark");
+r.headers();                    # {"Set-Cookie": ["sid=1; Path=/; HttpOnly", "theme=dark"]}
+r.headerValues("Set-Cookie");   # both lines
+```
 
 `http.jsonResponse` and `http.postJson` encode their payload exactly as
 `json.stringify` does (1.41.3), so a class instance (or a list or dict of

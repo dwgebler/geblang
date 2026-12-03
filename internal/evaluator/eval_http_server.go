@@ -633,11 +633,6 @@ func cleanRequestPath(p string) string {
 }
 
 func httpRequestEntries(request *http.Request, body []byte) map[string]runtime.DictEntry {
-	headers := map[string]runtime.DictEntry{}
-	for name, values := range request.Header {
-		key := runtime.String{Value: name}
-		headers[dictKey(key)] = runtime.DictEntry{Key: key, Value: runtime.String{Value: strings.Join(values, ",")}}
-	}
 	entries := map[string]runtime.DictEntry{}
 	put := func(key string, value runtime.Value) {
 		keyValue := runtime.String{Value: key}
@@ -648,7 +643,7 @@ func httpRequestEntries(request *http.Request, body []byte) map[string]runtime.D
 	put("query", runtime.String{Value: request.URL.RawQuery})
 	put("remoteAddr", runtime.String{Value: request.RemoteAddr})
 	put("body", runtime.String{Value: string(body)})
-	put("headers", runtime.DictFromEntries(headers, nil))
+	put("headers", receivedHeadersDict(request.Header))
 	return entries
 }
 
@@ -1223,6 +1218,7 @@ func (e *Evaluator) httpRequestArgument(handler runtime.Function, request *http.
 	fields["scheme"] = runtime.String{Value: scheme}
 	fields["host"] = runtime.String{Value: host}
 	fields["clientIp"] = runtime.String{Value: clientIP}
+	fields["_headerValues"] = rawHeaderValuesDict(request.Header)
 	if request.TLS != nil && len(request.TLS.PeerCertificates) > 0 {
 		fields["_clientCert"] = clientCertDict(request.TLS.PeerCertificates[0])
 	}

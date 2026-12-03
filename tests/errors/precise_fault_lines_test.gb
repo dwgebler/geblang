@@ -1,0 +1,136 @@
+/**
+ * @title Precise fault lines
+ * @summary A runtime fault inside a multi-line statement reports the line of
+ *          the faulting operator or sub-expression, not the statement's first
+ *          line.
+ */
+import test;
+
+func g(int a, int b): int {
+    return a + b;
+}
+
+func divide(any z): any {
+    return 1 +
+        10 / z;
+}
+
+func callArgs(any z): int {
+    return g(
+        1,
+        10 // z
+    );
+}
+
+func compBody(any z): any {
+    return [
+        x / z
+        for x in [1]
+    ];
+}
+
+func compSource(any v): any {
+    return [
+        x
+        for x in
+            v
+    ];
+}
+
+class Chain {
+    func self(): Chain {
+        return this;
+    }
+
+    func boom(): Chain {
+        throw ValueError("chain");
+    }
+}
+
+class Lister {
+    any items = [1];
+
+    func pick(): any {
+        return 1 +
+            this.items[7];
+    }
+}
+
+class SubLister extends Lister {}
+
+class Builder {
+    any total;
+
+    func Builder(any z) {
+        this.total = 1 +
+            10 / z;
+    }
+}
+
+func chained(): any {
+    return Chain()
+        .self()
+        .boom();
+}
+
+class PreciseFaultLinesTest extends test.Test {
+    func lineOf(func f, int frame): int {
+        try {
+            f();
+        } catch (Error e) {
+            return e.stackTrace().frames()[frame].line();
+        }
+        return -1;
+    }
+
+    @test
+    func binaryOperatorLine(): void {
+        this.assertEquals(15, this.lineOf(func(): any { return divide(0); }, 0));
+    }
+
+    @test
+    func argumentOnLaterLine(): void {
+        this.assertEquals(21, this.lineOf(func(): any { return callArgs(0); }, 0));
+    }
+
+    @test
+    func comprehensionParts(): void {
+        this.assertEquals(27, this.lineOf(func(): any { return compBody(0); }, 0));
+        this.assertEquals(35, this.lineOf(func(): any { return compSource(5); }, 0));
+    }
+
+    @test
+    func chainedCallLine(): void {
+        this.assertEquals(73, this.lineOf(func(): any { return chained(); }, 1));
+    }
+
+    @test
+    func ownAndInheritedMethod(): void {
+        this.assertEquals(55, this.lineOf(func(): any { return Lister().pick(); }, 0));
+        this.assertEquals(55, this.lineOf(func(): any { return SubLister().pick(); }, 0));
+    }
+
+    @test
+    func constructorLine(): void {
+        this.assertEquals(66, this.lineOf(func(): any { return Builder(0); }, 0));
+    }
+
+    @test
+    func closureAndMessage(): void {
+        any z = 0;
+        let f = func(): any {
+            return [1].map(func(int x): any {
+                return x +
+                    x / z;
+            });
+        };
+        this.assertEquals(124, this.lineOf(f, 0));
+        string text = "";
+        try {
+            divide(0);
+        } catch (Error e) {
+            text = e.stackTrace().toString();
+        }
+        this.assertTrue(text.contains("at divide (line 15)"));
+    }
+}

@@ -1,0 +1,80 @@
+/**
+ * @title Conditional and ?? values written to typed targets
+ * @summary geblang check verifies each branch of a reassignment or argument
+ * like a declaration; branches that fit pass on both runtimes.
+ */
+import test;
+
+type IntOrString = int|string;
+
+class Box {
+    ?string tag = null;
+    string name = "n";
+
+    func put(string s): string {
+        return s;
+    }
+}
+
+class SubBox extends Box {}
+
+func label(string s): string {
+    return s;
+}
+
+func reassign(bool yes, ?string maybe): string {
+    string s = "a";
+    s = yes ? "b" : "c";
+    s = maybe ?? s;
+    return s;
+}
+
+func intoUnion(bool yes): IntOrString {
+    IntOrString u = "u";
+    u = yes ? 2 : "z";
+    return u;
+}
+
+func intoNullable(bool yes): ?string {
+    ?string n = "n";
+    n = yes ? null : "k";
+    return n;
+}
+
+func widened(bool yes): decimal {
+    decimal d = 0.5;
+    d = yes ? 1 : 2.5;
+    return d;
+}
+
+func intoInferred(bool yes): string {
+    let s = "a";
+    s = yes ? "y" : "z";
+    return s;
+}
+
+class BranchWritesTest extends test.Test {
+    @test
+    func reassignmentsTakeTheChosenBranch(): void {
+        this.assertEquals("b", reassign(true, null));
+        this.assertEquals("m", reassign(false, "m"));
+        this.assertEquals(2, intoUnion(true));
+        this.assertEquals("z", intoUnion(false));
+        this.assertEquals(null, intoNullable(true));
+        this.assertEquals("k", intoNullable(false));
+        this.assertEquals(1, widened(true));
+        this.assertEquals("z", intoInferred(false));
+    }
+
+    @test
+    func fieldsAndArgumentsTakeTheChosenBranch(): void {
+        bool yes = label("on") == "on";
+        SubBox b = SubBox();
+        b.tag ??= yes ? "t" : "u";
+        b.name = yes ? "x" : "y";
+        this.assertEquals("t", b.tag);
+        this.assertEquals("x", b.name);
+        this.assertEquals("p", b.put(yes ? "p" : "q"));
+        this.assertEquals("l", label(b.tag == null ? "k" : "l"));
+    }
+}

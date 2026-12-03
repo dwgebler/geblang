@@ -1,0 +1,8 @@
+module index_writes_donor;
+
+export list<string> names = ["a"];
+export dict<string, int> counts = {};
+
+export class Base {
+    list<string> tags = ["t"];
+}

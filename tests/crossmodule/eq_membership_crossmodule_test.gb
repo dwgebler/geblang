@@ -1,0 +1,45 @@
+/**
+ * @title List membership uses an imported class's __eq
+ * @summary `contains`, `indexOf`, `lastIndexOf`, `remove`, `unique`, `in` and
+ * `collections.contains` call `__eq` on an instance of a class imported from
+ * another module, and on a local subclass that inherits it; an error thrown by
+ * `__eq` reaches the caller.
+ */
+import test;
+import collections;
+import eq_membership_donor as d;
+
+class Sale extends d.Price {
+    func Sale(int pence, int noise = 0) {
+        parent(pence, noise);
+    }
+}
+
+class EqMembershipCrossModuleTest extends test.Test {
+    @test
+    func membershipUsesImportedEq(): void {
+        list<any> prices = [d.Price(100, 1), Sale(250, 1), d.Price(100, 2)];
+        this.assertTrue(prices.contains(d.Price(100, 9)));
+        this.assertEquals(1, prices.indexOf(Sale(250, 9)));
+        this.assertEquals(2, prices.lastIndexOf(d.Price(100, 9)));
+        this.assertTrue(d.Price(250, 9) in prices);
+        this.assertTrue(collections.contains(prices, Sale(100)));
+        this.assertTrue(d.listed(prices, Sale(250)));
+        this.assertEquals(2, prices.unique().length());
+        this.assertEquals(2, prices.copy().remove(d.Price(250)).length());
+    }
+
+    @test
+    func eqErrorReachesCaller(): void {
+        list<any> prices = [Sale(-1)];
+        this.assertThrowsOf(func(): void {
+            prices.contains(d.Price(1));
+        }, "ValueError", "cannot compare a negative price");
+        this.assertThrowsOf(func(): void {
+            prices.indexOf(d.Price(1));
+        }, "ValueError", "cannot compare a negative price");
+        this.assertThrowsOf(func(): void {
+            d.listed(prices, d.Price(1));
+        }, "ValueError", "cannot compare a negative price");
+    }
+}

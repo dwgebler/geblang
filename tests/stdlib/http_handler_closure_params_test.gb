@@ -1,0 +1,40 @@
+/**
+ * @title Server handlers that capture variables
+ * @summary A handler closure that captures local variables still receives a
+ *          Request object when its first parameter is typed Request, and the
+ *          request dict otherwise, including a closure built in another module.
+ */
+import test;
+import http;
+import http_handler_closure_donor as donor;
+
+class HttpHandlerClosureParamsTest extends test.Test {
+    func fetch(callable handler, string path): string {
+        let s = http.listen("127.0.0.1:0", handler);
+        let r = http.get("http://" + http.serverAddr(s) + path);
+        http.close(s);
+        return "${r.status()} ${r.text()}";
+    }
+
+    @test
+    func capturingRequestHandler(): void {
+        string prefix = "seen:";
+        list<string> tags = ["a", "b"];
+        this.assertEquals("200 seen:/x:2", this.fetch(func(Request q): Response {
+            return http.response(prefix + q.path + ":" + (tags.length() as string));
+        }, "/x"));
+    }
+
+    @test
+    func capturingDictHandler(): void {
+        string prefix = "dict:";
+        this.assertEquals("200 dict:/y", this.fetch(func(dict<string, any> q): dict<string, any> {
+            return {"status": 200, "body": prefix + (q["path"] as string)};
+        }, "/y"));
+    }
+
+    @test
+    func capturingHandlerFromAnotherModule(): void {
+        this.assertEquals("200 mod:/z", this.fetch(donor.prefixedHandler("mod:"), "/z"));
+    }
+}

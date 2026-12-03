@@ -1,0 +1,37 @@
+/**
+ * @title Errors caught in an imported module keep the importer's callers
+ * @summary An error caught inside an imported function, method, static method
+ * or constructor lists the importing code's frames up to the top level, however
+ * the callee is named.
+ */
+import test;
+import caught_trace_callers_donor as donor;
+from caught_trace_callers_donor import catchHere, Catcher;
+
+func through(): list<string> {
+    return donor.catchHere();
+}
+
+class CaughtTraceCallersTest extends test.Test {
+    @test
+    func functions(): void {
+        this.assertEquals(["catchHere", "CaughtTraceCallersTest.functions", "<top level>"], donor.catchHere());
+        this.assertEquals(["catchHere", "viaHelper", "CaughtTraceCallersTest.functions", "<top level>"], donor.viaHelper());
+        this.assertEquals(["catchHere", "through", "CaughtTraceCallersTest.functions", "<top level>"], through());
+    }
+
+    @test
+    func fromImportAndValues(): void {
+        this.assertEquals(["catchHere", "CaughtTraceCallersTest.fromImportAndValues", "<top level>"], catchHere());
+        let value = donor.catchHere;
+        this.assertEquals(["catchHere", "CaughtTraceCallersTest.fromImportAndValues", "<top level>"], value());
+    }
+
+    @test
+    func classMembers(): void {
+        this.assertEquals(["Catcher.Catcher", "CaughtTraceCallersTest.classMembers", "<top level>"], donor.Catcher().built);
+        this.assertEquals(["Catcher.method", "CaughtTraceCallersTest.classMembers", "<top level>"], donor.Catcher().method());
+        this.assertEquals(["Catcher.make", "CaughtTraceCallersTest.classMembers", "<top level>"], donor.Catcher.make());
+        this.assertEquals(["Catcher.make", "CaughtTraceCallersTest.classMembers", "<top level>"], Catcher.make());
+    }
+}

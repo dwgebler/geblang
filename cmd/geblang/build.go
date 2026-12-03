@@ -174,7 +174,8 @@ func runBuild(args []string) {
 	var pending []pendingChunk
 	zipPaths := map[string]string{}
 
-	for canonical, absPath := range allModules {
+	for _, canonical := range buildModuleOrder(allModules, entry) {
+		absPath := allModules[canonical]
 		src, err := os.ReadFile(absPath)
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "geblang build: read %s: %v\n", absPath, err)
@@ -862,4 +863,19 @@ func reportBuildCompileError(canonical string, err error) {
 	}
 	fmt.Fprintf(os.Stderr, "geblang build: module %s: %v\n", canonical, err)
 	os.Exit(1)
+}
+
+// buildModuleOrder puts the entry first so a broken import is reported as run reports it, then sorts the rest for reproducible builds.
+func buildModuleOrder(all map[string]string, entry string) []string {
+	order := make([]string, 0, len(all))
+	for canonical := range all {
+		if canonical != entry {
+			order = append(order, canonical)
+		}
+	}
+	sort.Strings(order)
+	if _, ok := all[entry]; ok {
+		order = append([]string{entry}, order...)
+	}
+	return order
 }

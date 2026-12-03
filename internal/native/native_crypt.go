@@ -14,6 +14,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"geblang/internal/runtime"
+	"hash"
 	"hash/crc32"
 	"strconv"
 	"strings"
@@ -99,6 +100,20 @@ func registerCrypt(r *Registry) {
 		mac := hmac.New(sha256.New, key)
 		_, _ = mac.Write(msg)
 		return runtime.Bytes{Value: mac.Sum(nil)}, nil
+	})
+	r.Register("crypt", "hmac", func(args []runtime.Value) (runtime.Value, error) {
+		sum, err := hmacWithAlgorithm(args, "crypt.hmac")
+		if err != nil {
+			return nil, err
+		}
+		return runtime.String{Value: hex.EncodeToString(sum)}, nil
+	})
+	r.Register("crypt", "hmacBytes", func(args []runtime.Value) (runtime.Value, error) {
+		sum, err := hmacWithAlgorithm(args, "crypt.hmacBytes")
+		if err != nil {
+			return nil, err
+		}
+		return runtime.Bytes{Value: sum}, nil
 	})
 	r.Register("crypt", "bcryptHash", func(args []runtime.Value) (runtime.Value, error) {
 		if len(args) != 1 && len(args) != 2 {
@@ -726,8 +741,34 @@ func singleHashInput(args []runtime.Value, label string) ([]byte, error) {
 	return nil, fmt.Errorf("%s expects a string or bytes argument", label)
 }
 
-// hmacInputs accepts (key, message) pairs where either side may be
-// string or bytes. Used by hmacSha256 + hmacSha256Bytes.
+var hmacAlgorithms = map[string]func() hash.Hash{
+	"sha1":   sha1.New,
+	"sha256": sha256.New,
+	"sha384": sha512.New384,
+	"sha512": sha512.New,
+}
+
+func hmacWithAlgorithm(args []runtime.Value, label string) ([]byte, error) {
+	if len(args) != 3 {
+		return nil, fmt.Errorf("%s expects algorithm, secret and message", label)
+	}
+	name, ok := args[0].(runtime.String)
+	if !ok {
+		return nil, fmt.Errorf("%s algorithm must be a string", label)
+	}
+	newHash, ok := hmacAlgorithms[strings.ToLower(name.Value)]
+	if !ok {
+		return nil, fmt.Errorf("%s: unsupported algorithm %q (use sha1, sha256, sha384 or sha512)", label, name.Value)
+	}
+	key, msg, err := hmacInputs(args[1:], label)
+	if err != nil {
+		return nil, err
+	}
+	mac := hmac.New(newHash, key)
+	_, _ = mac.Write(msg)
+	return mac.Sum(nil), nil
+}
+
 func hmacInputs(args []runtime.Value, label string) ([]byte, []byte, error) {
 	if len(args) != 2 {
 		return nil, nil, fmt.Errorf("%s expects exactly two arguments", label)

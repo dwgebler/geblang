@@ -56,7 +56,7 @@ func leaseArgNeedsBridge(value runtime.VMValue) bool {
 }
 
 // leasedModuleCall runs a plain imported function on the worker this VM leases for its module, with the arguments taken from the stack; handled is false when the pooled path must run.
-func (vm *VM) leasedModuleCall(instruction Instruction, ip int, function runtime.BytecodeFunction, base, argc int, literals []bool) (int, error, bool) {
+func (vm *VM) leasedModuleCall(instruction Instruction, ip int, function *runtime.BytecodeFunction, base, argc int, literals []bool) (int, error, bool) {
 	if function.Raw || function.ParameterOnly || function.Async || len(function.TypeBindings) > 0 || function.ReceiverClass != "" {
 		return 0, nil, false
 	}
@@ -137,7 +137,9 @@ func (vm *VM) runOnLease(lease *moduleLease, instruction Instruction, ip int, fu
 	} else {
 		result, err = worker.runLeasedFunction(function, vm, base, from, frameName)
 	}
-	host.AdoptDestructibles(worker, owner)
+	if worker.hasDestructibles() {
+		host.AdoptDestructibles(worker, owner)
+	}
 	if err != nil || !worker.Recyclable() || !worker.leaseIdle() {
 		vm.dropLease(worker, err)
 	} else {
@@ -178,11 +180,14 @@ func (vm *VM) leasedEntryEligible(index int64) (direct, literalSafe bool) {
 func (vm *VM) runLeasedFunction(function *FunctionInfo, caller *VM, base, from int, frameName string) (runtime.VMValue, error) {
 	baseline := len(vm.frames)
 	oldEntryIP, oldExitDepth, oldTraceBaseline := vm.runEntryIP, vm.runInlineExitDepth, vm.traceFrameBaseline
+	oldTraceHost, oldTraceHostLine, oldTraceHostOwned := vm.traceHost, vm.traceHostLine, vm.traceHostOwned
+	vm.traceHostOwned = false
 	oldHandlerBaseline, oldDeferBaseline, oldSuppress := vm.runHandlerBaseline, vm.runDeferBaseline, vm.runSuppressCleanup
 	entryHandlers, entryDefers := len(vm.exceptionHandlers), len(vm.defers)
 	vm.runHandlerBaseline, vm.runDeferBaseline, vm.runSuppressCleanup = entryHandlers, entryDefers, true
 	defer func() {
 		vm.runEntryIP, vm.runInlineExitDepth, vm.traceFrameBaseline = oldEntryIP, oldExitDepth, oldTraceBaseline
+		vm.restoreTraceHost(oldTraceHost, oldTraceHostLine, oldTraceHostOwned)
 		vm.runHandlerBaseline, vm.runDeferBaseline, vm.runSuppressCleanup = oldHandlerBaseline, oldDeferBaseline, oldSuppress
 		vm.dropInlineRunFrames(baseline)
 		if len(vm.exceptionHandlers) > entryHandlers {
@@ -203,6 +208,7 @@ func (vm *VM) runLeasedFunction(function *FunctionInfo, caller *VM, base, from i
 	vm.runEntryIP = nextIP + 1
 	vm.runInlineExitDepth = baseline
 	vm.traceFrameBaseline = baseline
+	vm.setTraceHost(caller)
 	if err := vm.Run(); err != nil {
 		return runtime.VMValueNull, err
 	}
@@ -222,8 +228,9 @@ func (vm *VM) finishLeasedCall() {
 		}
 	}
 	vm.dirtySlots = vm.dirtySlots[:0]
-	vm.EndActivation()
+	// Only a captured write-back target reads the activation, and capturing marks the bridge active.
 	if vm.bridgeActive.Load() {
+		vm.EndActivation()
 		vm.bridgeActive.Store(false)
 	}
 	vm.typeArgHandoff = nil
@@ -339,7 +346,7 @@ func (vm *VM) linkedImportCall(instruction *Instruction, ip int) (int, error, bo
 	}
 	previousTypeArgs := vm.typeArgHandoff
 	vm.typeArgHandoff = nil
-	next, err, handled := vm.leasedModuleCall(*instruction, ip, site.function, base, argc, vm.pendingLiteralArgs)
+	next, err, handled := vm.leasedModuleCall(*instruction, ip, &site.function, base, argc, vm.pendingLiteralArgs)
 	vm.typeArgHandoff = previousTypeArgs
 	return next, err, handled
 }
@@ -361,6 +368,81 @@ func (vm *VM) linkImportSite(module *runtime.Module, nameIndex int64) (runtime.B
 		return runtime.BytecodeFunction{}, false
 	}
 	return function, true
+}
+
+// importMemberSite links one OpGetImportedMember site to the exported class it reads on one module; value is nil when the site is not linked.
+type importMemberSite struct {
+	module    *runtime.Module
+	ip        int
+	nameIndex int64
+	value     runtime.Value
+}
+
+// importMemberCache is per VM, so VMs running in parallel never share it.
+type importMemberCache [importSiteCacheSize]importMemberSite
+
+// getImportedMember runs OpGetImportedMember: a linked site replaces the module with its class, anything else takes OpGetField's path.
+func (vm *VM) getImportedMember(instruction *Instruction, ip int) (int, error) {
+	top := len(vm.stack) - 1
+	if top >= 0 && vm.stack[top].Kind == runtime.VMKindBoxed {
+		if module, ok := vm.stack[top].Boxed.(*runtime.Module); ok {
+			nameIndex := instruction.Operands[0]
+			if vm.memberSites == nil {
+				vm.memberSites = new(importMemberCache)
+			}
+			site := &vm.memberSites[ip&(importSiteCacheSize-1)]
+			if site.ip != ip || site.module != module || site.nameIndex != nameIndex {
+				*site = importMemberSite{module: module, ip: ip, nameIndex: nameIndex, value: vm.linkImportedClass(module, nameIndex)}
+			}
+			if site.value != nil {
+				vm.stack[top] = runtime.VMValueFromValue(site.value)
+				return ip, nil
+			}
+		}
+	}
+	return vm.getField(*instruction, ip)
+}
+
+// linkImportedClass resolves an exported class; variables stay unlinked because their value may change.
+func (vm *VM) linkImportedClass(module *runtime.Module, nameIndex int64) runtime.Value {
+	if module.Env != nil || nameIndex < 0 || int(nameIndex) >= vm.constantsLen() {
+		return nil
+	}
+	name, ok := vm.constantValue(nameIndex).(runtime.String)
+	if !ok {
+		return nil
+	}
+	if _, isVar := module.Vars[name.Value]; isVar {
+		return nil
+	}
+	value := module.Exports[name.Value]
+	switch value.(type) {
+	case runtime.BytecodeClass:
+		return value
+	}
+	return nil
+}
+
+// callImportedStatic runs OpCallImportedStatic: a static of an imported class goes straight to the leased worker, anything else takes OpMethodCall's path.
+func (vm *VM) callImportedStatic(instruction *Instruction, ip int) (int, error) {
+	if vm.pendingCallTypeArgs == nil && vm.moduleLoader != nil && vm.inDispatchLoop {
+		nameIndex, argc := instruction.Operands[0], int(instruction.Operands[1])
+		if base := len(vm.stack) - 1 - argc; base >= 0 && vm.stack[base].Kind == runtime.VMKindBoxed && nameIndex >= 0 && int(nameIndex) < vm.constantsLen() {
+			switch class := vm.stack[base].Boxed.(type) {
+			case runtime.BytecodeClass:
+				if name, ok := vm.constantValue(nameIndex).(runtime.String); ok {
+					previousTypeArgs := vm.typeArgHandoff
+					vm.typeArgHandoff = nil
+					next, err, handled := vm.leasedStaticCall(*instruction, ip, &class, name.Value, nameIndex, base, argc, vm.pendingLiteralArgs)
+					vm.typeArgHandoff = previousTypeArgs
+					if handled {
+						return next, err
+					}
+				}
+			}
+		}
+	}
+	return vm.methodCall(Instruction{Op: OpMethodCall, Operands: instruction.Operands[:2:2], Line: instruction.Line, Column: instruction.Column}, ip)
 }
 
 const leaseSiteCacheSize = 64
@@ -400,8 +482,9 @@ func (vm *VM) leasedMethodCall(instruction Instruction, ip int, name string, nam
 	if base < 0 || vm.stack[base].Kind != runtime.VMKindBoxed || vm.moduleLoader == nil || !vm.inDispatchLoop {
 		return 0, nil, false
 	}
-	if class, ok := vm.stack[base].Boxed.(runtime.BytecodeClass); ok {
-		return vm.leasedStaticCall(instruction, ip, class, name, nameIndex, base, argc, literals)
+	switch class := vm.stack[base].Boxed.(type) {
+	case runtime.BytecodeClass:
+		return vm.leasedStaticCall(instruction, ip, &class, name, nameIndex, base, argc, literals)
 	}
 	instance, ok := vm.stack[base].Boxed.(*runtime.Instance)
 	if !ok || instance.Class == nil || len(instance.TypeBindings) > 0 {
@@ -462,7 +545,7 @@ func (vm *VM) leasedValueCall(instruction Instruction, ip int, argc int, literal
 		if callee.Module == vm.moduleName {
 			return 0, nil, false
 		}
-		return vm.leasedModuleCall(instruction, ip, callee, base, argc, literals)
+		return vm.leasedModuleCall(instruction, ip, &callee, base, argc, literals)
 	case runtime.BytecodeClosure:
 		return vm.leasedClosureCall(instruction, ip, callee, base, argc, literals)
 	}
@@ -519,7 +602,7 @@ func (vm *VM) leasedClosureCall(instruction Instruction, ip int, closure runtime
 }
 
 // leasedStaticCall enters a lone plain static method of an imported class on the leased worker with its arguments left on the stack.
-func (vm *VM) leasedStaticCall(instruction Instruction, ip int, class runtime.BytecodeClass, name string, nameIndex int64, base, argc int, literals []bool) (int, error, bool) {
+func (vm *VM) leasedStaticCall(instruction Instruction, ip int, class *runtime.BytecodeClass, name string, nameIndex int64, base, argc int, literals []bool) (int, error, bool) {
 	if name == "__invoke" || class.Raw || class.Module == "" || class.Module == vm.moduleName {
 		return 0, nil, false
 	}
@@ -548,7 +631,7 @@ func (vm *VM) leasedStaticCall(instruction Instruction, ip int, class runtime.By
 }
 
 // leasedStaticIndex resolves a static method of class to a lone plain overload this worker can enter directly with argc stack arguments; index < 0 means the generic path.
-func (vm *VM) leasedStaticIndex(class runtime.BytecodeClass, name string, argc int) (int64, bool) {
+func (vm *VM) leasedStaticIndex(class *runtime.BytecodeClass, name string, argc int) (int64, bool) {
 	classes := vm.curMod.Chunk.Classes
 	if class.Index < 0 || int(class.Index) >= len(classes) || classes[class.Index].Name != class.Name {
 		return -1, false

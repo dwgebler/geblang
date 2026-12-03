@@ -383,7 +383,7 @@ func (e *Evaluator) builtinModuleTable() map[string]map[string]builtinFunc {
 		"collections": {
 			"length":          collectionsLength,
 			"isEmpty":         collectionsIsEmpty,
-			"contains":        collectionsContains,
+			"contains":        e.collectionsContains,
 			"reverse":         collectionsReverse,
 			"sort":            e.collectionsSort,
 			"join":            collectionsJoin,
@@ -547,6 +547,8 @@ func (e *Evaluator) builtinModuleTable() map[string]map[string]builtinFunc {
 			"sha3_256":                e.registryBuiltin("crypt", "sha3_256"),
 			"blake2b":                 e.registryBuiltin("crypt", "blake2b"),
 			"crc32":                   e.registryBuiltin("crypt", "crc32"),
+			"hmac":                    e.registryBuiltin("crypt", "hmac"),
+			"hmacBytes":               e.registryBuiltin("crypt", "hmacBytes"),
 			"hmacSha256":              e.registryBuiltin("crypt", "hmacSha256"),
 			"hmacSha256Bytes":         e.registryBuiltin("crypt", "hmacSha256Bytes"),
 			"bcryptHash":              e.registryBuiltin("crypt", "bcryptHash"),

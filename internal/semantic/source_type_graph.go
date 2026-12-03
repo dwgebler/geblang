@@ -110,6 +110,24 @@ func (g *SourceTypeGraph) declarations(module string) map[string]sourceDecl {
 	return decls
 }
 
+// globalType is the declared type of an exported top-level variable of module.
+func (g *SourceTypeGraph) globalType(module, name string) (*ast.TypeRef, bool) {
+	p := g.program(module)
+	if p == nil {
+		return nil, false
+	}
+	for _, stmt := range p.Statements {
+		export, ok := stmt.(*ast.ExportStatement)
+		if !ok {
+			continue
+		}
+		if decl, ok := export.Statement.(*ast.DeclarationStatement); ok && decl.Name != nil && decl.Name.Value == name && decl.Type != nil {
+			return decl.Type, true
+		}
+	}
+	return nil, false
+}
+
 func typeParamNames(params []*ast.TypeParam) []string {
 	out := make([]string, 0, len(params))
 	for _, param := range params {

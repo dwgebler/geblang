@@ -1,0 +1,34 @@
+/**
+ * @title Calling an interface value
+ * @summary An interface exported by a native module, or a user interface held
+ * in a variable, is not callable; both runtimes raise the same RuntimeError.
+ */
+import test;
+import json;
+import xml;
+import yaml;
+import csv;
+import log;
+
+interface Shape {
+    func area(): int;
+}
+
+class NativeInterfaceCallTest extends test.Test {
+    @test
+    func nativeInterfaceExportsAreNotCallable(): void {
+        this.assertThrowsOf(func(): void { json.JsonStreamInterface(); }, "RuntimeError", "json.JsonStreamInterface is not callable");
+        this.assertThrowsOf(func(): void { xml.XmlStreamInterface(1); }, "RuntimeError", "xml.XmlStreamInterface is not callable");
+        this.assertThrowsOf(func(): void { yaml.YamlStreamInterface(); }, "RuntimeError", "yaml.YamlStreamInterface is not callable");
+        this.assertThrowsOf(func(): void { csv.CsvStreamInterface(); }, "RuntimeError", "csv.CsvStreamInterface is not callable");
+        this.assertThrowsOf(func(): void { log.LogInterface(); }, "RuntimeError", "log.LogInterface is not callable");
+    }
+
+    @test
+    func storedInterfacesAreNotCallable(): void {
+        let handler = json.JsonStreamInterface;
+        let shape = Shape;
+        this.assertThrowsOf(func(): void { handler(); }, "RuntimeError", "handler is not callable");
+        this.assertThrowsOf(func(): void { shape(); }, "RuntimeError", "shape is not callable");
+    }
+}

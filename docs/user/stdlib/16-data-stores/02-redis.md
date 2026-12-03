@@ -2,7 +2,7 @@
 
 The `redis` source-stdlib module provides a minimal RESP client over the native
 `net` module. It is intended for application cache/session infrastructure,
-queues backed by Redis lists, simple counters, and framework integrations.
+queues backed by Redis lists, simple counters, pub/sub, and framework integrations.
 
 ```gb
 import redis;
@@ -17,9 +17,21 @@ io.println(client.get("name"));
 
 ## Connecting
 
-`redis.connect(address)` returns a `redis.Client`. The address is a TCP
-`host:port` string. The constructor sets a default five-second network deadline
-on the underlying socket.
+`redis.connect(address, opts = {})` returns a `redis.Client`. The address is a
+TCP `host:port` string. `opts.timeoutMs` bounds each command: the deadline is
+armed afresh before every command's write and covers reading its reply, so a
+connection can sit idle for any length of time between commands. The default is
+`5000`; `0` disables the deadline.
+
+A command that exceeds the deadline raises `TimeoutError` and closes the
+connection, because the unread part of the reply would otherwise corrupt the
+next command. Later calls on that client raise a `RuntimeError` saying the
+connection is closed; connect again to recover. `close()` may be called more
+than once.
+
+```gb
+let client = redis.connect("127.0.0.1:6379", {"timeoutMs": 2000});
+```
 
 ```gb
 let client = redis.connect("127.0.0.1:6379");
@@ -34,7 +46,7 @@ if (client.auth("secret")) {
 
 | Method | Returns | Description |
 |--------|---------|-------------|
-| `command(parts)` | `any` | Send a raw Redis command represented as a list of strings |
+| `command(parts, raw = false)` | `any` | Send a raw Redis command represented as a list of strings. An error reply raises `RuntimeError`, including one nested in an array reply. `raw` keeps bulk strings as `bytes` |
 | `ping()` | `bool` | Send `PING` and return whether Redis replied `PONG` |
 | `auth(password)` | `bool` | Authenticate with `AUTH` |
 | `select(database)` | `bool` | Select a numeric Redis database |
@@ -56,6 +68,8 @@ if (client.auth("secret")) {
 | `hget(key, field)` | `any` | Get a hash field |
 | `hdel(key, field)` | `int` | Delete a hash field |
 | `hgetAll(key)` | `dict<string, any>` | Return all hash fields as a dictionary |
+| `publish(channel, message)` | `int` | Publish a message; returns how many subscribers received it |
+| `subscribe(channels...)` / `psubscribe(patterns...)` | `redis.Subscription` | Enter pub/sub mode (see below) |
 | `close()` | `void` | Close the TCP connection |
 
 `ttl(key)` returns the remaining time-to-live in seconds, or one of Redis's
@@ -76,6 +90,61 @@ io.println(client.get("name"));       # "Ada"
 let raw = client.getBytes("thumbnail");
 io.println(bytes.toHex(raw));
 ```
+
+## Pub/sub
+
+`subscribe(channels...)` and `psubscribe(patterns...)` put the connection in
+pub/sub mode and return a `redis.Subscription`. They return once Redis has
+confirmed every subscription, so a message published after the call is
+delivered. While the subscription is open the client refuses normal commands
+with a `RuntimeError`; use a second client to publish or run other commands.
+
+Each message is a dict with `channel`, `pattern` (the matching pattern for a
+`psubscribe` delivery, otherwise `null`) and `message`. Channel names and
+payloads decode the same way as `get`: valid UTF-8 becomes a `string`, anything
+else stays `bytes`.
+
+```gb
+let subscriber = redis.connect("127.0.0.1:6379");
+let publisher = redis.connect("127.0.0.1:6379");
+
+let sub = subscriber.subscribe("orders");
+sub.psubscribe("events.*");
+publisher.publish("orders", "created:42");
+
+let message = sub.next(1000);
+if (message != null) {
+    io.println("${message["channel"]}: ${message["message"]}");
+}
+sub.close();
+```
+
+`Subscription` methods:
+
+| Method | Returns | Description |
+|--------|---------|-------------|
+| `next(timeoutMs = 0)` | `?dict<string, any>` | Next message, waiting up to `timeoutMs` (`0` waits indefinitely). `null` on timeout, after `close()`, or when nothing is subscribed |
+| `consumeUntil(handler, shouldStop)` | `void` | Call `handler(message)` for each message until `shouldStop()` returns `true` (checked at least every 250 ms) or nothing is subscribed |
+| `subscribe(channels...)` / `psubscribe(patterns...)` | `void` | Add channels or patterns |
+| `unsubscribe(channels...)` / `punsubscribe(patterns...)` | `void` | Remove channels or patterns; with no arguments, remove all of that kind |
+| `count()` | `int` | Number of channels plus patterns currently subscribed |
+| `close()` | `void` | Unsubscribe from everything and return the client to normal command mode; undelivered messages are dropped |
+| `isClosed()` | `bool` | Whether `close()` has run |
+
+A `Subscription` is iterable. `for (message in sub)` waits for each message and
+ends once nothing is subscribed, so it suits a dedicated listener that
+unsubscribes to stop:
+
+```gb
+for (message in sub) {
+    io.println(message["message"]);
+}
+```
+
+The per-command `timeoutMs` deadline applies to subscribe and unsubscribe
+round trips but not to waiting for messages, so an idle subscription stays
+open. If the server closes the connection, `next` raises `IOError`; connect a
+new client to resubscribe.
 
 ## Examples
 
@@ -129,6 +198,6 @@ io.println(info);
 ```
 
 The current client is intentionally small. It does not implement connection
-pooling, pub/sub helpers, cluster routing, streams, or automatic reconnection.
+pooling, cluster routing, streams, or automatic reconnection.
 Use `command` for unsupported single-connection commands until higher-level
 helpers are added.

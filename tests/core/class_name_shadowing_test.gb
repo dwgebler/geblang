@@ -1,0 +1,139 @@
+/**
+ * @title A local binding shadows a class name
+ * @summary A local, parameter or captured variable named like a class is
+ * called as that variable, not as the class constructor.
+ */
+import test;
+from class_name_shadowing_donor import Widget;
+
+class Foo {
+    static func make(): string {
+        return "static";
+    }
+
+    func who(): string {
+        return "foo";
+    }
+}
+
+interface Shape {
+    func area(): int;
+}
+
+enum Color { Red, Green }
+
+func localShadow(): string {
+    let Foo = func(): string {
+        return "closure";
+    };
+    string result = Foo();
+    return result;
+}
+
+func paramShadow(any Foo): string {
+    return Foo();
+}
+
+func capturedShadow(): string {
+    let Foo = func(): string {
+        return "captured";
+    };
+    let inner = func(): string {
+        return Foo();
+    };
+    return inner();
+}
+
+func argumentShapes(): string {
+    let Foo = func(int a, int b): int {
+        return a - b;
+    };
+    return "${Foo(...[5, 1])} ${Foo(b: 1, a: 5)}";
+}
+
+func tailShadow(): string {
+    let Foo = func(): string {
+        return "tail";
+    };
+    return Foo();
+}
+
+func importedShadow(): string {
+    let Widget = func(): string {
+        return "imported closure";
+    };
+    return Widget();
+}
+
+class Holder {
+    func run(): string {
+        let Foo = func(): string {
+            return "in method";
+        };
+        return Foo();
+    }
+}
+
+class SubHolder extends Holder {}
+
+class SubWidget extends Widget {
+    func run(): string {
+        let Widget = func(): string {
+            return "in subclass";
+        };
+        return Widget();
+    }
+}
+
+class ClassNameShadowingTest extends test.Test {
+    @test
+    func localParameterAndCapturedBindingsWin(): void {
+        this.assertEquals("closure", localShadow());
+        this.assertEquals("param", paramShadow(func(): string {
+            return "param";
+        }));
+        this.assertEquals("captured", capturedShadow());
+        this.assertEquals("4 4", argumentShapes());
+        this.assertEquals("tail", tailShadow());
+    }
+
+    @test
+    func interfaceAndEnumNamesShadowToo(): void {
+        let Shape = func(): string {
+            return "shape";
+        };
+        let Color = func(): string {
+            return "color";
+        };
+        this.assertEquals("shape", Shape());
+        this.assertEquals("color", Color());
+    }
+
+    @test
+    func builtinErrorNamesStillConstruct(): void {
+        let RuntimeError = func(): string {
+            return "closure";
+        };
+        this.assertEquals("RuntimeError", typeof(RuntimeError()) as string);
+    }
+
+    @test
+    func methodsInBaseAndSubclass(): void {
+        this.assertEquals("in method", Holder().run());
+        this.assertEquals("in method", SubHolder().run());
+    }
+
+    @test
+    func importedClassShadowed(): void {
+        this.assertEquals("imported closure", importedShadow());
+        this.assertEquals("in subclass", SubWidget().run());
+        this.assertEquals("widget", SubWidget().name());
+    }
+
+    @test
+    func classStillConstructsOutsideTheShadow(): void {
+        this.assertEquals("foo", Foo().who());
+        this.assertEquals("static", Foo.make());
+        this.assertEquals("widget", Widget().name());
+    }
+}

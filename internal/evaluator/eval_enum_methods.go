@@ -17,6 +17,15 @@ func callHasNamedArgument(call *ast.CallExpression) bool {
 	return false
 }
 
+func callHasSpreadArgument(call *ast.CallExpression) bool {
+	for _, arg := range call.Arguments {
+		if arg.Spread {
+			return true
+		}
+	}
+	return false
+}
+
 // evalMagicCallArguments evaluates a call bound for a __call/__callStatic hook into the argument shape its declared overloads accept.
 func (e *Evaluator) evalMagicCallArguments(call *ast.CallExpression, env *runtime.Environment, className, name, hook string, hooks []runtime.Function) ([]runtime.Value, error) {
 	detailed, err := e.evalDetailedCallArguments(call, env)

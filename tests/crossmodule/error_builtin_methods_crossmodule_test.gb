@@ -1,0 +1,52 @@
+/**
+ * @title Built-in error methods across modules
+ * @summary An error class imported from another module, and a local subclass
+ * of it, take list spread only for `getMessage` and the other built-in error
+ * methods, reject named arguments, and bind them as method values, whichever
+ * module makes the call; an override declared in the other module still wins.
+ */
+import test;
+import error_builtin_methods_donor as d;
+
+class LocalQuotaError extends d.QuotaError {}
+
+class LocalFriendlyError extends d.FriendlyError {}
+
+class ErrorBuiltinMethodsCrossModuleTest extends test.Test {
+    @test
+    func importedAndLocalSubclassesRejectDictSpread(): void {
+        for (any e in [d.QuotaError("x"), LocalQuotaError("x")]) {
+            this.assertEquals("x", e.getMessage(...[]));
+            this.assertThrowsOf(func(): void {
+                e.getMessage(...{"value": 1});
+            }, "RuntimeError", "spread argument must be a list");
+            this.assertThrowsOf(func(): void {
+                e.hasStackTrace(value: 1);
+            }, "RuntimeError", "named arguments are only supported for Geblang functions and methods");
+            this.assertThrowsOf(func(): void {
+                d.spreadInto(e);
+            }, "RuntimeError", "spread argument must be a list");
+            this.assertThrowsOf(func(): void {
+                d.nameInto(e);
+            }, "RuntimeError", "named arguments are only supported for Geblang functions and methods");
+            this.assertEquals("x", d.messageOf(e));
+            let read = e.getMessage;
+            this.assertEquals("x", read());
+        }
+    }
+
+    @test
+    func overrideInOtherModuleWins(): void {
+        any e = LocalFriendlyError("x");
+        this.assertEquals("friendly!", e.getMessage());
+        this.assertEquals("friendly!", LocalFriendlyError("x").getMessage());
+        let fromClosure = func(): string {
+            return LocalFriendlyError("x").getMessage();
+        };
+        this.assertEquals("friendly!", fromClosure());
+        this.assertEquals("friendly!", d.messageOf(e));
+        let read = e.getMessage;
+        this.assertEquals("friendly!", read());
+        this.assertEquals("LocalFriendlyError", e.getClass());
+    }
+}

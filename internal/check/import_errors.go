@@ -1,6 +1,7 @@
 package check
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -10,6 +11,7 @@ import (
 	"geblang/internal/lexer"
 	"geblang/internal/modules"
 	"geblang/internal/parser"
+	"geblang/internal/token"
 )
 
 // ImportErrors returns the parse and analysis errors of the source modules program imports at top level, transitively; compiled reports a module whose current source already compiled, which is skipped with its imports.
@@ -65,6 +67,14 @@ func importedModuleErrors(file, display string, resolver *modules.Resolver, opts
 	if err != nil {
 		return nil
 	}
+	opts.Resolver = resolver
+	opts.CrossModule = true
+	opts.Lint = false
+	key := newAnalysisKey(file, source, opts)
+	key.importCheck = true
+	if diags, ok := opts.ModuleCache.lookupAnalysis(key, display); ok {
+		return diags
+	}
 	p := parser.New(lexer.New(string(source)))
 	program := p.ParseProgram()
 	if len(p.Errors()) > 0 {
@@ -76,15 +86,79 @@ func importedModuleErrors(file, display string, resolver *modules.Resolver, opts
 			errs = append(errs, Diagnostic{File: display, Line: fd.Line, Column: fd.Column, Severity: SeverityError, Rule: "embed", Message: fd.Message})
 		}
 	}
-	opts.Resolver = resolver
-	opts.CrossModule = true
-	opts.Lint = false
-	for _, d := range CrossModuleAnalysis(display, program, opts) {
+	for _, d := range ModuleAnalysis(display, source, program, opts) {
 		if d.Severity == SeverityError {
 			errs = append(errs, d)
 		}
 	}
-	return suppressEmbedFoldCascade(errs)
+	errs = suppressEmbedFoldCascade(errs)
+	opts.ModuleCache.storeAnalysis(key, display, errs)
+	return errs
+}
+
+// ImportParseErrors reports, at each import in file, a source module reached through it that does not parse, as the runtimes report it.
+func ImportParseErrors(file string, program *ast.Program, opts Options) []Diagnostic {
+	if opts.Resolver == nil || program == nil {
+		return nil
+	}
+	cache := opts.ModuleCache
+	if cache == nil {
+		cache = NewModuleCache()
+	}
+	var diags []Diagnostic
+	for _, imp := range importStatements(program) {
+		seen := map[string]bool{absPath(file): true}
+		if message, broken := brokenImport(strings.Join(imp.path, "."), opts.Resolver, cache, seen); broken {
+			diags = append(diags, Diagnostic{File: file, Line: imp.tok.Line, Column: imp.tok.Column, Severity: SeverityError, Rule: "parse", Message: message})
+		}
+	}
+	return diags
+}
+
+// brokenImport finds the first module in canonical's import closure that fails to parse, worded as a lazy import's RuntimeError.
+func brokenImport(canonical string, resolver *modules.Resolver, cache *ModuleCache, seen map[string]bool) (string, bool) {
+	key, ok := sourceModule(canonical, Options{Resolver: resolver})
+	if !ok || seen[key] {
+		return "", false
+	}
+	seen[key] = true
+	entry, err := cache.entry(key)
+	if err != nil {
+		return "", false
+	}
+	if len(entry.parseErrors) > 0 {
+		lines := make([]string, 0, len(entry.parseErrors))
+		for _, d := range ParseDiagnostics(displayPath(key), entry.parseErrors) {
+			lines = append(lines, fmt.Sprintf("%s:%d:%d: %s", d.File, d.Line, d.Column, d.Message))
+		}
+		return "parse module " + canonical + ": " + strings.Join(lines, "\n"), true
+	}
+	nested := modules.NewResolver(append([]string{filepath.Dir(key)}, resolver.ModulePaths...))
+	for _, imp := range importStatements(entry.program) {
+		if message, broken := brokenImport(strings.Join(imp.path, "."), nested, cache, seen); broken {
+			return message, true
+		}
+	}
+	return "", false
+}
+
+type importStatement struct {
+	path []string
+	tok  token.Token
+}
+
+func importStatements(program *ast.Program) []importStatement {
+	var out []importStatement
+	add := func(stmts []ast.Statement) {
+		for _, stmt := range stmts {
+			if path, tok := importPath(stmt); len(path) > 0 {
+				out = append(out, importStatement{path: path, tok: tok})
+			}
+		}
+	}
+	add(program.Statements)
+	(&astVisitor{block: func(block *ast.BlockStatement) { add(block.Statements) }}).program(program)
+	return out
 }
 
 // ParseDiagnostics converts parser messages for file into parse-rule error diagnostics.

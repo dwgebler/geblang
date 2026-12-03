@@ -18,8 +18,10 @@ func TestREPLUncaughtKeepsErrorClass(t *testing.T) {
 		t.Fatalf("repl exit code %d (stderr %q)", code, errOut.String())
 	}
 	got := errOut.String()
+	if !strings.HasPrefix(got, "unsupported operands for +: int and string\n") {
+		t.Fatalf("statically known operand types must be rejected before running:\n%s", got)
+	}
 	for _, want := range []string{
-		"uncaught TypeError: unsupported operands for +: int and string\n  at <top level>\n",
 		"uncaught ValueError: list index out of range\n  at <top level>\n",
 		"uncaught ValueError: invalid integer literal \"abc\"\n  at <top level>\n",
 		"uncaught TypeError: unsupported operands for +: int and string\n  at <top level> (line 1)\n",

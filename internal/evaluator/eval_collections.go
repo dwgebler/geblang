@@ -45,14 +45,18 @@ func collectionsIsEmpty(call *ast.CallExpression, args []runtime.Value) (runtime
 	return runtime.Bool{Value: false}, nil
 }
 
-func collectionsContains(call *ast.CallExpression, args []runtime.Value) (runtime.Value, error) {
+func (e *Evaluator) collectionsContains(call *ast.CallExpression, args []runtime.Value) (runtime.Value, error) {
 	if len(args) != 2 {
 		return nil, fmt.Errorf("%s expects collection and value", call.Callee.String())
 	}
 	switch value := args[0].(type) {
 	case *runtime.List:
 		for _, element := range value.Elements {
-			if valuesEqualSimple(element, args[1]) {
+			eq, err := e.valuesEqual(element, args[1])
+			if err != nil {
+				return nil, err
+			}
+			if eq {
 				return runtime.Bool{Value: true}, nil
 			}
 		}

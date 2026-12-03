@@ -1,0 +1,12 @@
+module let_writes_donor;
+
+let current = "start";
+
+func ident(any x): any { return x; }
+
+export func store(any value): void { current = ident(value); }
+
+export func readTyped(): string {
+    string s = current;
+    return s;
+}

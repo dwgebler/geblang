@@ -32,6 +32,15 @@ func (c *Compiler) importAliasReceiver(selector *ast.SelectorExpression) bool {
 	return ok && resolved.kind == "global"
 }
 
+// importedMemberReceiver reports a call receiver `alias.Member` on a source-module import alias, compiled as the alias load plus one OpGetField.
+func (c *Compiler) importedMemberReceiver(selector *ast.SelectorExpression, receiverStart, argsStart int) bool {
+	inner, ok := selector.Object.(*ast.SelectorExpression)
+	if !ok || selector.Optional || !c.importAliasReceiver(inner) {
+		return false
+	}
+	return argsStart-receiverStart == 2 && c.chunk.Instructions[argsStart-1].Op == OpGetField
+}
+
 // recordMethodCallSite notes a call the end of compilation may turn into OpCallGuardedMethod.
 func (c *Compiler) recordMethodCallSite(selector *ast.SelectorExpression, expr *ast.CallExpression, nameIndex int64) bool {
 	if len(expr.TypeArguments) > 0 {

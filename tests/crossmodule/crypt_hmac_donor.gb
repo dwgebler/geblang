@@ -1,0 +1,19 @@
+module crypt_hmac_donor;
+
+import crypt;
+
+export func sign(string alg, string secret, string body): string {
+    return crypt.hmac(alg, secret, body);
+}
+
+export class Signer {
+    string alg;
+
+    func Signer(string alg) {
+        this.alg = alg;
+    }
+
+    func signBytes(string secret, string body): bytes {
+        return crypt.hmacBytes(this.alg, secret, body);
+    }
+}

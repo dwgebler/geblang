@@ -11,10 +11,10 @@ import (
 // SmallInt (direct) and Int (promoted) without error.
 func TestAsInt64HandlesSmallInt(t *testing.T) {
 	cases := []struct {
-		name    string
-		value   runtime.Value
-		want    int64
-		wantOK  bool
+		name   string
+		value  runtime.Value
+		want   int64
+		wantOK bool
 	}{
 		{"SmallInt positive", runtime.SmallInt{Value: 42}, 42, true},
 		{"SmallInt negative", runtime.SmallInt{Value: -7}, -7, true},

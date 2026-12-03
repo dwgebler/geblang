@@ -1,0 +1,22 @@
+module error_builtin_methods_donor;
+
+export class QuotaError extends ValueError {}
+
+export class FriendlyError extends Error {
+    func getMessage(string suffix = "!"): string {
+        return "friendly" + suffix;
+    }
+}
+
+export func messageOf(any e): string {
+    let read = e.getMessage;
+    return read();
+}
+
+export func spreadInto(any e): string {
+    return e.getMessage(...{"value": 1});
+}
+
+export func nameInto(any e): string {
+    return e.getClass(value: 1);
+}

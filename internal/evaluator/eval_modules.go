@@ -209,6 +209,23 @@ func (e *Evaluator) NativeMemberValue(canonical, name string) (runtime.Value, bo
 	return e.resolveBuiltinExport(e.builtinModuleValue(canonical, "").Exports, functions, canonical, name)
 }
 
+// ConstructNativeClass instantiates a native module class value (http.Request) for the VM.
+func (e *Evaluator) ConstructNativeClass(class *runtime.Class, args []runtime.Value) (runtime.Value, error) {
+	if err := e.ensureBuiltinTypes(); err != nil {
+		return nil, err
+	}
+	return e.instantiateClass(class, args)
+}
+
+func hasArgName(names []string) bool {
+	for _, name := range names {
+		if name != "" {
+			return true
+		}
+	}
+	return false
+}
+
 // callNativeValue runs a native function value the way a direct call to it runs.
 func (e *Evaluator) callNativeValue(key string, args []runtime.Value, names []string) (runtime.Value, error) {
 	ordered, err := native.BindNativeValueArgs(key, args, names)
@@ -300,27 +317,11 @@ func (e *Evaluator) builtinModuleValue(canonical, alias string) *runtime.Module 
 		if e.testClass != nil {
 			exports["Test"] = e.testClass
 		}
-	case "json":
-		e.addStreamInterfaceExport(exports, "JsonStreamInterface")
-	case "xml":
-		e.addStreamInterfaceExport(exports, "XmlStreamInterface")
-	case "yaml":
-		e.addStreamInterfaceExport(exports, "YamlStreamInterface")
-	case "csv":
-		e.addStreamInterfaceExport(exports, "CsvStreamInterface")
-	case "log":
-		e.addStreamInterfaceExport(exports, "LogInterface")
 	}
-	return &runtime.Module{Name: alias, Canonical: canonical, Exports: exports}
-}
-
-func (e *Evaluator) addStreamInterfaceExport(exports map[string]runtime.Value, name string) {
-	if e.streamIfaces == nil {
-		return
-	}
-	if iface, ok := e.streamIfaces[strings.ToLower(name)]; ok {
+	for name, iface := range native.ModuleInterfaces(canonical) {
 		exports[name] = iface
 	}
+	return &runtime.Module{Name: alias, Canonical: canonical, Exports: exports}
 }
 
 func (e *Evaluator) loadUserModule(canonical, alias string) (*runtime.Module, error) {

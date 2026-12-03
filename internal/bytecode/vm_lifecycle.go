@@ -187,7 +187,7 @@ func loaderInstanceInvoker(loader ModuleLoader) native.InstanceInvokerFunc {
 		}
 		result, err := loader.CallModuleMethod(instance.Class.Module, instance.Class.Name, method, instance, args, nil)
 		if err != nil {
-			return nil, false, err
+			return nil, false, bridgedError(err)
 		}
 		return result, true, nil
 	}
@@ -226,7 +226,8 @@ func loaderClassDeserializer(loader ModuleLoader) native.ClassDeserializerFunc {
 				return nil, fmt.Errorf("deserialize: expected class, got %s", classValue.TypeName())
 			}
 		}
-		return loader.DeserializeModuleClass(class, value, typeArgs)
+		result, err := loader.DeserializeModuleClass(class, value, typeArgs)
+		return result, bridgedError(err)
 	}
 }
 
@@ -307,6 +308,13 @@ func (vm *VM) TakeDestructibles() []*runtime.Instance {
 	list := vm.destructibleInstances
 	vm.destructibleInstances = nil
 	return list
+}
+
+func (vm *VM) hasDestructibles() bool {
+	vm.lockDestruct()
+	n := len(vm.destructibleInstances)
+	vm.unlockDestruct()
+	return n > 0
 }
 
 // AdoptDestructibles appends destructibles handed up from a transient worker so they fire at this VM's program-exit sweep.
@@ -772,6 +780,8 @@ func (vm *VM) resetForReuse() {
 	vm.runEntryIP = 0
 	vm.runInlineExitDepth = -1
 	vm.traceFrameBaseline = 0
+	vm.traceHost, vm.pendingTraceHost, vm.traceHostLine, vm.traceHostOwned = nil, nil, 0, false
+	vm.traceHostDecorated, vm.decoratedCall = "", ""
 	vm.inDispatchLoop = false
 	vm.destructibleInstances = nil
 	vm.typeArgHandoff = nil
@@ -935,6 +945,9 @@ func (vm *VM) popLocalsStackFrame(frame *callFrame) {
 		vm.currentFrameBP = 0
 	}
 }
+
+// SetHoldsLoadLock marks this VM as running a module body under its loader's load lock on the calling goroutine.
+func (vm *VM) SetHoldsLoadLock(held bool) { vm.holdsLoadLock = held }
 
 func (vm *VM) SetModuleName(name string) {
 	vm.moduleName = name

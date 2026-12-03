@@ -1,0 +1,75 @@
+/**
+ * @title Bitwise operand errors
+ * @summary Bitwise operators on float or decimal operands raise TypeError
+ *          with the canonical unsupported-operands message.
+ */
+import test;
+
+class Shifter {
+    any v = 2.5;
+
+    func shift(): any {
+        return this.v << 1;
+    }
+}
+
+class SubShifter extends Shifter {}
+
+class BitwiseOperandErrorsTest extends test.Test {
+    func messageOf(func f): string {
+        try {
+            f();
+        } catch (TypeError e) {
+            return e.message;
+        }
+        return "no error";
+    }
+
+    @test
+    func floatOperands(): void {
+        any f = 2.0f;
+        any i = 1;
+        this.assertEquals("unsupported operands for &: float and int", this.messageOf(func(): any { return f & i; }));
+        this.assertEquals("unsupported operands for |: int and float", this.messageOf(func(): any { return i | f; }));
+        this.assertEquals("unsupported operands for ^: float and float", this.messageOf(func(): any { return f ^ f; }));
+        this.assertEquals("unsupported operands for <<: float and int", this.messageOf(func(): any { return f << i; }));
+        this.assertEquals("unsupported operands for >>: int and float", this.messageOf(func(): any { return i >> f; }));
+    }
+
+    @test
+    func decimalOperands(): void {
+        any d = 2.0;
+        any f = 2.0f;
+        any i = 1;
+        this.assertEquals("unsupported operands for &: decimal and int", this.messageOf(func(): any { return d & i; }));
+        this.assertEquals("unsupported operands for &: decimal and float", this.messageOf(func(): any { return d & f; }));
+        this.assertEquals("unsupported operands for &: float and decimal", this.messageOf(func(): any { return f & d; }));
+        this.assertEquals("unsupported operands for <<: int and decimal", this.messageOf(func(): any { return i << d; }));
+    }
+
+    @test
+    func compoundAssignmentAndMethods(): void {
+        this.assertEquals("unsupported operands for &: float and int", this.messageOf(func(): any { any x = 2.0f; x &= 1; return x; }));
+        this.assertEquals("unsupported operands for |: decimal and int", this.messageOf(func(): any { any x = 2.0; x |= 1; return x; }));
+        this.assertEquals("unsupported operands for <<: decimal and int", this.messageOf(func(): any { return Shifter().shift(); }));
+        this.assertEquals("unsupported operands for <<: decimal and int", this.messageOf(func(): any { return SubShifter().shift(); }));
+    }
+
+    @test
+    func notARuntimeError(): void {
+        any f = 2.0f;
+        bool caughtRuntime = false;
+        bool caughtType = false;
+        try {
+            try {
+                let r = f & 1;
+            } catch (RuntimeError e) {
+                caughtRuntime = true;
+            }
+        } catch (TypeError e) {
+            caughtType = true;
+        }
+        this.assertFalse(caughtRuntime);
+        this.assertTrue(caughtType);
+    }
+}

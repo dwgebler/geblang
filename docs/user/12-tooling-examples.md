@@ -344,9 +344,17 @@ $ geblang check main.gb
 cb.gb:2:1: error[import]: circular import detected for ca (ca -> cb -> ca)
 ```
 
-Standard library modules and the modules of package dependencies (path, git
-or workspace dependencies in `geblang.yaml`) are not descended into; they are
-only resolved for import and member checks, as before.
+Standard library modules are not descended into. The modules of package
+dependencies (path, git or workspace dependencies in `geblang.yaml`) are not
+analyzed, but a dependency module the checked file reaches through its imports
+that does not parse is reported at its own file and line, because running the
+file would fail on it. A same-module test file (`module X;` in `x_test.gb`)
+whose module does not parse reports that module's parse errors instead of
+checking the test against nothing.
+
+The language server reports the same parse failures in the importing file, at
+the import that reaches the broken module, worded as the runtime error a lazy
+import raises (`parse module NAME: FILE:LINE:COL: MESSAGE`).
 
 `--no-lint` disables warning rules while keeping parse, semantic, import, and
 module-layout validation. JSON output includes `severity`, `rule`, `file`,

@@ -1,0 +1,102 @@
+/**
+ * @title Untyped let after a write through any
+ * @summary A `let` takes its initializer's type, but a later write of a value
+ *          the compiler cannot type (one arriving through `any`) may change the
+ *          runtime type. Typed reads, calls and method dispatch then follow the
+ *          value actually stored, on both runtimes.
+ */
+import test;
+import let_writes_donor as donor;
+
+func raw(any x): any { return x; }
+func pick(string s): string { return "string"; }
+func pick(int s): string { return "int"; }
+
+class A { func A() {} func who(): string { return "A"; } }
+class B { func B() {} func who(): string { return "B"; } }
+class Base { func Base() {} func who(): string { return "base"; } }
+class Sub extends Base { func Sub() { parent(); } func who(): string { return "sub"; } }
+
+let moduleLevel = "y";
+func setModuleLevel(): void { moduleLevel = raw(3); }
+
+class LetInferredTypeWritesTest extends test.Test {
+    func rejects(callable f): string {
+        try {
+            f();
+        } catch (TypeError e) {
+            return e.message;
+        }
+        return "accepted";
+    }
+
+    @test
+    func typedDeclarationChecksRewrittenLet(): void {
+        this.assertEquals("type error: cannot assign int to string", this.rejects(func(): void {
+            let b = "y";
+            b = raw(6);
+            string s = b;
+        }));
+    }
+
+    @test
+    func writesInClosuresAndLoops(): void {
+        this.assertEquals("type error: cannot assign int to string", this.rejects(func(): void {
+            let c = "y";
+            let set = func(): void { c = raw(9); };
+            set();
+            string s = c;
+        }));
+        this.assertEquals("type error: cannot assign int to string", this.rejects(func(): void {
+            let c = "y";
+            for (int i in 0..1) {
+                string s = c;
+                c = raw(i);
+            }
+        }));
+    }
+
+    @test
+    func moduleLevelLetWrittenByFunction(): void {
+        setModuleLevel();
+        this.assertEquals("type error: cannot assign int to string", this.rejects(func(): void { string s = moduleLevel; }));
+        donor.store(5);
+        this.assertEquals("type error: cannot assign int to string", this.rejects(func(): void { donor.readTyped(); }));
+        donor.store("back");
+        this.assertEquals("back", donor.readTyped());
+    }
+
+    @test
+    func dispatchFollowsStoredValue(): void {
+        let o = A();
+        o = raw(B());
+        this.assertEquals("B", o.who());
+        let p = "x";
+        p = raw(5);
+        this.assertEquals("int", pick(p));
+        let r1 = 1;
+        let r2 = 2;
+        r1 = raw("a");
+        r2 = raw("b");
+        this.assertEquals("ab", r1 + r2);
+    }
+
+    @test
+    func typedWritesKeepTheInferredType(): void {
+        let n = 0;
+        let acc = "";
+        let obj = Base();
+        for (int i in 0..4) {
+            n = n + i;
+            n += 1;
+            n++;
+            acc += "x";
+            obj = Sub();
+        }
+        int k = n;
+        string s = acc;
+        this.assertEquals(20, k);
+        this.assertEquals("xxxxx", s);
+        this.assertEquals("sub", obj.who());
+    }
+}

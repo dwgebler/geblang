@@ -44,12 +44,14 @@ type Diagnostic struct {
 type Analyzer struct {
 	typeParamValues typeParamValueState
 	diagnostics     []Diagnostic
-	scopes          []map[string]typeInfo
-	functions       map[string][]methodInfo
-	classes         map[string]classInfo
-	interfaces      map[string]interfaceInfo
-	enums           map[string]enumInfo
-	aliases         map[string]typeInfo
+	// branchTypes types the branch values substituted into a call while its conditional arguments are checked.
+	branchTypes map[ast.Expression]typeInfo
+	scopes      []map[string]typeInfo
+	functions   map[string][]methodInfo
+	classes     map[string]classInfo
+	interfaces  map[string]interfaceInfo
+	enums       map[string]enumInfo
+	aliases     map[string]typeInfo
 	// typeParamScope counts in-scope generic type-param names so the
 	// unknown-type check accepts `func f<T>(T x)`.
 	typeParamScope map[string]int
@@ -185,9 +187,17 @@ type typeInfo struct {
 	union []typeInfo
 	// explicit marks a binding declared with a type, which the runtime enforces on every write.
 	explicit bool
+	// tagged marks a binding whose collection value the runtime tags with the declared element types.
+	tagged   bool
 	constant bool
 	// imported marks a block-scoped from-import binding, which cannot be reassigned.
 	imported bool
+	// declared is the binding's declared type while a narrowing is in effect; writes check against it.
+	declared *typeInfo
+	// untypedLet marks a binding whose type was inferred from a let or const initializer.
+	untypedLet bool
+	// letType is the inferred type an untyped let written through any still checks writes against.
+	letType *typeInfo
 }
 
 type classInfo struct {
@@ -942,6 +952,12 @@ func (a *Analyzer) analyzeStatement(stmt ast.Statement, fn *ast.FunctionStatemen
 				}
 			}
 		}
+		if !stmt.Define {
+			a.checkDestructuredWrites(stmt.Names, stmt.Keys, stmt.IsList, stmt.Value)
+			for _, name := range stmt.Names {
+				a.revertNarrowing(name.Value)
+			}
+		}
 	case *ast.FromImportStatement:
 		if len(a.scopes) > 1 {
 			for _, item := range stmt.Names {
@@ -1005,10 +1021,12 @@ func (a *Analyzer) analyzeStatement(stmt ast.Statement, fn *ast.FunctionStatemen
 		}
 		a.analyzeBlockWithNarrowing(stmt.Alternative, fn, alternativeNarrowing)
 	case *ast.WhileStatement:
+		a.revertNarrowingsAssignedIn(stmt.Condition, stmt.Body)
 		a.analyzeExpression(stmt.Condition)
 		consequenceNarrowing, _ := a.narrowingsForCondition(stmt.Condition)
 		a.analyzeBlockWithNarrowing(stmt.Body, fn, consequenceNarrowing)
 	case *ast.ForStatement:
+		a.revertNarrowingsAssignedIn(stmt.Condition, stmt.Update, stmt.Body)
 		if a.exprTypes != nil {
 			a.recordForBody(stmt, fn)
 			break
@@ -1036,6 +1054,7 @@ func (a *Analyzer) analyzeStatement(stmt ast.Statement, fn *ast.FunctionStatemen
 			var t typeInfo
 			if stmt.VarType != nil {
 				t = a.typeInfoFromRef(stmt.VarType)
+				t.tagged = true
 			}
 			a.declare(name.Value, t)
 		}
@@ -1143,11 +1162,7 @@ func (a *Analyzer) analyzeExpressionWithNarrowing(expr ast.Expression, narrowing
 	a.pushScope()
 	defer a.popScope()
 	for name, typ := range narrowing {
-		if prev, ok := a.lookup(name); ok {
-			typ.declaredNullable = prev.nullable || prev.declaredNullable
-			typ.constant = prev.constant
-		}
-		a.declare(name, typ)
+		a.declareNarrowed(name, typ)
 	}
 	a.analyzeExpression(expr)
 }
@@ -1241,11 +1256,7 @@ func (a *Analyzer) analyzeBlockWithNarrowing(block *ast.BlockStatement, fn *ast.
 	a.pushScope()
 	defer a.popScope()
 	for name, typ := range narrowing {
-		if prev, ok := a.lookup(name); ok {
-			typ.declaredNullable = prev.nullable || prev.declaredNullable
-			typ.constant = prev.constant
-		}
-		a.declare(name, typ)
+		a.declareNarrowed(name, typ)
 	}
 	for _, stmt := range block.Statements {
 		a.analyzeStatement(stmt, fn)
@@ -1255,11 +1266,7 @@ func (a *Analyzer) analyzeBlockWithNarrowing(block *ast.BlockStatement, fn *ast.
 			if a.blockAlwaysExits(ifStmt.Consequence) {
 				_, altNarrowing := a.narrowingsForCondition(ifStmt.Condition)
 				for name, typ := range altNarrowing {
-					if prev, ok := a.lookup(name); ok {
-						typ.declaredNullable = prev.nullable || prev.declaredNullable
-						typ.constant = prev.constant
-					}
-					a.declare(name, typ)
+					a.declareNarrowed(name, typ)
 				}
 			}
 		}
@@ -1478,8 +1485,10 @@ func (a *Analyzer) analyzeDeclaration(stmt *ast.DeclarationStatement) {
 	if stmt.Type != nil {
 		declared = a.typeInfoFromRef(stmt.Type)
 		declared.explicit = true
+		declared.tagged = true
 	} else if stmt.Value != nil {
 		declared = a.expressionTypeName(stmt.Value)
+		declared.untypedLet = true
 	}
 	declared.constant = stmt.Kind == "const"
 	// Bind even when the initializer type is unknown so later scope lookups (del) resolve it.
@@ -2159,44 +2168,48 @@ func (a *Analyzer) checkTypedCollectionMethodCall(call *ast.CallExpression) {
 	if !ok {
 		return
 	}
-	receiver, ok := selector.Object.(*ast.Identifier)
-	if !ok {
+	if a.isModuleValueRef(selector.Object) {
 		return
 	}
-	receiverType, ok := a.lookup(receiver.Value)
-	if !ok || !receiverType.known || len(receiverType.args) == 0 {
+	receiverType := a.expressionTypeName(selector.Object)
+	if !receiverType.known || len(receiverType.args) == 0 || receiverType.nullable {
 		return
 	}
+	receiver := receiverName(selector.Object)
 	method := strings.ToLower(selector.Name.Value)
 	switch receiverType.name {
 	case "list":
 		switch method {
 		case "push", "prepend", "append", "unshift":
 			a.validateArgs(call.Arguments, []typeInfo{receiverType.args[0]},
-				fmt.Sprintf("list<%s>.%s element", receiverType.args[0].display(), selector.Name.Value), receiver.Value)
+				fmt.Sprintf("list<%s>.%s element", receiverType.args[0].display(), selector.Name.Value), receiver)
+		case "extend":
+			if len(call.Arguments) >= 1 && !call.Arguments[0].Spread {
+				a.checkExtendSource(receiverType.args[0], call.Arguments[0].Value, receiver)
+			}
 		case "fill":
 			// fill(value, count) - first arg is the element.
 			if len(call.Arguments) >= 1 {
 				a.validateArgAt(call.Arguments[0], receiverType.args[0],
-					fmt.Sprintf("list<%s>.fill element", receiverType.args[0].display()), receiver.Value)
+					fmt.Sprintf("list<%s>.fill element", receiverType.args[0].display()), receiver)
 			}
 		case "insert":
 			// insert(index, value) - second arg is the element.
 			if len(call.Arguments) >= 2 {
 				a.validateArgAt(call.Arguments[1], receiverType.args[0],
-					fmt.Sprintf("list<%s>.insert element", receiverType.args[0].display()), receiver.Value)
+					fmt.Sprintf("list<%s>.insert element", receiverType.args[0].display()), receiver)
 			}
 		case "set":
 			// set(index, value)
 			if len(call.Arguments) >= 2 {
 				a.validateArgAt(call.Arguments[1], receiverType.args[0],
-					fmt.Sprintf("list<%s>.set element", receiverType.args[0].display()), receiver.Value)
+					fmt.Sprintf("list<%s>.set element", receiverType.args[0].display()), receiver)
 			}
 		}
 	case "set":
 		if method == "add" || method == "insert" {
 			a.validateArgs(call.Arguments, []typeInfo{receiverType.args[0]},
-				fmt.Sprintf("set<%s>.%s element", receiverType.args[0].display(), selector.Name.Value), receiver.Value)
+				fmt.Sprintf("set<%s>.%s element", receiverType.args[0].display(), selector.Name.Value), receiver)
 		}
 	case "dict":
 		if len(receiverType.args) < 2 {
@@ -2209,11 +2222,11 @@ func (a *Analyzer) checkTypedCollectionMethodCall(call *ast.CallExpression) {
 			// (key, value)
 			if len(call.Arguments) >= 1 {
 				a.validateArgAt(call.Arguments[0], key,
-					fmt.Sprintf("dict<%s,%s>.%s key", key.display(), value.display(), selector.Name.Value), receiver.Value)
+					fmt.Sprintf("dict<%s,%s>.%s key", key.display(), value.display(), selector.Name.Value), receiver)
 			}
 			if len(call.Arguments) >= 2 {
 				a.validateArgAt(call.Arguments[1], value,
-					fmt.Sprintf("dict<%s,%s>.%s value", key.display(), value.display(), selector.Name.Value), receiver.Value)
+					fmt.Sprintf("dict<%s,%s>.%s value", key.display(), value.display(), selector.Name.Value), receiver)
 			}
 		}
 	}
@@ -2239,6 +2252,16 @@ func (a *Analyzer) validateArgAt(arg ast.CallArgument, target typeInfo, role, re
 // type described by target. Used by validateContainerLiteral and the
 // .push/.set/.add element-type check.
 func (a *Analyzer) checkValueAgainstType(target typeInfo, expr ast.Expression, message string) {
+	if len(target.union) > 0 {
+		actual := a.expressionTypeName(expr)
+		if !actual.known || strings.EqualFold(actual.name, "any") {
+			return
+		}
+		if (actual.nullable && !target.acceptsNull()) || !a.unionAccepts(target.union, actual) {
+			a.errorAt(tokenOfExpression(expr), "%s", message)
+		}
+		return
+	}
 	if !target.known {
 		return
 	}
@@ -2260,12 +2283,6 @@ func (a *Analyzer) checkValueAgainstType(target typeInfo, expr ast.Expression, m
 		}
 		return
 	}
-	if isNumericLiteralWidening(target.name, expr) {
-		if target.name == "float" {
-			a.rejectOversizedFloatLiteral(expr)
-		}
-		return
-	}
 	if !target.nullable && actual.nullable {
 		a.errorAt(tok, "%s", message)
 		return
@@ -2273,6 +2290,40 @@ func (a *Analyzer) checkValueAgainstType(target typeInfo, expr ast.Expression, m
 	if !a.isAssignable(target, actual) {
 		a.errorAt(tok, "%s", message)
 	}
+}
+
+// checkExtendSource mirrors the runtime write barrier, which checks every source element of list.extend.
+func (a *Analyzer) checkExtendSource(elem typeInfo, source ast.Expression, receiver string) {
+	if (!elem.known && len(elem.union) == 0) || elem.name == "any" {
+		return
+	}
+	if lit, ok := source.(*ast.ListLiteral); ok {
+		for _, element := range lit.Elements {
+			if _, spread := element.(*ast.SpreadExpression); spread {
+				continue
+			}
+			a.checkValueAgainstType(elem, element, fmt.Sprintf("cannot use %s as list<%s>.extend element of %s", a.expressionTypeName(element).display(), elem.display(), receiver))
+		}
+		return
+	}
+	actual := a.expressionTypeName(source)
+	if !actual.known || actual.name != "list" || len(actual.args) == 0 || actual.nullable {
+		return
+	}
+	srcElem := actual.args[0]
+	if !srcElem.known || strings.EqualFold(srcElem.name, "any") {
+		return
+	}
+	if (srcElem.nullable && !elem.acceptsNull()) || (len(elem.union) > 0 && !a.unionAccepts(elem.union, srcElem)) || (len(elem.union) == 0 && !a.isAssignable(elem, srcElem)) {
+		a.errorAt(tokenOfExpression(source), "cannot use %s as list<%s>.extend element of %s", srcElem.display(), elem.display(), receiver)
+	}
+}
+
+func receiverName(expr ast.Expression) string {
+	if ident, ok := expr.(*ast.Identifier); ok {
+		return ident.Value
+	}
+	return expr.String()
 }
 
 func fnReturnType(fn *ast.FunctionStatement) *ast.TypeRef {
@@ -2382,7 +2433,7 @@ func (a *Analyzer) checkAssignableActual(target *ast.TypeRef, expr ast.Expressio
 		return
 	}
 	targetInfo := a.typeInfoFromRef(target)
-	if !actual.known {
+	if !actual.known || isAnyType(actual) {
 		return
 	}
 	if len(targetInfo.union) > 0 {
@@ -2723,7 +2774,7 @@ func (a *Analyzer) checkAnnotationConstructorCall(stmt *ast.DeclarationStatement
 }
 
 func (a *Analyzer) checkConstructorCallBindings(call *ast.CallExpression, ident *ast.Identifier, typeRefs []*ast.TypeRef) {
-	cls, ok := a.classes[ident.Value]
+	cls, ok := a.unshadowedClass(ident.Value)
 	if !ok || len(cls.typeParams) == 0 {
 		return
 	}
@@ -3312,6 +3363,32 @@ func (a *Analyzer) checkCollectionOperator(expr *ast.InfixExpression) {
 	a.errorAt(expr.Token, "cannot use %s on %s and %s: lists, dicts and sets have no arithmetic or bitwise operators", expr.Operator, lt.display(), rt.display())
 }
 
+// checkPrimitiveOperands flags an arithmetic or bitwise operator over two statically known primitives the runtime rejects.
+func (a *Analyzer) checkPrimitiveOperands(expr *ast.InfixExpression) {
+	lt := a.expressionTypeName(expr.Left)
+	rt := a.expressionTypeName(expr.Right)
+	if !lt.known || !rt.known || lt.nullable || rt.nullable || !isPrimitiveOperand(lt.name) || !isPrimitiveOperand(rt.name) {
+		return
+	}
+	if accepted, applies := primitiveOperatorAccepts(expr.Operator, lt.name, rt.name); applies && !accepted {
+		a.errorAt(expr.Token, "unsupported operands for %s: %s and %s", expr.Operator, lt.name, rt.name)
+	}
+}
+
+// primitiveOperatorAccepts mirrors the runtime's binary operators; decimal/float mixing is left to checkDecimalFloatMix.
+func primitiveOperatorAccepts(op, left, right string) (accepted, applies bool) {
+	numeric := numericRank(typeInfo{name: left, known: true}) > 0 && numericRank(typeInfo{name: right, known: true}) > 0
+	switch op {
+	case "+":
+		return numeric || (left == "string" && right == "string"), true
+	case "-", "*", "/", "//", "%", "**":
+		return numeric, true
+	case "&", "|", "^", "<<", ">>":
+		return left == "int" && right == "int", true
+	}
+	return false, false
+}
+
 func isPrimitiveOperand(name string) bool {
 	switch name {
 	case "int", "float", "decimal", "string", "bool", "bytes":
@@ -3367,6 +3444,7 @@ func (a *Analyzer) analyzeExpression(expr ast.Expression) {
 		}
 		a.checkDecimalFloatMix(expr)
 		a.checkCollectionOperator(expr)
+		a.checkPrimitiveOperands(expr)
 		if expr.Operator == "//" || expr.Operator == "%" || expr.Operator == "/" {
 			if lit, ok := expr.Right.(*ast.IntegerLiteral); ok && strings.Trim(lit.Value, "0_") == "" {
 				a.ruleWarningAt(expr.Token, "div-by-zero", "%q by literal zero always throws at runtime", expr.Operator)
@@ -3460,6 +3538,7 @@ func (a *Analyzer) analyzeExpression(expr ast.Expression) {
 		a.checkConstructorlessCall(expr)
 		a.checkErrorMessageArgType(expr)
 		a.validateCallArgs(expr)
+		a.checkBranchedCallArgs(expr)
 		a.checkDeprecatedCall(expr)
 		a.checkOversizedFloatCallLiterals(expr)
 		if ident, ok := expr.Callee.(*ast.Identifier); ok {
@@ -3765,10 +3844,14 @@ func (a *Analyzer) analyzeAssignment(expr *ast.AssignmentExpression) {
 	case *ast.IndexExpression:
 		a.analyzeExpression(target.Left)
 		a.analyzeExpression(target.Index)
+		a.checkIndexWrite(target, expr.Value)
 	}
 	if selector, ok := expr.Left.(*ast.SelectorExpression); ok {
 		// A compound assignment reads the member first; that read already reported.
 		if infix, compound := expr.Value.(*ast.InfixExpression); compound && infix.Left == expr.Left {
+			if infix.Operator == "??" {
+				a.checkFieldAssignment(selector, expr.Value)
+			}
 			return
 		}
 		if a.checkStaticViaInstance(selector, true) {
@@ -3779,11 +3862,16 @@ func (a *Analyzer) analyzeAssignment(expr *ast.AssignmentExpression) {
 		return
 	}
 	if targets, ok := expr.Left.(*ast.ListLiteral); ok {
+		names := make([]*ast.Identifier, 0, len(targets.Elements))
 		for _, element := range targets.Elements {
-			if ident, ok := element.(*ast.Identifier); ok && !a.checkNotConstant(ident) {
+			ident, _ := element.(*ast.Identifier)
+			if ident != nil && !a.checkNotConstant(ident) {
 				a.checkImportedNameWrite(ident)
 			}
+			names = append(names, ident)
 		}
+		a.checkDestructuredWrites(names, nil, true, expr.Value)
+		a.revertNarrowedTarget(targets)
 		return
 	}
 	ident, ok := expr.Left.(*ast.Identifier)
@@ -3796,6 +3884,15 @@ func (a *Analyzer) analyzeAssignment(expr *ast.AssignmentExpression) {
 	}
 	a.checkImportedNameWrite(ident)
 	target, ok := a.lookup(ident.Value)
+	if ok && target.declared != nil {
+		defer a.narrowAfterAssign(ident.Value, expr.Value)
+		target = *target.declared
+	} else if ok && target.letType != nil {
+		target = *target.letType
+	}
+	if ok && a.anySourced(expr.Value) {
+		defer a.makeLetDynamic(ident.Value)
+	}
 	if target.functionDeclaration != nil {
 		for i := len(a.scopes) - 1; i >= 0; i-- {
 			if entry, exists := a.scopes[i][ident.Value]; exists {
@@ -3805,25 +3902,160 @@ func (a *Analyzer) analyzeAssignment(expr *ast.AssignmentExpression) {
 			}
 		}
 	}
-	if ok && len(target.union) > 0 {
-		actual := a.expressionTypeName(expr.Value)
-		if actual.known && !a.unionAccepts(target.union, actual) {
-			if !unionWidensLiteral(target.union, expr.Value) {
-				a.errorAt(ident.Token, "cannot assign %s to %s %s", actual.display(), target.display(), ident.Value)
-			} else if unionWidensToFloat(target.union) {
-				a.rejectOversizedFloatLiteral(expr.Value)
+	if !ok || (!target.known && len(target.union) == 0) {
+		return
+	}
+	if target.explicit && len(target.union) == 0 {
+		a.checkCallResultInto(target, expr.Value, false, fmt.Sprintf("cannot assign %%s to %s %s", target.display(), ident.Value))
+	}
+	if isBranchedValue(expr.Value) {
+		a.eachAssignedBranch(expr.Value, func(leaf ast.Expression, actual typeInfo) {
+			a.checkIdentWrite(ident, target, leaf, actual, tokenOfExpression(leaf))
+		})
+		return
+	}
+	a.checkIdentWrite(ident, target, expr.Value, a.expressionTypeName(expr.Value), ident.Token)
+}
+
+func isBranchedValue(expr ast.Expression) bool {
+	if _, ok := expr.(*ast.TernaryExpression); ok {
+		return true
+	}
+	infix, ok := expr.(*ast.InfixExpression)
+	return ok && infix.Operator == "??"
+}
+
+// eachAssignedBranch visits each value a conditional or `??` expression may yield, as checkAssignableBranchesIn does.
+func (a *Analyzer) eachAssignedBranch(expr ast.Expression, visit func(ast.Expression, typeInfo)) {
+	switch e := expr.(type) {
+	case *ast.TernaryExpression:
+		a.eachAssignedBranch(e.ThenExpr, visit)
+		a.eachAssignedBranch(e.ElseExpr, visit)
+		return
+	case *ast.InfixExpression:
+		if e.Operator == "??" {
+			if _, nested := e.Left.(*ast.TernaryExpression); nested {
+				a.eachAssignedBranch(e.Left, visit)
+			} else if present := a.expressionTypeName(e.Left); present.name != "null" {
+				present.nullable = false
+				visit(e.Left, present)
+			}
+			a.eachAssignedBranch(e.Right, visit)
+			return
+		}
+	}
+	visit(expr, a.expressionTypeName(expr))
+}
+
+// checkIdentWrite checks one value written to a variable of type target, reporting at tok.
+func (a *Analyzer) checkIdentWrite(ident *ast.Identifier, target typeInfo, value ast.Expression, actual typeInfo, tok token.Token) {
+	if !a.writeRejected(target, value, actual) {
+		if actual.known && a.literalWidensToFloat(target, value, actual) {
+			a.rejectOversizedFloatLiteral(value)
+		}
+		return
+	}
+	if actual.name == "null" && len(target.union) == 0 {
+		a.errorAt(tok, "cannot assign null to %s %s", target.name, ident.Value)
+		return
+	}
+	a.errorAt(tok, "cannot assign %s to %s %s", actual.display(), target.display(), ident.Value)
+}
+
+func (a *Analyzer) literalWidensToFloat(target typeInfo, value ast.Expression, actual typeInfo) bool {
+	if len(target.union) > 0 {
+		return !a.unionAccepts(target.union, actual) && unionWidensLiteral(target.union, value) && unionWidensToFloat(target.union)
+	}
+	return target.name == "float" && isNumericLiteralWidening(target.name, value)
+}
+
+// writeRejected reports a statically known value that a slot of type target cannot hold.
+func (a *Analyzer) writeRejected(target typeInfo, value ast.Expression, actual typeInfo) bool {
+	if !actual.known || isAnyType(actual) {
+		return false
+	}
+	if len(target.union) > 0 {
+		return !a.unionAccepts(target.union, actual) && !unionWidensLiteral(target.union, value)
+	}
+	if !target.known || target.name == "any" {
+		return false
+	}
+	if actual.name == "null" {
+		return !target.nullable && !target.declaredNullable
+	}
+	return !isNumericLiteralWidening(target.name, value) && !a.isAssignable(target, actual)
+}
+
+// checkDestructuredWrites checks each statically known element type against its target's declared type.
+func (a *Analyzer) checkDestructuredWrites(names []*ast.Identifier, keys []string, isList bool, value ast.Expression) {
+	if sources, ok := ast.DestructuringSources(names, keys, isList, value); ok {
+		for i, name := range names {
+			switch {
+			case name == nil:
+			case sources[i] != nil:
+				a.checkDestructuredWrite(name, a.expressionTypeName(sources[i]), sources[i])
+			case !isList:
+				a.checkDestructuredWrite(name, typeInfo{name: "null", known: true}, nil)
 			}
 		}
 		return
 	}
-	if !ok || !target.known {
+	if _, ok := value.(*ast.ListLiteral); ok && isList {
 		return
 	}
-	if target.explicit {
-		a.checkCallResultInto(target, expr.Value, false, fmt.Sprintf("cannot assign %%s to %s %s", target.display(), ident.Value))
+	if a.anySourced(value) {
+		for _, name := range names {
+			if name != nil {
+				a.makeLetDynamic(name.Value)
+			}
+		}
+		return
 	}
-	actual := a.expressionTypeName(expr.Value)
-	if !actual.known {
+	container := a.expressionTypeName(value)
+	if !container.known {
+		return
+	}
+	var element typeInfo
+	switch {
+	case isList && container.name == "list" && len(container.args) == 1:
+		element = container.args[0]
+	case !isList && container.name == "dict" && len(container.args) == 2:
+		element = container.args[1]
+	default:
+		return
+	}
+	for _, name := range names {
+		if name != nil {
+			a.checkDestructuredWrite(name, element, nil)
+		}
+	}
+}
+
+// checkDestructuredWrite widens an integer-literal source like a plain assignment; source is nil when not a literal element.
+func (a *Analyzer) checkDestructuredWrite(ident *ast.Identifier, actual typeInfo, source ast.Expression) {
+	target, ok := a.lookup(ident.Value)
+	if ok && (isAnyType(actual) || (source != nil && a.anySourced(source))) {
+		defer a.makeLetDynamic(ident.Value)
+	}
+	if !ok || !actual.known || isAnyType(actual) {
+		return
+	}
+	if target.declared != nil {
+		target = *target.declared
+	} else if target.letType != nil {
+		target = *target.letType
+	}
+	if len(target.union) > 0 {
+		if !a.unionAccepts(target.union, actual) {
+			if source == nil || !unionWidensLiteral(target.union, source) {
+				a.errorAt(ident.Token, "cannot assign %s to %s %s", actual.display(), target.display(), ident.Value)
+			} else if unionWidensToFloat(target.union) {
+				a.rejectOversizedFloatLiteral(source)
+			}
+		}
+		return
+	}
+	if !target.known || target.name == "any" {
 		return
 	}
 	if actual.name == "null" {
@@ -3832,10 +4064,13 @@ func (a *Analyzer) analyzeAssignment(expr *ast.AssignmentExpression) {
 		}
 		return
 	}
-	if target.name == "float" && isNumericLiteralWidening(target.name, expr.Value) {
-		a.rejectOversizedFloatLiteral(expr.Value)
+	if source != nil && isNumericLiteralWidening(target.name, source) {
+		if target.name == "float" {
+			a.rejectOversizedFloatLiteral(source)
+		}
+		return
 	}
-	if target.name != "any" && !isNumericLiteralWidening(target.name, expr.Value) && !a.isAssignable(target, actual) {
+	if !a.isAssignable(target, actual) {
 		a.errorAt(ident.Token, "cannot assign %s to %s %s", actual.display(), target.display(), ident.Value)
 	}
 }
@@ -4051,8 +4286,10 @@ func (a *Analyzer) checkOversizedFloatCallLiterals(call *ast.CallExpression) {
 		return
 	}
 	overloads := a.functions[strings.ToLower(ident.Value)]
-	if cls, isClass := a.classes[ident.Value]; isClass {
+	if cls, isClass := a.unshadowedClass(ident.Value); isClass {
 		overloads = cls.overloads(strings.ToLower(ident.Value), true)
+	} else if bound, found := a.lookup(ident.Value); found && bound.functionDeclaration == nil {
+		return
 	}
 	var candidates []methodInfo
 	for _, overload := range overloads {
@@ -4146,6 +4383,131 @@ func (a *Analyzer) narrowingsForCondition(expr ast.Expression) (map[string]typeI
 	return nil, nil
 }
 
+// declareNarrowed shadows name with its narrowed type in the innermost scope, remembering the declared type.
+func (a *Analyzer) declareNarrowed(name string, typ typeInfo) {
+	if prev, ok := a.lookup(name); ok {
+		typ.declaredNullable = prev.nullable || prev.declaredNullable
+		typ.constant = prev.constant
+		declared := prev.declared
+		if declared == nil {
+			copied := prev
+			declared = &copied
+		}
+		typ.declared = declared
+	}
+	a.declare(name, typ)
+}
+
+func isAnyType(t typeInfo) bool {
+	return t.known && strings.EqualFold(t.name, "any")
+}
+
+// anySourced reports a value that may arrive through any, which the runtime does not check on a write to an untyped let.
+func (a *Analyzer) anySourced(expr ast.Expression) bool {
+	switch e := expr.(type) {
+	case *ast.TernaryExpression:
+		return a.anySourced(e.ThenExpr) || a.anySourced(e.ElseExpr)
+	case *ast.InfixExpression:
+		if e.Operator == "??" {
+			return a.anySourced(e.Left) || a.anySourced(e.Right)
+		}
+	}
+	if t := a.expressionTypeName(expr); t.known {
+		return isAnyType(t)
+	}
+	result, ok := a.callResultType(expr, true)
+	return ok && isAnyType(result)
+}
+
+// makeLetDynamic types later reads of an untyped let as any, as the VM does once an unchecked value is written to it.
+func (a *Analyzer) makeLetDynamic(name string) {
+	for i := len(a.scopes) - 1; i >= 0; i-- {
+		entry, ok := a.scopes[i][name]
+		if !ok {
+			continue
+		}
+		if !entry.untypedLet || entry.declared != nil || !entry.known || isAnyType(entry) {
+			return
+		}
+		inferred := entry
+		a.scopes[i][name] = typeInfo{name: "any", known: true, constant: entry.constant, untypedLet: true, letType: &inferred}
+		return
+	}
+}
+
+// revertNarrowing restores name's declared type in every scope that narrowed it.
+func (a *Analyzer) revertNarrowing(name string) {
+	for i := len(a.scopes) - 1; i >= 0; i-- {
+		entry, ok := a.scopes[i][name]
+		if !ok {
+			continue
+		}
+		if entry.declared == nil {
+			return
+		}
+		reverted := *entry.declared
+		reverted.declared = entry.declared
+		a.scopes[i][name] = reverted
+	}
+}
+
+// narrowAfterAssign re-narrows a written binding to the assigned value's type within the current scope only.
+func (a *Analyzer) narrowAfterAssign(name string, value ast.Expression) {
+	entry, ok := a.lookup(name)
+	if !ok || entry.declared == nil {
+		return
+	}
+	a.revertNarrowing(name)
+	declared := *entry.declared
+	actual := a.expressionTypeName(value)
+	if !actual.known || actual.name == "null" || actual.nullable || len(actual.union) > 0 || isNumericLiteralWidening(declared.name, value) {
+		return
+	}
+	switch {
+	case len(declared.union) > 0:
+		if !a.unionAccepts(declared.union, actual) {
+			return
+		}
+	case !declared.known:
+		return
+	case declared.name != "any" && !a.isAssignable(declared, actual):
+		return
+	}
+	actual.declared = entry.declared
+	actual.declaredNullable = declared.nullable || declared.declaredNullable
+	actual.constant = entry.constant
+	a.declare(name, actual)
+}
+
+// revertNarrowingsAssignedIn drops narrowings a loop body may invalidate on a later iteration.
+func (a *Analyzer) revertNarrowingsAssignedIn(nodes ...any) {
+	for _, node := range nodes {
+		ast.Inspect(node, func(n any) {
+			switch e := n.(type) {
+			case *ast.AssignmentExpression:
+				a.revertNarrowedTarget(e.Left)
+			case *ast.PostfixExpression:
+				a.revertNarrowedTarget(e.Left)
+			case *ast.PrefixExpression:
+				if e.Operator == "++" || e.Operator == "--" {
+					a.revertNarrowedTarget(e.Right)
+				}
+			}
+		})
+	}
+}
+
+func (a *Analyzer) revertNarrowedTarget(target ast.Expression) {
+	switch t := target.(type) {
+	case *ast.Identifier:
+		a.revertNarrowing(t.Value)
+	case *ast.ListLiteral:
+		for _, element := range t.Elements {
+			a.revertNarrowedTarget(element)
+		}
+	}
+}
+
 func mergeNarrowings(a, b map[string]typeInfo) map[string]typeInfo {
 	if len(a) == 0 && len(b) == 0 {
 		return nil
@@ -4218,6 +4580,11 @@ func isNullLiteral(expr ast.Expression) bool {
 }
 
 func (a *Analyzer) expressionTypeName(expr ast.Expression) typeInfo {
+	if a.branchTypes != nil {
+		if t, ok := a.branchTypes[expr]; ok {
+			return t
+		}
+	}
 	switch expr := expr.(type) {
 	case *ast.IntegerLiteral:
 		return typeInfo{name: "int", known: true}
@@ -4240,6 +4607,7 @@ func (a *Analyzer) expressionTypeName(expr ast.Expression) typeInfo {
 		return a.dictLiteralType(expr)
 	case *ast.Identifier:
 		if value, ok := a.lookup(expr.Value); ok {
+			value.untypedLet, value.letType, value.tagged = false, nil, false
 			return value
 		}
 		if runtime.IsBuiltinErrorClass(expr.Value) {
@@ -4251,7 +4619,7 @@ func (a *Analyzer) expressionTypeName(expr ast.Expression) typeInfo {
 			if ident.Value == "typeof" {
 				return typeInfo{name: "Type", known: true}
 			}
-			if _, ok := a.classes[ident.Value]; ok {
+			if _, ok := a.unshadowedClass(ident.Value); ok {
 				info := typeInfo{name: ident.Value, known: true}
 				if len(expr.TypeArguments) > 0 {
 					info.args = make([]typeInfo, 0, len(expr.TypeArguments))
@@ -4947,8 +5315,9 @@ func (a *Analyzer) homogeneousElementType(elements []ast.Expression) (typeInfo, 
 func (a *Analyzer) parameterBindingType(param ast.Parameter) typeInfo {
 	t := a.typeInfoFromRef(param.Type)
 	if param.Variadic {
-		return typeInfo{name: "list", known: true, args: []typeInfo{t}}
+		return typeInfo{name: "list", known: true, args: []typeInfo{t}, tagged: true}
 	}
+	t.tagged = true
 	return t
 }
 
@@ -5051,6 +5420,18 @@ func (a *Analyzer) declare(name string, typ typeInfo) {
 		a.scopes = []map[string]typeInfo{{}}
 	}
 	a.scopes[len(a.scopes)-1][name] = typ
+}
+
+// unshadowedClass returns the same-module class name denotes, unless a local binding shadows it.
+func (a *Analyzer) unshadowedClass(name string) (classInfo, bool) {
+	cls, ok := a.classes[name]
+	if !ok {
+		return classInfo{}, false
+	}
+	if bound, found := a.lookup(name); found && bound.name != cls.name {
+		return classInfo{}, false
+	}
+	return cls, true
 }
 
 func (a *Analyzer) lookup(name string) (typeInfo, bool) {

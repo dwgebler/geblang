@@ -12,12 +12,38 @@ func parsePairs(string text): dict<string, any> {
         return values;
     }
     for (item in text.split("&")) {
-        let parts = (item as string).split("=");
-        if (parts.length() > 1) {
-            values[url.decode(parts[0] as string)] = url.decode(parts[1] as string);
+        string pair = item as string;
+        int eq = pair.indexOf("=");
+        if (eq >= 0) {
+            values[url.decode(pair.substring(0, eq))] = url.decode(pair.substring(eq + 1));
         }
     }
     return values;
+}
+
+func headerValuesIn(dict<string, any> headers, string name): list<string> {
+    list<string> out = [];
+    string target = name.lower();
+    for (key, value in headers.items()) {
+        if ((key as string).lower() == target) {
+            if (value instanceof list) {
+                for (item in value as list<any>) {
+                    out.push(item as string);
+                }
+            } else {
+                out.push(value as string);
+            }
+        }
+    }
+    return out;
+}
+
+func firstHeaderValue(dict<string, any> headers, string name): string {
+    let values = headerValuesIn(headers, name);
+    if (values.isEmpty()) {
+        return "";
+    }
+    return values[0];
 }
 
 ## Object wrapper for request dictionaries with query, form, JSON, header, parameter, and cookie helpers.
@@ -44,9 +70,10 @@ export class Request {
         if (this.data.hasKey("query") && this.data["query"] instanceof dict) {
             return this.data["query"] as dict<string, any>;
         }
-        let parts = this.path().split("?");
-        if (parts.length() > 1) {
-            return parsePairs(parts[1] as string);
+        string path = this.path();
+        int mark = path.indexOf("?");
+        if (mark >= 0) {
+            return parsePairs(path.substring(mark + 1));
         }
         return {};
     }
@@ -107,17 +134,12 @@ export class Request {
     }
 
     func header(string name): string {
-        let headers = this.headers();
-        if (headers.hasKey(name)) {
-            return headers[name] as string;
-        }
-        string target = name.lower();
-        for (key, value in headers.items()) {
-            if ((key as string).lower() == target) {
-                return value as string;
-            }
-        }
-        return "";
+        return firstHeaderValue(this.headers(), name);
+    }
+
+    ## Returns every value of a header (case-insensitive), in order.
+    func headerValues(string name): list<string> {
+        return headerValuesIn(this.headers(), name);
     }
 
     func hasHeader(string name): bool {
@@ -163,17 +185,15 @@ export class Request {
 
     func cookies(): dict<string, any> {
         dict<string, any> values = {};
-        string header = this.header("Cookie");
-        if (header.isEmpty()) {
-            header = this.header("cookie");
-        }
+        string header = this.headerValues("Cookie").join(";");
         if (header.isEmpty()) {
             return values;
         }
         for (item in header.split(";")) {
-            let parts = (item as string).split("=");
-            if (parts.length() > 1) {
-                values[(parts[0] as string).trim()] = (parts[1] as string).trim();
+            string pair = item as string;
+            int eq = pair.indexOf("=");
+            if (eq >= 0) {
+                values[pair.substring(0, eq).trim()] = pair.substring(eq + 1).trim();
             }
         }
         return values;
@@ -227,17 +247,12 @@ export class Response {
     }
 
     func headerValue(string name): string {
-        let headers = this.headers();
-        if (headers.hasKey(name)) {
-            return headers[name] as string;
-        }
-        string target = name.lower();
-        for (key, value in headers.items()) {
-            if ((key as string).lower() == target) {
-                return value as string;
-            }
-        }
-        return "";
+        return firstHeaderValue(this.headers(), name);
+    }
+
+    ## Returns every value of a header (case-insensitive), such as each Set-Cookie line.
+    func headerValues(string name): list<string> {
+        return headerValuesIn(this.headers(), name);
     }
 
     func hasHeader(string name): bool {
@@ -307,6 +322,7 @@ export class Context {
     func validate(dict<string, any> rules): dict<string, any> { return this.request.validate(rules); }
     func validateForm(dict<string, any> rules): dict<string, any> { return this.request.validateForm(rules); }
     func header(string name): string { return this.request.header(name); }
+    func headerValues(string name): list<string> { return this.request.headerValues(name); }
     func hasHeader(string name): bool { return this.request.hasHeader(name); }
     func cookies(): dict<string, any> { return this.request.cookies(); }
     func cookie(string name): string { return this.request.cookie(name); }
@@ -324,22 +340,26 @@ export class Context {
 
 ## Builds a minimal request dictionary with method, path, parsed query parameters, and an empty body.
 export func request(string method, string path): dict<string, any> {
-    let parts = path.split("?");
+    string bare = path;
     dict<string, any> query = {};
-    if (parts.length() > 1) {
-        query = parsePairs(parts[1] as string);
+    int mark = path.indexOf("?");
+    if (mark >= 0) {
+        bare = path.substring(0, mark);
+        query = parsePairs(path.substring(mark + 1));
     }
-    return {"method": method.upper(), "path": parts[0], "query": query, "body": ""};
+    return {"method": method.upper(), "path": bare, "query": query, "body": ""};
 }
 
 ## Builds a request dictionary with method, path, parsed query parameters, and body.
 export func requestWithBody(string method, string path, any body): dict<string, any> {
-    let parts = path.split("?");
+    string bare = path;
     dict<string, any> query = {};
-    if (parts.length() > 1) {
-        query = parsePairs(parts[1] as string);
+    int mark = path.indexOf("?");
+    if (mark >= 0) {
+        bare = path.substring(0, mark);
+        query = parsePairs(path.substring(mark + 1));
     }
-    return {"method": method.upper(), "path": parts[0], "query": query, "body": body};
+    return {"method": method.upper(), "path": bare, "query": query, "body": body};
 }
 
 ## Wraps a request dictionary in a Request object.
@@ -432,19 +452,14 @@ export func headers(dict<string, any> response): dict<string, any> {
     return {};
 }
 
-## Returns a response header value using case-insensitive lookup.
+## Returns the first value of a response header using case-insensitive lookup.
 export func header(dict<string, any> response, string name): string {
-    let values = headers(response);
-    if (values.hasKey(name)) {
-        return values[name] as string;
-    }
-    string target = name.lower();
-    for (key, value in values.items()) {
-        if ((key as string).lower() == target) {
-            return value as string;
-        }
-    }
-    return "";
+    return firstHeaderValue(headers(response), name);
+}
+
+## Returns every value of a response header, such as each Set-Cookie line.
+export func headerValues(dict<string, any> response, string name): list<string> {
+    return headerValuesIn(headers(response), name);
 }
 
 ## Returns true when a response header is present using case-insensitive lookup.
@@ -462,7 +477,7 @@ export func hasHeader(dict<string, any> response, string name): bool {
     return false;
 }
 
-## Adds or replaces a response header.
+## Adds or replaces a response header; Set-Cookie adds a cookie, replacing only an earlier cookie of the same name.
 export func withHeader(dict<string, any> response, string name, string value): dict<string, any> {
     return web.withHeader(response, name, value);
 }

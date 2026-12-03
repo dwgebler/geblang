@@ -448,6 +448,10 @@ func (vm *VM) getField(instruction Instruction, ip int) (int, error) {
 				vm.push(v)
 				return ip, nil
 			}
+			if native.IsErrorMethod(name) {
+				vm.push(vm.primitiveMethodValue(errValue, name))
+				return ip, nil
+			}
 			return 0, vm.runtimeError(instruction, "%s has no field %s", errValue.Class, name)
 		}
 		if task, ok := receiver.(*runtime.Task); ok {
@@ -557,6 +561,10 @@ func (vm *VM) getField(instruction Instruction, ip int) (int, error) {
 			vm.push(bound)
 			return ip, nil
 		}
+		if vm.inheritsBuiltinErrorMethod(instance, name) {
+			vm.push(vm.primitiveMethodValue(instance, name))
+			return ip, nil
+		}
 		if vm.hasForeignMagic(instance, "__get") {
 			return vm.callForeignMagic(instruction, ip, instance, "__get", []runtime.Value{runtime.String{Value: name}}, nil)
 		}
@@ -565,6 +573,10 @@ func (vm *VM) getField(instruction Instruction, ip int) (int, error) {
 	// A method resolves to a bound-method value, taking priority over __get to match the evaluator.
 	if bound, ok := vm.bindLocalMethod(instance, classInfo, name); ok {
 		vm.push(bound)
+		return ip, nil
+	}
+	if vm.inheritsBuiltinErrorMethodIn(classInfo, instance, name) {
+		vm.push(vm.primitiveMethodValue(instance, name))
 		return ip, nil
 	}
 	if vm.fieldLookupValid && vm.fieldLookupClass == instance.Class && vm.fieldLookupName == name && !vm.fieldLookupHasGetMag {
@@ -1269,7 +1281,9 @@ func (vm *VM) inheritsAcrossModules(classInfo *ClassInfo) bool {
 }
 
 func (vm *VM) callForeignMagic(instruction Instruction, ip int, instance *runtime.Instance, method string, args []runtime.Value, result runtime.Value) (int, error) {
+	saved := vm.atImplicitCall(instruction.Line)
 	value, err := vm.moduleLoader.CallModuleMethod(instance.Class.Module, instance.Class.Name, method, instance, vm.wrapStatefulNativeArgs("", "", args), vm)
+	vm.callSiteLine = saved
 	if err != nil {
 		return vm.propagateModuleError(instruction, ip, err)
 	}
@@ -1627,7 +1641,7 @@ func (vm *VM) callStaticMethodWithArgs(instruction Instruction, ip int, classInd
 			vm.push(vm.startDecoratedAsync(decorated, args, nil, functionIndex, vm.curMod.Chunk.Functions[functionIndex].Name))
 			return ip, nil
 		}
-		result, err := vm.callDecoratedInline(decorated, args, vm.curMod.Chunk.Functions[functionIndex].Async)
+		result, err := vm.callDecoratedInline(decorated, args, vm.curMod.Chunk.Functions[functionIndex].Async, vm.curMod.Chunk.Functions[functionIndex].Name)
 		if err != nil {
 			return vm.propagateDecoratedCallbackError(instruction, ip, err, vm.curMod.Chunk.Functions[functionIndex].Name)
 		}

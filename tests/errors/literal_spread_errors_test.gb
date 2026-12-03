@@ -1,0 +1,76 @@
+/**
+ * @title Literal spread source errors
+ * @summary A dict, set or list literal spread of the wrong source type raises
+ *          the same RuntimeError on both runtimes; valid spreads keep order
+ *          and last-write-wins semantics.
+ */
+import test;
+
+class Itemish {
+    func items(): list<any> {
+        return [["k", 1]];
+    }
+}
+
+class Holder {
+    dict<string, int> d = {"x": 1, ...{"y": 2}};
+    any bad = 5;
+
+    func spread(): any {
+        return {"a": 1, ...this.bad};
+    }
+}
+
+class SubHolder extends Holder {}
+
+class LiteralSpreadErrorsTest extends test.Test {
+    func messageOf(func f): string {
+        try {
+            f();
+        } catch (RuntimeError e) {
+            return e.message;
+        }
+        return "no error";
+    }
+
+    @test
+    func dictSourceMustBeDict(): void {
+        any s = 5;
+        any l = [1];
+        any obj = Itemish();
+        this.assertEquals("dict literal spread source must be dict, got int", this.messageOf(func(): any { return {"a": 1, ...s}; }));
+        this.assertEquals("dict literal spread source must be dict, got list", this.messageOf(func(): any { return {"a": 1, ...l}; }));
+        this.assertEquals("dict literal spread source must be dict, got Itemish", this.messageOf(func(): any { return {"a": 1, ...obj}; }));
+        this.assertEquals("dict literal spread source must be dict, got int", this.messageOf(func(): any { return SubHolder().spread(); }));
+    }
+
+    @test
+    func setSourceMustBeSetOrList(): void {
+        any s = 5;
+        any str = "ab";
+        any d = {"a": 1};
+        this.assertEquals("set literal spread source must be set or list, got int", this.messageOf(func(): any { return {1, ...s}; }));
+        this.assertEquals("set literal spread source must be set or list, got string", this.messageOf(func(): any { return {1, ...str}; }));
+        this.assertEquals("set literal spread source must be set or list, got dict", this.messageOf(func(): any { return {1, ...d}; }));
+    }
+
+    @test
+    func listSourceMustBeList(): void {
+        any s = 5;
+        any st = {1, 2};
+        this.assertEquals("spread element must be a list", this.messageOf(func(): any { return [1, ...s]; }));
+        this.assertEquals("spread element must be a list", this.messageOf(func(): any { return [1, ...st]; }));
+    }
+
+    @test
+    func validSpreads(): void {
+        dict<string, int> src = {"b": 2};
+        this.assertEquals({"a": 5, "b": 3, "c": 4}, {"a": 1, ...src, "b": 3, ...{"c": 4}, "a": 5});
+        this.assertEquals({"b": 2, "z": 0}, {...src, "z": 0});
+        this.assertEquals({0, 1, 2, 7}, {0, ...{1, 2}, ...[2, 1], 7});
+        this.assertEquals({"x": 1, "y": 2}, Holder().d);
+        list<int> order = [];
+        let r = {"a": order.push(1), ...{"b": order.push(2)}, "c": order.push(3)};
+        this.assertEquals([1, 2, 3], order);
+    }
+}

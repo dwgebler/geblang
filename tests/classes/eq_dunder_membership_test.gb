@@ -1,0 +1,118 @@
+/**
+ * @title List membership and search use __eq
+ * @summary `contains`, `indexOf`, `lastIndexOf`, `remove`, `unique`,
+ * `search`, `uniqueBy`, `containsBy`, `dict.search`, `in` and
+ * `collections.contains` call a class's `__eq` (on the stored element, or on
+ * the left operand of `in`) in list order, stop at the first match, and let an
+ * error thrown by `__eq` reach the caller.
+ */
+import test;
+import collections;
+
+list<string> calls = [];
+
+class Tag {
+    string name;
+    int noise;
+
+    func Tag(string name, int noise = 0) {
+        this.name = name;
+        this.noise = noise;
+    }
+
+    func __eq(any other): bool {
+        if (this.name == "bad") {
+            throw ValueError("cannot compare bad tag");
+        }
+        if (!(other instanceof Tag)) {
+            return false;
+        }
+        calls.push(this.name + "=" + (other as Tag).name);
+        return this.name == (other as Tag).name;
+    }
+}
+
+class Label extends Tag {
+    func Label(string name) {
+        parent(name, 7);
+    }
+}
+
+class EqDunderMembershipTest extends test.Test {
+    func tags(): list<any> {
+        return [Tag("a", 1), Tag("b", 2), Tag("a", 3)];
+    }
+
+    @test
+    func membershipCallsEq(): void {
+        list<any> xs = this.tags();
+        this.assertTrue(xs.contains(Tag("b", 9)));
+        this.assertEquals(1, xs.indexOf(Label("b")));
+        this.assertEquals(2, xs.lastIndexOf(Tag("a", 9)));
+        this.assertEquals(-1, xs.indexOf(Tag("z")));
+        this.assertTrue(Tag("a", 9) in xs);
+        this.assertFalse(Tag("z") in xs);
+        this.assertTrue(collections.contains(xs, Tag("b", 9)));
+        this.assertEquals(2, xs.unique().length());
+        this.assertEquals([0, 2], xs.search(Tag("a", 9)));
+        this.assertTrue(xs.containsBy(Tag("b"), func(any t): any { return t; }));
+        this.assertEquals(1, xs.uniqueBy(func(any t): any { return Tag("k"); }).length());
+        this.assertEquals(["y"], {"x": Tag("a"), "y": Tag("b")}.search(Tag("b", 4)));
+        this.assertEquals(2, xs.remove(Tag("b", 9)).length());
+    }
+
+    @test
+    func boundAndNamedCallsUseEq(): void {
+        list<any> xs = this.tags();
+        let has = xs.contains;
+        this.assertTrue(has(Tag("b", 9)));
+        this.assertEquals(1, xs.indexOf(value: Tag("b", 9)));
+        this.assertEquals(2, xs.lastIndexOf(...[Tag("a", 9)]));
+    }
+
+    @test
+    func eqIsCalledInListOrderAndStopsAtFirstMatch(): void {
+        calls.clear();
+        list<any> xs = this.tags();
+        xs.contains(Tag("b"));
+        xs.lastIndexOf(Tag("a"));
+        Tag("c") in xs;
+        this.assertEquals(["a=b", "b=b", "a=a", "c=a", "c=b", "c=a"], calls);
+    }
+
+    @test
+    func eqErrorReachesCaller(): void {
+        list<any> xs = [Tag("bad")];
+        this.assertThrowsOf(func(): void {
+            xs.contains(Tag("a"));
+        }, "ValueError", "cannot compare bad tag");
+        this.assertThrowsOf(func(): void {
+            xs.indexOf(Tag("a"));
+        }, "ValueError", "cannot compare bad tag");
+        this.assertThrowsOf(func(): void {
+            xs.lastIndexOf(Tag("a"));
+        }, "ValueError", "cannot compare bad tag");
+        this.assertThrowsOf(func(): void {
+            xs.remove(Tag("a"));
+        }, "ValueError", "cannot compare bad tag");
+        this.assertThrowsOf(func(): void {
+            xs.search(Tag("a"));
+        }, "ValueError", "cannot compare bad tag");
+        this.assertThrowsOf(func(): void {
+            Tag("bad") in [Tag("a")];
+        }, "ValueError", "cannot compare bad tag");
+        this.assertThrowsOf(func(): void {
+            collections.contains(xs, Tag("a"));
+        }, "ValueError", "cannot compare bad tag");
+    }
+
+    @test
+    func primitiveListsAreUnchanged(): void {
+        list<any> xs = [1, 2.5, "a", null, [1, 2], {"k": 1}];
+        this.assertEquals(4, xs.indexOf([1, 2]));
+        this.assertEquals(5, xs.lastIndexOf({"k": 1}));
+        this.assertTrue(xs.contains(null));
+        this.assertTrue(2.5 in xs);
+        this.assertFalse(xs.contains("b"));
+    }
+}

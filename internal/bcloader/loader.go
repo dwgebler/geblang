@@ -49,7 +49,7 @@ type moduleRecord struct {
 	ifaceFallbacks bytecode.InterfaceFallbackState
 }
 
-// reentrantMutex serializes module loads across goroutines but lets a load's own goroutine re-enter for nested imports; load-time only, so the goid lookup cost is irrelevant.
+// reentrantMutex serializes module loads across goroutines but lets a load's own goroutine re-enter for nested imports.
 type reentrantMutex struct {
 	sem   chan struct{}
 	owner atomic.Int64
@@ -68,6 +68,9 @@ func (m *reentrantMutex) Lock() {
 	m.owner.Store(gid)
 	m.count = 1
 }
+
+// reenter takes a nested hold; only the goroutine already owning m may call it.
+func (m *reentrantMutex) reenter() { m.count++ }
 
 func (m *reentrantMutex) Unlock() {
 	m.count--
@@ -232,6 +235,7 @@ func (l *Loader) AdoptEntryChunk(chunk bytecode.Chunk) {
 // SetMainVM connects the running entry VM so its globals/interface-defaults read live.
 func (l *Loader) SetMainVM(vm *bytecode.VM) {
 	l.mainVM = vm
+	vm.MarkTraceRoot()
 	// The entry VM owns program-lifetime destructibles a caller==nil path may adopt from another goroutine; guard its list.
 	vm.EnableDestructibleLocking()
 }
@@ -259,6 +263,20 @@ func (l *Loader) LoadModule(canonical string, alias string) (*runtime.Module, er
 	// Serialize cross-goroutine loads (keeps the shared modulePaths mutation + cycle set safe); nested same-goroutine loads re-enter.
 	l.loadLock.Lock()
 	defer l.loadLock.Unlock()
+	return l.loadLocked(canonical, alias)
+}
+
+// LoadModuleHeld is LoadModule for an import made by a module body this goroutine is loading, so the lock is already ours.
+func (l *Loader) LoadModuleHeld(canonical string, alias string) (*runtime.Module, error) {
+	if rec, ok := l.recordFor(canonical); ok {
+		return rec.module, nil
+	}
+	l.loadLock.reenter()
+	defer l.loadLock.Unlock()
+	return l.loadLocked(canonical, alias)
+}
+
+func (l *Loader) loadLocked(canonical string, alias string) (*runtime.Module, error) {
 	if rec, ok := l.recordFor(canonical); ok {
 		return rec.module, nil
 	}
@@ -296,7 +314,9 @@ func (l *Loader) LoadModule(canonical string, alias string) (*runtime.Module, er
 	vm.SetModuleName(canonical)
 	vm.SetModulePaths(l.modulePaths)
 	vm.SetStatefulNativeCaller(l.stateful)
+	vm.SetHoldsLoadLock(true)
 	err = vm.Run()
+	vm.SetHoldsLoadLock(false)
 	l.modulePaths = previousPaths
 	if err != nil {
 		if thrown := bytecode.ModuleImportError(canonical, err); thrown != nil {
@@ -527,7 +547,9 @@ func (l *Loader) moduleVM(module string, chunk *bytecode.Chunk, caller *bytecode
 		return host, nil
 	}
 	pool, rec := l.poolFor(module)
-	return l.checkoutWorker(pool, rec, module, chunk, caller), pool
+	vm := l.checkoutWorker(pool, rec, module, chunk, caller)
+	vm.SetTraceCaller(caller)
+	return vm, pool
 }
 
 // reentryWorker returns a still-active ancestor worker for module on caller's chain (hence same goroutine), so a nested call shares its live globals.
@@ -550,7 +572,9 @@ func (l *Loader) hostedModuleVM(pool *vmPool, module string, chunk *bytecode.Chu
 	if host := reentryWorker(module, caller); host != nil {
 		return host, nil
 	}
-	return l.checkoutWorker(pool, pool.rec.Load(), module, chunk, caller), pool
+	vm := l.checkoutWorker(pool, pool.rec.Load(), module, chunk, caller)
+	vm.SetTraceCaller(caller)
+	return vm, pool
 }
 
 func (l *Loader) checkoutWorker(pool *vmPool, rec *moduleRecord, module string, chunk *bytecode.Chunk, caller *bytecode.VM) *bytecode.VM {
@@ -594,6 +618,7 @@ func (l *Loader) checkoutWorker(pool *vmPool, rec *moduleRecord, module string, 
 }
 
 func (l *Loader) releaseModuleVM(pool *vmPool, vm *bytecode.VM, err error) {
+	vm.SetTraceCaller(nil)
 	if pool == nil { // borrowed reuse; the owner release persists + recycles.
 		vm.DecReentryDepth()
 		return
@@ -1544,6 +1569,7 @@ func (l *Loader) callModuleMethod(module string, className string, methodName st
 	vm.AdoptLiteralArgs(caller)
 	if invoker != nil && pool != nil {
 		vm.SetProfileParent(invoker)
+		vm.SetTraceCaller(invoker)
 	}
 	var result runtime.Value
 	var err error

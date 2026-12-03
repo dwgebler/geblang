@@ -18,8 +18,9 @@ import (
 // Entries are invalidated by mtime; the cache is safe for concurrent
 // reads via the embedded sync.Mutex.
 type ModuleCache struct {
-	mu      sync.Mutex
-	entries map[string]moduleCacheEntry
+	mu       sync.Mutex
+	entries  map[string]moduleCacheEntry
+	analyses map[analysisKey]memoAnalysis
 }
 
 type moduleCacheEntry struct {

@@ -1,0 +1,173 @@
+/**
+ * @title Errors caught in wrapper runs keep the caller frames
+ * @summary An error caught inside an imported parent constructor, a decorated
+ * function or method, a higher-order callback, or a dunder the runtime calls
+ * implicitly lists every caller frame up to the top level.
+ */
+import test;
+import wrapper_trace_donor as donor;
+
+func wrap(any fn): any {
+    return () => fn();
+}
+
+class Implicit extends donor.Base {}
+
+class Explicit extends donor.Base {
+    func Explicit() {
+        parent();
+    }
+}
+
+class Deep extends donor.Mid {
+    func Deep() {
+        parent(1);
+    }
+}
+
+class Kid extends donor.Dun {}
+
+class Local {
+    list<string> seen = [];
+
+    func __string(): string {
+        this.seen = donor.catchHere();
+        return "local";
+    }
+}
+
+class Decorated {
+    @wrap
+    func run(): list<string> {
+        return donor.catchHere();
+    }
+}
+
+@wrap
+func decoratedFn(): list<string> {
+    return donor.catchHere();
+}
+
+func mapped(): list<string> {
+    let tag = "t";
+    let seen = [];
+    let r = [1].map((int i) => {
+        seen = donor.catchHere();
+        return tag;
+    });
+    return seen;
+}
+
+class WrapperTraceTest extends test.Test {
+    @test
+    func parentConstructors(): void {
+        this.assertEquals(
+            ["Base.Base", "WrapperTraceTest.parentConstructors", "<top level>"],
+            Implicit().built
+        );
+        this.assertEquals(
+            ["Base.Base", "Explicit.Explicit", "WrapperTraceTest.parentConstructors", "<top level>"],
+            Explicit().built
+        );
+        this.assertEquals(
+            [
+                "Base.Base",
+                "Mid.Mid",
+                "Deep.Deep",
+                "WrapperTraceTest.parentConstructors",
+                "<top level>",
+            ],
+            Deep().built
+        );
+    }
+
+    @test
+    func decoratedCalls(): void {
+        this.assertEquals(
+            ["catchHere", "run", "Decorated.run", "WrapperTraceTest.decoratedCalls", "<top level>"],
+            Decorated().run()
+        );
+        let bound = Decorated().run;
+        this.assertEquals(
+            ["catchHere", "run", "Decorated.run", "WrapperTraceTest.decoratedCalls", "<top level>"],
+            bound()
+        );
+        this.assertEquals(
+            [
+                "catchHere",
+                "decoratedFn",
+                "decoratedFn",
+                "WrapperTraceTest.decoratedCalls",
+                "<top level>",
+            ],
+            decoratedFn()
+        );
+        this.assertEquals(
+            ["catchHere", "run", "Deco.run", "WrapperTraceTest.decoratedCalls", "<top level>"],
+            donor.Deco().run()
+        );
+        this.assertEquals(
+            ["catchHere", "make", "Deco.make", "WrapperTraceTest.decoratedCalls", "<top level>"],
+            donor.Deco.make()
+        );
+    }
+
+    @test
+    @wrap
+    func decoratedTest(): void {
+        this.assertEquals(
+            ["catchHere", "decoratedTest", "WrapperTraceTest.decoratedTest", "<top level>"],
+            donor.catchHere()
+        );
+    }
+
+    @test
+    func callbacks(): void {
+        let tag = "t";
+        let seen = [];
+        let r = [1].map((int i) => {
+            seen = donor.catchHere();
+            return tag;
+        });
+        this.assertEquals(
+            ["catchHere", "<closure>", "WrapperTraceTest.callbacks", "<top level>"],
+            seen
+        );
+        this.assertEquals(
+            ["catchHere", "<closure>", "mapped", "WrapperTraceTest.callbacks", "<top level>"],
+            mapped()
+        );
+    }
+
+    @test
+    func implicitDunders(): void {
+        let d = donor.Dun();
+        let s = d as string;
+        this.assertEquals(
+            ["catchHere", "Dun.__string", "WrapperTraceTest.implicitDunders", "<top level>"],
+            d.seen
+        );
+        let v = d[1];
+        this.assertEquals(
+            ["catchHere", "Dun.__index", "WrapperTraceTest.implicitDunders", "<top level>"],
+            d.seen
+        );
+        let w = d + 1;
+        this.assertEquals(
+            ["catchHere", "Dun.__add", "WrapperTraceTest.implicitDunders", "<top level>"],
+            d.seen
+        );
+        let k = Kid();
+        let t = "${k}";
+        this.assertEquals(
+            ["catchHere", "Dun.__string", "WrapperTraceTest.implicitDunders", "<top level>"],
+            k.seen
+        );
+        let l = Local();
+        let u = "${l}";
+        this.assertEquals(
+            ["catchHere", "Local.__string", "WrapperTraceTest.implicitDunders", "<top level>"],
+            l.seen
+        );
+    }
+}

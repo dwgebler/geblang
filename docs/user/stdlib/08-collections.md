@@ -131,6 +131,14 @@ io.println(a.indexOf(30));  # 2
 io.println([1, 2, 1].lastIndexOf(1)); # 2
 ```
 
+`contains`, `indexOf`, `lastIndexOf`, `search`, `remove`, `unique`,
+`uniqueBy`, `containsBy`, `dict.search`, `collections.contains` and the `in`
+operator compare with `==`: an object whose class defines `__eq` is compared
+through it. `__eq` is called on the stored element (on the left operand for
+`in`) in list order; `contains`, `indexOf`, `lastIndexOf` (which scans from the
+end) and `in` stop at the first match. An error thrown by `__eq` propagates to
+the caller.
+
 `search` returns *all* matching indices (the "find every" counterpart to
 `indexOf`), and accepts a predicate as well as a value:
 

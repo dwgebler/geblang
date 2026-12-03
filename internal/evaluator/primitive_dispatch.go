@@ -48,6 +48,9 @@ func (e *Evaluator) evalMethodCall(receiver runtime.Value, name string, args []r
 		}
 		return nil, fmt.Errorf("unknown static method %s.%s", class.Name, name)
 	}
+	if errValue, ok := receiver.(runtime.Error); ok && native.IsErrorMethod(name) {
+		return native.ErrorMethod(errValue, name, args)
+	}
 	if instance, ok := receiver.(*runtime.Instance); ok {
 		methods := lookupMethodOverloads(instance.Class, name)
 		if len(methods) > 0 {

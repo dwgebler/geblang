@@ -286,6 +286,13 @@ Every error also has the methods `getMessage()`, `getClass()`,
 a method of the same name overrides it. `class`, `name` and `message` read the
 error's class name and message and cannot be assigned.
 
+These built-in methods behave like the methods of other built-in values, on
+`Error` itself and on any class that extends a built-in error, in this module
+or another: they take list spread only (a dict spread raises `spread argument
+must be a list`), reject named arguments, and can be taken as method values
+(`let read = e.getMessage;`) or called in a `defer`. An override declared by a
+user class takes the arguments its declaration allows.
+
 A `catch` clause binds the same instance that was thrown, so a handler that
 changes a field and rethrows passes the change on, and the rethrown error
 keeps the stack trace of its first throw. Reflection, `dir`, `json.stringify`
@@ -549,6 +556,45 @@ Method frames are qualified with their declaring class as `Class.method`
 (an inherited method reports the class that declared it, not the subclass
 instance). Plain functions report their bare name.
 
+List, set and dict comprehensions and spread literals run in the frame that
+contains them: they add no frame of their own, and the enclosing frame reports
+the line inside the comprehension. A generator comprehension runs lazily, so
+it appears as a `<closure>` frame like any other generator.
+
+A fault inside a generator or async task body lists the body's frames
+followed by the frames of the code that resumed it: the `for` loop,
+comprehension, `next()` call or `await`, at that line.
+
+The same holds for a dunder the runtime calls for you: `__string` during
+interpolation, a cast or printing, `__lt` while sorting, `__index`, `__iter`
+and `__next` in a `for` loop, and `__serialize` or `__deserialize` during JSON
+conversion. A fault inside one lists the dunder's frame, then the function
+whose expression triggered it and every caller above, whether the class is
+local, imported, or inherited from an imported class.
+
+An error caught inside an imported module lists the same frames as one caught
+in the importing file: the module's frames, then every caller in the importing
+code up to its `<top level>` frame at the call line. This holds for
+functions, methods, static methods and constructors, called through the module
+name, a `from` import, a function value or a callback.
+
+The caller frames are the same wherever the error is caught: inside a
+decorated function or method (the body reports the bare name and the outermost
+wrapper the decorated name, as when the error propagates), inside a callback
+passed to `map`, `filter` or another higher-order method, inside a dunder the
+runtime calls for you, or inside an imported parent constructor reached
+through `parent()` or a subclass that declares no constructor.
+
+A fault raised by top-level code outside any function carries a single
+`<top level>` frame at the faulting line, so `errors.hasStackTrace(e)` is
+`true` and `e.stackTrace().toString()` is `  at <top level> (line N)`. Such
+an error keeps that trace when it is rethrown later. An error value that was
+created but never thrown has no trace.
+
+`geblang test` calls each test method, `setup` and `teardown` from its runner,
+so an error caught inside one ends with a `<top level>` frame at the runner's
+call line, the same line an uncaught failure in that method reports.
+
 For dictionary-oriented code, `errors.frames(e)` is shorthand for
 `errors.stackTrace(e).toList()`.
 
@@ -587,6 +633,20 @@ uncaught ValueError: x too big: 7
 Frames are innermost first. The innermost frame shows the line where the
 error happened; every caller frame shows the line of its call site; the
 final `<top level>` frame shows where top-level code entered the chain.
+When a statement spans several lines, a runtime fault reports the line of
+the faulting operator or sub-expression, not the statement's first line:
+
+```
+func ratio(any z): any {
+    return 1 +
+        10 / z;              # a division by zero reports this line
+}
+```
+
+A multi-line call reports the line of its opening parenthesis, and each
+step of a chained call (`.next()` on its own line) reports its own line.
+A comprehension's `for` clause reports the clause's line when its source
+cannot be iterated or destructured.
 Runtime faults use the same shape with their error class. Method
 frames are qualified as `Class.method`, anonymous functions render as
 `<closure>`, and a deep tail-recursive run collapses into a single

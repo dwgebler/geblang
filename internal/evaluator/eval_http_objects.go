@@ -7,7 +7,74 @@ import (
 	"geblang/internal/runtime"
 	"net/http"
 	"sort"
+	"strings"
 )
+
+// receivedHeadersDict renders wire headers as one string per name; Set-Cookie becomes a list when repeated because its values cannot be comma-joined.
+func receivedHeadersDict(header http.Header) runtime.Dict {
+	entries := map[string]runtime.DictEntry{}
+	for name, values := range header {
+		key := runtime.String{Value: http.CanonicalHeaderKey(name)}
+		var value runtime.Value
+		switch {
+		case key.Value == "Set-Cookie" && len(values) > 1:
+			value = stringListValue(values)
+		case key.Value == "Cookie":
+			value = runtime.String{Value: strings.Join(values, "; ")}
+		default:
+			value = runtime.String{Value: strings.Join(values, ",")}
+		}
+		entries[dictKey(key)] = runtime.DictEntry{Key: key, Value: value}
+	}
+	return runtime.DictFromEntries(entries, nil)
+}
+
+func rawHeaderValuesDict(header http.Header) runtime.Dict {
+	entries := map[string]runtime.DictEntry{}
+	for name, values := range header {
+		key := runtime.String{Value: http.CanonicalHeaderKey(name)}
+		entries[dictKey(key)] = runtime.DictEntry{Key: key, Value: stringListValue(values)}
+	}
+	return runtime.DictFromEntries(entries, nil)
+}
+
+// instanceHeaderValues reads all values of a header, preferring the raw received values over the rendered headers dict.
+func instanceHeaderValues(this *runtime.Instance, method string, args []runtime.Value) (runtime.Value, error) {
+	if len(args) != 1 {
+		return nil, fmt.Errorf("%s expects one argument", method)
+	}
+	name, ok := args[0].(runtime.String)
+	if !ok {
+		return nil, fmt.Errorf("%s name must be string", method)
+	}
+	canonical := http.CanonicalHeaderKey(name.Value)
+	source := this.Fields["headers"]
+	if raw, ok := this.Fields["_headerValues"].(runtime.Dict); ok {
+		source = raw
+	}
+	if headers, ok := httpHeaderValue(source); ok {
+		return stringListValue(headers.Values[canonical]), nil
+	}
+	return stringListValue(nil), nil
+}
+
+func setCookieName(line string) string {
+	pair, _, _ := strings.Cut(line, ";")
+	name, _, _ := strings.Cut(pair, "=")
+	return strings.TrimSpace(name)
+}
+
+// appendSetCookie adds a Set-Cookie line, dropping an earlier line for the same cookie name.
+func appendSetCookie(lines []string, line string) []string {
+	name := setCookieName(line)
+	out := make([]string, 0, len(lines)+1)
+	for _, existing := range lines {
+		if setCookieName(existing) != name {
+			out = append(out, existing)
+		}
+	}
+	return append(out, line)
+}
 
 func httpHeadersObject(call *ast.CallExpression, args []runtime.Value) (runtime.Value, error) {
 	if len(args) > 1 {
@@ -78,9 +145,34 @@ func copyHTTPHeaders(headers runtime.HTTPHeaders) runtime.HTTPHeaders {
 }
 
 func httpHeadersToDict(headers runtime.HTTPHeaders) runtime.Dict {
+	return httpHeadersToSpelledDict(headers, nil)
+}
+
+// headerSpellings maps each canonical header name to the latest spelling a dict used for it.
+func headerSpellings(value runtime.Value) map[string]string {
+	dict, ok := value.(runtime.Dict)
+	if !ok {
+		return map[string]string{}
+	}
+	out := map[string]string{}
+	for _, k := range dict.EntryKeys() {
+		entry, _ := dict.GetEntry(k)
+		if key, ok := entry.Key.(runtime.String); ok {
+			out[http.CanonicalHeaderKey(key.Value)] = key.Value
+		}
+	}
+	return out
+}
+
+func httpHeadersToSpelledDict(headers runtime.HTTPHeaders, spellings map[string]string) runtime.Dict {
 	entries := map[string]runtime.DictEntry{}
 	for key, values := range headers.Values {
-		keyValue := runtime.String{Value: http.CanonicalHeaderKey(key)}
+		canonical := http.CanonicalHeaderKey(key)
+		name := canonical
+		if spelled, ok := spellings[canonical]; ok {
+			name = spelled
+		}
+		keyValue := runtime.String{Value: name}
 		var value runtime.Value
 		if len(values) == 1 {
 			value = runtime.String{Value: values[0]}
@@ -225,27 +317,28 @@ func httpObjectClasses(env *runtime.Environment) []*runtime.Class {
 			{Name: "headers"},
 		},
 		Methods: map[string][]runtime.Function{
-			"header":      []runtime.Function{{Name: "header", Native: nativeRequestHeader}},
-			"json":        []runtime.Function{{Name: "json", Native: nativeRequestJSON}},
-			"bodytext":    []runtime.Function{{Name: "bodyText", Native: nativeRequestBodyText}},
-			"bodybytes":   []runtime.Function{{Name: "bodyBytes", Native: nativeRequestBodyBytes}},
-			"todict":      []runtime.Function{{Name: "toDict", Native: nativeRequestToDict}},
-			"inspect":     []runtime.Function{{Name: "inspect", Native: nativeRequestInspect}},
-			"scheme":      []runtime.Function{{Name: "scheme", Native: nativeRequestScheme}},
-			"issecure":    []runtime.Function{{Name: "isSecure", Native: nativeRequestIsSecure}},
-			"host":        []runtime.Function{{Name: "host", Native: nativeRequestHost}},
-			"clientip":    []runtime.Function{{Name: "clientIp", Native: nativeRequestClientIP}},
-			"clientcert":  []runtime.Function{{Name: "clientCert", Native: nativeRequestClientCert}},
-			"text":        []runtime.Function{{Name: "text", Native: nativeRequestText}},
-			"ismethod":    []runtime.Function{{Name: "isMethod", Native: nativeRequestIsMethod}},
-			"isjson":      []runtime.Function{{Name: "isJson", Native: nativeRequestIsJSON}},
-			"cookie":      []runtime.Function{{Name: "cookie", Native: nativeRequestCookie}},
-			"query":       []runtime.Function{{Name: "query", Native: nativeRequestQuery}},
-			"queryint":    []runtime.Function{{Name: "queryInt", Native: nativeRequestQueryInt}},
-			"querybool":   []runtime.Function{{Name: "queryBool", Native: nativeRequestQueryBool}},
-			"queryall":    []runtime.Function{{Name: "queryAll", Native: nativeRequestQueryAll}},
-			"routeparam":  []runtime.Function{{Name: "routeParam", Native: nativeRequestRouteParam}},
-			"routeparams": []runtime.Function{{Name: "routeParams", Native: nativeRequestRouteParams}},
+			"header":       []runtime.Function{{Name: "header", Native: nativeRequestHeader}},
+			"headervalues": []runtime.Function{{Name: "headerValues", Native: nativeRequestHeaderValues}},
+			"json":         []runtime.Function{{Name: "json", Native: nativeRequestJSON}},
+			"bodytext":     []runtime.Function{{Name: "bodyText", Native: nativeRequestBodyText}},
+			"bodybytes":    []runtime.Function{{Name: "bodyBytes", Native: nativeRequestBodyBytes}},
+			"todict":       []runtime.Function{{Name: "toDict", Native: nativeRequestToDict}},
+			"inspect":      []runtime.Function{{Name: "inspect", Native: nativeRequestInspect}},
+			"scheme":       []runtime.Function{{Name: "scheme", Native: nativeRequestScheme}},
+			"issecure":     []runtime.Function{{Name: "isSecure", Native: nativeRequestIsSecure}},
+			"host":         []runtime.Function{{Name: "host", Native: nativeRequestHost}},
+			"clientip":     []runtime.Function{{Name: "clientIp", Native: nativeRequestClientIP}},
+			"clientcert":   []runtime.Function{{Name: "clientCert", Native: nativeRequestClientCert}},
+			"text":         []runtime.Function{{Name: "text", Native: nativeRequestText}},
+			"ismethod":     []runtime.Function{{Name: "isMethod", Native: nativeRequestIsMethod}},
+			"isjson":       []runtime.Function{{Name: "isJson", Native: nativeRequestIsJSON}},
+			"cookie":       []runtime.Function{{Name: "cookie", Native: nativeRequestCookie}},
+			"query":        []runtime.Function{{Name: "query", Native: nativeRequestQuery}},
+			"queryint":     []runtime.Function{{Name: "queryInt", Native: nativeRequestQueryInt}},
+			"querybool":    []runtime.Function{{Name: "queryBool", Native: nativeRequestQueryBool}},
+			"queryall":     []runtime.Function{{Name: "queryAll", Native: nativeRequestQueryAll}},
+			"routeparam":   []runtime.Function{{Name: "routeParam", Native: nativeRequestRouteParam}},
+			"routeparams":  []runtime.Function{{Name: "routeParams", Native: nativeRequestRouteParams}},
 		},
 		Constructors: []runtime.Function{{Name: "Request", Native: nativeRequestConstructor}},
 		Env:          env.MarkShared(),
@@ -278,6 +371,7 @@ func httpObjectClasses(env *runtime.Environment) []*runtime.Class {
 			"json":          []runtime.Function{{Name: "json", Native: nativeResponseJSON}},
 			"header":        []runtime.Function{{Name: "header", Native: nativeResponseHeader}},
 			"headers":       []runtime.Function{{Name: "headers", Native: nativeResponseHeaders}},
+			"headervalues":  []runtime.Function{{Name: "headerValues", Native: nativeResponseHeaderValues}},
 			"url":           []runtime.Function{{Name: "url", Native: nativeResponseURL}},
 			"__index":       []runtime.Function{{Name: "__index", Native: nativeResponseIndex}},
 		},
@@ -390,7 +484,7 @@ func nativeRequestToDict(this *runtime.Instance, args []runtime.Value) (runtime.
 		}
 		if name == "headers" {
 			if headers, ok := httpHeaderValue(value); ok {
-				value = httpHeadersToDict(headers)
+				value = httpHeadersToSpelledDict(headers, headerSpellings(value))
 			}
 		}
 		putDict(entries, name, value)
@@ -429,22 +523,41 @@ func nativeResponseWithHeader(this *runtime.Instance, args []runtime.Value) (run
 	if !nameOK || !valueOK {
 		return nil, fmt.Errorf("Response.withHeader expects string name and value")
 	}
-	headers := map[string]runtime.DictEntry{}
+	headers := runtime.HTTPHeaders{Values: map[string][]string{}}
 	if existing, ok := httpHeaderValue(this.Fields["headers"]); ok {
-		httpHeadersToDict(existing).ForEachEntry(func(k string, e runtime.DictEntry) bool {
-			headers[k] = e
-			return true
-		})
+		headers = copyHTTPHeaders(existing)
 	}
-	putDict(headers, name.Value, value)
-	return newResponseInstance(this.Class, this.Fields["status"], this.Fields["body"], runtime.DictFromEntries(headers, nil), this.Fields["url"]), nil
+	key := http.CanonicalHeaderKey(name.Value)
+	if key == "Set-Cookie" {
+		headers.Values[key] = appendSetCookie(headers.Values[key], value.Value)
+	} else {
+		headers.Values[key] = []string{value.Value}
+	}
+	spellings := headerSpellings(this.Fields["headers"])
+	spellings[key] = name.Value
+	return newResponseInstance(this.Class, this.Fields["status"], this.Fields["body"], httpHeadersToSpelledDict(headers, spellings), this.Fields["url"]), nil
+}
+
+func withRawHeaderValues(from, to *runtime.Instance) *runtime.Instance {
+	if raw, ok := from.Fields["_headerValues"]; ok {
+		to.Fields["_headerValues"] = raw
+	}
+	return to
+}
+
+func nativeResponseHeaderValues(this *runtime.Instance, args []runtime.Value) (runtime.Value, error) {
+	return instanceHeaderValues(this, "Response.headerValues", args)
+}
+
+func nativeRequestHeaderValues(this *runtime.Instance, args []runtime.Value) (runtime.Value, error) {
+	return instanceHeaderValues(this, "Request.headerValues", args)
 }
 
 func nativeResponseWithBody(this *runtime.Instance, args []runtime.Value) (runtime.Value, error) {
 	if len(args) != 1 {
 		return nil, fmt.Errorf("Response.withBody expects one argument")
 	}
-	return newResponseInstance(this.Class, this.Fields["status"], args[0], this.Fields["headers"], this.Fields["url"]), nil
+	return withRawHeaderValues(this, newResponseInstance(this.Class, this.Fields["status"], args[0], this.Fields["headers"], this.Fields["url"])), nil
 }
 
 func nativeResponseWithStatus(this *runtime.Instance, args []runtime.Value) (runtime.Value, error) {
@@ -454,7 +567,7 @@ func nativeResponseWithStatus(this *runtime.Instance, args []runtime.Value) (run
 	if _, ok := toInt64(args[0]); !ok {
 		return nil, fmt.Errorf("Response.withStatus status must be int")
 	}
-	return newResponseInstance(this.Class, args[0], this.Fields["body"], this.Fields["headers"], this.Fields["url"]), nil
+	return withRawHeaderValues(this, newResponseInstance(this.Class, args[0], this.Fields["body"], this.Fields["headers"], this.Fields["url"])), nil
 }
 
 func nativeResponseToDict(this *runtime.Instance, args []runtime.Value) (runtime.Value, error) {
@@ -720,7 +833,7 @@ func responseInstanceDict(instance *runtime.Instance) runtime.Dict {
 		headers = runtime.DictFromEntries(map[string]runtime.DictEntry{}, nil)
 	}
 	if headerValue, ok := httpHeaderValue(headers); ok {
-		headers = httpHeadersToDict(headerValue)
+		headers = httpHeadersToSpelledDict(headerValue, headerSpellings(headers))
 	}
 	putDict(entries, "status", status)
 	putDict(entries, "body", body)
@@ -743,6 +856,10 @@ func newResponseInstance(class *runtime.Class, status runtime.Value, body runtim
 	}
 	if headers == nil {
 		headers = runtime.DictFromEntries(map[string]runtime.DictEntry{}, nil)
+	} else if dict, ok := headers.(runtime.Dict); ok {
+		if parsed, err := httpHeadersFromValue(dict); err == nil {
+			headers = httpHeadersToSpelledDict(parsed, headerSpellings(dict))
+		}
 	}
 	if url == nil {
 		url = runtime.String{}

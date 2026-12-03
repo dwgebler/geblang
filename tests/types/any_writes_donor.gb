@@ -1,0 +1,12 @@
+module any_writes_donor;
+
+let current = "start";
+
+export func store(any value): void {
+    current = value;
+}
+
+export func currentAsInt(): int {
+    int n = current;
+    return n;
+}

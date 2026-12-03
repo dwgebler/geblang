@@ -1,0 +1,11 @@
+/**
+ * @category Tests
+ * @summary geblang check MUST flag a call to a member a pure native module
+ *          does not export; the runtimes raise RuntimeError
+ *          "unknown function json.noSuchThing" when analysis is bypassed.
+ */
+import json;
+import math as m;
+
+json.noSuchThing();
+m.noSuchThing(1);

@@ -1,0 +1,69 @@
+module wrapper_trace_donor;
+
+export func labels(Error e): list<string> {
+    return e.stackTrace().frames().map(func(any f): string { return f.function(); });
+}
+
+export func catchHere(): list<string> {
+    any z = 0;
+    try {
+        let q = 1 / z;
+    } catch (Error e) {
+        return labels(e);
+    }
+    return [];
+}
+
+export func wrapIt(any fn): any {
+    return () => fn();
+}
+
+export class Base {
+    list<string> built = [];
+
+    func Base() {
+        any z = 0;
+        try {
+            let q = 1 / z;
+        } catch (Error e) {
+            this.built = labels(e);
+        }
+    }
+}
+
+export class Mid extends Base {
+    func Mid(int n) {
+        parent();
+    }
+}
+
+export class Dun {
+    list<string> seen = [];
+
+    func __string(): string {
+        this.seen = catchHere();
+        return "dun";
+    }
+
+    func __index(any key): any {
+        this.seen = catchHere();
+        return key;
+    }
+
+    func __add(any other): any {
+        this.seen = catchHere();
+        return this;
+    }
+}
+
+export class Deco {
+    @wrapIt
+    func run(): list<string> {
+        return catchHere();
+    }
+
+    @wrapIt
+    static func make(): list<string> {
+        return catchHere();
+    }
+}

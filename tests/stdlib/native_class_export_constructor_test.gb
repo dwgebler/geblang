@@ -1,0 +1,45 @@
+/**
+ * @title Native module classes construct through the module
+ * @summary Calling a class a native module exports, such as
+ *          `http.Request(dict)` or `re.Pattern()`, builds an instance the
+ *          same way on both runtimes, whether called directly, through a
+ *          from-import, or as a stored value.
+ */
+import test;
+import http;
+import re;
+import process;
+from http import Request;
+
+func buildRequest(string method): http.Request {
+    return http.Request({"method": method, "path": "/items"});
+}
+
+class NativeClassExportConstructorTest extends test.Test {
+    @test
+    func requestFromDict(): void {
+        let req = http.Request({"method": "POST", "path": "/a", "headers": {"X-Id": "7"}});
+        this.assertEquals("POST", req.method);
+        this.assertEquals("/a", req.path);
+        this.assertTrue(req instanceof http.Request);
+    }
+
+    @test
+    func requestInHelperFunction(): void {
+        this.assertEquals("PUT", buildRequest("PUT").method);
+    }
+
+    @test
+    func fromImportedAndStoredClass(): void {
+        this.assertEquals("DELETE", Request({"method": "DELETE"}).method);
+        let ctor = http.Request;
+        this.assertEquals("PATCH", ctor({"method": "PATCH"}).method);
+    }
+
+    @test
+    func otherModuleClasses(): void {
+        this.assertEquals("Response", typeof(http.Response({"status": 201})));
+        this.assertEquals("Pattern", typeof(re.Pattern()));
+        this.assertEquals("Result", typeof(process.Result()));
+    }
+}

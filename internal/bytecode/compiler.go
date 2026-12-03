@@ -58,6 +58,8 @@ type Compiler struct {
 	inFunc       int
 	// initCode is set while compiling a top-level statement that runs during module initialization.
 	initCode bool
+	// initializedGlobals holds globals whose top-level declaration has already been compiled.
+	initializedGlobals map[string]bool
 	// laterGlobalWrites holds global slots written by code that can run after module initialization.
 	laterGlobalWrites map[int64]bool
 	// Registry index of the function body being compiled (-1 at top level); gates TCE to self-calls.
@@ -91,6 +93,13 @@ type Compiler struct {
 	// embeds dedups embed(...) file records by path across repeated compilation of the same node.
 	embeds map[string][32]byte
 
+	globalChecked map[string]bool
+	provenSites   []provenCallSite
+	program       *ast.Program
+	letStable     *letStability
+	// signatureCompiled marks functions whose ParamTypes are final rather than the pre-pass spelling.
+	signatureCompiled map[int64]bool
+
 	// literalMarks maps a call argument whose integer-literal-ness depends on its branch to the bool local recording it.
 	literalMarks map[ast.Expression]int64
 	literalMark  int64
@@ -105,6 +114,8 @@ type binding struct {
 	declared            *ast.TypeRef
 	deleted             bool
 	functionDeclaration bool
+	// checked marks a typed binding whose initial value was proven or asserted to match typ.
+	checked bool
 }
 
 func (c *Compiler) checkLocalDeclaration(name string, function bool) error {
@@ -187,6 +198,7 @@ func CompileWithOptions(program *ast.Program, source []byte, compilerVersion str
 		return Chunk{}, err
 	}
 	c := &Compiler{
+		program:         program,
 		nativeSymbols:   opts.NativeSymbols,
 		typeAliasLookup: opts.TypeAliasLookup,
 		chunk: Chunk{
@@ -199,6 +211,8 @@ func CompileWithOptions(program *ast.Program, source []byte, compilerVersion str
 		globals:             map[string]int64{},
 		globalTypes:         map[string]string{},
 		globalDeclared:      map[string]*ast.TypeRef{},
+		globalChecked:       map[string]bool{},
+		signatureCompiled:   map[int64]bool{},
 		globalDeclKinds:     map[string]globalDecl{},
 		deletedGlobals:      map[string]bool{},
 		declaredDecls:       map[string]bool{},
@@ -419,6 +433,7 @@ func CompileWithOptions(program *ast.Program, source []byte, compilerVersion str
 		}
 	}
 	c.resolveCallSites()
+	c.clearUnprovenCallMasks(program)
 	c.chunk.consolidateOperands()
 	c.chunk.sharedMeta = newChunkSharedMeta()
 	return c.chunk, nil
@@ -743,6 +758,18 @@ func (c *Compiler) defineTypedLocal(name string, typ string, declared *ast.TypeR
 		c.scopes[len(c.scopes)-1][name] = b
 	}
 	return slot
+}
+
+func (c *Compiler) clearLocalType(name string) {
+	b := c.scopes[len(c.scopes)-1][name]
+	b.typ = ""
+	c.scopes[len(c.scopes)-1][name] = b
+}
+
+func (c *Compiler) markLocalChecked(name string) {
+	b := c.scopes[len(c.scopes)-1][name]
+	b.checked = true
+	c.scopes[len(c.scopes)-1][name] = b
 }
 
 func (c *Compiler) allocateLocal() int64 {
@@ -1125,9 +1152,14 @@ func (c *Compiler) resolveName(name string) (binding, bool) {
 		}
 	}
 	if slot, ok := c.globals[name]; ok {
-		return binding{kind: "global", slot: slot, typ: c.globalTypes[name], declared: c.globalDeclared[name]}, true
+		return binding{kind: "global", slot: slot, typ: c.globalTypes[name], declared: c.globalDeclared[name], checked: c.globalChecked[name]}, true
 	}
 	return binding{}, false
+}
+
+func (c *Compiler) isBoundName(name string) bool {
+	_, ok := c.resolveName(name)
+	return ok
 }
 
 func (c *Compiler) globalSlot(name string) int64 {

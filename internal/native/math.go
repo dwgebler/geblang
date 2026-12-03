@@ -614,3 +614,44 @@ func compareInt64(l, r int64) int {
 		return 0
 	}
 }
+
+// DecimalPow is decimal ** for both backends: exact for integer exponents, float64-backed otherwise.
+func DecimalPow(base *big.Rat, exponent *big.Rat) (*big.Rat, error) {
+	if exponent.IsInt() {
+		if !exponent.Num().IsInt64() {
+			return nil, fmt.Errorf("decimal exponent is out of int64 range")
+		}
+		exp := exponent.Num().Int64()
+		if exp == 0 {
+			return big.NewRat(1, 1), nil
+		}
+		result := big.NewRat(1, 1)
+		factor := new(big.Rat).Set(base)
+		if exp < 0 {
+			if factor.Sign() == 0 {
+				return nil, fmt.Errorf("zero cannot be raised to a negative exponent")
+			}
+			factor.Inv(factor)
+			exp = -exp
+		}
+		for exp > 0 {
+			if exp&1 == 1 {
+				result.Mul(result, factor)
+			}
+			factor.Mul(factor, factor)
+			exp >>= 1
+		}
+		return result, nil
+	}
+	baseFloat, _ := base.Float64()
+	exponentFloat, _ := exponent.Float64()
+	result := math.Pow(baseFloat, exponentFloat)
+	if math.IsNaN(result) || math.IsInf(result, 0) {
+		return nil, fmt.Errorf("decimal exponent result is not finite")
+	}
+	decimal, err := runtime.NewDecimalLiteral(strconv.FormatFloat(result, 'g', -1, 64))
+	if err != nil {
+		return nil, err
+	}
+	return decimal.Value, nil
+}

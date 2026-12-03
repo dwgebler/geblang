@@ -208,4 +208,3 @@ func writePrimitive(addr unsafe.Pointer, t Type, value any) error {
 	}
 	return nil
 }
-

@@ -1,0 +1,112 @@
+/**
+ * @title Faults inside implicitly called dunders keep their callers
+ * @summary A fault raised in a dunder the runtime calls for you (string
+ * rendering, ordering for sort, indexing, iteration, JSON serialization) is
+ * traced through the dunder and every caller up to the top level, for local
+ * and imported classes alike.
+ */
+import test;
+import io;
+import json;
+import dunder_frames_donor as donor;
+
+class Text {
+    func __string(): string {
+        any v = 5;
+        return v;
+    }
+}
+
+class Ordered {
+    func __lt(any other): bool {
+        any z = 0;
+        return (1 / z) > 0;
+    }
+
+    func __serialize(): any {
+        any z = 0;
+        return 1 / z;
+    }
+}
+
+class Steps {
+    func __next(): any {
+        any z = 0;
+        return 1 / z;
+    }
+
+    func __done(): bool {
+        return false;
+    }
+}
+
+class LocalRemote extends donor.Remote {}
+
+func traceOf(callable action): list<string> {
+    try {
+        action();
+    } catch (Error e) {
+        return e.stackTrace().frames().slice(0, 3).map(func(any f): string { return f.function(); });
+    }
+    return [];
+}
+
+func render(any value): string {
+    return "${value}";
+}
+
+func printIt(any value): void {
+    io.println(value);
+}
+
+func sortAll(list<any> values): list<any> {
+    return values.sort();
+}
+
+func encode(any value): string {
+    return json.stringify({"items": [value]});
+}
+
+func walk(any value): void {
+    for (item in value) { }
+}
+
+func pick(any value): any {
+    return value[0];
+}
+
+class DunderFramesTest extends test.Test {
+    @test
+    func stringRendering(): void {
+        this.assertEquals(["Text.__string", "render", "<closure>"], traceOf(func(): void { render(Text()); }));
+        this.assertEquals(["Text.__string", "printIt", "<closure>"], traceOf(func(): void { printIt(Text()); }));
+    }
+
+    @test
+    func sortingAndSerializing(): void {
+        this.assertEquals(["Ordered.__lt", "sortAll", "<closure>"], traceOf(func(): void { sortAll([Ordered(), Ordered()]); }));
+        this.assertEquals(["Ordered.__serialize", "encode", "<closure>"], traceOf(func(): void { encode(Ordered()); }));
+    }
+
+    @test
+    func iteration(): void {
+        this.assertEquals(["Steps.__next", "walk", "<closure>"], traceOf(func(): void { walk(Steps()); }));
+    }
+
+    @test
+    func importedAndInheritedDunders(): void {
+        this.assertEquals(["Remote.__string", "render", "<closure>"], traceOf(func(): void { render(donor.Remote()); }));
+        this.assertEquals(["Remote.__index", "pick", "<closure>"], traceOf(func(): void { pick(donor.Remote()); }));
+        this.assertEquals(["Remote.__iter", "walk", "<closure>"], traceOf(func(): void { walk(LocalRemote()); }));
+    }
+
+    @test
+    func importedDunderKeepsItsMessage(): void {
+        try {
+            walk(LocalRemote());
+            this.fail("expected a fault");
+        } catch (RuntimeError e) {
+            this.assertEquals("decimal division by zero", e.message);
+        }
+    }
+}

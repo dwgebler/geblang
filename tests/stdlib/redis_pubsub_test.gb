@@ -1,0 +1,200 @@
+/**
+ * @title redis pub/sub
+ * @summary Subscription over a scripted loopback server: confirmations and
+ * messages coalesced into one read are all delivered (one reader per
+ * connection), pmessage carries its pattern, next(timeoutMs) returns null
+ * on timeout, for-in ends once nothing is subscribed, normal commands are
+ * refused in pub/sub mode, and close() returns the client to command mode.
+ */
+import test;
+import net;
+import async;
+import bytes;
+import redis;
+
+func serveScript(list<dict<string, any>> steps): string {
+    let listener = net.listenTcp("127.0.0.1:0");
+    let addr = net.localAddr(listener) as string;
+    let _ = async.run(func(): void {
+        let conn = net.accept(listener);
+        try {
+            for (step in steps) {
+                if (step.contains("read")) {
+                    net.setDeadline(conn, 5000);
+                    let _ = net.read(conn, 65536);
+                }
+                if (step.contains("write")) {
+                    net.write(conn, step["write"]);
+                }
+                if (step.contains("hangup")) {
+                    break;
+                }
+            }
+            if (!(steps.length() > 0 && steps[steps.length() - 1].contains("hangup"))) {
+                net.setDeadline(conn, 5000);
+                while (!(net.read(conn, 65536) as bytes).isEmpty()) { }
+            }
+        } catch { }
+        try { net.close(conn); } catch { }
+        net.closeListener(listener);
+    });
+    return addr;
+}
+
+func push(list<string> parts): string {
+    string out = "*" + (parts.length() as string) + "\r\n";
+    for (p in parts) {
+        if (p.startsWith(":")) {
+            out = out + p + "\r\n";
+        } else {
+            out = out + "$" + (p.length() as string) + "\r\n" + p + "\r\n";
+        }
+    }
+    return out;
+}
+
+class RedisPubSubTest extends test.Test {
+    @test
+    func deliversMessagesCoalescedWithConfirmations(): void {
+        let addr = serveScript([{
+            "read": true,
+            "write": push(["subscribe", "a", ":1"]) + push(["subscribe", "b", ":2"])
+                + push(["message", "a", "one"]) + push(["message", "b", "two"])
+        }]);
+        let c = redis.connect(addr);
+        let sub = c.subscribe("a", "b");
+        this.assertEquals(2, sub.count());
+        let m1 = sub.next(1000) as dict<string, any>;
+        this.assertEquals("a", m1["channel"] as string);
+        this.assertEquals("one", m1["message"] as string);
+        this.assertNull(m1["pattern"]);
+        let m2 = sub.next(1000) as dict<string, any>;
+        this.assertEquals("b", m2["channel"] as string);
+        this.assertEquals("two", m2["message"] as string);
+        this.assertNull(sub.next(100));
+        c.close();
+    }
+
+    @test
+    func patternMessageCarriesPattern(): void {
+        let addr = serveScript([{
+            "read": true,
+            "write": push(["psubscribe", "news.*", ":1"]) + push(["pmessage", "news.*", "news.uk", "hello"])
+        }]);
+        let c = redis.connect(addr);
+        let sub = c.psubscribe("news.*");
+        let m = sub.next(1000) as dict<string, any>;
+        this.assertEquals("news.*", m["pattern"] as string);
+        this.assertEquals("news.uk", m["channel"] as string);
+        this.assertEquals("hello", m["message"] as string);
+        c.close();
+    }
+
+    @test
+    func binaryPayloadStaysBytes(): void {
+        let head = bytes.fromString(push(["subscribe", "a", ":1"]) + "*3\r\n$7\r\nmessage\r\n$1\r\na\r\n$2\r\n");
+        let frame = bytes.concat(head, bytes.concat(bytes.fromHex("ff00"), bytes.fromString("\r\n")));
+        let addr = serveScript([{"read": true, "write": frame}]);
+        let c = redis.connect(addr);
+        let sub = c.subscribe("a");
+        let m = sub.next(1000) as dict<string, any>;
+        this.assertEquals("ff00", bytes.toHex(m["message"] as bytes));
+        c.close();
+    }
+
+    @test
+    func iterationEndsWhenNothingIsSubscribed(): void {
+        let addr = serveScript([
+            {"read": true, "write": push(["subscribe", "a", ":1"]) + push(["message", "a", "x"]) + push(["message", "a", "y"])},
+            {"read": true, "write": push(["unsubscribe", "a", ":0"])}
+        ]);
+        let c = redis.connect(addr);
+        let sub = c.subscribe("a");
+        sub.unsubscribe();
+        list<string> got = [];
+        for (m in sub) {
+            got.push(m["message"] as string);
+        }
+        this.assertEquals("x,y", got.join(","));
+        this.assertEquals(0, sub.count());
+        c.close();
+    }
+
+    @test
+    func consumeUntilStopsOnRequest(): void {
+        let addr = serveScript([{
+            "read": true,
+            "write": push(["subscribe", "a", ":1"]) + push(["message", "a", "1"]) + push(["message", "a", "2"]) + push(["message", "a", "3"])
+        }]);
+        let c = redis.connect(addr);
+        let sub = c.subscribe("a");
+        list<string> got = [];
+        sub.consumeUntil(func(dict<string, any> m): void {
+            got.push(m["message"] as string);
+        }, func(): bool {
+            return got.length() >= 2;
+        });
+        this.assertEquals("1,2", got.join(","));
+        this.assertEquals("3", (sub.next(1000) as dict<string, any>)["message"] as string);
+        c.close();
+    }
+
+    @test
+    func commandsRefusedUntilClose(): void {
+        let addr = serveScript([
+            {"read": true, "write": push(["subscribe", "a", ":1"])},
+            {"read": true, "write": push(["unsubscribe", "a", ":0"])},
+            {"read": true, "write": "+PONG\r\n"}
+        ]);
+        let c = redis.connect(addr);
+        let sub = c.subscribe("a");
+        string seen = "";
+        try {
+            c.get("k");
+        } catch (RuntimeError e) {
+            seen = e.message;
+        }
+        this.assertTrue(seen.contains("pub/sub mode"));
+        string again = "";
+        try {
+            c.subscribe("b");
+        } catch (RuntimeError e) {
+            again = e.message;
+        }
+        this.assertTrue(again.contains("already has an open Subscription"));
+        sub.close();
+        this.assertTrue(sub.isClosed());
+        this.assertNull(sub.next(10));
+        this.assertTrue(c.ping());
+        c.close();
+    }
+
+    @test
+    func subscribeNeedsAName(): void {
+        let addr = serveScript([]);
+        let c = redis.connect(addr);
+        string seen = "";
+        try {
+            c.subscribe();
+        } catch (ValueError e) {
+            seen = e.message;
+        }
+        this.assertTrue(seen.contains("at least one"));
+        c.close();
+    }
+
+    @test
+    func serverHangupRaises(): void {
+        let addr = serveScript([{"read": true, "write": push(["subscribe", "a", ":1"])}, {"hangup": true}]);
+        let c = redis.connect(addr);
+        let sub = c.subscribe("a");
+        string seen = "";
+        try {
+            sub.next(2000);
+        } catch (IOError e) {
+            seen = e.message;
+        }
+        this.assertTrue(seen.contains("closed"));
+        c.close();
+    }
+}

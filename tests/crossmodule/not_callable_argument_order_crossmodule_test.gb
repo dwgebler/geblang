@@ -1,0 +1,45 @@
+/**
+ * @title Imported non-callable callees are rejected before their arguments
+ * @summary Calling an imported value that is not callable, through the module,
+ * an alias or a from-import, raises RuntimeError without evaluating arguments.
+ */
+import test;
+import not_callable_donor;
+import not_callable_donor as donor;
+from not_callable_donor import count;
+
+class Counter {
+    int calls = 0;
+
+    func bump(): int {
+        this.calls += 1;
+        return this.calls;
+    }
+}
+
+class NotCallableArgumentOrderCrossModuleTest extends test.Test {
+    @test
+    func importedValuesRejectBeforeArguments(): void {
+        let c = Counter();
+        this.assertThrowsOf(func(): void {
+            not_callable_donor.count(c.bump());
+        }, "RuntimeError", "not_callable_donor.count is not callable");
+        this.assertThrowsOf(func(): void {
+            donor.count(c.bump());
+        }, "RuntimeError", "donor.count is not callable");
+        this.assertThrowsOf(func(): void {
+            donor.count(x: c.bump());
+        }, "RuntimeError", "donor.count is not callable");
+        this.assertThrowsOf(func(): void {
+            count(c.bump());
+        }, "RuntimeError", "count is not callable");
+        this.assertEquals(0, c.calls);
+    }
+
+    @test
+    func importedInvokeStillEvaluatesArguments(): void {
+        let c = Counter();
+        this.assertEquals(2, donor.Doubler()(c.bump()));
+        this.assertEquals(1, c.calls);
+    }
+}

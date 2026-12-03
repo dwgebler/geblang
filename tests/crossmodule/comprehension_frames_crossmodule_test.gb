@@ -1,0 +1,56 @@
+/**
+ * @title Cross-module comprehension frames
+ * @summary A comprehension in an imported function or inherited method adds
+ *          no frame of its own to a caught stack trace.
+ */
+import test;
+import comprehension_frames_donor as donor;
+
+class SubGrid extends donor.Grid {}
+
+class ComprehensionFramesCrossModuleTest extends test.Test {
+    func names(any e): list<string> {
+        return [f.function() for f in e.stackTrace().frames()];
+    }
+
+    @test
+    func importedFunction(): void {
+        bool thrown = false;
+        try {
+            donor.squares([1]);
+        } catch (ValueError e) {
+            thrown = true;
+            this.assertEquals(["boom", "squares", "ComprehensionFramesCrossModuleTest.importedFunction", "<top level>"], this.names(e));
+            this.assertEquals(8, e.stackTrace().frames()[1].line());
+        }
+        this.assertTrue(thrown);
+    }
+
+    @test
+    func inheritedMethod(): void {
+        bool thrown = false;
+        try {
+            SubGrid().keyed();
+        } catch (ValueError e) {
+            thrown = true;
+            this.assertEquals(["boom", "Grid.keyed", "ComprehensionFramesCrossModuleTest.inheritedMethod", "<top level>"], this.names(e));
+            this.assertEquals(15, e.stackTrace().frames()[1].line());
+        }
+        this.assertTrue(thrown);
+    }
+
+    @test
+    func localComprehensionCallingImport(): void {
+        bool thrown = false;
+        try {
+            let r = [donor.boom(x) for x in [5]];
+        } catch (ValueError e) {
+            thrown = true;
+            let frames = e.stackTrace().frames();
+            this.assertEquals("boom", frames[0].function());
+            this.assertEquals("ComprehensionFramesCrossModuleTest.localComprehensionCallingImport", frames[1].function());
+            this.assertEquals(46, frames[1].line());
+        }
+        this.assertTrue(thrown);
+    }
+}

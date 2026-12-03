@@ -583,6 +583,8 @@ type ForStatement struct {
 	Iterable  Expression
 	Step      Expression
 	Body      *BlockStatement
+	// Comprehension marks a loop lowered from a comprehension clause.
+	Comprehension bool
 }
 
 func (*ForStatement) statementNode()         {}
@@ -1231,6 +1233,14 @@ type DictEntry struct {
 	Spread bool
 }
 
+// SpreadLine is the line a spread entry's faults report, or fallback when the source has no position.
+func (d DictEntry) SpreadLine(fallback int) int {
+	if line := LeadingToken(d.Value).Line; line > 0 {
+		return line
+	}
+	return fallback
+}
+
 type DictLiteral struct {
 	Token   token.Token
 	Entries []DictEntry
@@ -1450,6 +1460,7 @@ type FunctionLiteral struct {
 	Body       *BlockStatement
 	Arrow      bool // written `(params) => ...`
 	ExprBody   bool // arrow body is a single expression, held as a return statement
+	Inline     bool // compiler-generated wrapper whose frame stack traces omit
 }
 
 func (*FunctionLiteral) expressionNode()        {}

@@ -72,6 +72,7 @@ func main() {
 	}
 	if usesProcessModuleCache(os.Args[1:]) {
 		modules.EnableProcessCache()
+		analysisModuleCache.EnableAnalysisMemo()
 	}
 	if b, err := bundle.OpenFromExecutable(); err == nil && b != nil {
 		profiling.Exit(runBundled(b))
@@ -1140,7 +1141,21 @@ func checkGeblangPath(config checkConfig) (checkResult, error) {
 	for _, d := range imported.Diagnostics() {
 		result.Diagnostics = append(result.Diagnostics, checkDiagnostic{File: d.File, Line: d.Line, Column: d.Column, Severity: string(d.Severity), Rule: d.Rule, Message: d.Message})
 	}
+	result.Diagnostics = uniqueCheckDiagnostics(result.Diagnostics)
 	return result, nil
+}
+
+// uniqueCheckDiagnostics drops a module's error repeated by a same-module test file checked alongside it.
+func uniqueCheckDiagnostics(diags []checkDiagnostic) []checkDiagnostic {
+	seen := map[checkDiagnostic]bool{}
+	out := diags[:0]
+	for _, d := range diags {
+		if !seen[d] {
+			seen[d] = true
+			out = append(out, d)
+		}
+	}
+	return out
 }
 
 func checkOptions(config checkConfig, file string) check.Options {
@@ -1378,7 +1393,7 @@ func runScript(sourcePath string, scriptArgs []string, source []byte, program *a
 				Compile: func(canonical, sp string, src []byte, prog *ast.Program, modPaths []string) (bytecode.Chunk, error) {
 					resolverPaths := append([]string{filepath.Dir(sp)}, modPaths...)
 					moduleResolver := modules.NewResolver(resolverPaths)
-					an := moduleAnalyzer(sp, prog, moduleResolver, stdout, fmt.Sprintf("warning: module %s: ", canonical))
+					an := moduleAnalyzer(sp, src, prog, moduleResolver, stdout, fmt.Sprintf("warning: module %s: ", canonical))
 					return loadOrCompileBytecode(sp, src, prog, an, moduleResolver, &moduleCacheTarget{canonical: canonical, paths: resolverPaths})
 				},
 				Cached: func(canonical, sp string, src []byte, modPaths []string) (bytecode.Chunk, bool) {
@@ -1505,7 +1520,7 @@ func runEvaluator(sourcePath string, scriptArgs []string, program *ast.Program, 
 func cachedModuleStaticCheck(canonical, path string, source []byte, program *ast.Program, modulePaths []string) error {
 	resolverPaths := append([]string{filepath.Dir(path)}, modulePaths...)
 	resolver := modules.NewResolver(resolverPaths)
-	analyze := moduleAnalyzer(path, program, resolver, io.Discard, "")
+	analyze := moduleAnalyzer(path, nil, program, resolver, io.Discard, "")
 	_, err := loadOrCompileBytecode(path, source, program, analyze, resolver, &moduleCacheTarget{canonical: canonical, paths: resolverPaths})
 	return err
 }
@@ -2144,12 +2159,12 @@ func usesProcessModuleCache(args []string) bool {
 var analysisModuleCache = check.NewModuleCache()
 
 func crossModuleAnalyzer(sourcePath string, program *ast.Program, resolver *modules.Resolver, stdout io.Writer, warnPrefix string) func() error {
-	return analyzer(sourcePath, program, resolver, stdout, warnPrefix, analysisErrorText)
+	return analyzer(sourcePath, nil, program, resolver, stdout, warnPrefix, analysisErrorText)
 }
 
-// moduleAnalyzer is crossModuleAnalyzer for an imported module, whose errors name its file.
-func moduleAnalyzer(sourcePath string, program *ast.Program, resolver *modules.Resolver, stdout io.Writer, warnPrefix string) func() error {
-	return analyzer(sourcePath, program, resolver, stdout, warnPrefix, func(d check.Diagnostic) string {
+// moduleAnalyzer is crossModuleAnalyzer for an imported module, whose errors name its file; pass source only when program is its fresh parse, so an earlier analysis can stand in.
+func moduleAnalyzer(sourcePath string, source []byte, program *ast.Program, resolver *modules.Resolver, stdout io.Writer, warnPrefix string) func() error {
+	return analyzer(sourcePath, source, program, resolver, stdout, warnPrefix, func(d check.Diagnostic) string {
 		if d.Line <= 0 {
 			return fmt.Sprintf("%s: %s", d.File, d.Message)
 		}
@@ -2157,14 +2172,20 @@ func moduleAnalyzer(sourcePath string, program *ast.Program, resolver *modules.R
 	})
 }
 
-func analyzer(sourcePath string, program *ast.Program, resolver *modules.Resolver, stdout io.Writer, warnPrefix string, errorText func(check.Diagnostic) string) func() error {
+func analyzer(sourcePath string, source []byte, program *ast.Program, resolver *modules.Resolver, stdout io.Writer, warnPrefix string, errorText func(check.Diagnostic) string) func() error {
 	return func() error {
 		opts := check.Options{Resolver: resolver, CrossModule: true, NativeSymbols: evaluator.CachedNativeModuleSymbols(), ModuleCache: analysisModuleCache}
 		if err := importError(program, opts); err != nil {
 			return err
 		}
+		var diags []check.Diagnostic
+		if source != nil {
+			diags = check.ModuleAnalysis(sourcePath, source, program, opts)
+		} else {
+			diags = check.CrossModuleAnalysis(sourcePath, program, opts)
+		}
 		var firstError error
-		for _, d := range check.CrossModuleAnalysis(sourcePath, program, opts) {
+		for _, d := range diags {
 			if d.Severity == check.SeverityWarning {
 				fmt.Fprintf(stdout, "%s%s\n", warnPrefix, d.Message)
 				continue

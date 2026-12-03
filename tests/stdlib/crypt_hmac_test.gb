@@ -1,0 +1,52 @@
+/**
+ * @title crypt.hmac and crypt.hmacBytes
+ * @summary HMAC with SHA-1, SHA-256, SHA-384 or SHA-512, as hex or bytes,
+ * checked against the RFC 2202 and RFC 4231 test vectors.
+ */
+import test;
+import crypt;
+import bytes;
+from crypt import hmac;
+
+class CryptHmacTest extends test.Test {
+    @test
+    func matchesRfcVectors(): void {
+        let msg = "what do ya want for nothing?";
+        this.assertEquals("effcdf6ae5eb2fa2d27416d5f184df9c259a7c79", crypt.hmac("sha1", "Jefe", msg));
+        this.assertEquals("5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843", crypt.hmac("sha256", "Jefe", msg));
+        this.assertEquals("af45d2e376484031617f78d2b58a6b1b9c7ef464f5a01b47e42ec3736322445e8e2240ca5e69e2c78b3239ecfab21649", crypt.hmac("sha384", "Jefe", msg));
+        this.assertEquals("164b7a7bfcf819e2e395fbe73b56e0a387bd64222e831fd610270cd7ea2505549758bf75c05a994a6d034f65f8f0e6fdcaeab1a34d4a6b4b636e070a38bce737", crypt.hmac("sha512", "Jefe", msg));
+    }
+
+    @test
+    func bytesFormAndKeys(): void {
+        let key = bytes.fromHex("0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b");
+        let raw = crypt.hmacBytes("sha1", key, "Hi There");
+        this.assertEquals(20, raw.length);
+        this.assertEquals("b617318655057264e28bc0b6fb378c8ef146be00", raw.toHex());
+        this.assertEquals(64, crypt.hmacBytes("sha512", "k", bytes.fromString("m")).length);
+    }
+
+    @test
+    func algorithmNameIgnoresCase(): void {
+        this.assertEquals(crypt.hmac("sha256", "k", "m"), crypt.hmac("SHA256", "k", "m"));
+        this.assertEquals(crypt.hmacSha256("k", "m"), hmac("Sha256", "k", "m"));
+    }
+
+    @test
+    func callableAsValueAndWithSpread(): void {
+        let f = crypt.hmacBytes;
+        list<any> args = ["sha1", "Jefe", "what do ya want for nothing?"];
+        this.assertEquals(crypt.hmac(...args), f(...args).toHex());
+    }
+
+    @test
+    func rejectsUnknownAlgorithm(): void {
+        try {
+            crypt.hmac("md5", "k", "m");
+            this.fail("expected an error");
+        } catch (RuntimeError e) {
+            this.assertEquals("crypt.hmac: unsupported algorithm \"md5\" (use sha1, sha256, sha384 or sha512)", e.getMessage());
+        }
+    }
+}

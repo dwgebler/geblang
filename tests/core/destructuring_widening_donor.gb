@@ -1,0 +1,16 @@
+module destructuring_widening_donor;
+
+float ratio = 0.5f;
+decimal total = 0.5;
+
+export func reset(): void {
+    ratio, total = 2, 3;
+}
+
+export func ratioType(): string {
+    return typeof(ratio) as string;
+}
+
+export func totalType(): string {
+    return typeof(total) as string;
+}

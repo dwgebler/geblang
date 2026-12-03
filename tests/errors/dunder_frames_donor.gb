@@ -1,0 +1,19 @@
+module dunder_frames_donor;
+
+export class Remote {
+    func __string(): string {
+        any v = 5;
+        return v;
+    }
+
+    func __index(any key): any {
+        any z = 0;
+        return 1 / z;
+    }
+
+    func __iter(): any {
+        any z = 0;
+        let q = 1 / z;
+        return this;
+    }
+}

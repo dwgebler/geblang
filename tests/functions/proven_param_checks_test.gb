@@ -1,0 +1,100 @@
+/**
+ * @title Parameter checks on directly called functions
+ * @summary Literal, constructor and typed-variable arguments reach typed
+ * parameters unchanged, and a wrong-typed value still raises the same
+ * TypeError however it reached the variable: a destructuring write, an
+ * uninitialized declaration, a decorator, or a call across modules.
+ */
+import test;
+import proven_param_checks_donor as donor;
+
+func anyOf(any v): any {
+    return v;
+}
+
+class Point {
+    int x;
+
+    func Point(int x) {
+        this.x = x;
+    }
+}
+
+class Point3 extends Point {
+    func Point3(int x) {
+        parent(x);
+    }
+}
+
+func show(string label, Point p, bool flag, decimal d, float f, int n): string {
+    return "${label} ${p.x} ${flag} ${d} ${f} ${n}";
+}
+
+func text(string s): string {
+    return s;
+}
+
+func forward(string s, Point p): string {
+    return show(s, p, false, 0.5, 1.5f, 2);
+}
+
+func swap(callable fn): callable {
+    return func(any ... args): any { return fn(7); };
+}
+
+@swap
+func swapped(string s): string {
+    return s;
+}
+
+string clobbered = "x";
+
+func clobber(): void {
+    [clobbered] = anyOf([5]);
+}
+
+string unset;
+
+class ProvenParamChecksTest extends test.Test {
+    @test
+    func passesProvenArguments(): void {
+        Point3 p = Point3(4);
+        string label = "lbl";
+        this.assertEquals("a 1 true 1.5 2.5 3", show("a", Point(1), true, 1.5, 2.5f, 3));
+        this.assertEquals("lbl 4 false 0.5 1.5 2", forward(label, p));
+        this.assertEquals("big=3", donor.local());
+        this.assertEquals("w=2", donor.wrap("w", donor.Box(2)));
+    }
+
+    @test
+    func destructuringWriteStillChecked(): void {
+        this.assertThrowsOf(func(): void {
+            clobber();
+        }, "TypeError", "type error: cannot assign int to string");
+        this.assertEquals("x", text(clobbered));
+    }
+
+    @test
+    func uninitializedStillChecked(): void {
+        this.assertThrowsOf(func(): void {
+            text(unset);
+        }, "TypeError", "text expects string for parameter 's', got null");
+    }
+
+    @test
+    func decoratorArgumentsStillChecked(): void {
+        this.assertThrowsOf(func(): void {
+            swapped("a");
+        }, "TypeError", "swapped expects string for parameter 's', got int");
+    }
+
+    @test
+    func crossModuleValuesStillChecked(): void {
+        this.assertThrowsOf(func(): void {
+            donor.wrap(anyOf(5), donor.Box(1));
+        }, "TypeError", "wrap expects string for parameter 'label', got int");
+        this.assertThrowsOf(func(): void {
+            donor.wrap("w", anyOf(Point(1)));
+        }, "TypeError", "wrap expects Box for parameter 'box', got Point");
+    }
+}

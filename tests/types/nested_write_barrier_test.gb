@@ -1,0 +1,68 @@
+/**
+ * @title Nested write barrier
+ * @summary A write into a collection whose element type is a collection
+ *          checks the value's nested element types, not just its outer
+ *          kind; untyped values that match adopt the element type.
+ */
+import test;
+
+class NestedWriteBarrierTest extends test.Test {
+    func rejected(func write): string {
+        try {
+            write();
+        } catch (TypeError e) {
+            return e.message;
+        }
+        return "accepted";
+    }
+
+    @test
+    func mismatchedInnerElementsRejected(): void {
+        list<list<int>> grid = [[1]];
+        list<string> typedWords = ["s"];
+        list<any> anyInts = [1, 2];
+        any words = ["s"];
+        any mixed = [1, "s"];
+        any typed = typedWords;
+        any wideInts = anyInts;
+        this.assertEquals("cannot push list to list<list<int>>", this.rejected(func() { grid.push(words); }));
+        this.assertEquals("cannot push list to list<list<int>>", this.rejected(func() { grid.push(typed); }));
+        this.assertEquals("cannot push list to list<list<int>>", this.rejected(func() { grid.push(wideInts); }));
+        this.assertEquals("cannot push list to list<list<int>>", this.rejected(func() { grid.push(mixed); }));
+        this.assertEquals("cannot assign list to list<list<int>>", this.rejected(func() { grid[0] = words; }));
+        this.assertEquals(1, grid.length());
+    }
+
+    @test
+    func everyDepthAndContainerChecked(): void {
+        any deepWords = [["s"]];
+        list<list<list<int>>> cube = [];
+        this.assertEquals("cannot push list to list<list<list<int>>>", this.rejected(func() { cube.push(deepWords); }));
+        any words = ["s"];
+        dict<string, list<int>> rows = {};
+        this.assertEquals("cannot assign list to dict<string, list<int>>", this.rejected(func() { rows.set("a", words); }));
+        this.assertEquals("cannot assign list to dict<string, list<int>>", this.rejected(func() { rows["a"] = words; }));
+        set<list<int>> seen = {};
+        this.assertEquals("cannot add list to set<list<int>>", this.rejected(func() { seen.add(words); }));
+        any textValues = {"a": "s"};
+        list<dict<string, int>> records = [];
+        this.assertEquals("cannot push dict to list<dict<string, int>>", this.rejected(func() { records.push(textValues); }));
+    }
+
+    @test
+    func matchingValuesAdoptTheElementType(): void {
+        list<list<int>> grid = [[1]];
+        any row = [2, 3];
+        any empty = [];
+        grid.push(row);
+        grid.push(empty);
+        this.assertEquals(3, grid.length());
+        this.assertEquals("cannot push string to list<int>", this.rejected(func() { row.push("x"); }));
+        this.assertEquals("cannot push string to list<int>", this.rejected(func() { empty.push("x"); }));
+        any first = grid[0];
+        this.assertEquals("cannot push string to list<int>", this.rejected(func() { first.push("x"); }));
+        list<int> typedRow = [4];
+        grid.push(typedRow);
+        this.assertEquals(4, grid.length());
+    }
+}

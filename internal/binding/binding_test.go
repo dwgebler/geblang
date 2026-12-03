@@ -19,12 +19,12 @@ func args(names ...string) []Arg {
 
 func TestOrderPositional(t *testing.T) {
 	cases := []struct {
-		name     string
-		sig      Signature
-		args     []Arg
-		slots    []int
-		tail     []int
-		errPart  string
+		name    string
+		sig     Signature
+		args    []Arg
+		slots   []int
+		tail    []int
+		errPart string
 	}{
 		{"exact", sig(false, nil, "a", "b"), args("", ""), []int{0, 1}, nil, ""},
 		{"defaultFill", sig(false, []bool{false, true}, "a", "b"), args(""), []int{0, DefaultSlot}, nil, ""},
@@ -41,12 +41,12 @@ func TestOrderPositional(t *testing.T) {
 
 func TestOrderNamed(t *testing.T) {
 	cases := []struct {
-		name     string
-		sig      Signature
-		args     []Arg
-		slots    []int
-		tail     []int
-		errPart  string
+		name    string
+		sig     Signature
+		args    []Arg
+		slots   []int
+		tail    []int
+		errPart string
 	}{
 		{"reorder", sig(false, nil, "a", "b"), args("b", "a"), []int{1, 0}, nil, ""},
 		{"mixed", sig(false, []bool{false, true}, "a", "b"), args("", "b"), []int{0, 1}, nil, ""},
@@ -63,12 +63,12 @@ func TestOrderNamed(t *testing.T) {
 }
 
 func runOrderCases(t *testing.T, cases []struct {
-	name     string
-	sig      Signature
-	args     []Arg
-	slots    []int
-	tail     []int
-	errPart  string
+	name    string
+	sig     Signature
+	args    []Arg
+	slots   []int
+	tail    []int
+	errPart string
 }) {
 	t.Helper()
 	for _, tc := range cases {

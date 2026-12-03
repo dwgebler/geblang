@@ -100,13 +100,6 @@ func builtinPrimitiveMethod(receiver runtime.Value, name string, args []runtime.
 				return nil, fmt.Errorf("string.contains expects string")
 			}
 			return runtime.Bool{Value: strings.Contains(value.Value, arg.Value)}, nil
-		case *runtime.List:
-			for _, element := range value.Elements {
-				if valuesEqual(element, args[0]) {
-					return runtime.Bool{Value: true}, nil
-				}
-			}
-			return runtime.Bool{Value: false}, nil
 		case runtime.Dict:
 			_, ok := native.LookupDictEntry(value, args[0])
 			return runtime.Bool{Value: ok}, nil
@@ -502,13 +495,6 @@ func builtinPrimitiveMethod(receiver runtime.Value, name string, args []runtime.
 				return runtime.NewInt64(-1), nil
 			}
 			return runtime.SmallInt{Value: int64(len([]rune(value.Value[:byteIndex])))}, nil
-		case *runtime.List:
-			for i, element := range value.Elements {
-				if valuesEqual(element, args[0]) {
-					return runtime.NewInt64(int64(i)), nil
-				}
-			}
-			return runtime.NewInt64(-1), nil
 		default:
 			return nil, native.UnknownMethodError(receiver.TypeName(), "indexOf")
 		}
@@ -633,17 +619,6 @@ func builtinPrimitiveMethod(receiver runtime.Value, name string, args []runtime.
 			return nil, native.UnknownMethodError(receiver.TypeName(), name)
 		}
 	case "lastIndexOf":
-		if list, isList := receiver.(*runtime.List); isList {
-			if len(args) != 1 {
-				return nil, fmt.Errorf("list.lastIndexOf expects one argument")
-			}
-			for i := len(list.Elements) - 1; i >= 0; i-- {
-				if valuesEqual(list.Elements[i], args[0]) {
-					return runtime.NewInt64(int64(i)), nil
-				}
-			}
-			return runtime.NewInt64(-1), nil
-		}
 		value, ok := receiver.(runtime.String)
 		if !ok {
 			return nil, native.UnknownMethodError(receiver.TypeName(), "lastIndexOf")

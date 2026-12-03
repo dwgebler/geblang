@@ -21,6 +21,17 @@ var ErrTaskCancelled error = ClassifiedError{Class: "CancelledError", Message: "
 
 var ErrUnknownBuiltin = errors.New("unknown builtin")
 
+type unknownBuiltinFunction struct{ module, name string }
+
+func (e unknownBuiltinFunction) Error() string { return "unknown function " + e.module + "." + e.name }
+
+func (unknownBuiltinFunction) Unwrap() error { return ErrUnknownBuiltin }
+
+// UnknownBuiltinFunctionError reports a missing native module member in the wording a direct call uses.
+func UnknownBuiltinFunctionError(module, name string) error {
+	return unknownBuiltinFunction{module: module, name: name}
+}
+
 type Value interface {
 	TypeName() string
 	Inspect() string
@@ -1053,7 +1064,7 @@ type Function struct {
 	PrimitiveMethod   string
 	// NativeTyped preserves explicit invocation types across a bytecode bridge.
 	NativeTyped func(host any, args []Value, names []string, types []string) (Value, error)
-	// NativeFrom is Native naming the invoking worker (host typed any to avoid an import cycle), set on cross-module method wrappers so the profiler can link a sampled stack through the call; it dispatches exactly as Native does.
+	// NativeFrom is Native naming the invoking worker (host typed any to avoid an import cycle), set on cross-module method wrappers so profiles and error traces link through the call; it dispatches exactly as Native does.
 	NativeFrom func(caller any, this *Instance, args []Value) (Value, error)
 	// MethodTarget lets the home module's VM enter a bound method value's method directly; anything rewriting the callables must clear it.
 	MethodTarget *BoundMethodTarget
@@ -1669,6 +1680,8 @@ type Error struct {
 	TraceFrames  []StackFrame
 	ErrorLine    int
 	TopLevelLine int
+	// CallerLinked marks TraceFrames as already running through every calling module up to the top level.
+	CallerLinked bool
 }
 
 func (v Error) TypeName() string { return v.Class }
@@ -1689,7 +1702,7 @@ func (v Error) ResolvedStackTrace() string {
 
 // FramesTrace renders TraceFrames in the stored-StackTrace convention (no leading newline, no header).
 func (v Error) FramesTrace() string {
-	if len(v.TraceFrames) == 0 {
+	if len(v.TraceFrames) == 0 && v.TopLevelLine == 0 {
 		return ""
 	}
 	u := UncaughtError{Class: v.Class, ErrorLine: v.ErrorLine, Frames: v.TraceFrames, TopLevelLine: v.TopLevelLine}
@@ -1703,7 +1716,7 @@ func (v Error) FramesTrace() string {
 
 // HasStackTrace reports whether any trace (eager, lazy, or structured) is available.
 func (v Error) HasStackTrace() bool {
-	return strings.TrimSpace(v.StackTrace) != "" || v.TraceFn != nil || len(v.TraceFrames) > 0
+	return strings.TrimSpace(v.StackTrace) != "" || v.TraceFn != nil || len(v.TraceFrames) > 0 || v.TopLevelLine > 0
 }
 
 // IsFatal reports whether the error must bypass every try/catch (even

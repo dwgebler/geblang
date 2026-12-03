@@ -1,0 +1,54 @@
+/**
+ * @title Errors caught inside test methods keep a top-level line
+ * @summary A test method is called by the runner, so an error caught inside
+ * it lists the method's frame and a top-level frame at the runner's call
+ * line, the same line an uncaught failure in that method reports.
+ */
+import test;
+
+func fail(): void {
+    any z = 0;
+    let q = 1 / z;
+}
+
+func trace(Error e): list<string> {
+    return e.stackTrace().frames().map(func(any f): string { return f.function(); });
+}
+
+func topLine(Error e): int {
+    let frames = e.stackTrace().frames();
+    return frames[frames.length() - 1].line();
+}
+
+class TestMethodTraceTest extends test.Test {
+    int setupLine = 0;
+
+    func setup(): void {
+        try { fail(); } catch (Error e) { this.setupLine = topLine(e); }
+    }
+
+    @test
+    func caughtInMethod(): void {
+        try {
+            any z = 0;
+            let q = 1 / z;
+        } catch (Error e) {
+            this.assertEquals(["TestMethodTraceTest.caughtInMethod", "<top level>"], trace(e));
+            this.assertTrue(topLine(e) > 0);
+            this.assertEquals(this.setupLine, topLine(e));
+        }
+    }
+
+    @test
+    func caughtThroughHelper(): void {
+        try { fail(); } catch (Error e) {
+            this.assertEquals(["fail", "TestMethodTraceTest.caughtThroughHelper", "<top level>"], trace(e));
+            this.assertEquals(this.setupLine, topLine(e));
+        }
+    }
+
+    @test
+    func setupTraceHasLine(): void {
+        this.assertTrue(this.setupLine > 0);
+    }
+}

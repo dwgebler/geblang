@@ -180,8 +180,9 @@ class FieldIndexIncrementTest extends test.Test {
     func errorsMatchCompoundAssignment(): void {
         let c = Counter();
         this.assertEquals(errorClass(() => { c.maybe += 1; }), errorClass(() => { c.maybe++; }));
-        this.assertEquals(errorClass(() => { c.label += 1; }), errorClass(() => { c.label--; }));
-        this.assertEquals("TypeError", errorClass(() => { ++c.label; }));
+        any dyn = c;
+        this.assertEquals(errorClass(() => { dyn.label += 1; }), errorClass(() => { dyn.label--; }));
+        this.assertEquals("TypeError", errorClass(() => { ++dyn.label; }));
         let xs = [1];
         this.assertEquals(errorClass(() => { xs[5] += 1; }), errorClass(() => { xs[5]++; }));
     }

@@ -101,7 +101,11 @@ func (e *Evaluator) httpRequestStream(call *ast.CallExpression, args []runtime.V
 	if err != nil {
 		return nil, err
 	}
-	resp, err := client.Do(req)
+	phase, err := parseHTTPPhaseTimeouts(options, call.Callee.String(), httpPhaseTimeouts{})
+	if err != nil {
+		return nil, err
+	}
+	resp, err := doWatchedHTTP(client, req, phase)
 	if err != nil {
 		return nil, err
 	}
@@ -168,12 +172,21 @@ func (e *Evaluator) responseStreamClass() *runtime.Class {
 		if err != nil {
 			return nil, err
 		}
-		entries := map[string]runtime.DictEntry{}
-		for name, values := range h.resp.Header {
-			key := runtime.String{Value: name}
-			entries[dictKey(key)] = runtime.DictEntry{Key: key, Value: runtime.String{Value: strings.Join(values, ",")}}
+		return receivedHeadersDict(h.resp.Header), nil
+	}}}
+	cls.Methods["headervalues"] = []runtime.Function{{Name: "headerValues", Native: func(this *runtime.Instance, args []runtime.Value) (runtime.Value, error) {
+		if len(args) != 1 {
+			return nil, fmt.Errorf("StreamResponse.headerValues expects one argument")
 		}
-		return runtime.DictFromEntries(entries, nil), nil
+		name, ok := args[0].(runtime.String)
+		if !ok {
+			return nil, fmt.Errorf("StreamResponse.headerValues name must be string")
+		}
+		h, err := get(this)
+		if err != nil {
+			return nil, err
+		}
+		return stringListValue(h.resp.Header.Values(name.Value)), nil
 	}}}
 	cls.Methods["done"] = []runtime.Function{{Name: "done", Native: func(this *runtime.Instance, _ []runtime.Value) (runtime.Value, error) {
 		h, err := get(this)

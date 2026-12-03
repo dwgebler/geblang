@@ -2,9 +2,11 @@ module redis;
 
 import bytes;
 import net;
+import time;
 
 # Reject an implausible bulk length instead of allocating toward the deadline (Redis proto-max-bulk-len default).
 let MAX_BULK_BYTES = 536870912;
+let DEFAULT_TIMEOUT_MS = 5000;
 
 func encodeCommand(list<string> parts): string {
     string out = "*" + (parts.length() as string) + "\r\n";
@@ -45,6 +47,7 @@ class RespReader {
     list<bytes> pending;
     int pendingLen;
     bool rawBulk;
+    ?string firstError;
 
     func RespReader(any source) {
         this.source = source;
@@ -53,6 +56,11 @@ class RespReader {
         this.pending = [];
         this.pendingLen = 0;
         this.rawBulk = false;
+        this.firstError = null;
+    }
+
+    func buffered(): int {
+        return (this.buf.length() - this.pos) + this.pendingLen;
     }
 
     func fill(): bool {
@@ -105,7 +113,17 @@ class RespReader {
         }
     }
 
+    # Error replies are raised only after the whole reply is consumed, so a nested error cannot desync the stream.
     func readReply(): any {
+        this.firstError = null;
+        let value = this.readValue();
+        if (this.firstError != null) {
+            throw RuntimeError(this.firstError as string);
+        }
+        return value;
+    }
+
+    func readValue(): any {
         this.ensure(1);
         int kind = this.buf.get(this.pos);
         this.pos = this.pos + 1;
@@ -114,7 +132,10 @@ class RespReader {
             return line.toString();
         }
         if (kind == 45) {                              # '-' error
-            throw RuntimeError(line.toString());
+            if (this.firstError == null) {
+                this.firstError = line.toString();
+            }
+            return null;
         }
         if (kind == 58) {                              # ':' integer
             return line.toString() as int;
@@ -142,7 +163,7 @@ class RespReader {
             }
             list<any> values = [];
             for (let i = 0; i < count; i = i + 1) {
-                values.push(this.readReply());
+                values.push(this.readValue());
             }
             return values;
         }
@@ -150,24 +171,99 @@ class RespReader {
     }
 }
 
-## Minimal Redis client for strings, lists, sets, hashes, counters, expiry, and raw commands.
+func timeoutOption(dict<string, any> opts): int {
+    if (!opts.contains("timeoutMs")) {
+        return DEFAULT_TIMEOUT_MS;
+    }
+    let value = opts["timeoutMs"];
+    if (!(value instanceof int) || (value as int) < 0) {
+        throw ValueError("redis: timeoutMs must be a non-negative int");
+    }
+    return value as int;
+}
+
+## Minimal Redis client for strings, lists, sets, hashes, counters, expiry, pub/sub, and raw commands.
 export class Client {
     any conn;
+    int timeoutMs;
+    RespReader reader;
+    any subscription;
+    bool closed;
 
-    func Client(string address) {
+    func Client(string address, dict<string, any> opts = {}) {
+        this.timeoutMs = timeoutOption(opts);
         this.conn = net.connectTcp(address);
-        net.setDeadline(this.conn, 5000);
+        this.subscription = null;
+        this.closed = false;
+        let conn = this.conn;
+        this.reader = RespReader(func(): bytes {
+            return net.read(conn, 65536) as bytes;
+        });
+    }
+
+    # net deadlines are absolute, so each operation re-arms its own.
+    func _arm(int ms): void {
+        if (ms > 0) {
+            net.setDeadline(this.conn, ms);
+        } else {
+            net.clearDeadline(this.conn);
+        }
+    }
+
+    func _ensureOpen(): void {
+        if (this.closed) {
+            throw RuntimeError("redis: connection is closed (after close() or an earlier I/O failure); reconnect");
+        }
+    }
+
+    # A transport failure mid-reply leaves unread bytes behind, so the connection cannot be reused.
+    func _fail(Error e): void {
+        if (!this.closed) {
+            this.closed = true;
+            try { net.close(this.conn); } catch { }
+        }
+        throw e;
+    }
+
+    func _send(list<string> parts): void {
+        this._ensureOpen();
+        this._arm(this.timeoutMs);
+        try {
+            net.write(this.conn, encodeCommand(parts));
+        } catch (Error e) {
+            this._fail(e);
+        }
+    }
+
+    func _readValue(bool raw): any {
+        this._arm(this.timeoutMs);
+        this.reader.rawBulk = raw;
+        try {
+            return this.reader.readValue();
+        } catch (Error e) {
+            this._fail(e);
+        } finally {
+            this.reader.rawBulk = false;
+        }
+        return null;
+    }
+
+    func _readReply(bool raw): any {
+        this.reader.firstError = null;
+        let value = this._readValue(raw);
+        if (this.reader.firstError != null) {
+            throw RuntimeError(this.reader.firstError as string);
+        }
+        return value;
     }
 
     # raw skips bulk-string UTF-8 decode/re-encode, for callers that want the payload as bytes.
     func command(list<string> parts, bool raw = false): any {
-        net.write(this.conn, encodeCommand(parts));
-        let conn = this.conn;
-        let reader = RespReader(func(): bytes {
-            return net.read(conn, 65536) as bytes;
-        });
-        reader.rawBulk = raw;
-        return reader.readReply();
+        if (this.subscription != null) {
+            throw RuntimeError("redis: connection is in pub/sub mode; close the Subscription or use another Client for commands");
+        }
+        this._send(parts);
+        return this._readReply(raw);
     }
 
     func ping(): bool {
@@ -292,12 +388,234 @@ export class Client {
         return this.command(parts);
     }
 
+    ## Publishes a message to a channel; returns the number of subscribers that received it.
+    func publish(string channel, string message): int {
+        return this.command(["PUBLISH", channel, message]) as int;
+    }
+
+    ## Puts this connection in pub/sub mode subscribed to the channels; normal commands fail until the Subscription closes.
+    func subscribe(string ...channels): Subscription {
+        return this._startSubscription("SUBSCRIBE", channels);
+    }
+
+    ## Like subscribe, but for glob-style channel patterns.
+    func psubscribe(string ...patterns): Subscription {
+        return this._startSubscription("PSUBSCRIBE", patterns);
+    }
+
+    func _startSubscription(string verb, list<string> names): Subscription {
+        if (this.subscription != null) {
+            throw RuntimeError("redis: connection already has an open Subscription; add channels through it");
+        }
+        this._ensureOpen();
+        let sub = Subscription(this);
+        this.subscription = sub;
+        try {
+            sub._change(verb, names);
+        } catch (Error e) {
+            this.subscription = null;
+            throw e;
+        }
+        return sub;
+    }
+
     func close(): void {
+        if (this.closed) {
+            return;
+        }
+        this.closed = true;
         net.close(this.conn);
     }
 }
 
-## Connects to a Redis server address and returns a Client.
-export func connect(string address): Client {
-    return Client(address);
+## A pub/sub subscription on a dedicated Client connection. Iterate it with for-in, or poll with next(timeoutMs).
+export class Subscription {
+    Client client;
+    set<string> channels = {};
+    set<string> patterns = {};
+    list<dict<string, any>> queued;
+    bool closed;
+    ?dict<string, any> cached;
+
+    func Subscription(Client client) {
+        this.client = client;
+        this.queued = [];
+        this.closed = false;
+        this.cached = null;
+    }
+
+    func subscribe(string ...channels): void {
+        this._change("SUBSCRIBE", channels);
+    }
+
+    func psubscribe(string ...patterns): void {
+        this._change("PSUBSCRIBE", patterns);
+    }
+
+    ## Unsubscribes from the channels, or from every channel when none are given.
+    func unsubscribe(string ...channels): void {
+        this._change("UNSUBSCRIBE", channels);
+    }
+
+    ## Unsubscribes from the patterns, or from every pattern when none are given.
+    func punsubscribe(string ...patterns): void {
+        this._change("PUNSUBSCRIBE", patterns);
+    }
+
+    func count(): int {
+        return this.channels.length() + this.patterns.length();
+    }
+
+    func isClosed(): bool {
+        return this.closed;
+    }
+
+    # Confirmations are awaited synchronously so the tracked channel sets always match the server.
+    func _change(string verb, list<string> names): void {
+        if (this.closed) {
+            throw RuntimeError("redis: subscription is closed");
+        }
+        bool adding = verb == "SUBSCRIBE" || verb == "PSUBSCRIBE";
+        if (adding && names.isEmpty()) {
+            throw ValueError("redis: ${verb.lower()} needs at least one name");
+        }
+        int expected = names.length();
+        if (expected == 0) {
+            expected = verb == "UNSUBSCRIBE" ? this.channels.length() : this.patterns.length();
+            if (expected == 0) {
+                return;
+            }
+        }
+        list<string> parts = [verb];
+        for (n in names) { parts.push(n); }
+        this.client._send(parts);
+        this._await(verb.lower(), expected);
+    }
+
+    func _await(string kind, int expected): void {
+        int seen = 0;
+        while (seen < expected) {
+            if (this._handle(this.client._readReply(false)) == kind) {
+                seen = seen + 1;
+            }
+        }
+    }
+
+    func _handle(any reply): string {
+        if (!(reply instanceof list)) {
+            throw RuntimeError("redis: unexpected pub/sub reply ${reply}");
+        }
+        let items = reply as list<any>;
+        string kind = (items[0] as string).lower();
+        if (kind == "message") {
+            this.queued.push({"channel": items[1], "pattern": null, "message": items[2]});
+        } else if (kind == "pmessage") {
+            this.queued.push({"channel": items[2], "pattern": items[1], "message": items[3]});
+        } else if (kind == "subscribe") {
+            this.channels.add(items[1] as string);
+        } else if (kind == "unsubscribe") {
+            if (items[1] != null) { this.channels.remove(items[1] as string); }
+        } else if (kind == "psubscribe") {
+            this.patterns.add(items[1] as string);
+        } else if (kind == "punsubscribe") {
+            if (items[1] != null) { this.patterns.remove(items[1] as string); }
+        }
+        return kind;
+    }
+
+    ## Next message as {channel, pattern, message}; waits up to timeoutMs (0 = indefinitely). Returns null on timeout or with nothing subscribed.
+    func next(int timeoutMs = 0): ?dict<string, any> {
+        if (timeoutMs < 0) {
+            throw ValueError("redis: next timeoutMs must be a non-negative int");
+        }
+        int deadline = time.monotonic() + timeoutMs;
+        while (true) {
+            if (!this.queued.isEmpty()) {
+                return this.queued.takeFirst() as dict<string, any>;
+            }
+            if (this.closed || this.count() == 0) {
+                return null;
+            }
+            if (this.client.reader.buffered() == 0) {
+                int wait = 0;
+                if (timeoutMs > 0) {
+                    wait = deadline - time.monotonic();
+                    if (wait <= 0) {
+                        return null;
+                    }
+                }
+                this.client._ensureOpen();
+                this.client._arm(wait);
+                try {
+                    if (!this.client.reader.fill()) {
+                        this.client._fail(IOError("redis: connection closed by the server"));
+                    }
+                } catch (TimeoutError e) {
+                    return null;
+                } catch (Error e) {
+                    this.client._fail(e);
+                }
+            }
+            this._handle(this.client._readReply(false));
+        }
+        return null;
+    }
+
+    ## Calls handler(message) for each message until shouldStop() returns true (checked at least every 250 ms) or nothing is subscribed.
+    func consumeUntil(callable handler, callable shouldStop): void {
+        while (!(shouldStop() as bool)) {
+            let message = this.next(250);
+            if (message != null) {
+                handler(message);
+            } else if (this.closed || (this.count() == 0 && this.queued.isEmpty())) {
+                return;
+            }
+        }
+    }
+
+    ## Unsubscribes from everything and returns the Client to normal command mode; queued messages are dropped.
+    func close(): void {
+        if (this.closed) {
+            return;
+        }
+        this.closed = true;
+        this.queued = [];
+        try {
+            if (!this.client.closed) {
+                if (!this.channels.isEmpty()) {
+                    this.client._send(["UNSUBSCRIBE"]);
+                    this._await("unsubscribe", this.channels.length());
+                }
+                if (!this.patterns.isEmpty()) {
+                    this.client._send(["PUNSUBSCRIBE"]);
+                    this._await("punsubscribe", this.patterns.length());
+                }
+            }
+        } finally {
+            this.queued = [];
+            this.client.subscription = null;
+        }
+    }
+
+    func __iter(): Subscription {
+        return this;
+    }
+
+    func __done(): bool {
+        if (this.cached == null) {
+            this.cached = this.next(0);
+        }
+        return this.cached == null;
+    }
+
+    func __next(): dict<string, any> {
+        let message = this.cached as dict<string, any>;
+        this.cached = null;
+        return message;
+    }
+}
+
+## Connects to a Redis server address and returns a Client. opts: timeoutMs (per-command I/O deadline, default 5000, 0 = none).
+export func connect(string address, dict<string, any> opts = {}): Client {
+    return Client(address, opts);
 }

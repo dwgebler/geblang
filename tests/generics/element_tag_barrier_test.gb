@@ -34,10 +34,12 @@ class ElementTagBarrierTest extends test.Test {
 
     @test
     func indexAssignmentBarriered(): void {
+        /* Routed through any: the static layer flags the literal form. */
         list<Dog> dogs = [Dog()];
+        any cat = Cat();
         let threw = false;
         try {
-            dogs[0] = Cat();
+            dogs[0] = cat;
         } catch (TypeError e) {
             threw = true;
             this.assertEquals("cannot assign Cat to list<Dog>", e.message);
@@ -49,9 +51,10 @@ class ElementTagBarrierTest extends test.Test {
     @test
     func dictKeyAndValueBarriered(): void {
         dict<string, Dog> dd = {"a": Dog()};
+        any cat = Cat();
         let valueThrew = false;
         try {
-            dd["c"] = Cat();
+            dd["c"] = cat;
         } catch (TypeError e) {
             valueThrew = true;
         }

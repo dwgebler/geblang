@@ -82,6 +82,21 @@ io.println(raw.toHex() == crypt.hmacSha256("my-secret-key", "the message"));   #
 HMAC-SHA256 is the standard algorithm for webhook signature verification,
 API request signing, and message integrity checks.
 
+`crypt.hmac(algorithm, secret, message)` and `crypt.hmacBytes(algorithm,
+secret, message)` compute an HMAC with any of `sha1`, `sha256`, `sha384` or
+`sha512` (the name ignores case), as lowercase hex or raw `bytes`. An unknown
+algorithm raises `RuntimeError`. Use them where a protocol fixes the hash,
+such as TOTP codes, which use HMAC-SHA1 by default:
+
+```gb
+import crypt;
+import io;
+
+io.println(crypt.hmac("sha1", "Jefe", "what do ya want for nothing?"));
+# effcdf6ae5eb2fa2d27416d5f184df9c259a7c79
+io.println(crypt.hmacBytes("sha512", "my-secret-key", "the message").length);   # 64
+```
+
 ### Password hashing
 
 Never store passwords as plain hashes. Use a dedicated password hashing
