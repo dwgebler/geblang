@@ -16,7 +16,7 @@ import (
 
 const (
 	Magic   = "GEBBC"
-	Version = uint16(141)
+	Version = uint16(146)
 )
 
 // Spread-call per-argument metadata: a named arg carries its name constant index, others use these sentinels.
@@ -222,11 +222,11 @@ const (
 	// know the remote callee's type-parameter names, so the dispatch site
 	// zips them against the callee's declared params in its home chunk.
 	OpPlantCallTypeArgs
-	// OpRange implements the top-level `range(start, end[, step])`
-	// builtin. The single operand is the argument count (2 or 3).
+	// OpRange implements the top-level `range([start, ]end[, step])`
+	// builtin. The single operand is the argument count (1, 2 or 3).
 	// Pops that many integer-valued operands from the stack and
-	// pushes a `list<int>` containing the inclusive sequence. With
-	// 2 args the step defaults to 1 (or -1 when start > end); with
+	// pushes a `list<int>` containing the inclusive sequence; 1 arg
+	// starts at 0. Without a step it defaults to 1 (or -1 when start > end); with
 	// 3 args the explicit step is used. Step zero is a runtime
 	// error.
 	OpRange
@@ -320,8 +320,8 @@ const (
 	// Spread-aware OpCallStaticMethod. Operands [classIndex, nameIndex,
 	// staticArgCount]; stack [static_args..., spread_list_or_dict].
 	OpCallStaticMethodSpread
-	// OpZRange is OpRange with an exclusive end and a 1-arg form
-	// (zrange(n) ranges 0..n). Argument count operand is 1, 2, or 3.
+	// OpZRange is OpRange with an exclusive end
+	// (zrange(n) ranges 0..n-1). Argument count operand is 1, 2, or 3.
 	OpZRange
 	// OpMakeOverloaded builds a runtime.OverloadedFunction value from its operand function indices, so an overloaded function used as a value keeps every overload for call-time selection.
 	OpMakeOverloaded
@@ -387,6 +387,8 @@ const (
 	OpCheckInterfaceParent
 	// OpCallImported {nameIndex, argc} is OpMethodCall on a receiver compiled as a source-module import alias; a call to a plain exported function enters it directly.
 	OpCallImported
+	// OpLoadErrorClass {nameIndex} pushes the named built-in error class as a value.
+	OpLoadErrorClass
 )
 
 // Method IDs carried by OpPrimMethod.
@@ -461,6 +463,8 @@ type Chunk struct {
 	GlobalCount int64
 	// GlobalNames maps global slots to source names for runtime diagnostics.
 	GlobalNames []string
+	// FunctionNames maps each top-level function name to its overload indices, for reflect lookups by computed name.
+	FunctionNames map[string][]int64
 	// CalleeNames maps a value call's CallSiteKey to its callee source text for not-callable errors.
 	CalleeNames map[int64]string
 	// Embeds pins every embed(...) file folded into a constant, so a cached chunk can revalidate against disk.
@@ -475,7 +479,9 @@ type Chunk struct {
 	// ExportedTypeAliases and AliasSources let a cached module load without parsing its source.
 	ExportedTypeAliases map[string]string
 	AliasSources        []AliasSource
-	operandPool         []int64 // contiguous backing store for all Instruction.Operands slices
+	// DeclaredModule is the source's `module X;` name, which reflection reports for an entry chunk running as module "".
+	DeclaredModule string
+	operandPool    []int64 // contiguous backing store for all Instruction.Operands slices
 }
 
 // AliasSource pins one module consulted for type aliases; Path is empty when the module did not resolve.
@@ -692,6 +698,20 @@ func Encode(chunk Chunk) ([]byte, error) {
 	out = binary.BigEndian.AppendUint32(out, uint32(len(chunk.GlobalNames)))
 	for _, name := range chunk.GlobalNames {
 		out = appendString(out, name)
+	}
+	functionNames := make([]string, 0, len(chunk.FunctionNames))
+	for name := range chunk.FunctionNames {
+		functionNames = append(functionNames, name)
+	}
+	sort.Strings(functionNames)
+	out = binary.BigEndian.AppendUint32(out, uint32(len(functionNames)))
+	for _, name := range functionNames {
+		out = appendString(out, name)
+		indices := chunk.FunctionNames[name]
+		out = binary.BigEndian.AppendUint32(out, uint32(len(indices)))
+		for _, index := range indices {
+			out = binary.BigEndian.AppendUint64(out, uint64(index))
+		}
 	}
 	calleeKeys := make([]int64, 0, len(chunk.CalleeNames))
 	for key := range chunk.CalleeNames {
@@ -1079,6 +1099,7 @@ func Encode(chunk Chunk) ([]byte, error) {
 		out = appendString(out, src.Path)
 		out = append(out, src.Hash[:]...)
 	}
+	out = appendString(out, chunk.DeclaredModule)
 	return out, nil
 }
 
@@ -1101,6 +1122,17 @@ func Decode(data []byte) (Chunk, error) {
 	chunk.GlobalNames = make([]string, 0, globalNameCount)
 	for i := 0; i < globalNameCount; i++ {
 		chunk.GlobalNames = append(chunk.GlobalNames, reader.string())
+	}
+	if functionNameCount := int(reader.u32()); functionNameCount > 0 {
+		chunk.FunctionNames = make(map[string][]int64, functionNameCount)
+		for i := 0; i < functionNameCount; i++ {
+			name := reader.string()
+			indices := make([]int64, int(reader.u32()))
+			for j := range indices {
+				indices[j] = int64(reader.u64())
+			}
+			chunk.FunctionNames[name] = indices
+		}
 	}
 	if calleeCount := int(reader.u32()); calleeCount > 0 {
 		chunk.CalleeNames = make(map[int64]string, calleeCount)
@@ -1428,6 +1460,7 @@ func Decode(data []byte) (Chunk, error) {
 		copy(src.Hash[:], reader.read(32))
 		chunk.AliasSources = append(chunk.AliasSources, src)
 	}
+	chunk.DeclaredModule = reader.string()
 	if reader.err != nil {
 		return Chunk{}, reader.err
 	}
@@ -1512,6 +1545,9 @@ func appendConstant(out []byte, value runtime.Value) ([]byte, error) {
 		out = appendString(out, value.Name)
 		out = appendString(out, value.Module)
 		out = appendString(out, value.BackingType)
+		out = appendString(out, value.Doc)
+		out = binary.BigEndian.AppendUint64(out, uint64(value.DefLine))
+		out = binary.BigEndian.AppendUint64(out, uint64(value.DefColumn))
 		out = binary.BigEndian.AppendUint16(out, uint16(len(value.Variants)))
 		for _, v := range value.Variants {
 			out = appendString(out, v.Name)
@@ -1924,8 +1960,10 @@ func (r *byteReader) constant() runtime.Value {
 		name := r.string()
 		module := r.string()
 		backingType := r.string()
+		doc := r.string()
+		defLine, defColumn := int64(r.u64()), int64(r.u64())
 		count := int(r.u16())
-		enum := &runtime.EnumDef{Name: name, Module: module, BackingType: backingType, Variants: make([]runtime.EnumVariantDefRuntime, 0, count)}
+		enum := &runtime.EnumDef{Name: name, Doc: doc, DefLine: defLine, DefColumn: defColumn, Module: module, BackingType: backingType, Variants: make([]runtime.EnumVariantDefRuntime, 0, count)}
 		for i := 0; i < count; i++ {
 			variantName := r.string()
 			fieldCount := int(r.u16())

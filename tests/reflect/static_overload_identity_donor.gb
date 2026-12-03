@@ -1,0 +1,23 @@
+module static_overload_identity_donor;
+import reflect;
+
+export class Maker {
+    static func make(int n): string {
+        return "int";
+    }
+
+    static func make(string s): string {
+        return "string";
+    }
+}
+
+export class SubMaker extends Maker {
+}
+
+export func reflected(): any {
+    return reflect.staticMethod(Maker, "make");
+}
+
+export func member(): any {
+    return Maker.make;
+}

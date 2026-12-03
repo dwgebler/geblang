@@ -2637,6 +2637,63 @@ func (a *Analyzer) checkConstructorlessCall(call *ast.CallExpression) {
 	a.errorAt(ident.Token, "%s constructor expects no arguments", cls.name)
 }
 
+// checkErrorMessageArgType flags a statically non-string message passed to, or through parent(...) into, an error class that takes the optional message.
+func (a *Analyzer) checkErrorMessageArgType(call *ast.CallExpression) {
+	ident, ok := call.Callee.(*ast.Identifier)
+	if !ok || len(call.Arguments) != 1 {
+		return
+	}
+	class := ident.Value
+	if class == "parent" {
+		this, found := a.lookup("this")
+		if !found {
+			return
+		}
+		cls, ok := a.classes[this.name]
+		if !ok || cls.parent == "" {
+			return
+		}
+		class = cls.parent
+	}
+	arg := call.Arguments[0]
+	if arg.Spread || (arg.Name != nil && !strings.EqualFold(arg.Name.Value, "message")) || !a.takesErrorMessage(class) {
+		return
+	}
+	actual := a.expressionTypeName(arg.Value)
+	got := baseTypeName(actual.name)
+	if !actual.known || got == "" || got == "any" || a.typeParamScope[got] > 0 {
+		return
+	}
+	if got != "null" && a.isAssignable(typeInfo{name: "string", known: true}, actual) {
+		return
+	}
+	a.errorAt(ident.Token, "%s message must be string", class)
+}
+
+// takesErrorMessage reports whether name is a built-in error class or a local error class without its own constructor whose chain stays in this module.
+func (a *Analyzer) takesErrorMessage(name string) bool {
+	cls, local := a.classes[name]
+	if bound, found := a.lookup(name); found && (!local || bound.name != cls.name) {
+		return false
+	}
+	if !local {
+		return runtime.IsBuiltinErrorClass(name)
+	}
+	if _, has := cls.methods[strings.ToLower(cls.name)]; has || cls.decorated {
+		return false
+	}
+	seen := map[string]bool{}
+	for !seen[cls.name] {
+		seen[cls.name] = true
+		parent, ok := a.classes[cls.parent]
+		if !ok {
+			return runtime.IsBuiltinErrorClass(cls.parent)
+		}
+		cls = parent
+	}
+	return false
+}
+
 func (a *Analyzer) checkConstructorTypeArgs(call *ast.CallExpression) {
 	if len(call.TypeArguments) == 0 {
 		return
@@ -3401,6 +3458,7 @@ func (a *Analyzer) analyzeExpression(expr ast.Expression) {
 		a.checkMethodCallTypeArgs(expr)
 		a.checkConstructorTypeArgs(expr)
 		a.checkConstructorlessCall(expr)
+		a.checkErrorMessageArgType(expr)
 		a.validateCallArgs(expr)
 		a.checkDeprecatedCall(expr)
 		a.checkOversizedFloatCallLiterals(expr)
@@ -4183,6 +4241,9 @@ func (a *Analyzer) expressionTypeName(expr ast.Expression) typeInfo {
 	case *ast.Identifier:
 		if value, ok := a.lookup(expr.Value); ok {
 			return value
+		}
+		if runtime.IsBuiltinErrorClass(expr.Value) {
+			return typeInfo{name: expr.Value, known: true}
 		}
 		return typeInfo{}
 	case *ast.CallExpression:

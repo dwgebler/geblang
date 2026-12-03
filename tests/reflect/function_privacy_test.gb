@@ -1,0 +1,45 @@
+/**
+ * @title reflect.function keeps non-exported functions private
+ * @summary A bare name finds the caller's own top-level functions and other
+ * modules' exports, never another module's non-exported functions.
+ */
+import test;
+import reflect;
+import function_privacy_donor as donor;
+
+func mainHidden(): string {
+    return "main hidden";
+}
+
+class FunctionPrivacyTest extends test.Test {
+    @test
+    func otherModulesHiddenFunctionIsNull(): void {
+        this.assertNull(reflect.function("donorHidden"));
+        this.assertNull(reflect.function("donorHiddenOver"));
+        string name = "donorHidden";
+        this.assertNull(reflect.function(name));
+        this.assertNull(reflect.function("function_privacy_donor.donorHidden"));
+        this.assertNull(reflect.function("donor.donorHidden"));
+    }
+
+    @test
+    func otherModulesExportResolves(): void {
+        this.assertEquals("donor shown", reflect.function("donorShown")());
+        any over = reflect.function("donorOver");
+        this.assertEquals("int", over(1));
+        this.assertEquals("string", over("a"));
+    }
+
+    @test
+    func ownHiddenFunctionResolves(): void {
+        this.assertEquals("main hidden", reflect.function("mainHidden")());
+        this.assertTrue(donor.found("donorHidden"));
+        this.assertTrue(donor.found("donorHiddenOver"));
+        this.assertEquals("donor hidden", donor.callOwn("donorHidden"));
+    }
+
+    @test
+    func moduleCannotSeeEntryHiddenFunction(): void {
+        this.assertFalse(donor.found("mainHidden"));
+    }
+}

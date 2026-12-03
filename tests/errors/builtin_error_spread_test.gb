@@ -1,0 +1,72 @@
+/**
+ * @title Spread arguments to built-in error classes
+ * @summary A built-in error class called by name takes its optional message
+ *          from a list spread or a dict spread with the same checks as any
+ *          other call, and parent(...) spreads follow the same rules.
+ */
+import test;
+
+class Wrapped extends RuntimeError {
+    func Wrapped(list<any> args) { parent(...args); }
+}
+
+class Keyed extends ValueError {
+    func Keyed(dict<string, any> options) { parent(...options); }
+}
+
+class BuiltinErrorSpreadTest extends test.Test {
+    func message(callable make): string {
+        try {
+            any e = make();
+            return "${typeof(e)}: ${e.message}";
+        } catch (RuntimeError e) {
+            return "raised: " + e.message;
+        }
+        return "";
+    }
+
+    @test
+    func listSpreadSuppliesTheMessage(): void {
+        list<any> args = ["boom"];
+        this.assertEquals("RuntimeError: boom", this.message(func(): any { return RuntimeError(...args); }));
+        this.assertEquals("TimeoutError: boom", this.message(func(): any { return TimeoutError(...args); }));
+        this.assertEquals("CancelledError: boom", this.message(func(): any { return CancelledError(...args); }));
+        this.assertEquals("Error: ", this.message(func(): any { return Error(...[]); }));
+    }
+
+    @test
+    func dictSpreadSuppliesTheMessage(): void {
+        dict<string, any> options = {"message": "bad"};
+        this.assertEquals("ValueError: bad", this.message(func(): any { return ValueError(...options); }));
+        this.assertEquals("IOError: bad", this.message(func(): any { return IOError(...options); }));
+        this.assertEquals("TypeError: ", this.message(func(): any { return TypeError(...{}); }));
+    }
+
+    @test
+    func spreadFollowsTheMessageRules(): void {
+        this.assertEquals("raised: ValueError expects zero or one argument", this.message(func(): any { return ValueError(...["a", "b"]); }));
+        this.assertEquals("raised: ValueError message must be string", this.message(func(): any { return ValueError(...[1]); }));
+        this.assertEquals("raised: ValueError message must be string", this.message(func(): any { return ValueError(...{"message": null}); }));
+        this.assertEquals("raised: ValueError has no parameter msg", this.message(func(): any { return ValueError(...{"msg": "x"}); }));
+    }
+
+    @test
+    func spreadErrorsAreCaughtByTheirParent(): void {
+        try {
+            throw TimeoutError(...["slow"]);
+        } catch (IOError e) {
+            this.assertEquals("TimeoutError", typeof(e));
+            this.assertEquals("slow", e.message);
+        }
+    }
+
+    @test
+    func parentSpreadIntoABuiltinParent(): void {
+        this.assertEquals("Wrapped: up", this.message(func(): any { return Wrapped(["up"]); }));
+        this.assertEquals("Wrapped: ", this.message(func(): any { return Wrapped([]); }));
+        this.assertEquals("raised: RuntimeError message must be string", this.message(func(): any { return Wrapped([3]); }));
+        this.assertEquals("raised: RuntimeError expects zero or one argument", this.message(func(): any { return Wrapped(["a", "b"]); }));
+        this.assertEquals("Keyed: keyed", this.message(func(): any { return Keyed({"message": "keyed"}); }));
+        this.assertEquals("raised: ValueError has no parameter m", this.message(func(): any { return Keyed({"m": "keyed"}); }));
+    }
+}

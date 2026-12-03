@@ -29,6 +29,26 @@ type Program struct {
 	Statements []Statement
 	// CaseVariantTypes marks a parsed program that writes a built-in type name in another letter case.
 	CaseVariantTypes bool
+	// MergedModule names the module a same-module test program was merged with after its `module` declarations were stripped.
+	MergedModule string
+}
+
+// DeclaredModule returns the program's `module X;` name, or "" for a script.
+func (p *Program) DeclaredModule() string {
+	for _, stmt := range p.Statements {
+		if decl, ok := stmt.(*ModuleStatement); ok {
+			return strings.Join(decl.Path, ".")
+		}
+	}
+	return ""
+}
+
+// SourceModule is the module the program's declarations belong to: its declared or merged module, or "" for a script.
+func (p *Program) SourceModule() string {
+	if name := p.DeclaredModule(); name != "" {
+		return name
+	}
+	return p.MergedModule
 }
 
 func (p *Program) TokenLiteral() string {
@@ -710,6 +730,7 @@ type EnumVariantDef struct {
 
 type EnumStatement struct {
 	Token       token.Token
+	Doc         string
 	Name        *Identifier
 	BackingType *TypeRef
 	Variants    []EnumVariantDef

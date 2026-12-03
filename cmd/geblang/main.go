@@ -1378,7 +1378,7 @@ func runScript(sourcePath string, scriptArgs []string, source []byte, program *a
 				Compile: func(canonical, sp string, src []byte, prog *ast.Program, modPaths []string) (bytecode.Chunk, error) {
 					resolverPaths := append([]string{filepath.Dir(sp)}, modPaths...)
 					moduleResolver := modules.NewResolver(resolverPaths)
-					an := crossModuleAnalyzer(sp, prog, moduleResolver, stdout, fmt.Sprintf("warning: module %s: ", canonical))
+					an := moduleAnalyzer(sp, prog, moduleResolver, stdout, fmt.Sprintf("warning: module %s: ", canonical))
 					return loadOrCompileBytecode(sp, src, prog, an, moduleResolver, &moduleCacheTarget{canonical: canonical, paths: resolverPaths})
 				},
 				Cached: func(canonical, sp string, src []byte, modPaths []string) (bytecode.Chunk, bool) {
@@ -1505,7 +1505,7 @@ func runEvaluator(sourcePath string, scriptArgs []string, program *ast.Program, 
 func cachedModuleStaticCheck(canonical, path string, source []byte, program *ast.Program, modulePaths []string) error {
 	resolverPaths := append([]string{filepath.Dir(path)}, modulePaths...)
 	resolver := modules.NewResolver(resolverPaths)
-	analyze := crossModuleAnalyzer(path, program, resolver, io.Discard, "")
+	analyze := moduleAnalyzer(path, program, resolver, io.Discard, "")
 	_, err := loadOrCompileBytecode(path, source, program, analyze, resolver, &moduleCacheTarget{canonical: canonical, paths: resolverPaths})
 	return err
 }
@@ -1941,6 +1941,9 @@ func analyzeCrossModule(file string, program *ast.Program, resolver *modules.Res
 		NativeSymbols: evaluator.CachedNativeModuleSymbols(),
 		ModuleCache:   analysisModuleCache,
 	}
+	if err := importError(program, opts); err != nil {
+		return err
+	}
 	for _, d := range check.CrossModuleAnalysis(file, program, opts) {
 		if d.Severity == check.SeverityError {
 			return fmt.Errorf("%s:%d:%d: error[%s]: %s", file, d.Line, d.Column, d.Rule, d.Message)
@@ -2141,8 +2144,25 @@ func usesProcessModuleCache(args []string) bool {
 var analysisModuleCache = check.NewModuleCache()
 
 func crossModuleAnalyzer(sourcePath string, program *ast.Program, resolver *modules.Resolver, stdout io.Writer, warnPrefix string) func() error {
+	return analyzer(sourcePath, program, resolver, stdout, warnPrefix, analysisErrorText)
+}
+
+// moduleAnalyzer is crossModuleAnalyzer for an imported module, whose errors name its file.
+func moduleAnalyzer(sourcePath string, program *ast.Program, resolver *modules.Resolver, stdout io.Writer, warnPrefix string) func() error {
+	return analyzer(sourcePath, program, resolver, stdout, warnPrefix, func(d check.Diagnostic) string {
+		if d.Line <= 0 {
+			return fmt.Sprintf("%s: %s", d.File, d.Message)
+		}
+		return fmt.Sprintf("%s:%d:%d: %s", d.File, d.Line, d.Column, d.Message)
+	})
+}
+
+func analyzer(sourcePath string, program *ast.Program, resolver *modules.Resolver, stdout io.Writer, warnPrefix string, errorText func(check.Diagnostic) string) func() error {
 	return func() error {
 		opts := check.Options{Resolver: resolver, CrossModule: true, NativeSymbols: evaluator.CachedNativeModuleSymbols(), ModuleCache: analysisModuleCache}
+		if err := importError(program, opts); err != nil {
+			return err
+		}
 		var firstError error
 		for _, d := range check.CrossModuleAnalysis(sourcePath, program, opts) {
 			if d.Severity == check.SeverityWarning {
@@ -2150,11 +2170,36 @@ func crossModuleAnalyzer(sourcePath string, program *ast.Program, resolver *modu
 				continue
 			}
 			if firstError == nil {
-				firstError = analysisError{msg: analysisErrorText(d)}
+				firstError = analysisError{msg: errorText(d)}
 			}
 		}
 		return firstError
 	}
+}
+
+// importError reports the parse and analysis errors of the imported source modules, since analysing against a broken import yields misleading errors.
+func importError(program *ast.Program, opts check.Options) error {
+	return parseDiagnosticsError(check.ImportErrors(program, opts, moduleCompiled))
+}
+
+func moduleCompiled(path string) bool {
+	source, err := os.ReadFile(path)
+	if err != nil {
+		return false
+	}
+	_, err = os.Stat(bytecode.CachePath(bytecodeCacheDir(), path, source, version))
+	return err == nil
+}
+
+func parseDiagnosticsError(diags []check.Diagnostic) error {
+	if len(diags) == 0 {
+		return nil
+	}
+	lines := make([]string, len(diags))
+	for i, d := range diags {
+		lines[i] = fmt.Sprintf("%s:%d:%d: %s", d.File, d.Line, d.Column, d.Message)
+	}
+	return analysisError{msg: strings.Join(lines, "\n")}
 }
 
 // moduleCacheTarget names an imported module and its alias search paths, so its cached chunk can later load without parsing.
@@ -2239,6 +2284,7 @@ func loadOrCompileBytecode(sourcePath string, source []byte, astProgram *ast.Pro
 	var err error
 	if module != nil {
 		chunk, err = compileModuleChunk(astProgram, source, resolver, *module)
+		err = bytecode.InFile(sourcePath, err)
 	} else {
 		chunk, err = bytecode.CompileWithOptions(astProgram, source, version, bytecode.CompileOptions{NativeSymbols: evaluator.CachedNativeModuleSymbols(), TypeAliasLookup: check.TypeAliasLookup(astProgram, resolver, nil)})
 	}

@@ -1,0 +1,12 @@
+module parent_class_builtin_error_donor;
+import reflect;
+
+export class LibErr extends ValueError {
+}
+
+export class LibErr2 extends LibErr {
+}
+
+export func parentOfLibErr(): any {
+    return reflect.parentClass(LibErr);
+}

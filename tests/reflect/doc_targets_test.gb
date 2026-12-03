@@ -1,0 +1,90 @@
+/**
+ * @title reflect.doc takes declarations, not names
+ * @summary reflect.doc, reflect.docs, reflect.interfaceMethods and
+ * reflect.interfaceParents answer for an interface, class or function given
+ * as an identifier, local or imported, and raise for a name string on both
+ * runtimes; reflect.class or reflect.function resolves a name first.
+ */
+import test;
+import reflect;
+import doc_targets_donor as donor;
+from doc_targets_donor import Shape, Square;
+
+/** Local greeter. */
+interface Greeter extends donor.Shape {
+    /** Says hello. */
+    func greet(): string;
+}
+
+/** Local class. */
+class Hello implements Greeter {
+    func greet(): string {
+        return "hi";
+    }
+
+    func area(): int {
+        return 0;
+    }
+}
+
+/** Local function. */
+func local(): int {
+    return 0;
+}
+
+func raised(callable call): string {
+    try {
+        call();
+        return "no error";
+    } catch (Error e) {
+        return e.message;
+    }
+}
+
+class DocTargetsTest extends test.Test {
+    @test
+    func localIdentifiers(): void {
+        this.assertEquals("Local greeter.", reflect.doc(Greeter));
+        this.assertEquals("Local class.", reflect.doc(Hello));
+        this.assertEquals("Local function.", reflect.doc(local));
+        this.assertEquals("Local greeter.", reflect.docs(Greeter)["summary"]);
+        this.assertEquals("Says hello.", reflect.interfaceMethods(Greeter)[0]["doc"]);
+        this.assertEquals(["Shape"], reflect.interfaceParents(Greeter));
+    }
+
+    @test
+    func importedIdentifiers(): void {
+        this.assertEquals("Donor interface.", reflect.doc(donor.Shape));
+        this.assertEquals("Donor interface.", reflect.doc(Shape));
+        this.assertEquals("Donor class.", reflect.doc(Square));
+        this.assertEquals("Donor function.", reflect.doc(donor.helper));
+        this.assertEquals("Area of the shape.", reflect.interfaceMethods(Shape)[0]["doc"]);
+        this.assertEquals("Donor interface.", reflect.docs(donor.Shape)["text"]);
+    }
+
+    @test
+    func declaringModuleAndHeldValues(): void {
+        this.assertEquals(["Donor interface.", "Donor class.", "Donor function.", "Area of the shape."], donor.ownDocs());
+        this.assertEquals("Local greeter.", donor.docOf(Greeter));
+        any held = Greeter;
+        this.assertEquals("Local greeter.", reflect.doc(held));
+        this.assertEquals("Local class.", reflect.doc(Hello()));
+    }
+
+    @test
+    func nameStringsRaise(): void {
+        this.assertEquals("reflect.doc expects function, method, class, or interface, got string", raised(func(): any { return reflect.doc("Greeter"); }));
+        this.assertEquals("reflect.docs expects function, method, class, or interface, got string", raised(func(): any { return reflect.docs("Greeter"); }));
+        this.assertEquals("reflect.doc expects function, method, class, or interface, got string", raised(func(): any { return reflect.doc("Hello"); }));
+        this.assertEquals("reflect.doc expects function, method, class, or interface, got string", raised(func(): any { return reflect.doc("local"); }));
+        this.assertEquals("reflect.interfaceMethods expects interface, got string", raised(func(): any { return reflect.interfaceMethods("Greeter"); }));
+        this.assertEquals("reflect.interfaceParents expects interface, got string", raised(func(): any { return reflect.interfaceParents("Greeter"); }));
+        this.assertEquals("reflect.doc expects function, method, class, or interface, got string", raised(func(): any { return donor.docOf("Shape"); }));
+    }
+
+    @test
+    func resolveClassNameFirst(): void {
+        this.assertEquals("Local class.", reflect.doc(reflect.class("Hello")));
+        this.assertEquals("Local function.", reflect.doc(reflect.function("local")));
+    }
+}

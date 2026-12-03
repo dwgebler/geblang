@@ -1,0 +1,98 @@
+/**
+ * @title catch (any e)
+ * @summary A catch clause typed any catches every error an untyped catch
+ * catches - user, built-in, implicit, native and cross-module errors - and
+ * binds it. As a later clause it catches what earlier clauses did not.
+ */
+import test;
+import json;
+import catch_any_donor as donor;
+
+class AppError extends RuntimeError {}
+
+func throwApp(): void {
+    throw AppError("app");
+}
+
+func caughtClass(callable body): string {
+    try {
+        body();
+    } catch (ValueError v) {
+        return "value";
+    } catch (any e) {
+        return "any ${e.class}";
+    }
+    return "none";
+}
+
+class CatchAnyTest extends test.Test {
+    @test
+    func catchesBuiltInErrors(): void {
+        string got = "";
+        try {
+            throw TypeError("t");
+        } catch (any e) {
+            got = "${e.class} ${e.message}";
+        }
+        this.assertEquals("TypeError t", got);
+    }
+
+    @test
+    func nullableAnyCatchesToo(): void {
+        string got = "";
+        try {
+            throw ValueError("v");
+        } catch (?any e) {
+            got = e.class;
+        }
+        this.assertEquals("ValueError", got);
+    }
+
+    @test
+    func catchesUserErrorsFromFunctions(): void {
+        string got = "";
+        try {
+            throwApp();
+        } catch (any e) {
+            got = "${e.class} ${e instanceof RuntimeError}";
+        }
+        this.assertEquals("AppError true", got);
+    }
+
+    @test
+    func catchesImplicitAndNativeErrors(): void {
+        int zero = 0;
+        bool implicit = false;
+        try {
+            int n = 1 // zero;
+        } catch (any e) {
+            implicit = e instanceof Error;
+        }
+        bool native = false;
+        try {
+            json.parse("{");
+        } catch (any e) {
+            native = e instanceof Error;
+        }
+        this.assertTrue(implicit);
+        this.assertTrue(native);
+    }
+
+    @test
+    func catchesCrossModuleThrows(): void {
+        string got = "";
+        try {
+            donor.fail();
+        } catch (any e) {
+            got = "${e.class} ${e instanceof donor.DonorError}";
+        }
+        this.assertEquals("DonorError true", got);
+    }
+
+    @test
+    func orderedClausesFallThroughToAny(): void {
+        this.assertEquals("any AppError", caughtClass(throwApp));
+        this.assertEquals("any DonorError", caughtClass(donor.fail));
+        this.assertEquals("value", caughtClass(donor.failValue));
+    }
+}

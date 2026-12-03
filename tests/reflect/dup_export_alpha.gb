@@ -1,0 +1,11 @@
+module dup_export_alpha;
+
+export func dupShared(): string {
+    return "alpha";
+}
+
+export class DupExported {
+    func who(): string {
+        return "alpha";
+    }
+}

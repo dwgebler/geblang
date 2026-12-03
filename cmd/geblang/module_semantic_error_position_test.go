@@ -30,7 +30,7 @@ func TestImportedModuleSemanticErrorsCarryPositionInEveryMode(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	want := "module semantic_pos_donor: line 2:38: cannot assign string to int x"
+	want := "semantic_pos_donor.gb:2:38: cannot assign string to int x"
 	cases := []struct{ name, source string }{
 		{"direct", "import io;\nimport semantic_pos_donor;\nio.println(semantic_pos_donor.bump());\n"},
 		{"nested", "import io;\nimport semantic_pos_relay;\nio.println(semantic_pos_relay.relay());\n"},

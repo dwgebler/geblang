@@ -1,0 +1,13 @@
+/**
+ * @category Tests
+ * @summary geblang check MUST report the parse errors of a module imported
+ *          inside a function, even though it only loads when the function runs.
+ */
+import io;
+
+func load(): int {
+    import donors.parse_broken_donor as donor;
+    return donor.answer();
+}
+
+io.println(load());

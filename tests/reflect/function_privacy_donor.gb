@@ -1,0 +1,34 @@
+module function_privacy_donor;
+import reflect;
+
+func donorHidden(): string {
+    return "donor hidden";
+}
+
+func donorHiddenOver(int n): string {
+    return "int";
+}
+
+func donorHiddenOver(string s): string {
+    return "string";
+}
+
+export func donorShown(): string {
+    return "donor shown";
+}
+
+export func donorOver(int n): string {
+    return "int";
+}
+
+export func donorOver(string s): string {
+    return "string";
+}
+
+export func found(string name): bool {
+    return reflect.function(name) != null;
+}
+
+export func callOwn(string name): string {
+    return reflect.function(name)();
+}

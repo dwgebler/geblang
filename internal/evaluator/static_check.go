@@ -26,7 +26,7 @@ func (e *Evaluator) staticCheck(program *ast.Program) error {
 
 func (e *Evaluator) moduleStaticCheck(canonical, path string, source []byte, program *ast.Program) error {
 	if e.moduleStaticChecker == nil {
-		return e.staticCheck(program)
+		return bytecode.InFile(path, e.staticCheck(program))
 	}
 	return staticError(e.moduleStaticChecker(canonical, path, source, program, e.modulePaths))
 }

@@ -53,6 +53,10 @@ func (e *Evaluator) evalReflectLookupCall(call *ast.CallExpression, env *runtime
 				return v.Class, nil
 			}
 			return runtime.Null{}, nil
+		case runtime.Error:
+			if class, ok := e.errorValueClass(v); ok {
+				return class, nil
+			}
 		}
 	}
 	if name == "function" {
@@ -66,10 +70,16 @@ func (e *Evaluator) evalReflectLookupCall(call *ast.CallExpression, env *runtime
 			return mod, nil
 		}
 	}
+	if iface, ok := args[0].(*runtime.Interface); ok && name == "interface" {
+		return iface, nil
+	}
 	targetName, ok := args[0].(runtime.String)
 	if !ok {
 		if name == "class" {
 			return nil, fmt.Errorf("reflect.class expects class, instance, or name string, got %s", args[0].TypeName())
+		}
+		if name == "interface" {
+			return nil, fmt.Errorf("reflect.interface expects interface or name string, got %s", args[0].TypeName())
 		}
 		if name == "function" {
 			return nil, fmt.Errorf("reflect.function expects function, got %s", args[0].TypeName())
@@ -97,9 +107,20 @@ func (e *Evaluator) evalReflectLookupCall(call *ast.CallExpression, env *runtime
 			}
 		}
 	}
+	if !ok && name == "interface" {
+		if iface, found := e.bareInterface(targetName.Value); found {
+			return iface, nil
+		}
+		if dot := strings.LastIndexByte(targetName.Value, '.'); dot > 0 {
+			if _, bound := env.Get(targetName.Value[:dot]); !bound {
+				if iface, found := e.interfaceInModule(targetName.Value[:dot], targetName.Value[dot+1:]); found {
+					return iface, nil
+				}
+			}
+		}
+	}
 	if !ok && name == "function" {
-		// Mirror the class fallback for an imported module's export (matches the VM).
-		if function, found := e.globalFunctions[targetName.Value]; found {
+		if function, found := e.bareExportedFunction(targetName.Value); found {
 			return function, nil
 		}
 		if value, found := e.nativeQualifiedFunctionValue(targetName.Value, env); found {
@@ -123,6 +144,12 @@ func (e *Evaluator) evalReflectLookupCall(call *ast.CallExpression, env *runtime
 			return nil, fmt.Errorf("reflect.class %q is %s, not class", targetName.Value, value.TypeName())
 		}
 		return class, nil
+	case "interface":
+		iface, ok := value.(*runtime.Interface)
+		if !ok {
+			return nil, fmt.Errorf("reflect.interface %q is %s, not interface", targetName.Value, value.TypeName())
+		}
+		return iface, nil
 	case "module":
 		module, ok := value.(*runtime.Module)
 		if !ok {
@@ -163,6 +190,11 @@ func (e *Evaluator) reflectLookupValue(name string, env *runtime.Environment) (r
 	if moduleName, exportName, ok := strings.Cut(name, "."); ok {
 		moduleValue, valueOK := env.Get(moduleName)
 		if !valueOK {
+			if class, builtin := runtime.BuiltinErrorClass(moduleName); builtin {
+				moduleValue, valueOK = class, true
+			}
+		}
+		if !valueOK {
 			return nil, false, nil
 		}
 		module, ok := moduleValue.(*runtime.Module)
@@ -172,8 +204,13 @@ func (e *Evaluator) reflectLookupValue(name string, env *runtime.Environment) (r
 		value, ok := module.Export(exportName)
 		return value, ok, nil
 	}
-	value, ok := env.Get(name)
-	return value, ok, nil
+	if value, ok := env.Get(name); ok {
+		return value, true, nil
+	}
+	if class, ok := runtime.BuiltinErrorClass(name); ok {
+		return class, true, nil
+	}
+	return nil, false, nil
 }
 
 func (e *Evaluator) evalDirCall(call *ast.CallExpression, env *runtime.Environment) (runtime.Value, error) {
@@ -552,6 +589,38 @@ func (e *Evaluator) resolveScopedClass(name string, scope *runtime.Environment) 
 	return runtime.Null{}
 }
 
+// errorValueClass is the class an error value was constructed from.
+func (e *Evaluator) errorValueClass(value runtime.Error) (*runtime.Class, bool) {
+	if !value.Declared {
+		return runtime.BuiltinErrorClass(value.Class)
+	}
+	return e.classInModule(value.Module, value.Class)
+}
+
+// reflectInstancesAsClasses makes the functions that accept an instance answer for its class, error values included.
+func (e *Evaluator) reflectInstancesAsClasses(fns map[string]builtinFunc) map[string]builtinFunc {
+	for name, fn := range fns {
+		if !runtime.ReflectsErrorAsClass(name) {
+			continue
+		}
+		inner, name := fn, name
+		instanceAsClass := runtime.ReflectsInstanceAsClass(name)
+		fns[name] = func(call *ast.CallExpression, args []runtime.Value) (runtime.Value, error) {
+			if len(args) > 0 {
+				if errValue, ok := runtime.ReflectedErrorClass(name, args[0]); ok {
+					if class, ok := e.errorValueClass(errValue); ok {
+						args = append([]runtime.Value{class}, args[1:]...)
+					}
+				} else if value, ok := args[0].(*runtime.Instance); ok && instanceAsClass && value != nil && value.Class != nil {
+					args = append([]runtime.Value{value.Class}, args[1:]...)
+				}
+			}
+			return inner(call, args)
+		}
+	}
+	return fns
+}
+
 func (e *Evaluator) classInModule(module, name string) (*runtime.Class, bool) {
 	for cur := e; cur != nil; cur = cur.parent {
 		if class, ok := cur.moduleClasses[module+"."+name]; ok {
@@ -617,11 +686,16 @@ func (e *Evaluator) reflectDocText(call *ast.CallExpression, args []runtime.Valu
 	if fn, ok := e.reflectFunctionMetadataValue(args[0]); ok {
 		return fn.Doc, true, nil
 	}
-	if metadata, err := reflectClassMetadataValue(call, args); err == nil {
-		return metadata.Doc, true, nil
+	if _, primitive := primitiveTypeMetadata(args[0]); !primitive {
+		if metadata, err := reflectClassMetadataValue(call, args); err == nil {
+			return metadata.Doc, true, nil
+		}
 	}
 	if iface, ok := args[0].(*runtime.Interface); ok {
 		return iface.Doc, true, nil
+	}
+	if variant, ok := args[0].(runtime.EnumVariant); ok && variant.Enum != nil {
+		return variant.Enum.Doc, true, nil
 	}
 	return "", false, fmt.Errorf("%s expects function, method, class, or interface, got %s", call.Callee.String(), args[0].TypeName())
 }
@@ -674,11 +748,15 @@ func reflectTypeOf(call *ast.CallExpression, args []runtime.Value) (runtime.Valu
 // reflectLocation returns the source position of a function or class
 // declaration as `{module, line, column}`. Returns null when the
 // value carries no recorded location.
-func reflectLocation(call *ast.CallExpression, args []runtime.Value) (runtime.Value, error) {
+func (e *Evaluator) reflectLocation(call *ast.CallExpression, args []runtime.Value) (runtime.Value, error) {
 	if len(args) != 1 {
 		return nil, fmt.Errorf("%s expects value", call.Callee.String())
 	}
 	makeDict := func(module string, line, column int64) runtime.Dict {
+		if module == "" {
+			// The entry module runs as "": report its declared name, as a built binary does.
+			module = e.entryModule
+		}
 		entries := map[string]runtime.DictEntry{}
 		putDict(entries, "module", runtime.String{Value: module})
 		putDict(entries, "line", runtime.NewInt64(line))
@@ -711,6 +789,14 @@ func reflectLocation(call *ast.CallExpression, args []runtime.Value) (runtime.Va
 	case *runtime.Interface:
 		if v != nil && (v.DefinitionLine != 0 || v.DefinitionColumn != 0) {
 			return makeDict(v.Module, int64(v.DefinitionLine), int64(v.DefinitionColumn)), nil
+		}
+	case *runtime.EnumDef:
+		if v != nil && (v.DefLine != 0 || v.DefColumn != 0) {
+			return makeDict(v.Module, v.DefLine, v.DefColumn), nil
+		}
+	case runtime.EnumVariant:
+		if v.Enum != nil && (v.Enum.DefLine != 0 || v.Enum.DefColumn != 0) {
+			return makeDict(v.Enum.Module, v.Enum.DefLine, v.Enum.DefColumn), nil
 		}
 	}
 	return runtime.Null{}, nil
@@ -859,7 +945,10 @@ func reflectParentClass(call *ast.CallExpression, args []runtime.Value) (runtime
 		return nil, fmt.Errorf("%s expects class", call.Callee.String())
 	}
 	class, ok := classForReflectFields(args[0])
-	if !ok || class == nil || class.Parent == nil || class.Parent.Env == nil {
+	if !ok || class == nil || class.Parent == nil {
+		return runtime.Null{}, nil
+	}
+	if class.Parent.Env == nil && !runtime.IsBuiltinErrorClassValue(class.Parent) {
 		return runtime.Null{}, nil
 	}
 	return class.Parent, nil
@@ -1021,7 +1110,7 @@ func (e *Evaluator) reflectConstructors(call *ast.CallExpression, args []runtime
 			return &runtime.List{Elements: []runtime.Value{}}, nil
 		}
 	}
-	return nil, fmt.Errorf("%s expects class, got %s", call.Callee.String(), args[0].TypeName())
+	return nil, fmt.Errorf("%s expects class or instance, got %s", call.Callee.String(), args[0].TypeName())
 }
 
 func reflectTypeBindings(call *ast.CallExpression, args []runtime.Value) (runtime.Value, error) {
@@ -1138,7 +1227,7 @@ func classMetadataFromEnum(enum *runtime.EnumDef) runtime.ClassMetadata {
 	for name, overloads := range enum.Methods {
 		methods[name] = reflectedFunctionName(name, overloads)
 	}
-	md := runtime.ClassMetadata{Name: enum.Name, Module: enum.Module, Methods: sortedStringMapValues(methods)}
+	md := runtime.ClassMetadata{Name: enum.Name, Doc: enum.Doc, Module: enum.Module, Methods: sortedStringMapValues(methods)}
 	md.Interfaces = append(md.Interfaces, enum.Implements...)
 	sort.Strings(md.Interfaces)
 	return md
@@ -1159,10 +1248,6 @@ func reflectClassMetadataValue(call *ast.CallExpression, args []runtime.Value) (
 			return classMetadataFromRuntimeClass(value.Class), nil
 		}
 	case runtime.Error:
-		// Error-derived class instances are wrapped as runtime.Error.
-		// The evaluator-aware variant (e.errorClassMetadataValue) can
-		// follow the cross-module registry; this free function only
-		// returns the class name when nothing else is available.
 		return runtime.ClassMetadata{Name: value.Class}, nil
 	case runtime.DecoratorTarget:
 		if value.Class != nil {
@@ -1566,7 +1651,7 @@ func (e *Evaluator) reflectStaticMethod(call *ast.CallExpression, args []runtime
 	}
 	class, ok := args[0].(*runtime.Class)
 	if !ok {
-		return nil, fmt.Errorf("%s expects class, got %s", call.Callee.String(), args[0].TypeName())
+		return nil, fmt.Errorf("%s expects class or instance, got %s", call.Callee.String(), args[0].TypeName())
 	}
 	name, ok := args[1].(runtime.String)
 	if !ok {
@@ -1579,10 +1664,7 @@ func (e *Evaluator) reflectStaticMethod(call *ast.CallExpression, args []runtime
 	if len(overloads) == 1 {
 		return overloads[0], nil
 	}
-	fn := e.overloadSetMethodValue(class.Name+"."+declaredMemberName(overloads, name.Value), overloads, nil)
-	// Distinct from the Class.name member value, as on the VM.
-	fn.Identity = runtime.StableFunctionIdentity(fmt.Sprintf("reflect:%p", fn.Identity))
-	return fn, nil
+	return e.overloadSetMethodValue(class.Name+"."+declaredMemberName(overloads, name.Value), overloads, nil), nil
 }
 
 // declaredMemberName spells a case-insensitively looked-up member as declared.

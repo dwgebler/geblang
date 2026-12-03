@@ -1,0 +1,11 @@
+module dup_export_zeta;
+
+export func dupShared(): string {
+    return "zeta";
+}
+
+export class DupExported {
+    func who(): string {
+        return "zeta";
+    }
+}

@@ -61,19 +61,19 @@ probe("positional", func(): any { return l.nope(1); });
 probe("positionalStatic", func(): any { return Local.snope(1); });
 probe("positionalImported", func(): any { return d.nope(1); });
 `
-	want := `named Local.nope is handled by __call, which does not accept named arguments
-mixed Local.nope is handled by __call, which does not accept named arguments
-spread Local.nope is handled by __call, which does not accept named arguments
-kid LocalKid.nope is handled by __call, which does not accept named arguments
-static Local.snope is handled by __callStatic, which does not accept named arguments
-staticKid LocalKid.snope is handled by __callStatic, which does not accept named arguments
-staticSpread Local.snope is handled by __callStatic, which does not accept named arguments
-imported Dyn.nope is handled by __call, which does not accept named arguments
-importedKid DynKid.nope is handled by __call, which does not accept named arguments
-foreignKid ForeignKid.nope is handled by __call, which does not accept named arguments
-importedStatic Dyn.snope is handled by __callStatic, which does not accept named arguments
-foreignKidStatic ForeignKid.snope is handled by __callStatic, which does not accept named arguments
-inDonor Local.viaDonor is handled by __call, which does not accept named arguments
+	want := `named Local.nope is handled by __call, which does not accept named arguments; declare __call(string name, list<any> args, dict<string, any> named) to accept them
+mixed Local.nope is handled by __call, which does not accept named arguments; declare __call(string name, list<any> args, dict<string, any> named) to accept them
+spread Local.nope is handled by __call, which does not accept named arguments; declare __call(string name, list<any> args, dict<string, any> named) to accept them
+kid LocalKid.nope is handled by __call, which does not accept named arguments; declare __call(string name, list<any> args, dict<string, any> named) to accept them
+static Local.snope is handled by __callStatic, which does not accept named arguments; declare __callStatic(string name, list<any> args, dict<string, any> named) to accept them
+staticKid LocalKid.snope is handled by __callStatic, which does not accept named arguments; declare __callStatic(string name, list<any> args, dict<string, any> named) to accept them
+staticSpread Local.snope is handled by __callStatic, which does not accept named arguments; declare __callStatic(string name, list<any> args, dict<string, any> named) to accept them
+imported Dyn.nope is handled by __call, which does not accept named arguments; declare __call(string name, list<any> args, dict<string, any> named) to accept them
+importedKid DynKid.nope is handled by __call, which does not accept named arguments; declare __call(string name, list<any> args, dict<string, any> named) to accept them
+foreignKid ForeignKid.nope is handled by __call, which does not accept named arguments; declare __call(string name, list<any> args, dict<string, any> named) to accept them
+importedStatic Dyn.snope is handled by __callStatic, which does not accept named arguments; declare __callStatic(string name, list<any> args, dict<string, any> named) to accept them
+foreignKidStatic ForeignKid.snope is handled by __callStatic, which does not accept named arguments; declare __callStatic(string name, list<any> args, dict<string, any> named) to accept them
+inDonor Local.viaDonor is handled by __call, which does not accept named arguments; declare __call(string name, list<any> args, dict<string, any> named) to accept them
 plainStatic unknown static method Plain.snope
 plain unknown method Plain.nope
 positional ok l:nope

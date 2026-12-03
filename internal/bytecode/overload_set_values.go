@@ -1,6 +1,10 @@
 package bytecode
 
-import "geblang/internal/runtime"
+import (
+	"fmt"
+
+	"geblang/internal/runtime"
+)
 
 // overloadSetMethodValue makes the value of an overloaded instance method select its overload per call, as a direct call does.
 func (vm *VM) overloadSetMethodValue(bound runtime.Value, instance *runtime.Instance, name string) runtime.Value {
@@ -51,7 +55,12 @@ func (vm *VM) overloadSetStaticValue(value runtime.Value, classIndex int64, name
 	default:
 		return value
 	}
-	fn.Identity = runtime.StableFunctionIdentity("static-overloads:" + vm.moduleName + "." + classInfo.Name + "." + name)
+	// Keyed by the overload set, not the receiver, so an inherited set is the parent's value, as on the evaluator.
+	if indices, ok := vm.lookupStaticMethod(classInfo, name); ok {
+		fn.Identity = runtime.StableFunctionIdentity(fmt.Sprintf("static-overloads:%s:%v", vm.moduleName, indices))
+	} else if fn.Identity == nil {
+		fn.Identity = runtime.StableFunctionIdentity("static-overloads:" + vm.moduleName + "." + classInfo.Name + "." + name)
+	}
 	fn.DefinitionLine, fn.DefinitionColumn = 0, 0
 	loader := vm.moduleLoader
 	class := runtime.BytecodeClass{Module: vm.moduleName, Name: classInfo.Name, Index: classIndex}

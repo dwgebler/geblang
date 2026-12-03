@@ -1,0 +1,71 @@
+/**
+ * @title reflect.staticMethod of an overloaded static is the member value
+ * @summary reflect.staticMethod(K, "name") is identical to K.name for an
+ * overloaded static, in the same module, across modules, through a subclass
+ * and as a dict or set key.
+ */
+import test;
+import reflect;
+import static_overload_identity_donor as donor;
+from static_overload_identity_donor import Maker, SubMaker;
+
+class Local {
+    static func pick(int n): string {
+        return "int";
+    }
+
+    static func pick(string s): string {
+        return "string";
+    }
+}
+
+class LocalSub extends Local {
+}
+
+class LocalOwn extends Local {
+    static func pick(bool b): string {
+        return "bool";
+    }
+}
+
+class ImportedSub extends Maker {
+}
+
+class StaticOverloadIdentityTest extends test.Test {
+    @test
+    func sameModule(): void {
+        any reflected = reflect.staticMethod(Local, "pick");
+        this.assertTrue(reflected == Local.pick);
+        this.assertTrue(reflected is Local.pick);
+        this.assertEquals("int", reflected(1));
+        this.assertEquals("string", reflected("a"));
+    }
+
+    @test
+    func subclasses(): void {
+        this.assertTrue(reflect.staticMethod(LocalSub, "pick") is LocalSub.pick);
+        this.assertTrue(LocalSub.pick is Local.pick);
+        this.assertTrue(reflect.staticMethod(LocalOwn, "pick") is LocalOwn.pick);
+        this.assertFalse(LocalOwn.pick == Local.pick);
+    }
+
+    @test
+    func importedClasses(): void {
+        this.assertTrue(reflect.staticMethod(Maker, "make") is Maker.make);
+        this.assertTrue(reflect.staticMethod(donor.Maker, "make") == donor.Maker.make);
+        this.assertTrue(donor.reflected() is Maker.make);
+        this.assertTrue(donor.member() is reflect.staticMethod(Maker, "make"));
+        this.assertTrue(reflect.staticMethod(SubMaker, "make") is SubMaker.make);
+        this.assertTrue(reflect.staticMethod(ImportedSub, "make") is ImportedSub.make);
+        this.assertEquals("string", reflect.staticMethod(ImportedSub, "make")("a"));
+    }
+
+    @test
+    func keys(): void {
+        dict<any, string> d = {reflect.staticMethod(Local, "pick"): "local", Maker.make: "maker"};
+        this.assertEquals("local", d[Local.pick]);
+        this.assertEquals("maker", d[reflect.staticMethod(Maker, "make")]);
+        set<any> s = {Local.pick, reflect.staticMethod(Local, "pick"), Maker.make, donor.reflected()};
+        this.assertEquals(2, s.length());
+    }
+}

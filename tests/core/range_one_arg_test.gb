@@ -1,0 +1,58 @@
+/**
+ * @title One-argument range(n)
+ * @summary range(n) is range(0, n): an inclusive list from 0 to n, stepping
+ * down for a negative n, like the two-argument form.
+ */
+import test;
+
+class Counter {
+    int n;
+
+    func Counter(int n) {
+        this.n = n;
+    }
+
+    func items(): list<int> {
+        return range(this.n);
+    }
+}
+
+func upTo(int n): list<int> {
+    return range(n);
+}
+
+class RangeOneArgTest extends test.Test {
+    @test
+    func oneArgStartsAtZeroInclusive(): void {
+        this.assertEquals([0, 1, 2, 3], range(3));
+        this.assertEquals([0], range(0));
+        this.assertEquals([0, -1, -2], range(-2));
+    }
+
+    @test
+    func matchesTwoArgForm(): void {
+        for (n in [-3, 0, 1, 7]) {
+            this.assertEquals(range(0, n), range(n));
+        }
+        this.assertEquals(zrange(0, 5).length() + 1, range(5).length());
+    }
+
+    @test
+    func everyCallContext(): void {
+        this.assertEquals([0, 1, 2], upTo(2));
+        this.assertEquals([0, 1], Counter(1).items());
+        let f = (int n) => range(n);
+        this.assertEquals([0, 1, 2, 3], f(3));
+        this.assertEquals([0, 2, 4], [x * 2 for x in range(2)]);
+        int total = 0;
+        for (i in range(4)) {
+            total += i;
+        }
+        this.assertEquals(10, total);
+    }
+
+    @test
+    func argumentErrors(): void {
+        this.assertThrows(() => range("3"));
+    }
+}

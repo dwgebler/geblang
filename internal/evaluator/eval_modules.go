@@ -399,7 +399,7 @@ func (e *Evaluator) parseAnalyzedModule(canonical string, path string) (*ast.Pro
 	p := parser.New(lexer.New(string(source)))
 	program := p.ParseProgram()
 	if len(p.Errors()) > 0 {
-		return nil, fmt.Errorf("parse module %s: %s", canonical, strings.Join(p.Errors(), "\n"))
+		return nil, fmt.Errorf("parse module %s: %s", canonical, p.ErrorsIn(path))
 	}
 	if _, diags := embedfold.Fold(program, path, embedfold.Inline); len(diags) > 0 {
 		d := diags[0]
@@ -417,10 +417,10 @@ func (e *Evaluator) parseAnalyzedModule(canonical string, path string) (*ast.Pro
 				continue
 			}
 			if diagnostic.Line > 0 {
-				errorMessages = append(errorMessages, fmt.Sprintf("line %d:%d: %s", diagnostic.Line, diagnostic.Column, diagnostic.Message))
+				errorMessages = append(errorMessages, fmt.Sprintf("%s:%d:%d: %s", path, diagnostic.Line, diagnostic.Column, diagnostic.Message))
 				continue
 			}
-			errorMessages = append(errorMessages, diagnostic.Message)
+			errorMessages = append(errorMessages, fmt.Sprintf("%s: %s", path, diagnostic.Message))
 		}
 		if len(errorMessages) > 0 {
 			return nil, fmt.Errorf("module %s: %s", canonical, strings.Join(errorMessages, "\n"))

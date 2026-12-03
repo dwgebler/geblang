@@ -1,0 +1,59 @@
+/**
+ * @title An error constructor's arguments are not its message
+ * @summary An error class that declares a constructor gets its message only
+ *          from `parent(msg)`; a string argument the constructor ignores does
+ *          not become the message, whether the class is called directly,
+ *          through a class value, with spread arguments, or inherited.
+ */
+import test;
+
+class Ignores extends Error {
+    func Ignores(string m) {}
+}
+
+class InheritsIgnores extends Ignores {}
+
+class Forwards extends Ignores {
+    func Forwards(string m) { parent(m); }
+}
+
+class Coded extends Error {
+    int code;
+    func Coded(string m, int code) { this.code = code; }
+}
+
+class Fixed extends Error {
+    func Fixed(string m) { parent("fixed"); }
+}
+
+class ErrorCtorMessageTest extends test.Test {
+    @test
+    func ignoredArgumentIsNotTheMessage(): void {
+        this.assertEquals("", Ignores("seven").message);
+        this.assertEquals("", Coded("nine", 1).message);
+        this.assertEquals(1, Coded("nine", 1).code);
+        this.assertEquals("fixed", Fixed("x").message);
+    }
+
+    @test
+    func parentIntoAnIgnoringConstructorSetsNothing(): void {
+        this.assertEquals("", Forwards("eight").message);
+    }
+
+    @test
+    func constructorLessSubclassStillTakesItsMessage(): void {
+        this.assertEquals("two", InheritsIgnores("two").message);
+    }
+
+    @test
+    func classValuesAndSpreadAgree(): void {
+        any cls = Ignores;
+        this.assertEquals("", cls("value").message);
+        this.assertEquals("", Ignores(...["spread"]).message);
+        try {
+            throw Ignores("thrown");
+        } catch (Ignores e) {
+            this.assertEquals("", e.message);
+        }
+    }
+}

@@ -16,9 +16,9 @@ import (
 
 func TestBuiltinTypeNameDeclarationsRejectedInImportedModules(t *testing.T) {
 	for _, tc := range []struct{ donor, want string }{
-		{"module donor;\nexport type any = float;\nexport func f(): int { return 1; }\n", `parse module donor: 2:13: cannot use built-in type name "any" as a type alias name`},
-		{"module donor;\nexport class Box<string> {}\nexport func f(): int { return 1; }\n", `parse module donor: 2:18: cannot use built-in type name "string" as a type parameter name`},
-		{"module donor;\nexport class set {}\nexport func f(): int { return 1; }\n", `parse module donor: 2:14: cannot use built-in type name "set" as a class name`},
+		{"module donor;\nexport type any = float;\nexport func f(): int { return 1; }\n", `donor.gb:2:13: cannot use built-in type name "any" as a type alias name`},
+		{"module donor;\nexport class Box<string> {}\nexport func f(): int { return 1; }\n", `donor.gb:2:18: cannot use built-in type name "string" as a type parameter name`},
+		{"module donor;\nexport class set {}\nexport func f(): int { return 1; }\n", `donor.gb:2:14: cannot use built-in type name "set" as a class name`},
 	} {
 		t.Run(tc.want, func(t *testing.T) {
 			dir := t.TempDir()
@@ -33,7 +33,7 @@ func TestBuiltinTypeNameDeclarationsRejectedInImportedModules(t *testing.T) {
 			}
 			var evOut bytes.Buffer
 			_, evErr := evaluator.NewWithArgsAndModulePaths(&evOut, nil, []string{dir}).Eval(program)
-			if evErr == nil || !strings.Contains(evErr.Error(), tc.want) {
+			if evErr == nil || !strings.Contains(evErr.Error(), "parse module donor: ") || !strings.Contains(evErr.Error(), tc.want) {
 				t.Fatalf("evaluator error = %v, want %q", evErr, tc.want)
 			}
 			aliases := bcloader.SourceTypeAliasLookup(program, "", []string{dir})
@@ -52,7 +52,7 @@ func TestBuiltinTypeNameDeclarationsRejectedInImportedModules(t *testing.T) {
 			vm.SetStatefulNativeCaller(stateful)
 			stateful.SetMethodDispatcher(vm)
 			vmErr := vm.Run()
-			if vmErr == nil || !strings.Contains(vmErr.Error(), tc.want) {
+			if vmErr == nil || !strings.Contains(vmErr.Error(), "parse module donor: ") || !strings.Contains(vmErr.Error(), tc.want) {
 				t.Fatalf("vm error = %v, want %q", vmErr, tc.want)
 			}
 			if evOut.String() != "" || vmOut.String() != "" {

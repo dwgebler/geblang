@@ -29,7 +29,7 @@ func TestRunScriptAnalysisErrorsCarryPosition(t *testing.T) {
 		name, source, want string
 	}{
 		{"entry", "import io;\nclass Config {\n    static int level = 1;\n}\nConfig c = Config();\nio.println(c.level);\n", "line 6:14: Config.level is a static field; read it as Config.level"},
-		{"imported", "import io;\nimport positioned_donor;\nio.println(positioned_donor.f());\n", "module positioned_donor: line 7:14: C.n is a static field; read it as C.n"},
+		{"imported", "import io;\nimport positioned_donor;\nio.println(positioned_donor.f());\n", "positioned_donor.gb:7:14: C.n is a static field; read it as C.n"},
 	}
 	for _, tc := range cases {
 		for _, mode := range []executionMode{executionAuto, executionVMStrict, executionEvaluatorOnly} {

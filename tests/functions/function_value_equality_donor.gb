@@ -1,0 +1,23 @@
+module function_value_equality_donor;
+
+export func twice(int n): int {
+    return n * 2;
+}
+
+export func shape(int n): int {
+    return n;
+}
+
+export func shape(string s): string {
+    return s;
+}
+
+export func twiceValue(): callable {
+    return twice;
+}
+
+export class Tool {
+    static func make(): int {
+        return 7;
+    }
+}

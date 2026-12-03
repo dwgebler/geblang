@@ -32,6 +32,17 @@ func (vm *VM) execRareOp(instruction Instruction) error {
 		return vm.loadInterface(instruction)
 	case OpLoadTypeParam:
 		return vm.loadTypeParam(instruction)
+	case OpLoadErrorClass:
+		name, err := vm.constantString(instruction, "error class name must be string")
+		if err != nil {
+			return err
+		}
+		class, ok := runtime.BuiltinErrorClass(name)
+		if !ok {
+			return vm.fatalError(instruction, "unknown built-in error class %s", name)
+		}
+		vm.push(class)
+		return nil
 	}
 	return vm.fatalError(instruction, "unknown opcode %d", instruction.Op)
 }

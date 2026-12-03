@@ -1,0 +1,44 @@
+module instance_reflect_donor;
+import reflect;
+
+export interface Tagged {
+}
+
+export class LibBase {
+    static func baseMake(): int {
+        return 5;
+    }
+}
+
+/** A library widget. */
+export class LibWidget extends LibBase implements Tagged {
+    int size = 1;
+
+    func LibWidget(int size) {
+        this.size = size;
+    }
+
+    func area(): int {
+        return this.size;
+    }
+
+    static func make(): LibWidget {
+        return LibWidget(2);
+    }
+}
+
+export func constructorsOf(any value): any {
+    return reflect.constructors(value);
+}
+
+export func staticMethodOf(any value, string name): any {
+    return reflect.staticMethod(value, name);
+}
+
+export func docOf(any value): any {
+    return reflect.doc(value);
+}
+
+export func locationOf(any value): any {
+    return reflect.location(value);
+}

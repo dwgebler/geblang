@@ -33,8 +33,8 @@ func (l *Lowerer) lowerBareBuiltin(id *ast.Identifier, e *ast.CallExpression) {
 }
 
 func (l *Lowerer) lowerRangeBuiltin(args []ast.CallArgument, tok token.Token) {
-	if len(args) < 2 || len(args) > 3 {
-		l.errAt(tok.Line, tok.Column, "range expects (start, end) or (start, end, step)", "")
+	if len(args) < 1 || len(args) > 3 {
+		l.errAt(tok.Line, tok.Column, "range expects (n), (start, end), or (start, end, step)", "")
 		l.w.WriteString("nil")
 		return
 	}
@@ -45,6 +45,12 @@ func (l *Lowerer) lowerRangeBuiltin(args []ast.CallArgument, tok token.Token) {
 		l.w.WriteString(")")
 	}
 	l.w.WriteString("gbRange(")
+	if len(args) == 1 {
+		l.w.WriteString("0, ")
+		emitInt(args[0].Value)
+		l.w.WriteString(", 0, true)")
+		return
+	}
 	emitInt(args[0].Value)
 	l.w.WriteString(", ")
 	emitInt(args[1].Value)

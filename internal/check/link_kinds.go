@@ -50,7 +50,12 @@ func checkCrossModuleLinkKinds(file string, program *ast.Program, opts Options) 
 		}
 		if iface, ok := stmt.(*ast.InterfaceStatement); ok {
 			for _, parent := range iface.Parents {
-				hidden(parent, "parent interface %q is not declared")
+				if hidden(parent, "parent interface %q is not declared") {
+					continue
+				}
+				if kind, crossed := r.kind("", parent.Name, 0); crossed && kind == "class" {
+					diags = append(diags, Diagnostic{File: file, Line: parent.Token.Line, Column: parent.Token.Column, Severity: SeverityError, Rule: "type", Message: fmt.Sprintf("%q is not an interface", parent.Name)})
+				}
 			}
 			continue
 		}

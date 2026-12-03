@@ -187,7 +187,7 @@ func (l *Loader) moduleChunk(canonical, path string, source []byte) (bytecode.Ch
 	p := parser.New(lexer.New(string(source)))
 	program := p.ParseProgram()
 	if len(p.Errors()) > 0 {
-		return bytecode.Chunk{}, nil, fmt.Errorf("parse module %s: %s", canonical, strings.Join(p.Errors(), "\n"))
+		return bytecode.Chunk{}, nil, fmt.Errorf("parse module %s: %s", canonical, p.ErrorsIn(path))
 	}
 	if _, diags := embedfold.Fold(program, path, embedfold.Inline); len(diags) > 0 {
 		d := diags[0]
@@ -218,6 +218,10 @@ func (l *Loader) ModuleTypeAlias(module, name string) (string, bool) {
 }
 
 func (l *Loader) SetMainChunk(chunk bytecode.Chunk) { l.mainChunk = chunk; l.hasMainChunk = true }
+
+func (l *Loader) EntryDeclaredModule() (string, bool) {
+	return l.mainChunk.DeclaredModule, l.hasMainChunk
+}
 
 func (l *Loader) AdoptEntryChunk(chunk bytecode.Chunk) {
 	if !l.hasMainChunk {
@@ -1648,26 +1652,25 @@ func (l *Loader) LookupModuleInterface(module, name string) (bytecode.InterfaceI
 	return bytecode.InterfaceInfo{}, false
 }
 
-// FindFunctionByName scans every loaded module's chunk for an
-// exported function by name. Returns nil when no match.
+// FindFunctionByName finds a loaded module's exported function by name; the alphabetically first module wins, as for classes.
 func (l *Loader) FindFunctionByName(name string) (runtime.Value, bool) {
-	var found runtime.Value
-	var ok bool
-	l.records.Range(func(_, v any) bool {
+	for _, canonical := range l.moduleNamesSorted() {
+		v, ok := l.records.Load(canonical)
+		if !ok {
+			continue
+		}
 		module := v.(*moduleRecord).module
 		if module == nil {
-			return true
+			continue
 		}
 		if value, has := module.Exports[name]; has {
 			switch fn := value.(type) {
 			case runtime.Function, runtime.OverloadedFunction, runtime.BytecodeFunction, runtime.DecoratorTarget:
-				found, ok = fn, true
-				return false
+				return fn, true
 			}
 		}
-		return true
-	})
-	return found, ok
+	}
+	return nil, false
 }
 
 // FindClassByName scans every loaded module's chunk for a class with
@@ -1702,6 +1705,33 @@ func (l *Loader) FindClassByName(name string) (runtime.Value, bool) {
 		}
 	}
 	return nil, false
+}
+
+// FindInterfaceByName finds an interface by exact name in the entry chunk, then in loaded modules alphabetically, as FindClassByName does.
+func (l *Loader) FindInterfaceByName(name string) (string, bytecode.InterfaceInfo, bool) {
+	find := func(chunk *bytecode.Chunk) (bytecode.InterfaceInfo, bool) {
+		for _, iface := range chunk.Interfaces {
+			if iface.Name == name {
+				return iface, true
+			}
+		}
+		return bytecode.InterfaceInfo{}, false
+	}
+	if l.hasMainChunk {
+		if info, ok := find(&l.mainChunk); ok {
+			return "", info, true
+		}
+	}
+	for _, module := range l.moduleNamesSorted() {
+		v, ok := l.records.Load(module)
+		if !ok {
+			continue
+		}
+		if info, ok := find(&v.(*moduleRecord).chunk); ok {
+			return module, info, true
+		}
+	}
+	return "", bytecode.InterfaceInfo{}, false
 }
 
 type sortedModuleNames struct {

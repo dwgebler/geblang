@@ -1,0 +1,135 @@
+/**
+ * @title Instances reflect as their class
+ * @summary reflect calls documented as taking a class accept an instance and
+ * answer for its class: local classes, subclasses, generic classes, and
+ * classes from other modules, called from either module.
+ */
+import test;
+import reflect;
+import instance_reflect_donor as donor;
+
+class Base {
+    static func baseMake(): int {
+        return 1;
+    }
+}
+
+/** Local widget. */
+class Widget extends Base {
+    int n = 0;
+
+    func Widget(int n) {
+        this.n = n;
+    }
+
+    static func make(): Widget {
+        return Widget(1);
+    }
+}
+
+/** Local sub of a library class. */
+class LocalSub extends donor.LibWidget {
+    func LocalSub() {
+        parent(9);
+    }
+}
+
+/** A box. */
+class Box<T> {
+    T v;
+
+    func Box(T v) {
+        this.v = v;
+    }
+}
+
+@immutable
+class Frozen {
+}
+
+class InstanceReflectTest extends test.Test {
+    func ctorNames(any target): list<string> {
+        list<string> names = [];
+        for (overload in reflect.constructors(target)) {
+            for (p in overload as list<any>) {
+                names.push((p as dict<string, any>)["name"] as string);
+            }
+        }
+        return names;
+    }
+
+    @test
+    func constructorsOfInstances(): void {
+        this.assertEquals(["n"], this.ctorNames(Widget(3)));
+        this.assertEquals(["size"], this.ctorNames(donor.LibWidget(3)));
+        this.assertEquals(["v"], this.ctorNames(Box<int>(1)));
+        this.assertEquals(1, reflect.constructors(LocalSub()).length());
+        this.assertEquals("${reflect.constructors(Widget)}", "${reflect.constructors(Widget(3))}");
+    }
+
+    @test
+    func staticMethodOfInstances(): void {
+        this.assertTrue(reflect.staticMethod(Widget(3), "make") == Widget.make);
+        this.assertTrue(reflect.staticMethod(Widget(3), "baseMake") == Base.baseMake);
+        this.assertTrue(reflect.staticMethod(donor.LibWidget(3), "make") == donor.LibWidget.make);
+        this.assertTrue(reflect.staticMethod(donor.LibWidget(3), "baseMake") == donor.LibBase.baseMake);
+        this.assertTrue(reflect.staticMethod(LocalSub(), "make") == donor.LibWidget.make);
+        this.assertNull(reflect.staticMethod(Widget(3), "missing"));
+    }
+
+    @test
+    func docOfInstances(): void {
+        this.assertEquals("Local widget.", reflect.doc(Widget(3)));
+        this.assertEquals("Local widget.", reflect.docs(Widget(3))["summary"]);
+        this.assertEquals("A library widget.", reflect.doc(donor.LibWidget(3)));
+        this.assertEquals("Local sub of a library class.", reflect.doc(LocalSub()));
+        this.assertEquals("A box.", reflect.doc(Box<int>(1)));
+        this.assertNull(reflect.doc(Frozen()));
+    }
+
+    @test
+    func structureOfLibraryInstances(): void {
+        any w = donor.LibWidget(3);
+        this.assertEquals(["area"], reflect.methods(w));
+        this.assertEquals(["make"], reflect.staticMethods(w));
+        this.assertEquals(["Tagged"], reflect.interfaces(w));
+        this.assertEquals("LibBase", reflect.parent(w));
+        this.assertTrue(reflect.parentClass(w) == donor.LibBase);
+        this.assertEquals("size", reflect.fields(w)[0]["name"]);
+        this.assertEquals("${reflect.location(donor.LibWidget)}", "${reflect.location(w)}");
+        this.assertEquals("instance_reflect_donor", reflect.location(w)["module"]);
+    }
+
+    @test
+    func otherModuleReflectsOurInstances(): void {
+        this.assertEquals(1, donor.constructorsOf(Widget(3)).length());
+        this.assertTrue(donor.staticMethodOf(Widget(3), "make") == Widget.make);
+        this.assertEquals("Local widget.", donor.docOf(Widget(3)));
+        this.assertEquals("${reflect.location(Widget)}", "${donor.locationOf(Widget(3))}");
+        this.assertEquals(1, donor.constructorsOf(donor.LibWidget(3)).length());
+        this.assertEquals("Local sub of a library class.", donor.docOf(LocalSub()));
+    }
+
+    @test
+    func methodStillBindsTheInstance(): void {
+        any w = donor.LibWidget(4);
+        this.assertEquals(4, (reflect.method(w, "area") as any)());
+    }
+
+    @test
+    func classOnlyCallsRejectInstances(): void {
+        this.assertThrows(() => reflect.isBuiltin(Frozen()));
+        this.assertThrows(() => reflect.decorators(Frozen()));
+        this.assertThrows(() => reflect.hasDecorator(Frozen(), "immutable"));
+        this.assertThrows(() => reflect.decorator(Frozen(), "immutable"));
+    }
+
+    @test
+    func nonClassArgumentsRaise(): void {
+        this.assertThrows(() => reflect.constructors(42));
+        this.assertThrows(() => reflect.constructors(null));
+        this.assertThrows(() => reflect.staticMethod("x", "y"));
+        this.assertThrows(() => reflect.doc("x"));
+        this.assertThrows(() => reflect.docs([1]));
+    }
+}

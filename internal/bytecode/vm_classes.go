@@ -113,6 +113,9 @@ func (vm *VM) constructClassBuffered(instruction Instruction, ip int, classIndex
 		}
 	}
 	runtime.ResolveInheritedTypeBindings(instance)
+	if plan.extendsError {
+		instance.Err = &runtime.Error{Class: classInfo.Name, Parents: vm.errorParentChain(&*classInfo), Declared: true, Module: class.Module}
+	}
 	if err := vm.initializeFields(instruction, instance, plan); err != nil {
 		var barrier fieldBarrierError
 		if errors.As(err, &barrier) {
@@ -121,41 +124,35 @@ func (vm *VM) constructClassBuffered(instruction Instruction, ip int, classIndex
 		return 0, vm.callPropagate(instruction, err)
 	}
 	if len(classInfo.ConstructorIndices) == 0 {
-		if plan.extendsError && len(args) > 1 {
-			return 0, vm.runtimeError(instruction, "%s expects zero or one argument", classInfo.Name)
-		}
-		if len(args) != 0 && !plan.extendsError {
+		var argMessage runtime.String
+		var hasArgMessage bool
+		if plan.extendsError {
+			var err error
+			if argMessage, hasArgMessage, err = runtime.ErrorMessageArg(classInfo.Name, args); err != nil {
+				return 0, vm.runtimeError(instruction, "%s", err.Error())
+			}
+		} else if len(args) != 0 {
 			return 0, vm.runtimeError(instruction, "%s constructor expects no arguments", classInfo.Name)
 		}
 		if err := vm.constructAbove(&*classInfo, instance, instruction.Line, true); err != nil {
 			return 0, vm.callPropagate(instruction, err)
 		}
-		if plan.extendsError {
-			message, _ := instance.Fields["__parentMsg"].(runtime.String)
-			delete(instance.Fields, "__parentMsg")
-			if len(args) == 1 {
-				message, _ = args[0].(runtime.String)
-			}
-			var fields map[string]runtime.Value
-			if len(instance.Fields) > 0 {
-				fields = instance.Fields
-			}
-			vm.push(runtime.Error{Class: classInfo.Name, Message: message.Value, Fields: fields, Parents: vm.errorParentChain(&*classInfo)})
-		} else {
-			if err := vm.checkClassConstraints(instruction, &*classInfo, instance.TypeBindings); err != nil {
-				return 0, err
-			}
-			if freezes {
-				instance.Frozen = true
-			}
-			for _, f := range classInfo.ImmutableFields {
-				instance.LockField(f)
-			}
-			if classInfo.DestructorIndex >= 0 {
-				vm.trackDestructible(instance)
-			}
-			vm.push(instance)
+		if hasArgMessage {
+			instance.SetErrorMessage(argMessage.Value)
 		}
+		if err := vm.checkClassConstraints(instruction, &*classInfo, instance.TypeBindings); err != nil {
+			return 0, err
+		}
+		if freezes {
+			instance.Frozen = true
+		}
+		for _, f := range classInfo.ImmutableFields {
+			instance.LockField(f)
+		}
+		if classInfo.DestructorIndex >= 0 {
+			vm.trackDestructible(instance)
+		}
+		vm.push(instance)
 		return ip, nil
 	}
 	var functionIndex int64
@@ -202,10 +199,6 @@ func (vm *VM) constructClassBuffered(instruction Instruction, ip int, classIndex
 	if err != nil {
 		return 0, err
 	}
-	// Mark the frame so OpReturn wraps the result as runtime.Error for error-derived classes.
-	if plan.extendsError && len(vm.frames) > 0 {
-		vm.frames[len(vm.frames)-1].isErrorClass = true
-	}
 	if freezes && len(vm.frames) > 0 {
 		vm.frames[len(vm.frames)-1].isImmutableClass = true
 	}
@@ -215,7 +208,7 @@ func (vm *VM) constructClassBuffered(instruction Instruction, ip int, classIndex
 	}
 	// Mark the frame so OpReturn registers the constructed instance
 	// in the destructible-instances list once construction succeeds.
-	if classInfo.DestructorIndex >= 0 && !plan.extendsError && len(vm.frames) > 0 {
+	if classInfo.DestructorIndex >= 0 && len(vm.frames) > 0 {
 		vm.frames[len(vm.frames)-1].isDestructibleConstructor = true
 	}
 	// Persist inferred class type parameter bindings onto the instance.
@@ -394,7 +387,7 @@ func (vm *VM) getField(instruction Instruction, ip int) (int, error) {
 		if module, ok := receiver.(*runtime.Module); ok {
 			value, ok := vm.moduleExport(module, name)
 			if !ok {
-				return 0, vm.runtimeError(instruction, "module %s has no export %s", module.Name, name)
+				return 0, vm.runtimeError(instruction, "module %s has no export %s", moduleLabel(module), name)
 			}
 			vm.push(value)
 			return ip, nil
@@ -443,23 +436,19 @@ func (vm *VM) getField(instruction Instruction, ip int) (int, error) {
 			}
 			return 0, vm.runtimeError(instruction, "unknown static member %s.%s", class.Name, name)
 		}
+		if class, ok := receiver.(*runtime.Class); ok && runtime.IsBuiltinErrorClassValue(class) {
+			return 0, vm.runtimeError(instruction, "unknown static member %s.%s", class.Name, name)
+		}
 		if errValue, ok := receiver.(runtime.Error); ok {
-			switch name {
-			case "class", "name":
-				vm.push(runtime.String{Value: errValue.Class})
+			if value, ok := runtime.ErrorMember(&errValue, name); ok {
+				vm.push(value)
 				return ip, nil
-			case "message":
-				vm.push(runtime.String{Value: errValue.Message})
-				return ip, nil
-			default:
-				if errValue.Fields != nil {
-					if v, ok := errValue.Fields[name]; ok {
-						vm.push(v)
-						return ip, nil
-					}
-				}
-				return 0, vm.runtimeError(instruction, "%s has no field %s", errValue.Class, name)
 			}
+			if v, ok := errValue.Fields[name]; ok {
+				vm.push(v)
+				return ip, nil
+			}
+			return 0, vm.runtimeError(instruction, "%s has no field %s", errValue.Class, name)
 		}
 		if task, ok := receiver.(*runtime.Task); ok {
 			switch name {
@@ -532,6 +521,12 @@ func (vm *VM) getField(instruction Instruction, ip int) (int, error) {
 			return ip, nil
 		}
 		return 0, vm.runtimeError(instruction, "%s has no field %s", receiver.TypeName(), name)
+	}
+	if instance.Err != nil {
+		if value, ok := runtime.ErrorMember(instance.Err, name); ok {
+			vm.push(value)
+			return ip, nil
+		}
 	}
 	if value, ok := instance.GetField(name); ok {
 		vm.cacheFieldShape(instance.Class, name, true)
@@ -639,6 +634,9 @@ func (vm *VM) setField(instruction Instruction, ip int) (int, error) {
 		intLiteral := len(instruction.Operands) > 1 && instruction.Operands[1] == setFieldIntLiteral
 		return vm.setClassStatic(instruction, ip, class, name, value, intLiteral)
 	}
+	if class, ok := receiver.(*runtime.Class); ok && runtime.IsBuiltinErrorClassValue(class) {
+		return 0, vm.runtimeError(instruction, "unknown static member %s.%s", class.Name, name)
+	}
 	instance, ok := receiver.(*runtime.Instance)
 	if !ok {
 		return 0, vm.runtimeError(instruction, "%s has no field %s", receiver.TypeName(), name)
@@ -702,30 +700,50 @@ func (vm *VM) setField(instruction Instruction, ip int) (int, error) {
 }
 
 func (vm *VM) callParentConstructor(instruction Instruction, ip int) (int, error) {
-	if len(instruction.Operands) != 2 {
+	if len(instruction.Operands) < 2 {
 		return 0, vm.fatalError(instruction, "parent constructor instruction has invalid operands")
 	}
 	classIndex := instruction.Operands[0]
 	argc := int(instruction.Operands[1])
 	literalArgs := vm.pendingLiteralArgs
 	vm.pendingLiteralArgs = nil
-	instance, args, err := vm.popInstanceAndArgs(instruction, argc)
-	if err != nil {
+	spread := len(instruction.Operands) > 2
+	var instance *runtime.Instance
+	var args []runtime.Value
+	var names []string
+	var fromSpread []bool
+	hasNamed := false
+	var err error
+	if spread {
+		if len(instruction.Operands) != 2+argc {
+			return 0, vm.fatalError(instruction, "parent constructor instruction argument metadata mismatch")
+		}
+		if args, names, fromSpread, hasNamed, err = vm.collectSpreadCallArgs(instruction, instruction.Operands[2:], true); err != nil {
+			return 0, err
+		}
+		if instance, _, err = vm.popInstanceAndArgs(instruction, 0); err != nil {
+			return 0, err
+		}
+	} else if instance, args, err = vm.popInstanceAndArgs(instruction, argc); err != nil {
 		return 0, err
 	}
-	if argc == 0 && skipImplicitParentCall(instance) {
+	if !spread && argc == 0 && skipImplicitParentCall(instance) {
 		vm.push(runtime.Null{})
 		return ip, nil
 	}
 	// Check if the parent is a builtin error class (ParentIndex == -1, ParentName set).
 	if classIndex >= 0 && int(classIndex) < len(vm.curMod.Chunk.Classes) {
 		classInfo := &vm.curMod.Chunk.Classes[classIndex]
-		if isBuiltinErrorClass(classInfo.ParentName) {
-			// Capture the message from the first string argument for use in OpReturn.
-			if len(args) >= 1 {
-				if s, ok := args[0].(runtime.String); ok {
-					instance.Fields["__parentMsg"] = s
-				}
+		if isBuiltinErrorClass(classInfo.ParentName) && (classInfo.ParentIndex < 0 || int(classInfo.ParentIndex) >= len(vm.curMod.Chunk.Classes)) {
+			if err := runtime.ErrorMessageNames(classInfo.ParentName, names); err != nil {
+				return 0, vm.runtimeError(instruction, "%s", err.Error())
+			}
+			message, given, err := runtime.ErrorMessageArg(classInfo.ParentName, args)
+			if err != nil {
+				return 0, vm.runtimeError(instruction, "%s", err.Error())
+			}
+			if given {
+				instance.SetErrorMessage(message.Value)
 			}
 			vm.push(runtime.Null{})
 			return ip, nil
@@ -746,7 +764,11 @@ func (vm *VM) callParentConstructor(instruction Instruction, ip int) (int, error
 				return 0, vm.runtimeError(instruction, "load parent module %s: %s", module, err.Error())
 			}
 			vm.literalHandoff = literalArgs
-			_, err := vm.moduleLoader.CallParentInModule(module, parentClass, parentClass, instance, args, vm)
+			if hasNamed {
+				_, err = vm.moduleLoader.CallParentInModuleNamed(module, parentClass, parentClass, instance, args, names, vm)
+			} else {
+				_, err = vm.moduleLoader.CallParentInModule(module, parentClass, parentClass, instance, args, vm)
+			}
 			vm.literalHandoff = nil
 			if err != nil {
 				return 0, vm.callPropagate(instruction, vm.boundaryError(err, int(instruction.Line)))
@@ -763,17 +785,46 @@ func (vm *VM) callParentConstructor(instruction Instruction, ip int) (int, error
 		return 0, err
 	}
 	if len(parent.ConstructorIndices) == 0 {
-		if argc != 0 {
+		var message runtime.String
+		var given bool
+		if vm.classExtendsBuiltinError(&parent) {
+			if err := runtime.ErrorMessageNames(parent.Name, names); err != nil {
+				return 0, vm.runtimeError(instruction, "%s", err.Error())
+			}
+			if message, given, err = runtime.ErrorMessageArg(parent.Name, args); err != nil {
+				return 0, vm.runtimeError(instruction, "%s", err.Error())
+			}
+		} else if len(args) != 0 {
 			return 0, vm.runtimeError(instruction, "%s constructor expects no arguments", parent.Name)
 		}
 		if err := vm.constructAbove(&parent, instance, instruction.Line, true); err != nil {
 			return 0, vm.callPropagate(instruction, err)
+		}
+		if given {
+			instance.SetErrorMessage(message.Value)
 		}
 		for _, f := range parent.ImmutableFields {
 			instance.LockField(f)
 		}
 		vm.push(runtime.Null{})
 		return ip, nil
+	}
+	if hasNamed {
+		if len(parent.ConstructorIndices) > 1 {
+			if _, args, err = vm.selectSpreadOverload(instruction, plainOverload(parent.Name), parent.ConstructorIndices, args, names, fromSpread, 1); err != nil {
+				return 0, err
+			}
+		} else {
+			ctor := &vm.curMod.Chunk.Functions[parent.ConstructorIndices[0]]
+			ctorParams := ctor.ParamNames
+			if len(ctorParams) > 0 {
+				ctorParams = ctorParams[1:]
+			}
+			fa, fnames := dropUnknownSpreadNames(args, names, fromSpread, ctorParams)
+			if args, err = vm.orderRuntimeArguments(instruction, ctor, fa, fnames, 1); err != nil {
+				return 0, err
+			}
+		}
 	}
 	functionIndex, err := vm.selectRuntimeFunctionLiterals(instruction, plainOverload(parent.Name), parent.ConstructorIndices, args, 1, literalArgs, instance.TypeBindings)
 	if err != nil {
@@ -1513,8 +1564,8 @@ func (vm *VM) callStaticMethodSpread(instruction Instruction, ip int) (int, erro
 		}
 	} else if hasNamed {
 		indices, found := vm.lookupStaticMethod(&vm.curMod.Chunk.Classes[classIndex], name)
-		if !found && native.HasNames(names) && len(vm.OverloadSignatures(vm.curMod.Chunk.Classes[classIndex].Name, "__callStatic", true)) > 0 {
-			return vm.throwTyped(instruction, ip, "RuntimeError", native.MagicCallNamedArgsError(vm.curMod.Chunk.Classes[classIndex].Name, name, "__callStatic").Error())
+		if !found && len(vm.OverloadSignatures(vm.curMod.Chunk.Classes[classIndex].Name, "__callStatic", true)) > 0 {
+			return vm.callStaticMagic(instruction, ip, classIndex, name, args, names)
 		}
 		if !found || len(indices) != 1 {
 			return 0, vm.runtimeError(instruction, "cannot use named arguments with spread on static method %s.%s", vm.curMod.Chunk.Classes[classIndex].Name, name)
@@ -1550,23 +1601,7 @@ func (vm *VM) callStaticMethodWithArgs(instruction Instruction, ip int, classInd
 				return ip, nil
 			}
 		}
-		if fallbackIndices, ok := vm.lookupStaticMethod(&vm.curMod.Chunk.Classes[classIndex], "__callStatic"); ok {
-			functionIndex, err := vm.selectRuntimeFunction(instruction, plainOverload("__callStatic"), fallbackIndices, []runtime.Value{runtime.String{Value: name}, &runtime.List{Elements: args}}, 0)
-			if err != nil {
-				return 0, err
-			}
-			return vm.startPrevalidatedFunction(instruction, ip, &vm.curMod.Chunk.Functions[functionIndex], []runtime.Value{runtime.String{Value: name}, &runtime.List{Elements: args}}, nil)
-		}
-		if module, parentClass, boundary := vm.crossModuleBoundary(&vm.curMod.Chunk.Classes[classIndex]); boundary && vm.moduleLoader != nil {
-			if result, found, err := vm.moduleLoader.CallModuleStaticMethodByName(module, parentClass, "__callStatic", []runtime.Value{runtime.String{Value: name}, &runtime.List{Elements: args}}); found {
-				if err != nil {
-					return 0, vm.callPropagate(instruction, err)
-				}
-				vm.push(result)
-				return ip, nil
-			}
-		}
-		return 0, vm.runtimeError(instruction, "unknown static method %s.%s", vm.curMod.Chunk.Classes[classIndex].Name, name)
+		return vm.callStaticMagic(instruction, ip, classIndex, name, args, nil)
 	}
 	if module, parentClass, outcome := vm.foreignOverloadOwner(&vm.curMod.Chunk.Classes[classIndex], indices, name, true, args, literals); outcome == foreignRun {
 		restore := vm.handOffLiterals(literals)
@@ -2065,9 +2100,19 @@ func (vm *VM) checkInterfaceParent(instruction Instruction) error {
 	if position < 0 || int(position) >= len(parents) {
 		return nil
 	}
-	if module, name, ok := splitQualifiedClassName(parents[position]); ok && vm.hiddenInModule(module, name) {
-		label, _ := written.ToValue().(runtime.String)
+	module, name, ok := splitQualifiedClassName(parents[position])
+	if !ok {
+		return nil
+	}
+	label, _ := written.ToValue().(runtime.String)
+	if vm.hiddenInModule(module, name) {
 		return vm.runtimeError(instruction, "parent interface %q is not declared", label.Value)
+	}
+	if _, isIface := vm.remoteInterface(module, name); isIface {
+		return nil
+	}
+	if _, isClass := vm.moduleLoader.ClassValueInModule(module, name); isClass {
+		return vm.runtimeError(instruction, "%q is not an interface", label.Value)
 	}
 	return nil
 }

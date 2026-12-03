@@ -963,7 +963,7 @@ func (e *Evaluator) builtinModuleTable() map[string]map[string]builtinFunc {
 			"restore":    e.testRestore,
 			"restoreAll": e.testRestoreAll,
 		},
-		"reflect": unwrapClassArgsAll(map[string]builtinFunc{
+		"reflect": e.reflectInstancesAsClasses(unwrapClassArgsAll(map[string]builtinFunc{
 			"decorators":       e.reflectDecorators,
 			"hasDecorator":     e.reflectHasDecorator,
 			"decorator":        e.reflectDecorator,
@@ -973,7 +973,7 @@ func (e *Evaluator) builtinModuleTable() map[string]map[string]builtinFunc {
 			"doc":              e.reflectDoc,
 			"docs":             e.reflectDocs,
 			"typeOf":           reflectTypeOf,
-			"location":         reflectLocation,
+			"location":         e.reflectLocation,
 			"exports":          reflectExports,
 			"fields":           e.reflectFields,
 			"getField":         reflectGetField,
@@ -991,10 +991,11 @@ func (e *Evaluator) builtinModuleTable() map[string]map[string]builtinFunc {
 			"interfaceParents": reflectInterfaceParents,
 			"function":         reflectLookupRequiresEvaluator,
 			"class":            reflectLookupRequiresEvaluator,
+			"interface":        reflectLookupRequiresEvaluator,
 			"module":           reflectLookupRequiresEvaluator,
 			"method":           e.reflectMethodBound,
 			"staticMethod":     e.reflectStaticMethod,
-		}),
+		})),
 		"log": {
 			"stdout":   e.logStdout,
 			"stderr":   e.logStderr,
@@ -1271,7 +1272,7 @@ func (e *Evaluator) builtinModuleTable() map[string]map[string]builtinFunc {
 				if len(args) != 2 {
 					return nil, fmt.Errorf("errors.is expects two arguments")
 				}
-				err, ok := args[0].(runtime.Error)
+				err, ok := runtime.AsError(args[0])
 				if !ok {
 					return nil, fmt.Errorf("errors.is: first argument must be an error, got %s", args[0].TypeName())
 				}

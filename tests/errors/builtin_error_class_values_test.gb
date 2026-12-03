@@ -1,0 +1,139 @@
+/**
+ * @title Built-in error classes as values
+ * @summary Error, RuntimeError and the other built-in error classes can be
+ *          stored, passed between functions and modules, compared, looked up
+ *          with reflect.class and called like any class value, with the same
+ *          message rules as calling them by name.
+ */
+import test;
+import reflect;
+import builtin_error_class_values_donor as donor;
+from builtin_error_class_values_donor import LibErr;
+
+class AppErr extends RuntimeError { }
+
+class FieldErr extends IOError {
+    int code = 3;
+}
+
+class BuiltinErrorClassValuesTest extends test.Test {
+    func outcome(callable make): string {
+        try {
+            any e = make();
+            return "${typeof(e)}: ${e.message}";
+        } catch (Error e) {
+            return "raised ${typeof(e)}: ${e.message}";
+        }
+        return "";
+    }
+
+    @test
+    func storedClassConstructs(): void {
+        any cls = RuntimeError;
+        this.assertEquals("RuntimeError", typeof(cls));
+        this.assertEquals("<class RuntimeError>", "${cls}");
+        this.assertEquals("RuntimeError: boom", this.outcome(func(): any { return cls("boom"); }));
+        this.assertEquals("RuntimeError: named", this.outcome(func(): any { return cls(message: "named"); }));
+        this.assertEquals("RuntimeError: listed", this.outcome(func(): any { return cls(...["listed"]); }));
+        this.assertEquals("RuntimeError: keyed", this.outcome(func(): any { return cls(...{"message": "keyed"}); }));
+        this.assertEquals("RuntimeError: ", this.outcome(func(): any { return cls(); }));
+    }
+
+    @test
+    func everyBuiltinIsAValue(): void {
+        list<any> classes = [Error, RuntimeError, TypeError, ValueError, IOError, ParseError, MatchError, ImmutableError, PermissionError, AssertionError, FatalError, TimeoutError, TlsError, CancelledError];
+        for (any cls in classes) {
+            string name = reflect.className(cls);
+            any made = cls("m");
+            this.assertEquals(name, typeof(made));
+            this.assertEquals("m", made.message);
+            this.assertTrue(reflect.class(name) == cls);
+            this.assertTrue(reflect.isBuiltin(cls));
+        }
+    }
+
+    @test
+    func messageRulesMatchCallingByName(): void {
+        any cls = ValueError;
+        this.assertEquals("raised RuntimeError: ValueError expects zero or one argument", this.outcome(func(): any { return cls("a", "b"); }));
+        this.assertEquals("raised RuntimeError: ValueError message must be string", this.outcome(func(): any { return cls(1); }));
+        this.assertEquals("raised RuntimeError: ValueError message must be string", this.outcome(func(): any { return cls(null); }));
+        this.assertEquals("raised RuntimeError: ValueError has no parameter msg", this.outcome(func(): any { return cls(msg: "x"); }));
+        this.assertEquals("raised RuntimeError: ValueError has no parameter nope", this.outcome(func(): any { return cls(...{"nope": "x"}); }));
+    }
+
+    @test
+    func instancesKeepTheirHierarchy(): void {
+        any cls = TimeoutError;
+        any e = cls("slow");
+        this.assertTrue(e instanceof TimeoutError);
+        this.assertTrue(e instanceof IOError);
+        this.assertTrue(e instanceof Error);
+        this.assertFalse(e instanceof RuntimeError);
+        this.assertEquals("IOError", reflect.parent(cls));
+        this.assertNull(reflect.parent(Error));
+    }
+
+    @test
+    func catchByTypeIsUnchanged(): void {
+        any cls = CancelledError;
+        string caught = "";
+        try {
+            throw cls("stop");
+        } catch (RuntimeError e) {
+            caught = "${typeof(e)} ${e.message}";
+        }
+        this.assertEquals("CancelledError stop", caught);
+    }
+
+    @test
+    func equalityAndKeys(): void {
+        this.assertTrue(RuntimeError == RuntimeError);
+        this.assertTrue(RuntimeError is RuntimeError);
+        this.assertTrue(RuntimeError != Error);
+        this.assertTrue(reflect.class("RuntimeError") == RuntimeError);
+        set<any> seen = {RuntimeError, RuntimeError, Error, TypeError, donor.pick()};
+        this.assertEquals(3, seen.length());
+        dict<any, string> labels = {RuntimeError: "runtime"};
+        this.assertEquals("runtime", labels[reflect.class("RuntimeError")]);
+        this.assertFalse(Error in labels);
+    }
+
+    @test
+    func crossModuleUse(): void {
+        this.assertEquals("RuntimeError: a", this.outcome(func(): any { return donor.build(RuntimeError, "a"); }));
+        this.assertEquals("TlsError: b", this.outcome(func(): any { return donor.buildNamed(TlsError, "b"); }));
+        this.assertEquals("ParseError: c", this.outcome(func(): any { return donor.buildSpread(ParseError, ["c"]); }));
+        this.assertEquals("raised RuntimeError: ParseError expects zero or one argument", this.outcome(func(): any { return donor.buildSpread(ParseError, ["c", "d"]); }));
+        any picked = donor.pick();
+        this.assertTrue(picked == TypeError);
+        this.assertEquals("TypeError: p", this.outcome(func(): any { return picked("p"); }));
+        this.assertTrue(donor.isTypeError(TypeError));
+        this.assertFalse(donor.isTypeError(ValueError));
+        this.assertTrue(donor.byName("TypeError") == TypeError);
+        this.assertTrue(donor.byName("LibErr") == LibErr);
+    }
+
+    @test
+    func userErrorClassesStillWork(): void {
+        any e = AppErr("s");
+        this.assertTrue(e instanceof RuntimeError);
+        FieldErr f = FieldErr("f");
+        this.assertEquals("f", f.message);
+        this.assertEquals(3, f.code);
+        this.assertEquals("ValueError", reflect.parent(LibErr));
+        this.assertTrue(LibErr("x") instanceof ValueError);
+    }
+
+    @test
+    func reflectOnTheClass(): void {
+        this.assertEquals([], reflect.methods(RuntimeError));
+        this.assertEquals([], reflect.staticMethods(RuntimeError));
+        this.assertEquals([], reflect.fields(RuntimeError));
+        this.assertEquals([], reflect.decorators(RuntimeError));
+        this.assertNull(reflect.method(RuntimeError, "x"));
+        this.assertTrue(reflect.parentClass(AppErr) == RuntimeError);
+        this.assertEquals("raised RuntimeError: reflect.function \"RuntimeError\" is class, not function", this.outcome(func(): any { return reflect.function("RuntimeError"); }));
+        this.assertEquals("raised RuntimeError: unknown static member RuntimeError.nope", this.outcome(func(): any { return RuntimeError.nope; }));
+    }
+}

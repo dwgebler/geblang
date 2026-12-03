@@ -457,6 +457,35 @@
   `dir(variant)` lists `variant`, `fields` (plus `value`) and the methods.
 - `reflect.method(Enum, name)` returns the method unbound: it takes a variant
   of that enum first, then the method's arguments.
+- `__call` and `__callStatic` can receive named arguments. Declare
+  `(string name, dict<string, any> named)` for named-only calls and
+  `(string name, list<any> args, dict<string, any> named)` for mixed calls, as
+  overloads beside the existing `(string name, list<any> args)` form. Calls
+  are routed by shape; a hook with no `dict` parameter still rejects named
+  arguments, and the error names the form to declare.
+- Built-in error classes (`Error`, `RuntimeError`, `TypeError` and the rest)
+  are class values: they can be stored, passed to functions and other
+  modules, compared, used as set members and dict keys, and called with the
+  same message rules as calling them by name. `reflect.class("RuntimeError")`
+  returns the class.
+- `range(n)` is accepted and equals `range(0, n)`, inclusive: `range(3)` is
+  `[0, 1, 2, 3]`.
+- A `catch` clause can name an interface: it catches a user error whose class
+  implements the interface (directly, through a parent class or an extended
+  interface), including across modules. Built-in errors never match a user
+  interface.
+- `reflect.location` reports the `module X;` name for declarations in the
+  program being run, the same under `geblang run`, `geblang test` and
+  `geblang build` binaries; scripts without a `module` declaration still
+  report `""`.
+- New `reflect.interface(name)` returns an interface by name, resolved like
+  `reflect.class`; it returns null when nothing matches and raises
+  `reflect.interface "X" is T, not interface` for other kinds.
+- Enums keep their docblocks and source positions: `reflect.doc`,
+  `reflect.docs` and `reflect.location` answer for an enum and an enum
+  variant, in the same module and across modules.
+- `geblang check` checks modules imported inside functions, methods and
+  blocks; such imports never count as an import cycle.
 - Bytecode caches from earlier builds are recompiled automatically.
 
 ### Fixed
@@ -893,353 +922,115 @@
 - Passing more than one argument to an error class without its own
   constructor raises `X expects zero or one argument` on both runtimes; the
   evaluator used to ignore the extra arguments.
-
-## 1.47.1
-
-### Added
-
-- `io.isReadable(path)` and `io.isWritable(path)` report whether the current
-  process can read or write a path, using the operating system's access check.
-  They return `false` for missing paths instead of raising. `pathlib.Path` gains
-  matching `isReadable()` and `isWritable()` methods.
-
-### Fixed
-
-- Static checking recognizes locally declared descendants of a qualified
-  imported parent when cross-module class information is unavailable.
-- Immediate jobs and zero-delay or manual retries remain ready when the database
-  clock moves backward. Workers no longer finish draining with that work left
-  pending; delayed work keeps its schedule and ready-job age stays nonnegative.
-- LSP and DAP TCP servers bind to loopback by default. `--host` selects another
-  interface explicitly. CLI help now lists their TCP options, all formatter
-  options and the `--vm` alias.
-- The `io` handle functions accept a `streams.IOStream` (for example from
-  `streams.memory()`) in place of its handle, and the `streams` helpers
-  (`readAll`, `copy`, `copyN`, `limit`, `buffer`, `tee`) accept native `io`
-  handles. Other values raise `TypeError` instead of an internal reflection
-  error.
-- `geblang check` warns when `this.x(...)` names a field rather than a method;
-  call the stored value with `(this.x)(...)`.
-- `geblang check` no longer reports an import as unused when it is reached only
-  through a `reflect.function`, `reflect.class` or `reflect.module` name lookup.
-- On the VM, `reflect.function` and `reflect.class` with a name containing
-  more than one dot (`"web.http.Request"`) no longer fail to compile: a
-  function lookup returns `null` and a canonical class name resolves, as on the
+- Calling a class held in a variable, list or parameter accepts named
+  arguments, defaults, overloads and dict spread as calling it by name does;
+  the VM used to reject named arguments.
+- Named arguments to an error class that declares a constructor bind on the
   evaluator.
-- Editor completion describes the low-level `async.sync`, `async.atomic` and
-  `async.channel` handle functions instead of labelling them internal.
-- `geblang help` lists every help topic, including `worker`, `resolve`, `bind`
-  and the new `licenses` topic (`geblang licenses --help`), and the build
-  summary line points to `geblang help build` for the full option list.
-- `pathlib.Path.isFile()` is true only for regular files. Devices, sockets and
-  FIFOs were previously reported as files.
-- `schema.validate` and `schema.validator` enforce `minimum`, `maximum`,
-  `minLength`, `maxLength`, `minItems`, `maxItems` and `nullable`, as
-  documented. These keywords were previously ignored, so values outside the
-  bounds passed validation. Every violation is now reported with its path.
-- An error thrown by a callback that a native function invokes, such as a
-  `web.handle` route handler, is traced through every caller on the VM, as on
-  the evaluator. The VM previously reported only the callback's own frame.
-- A return-type `TypeError` is reported from inside the returning function, at
-  its `return` statement, on both backends. The evaluator previously started
-  the trace at the caller.
-- `geblang fmt` gives the same result when run twice on a call whose argument
-  indexes or reads a member of a call taking a function literal, such as
-  `f("x", g(func(): void { ... })[0])`. The second run previously split the
-  outer call one argument per line.
-- An integer literal passed to a `float` or `decimal` parameter is typed by the
-  parameter on the VM for every call shape, as on the evaluator: closure
-  values, named arguments, and functions, constructors, methods, static
-  methods, method values and `parent` calls into another module. The VM
-  previously rejected the `int` for most of these.
-- `parent(...)` and `parent.method(...)` accept named arguments when the parent
-  class is in another module. The VM previously rejected them at compile time.
-- An integer literal outside float range is an error where a `float` is
-  expected (`integer literal ... is too large for float`) instead of silently
-  becoming infinity. Literals within range still round to the nearest float.
-- Database queries keep their dialect's syntax when placeholders are bound:
-  PostgreSQL `::` casts work (they were rewritten into placeholders, so even
-  `select '7'::int` failed), PostgreSQL dollar-quoted strings and MySQL `#`
-  comments are left alone, and a string ending in a backslash, such as
-  `'C:\'`, no longer hides the placeholders after it on SQLite and
-  PostgreSQL.
-- `crypt.jwtVerify` (and `jwtVerifyRS256` / `jwtVerifyES256`) reject a
-  token that has expired (`exp`) or is not yet valid (`nbf`), returning
-  `null` as for a bad signature. Previously only the signature was checked.
-  `opts.leewaySeconds` allows for clock skew and `opts.now` fixes the clock
-  in tests.
-- Database rows convert by column type: `numeric`/`decimal` columns are
-  `decimal` (they were strings on PostgreSQL and MySQL), PostgreSQL `bytea`
-  is `bytes` (it was a string), date and timestamp columns are
-  `datetime.Instant` with their fractional seconds (they were strings), and
-  SQLite `BOOLEAN` columns are `bool`. MySQL booleans remain `int`. A
-  `datetime.Instant` can be passed as a query parameter.
-- An `Instant` used as text (interpolation, `as string`, printing,
-  templates) is its RFC 3339 form, and a `Duration` its `toString()` form;
-  values inside a printed list or dict keep the inspection form.
-  `json`/`yaml`/`toml.stringify` write an `Instant` as RFC 3339 (they
-  rejected it), and `parseAs` reads one back into an `Instant` field.
-- `datetime.Instant` and `datetime.Duration` keep fractions of a second
-  down to the nanosecond: an RFC 3339 string with a fraction keeps it, the
-  new `datetime.fromUnixMillis` and `fromUnixNanos` build sub-second
-  instants, and `diff`, `add`, `sub` and comparisons are exact.
-  `toUnixMillis()`/`toUnixNanos()` include the fraction, and `toString()`
-  shows it when present. Whole-second values behave and print as before.
-- A process that cannot be started (missing executable, missing working
-  directory) raises `IOError` from `sys.run`, `sys.start`, `process.run`,
-  `proc.spawn` and `ext.load`; it raised `RuntimeError`.
-- A task cancelled while waiting in `Semaphore.acquire()` stops with
-  `CancelledError`; it kept waiting and later took the permit, so the
-  permit leaked. `async.tasks.map` with a `concurrency` cap no longer starts
-  queued items after one has failed.
-- `json.stringify`, `yaml.stringify` and `toml.stringify` write dict keys in
-  insertion order, nested dicts included; they sorted them alphabetically.
-  Pass `{"sortKeys": true}` for the previous sorted output. Every JSON
-  producer follows the same order, including HTTP JSON responses and log
-  fields.
-- `json.stringify(value, {"indent": 2})` pretty-prints JSON (a space count
-  from 0 to 16, or an indent string such as `"\t"`).
-- `io.lock(handle, "shared")` works again: the optional lock mode
-  (`"exclusive"` or `"shared"`), and the optional headers argument of
-  `http.get`, `http.post` and `http.postJson`, were rejected by built-in
-  argument checking. `file.File.lock` and `tryLock` now take the mode too.
-- `reflect.parameters`, `reflect.returnClass` and `reflect.fields` resolve a
-  class from a built-in module, such as `http.Request`, in their `class` and
-  `elementClass` entries; they reported `null`. Code that treats every
-  non-null `class` as a user-declared class should check the new
-  `reflect.isBuiltin(cls)`, which is `true` for runtime-provided classes.
-- On the VM, `reflect.fields` reports `hasDefault: true` for a field with an
-  initial value (it always reported `false`), and a built-in class's field
-  entries carry `doc` and `decorators` like every other class.
-- On the VM, `reflect.parentClass` returns a parent exported by a built-in
-  module, such as `test.Test`; it returned `null` there while the evaluator
-  returned the class.
-- `geblang test` runs every test class in a file that descends from
-  `test.Test`, including subclasses of another test class in the same file
-  or in an imported module. It previously ran only classes written
-  `extends test.Test` and silently skipped the rest.
-- `@test` methods run in declaration order (own methods, then inherited
-  ones); the order was previously unspecified and could vary between runs.
-- On the VM, `test.run` accepts a test class imported from another module
-  (it raised `class index out of range`) and runs the tests a class inherits
-  from a parent in another module.
-- `crypt.passwordHash` defaults to argon2id; pass `{"algorithm": "bcrypt"}`
-  for bcrypt. `passwordVerify` still accepts both, so stored bcrypt hashes
-  keep working. bcrypt (`passwordHash` and `bcryptHash`) raises `ValueError`
-  for a password over 72 bytes instead of failing with an untyped error.
-- Archive entries from `archive.zipRead`, `tarRead`, `tarGzRead` and the
-  streaming `ArchiveEntry` carry `safeName`, `false` for a name that
-  `archive.extract` would reject (traversal, absolute, drive-letter or
-  backslash paths).
-- SMTP refuses to send over an unencrypted connection by default: if the
-  server offers no STARTTLS (or TLS is turned off), `smtp.send` raises an
-  error before authenticating or sending. Loopback hosts are exempt; set
-  `requireTLS: false` or `transport.withRequireTLS(false)` to opt out.
-- `markdown.renderHtml` is safe for untrusted input by default: raw HTML is
-  escaped and `javascript:`, `vbscript:`, `file:` and non-image `data:` URLs
-  are dropped. Pass `{"unsafe": true}` for the previous behaviour, which
-  rendered raw HTML and every URL as written.
-- Loggers have a minimum level: `{"level": "info"}` as the last argument of
-  `log.stdout`, `log.stderr`, `log.file`, `log.toStream` and `log.custom`
-  (and a `level` option for `log.syslog`), plus `logger.setLevel(name)` and
-  `logger.level()`. The default stays `debug`. `GEBLANG_LOG_LEVEL` filters
-  the logger-less `log.info(...)` shorthand.
-- `pathlib.Path` converts to its path text in interpolation and
-  `as string`; it previously rendered as `<Path>`.
-- A built-in method named without a call is a value bound to its receiver:
-  `let find = xs.indexOf;` then `find(2)`, for strings, numbers, lists,
-  dicts, sets and bytes, with named arguments and the receiver's later
-  changes visible. It was previously an error, worded differently on each
-  runtime.
-- Built-in object kinds can be named as types: `io.IOStream`,
-  `io.IOBuffer`, `io.IOCapture`, `json.JsonReader`, `yaml.YamlReader`,
-  `xml.XmlReader`, `csv.CsvReader` and `log.Logger` work in annotations,
-  parameters, fields, `instanceof` and casts. They previously could only be
-  held as `any`.
-- Web routing picks the most specific matching route instead of the first
-  one registered: a fixed segment beats a `:parameter` at the first segment
-  where routes differ, so `/users/me` is no longer shadowed by an earlier
-  `/users/:id`. A path served only for other methods answers `405` with an
-  `Allow` header instead of `404`.
-- Each `@test` method runs on a new instance of its class, so state set by
-  one test no longer carries into the next. `setupClass` and
-  `teardownClass` run on their own instance; share state they prepare
-  through `static` fields.
-- `dotenv.apply` and `dotenv.loadAndApply` no longer overwrite environment
-  variables that are already set, so real environment variables win over a
-  `.env` file. To layer files, load the most specific one first.
-- `crypt.jwtVerifyDetailed(token, key, opts)` runs the same checks and
-  returns `{valid, payload, reason}`, with a reason code such as `expired`,
-  `bad_signature` or `algorithm_not_allowed`, so an application can tell
-  why a token was rejected.
-- `log.stdout()`, `log.stderr()`, `log.file()`, `log.toStream()`,
-  `log.custom()` and `log.syslog()` return a `Logger` object with
-  `info`/`warn`/`error`/`debug`/`close` methods; editor completion already
-  offered them, but they returned an `int` handle and the calls failed. The
-  `log.info(logger, ...)` functions accept the object. Code that declared a
-  logger as `int` should declare it as `any`.
-- Editor completion no longer offers `Store` methods on `store.new()` or
-  `StringBuilder` methods on `strbuilder.new()`, the low-level handles behind
-  `store.Store` and `strings.StringBuilder`.
-- With PostgreSQL, a list query parameter binds as an array
-  (`where id = any(:ids)`, `tags ??| :keys`); elements must all be ints,
-  strings, floats, decimals or bools. MySQL and SQLite reject list
-  parameters with an error that suggests one placeholder per element.
-- `??` in a database query sends a literal `?`, so PostgreSQL's JSONB
-  operators can be written as `??`, `??|` and `??&` alongside placeholders.
-- A `decimal` in template data reaches the template as its printed text. It
-  previously arrived as a JSON number type, which printed the same but made
-  `printf` produce `%!f(json.Number=...)` and numeric comparisons fail with a
-  type error; format or compare decimals in Geblang before rendering.
-- `list.lastIndexOf(value)` returns the last index of `value`, or `-1`. Editor
-  completion offered it before it existed.
-- Editor completion offers `string.codePointAt` under its real name; it
-  offered a misspelled `codepointAt`.
-- A cancelled task stops at its next `await`, which raises the new
-  `CancelledError` (a `RuntimeError` subclass) inside it so its `catch`,
-  `finally` and `defer` blocks run. Awaiting a cancelled task raises
-  `CancelledError` too, where it previously raised a plain `RuntimeError`.
-  Previously cancellation only marked the task finished and its body ran on.
-- `async.all` fails as soon as any task fails and cancels the others; it
-  previously waited for the tasks in list order, so a slow task before the
-  failing one ran to completion. A scope now does the same, and also
-  catches errors that are not `RuntimeError`s (such as `ValueError`) from its
-  body and tasks, which previously escaped without cancelling or awaiting
-  the other tasks.
-- `geblang check`, `run`, `test` and `build` reject a call to a built-in
-  module function whose argument type cannot match the parameter, such as
-  `io.readText(5)` or `math.sqrt("x")`, on both runtimes. Arguments typed
-  `any` are still checked when the program runs.
-- `async.net.writeTo(conn, data, address)` sends the datagram. It previously
-  passed the data as the address, so every call failed.
-- `math.sum`, `math.mean` and `stats.range` document that they accept sets,
-  `collections.reverse` strings, `net.joinHostPort` a string port, and
-  `net.write` and `net.writeTo` string data, as they always did; editor
-  signatures show these types.
-- `io.stdoutWrite` requires a string on the VM, as on the evaluator and as
-  `io.stderrWrite` already did; the VM previously wrote the value's text form.
-- `assertThrows` and `assertThrowsOf` match their substring against the
-  thrown error's `Class: message` text on the VM, as on the evaluator; the VM
-  also matched stack frame names, so `assertThrows(f, "closure")` could pass.
-  A failed assertion reports that text without a stack trace on both
-  backends.
-- `geblang check` checks the expressions inside an assignment target, so
-  `Point(1).x = 2` reports the constructor-arity error instead of failing only
-  at run time.
-- A subclass of an `@immutable` class is now frozen too, once its own
-  constructor returns, including when the parent is declared in another
-  module. Previously only instances of the decorated class itself were frozen.
-- Every built-in module function can be used as a value, not only pure ones:
-  `let open = db.open;`, `sys.onSignal`, `io.println`, `collections.groupBy`.
-  Built-in class exports are values on the VM too (`http.Response`), and
-  `from http import Request` imports the class rather than a function on the
-  VM. Calling a built-in function value accepts named arguments and runs a
-  callback on the calling runtime, exactly like a direct call.
-  `reflect.function("db.open")` and the like resolve every built-in function,
-  not only pure ones.
-- Editor completion after `module.` offers a project module's exported
-  members, including exported names that start with `_`. It previously
-  offered private functions and constants that `geblang check` rejects and
-  hid exported names starting with `_`.
-- `datetime.sleep(ms)` runs on the VM. A program calling it previously fell
-  back to the evaluator, and `geblang test` reported a VM gap.
-- `instanceof` understands the `T[]` list syntax. `[1] instanceof int[]` was
-  always false, including for variables declared `int[]`, and
-  `x instanceof SomeClass[]` tested the list as a single `SomeClass`.
-- A type parameter bound to `T[]` matches lists on both backends:
-  `isType<int[]>([1, 2])` is true. The evaluator previously returned false
-  where the VM returned true.
-- Type parameters inside a composite `instanceof` target are substituted on
-  the VM, so `value instanceof list<T>`, `T[]`, `T | string` and
-  `dict<string, T>` match the bound type. They previously never matched.
-- A `[]` suffix keeps its element's type arguments: `Box<int>[]` and
-  `list<int>[]` mean `list<Box<int>>` and `list<list<int>>` in parameters,
-  returns, fields, locals, casts and `instanceof`. They were previously read
-  as `list<int>`, and `geblang check` rejected valid `Box<int>[]` values.
-- A `[]` suffix on an alias or type parameter whose target is a list,
-  nullable or union type wraps that type instead of merging into it.
-  With `type Ints = int[];`, `Ints[]` now means `list<int[]>` rather than
-  `int[]`, and `MaybeInt[]` for `type MaybeInt = ?int;` accepts null
-  elements. This applies to every place a type is written, including aliases
-  imported from another module.
-- On the VM, `instanceof` with a module-qualified or generic class as a
-  collection element, such as `list<shapes.Circle>` or
-  `dict<string, Box<int>>`, matches the elements as the evaluator does. It
-  was previously always false.
-- A failed cast to `T[]` reports the target as `list<T>` on both backends.
-- Older bytecode caches are rebuilt.
+- An error class that declares a constructor gets its message only from
+  `parent(msg)`; the evaluator no longer uses a string argument the
+  constructor does not pass on.
+- The optional message of an error class without its own constructor must be
+  a string: any other value, including null, raises
+  `X message must be string` on every call shape, and `geblang check` reports
+  it when the type is known. Another argument name raises
+  `X has no parameter name`.
+- Spread and dict spread work when calling a user error class without its own
+  constructor by name on the VM.
+- `parent(msg)` and `parent(message: msg)` into an error class without its own
+  constructor set the message, after that class's ancestors' no-argument
+  constructors run. `parent(...)` into a built-in error class applies the same
+  checks: a non-string message or more than one argument raises an error
+  instead of being ignored.
+- Spread arguments to built-in error classes work on the VM:
+  `RuntimeError(...["msg"])` and `RuntimeError(...{"message": "msg"})` set the
+  message, and a wrong type, too many arguments or another name raise the
+  documented errors on both runtimes.
+- `parent(...args)` expands list and dict spreads on the VM for every kind of
+  parent, including overloaded constructors and error parents.
+- Spreading an empty list into a class with no constructor passes no
+  arguments on both runtimes instead of raising on the evaluator.
+- On the VM, `reflect.class("Name")` returns the class itself: it can be
+  called with positional, named and spread arguments, equals the class, and
+  works with `typeof`, `instanceof` and every reflect call.
+- `reflect.class` and `reflect.function` given the name of something else
+  raise `reflect.class "X" is T, not class` (or `not function`) on both
+  runtimes; a variable holding a class resolves to that class.
+- Exports can be called through a module value from `reflect.module`,
+  including with named and spread arguments, on both runtimes.
+- `==`, `!=`, set membership and dict keys treat function values the same way
+  `is` does, so `reflect.function("helper") == helper` is true, including for
+  imported functions, overload sets and `reflect.staticMethod` results.
+- On the VM, `reflect.function` and `reflect.class` given a name computed at
+  run time resolve it as they do the literal name, including non-exported
+  top-level functions, and they see local variables and parameters as on the
+  evaluator. A `"prefix.name"` lookup whose prefix is not a module raises
+  `reflect lookup "x.y": x is not a module` on both runtimes.
+- `reflect.function` no longer finds a function another module does not
+  export: it returns null by bare, computed or qualified name on both
+  runtimes. A module still finds its own non-exported functions.
+- `reflect.staticMethod(K, "name")` of an overloaded static is the same value
+  as `K.name`; an inherited overloaded static compares equal to the parent's
+  on the VM, as on the evaluator.
+- `reflect.parentClass` returns a built-in error parent as its class value:
+  `reflect.parentClass(AppErr) == RuntimeError`, and the walk continues
+  through the built-in hierarchy to `Error`.
+- `reflect.function` and `reflect.class` by name skip a top-level variable
+  that has not been declared yet, so `any ov = reflect.function("ov");` finds
+  an imported `ov` on the VM, as on the evaluator.
+- Error values reflect as instances of their error class: `reflect.parent`,
+  `reflect.parentClass`, `reflect.class`, `reflect.methods`, `reflect.fields`
+  and the other class-or-instance reflect calls answer for the error's class.
+- When several loaded modules export the same function name, a bare-name
+  `reflect.function` picks the module whose name sorts first alphabetically,
+  as `reflect.class` does, instead of depending on import order or chance.
+- Values of user error classes are instances of their class: methods (own,
+  inherited, interface defaults, from imported error classes), `this`, field
+  assignment, method values, overloads, named arguments, static methods,
+  magic methods such as `__string`, `@immutable` and destructors work on
+  errors before they are thrown and after they are caught, in any module.
+  Previously calling a method declared on an error class failed.
+- A `catch` clause binds the same error instance that was thrown, so field
+  changes made before a rethrow are kept; the rethrown error keeps the stack
+  trace of its first throw.
+- `getMessage()`, `getClass()`, `stackTrace()`, `frames()` and
+  `hasStackTrace()` are available on user error classes too, and a class may
+  override them.
+- `reflect.getField`, `reflect.setField`, `reflect.typeBindings`, `dir` and
+  `json.stringify` accept user error values as they accept other instances,
+  and `reflect.method` binds the method to the error. A user error value used
+  as a set member or dict key is keyed by identity, like other instances.
+- `errors.wrap` keeps the wrapped error's class ancestry, fields and methods,
+  so `catch` clauses, `instanceof` and `errors.is` match it as they match the
+  original.
+- `reflect.constructors`, `reflect.staticMethod`, `reflect.doc` and
+  `reflect.docs` accept an instance and answer for its class on both
+  runtimes, and reflection on instances of classes from another module gives
+  the right answer on the VM instead of `[]` or null.
+- Running, testing or building a program whose imported module has a syntax
+  error reports that module's parse errors as `file:line:col` lines and
+  stops, instead of a misleading error at the call site; `geblang build` no
+  longer produces a binary that fails at launch. Load errors for modules
+  imported inside a function name the file, line and column.
+- Union catch types such as `catch (IOError | TypeError e)` catch only errors
+  matching one of their arms; previously they caught every error.
+- `reflect.doc`, `reflect.docs`, `reflect.interfaceMethods` and
+  `reflect.interfaceParents` raise for an interface name string on the VM, as
+  on the evaluator; pass the interface itself.
+- `catch (any e)` and `catch (?any e)` catch every error a plain `catch`
+  catches, including as a later clause; `FatalError` is still never caught.
+- Type and other static errors in imported modules are reported before the
+  program runs, as `file:line:col: message`, by `geblang run`, `geblang test`
+  and `geblang build`. Errors from lazily imported or cached modules name the
+  file.
+- When an imported module does not parse, `geblang check` reports only its
+  parse errors, without misleading follow-on errors in the importing file.
+- An interface can extend an interface brought in with
+  `from module import Name`, with or without an alias, on both runtimes.
+- `catch (Alias e)` matches an aliased from-imported error class or interface
+  on the VM.
+- An interface that extends an imported class is rejected on the VM and by
+  `geblang check` with `"Name" is not an interface`, as on the evaluator.
 
-## 1.47.0
-
-### Added
-
-- `geblang check` honours an `@allowUnusedImports` tag in a file's leading doc
-  block: unused-import warnings are not reported for that file, for imports
-  needed only to load a module. Other checks still run, and editors show the
-  same result.
-- An exported type alias whose target is a class, interface or enum can be
-  used as that type: `facade.Widget(...)` constructs the aliased class, static
-  methods and enum variants are reached through it, and `from facade import
-  Widget` binds the type. Aliases of other types stay type-only.
-
-### Changed
-
-- Typed lists, sets and dicts retain their concrete backing types across
-  covariant references and `any` aliases. Writes must satisfy that backing
-  type, including nested collection writes. Compatible concrete typed
-  boundaries reuse validated metadata instead of rescanning all elements;
-  explicitly dynamic `any` collections remain mixed-type and still scan at
-  dynamic-to-specific boundaries. A rejected call does not leave earlier
-  arguments newly constrained. Older bytecode caches are rebuilt.
-
-- Parameters, typed declarations and writes into typed lists, sets and dicts
-  now check a class, interface or enum by the module that declares it, as
-  `instanceof` and casts already did. A same-named type from another module
-  is rejected, so a `list<b.Named>` no longer accepts an object implementing
-  `a.Named`. A facade that re-exports a class as an empty subclass
-  (`export class Client extends inner.Client {}`) defines a separate type, and
-  objects created as `inner.Client` no longer pass where `Client` is declared;
-  re-export it with `export type Client = inner.Client;` instead.
-- When a value is rejected because its type only shares a name with the
-  expected one, the `TypeError` names both modules: `label expects
-  shipping.Address for parameter 'to', got billing.Address`.
-
-### Fixed
-
-- Const lambda parameters on the VM use the same shallow-copy/freeze rules as
-  named functions. Mutating such a parameter previously succeeded on the VM
-  while the evaluator rejected it.
-
-- Generic argument errors name the bound expected type, such as `int` or
-  `list<int>`, on both runtimes. Nested collection details identify the actual
-  offending element. A single generic-method mismatch reports `TypeError`
-  consistently instead of a VM-only overload error.
-
-- `==`, `!=`, `assertEquals`, `contains` and `indexOf` no longer crash the
-  process on values that contain themselves, such as an object whose field
-  points back to it or a list that holds itself. The same object is equal to
-  itself, cyclic values with the same shape are equal, and a class's own
-  `__eq` is still called.
-- A subclass of a class imported from another module is accepted where its
-  parent type is expected: by a parameter typed with the qualified parent
-  name (`func take(shapes.Node n)`) and by a field the parent class declares.
-  Both were rejected as type errors before the program ran.
-- `web.http.Request.form()` and `formValue()` now return the text fields of
-  a `multipart/form-data` body. They returned nothing, so `verifyCsrf`
-  rejected every upload form that sent its token as a `_csrf` field.
-- Certificates from `crypt.generateSelfSignedCert` and
-  `crypt.signCertificate` are valid from five minutes before issuance. They
-  started at the instant of issue, so a verifier with a slightly slower clock
-  rejected them as expired. A new `notBefore` option sets the start time.
-- An enum implementing an interface imported from another module now matches
-  that interface in parameters, typed collections and `instanceof`; it was
-  rejected on the default runtime and, under `--disable-vm`, matched any
-  same-named interface.
-- An enum is accepted where a parent of an interface it implements is
-  expected.
-- `geblang check` types `Color.Red` as `Color`, so assigning or passing an
-  enum variant where another type is expected is reported before the program
-  runs.
-
-Older releases (1.40.0 through 1.46.0) are archived: see the
+Older releases (1.44.0 through 1.47.1) are archived: see the
 [release notes archive](https://github.com/dwgebler/geblang/blob/main/docs/user/18-release-notes-archive.md).

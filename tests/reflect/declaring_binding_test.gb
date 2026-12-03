@@ -1,0 +1,56 @@
+/**
+ * @title A binding is not visible to its own initialiser's reflect lookup
+ * @summary reflect.function and reflect.class by name skip a top-level
+ * variable that is still being declared (or declared later), so the lookup
+ * finds the imported function or class of the same name.
+ */
+import test;
+import reflect;
+import declaring_binding_donor;
+
+func readLater(): string {
+    try {
+        return "${reflect.function("later")}";
+    } catch (Error e) {
+        return e.message;
+    }
+}
+
+any ov = reflect.function("ov");
+let Hc = reflect.class("Hc");
+let [pair, unused] = [reflect.function("ov"), 0];
+string beforeLater = readLater();
+any later = 1;
+any first = reflect.function("second");
+any second = 2;
+
+class DeclaringBindingTest extends test.Test {
+    @test
+    func initialiserSeesImport(): void {
+        this.assertEquals("<func ov>", "${ov}");
+        this.assertEquals(5, ov(5));
+        this.assertTrue(ov == declaring_binding_donor.ov);
+        this.assertEquals("<class Hc>", "${Hc}");
+        this.assertEquals("<func ov>", "${pair}");
+    }
+
+    @test
+    func declaredBindingWinsOnceSet(): void {
+        this.assertEquals("<func later>", beforeLater);
+        this.assertEquals("reflect.function \"later\" is int, not function", readLater());
+        this.assertTrue(reflect.function("ov") == ov);
+    }
+
+    @test
+    func unsetNameWithoutImportIsNull(): void {
+        this.assertNull(first);
+    }
+
+    @test
+    func localBeingDeclared(): void {
+        any inFn = reflect.function("inFn");
+        string name = "inFn";
+        this.assertEquals("<func inFn>", "${inFn}");
+        this.assertEquals("<func inFn>", "${reflect.function(name)}");
+    }
+}

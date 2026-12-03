@@ -311,17 +311,6 @@ func (vm *VM) OwnBridgedValue(value runtime.Value) runtime.Value {
 	return value
 }
 
-// bridgeIdentity compares a bridge wrapper by the callable it stands for, so `is` sees through module boundaries.
-func bridgeIdentity(value runtime.Value) runtime.Value {
-	if fn, ok := value.(runtime.Function); ok && fn.BridgeOrigin != nil {
-		switch fn.BridgeOrigin.(type) {
-		case runtime.BytecodeFunction, runtime.BytecodeClosure:
-			return fn.BridgeOrigin
-		}
-	}
-	return value
-}
-
 func sameBytecodeCallable(a, b runtime.Value) bool {
 	switch x := a.(type) {
 	case runtime.BytecodeFunction:

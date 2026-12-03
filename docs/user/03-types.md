@@ -1042,6 +1042,7 @@ ignores letter case for aliases, so `type String = decimal;` is rejected too.
 The program fails to compile, on both runtimes and in `geblang check`, with an
 error at the alias name:
 
+<!-- doctest:skip intentional compile error -->
 ```gb
 type string = decimal;
 # error: cannot use built-in type name "string" as a type alias name

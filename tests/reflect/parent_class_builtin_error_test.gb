@@ -1,0 +1,74 @@
+/**
+ * @title reflect.parentClass reaches the built-in error classes
+ * @summary A class extending a built-in error class reports that class as
+ * its parent, the built-in hierarchy continues up to Error, and the usual
+ * class reflection works on every class of the walk.
+ */
+import test;
+import reflect;
+import parent_class_builtin_error_donor as donor;
+from parent_class_builtin_error_donor import LibErr;
+
+class AppErr extends RuntimeError {
+    func hint(): string {
+        return "h";
+    }
+}
+
+class AppErr2 extends AppErr {
+}
+
+func chain(any cls): list<string> {
+    list<string> names = [];
+    any current = cls;
+    while (current != null) {
+        names.push(reflect.className(current));
+        current = reflect.parentClass(current);
+    }
+    return names;
+}
+
+class ParentClassBuiltinErrorTest extends test.Test {
+    @test
+    func directParent(): void {
+        this.assertTrue(reflect.parentClass(AppErr) == RuntimeError);
+        this.assertTrue(reflect.parentClass(AppErr) is RuntimeError);
+        this.assertTrue(reflect.parentClass(AppErr2) == AppErr);
+    }
+
+    @test
+    func builtinHierarchy(): void {
+        this.assertTrue(reflect.parentClass(RuntimeError) == Error);
+        this.assertTrue(reflect.parentClass(TimeoutError) == IOError);
+        this.assertNull(reflect.parentClass(Error));
+        this.assertNull(reflect.parentClass(FatalError));
+    }
+
+    @test
+    func walksToError(): void {
+        this.assertEquals(["AppErr2", "AppErr", "RuntimeError", "Error"], chain(AppErr2));
+        this.assertEquals(["LibErr2", "LibErr", "ValueError", "Error"], chain(donor.LibErr2));
+    }
+
+    @test
+    func otherModules(): void {
+        this.assertTrue(reflect.parentClass(LibErr) == ValueError);
+        this.assertTrue(donor.parentOfLibErr() == ValueError);
+    }
+
+    @test
+    func reflectionOnEveryClassOfTheWalk(): void {
+        list<string> methods = [];
+        any current = AppErr2;
+        while (current != null) {
+            for (name in reflect.methods(current)) {
+                methods.push(name as string);
+            }
+            this.assertEquals([], reflect.interfaces(current));
+            this.assertEquals([], reflect.fields(current, inherited: true));
+            this.assertEquals([], reflect.staticMethods(current));
+            current = reflect.parentClass(current);
+        }
+        this.assertEquals(["hint"], methods);
+    }
+}

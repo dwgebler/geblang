@@ -76,13 +76,13 @@ io.println(owner(reflect.parentClass(bnkids.Kid)));
 io.println(owner(reflect.parentClass(bnkids.GrandKid)));
 io.println(owner(reflect.parentClass(Leaf())));
 io.println(owner(reflect.parentClass(Root)));
-io.println(owner(reflect.parentClass(bnkids.Oops)));
+io.println([reflect.className(reflect.parentClass(bnkids.Oops)), reflect.parentClass(bnkids.Oops) == Error]);
 let h = json.parseAs("{\"item\": {\"tag\": \"z\"}, \"items\": [{\"tag\": \"m\"}]}", bnkids.Holder);
 io.println(h.item instanceof bnzeta.Widget);
 io.println(h.items[0] instanceof bnmid.Widget);
 io.println(h.item instanceof bnalpha.Widget);
 `)
-	want := "Base@bnmid\nKid@bnkids\nRoot@\nnull\nnull\ntrue\ntrue\nfalse\n"
+	want := "Base@bnmid\nKid@bnkids\nRoot@\nnull\n[\"Error\", true]\ntrue\ntrue\nfalse\n"
 	if ev != vm || ev != want {
 		t.Fatalf("parentClass/hydration mismatch:\n  evaluator: %q\n  vm:        %q\n  want:      %q", ev, vm, want)
 	}

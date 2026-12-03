@@ -1,0 +1,75 @@
+/**
+ * @title Enum docblocks and locations
+ * @summary reflect.doc, reflect.docs and reflect.location answer for an enum
+ *          as for a class, in the same module and across modules, and an
+ *          enum variant answers for its enum.
+ */
+import test;
+import reflect;
+import enum_doc_location_donor as donor;
+from enum_doc_location_donor import Signal, Status;
+
+/** Local modes. */
+enum Mode {
+    On,
+    Off
+}
+
+## Line-comment doc.
+enum Level: int {
+    Low = 1
+}
+
+enum Undocumented {
+    Only
+}
+
+class EnumDocLocationTest extends test.Test {
+    @test
+    func sameModuleEnums(): void {
+        this.assertEquals("Local modes.", reflect.doc(Mode));
+        this.assertEquals("Line-comment doc.", reflect.doc(Level));
+        this.assertNull(reflect.doc(Undocumented));
+        this.assertNull(reflect.docs(Undocumented));
+        this.assertEquals("Local modes.", reflect.docs(Mode)["summary"]);
+        let loc = reflect.location(Mode);
+        this.assertEquals(13, loc["line"]);
+        this.assertEquals(1, loc["column"]);
+        this.assertEquals(23, reflect.location(Undocumented)["line"]);
+    }
+
+    @test
+    func variantsAnswerForTheirEnum(): void {
+        this.assertEquals("Local modes.", reflect.doc(Mode.On));
+        this.assertEquals("Local modes.", reflect.docs(Mode.Off)["text"]);
+        this.assertEquals(reflect.location(Mode), reflect.location(Mode.Off));
+        any held = Level.Low;
+        this.assertEquals("Line-comment doc.", reflect.doc(held));
+        this.assertNull(reflect.doc(Undocumented.Only));
+    }
+
+    @test
+    func importedEnums(): void {
+        let docs = reflect.docs(Signal);
+        this.assertEquals("Traffic signals.", docs["summary"]);
+        this.assertEquals("Shared across modules.", docs["body"]);
+        this.assertEquals(reflect.doc(Signal), reflect.doc(donor.Signal));
+        this.assertEquals(reflect.doc(Signal), reflect.doc(Signal.Go(3)));
+        this.assertEquals(reflect.doc(Signal), donor.signalDocHere());
+        this.assertEquals("Backed status.", reflect.doc(Status.Ok));
+        this.assertNull(reflect.doc(donor.Plain));
+        let loc = reflect.location(Signal.Stop);
+        this.assertEquals("enum_doc_location_donor", loc["module"]);
+        this.assertEquals(9, loc["line"]);
+        this.assertEquals(8, loc["column"]);
+    }
+
+    @test
+    func unexportedEnumThroughAValue(): void {
+        any hidden = donor.secret();
+        this.assertEquals("Private enum.", reflect.doc(hidden));
+        let loc = reflect.location(hidden);
+        this.assertEquals("enum_doc_location_donor", loc["module"]);
+        this.assertEquals(24, loc["line"]);
+    }
+}

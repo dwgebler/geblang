@@ -1,0 +1,12 @@
+module entry_location_donor;
+import reflect;
+
+export class DonorBase {
+    func base(): int {
+        return 1;
+    }
+}
+
+export func moduleOf(any target): string {
+    return reflect.location(target)["module"];
+}

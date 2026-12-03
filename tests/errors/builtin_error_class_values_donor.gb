@@ -1,0 +1,28 @@
+module builtin_error_class_values_donor;
+import reflect;
+
+export class LibErr extends ValueError { }
+
+export func build(any cls, string message): any {
+    return cls(message);
+}
+
+export func buildNamed(any cls, string message): any {
+    return cls(message: message);
+}
+
+export func buildSpread(any cls, list<any> args): any {
+    return cls(...args);
+}
+
+export func pick(): any {
+    return TypeError;
+}
+
+export func isTypeError(any cls): bool {
+    return cls == TypeError;
+}
+
+export func byName(string name): any {
+    return reflect.class(name);
+}

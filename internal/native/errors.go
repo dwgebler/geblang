@@ -44,11 +44,6 @@ func StaticViaInstanceMessage(className, name string, field, write bool) string 
 	return fmt.Sprintf("%s.%s is a static field; %s it as %s.%s", className, name, verb, className, name)
 }
 
-// MagicCallNamedArgsError rejects named arguments bound for a __call or __callStatic hook, whose (name, args) signature cannot carry them.
-func MagicCallNamedArgsError(className, name, hook string) error {
-	return runtime.ClassifiedError{Class: "RuntimeError", Message: fmt.Sprintf("%s.%s is handled by %s, which does not accept named arguments", className, name, hook)}
-}
-
 // UnboundEnumReceiverError rejects a receiver-first enum method called without a variant of its enum first.
 func UnboundEnumReceiverError(enumName, method string, args []runtime.Value) error {
 	got := "no arguments"
@@ -87,7 +82,7 @@ func registerErrors(r *Registry) {
 		if len(args) != 1 {
 			return nil, fmt.Errorf("errors.message expects one argument")
 		}
-		err, ok := args[0].(runtime.Error)
+		err, ok := runtime.AsError(args[0])
 		if !ok {
 			return nil, fmt.Errorf("errors.message: argument must be an error, got %s", args[0].TypeName())
 		}
@@ -98,7 +93,7 @@ func registerErrors(r *Registry) {
 		if len(args) != 1 {
 			return nil, fmt.Errorf("errors.class expects one argument")
 		}
-		err, ok := args[0].(runtime.Error)
+		err, ok := runtime.AsError(args[0])
 		if !ok {
 			return nil, fmt.Errorf("errors.class: argument must be an error, got %s", args[0].TypeName())
 		}
@@ -109,7 +104,7 @@ func registerErrors(r *Registry) {
 		if len(args) != 2 {
 			return nil, fmt.Errorf("errors.is expects two arguments")
 		}
-		err, ok := args[0].(runtime.Error)
+		err, ok := runtime.AsError(args[0])
 		if !ok {
 			return nil, fmt.Errorf("errors.is: first argument must be an error, got %s", args[0].TypeName())
 		}
@@ -124,7 +119,7 @@ func registerErrors(r *Registry) {
 		if len(args) != 2 {
 			return nil, fmt.Errorf("errors.wrap expects two arguments")
 		}
-		err, ok := args[0].(runtime.Error)
+		err, ok := runtime.AsError(args[0])
 		if !ok {
 			return nil, fmt.Errorf("errors.wrap: first argument must be an error, got %s", args[0].TypeName())
 		}
@@ -136,14 +131,14 @@ func registerErrors(r *Registry) {
 		if err.Message != "" {
 			wrapped = msg.Value + ": " + err.Message
 		}
-		return runtime.Error{Class: err.Class, Message: wrapped}, nil
+		return runtime.WrapError(err, wrapped), nil
 	})
 
 	r.Register("errors", "stackTrace", func(args []runtime.Value) (runtime.Value, error) {
 		if len(args) != 1 {
 			return nil, fmt.Errorf("errors.stackTrace expects one argument")
 		}
-		err, ok := args[0].(runtime.Error)
+		err, ok := runtime.AsError(args[0])
 		if !ok {
 			return nil, fmt.Errorf("errors.stackTrace: argument must be an error, got %s", args[0].TypeName())
 		}
@@ -154,7 +149,7 @@ func registerErrors(r *Registry) {
 		if len(args) != 1 {
 			return nil, fmt.Errorf("errors.frames expects one argument")
 		}
-		err, ok := args[0].(runtime.Error)
+		err, ok := runtime.AsError(args[0])
 		if !ok {
 			return nil, fmt.Errorf("errors.frames: argument must be an error, got %s", args[0].TypeName())
 		}
@@ -165,7 +160,7 @@ func registerErrors(r *Registry) {
 		if len(args) != 1 {
 			return nil, fmt.Errorf("errors.hasStackTrace expects one argument")
 		}
-		err, ok := args[0].(runtime.Error)
+		err, ok := runtime.AsError(args[0])
 		if !ok {
 			return nil, fmt.Errorf("errors.hasStackTrace: argument must be an error, got %s", args[0].TypeName())
 		}
@@ -277,6 +272,25 @@ func ErrorStackTraceMethod(trace runtime.ErrorStackTrace, name string, args []ru
 	default:
 		return nil, fmt.Errorf("errors.StackTrace has no method %s", name)
 	}
+}
+
+// ErrorInstanceMethod runs a built-in error method on a user error-class instance that does not declare it.
+func ErrorInstanceMethod(instance *runtime.Instance, name string, args []runtime.Value) (runtime.Value, bool, error) {
+	if instance == nil || instance.Err == nil || !IsErrorMethod(name) {
+		return nil, false, nil
+	}
+	err, _ := runtime.AsError(instance)
+	value, callErr := ErrorMethod(err, name, args)
+	return value, true, callErr
+}
+
+// IsErrorMethod reports a method every error value has.
+func IsErrorMethod(name string) bool {
+	switch name {
+	case "getMessage", "getClass", "stackTrace", "frames", "hasStackTrace":
+		return true
+	}
+	return false
 }
 
 func ErrorMethod(err runtime.Error, name string, args []runtime.Value) (runtime.Value, error) {

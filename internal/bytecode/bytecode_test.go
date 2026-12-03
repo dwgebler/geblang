@@ -1966,7 +1966,7 @@ try {
 	if err := bytecode.NewVM(chunk, &out).Run(); err != nil {
 		t.Fatalf("run: %v", err)
 	}
-	if out.String() != "get:value\nset:value:7\ncall:make:2\nDynamic.make is handled by __callStatic, which does not accept named arguments\n" {
+	if out.String() != "get:value\nset:value:7\ncall:make:2\nDynamic.make is handled by __callStatic, which does not accept named arguments; declare __callStatic(string name, list<any> args, dict<string, any> named) to accept them\n" {
 		t.Fatalf("output: got %q", out.String())
 	}
 }

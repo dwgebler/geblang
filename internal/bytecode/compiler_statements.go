@@ -746,6 +746,7 @@ func (c *Compiler) compileFunctionWithPrologue(stmt *ast.FunctionStatement, name
 		c.scopes[len(c.scopes)-1][name] = b
 		scanner := newFreeVarSet(stmt.Parameters)
 		scanner.scanFunction(stmt.Parameters, stmt.Body)
+		c.captureReflectLocals(scanner)
 		scanner.free[name] = true
 		for free := range scanner.free {
 			if b, ok := c.resolveName(free); ok && b.kind == "local" {
@@ -999,7 +1000,7 @@ func (c *Compiler) compileTryStatement(stmt *ast.TryStatement) error {
 		typeIndex := int64(-1)
 		if catch.Type != nil {
 			typeIndex = int64(len(c.chunk.Constants))
-			c.chunk.Constants = append(c.chunk.Constants, runtime.String{Value: catch.Type.Name})
+			c.chunk.Constants = append(c.chunk.Constants, runtime.String{Value: c.qualifyFromImports(catch.Type).String()})
 		}
 		slot := int64(-1)
 		c.pushScope()
@@ -1045,6 +1046,27 @@ func (c *Compiler) compileTryStatement(stmt *ast.TryStatement) error {
 		}
 	}
 	return nil
+}
+
+// qualifyFromImports spells from-imported names by their declaring module so an alias matches at runtime.
+func (c *Compiler) qualifyFromImports(ref *ast.TypeRef) *ast.TypeRef {
+	out := cloneTypeRef(ref)
+	var walk func(*ast.TypeRef)
+	walk = func(r *ast.TypeRef) {
+		if r == nil {
+			return
+		}
+		if qual, ok := c.fromImports[r.Name]; ok && r.Operator == "" {
+			r.Name = qual
+		}
+		for _, arg := range r.Arguments {
+			walk(arg)
+		}
+		walk(r.Left)
+		walk(r.Right)
+	}
+	walk(out)
+	return out
 }
 
 // Keep the escaping error in a local: catches inside cleanup use pendingThrow too.

@@ -51,6 +51,10 @@ class ReflectStaticOverloadValueTest extends test.Test {
     func identity(): void {
         this.assertTrue(reflect.staticMethod(A, "s") is reflect.staticMethod(A, "s"));
         this.assertTrue(A.s is A.s);
-        this.assertFalse(A.s is reflect.staticMethod(A, "s"));
+        this.assertTrue(A.s is reflect.staticMethod(A, "s"));
+        this.assertTrue(A.s == reflect.staticMethod(A, "s"));
+        this.assertTrue(B.s is reflect.staticMethod(B, "s"));
+        this.assertTrue(B.s is A.s);
+        this.assertFalse(C.s is A.s);
     }
 }

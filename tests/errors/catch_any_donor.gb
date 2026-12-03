@@ -1,0 +1,11 @@
+module catch_any_donor;
+
+export class DonorError extends RuntimeError {}
+
+export func fail(): void {
+    throw DonorError("donor");
+}
+
+export func failValue(): void {
+    throw ValueError("donor value");
+}

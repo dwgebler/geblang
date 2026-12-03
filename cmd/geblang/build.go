@@ -203,6 +203,10 @@ func runBuild(args []string) {
 
 		p := parser.New(lexer.New(string(src)))
 		prog := p.ParseProgram()
+		if errs := p.Errors(); len(errs) > 0 && !isStdlib {
+			fmt.Fprintf(os.Stderr, "geblang build: %v\n", parseDiagnosticsError(check.ParseDiagnostics(absPath, errs)))
+			os.Exit(1)
+		}
 		if len(p.Errors()) == 0 {
 			// A bundle whose source cannot fold can never run, so a fold failure is a hard build error.
 			embeds, foldDiags := embedfold.Fold(prog, absPath, embedfold.Inline)

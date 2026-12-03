@@ -216,10 +216,11 @@ func DictKey(value runtime.Value) string {
 		return dictKeyPrefixDict + "{" + strings.Join(parts, ",") + "}"
 	case runtime.Range:
 		return dictKeyPrefixRange + value.Start.String() + ":" + value.End.String() + ":" + value.Step.String() + ":" + strconv.FormatBool(value.Exclusive)
-	case runtime.BytecodeFunction:
-		return fmt.Sprintf("bytecode-func:%s:%s:%d", value.Module, value.Name, value.Index)
-	case runtime.BytecodeClosure:
-		return fmt.Sprintf("bytecode-closure:%s:%d", value.Name, value.FunctionIndex)
+	case runtime.BytecodeFunction, runtime.BytecodeClosure, runtime.Function, runtime.OverloadedFunction, runtime.DecoratorTarget:
+		if key, ok := runtime.FunctionKey(value); ok {
+			return key
+		}
+		return fmt.Sprintf("%T:%p", value, &value)
 	case runtime.BytecodeClass:
 		return fmt.Sprintf("bytecode-class:%s:%s:%d", value.Module, value.Name, value.Index)
 	case runtime.NativeObject:

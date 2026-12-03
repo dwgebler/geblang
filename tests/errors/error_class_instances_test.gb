@@ -1,0 +1,260 @@
+/**
+ * @title Error class instances
+ * @summary A value of a user error class is an instance of that class: its
+ * methods, fields, interfaces, statics, magic methods and modifiers work
+ * before it is thrown, after it is caught, and across modules.
+ */
+import test;
+import errors;
+import json;
+import reflect;
+import error_class_instances_donor as donor;
+
+interface Hinted {
+    func hint(): string;
+
+    func loud(): string {
+        return this.hint().upper();
+    }
+}
+
+class MyErr extends RuntimeError implements Hinted {
+    int code = 3;
+
+    func hint(): string {
+        return "h:" + this.message + ":" + (this.code as string);
+    }
+
+    func pick(int x): string {
+        return "int";
+    }
+
+    func pick(string x): string {
+        return "string";
+    }
+
+    func scaled(int a, int b = 10): int {
+        return a * b * this.code;
+    }
+
+    func self(): MyErr {
+        return this;
+    }
+
+    static func make(): MyErr {
+        return MyErr("made");
+    }
+}
+
+class SubErr extends MyErr {
+    func hint(): string {
+        return "sub/" + parent.hint();
+    }
+}
+
+class Labelled extends ValueError {
+    string tag;
+    list<string> seen = [];
+
+    func Labelled(string tag) {
+        parent("label " + tag);
+        this.tag = tag;
+        this.seen.push(this.describe());
+    }
+
+    func describe(): string {
+        return this.message + "/" + this.tag;
+    }
+
+    func __string(): string {
+        return "<Labelled " + this.tag + ">";
+    }
+
+    func getMessage(): string {
+        return "custom " + this.message;
+    }
+}
+
+class SubLib extends donor.LibErr {
+    func code(): int {
+        return parent.code() * 2;
+    }
+}
+
+@immutable
+class FrozenErr extends RuntimeError {
+    int v = 1;
+}
+
+class Box<T> extends RuntimeError {
+    T payload;
+
+    func Box(T payload) {
+        parent("box");
+        this.payload = payload;
+    }
+
+    func get(): T {
+        return this.payload;
+    }
+}
+
+list<string> destroyed = [];
+
+class TrackedErr extends RuntimeError {
+    func ~TrackedErr() {
+        destroyed.push(this.message);
+    }
+}
+
+class ErrorClassInstancesTest extends test.Test {
+    @test
+    func ownMethodsAndThis(): void {
+        MyErr e = MyErr("x");
+        this.assertEquals("h:x:3", e.hint());
+        e.code = 9;
+        this.assertEquals("h:x:9", e.hint());
+        this.assertEquals("int string", e.pick(1) + " " + e.pick("s"));
+        this.assertEquals(540, e.scaled(2, 10 * 3));
+        this.assertEquals(54, e.scaled(b: 3, a: 2));
+        this.assertTrue(e.self() is e);
+        this.assertEquals("made", MyErr.make().message);
+    }
+
+    @test
+    func methodValues(): void {
+        MyErr e = MyErr("v");
+        let hint = e.hint;
+        this.assertEquals("h:v:3", hint());
+        this.assertEquals("h:v:3", reflect.method(e, "hint")());
+    }
+
+    @test
+    func interfacesAndInheritance(): void {
+        SubErr s = SubErr("y");
+        this.assertEquals("sub/h:y:3", s.hint());
+        this.assertEquals("SUB/H:Y:3", s.loud());
+        this.assertTrue(s instanceof Hinted);
+        this.assertTrue(s instanceof MyErr);
+        this.assertTrue(s instanceof RuntimeError);
+        this.assertTrue(s instanceof Error);
+        this.assertFalse(s instanceof ValueError);
+        this.assertEquals("SubErr", typeof(s));
+    }
+
+    @test
+    func constructorsAndMagicMethods(): void {
+        Labelled l = Labelled("t");
+        this.assertEquals(["label t/t"], l.seen);
+        this.assertEquals("<Labelled t>", l as string);
+        this.assertEquals("<Labelled t>", "${l}");
+        this.assertEquals("custom label t", l.getMessage());
+        this.assertEquals("Labelled", l.getClass());
+    }
+
+    @test
+    func caughtAndRethrown(): void {
+        try {
+            throw SubErr("thrown");
+        } catch (MyErr c) {
+            this.assertEquals("sub/h:thrown:3", c.hint());
+            this.assertEquals("thrown SubErr", c.getMessage() + " " + c.getClass());
+        }
+        try {
+            try {
+                throw SubErr("again");
+            } catch (MyErr c) {
+                c.code = 42;
+                throw c;
+            }
+        } catch (SubErr c2) {
+            this.assertEquals("sub/h:again:42", c2.hint());
+        }
+    }
+
+    @test
+    func importedErrorClasses(): void {
+        donor.LibErr l = donor.LibErr("lib");
+        this.assertEquals(7, l.code());
+        this.assertEquals("lib#7", l.describe());
+        this.assertEquals(10, l.bump().bump(step: 2).code());
+        this.assertEquals(10, donor.codeOf(l));
+        this.assertEquals(7, donor.LibErr.make("st").code());
+        SubLib sl = SubLib("sl");
+        this.assertEquals(14, sl.code());
+        this.assertEquals("sl#14", sl.describe());
+        this.assertEquals("h:far:3", donor.hintOf(MyErr("far")));
+    }
+
+    @test
+    func errorsThrownAcrossModules(): void {
+        try {
+            donor.fail("far");
+        } catch (donor.LibErr c) {
+            this.assertEquals("far#7", c.describe());
+        }
+        try {
+            donor.rethrowBumped(() => donor.fail("bumped"));
+        } catch (donor.LibErr c) {
+            this.assertTrue(c instanceof donor.Coded);
+            this.assertEquals(17, c.code());
+        }
+        try {
+            donor.rethrowBumped(func(): void { throw SubLib("sub"); });
+        } catch (SubLib c) {
+            this.assertEquals(34, c.code());
+        }
+    }
+
+    @test
+    func immutableErrorClasses(): void {
+        FrozenErr f = FrozenErr("fz");
+        this.assertThrows(() => { f.v = 2; }, "cannot modify frozen instance of FrozenErr");
+        this.assertEquals(1, f.v);
+    }
+
+    @test
+    func genericErrorClasses(): void {
+        let b = Box<int>(4);
+        this.assertEquals(4, b.get());
+        this.assertEquals({"T": "int"}, reflect.typeBindings(b));
+    }
+
+    @test
+    func destructors(): void {
+        let t = TrackedErr("gone");
+        del t;
+        this.assertEquals(["gone"], destroyed);
+    }
+
+    @test
+    func instanceNatives(): void {
+        MyErr e = MyErr("n");
+        this.assertEquals(3, reflect.getField(e, "code"));
+        reflect.setField(e, "code", 5);
+        this.assertEquals(5, e.code);
+        this.assertEquals(["code", "hint", "loud", "pick", "scaled", "self"], dir(e));
+        this.assertEquals("{\"code\":5}", json.stringify(e));
+    }
+
+    @test
+    func errorsWrapKeepsTheClass(): void {
+        MyErr e = MyErr("inner");
+        e.code = 8;
+        any wrapped = errors.wrap(e, "ctx");
+        this.assertEquals("ctx: inner", wrapped.message);
+        this.assertTrue(wrapped instanceof MyErr);
+        this.assertTrue(wrapped instanceof Hinted);
+        this.assertTrue(errors.is(wrapped, "RuntimeError"));
+        this.assertEquals("h:ctx: inner:8", wrapped.hint());
+        this.assertFalse(wrapped is e);
+        this.assertFalse(errors.hasStackTrace(wrapped));
+        any lib = errors.wrap(SubLib("s"), "outer");
+        this.assertEquals("outer: s#14", lib.describe());
+        try {
+            throw errors.wrap(donor.LibErr("x"), "w");
+        } catch (donor.LibErr c) {
+            this.assertEquals("w: x", c.message);
+        }
+    }
+}

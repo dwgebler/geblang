@@ -1,0 +1,107 @@
+/**
+ * @title Function value equality
+ * @summary Two function values are equal exactly when they are the same
+ * function: a named function, its reflected value, an imported function and
+ * an overload set compare equal however they were obtained, and they key
+ * dicts and sets consistently.
+ */
+import test;
+import reflect;
+import function_value_equality_donor as donor;
+from function_value_equality_donor import twice, Tool;
+
+func plain(int n): int {
+    return n;
+}
+
+func over(int n): int {
+    return n;
+}
+
+func over(string s): string {
+    return s;
+}
+
+class Maker {
+    static func make(): int {
+        return 1;
+    }
+
+    func run(): int {
+        return 2;
+    }
+}
+
+class SubMaker extends Maker {
+}
+
+class FunctionValueEqualityTest extends test.Test {
+    @test
+    func testNamedFunction(): void {
+        callable held = plain;
+        this.assertTrue(plain == plain);
+        this.assertTrue(held == plain);
+        this.assertFalse(held != plain);
+        this.assertTrue(reflect.function("plain") == plain);
+        this.assertTrue(reflect.function(plain) == plain);
+        string name = "plain";
+        this.assertTrue(reflect.function(name) == plain);
+        this.assertFalse(plain == over);
+    }
+
+    @test
+    func testOverloadSet(): void {
+        this.assertTrue(over == over);
+        this.assertTrue(reflect.function("over") == over);
+    }
+
+    @test
+    func testImported(): void {
+        this.assertTrue(twice == donor.twice);
+        this.assertTrue(reflect.function("donor.twice") == donor.twice);
+        this.assertTrue(reflect.function("twice") == twice);
+        this.assertTrue(donor.twiceValue() == twice);
+        this.assertTrue(donor.shape == donor.shape);
+        this.assertTrue(reflect.function("donor.shape") == donor.shape);
+    }
+
+    @test
+    func testStaticMethods(): void {
+        this.assertTrue(Maker.make == Maker.make);
+        this.assertTrue(SubMaker.make == Maker.make);
+        this.assertTrue(reflect.staticMethod(Maker, "make") == Maker.make);
+        this.assertTrue(reflect.staticMethod(Tool, "make") == Tool.make);
+    }
+
+    @test
+    func testDistinctCreations(): void {
+        Maker m = Maker();
+        this.assertFalse(m.run == m.run);
+        callable a = func(int x): int { return x; };
+        callable b = func(int x): int { return x; };
+        this.assertTrue(a == a);
+        this.assertFalse(a == b);
+        list<callable> made = [];
+        for (int i in [1, 2]) {
+            made.push(func(int x): int { return x + i; });
+        }
+        this.assertFalse(made[0] == made[1]);
+    }
+
+    @test
+    func testContainers(): void {
+        this.assertTrue([plain].contains(plain));
+        this.assertTrue(reflect.function("plain") in [plain]);
+        this.assertEquals(1, [plain, twice].indexOf(donor.twice));
+        set<any> s = {plain, reflect.function("plain"), twice, donor.twice, over, reflect.function("over")};
+        this.assertEquals(3, s.length());
+        this.assertTrue(reflect.function("plain") in s);
+        dict<any, string> d = {};
+        d[plain] = "p";
+        d[reflect.function("plain")] = "q";
+        d[twice] = "t";
+        this.assertEquals(2, d.length());
+        this.assertEquals("q", d[plain]);
+        this.assertEquals("t", d[donor.twice]);
+    }
+}

@@ -1,0 +1,22 @@
+module from_import_iface_parent_donor;
+
+export interface Shape {
+    func area(): int;
+
+    func describe(): string {
+        return "shape ${this.area()}";
+    }
+}
+
+export interface Box<T> {
+    func get(): T;
+}
+
+export interface Named {
+}
+
+export class Base {
+}
+
+export class Failure extends Error {
+}

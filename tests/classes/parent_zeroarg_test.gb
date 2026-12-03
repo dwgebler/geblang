@@ -2,8 +2,8 @@
  * @title Arguments to a nonexistent parent constructor are a loud error
  * @summary parent(args) to a base that declares no constructor is a caller
  * error; zero-arg parent() to such a base stays a silent no-op. A matching
- * constructor and a builtin error parent (implicit message constructor) are
- * unchanged.
+ * constructor is unchanged, and an error base without a constructor (built-in
+ * or user-declared) takes the optional message.
  */
 import test;
 
@@ -89,9 +89,7 @@ class ParentZeroArgTest extends test.Test {
     }
 
     @test
-    func userErrorBaseWithoutConstructorThrows(): void {
-        this.assertThrowsOf(func(): void {
-            let s = UserErrSub();
-        }, "RuntimeError", "UserErrBase constructor expects no arguments");
+    func userErrorBaseWithoutConstructorTakesTheMessage(): void {
+        this.assertThrowsOf(func(): void { throw UserErrSub(); }, UserErrSub, "msg");
     }
 }

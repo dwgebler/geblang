@@ -1,0 +1,103 @@
+/**
+ * @title Error instances reflect like other instances
+ * @summary reflect calls that accept an instance answer for an error value's
+ * class: user error classes, their subclasses, built-in errors, and errors
+ * from other modules.
+ */
+import test;
+import reflect;
+import error_instance_reflect_donor as donor;
+
+interface Hinted {
+    func hint(): string;
+}
+
+/** My error. */
+class MyErr extends RuntimeError implements Hinted {
+    int extra = 3;
+
+    func hint(): string {
+        return "h";
+    }
+
+    static func make(): MyErr {
+        return MyErr("m");
+    }
+}
+
+class MyErr2 extends MyErr {
+}
+
+class Plain extends TypeError {
+}
+
+class ErrorInstanceReflectTest extends test.Test {
+    @test
+    func parentOfUserErrors(): void {
+        this.assertEquals("MyErr", reflect.parent(MyErr2("x")));
+        this.assertEquals("RuntimeError", reflect.parent(MyErr("x")));
+        this.assertEquals("TypeError", reflect.parent(Plain("x")));
+        this.assertEquals("Error", reflect.parent(RuntimeError("x")));
+        this.assertNull(reflect.parent(Error("x")));
+    }
+
+    @test
+    func parentClassOfUserErrors(): void {
+        this.assertTrue(reflect.parentClass(MyErr2("x")) == MyErr);
+        this.assertTrue(reflect.parentClass(MyErr("x")) == RuntimeError);
+        this.assertTrue(reflect.parentClass(Plain("x")) == TypeError);
+        this.assertTrue(reflect.parentClass(ValueError("x")) == Error);
+        this.assertNull(reflect.parentClass(Error("x")));
+    }
+
+    @test
+    func classOfErrors(): void {
+        this.assertTrue(reflect.class(MyErr2("x")) == MyErr2);
+        this.assertTrue(reflect.class(ValueError("x")) == ValueError);
+        this.assertTrue(reflect.class(donor.make()) == donor.LibErr2);
+    }
+
+    @test
+    func structureOfErrors(): void {
+        any e = MyErr("x");
+        this.assertEquals(["hint"], reflect.methods(e));
+        this.assertEquals(["Hinted"], reflect.interfaces(e));
+        this.assertEquals(["make"], reflect.staticMethods(e));
+        this.assertEquals([], reflect.constructors(e));
+        this.assertEquals("extra", reflect.fields(e)[0]["name"]);
+        this.assertEquals("extra", reflect.fields(MyErr2("x"), inherited: true)[0]["name"]);
+        this.assertEquals("My error.", reflect.doc(e));
+        this.assertEquals("<func hint>", "${reflect.method(e, "hint")}");
+        this.assertEquals("<func make>", "${reflect.staticMethod(e, "make")}");
+        this.assertNotNull(reflect.location(e));
+        this.assertNull(reflect.location(RuntimeError("x")));
+        this.assertEquals([], reflect.methods(RuntimeError("x")));
+    }
+
+    @test
+    func caughtError(): void {
+        try {
+            throw MyErr2("thrown");
+        } catch (MyErr e) {
+            this.assertEquals("MyErr", reflect.parent(e));
+            this.assertTrue(reflect.class(e) == MyErr2);
+        }
+    }
+
+    @test
+    func errorsFromOtherModules(): void {
+        this.assertEquals("LibErr", reflect.parent(donor.make()));
+        this.assertTrue(reflect.parentClass(donor.make()) == donor.LibErr);
+        this.assertEquals(["code"], reflect.methods(donor.LibErr("z")));
+        this.assertEquals("A library error.", reflect.doc(donor.LibErr("z")));
+        this.assertEquals("MyErr", donor.parentOf(MyErr2("x")));
+        this.assertTrue(donor.parentClassOf(MyErr2("x")) == MyErr);
+        this.assertTrue(donor.parentClassOf(Plain("x")) == TypeError);
+    }
+
+    @test
+    func instancesStillRejectedWhereClassesAreRequired(): void {
+        this.assertThrows(() => reflect.isBuiltin(MyErr("x")));
+        this.assertThrows(() => reflect.decorators(MyErr("x")));
+    }
+}

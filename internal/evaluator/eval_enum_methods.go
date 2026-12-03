@@ -17,30 +17,42 @@ func callHasNamedArgument(call *ast.CallExpression) bool {
 	return false
 }
 
-// evalMagicCallArguments evaluates the arguments a __call/__callStatic hook receives, rejecting named ones (explicit or dict-spread).
-func (e *Evaluator) evalMagicCallArguments(call *ast.CallExpression, env *runtime.Environment, className, name, hook string) ([]runtime.Value, error) {
-	mayName := false
-	for _, arg := range call.Arguments {
-		if arg.Name != nil || arg.Spread {
-			mayName = true
-			break
-		}
-	}
-	if !mayName {
-		return e.evalCallArguments(call, env)
-	}
+// evalMagicCallArguments evaluates a call bound for a __call/__callStatic hook into the argument shape its declared overloads accept.
+func (e *Evaluator) evalMagicCallArguments(call *ast.CallExpression, env *runtime.Environment, className, name, hook string, hooks []runtime.Function) ([]runtime.Value, error) {
 	detailed, err := e.evalDetailedCallArguments(call, env)
 	if err != nil {
 		return nil, err
 	}
-	args := make([]runtime.Value, 0, len(detailed))
-	for _, arg := range detailed {
-		if arg.name != "" {
-			return nil, native.MagicCallNamedArgsError(className, name, hook)
-		}
-		args = append(args, arg.value)
+	args := make([]runtime.Value, len(detailed))
+	names := make([]string, len(detailed))
+	for i, arg := range detailed {
+		args[i], names[i] = arg.value, arg.name
 	}
-	return args, nil
+	return magicHookArgs(className, name, hook, hooks, args, names)
+}
+
+func magicHookArgs(className, name, hook string, hooks []runtime.Function, args []runtime.Value, names []string) ([]runtime.Value, error) {
+	overloads := make([][]string, len(hooks))
+	for i, fn := range hooks {
+		types := make([]string, len(fn.Parameters))
+		for j, param := range fn.Parameters {
+			if param.Type != nil && param.Type.Operator == "" {
+				types[j] = param.Type.Name
+			}
+		}
+		overloads[i] = types
+	}
+	return native.MagicCallHookArgs(className, name, hook, overloads, args, names)
+}
+
+// selectMagicHook picks the hook overload that accepts args; with no match it returns the first so the call reports the usual argument error.
+func selectMagicHook(hooks []runtime.Function, args []runtime.Value) runtime.Function {
+	if len(hooks) > 1 {
+		if selected, err := selectOverload(hooks[0].Name, hooks, args); err == nil {
+			return selected
+		}
+	}
+	return hooks[0]
 }
 
 // evalEnumNamedMethodCall binds named arguments against the enum method's declared parameters.

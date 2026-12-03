@@ -89,7 +89,6 @@ func (vm *VM) tailCall(instruction Instruction) (int, error) {
 	frame.tailRepeat++
 	frame.tailCallLine = int(instruction.Line)
 	frame.negateReturn = false
-	frame.isErrorClass = false
 	frame.isImmutableClass = false
 	frame.immutableFieldsToLock = nil
 	frame.lockInstance = nil
@@ -634,7 +633,6 @@ func (vm *VM) enterFunctionVMValue(instruction Instruction, ip int, function *Fu
 	frame.tailCallLine = 0
 	frame.negateReturn = false
 	frame.ownBridgedReturn = false
-	frame.isErrorClass = false
 	frame.isImmutableClass = false
 	frame.immutableFieldsToLock = nil
 	frame.lockInstance = nil
@@ -1225,7 +1223,6 @@ func (vm *VM) startFunctionWithValidation(instruction Instruction, ip int, funct
 	frame.tailCallLine = 0
 	frame.negateReturn = false
 	frame.ownBridgedReturn = false
-	frame.isErrorClass = false
 	frame.isImmutableClass = false
 	frame.immutableFieldsToLock = nil
 	frame.lockInstance = nil
@@ -3534,7 +3531,10 @@ func (vm *VM) ConstructClassFastNamed(index int64, args []runtime.Value, names [
 	}
 	classInfo := &vm.curMod.Chunk.Classes[index]
 	if len(classInfo.ConstructorIndices) == 0 {
-		if len(args) == 1 && len(names) == 1 && strings.EqualFold(names[0], "message") && vm.classExtendsBuiltinError(classInfo) {
+		if vm.classExtendsBuiltinError(classInfo) {
+			if err := runtime.ErrorMessageNames(classInfo.Name, names); err != nil {
+				return nil, err
+			}
 			return vm.ConstructClassFast(index, args, typeArgs)
 		}
 		if len(args) > 0 {
@@ -3702,7 +3702,13 @@ func (vm *VM) CallMethodAsNamed(className string, instance *runtime.Instance, na
 	if name == className {
 		indices, ok = classInfo.ConstructorIndices, len(classInfo.ConstructorIndices) > 0
 		if !ok {
-			return nil, fmt.Errorf("%s constructor does not accept named arguments", className)
+			if !vm.classExtendsBuiltinError(classInfo) {
+				return nil, fmt.Errorf("%s constructor does not accept named arguments", className)
+			}
+			if err := runtime.ErrorMessageNames(className, names); err != nil {
+				return nil, err
+			}
+			return vm.CallMethodAs(className, instance, name, args)
 		}
 	} else {
 		indices, ok = vm.lookupMethod(classInfo, name)
@@ -3758,6 +3764,27 @@ func (vm *VM) callInstanceMethodNamed(instruction Instruction, instance *runtime
 	return vm.CallMethod(instance, name, reordered)
 }
 
+// constructParentWithoutConstructor runs parent(args) into a class without its own constructor; an error class takes the optional message there as it does when constructed.
+func (vm *VM) constructParentWithoutConstructor(classInfo *ClassInfo, instance *runtime.Instance, args []runtime.Value) error {
+	var message runtime.String
+	var given bool
+	if vm.classExtendsBuiltinError(classInfo) {
+		var err error
+		if message, given, err = runtime.ErrorMessageArg(classInfo.Name, args); err != nil {
+			return err
+		}
+	} else if len(args) > 0 {
+		return fmt.Errorf("%s constructor expects no arguments", classInfo.Name)
+	}
+	if err := vm.constructAbove(classInfo, instance, 0, false); err != nil {
+		return err
+	}
+	if given {
+		instance.SetErrorMessage(message.Value)
+	}
+	return nil
+}
+
 func (vm *VM) CallMethodAs(className string, instance *runtime.Instance, name string, args []runtime.Value) (runtime.Value, error) {
 	classInfo, ok := vm.classInfo(className)
 	if !ok {
@@ -3774,10 +3801,7 @@ func (vm *VM) CallMethodAs(className string, instance *runtime.Instance, name st
 		if isConstructor {
 			indices = append([]int64(nil), classInfo.ConstructorIndices...)
 			if len(indices) == 0 {
-				if len(args) > 0 {
-					return nil, fmt.Errorf("%s constructor expects no arguments", className)
-				}
-				return runtime.Null{}, vm.constructAbove(&*classInfo, instance, 0, false)
+				return runtime.Null{}, vm.constructParentWithoutConstructor(classInfo, instance, args)
 			}
 		} else {
 			if result, handled, err := vm.callInterfaceDefaultLiterals(className, instance, name, args, literals); handled {
@@ -4092,7 +4116,10 @@ func (vm *VM) callStaticMethodAs(classIndex int64, name string, args []runtime.V
 			}
 		}
 		if fallback, ok := vm.lookupStaticMethod(&vm.chunk.Classes[classIndex], "__callStatic"); ok {
-			callArgs := []runtime.Value{runtime.String{Value: name}, &runtime.List{Elements: args}}
+			callArgs, err := vm.magicHookArgs(vm.moduleName, vm.chunk.Classes[classIndex].Name, label, name, "__callStatic", true, args, nil)
+			if err != nil {
+				return nil, err
+			}
 			functionIndex, err := vm.selectRuntimeFunction(Instruction{}, plainOverload("__callStatic"), fallback, callArgs, 0)
 			if err != nil {
 				return nil, err
@@ -4184,16 +4211,27 @@ func (vm *VM) CallStaticMethodNamed(classIndex int64, name string, args []runtim
 				return result, err
 			}
 		}
-		if native.HasNames(names) && len(vm.OverloadSignatures(classInfo.Name, "__callStatic", true)) > 0 {
-			return nil, native.MagicCallNamedArgsError(label, name, "__callStatic")
-		}
 		if fallback, ok := vm.lookupStaticMethod(classInfo, "__callStatic"); ok {
-			callArgs := []runtime.Value{runtime.String{Value: name}, &runtime.List{Elements: args}}
-			functionIndex, err := vm.selectRuntimeFunction(Instruction{}, plainOverload("__callStatic"), fallback, callArgs, 0)
+			callArgs, err := vm.magicHookArgs(vm.moduleName, classInfo.Name, label, name, "__callStatic", true, args, names)
 			if err != nil {
 				return nil, err
 			}
-			return vm.callStaticFunction(functionIndex, callArgs)
+			functionIndex, err := vm.selectRuntimeFunction(Instruction{}, plainOverload("__callStatic"), fallback, callArgs, 0)
+			if err == nil {
+				return vm.callStaticFunction(functionIndex, callArgs)
+			}
+			if module, parentClass, boundary := vm.crossModuleBoundary(classInfo); !boundary || vm.moduleLoader == nil || !vm.moduleLoader.MethodOverloadApplies(module, parentClass, "__callStatic", true, callArgs) {
+				return nil, err
+			}
+		}
+		if module, parentClass, boundary := vm.crossModuleBoundary(classInfo); boundary && vm.moduleLoader != nil && len(vm.OverloadSignatures(classInfo.Name, "__callStatic", true)) > 0 {
+			callArgs, err := vm.magicHookArgs(vm.moduleName, classInfo.Name, label, name, "__callStatic", true, args, names)
+			if err != nil {
+				return nil, err
+			}
+			if result, found, err := vm.moduleLoader.CallModuleStaticMethodByName(module, parentClass, "__callStatic", callArgs); found {
+				return result, err
+			}
 		}
 		return nil, fmt.Errorf("unknown static method %s.%s", label, name)
 	}
@@ -4606,7 +4644,7 @@ func shiftInstructionOperands(instruction *Instruction, instructionShift int, co
 		if len(instruction.Operands) > 0 {
 			instruction.Operands[0] += int64(constantShift)
 		}
-	case OpConstant, OpRuntimeError, OpMatchError, OpNativeCall, OpNativeCallNamed, OpNativeCallSpread, OpGetField, OpSetField, OpCallParentMethod, OpGetStaticValue, OpSetStaticValue, OpCallStaticMethod, OpCallStaticMethodSpread, OpMethodCall, OpMethodCallSpread, OpMethodCallNamed, OpCallSpread, OpConstructClassSpread, OpMakeError, OpImportModule, OpLoadModuleValue, OpCatch, OpDeferNativeCall, OpDeferNativeCallNamed, OpDeferMethodCall, OpDeferMethodCallNamed, OpDeferCallableCallNamed, OpDeferMethodCallSpread, OpDeferNativeCallSpread, OpDeferFuncCallSpread, OpDeferCallableCallSpread, OpTypeAssert, OpAddStringConst, OpAppendStringConst, OpAppendGlobalStringConst, OpAppendStringConstStmt, OpAppendGlobalStringConstStmt, OpBuildDictConstKeys, OpPrimMethod, OpLoadInterface, OpLoadTypeParam, OpPrimMethodGlobal, OpPrimMethodLocal, OpCallParentConstructorNamed, OpCallParentMethodNamed, OpPrint, OpDeferPrint, OpInstanceOfLocal, OpCallResolvedStatic, OpCallGuardedMethod, OpCallImported:
+	case OpConstant, OpRuntimeError, OpMatchError, OpNativeCall, OpNativeCallNamed, OpNativeCallSpread, OpGetField, OpSetField, OpCallParentMethod, OpGetStaticValue, OpSetStaticValue, OpCallStaticMethod, OpCallStaticMethodSpread, OpMethodCall, OpMethodCallSpread, OpMethodCallNamed, OpCallSpread, OpConstructClassSpread, OpMakeError, OpImportModule, OpLoadModuleValue, OpCatch, OpDeferNativeCall, OpDeferNativeCallNamed, OpDeferMethodCall, OpDeferMethodCallNamed, OpDeferCallableCallNamed, OpDeferMethodCallSpread, OpDeferNativeCallSpread, OpDeferFuncCallSpread, OpDeferCallableCallSpread, OpTypeAssert, OpAddStringConst, OpAppendStringConst, OpAppendGlobalStringConst, OpAppendStringConstStmt, OpAppendGlobalStringConstStmt, OpBuildDictConstKeys, OpPrimMethod, OpLoadInterface, OpLoadErrorClass, OpLoadTypeParam, OpPrimMethodGlobal, OpPrimMethodLocal, OpCallParentConstructor, OpCallParentConstructorNamed, OpCallParentMethodNamed, OpPrint, OpDeferPrint, OpInstanceOfLocal, OpCallResolvedStatic, OpCallGuardedMethod, OpCallImported:
 		for i := range instruction.Operands {
 			if isConstantOperand(instruction.Op, i) && instruction.Operands[i] >= 0 {
 				instruction.Operands[i] += int64(constantShift)
@@ -4643,7 +4681,11 @@ func isConstantOperand(op Op, index int) bool {
 		return index == 0 || index == 2
 	case OpInstanceOf:
 		return index == 0
-	case OpConstant, OpRuntimeError, OpMatchError, OpNativeCall, OpGetField, OpSetField, OpMethodCall, OpMakeError, OpDeferNativeCall, OpDeferMethodCall, OpAddStringConst, OpLoadModuleValue, OpLoadInterface, OpPrint, OpDeferPrint:
+	case OpMakeError:
+		return index == 0 || index >= 2
+	case OpCallParentConstructor:
+		return index >= 2
+	case OpConstant, OpRuntimeError, OpMatchError, OpNativeCall, OpGetField, OpSetField, OpMethodCall, OpDeferNativeCall, OpDeferMethodCall, OpAddStringConst, OpLoadModuleValue, OpLoadInterface, OpLoadErrorClass, OpPrint, OpDeferPrint:
 		return index == 0
 	case OpTypeAssert, OpLoadTypeParam:
 		return index <= 1

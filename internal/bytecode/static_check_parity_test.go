@@ -67,7 +67,7 @@ io.println(staticdonor.ok());
 	_, evErr := evaluator.NewWithArgsAndModulePaths(&evOut, nil, []string{dir}).Eval(parseStaticCheckProgram(t, source))
 	vmOut, vmErr := runModulesDirVM(t, dir, source)
 
-	want := "module staticdonor: line 3:22: takesInt expects int for parameter 'x', got string"
+	want := "module staticdonor: " + filepath.Join(dir, "staticdonor.gb") + ":3:22: takesInt expects int for parameter 'x', got string"
 	if vmErr == nil || !strings.Contains(vmErr.Error(), want) {
 		t.Fatalf("vm error: got %v, want it to contain %q", vmErr, want)
 	}

@@ -425,26 +425,6 @@ func (e *Evaluator) buildInterface(stmt *ast.InterfaceStatement, env *runtime.En
 	return iface, nil
 }
 
-func (e *Evaluator) getErrorSentinel(name string) *runtime.Class {
-	if cls, ok := e.errorSentinels[name]; ok {
-		return cls
-	}
-	var parent *runtime.Class
-	if pname := errorParent(name); pname != "" {
-		parent = e.getErrorSentinel(pname)
-	}
-	cls := &runtime.Class{
-		Name:          name,
-		Fields:        []runtime.Field{},
-		Methods:       map[string][]runtime.Function{},
-		StaticMethods: map[string][]runtime.Function{},
-		StaticValues:  map[string]runtime.Value{},
-		Parent:        parent,
-	}
-	e.errorSentinels[name] = cls
-	return cls
-}
-
 // ensureBuiltinTypes installs the builtin classes once; concurrent async tasks share this evaluator.
 func (e *Evaluator) ensureBuiltinTypes() error {
 	if e.builtinTypesReady.Load() {
@@ -584,7 +564,7 @@ func streamInterface(name string, methods []methodSpec) *runtime.Interface {
 }
 
 func (e *Evaluator) buildEnum(stmt *ast.EnumStatement, env *runtime.Environment) (*runtime.EnumDef, error) {
-	enum := &runtime.EnumDef{Name: stmt.Name.Value, Module: e.currentModule}
+	enum := &runtime.EnumDef{Name: stmt.Name.Value, Doc: stmt.Doc, DefLine: int64(stmt.Token.Line), DefColumn: int64(stmt.Token.Column), Module: e.currentModule}
 	if stmt.BackingType != nil {
 		enum.BackingType = stmt.BackingType.Name
 	}
@@ -854,7 +834,7 @@ func (e *Evaluator) buildClass(stmt *ast.ClassStatement, env *runtime.Environmen
 	}
 	if stmt.Extends != nil {
 		if isBuiltinErrorClass(stmt.Extends.Name) {
-			class.Parent = e.getErrorSentinel(stmt.Extends.Name)
+			class.Parent, _ = runtime.BuiltinErrorClass(stmt.Extends.Name)
 			e.errorClassParents[class.Name] = stmt.Extends.Name
 		} else {
 			parentValue, ok, err := e.resolveLinkedType(stmt.Extends, env)
@@ -1134,16 +1114,6 @@ func (e *Evaluator) resolveTypeValue(ref *ast.TypeRef, env *runtime.Environment)
 	return value, aliased, nil
 }
 
-// plainUserErrorChain reports whether no user class from class up to its built-in error declares a field or constructor.
-func plainUserErrorChain(class *runtime.Class) bool {
-	for c := class; c != nil && !isBuiltinErrorClass(c.Name); c = c.Parent {
-		if len(c.Fields) > 0 || len(c.Constructors) > 0 {
-			return false
-		}
-	}
-	return true
-}
-
 func isErrorDerived(class *runtime.Class) bool {
 	for c := class; c != nil; c = c.Parent {
 		if isBuiltinErrorClass(c.Name) {
@@ -1151,6 +1121,15 @@ func isErrorDerived(class *runtime.Class) bool {
 		}
 	}
 	return false
+}
+
+// newClassInstance starts an instance; one of a user error class carries its error state.
+func newClassInstance(class *runtime.Class) *runtime.Instance {
+	instance := &runtime.Instance{Class: class, Fields: map[string]runtime.Value{}}
+	if isErrorDerived(class) {
+		instance.Err = &runtime.Error{Class: class.Name, Parents: declaredErrorParents(class), Declared: true, Module: class.DefinitionModule}
+	}
+	return instance
 }
 
 func (e *Evaluator) instantiateClass(class *runtime.Class, args []runtime.Value) (runtime.Value, error) {
@@ -1161,23 +1140,10 @@ func (e *Evaluator) instantiateClassWithBindings(class *runtime.Class, args []ru
 	if reason, abstract := classAbstractnessReason(class); abstract {
 		return nil, thrownError{value: e.withTrace(runtime.Error{Class: "RuntimeError", Message: reason, Parents: []string{"RuntimeError", "Error"}})}
 	}
-	if isErrorDerived(class) {
-		if !plainUserErrorChain(class) {
-			return e.instantiateUserErrorClass(class, args)
-		}
-		if len(args) > 1 {
-			return nil, fmt.Errorf("%s expects zero or one argument", class.Name)
-		}
-		msg := ""
-		for _, arg := range args {
-			if s, ok := arg.(runtime.String); ok {
-				msg = s.Value
-				break
-			}
-		}
-		return runtime.Error{Class: class.Name, Message: msg, Parents: declaredErrorParents(class)}, nil
+	if runtime.IsBuiltinErrorClassValue(class) {
+		return newErrorValue(class.Name, args)
 	}
-	instance := &runtime.Instance{Class: class, Fields: map[string]runtime.Value{}}
+	instance := newClassInstance(class)
 	if len(bindings) > 0 {
 		instance.TypeBindings = make(map[string]string, len(bindings))
 		for k, v := range bindings {
@@ -1206,6 +1172,17 @@ func (e *Evaluator) instantiateClassWithBindings(class *runtime.Class, args []ru
 		if _, err := e.applyFunctionWithThis(constructor, args, instance); err != nil {
 			return nil, err
 		}
+	} else if instance.Err != nil {
+		message, given, err := runtime.ErrorMessageArg(class.Name, args)
+		if err != nil {
+			return nil, err
+		}
+		if err := e.constructInherited(instance, class.Parent); err != nil {
+			return nil, err
+		}
+		if given {
+			instance.SetErrorMessage(message.Value)
+		}
 	} else if len(args) != 0 {
 		return nil, fmt.Errorf("%s constructor expects no arguments", class.Name)
 	} else if err := e.constructInherited(instance, class.Parent); err != nil {
@@ -1226,48 +1203,34 @@ func (e *Evaluator) instantiateClassWithBindings(class *runtime.Class, args []ru
 	return instance, nil
 }
 
-// instantiateUserErrorClass runs the full constructor path for user-defined error
-// subclasses whose chain declares fields or a constructor. After construction, the
-// instance fields (minus the __parentMsg sentinel) are preserved in Error.Fields.
-func (e *Evaluator) instantiateUserErrorClass(class *runtime.Class, args []runtime.Value) (runtime.Value, error) {
-	instance := &runtime.Instance{Class: class, Fields: map[string]runtime.Value{}}
-	if err := e.initializeFields(instance, class); err != nil {
+// callPassesArguments reports whether a call passes any argument once its spreads are expanded.
+func (e *Evaluator) callPassesArguments(call *ast.CallExpression, env *runtime.Environment) (bool, error) {
+	spread := false
+	for _, arg := range call.Arguments {
+		spread = spread || arg.Spread
+	}
+	if !spread {
+		return len(call.Arguments) != 0, nil
+	}
+	detailed, err := e.evalDetailedCallArguments(call, env)
+	return len(detailed) != 0, err
+}
+
+// errorMessageCallArgs evaluates a call's arguments to an error class without its own constructor, which takes only the optional message.
+func (e *Evaluator) errorMessageCallArgs(class string, call *ast.CallExpression, env *runtime.Environment) ([]runtime.Value, error) {
+	detailed, err := e.evalDetailedCallArguments(call, env)
+	if err != nil {
 		return nil, err
 	}
-	if len(class.Constructors) > 0 {
-		constructor, err := selectOverload(class.Name, class.Constructors, args)
-		if err != nil {
-			return nil, err
-		}
-		if err := e.applyAutoParentConstructor(instance, constructor); err != nil {
-			return nil, err
-		}
-		if _, err := e.applyFunctionWithThis(constructor, args, instance); err != nil {
-			return nil, err
-		}
-	} else if len(args) > 1 {
-		return nil, fmt.Errorf("%s expects zero or one argument", class.Name)
-	} else if err := e.constructInherited(instance, class.Parent); err != nil {
+	args := make([]runtime.Value, len(detailed))
+	names := make([]string, len(detailed))
+	for i, arg := range detailed {
+		args[i], names[i] = arg.value, arg.name
+	}
+	if err := runtime.ErrorMessageNames(class, names); err != nil {
 		return nil, err
 	}
-	parentMsg, hasParentMsg := instance.Fields["__parentMsg"].(runtime.String)
-	delete(instance.Fields, "__parentMsg")
-	msg := ""
-	if hasParentMsg && (len(class.Constructors) > 0 || len(args) == 0) {
-		msg = parentMsg.Value
-	} else {
-		for _, arg := range args {
-			if s, ok := arg.(runtime.String); ok {
-				msg = s.Value
-				break
-			}
-		}
-	}
-	var fields map[string]runtime.Value
-	if len(instance.Fields) > 0 {
-		fields = instance.Fields
-	}
-	return runtime.Error{Class: class.Name, Message: msg, Fields: fields, Parents: declaredErrorParents(class)}, nil
+	return args, nil
 }
 
 // registerGlobalClass adds a class to the cross-module registry so
@@ -1288,6 +1251,39 @@ func (e *Evaluator) registerGlobalClass(class *runtime.Class) {
 	e.moduleClasses[key] = class
 }
 
+func (e *Evaluator) registerGlobalInterface(iface *runtime.Interface) {
+	if iface == nil || iface.Name == "" {
+		return
+	}
+	key := iface.Module + "." + iface.Name
+	if _, seen := e.moduleInterfaces[key]; !seen {
+		modules := append(e.interfaceModulesByName[iface.Name], iface.Module)
+		sort.Strings(modules)
+		ensureMap(&e.interfaceModulesByName)[iface.Name] = modules
+	}
+	ensureMap(&e.moduleInterfaces)[key] = iface
+}
+
+// bareInterface resolves an interface by bare name the way bareClass resolves a class.
+func (e *Evaluator) bareInterface(name string) (*runtime.Interface, bool) {
+	for cur := e; cur != nil; cur = cur.parent {
+		if modules := cur.interfaceModulesByName[name]; len(modules) > 0 {
+			iface, ok := cur.moduleInterfaces[modules[0]+"."+name]
+			return iface, ok
+		}
+	}
+	return nil, false
+}
+
+func (e *Evaluator) interfaceInModule(module, name string) (*runtime.Interface, bool) {
+	for cur := e; cur != nil; cur = cur.parent {
+		if iface, ok := cur.moduleInterfaces[module+"."+name]; ok {
+			return iface, true
+		}
+	}
+	return nil, false
+}
+
 // bareClass resolves a class by bare name: the entry script, then other modules in alphabetical order, matching the VM loader.
 func (e *Evaluator) bareClass(name string) (*runtime.Class, bool) {
 	for cur := e; cur != nil; cur = cur.parent {
@@ -1299,11 +1295,13 @@ func (e *Evaluator) bareClass(name string) (*runtime.Class, bool) {
 	return nil, false
 }
 
-func (e *Evaluator) registerTopLevelFunction(stmt ast.Statement, env *runtime.Environment) {
-	if exp, ok := stmt.(*ast.ExportStatement); ok {
-		stmt = exp.Statement
+// registerExportedFunction records a module's exported top-level functions for cross-module reflect.function name lookup.
+func (e *Evaluator) registerExportedFunction(stmt ast.Statement, env *runtime.Environment) {
+	exp, ok := stmt.(*ast.ExportStatement)
+	if !ok || e.currentModule == "" {
+		return
 	}
-	fnStmt, ok := stmt.(*ast.FunctionStatement)
+	fnStmt, ok := exp.Statement.(*ast.FunctionStatement)
 	if !ok || fnStmt.Name == nil {
 		return
 	}
@@ -1311,15 +1309,30 @@ func (e *Evaluator) registerTopLevelFunction(stmt ast.Statement, env *runtime.En
 	if !found {
 		return
 	}
-	switch v := value.(type) {
-	case runtime.Function:
-		e.globalFunctions[fnStmt.Name.Value] = v
-	case runtime.OverloadedFunction:
-		// Last-write-wins by bare name, mirroring globalClasses.
-		if n := len(v.Overloads); n > 0 {
-			e.globalFunctions[fnStmt.Name.Value] = v.Overloads[n-1]
+	switch value.(type) {
+	case runtime.Function, runtime.OverloadedFunction:
+		byModule := e.exportedFunctions[fnStmt.Name.Value]
+		if byModule == nil {
+			byModule = map[string]runtime.Value{}
+			e.exportedFunctions[fnStmt.Name.Value] = byModule
+		}
+		byModule[e.currentModule] = value
+	}
+}
+
+// bareExportedFunction resolves an exported function by bare name: when several modules export it, the alphabetically first module wins, matching the VM loader.
+func (e *Evaluator) bareExportedFunction(name string) (runtime.Value, bool) {
+	byModule := e.exportedFunctions[name]
+	first, found := "", false
+	for module := range byModule {
+		if !found || module < first {
+			first, found = module, true
 		}
 	}
+	if !found {
+		return nil, false
+	}
+	return byModule[first], true
 }
 
 // errorParentChain returns the parent class name list (immediate parent
@@ -1369,47 +1382,14 @@ func (e *Evaluator) instantiateClassFromCall(class *runtime.Class, call *ast.Cal
 	if reason, abstract := classAbstractnessReason(class); abstract {
 		return nil, thrownError{value: e.withTrace(runtime.Error{Class: "RuntimeError", Message: reason, Parents: []string{"RuntimeError", "Error"}})}
 	}
-	if isErrorDerived(class) {
-		if !plainUserErrorChain(class) {
-			if len(class.Constructors) == 0 && len(call.Arguments) == 1 && call.Arguments[0].Name != nil && strings.EqualFold(call.Arguments[0].Name.Value, "message") {
-				message, err := e.evalExpression(call.Arguments[0].Value, env)
-				if err != nil {
-					return nil, err
-				}
-				return e.instantiateUserErrorClass(class, []runtime.Value{message})
-			}
-			args, err := e.evalCallArguments(call, env)
-			if err != nil {
-				return nil, err
-			}
-			return e.instantiateUserErrorClass(class, args)
+	if isErrorDerived(class) && len(class.Constructors) == 0 {
+		args, err := e.errorMessageCallArgs(class.Name, call, env)
+		if err != nil {
+			return nil, err
 		}
-		for _, callArg := range call.Arguments {
-			if callArg.Spread {
-				args, err := e.evalCallArguments(call, env)
-				if err != nil {
-					return nil, err
-				}
-				return e.instantiateClassWithBindings(class, args, nil)
-			}
-		}
-		if len(call.Arguments) > 1 {
-			return nil, fmt.Errorf("%s expects zero or one argument", class.Name)
-		}
-		msg := ""
-		for _, callArg := range call.Arguments {
-			argVal, err := e.evalExpression(callArg.Value, env)
-			if err != nil {
-				return nil, err
-			}
-			if s, ok := argVal.(runtime.String); ok {
-				msg = s.Value
-				break
-			}
-		}
-		return runtime.Error{Class: class.Name, Message: msg, Parents: declaredErrorParents(class)}, nil
+		return e.instantiateClassWithBindings(class, args, nil)
 	}
-	instance := &runtime.Instance{Class: class, Fields: map[string]runtime.Value{}}
+	instance := newClassInstance(class)
 	// Pre-populate type bindings from the call site's explicit type arguments
 	// (e.g. `Repository<Dog>(...)`); failing that, fall back to the declared
 	// LHS annotation (e.g. `Box<int> b = Box(...)`). Either path takes
@@ -1462,7 +1442,9 @@ func (e *Evaluator) instantiateClassFromCall(class *runtime.Class, call *ast.Cal
 		return nil, err
 	}
 	if len(class.Constructors) == 0 {
-		if len(call.Arguments) != 0 {
+		if passes, err := e.callPassesArguments(call, env); err != nil {
+			return nil, err
+		} else if passes {
 			return nil, fmt.Errorf("%s constructor expects no arguments", class.Name)
 		}
 		if err := e.constructInherited(instance, class.Parent); err != nil {

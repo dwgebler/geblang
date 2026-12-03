@@ -1,0 +1,92 @@
+/**
+ * @title Spread arguments in parent constructor calls
+ * @summary parent(...) accepts list and dict spreads exactly as calling the
+ *          parent class by name does, including overloads, defaults, error
+ *          parents and a parent without a constructor.
+ */
+import test;
+
+class Point {
+    int x;
+    int y;
+    func Point(int x, int y = 5) { this.x = x; this.y = y; }
+}
+
+class FromList extends Point {
+    func FromList(list<any> args) { parent(...args); }
+}
+
+class FromDict extends Point {
+    func FromDict(dict<string, any> options) { parent(...options); }
+}
+
+class Shape {
+    string kind;
+    func Shape(int sides) { this.kind = "sides ${sides}"; }
+    func Shape(string name, bool filled = false) { this.kind = "${name} ${filled}"; }
+}
+
+class AnyShape extends Shape {
+    func AnyShape(dict<string, any> options) { parent(...options); }
+}
+
+class Plain {
+    int k = 1;
+}
+
+class PlainChild extends Plain {
+    func PlainChild(list<any> args) { parent(...args); }
+}
+
+class AppError extends Error {}
+
+class Forwarding extends AppError {
+    func Forwarding(list<any> args) { parent(...args); }
+}
+
+class ParentSpreadTest extends test.Test {
+    func attempt(callable make): string {
+        try {
+            return "${make()}";
+        } catch (Error e) {
+            return "raised: " + e.message;
+        }
+        return "";
+    }
+
+    @test
+    func listSpreadBindsPositionally(): void {
+        let p = FromList([1, 2]);
+        this.assertEquals([1, 2], [p.x, p.y]);
+        let q = FromList([7]);
+        this.assertEquals([7, 5], [q.x, q.y]);
+        this.assertEquals("raised: no matching overload for Point", this.attempt(func(): any { return FromList([]); }));
+    }
+
+    @test
+    func dictSpreadBindsByName(): void {
+        let p = FromDict({"y": 4, "x": 3});
+        this.assertEquals([3, 4], [p.x, p.y]);
+        let q = FromDict({"x": 3, "unused": 1});
+        this.assertEquals([3, 5], [q.x, q.y]);
+    }
+
+    @test
+    func dictSpreadSelectsAnOverload(): void {
+        this.assertEquals("sides 4", AnyShape({"sides": 4}).kind);
+        this.assertEquals("square true", AnyShape({"name": "square", "filled": true}).kind);
+    }
+
+    @test
+    func emptySpreadPassesNoArguments(): void {
+        this.assertEquals(1, PlainChild([]).k);
+        this.assertEquals("raised: Plain constructor expects no arguments", this.attempt(func(): any { return PlainChild([1]); }));
+    }
+
+    @test
+    func errorParentTakesTheMessage(): void {
+        this.assertEquals("forwarded", Forwarding(["forwarded"]).message);
+        this.assertEquals("", Forwarding([]).message);
+        this.assertEquals("raised: AppError message must be string", this.attempt(func(): any { return Forwarding([1]); }));
+    }
+}

@@ -675,13 +675,15 @@ func (c *Compiler) compileInterfaceStatement(stmt *ast.InterfaceStatement) error
 		}
 		iface.ParentArguments = append(iface.ParentArguments, parentArgs)
 		if _, ok := c.interfaces[strings.ToLower(parent.Name)]; !ok {
-			if !strings.Contains(parent.Name, ".") {
-				return fmt.Errorf("bytecode compiler parent interface %s is not declared", written.Name)
+			qualified, imported := c.fromImports[parent.Name]
+			if !imported {
+				if !strings.Contains(parent.Name, ".") {
+					return fmt.Errorf("bytecode compiler parent interface %s is not declared", written.Name)
+				}
+				// The VM resolves a foreign parent through the loader by module path, so store `module.path.Base`.
+				qualified = c.resolveQualifiedClassName(parent.Name)
 			}
-			// Canonicalize an import alias (as class implements does): the
-			// VM resolves a foreign parent through the loader by module path,
-			// so `extends alias.Base` must be stored as `module.path.Base`.
-			iface.Parents = append(iface.Parents, c.resolveQualifiedClassName(parent.Name))
+			iface.Parents = append(iface.Parents, qualified)
 			c.emitConstant(runtime.String{Value: written.Name}, written.Token.Line, written.Token.Column)
 			c.emitAt(OpCheckInterfaceParent, written.Token.Line, written.Token.Column, int64(index), int64(len(iface.Parents)-1))
 			continue
@@ -1094,7 +1096,7 @@ func (c *Compiler) declareEnum(stmt *ast.EnumStatement) int64 {
 	if index, ok := c.enums[key]; ok {
 		return index
 	}
-	enumDef := &runtime.EnumDef{Name: stmt.Name.Value}
+	enumDef := &runtime.EnumDef{Name: stmt.Name.Value, Doc: stmt.Doc, DefLine: int64(stmt.Token.Line), DefColumn: int64(stmt.Token.Column)}
 	if stmt.BackingType != nil {
 		enumDef.BackingType = stmt.BackingType.Name
 	}
@@ -1379,19 +1381,6 @@ func decoratorArgToken(expr ast.Expression) token.Token {
 		return e.Token
 	}
 	return token.Token{}
-}
-
-// plainUserErrorChain reports whether no class from classInfo up to its built-in error declares a field or constructor.
-func (c *Compiler) plainUserErrorChain(classInfo ClassInfo) bool {
-	for {
-		if len(classInfo.FieldNames) > 0 || len(classInfo.ConstructorIndices) > 0 {
-			return false
-		}
-		if classInfo.ParentIndex < 0 || int(classInfo.ParentIndex) >= len(c.chunk.Classes) {
-			return true
-		}
-		classInfo = c.chunk.Classes[classInfo.ParentIndex]
-	}
 }
 
 // foreignRootedChain reports whether classInfo's same-chunk chain ends at a parent from another module.

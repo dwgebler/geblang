@@ -1,0 +1,66 @@
+/**
+ * @title An error message must be a string
+ * @summary The optional message an error class without its own constructor
+ *          takes must be a string: any other value, including null, raises
+ *          `RuntimeError` (`G1 message must be string`) however the class is
+ *          called, before any inherited constructor runs.
+ */
+import test;
+
+class G1 extends Error {}
+
+class Fielded extends Error {
+    int code = 3;
+}
+
+class Ancestor extends Error {
+    static int runs = 0;
+    func Ancestor() {
+        Ancestor.runs += 1;
+        parent("from ancestor");
+    }
+}
+
+class Child extends Ancestor {
+    int extra = 1;
+}
+
+class ErrorMessageTypeTest extends test.Test {
+    func rejects(string className, callable make): void {
+        this.assertThrowsOf(make, "RuntimeError", "${className} message must be string");
+    }
+
+    @test
+    func everyCallShapeRejectsANonString(): void {
+        any five = 5;
+        any cls = G1;
+        this.rejects("G1", func(): void { G1(five); });
+        this.rejects("G1", func(): void { cls(five); });
+        this.rejects("G1", func(): void { G1(...[five]); });
+        this.rejects("G1", func(): void { cls(...{"message": five}); });
+        this.rejects("G1", func(): void { G1(message: five); });
+        this.rejects("G1", func(): void { cls(message: five); });
+        this.rejects("RuntimeError", func(): void { RuntimeError(five); });
+    }
+
+    @test
+    func nullAndCollectionsAreNotStrings(): void {
+        any nothing = null;
+        any items = ["a"];
+        this.rejects("G1", func(): void { G1(nothing); });
+        this.rejects("G1", func(): void { G1(items); });
+    }
+
+    @test
+    func chainsWithFieldsAndAncestorConstructors(): void {
+        any five = 5;
+        this.rejects("Fielded", func(): void { Fielded(five); });
+        this.rejects("Fielded", func(): void { Fielded(message: five); });
+        Ancestor.runs = 0;
+        this.rejects("Child", func(): void { Child(five); });
+        this.assertEquals(0, Ancestor.runs);
+        this.assertEquals("fine", Child("fine").message);
+        this.assertEquals("from ancestor", Child().message);
+        this.assertEquals(2, Ancestor.runs);
+    }
+}

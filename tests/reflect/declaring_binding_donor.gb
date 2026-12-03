@@ -1,0 +1,16 @@
+module declaring_binding_donor;
+
+export func ov(int a): int {
+    return a;
+}
+
+export func later(int a): int {
+    return a;
+}
+
+export func inFn(int a): int {
+    return a;
+}
+
+export class Hc {
+}

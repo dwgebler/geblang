@@ -1,0 +1,53 @@
+/**
+ * @title Catching imported errors by an imported interface
+ * @summary Catch clauses match by interface across modules: an interface
+ * declared in one module, error classes implementing it in another, and a
+ * subclass or catch site in a third, through qualified and from-imported names.
+ */
+import test;
+import catch_interface_iface_donor as ifaces;
+import catch_interface_error_donor as errs;
+from catch_interface_iface_donor import Coded;
+
+interface Local {
+    func local(): string;
+}
+
+class LocalError extends errs.CodedError implements Local {
+    func local(): string { return "l"; }
+}
+
+func classify(callable fn): string {
+    try {
+        fn();
+    } catch (ifaces.Retryable r) {
+        return "retryable ${r.attempts()}";
+    } catch (Local l) {
+        return "local ${l.local()} ${l instanceof Coded}";
+    } catch (Coded c) {
+        return "coded ${c.code()}";
+    } catch (Error e) {
+        return "error ${e.class}";
+    }
+    return "none";
+}
+
+class CatchInterfaceCrossModuleTest extends test.Test {
+    @test
+    func importedInterfaceMatchesImportedErrors(): void {
+        this.assertEquals("coded 7", classify(func(): void { throw errs.CodedError("a"); }));
+        this.assertEquals("retryable 3", classify(func(): void { errs.raiseRetry(); }));
+        this.assertEquals("error RuntimeError", classify(func(): void { throw RuntimeError("b"); }));
+    }
+
+    @test
+    func localSubclassOfImportedError(): void {
+        this.assertEquals("local l true", classify(func(): void { throw LocalError("c"); }));
+    }
+
+    @test
+    func donorCatchesLocalSubclass(): void {
+        this.assertEquals("donor caught 7", errs.catchCoded(func(): void { throw LocalError("d"); }));
+        this.assertThrows(func(): void { errs.catchCoded(func(): void { throw ValueError("e"); }); });
+    }
+}

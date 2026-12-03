@@ -1,0 +1,59 @@
+/**
+ * @title reflect.location names a declared entry module
+ * @summary A file that declares `module X;` reports X as the module of its
+ * own declarations in reflect.location, when run directly and from a built
+ * binary alike, whichever module asks; a script without a declaration
+ * reports "".
+ */
+module entry_location_probe;
+import test;
+import reflect;
+import entry_location_donor as donor;
+
+class Local extends donor.DonorBase {
+    func own(): int {
+        return 2;
+    }
+
+    static func make(): Local {
+        return Local();
+    }
+}
+
+interface Shaped {
+    func area(): int;
+}
+
+func plain(): int {
+    return 0;
+}
+
+class EntryLocationTest extends test.Test {
+    @test
+    func declarationsReportTheDeclaredModule(): void {
+        this.assertEquals("entry_location_probe", reflect.location(Local)["module"]);
+        this.assertEquals("entry_location_probe", reflect.location(Local())["module"]);
+        this.assertEquals("entry_location_probe", reflect.location(plain)["module"]);
+        this.assertEquals("entry_location_probe", reflect.location(Shaped)["module"]);
+        this.assertEquals("entry_location_probe", reflect.location(Local().own)["module"]);
+        this.assertEquals("entry_location_probe", reflect.location(Local.make)["module"]);
+        this.assertEquals("entry_location_probe", reflect.location(reflect.method(Local, "own"))["module"]);
+        this.assertEquals("entry_location_probe", reflect.location(func(): int { return 1; })["module"]);
+        this.assertEquals("entry_location_probe", reflect.location(Sibling)["module"]);
+        this.assertEquals(13, reflect.location(Local)["line"]);
+    }
+
+    @test
+    func inheritedAndImportedKeepTheirModule(): void {
+        this.assertEquals("entry_location_donor", reflect.location(Local().base)["module"]);
+        this.assertEquals("entry_location_donor", reflect.location(donor.DonorBase)["module"]);
+    }
+
+    @test
+    func anotherModuleSeesTheSameName(): void {
+        this.assertEquals("entry_location_probe", donor.moduleOf(Local));
+        this.assertEquals("entry_location_probe", donor.moduleOf(Local()));
+        this.assertEquals("entry_location_probe", donor.moduleOf(plain));
+        this.assertEquals("entry_location_probe", donor.moduleOf(Shaped));
+    }
+}

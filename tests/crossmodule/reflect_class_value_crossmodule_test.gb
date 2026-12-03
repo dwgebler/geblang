@@ -1,0 +1,59 @@
+/**
+ * @title reflect.class and reflect.module values across modules
+ * @summary A class reflect.class resolves from another module is that
+ *          module's class value, usable from either side, and a module from
+ *          reflect.module calls its exports like the import name does.
+ */
+import reflect;
+import test;
+import reflect_class_value_donor as donor;
+from reflect_class_value_donor import Widget;
+
+class Local {
+    int size;
+    func Local(int size) { this.size = size * 10; }
+}
+
+class ReflectClassValueCrossModuleTest extends test.Test {
+    @test
+    func importedClassIsTheClassValue(): void {
+        any qualified = reflect.class("donor.Widget");
+        this.assertTrue(qualified == donor.Widget);
+        this.assertEquals(2, qualified(size: 2).size);
+        this.assertEquals(40, qualified.large().size);
+        any named = reflect.class("Widget");
+        this.assertTrue(named == Widget);
+        this.assertEquals(3, named(3).size);
+        this.assertTrue(donor.isWidget(named(1)));
+        this.assertEquals("broken", reflect.class("donor.Broken")(...["broken"]).message);
+    }
+
+    @test
+    func passesClassValuesBetweenModules(): void {
+        any own = donor.ownClass();
+        this.assertTrue(own == donor.Widget);
+        this.assertEquals(1, own(1).size);
+        this.assertEquals(60, donor.build(reflect.class("Local")).size);
+        this.assertEquals(6, donor.build(reflect.class("donor.Widget")).size);
+    }
+
+    @test
+    func rejectsNonClassExports(): void {
+        try {
+            reflect.class("donor.Shade");
+            this.fail("expected RuntimeError");
+        } catch (RuntimeError e) {
+            this.assertEquals("reflect.class \"donor.Shade\" is Shade, not class", e.message);
+        }
+    }
+
+    @test
+    func callsExportsThroughAModuleValue(): void {
+        any m = reflect.module("donor");
+        this.assertEquals(2, m.add(1));
+        this.assertEquals(6, m.add(b: 5, a: 1));
+        this.assertEquals(4, m.add(...[2, 2]));
+        this.assertEquals(8, reflect.module("donor").add(...{"a": 7}));
+        this.assertEquals(9, m.Widget(size: 9).size);
+    }
+}

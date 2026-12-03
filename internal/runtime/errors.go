@@ -9,6 +9,8 @@ import (
 	"io"
 	"net"
 	"os"
+	"strings"
+	"sync"
 )
 
 // TypedError is implemented by Go errors that already know the
@@ -61,6 +63,133 @@ func IsBuiltinErrorClass(name string) bool {
 		}
 	}
 	return false
+}
+
+var builtinErrorClassValues = sync.OnceValue(func() map[string]*Class {
+	classes := make(map[string]*Class, len(builtinErrorClassNames))
+	var build func(name string) *Class
+	build = func(name string) *Class {
+		if class, ok := classes[name]; ok {
+			return class
+		}
+		class := &Class{Name: name, Fields: []Field{}, Methods: map[string][]Function{}, StaticMethods: map[string][]Function{}, StaticValues: map[string]Value{}}
+		if parent := BuiltinErrorParent(name); parent != "" {
+			class.Parent = build(parent)
+		}
+		classes[name] = class
+		return class
+	}
+	for _, name := range builtinErrorClassNames {
+		build(name)
+	}
+	return classes
+})
+
+// BuiltinErrorClass is the class value a built-in error class name refers to, shared by every module and both runtimes.
+func BuiltinErrorClass(name string) (*Class, bool) {
+	class, ok := builtinErrorClassValues()[name]
+	return class, ok
+}
+
+// AsError returns the error a value carries: an error value, or the error state of a user error-class instance.
+func AsError(v Value) (Error, bool) {
+	switch value := v.(type) {
+	case Error:
+		return value, true
+	case *Instance:
+		if value == nil || value.Err == nil {
+			return Error{}, false
+		}
+		err := *value.Err
+		if len(value.Fields) > 0 {
+			err.Fields = value.Fields
+		}
+		err.Object = value
+		return err, true
+	}
+	return Error{}, false
+}
+
+// ErrorObject is the value a thrown error is seen as once caught: its user error-class instance, carrying the throw's trace, or the error itself.
+func ErrorObject(err Error) Value {
+	if err.Object == nil {
+		return err
+	}
+	state := err
+	state.Object, state.Fields = nil, nil
+	err.Object.Err = &state
+	return err.Object
+}
+
+// WrapError is err under a new message, keeping its class, ancestry and fields but not its trace.
+func WrapError(err Error, message string) Value {
+	state := Error{Class: err.Class, Message: message, Parents: err.Parents, Declared: err.Declared, Module: err.Module}
+	if err.Object == nil {
+		state.Fields = err.Fields
+		return state
+	}
+	source := err.Object
+	wrapped := &Instance{Class: source.Class, Fields: make(map[string]Value, len(source.Fields)), TypeBindings: source.TypeBindings, Frozen: source.Frozen, ExtraTypeNames: source.ExtraTypeNames, Err: &state}
+	for name, value := range source.Fields {
+		wrapped.Fields[name] = value
+	}
+	for name := range source.LockedFields {
+		wrapped.LockField(name)
+	}
+	return wrapped
+}
+
+// ErrorMember reads the members every error has: class, name and message.
+func ErrorMember(err *Error, name string) (Value, bool) {
+	switch name {
+	case "class", "name":
+		return String{Value: err.Class}, true
+	case "message":
+		return String{Value: err.Message}, true
+	}
+	return nil, false
+}
+
+// SetErrorMessage records the message parent(msg) gives an error-class instance under construction.
+func (v *Instance) SetErrorMessage(message string) {
+	if v.Err == nil {
+		v.Err = &Error{Class: v.Class.Name}
+	}
+	v.Err.Message = message
+}
+
+// ReflectsErrorAsClass reports a reflect function that, given an error, answers for the error's class as it does for an instance's.
+func ReflectsErrorAsClass(fn string) bool {
+	switch fn {
+	case "class", "className", "parent", "parentClass", "methods", "fields", "interfaces", "staticMethods", "location", "method", "staticMethod", "constructors", "doc", "docs":
+		return true
+	}
+	return false
+}
+
+// ReflectedErrorClass is the error whose class fn answers for given v; an error-class instance binds reflect.method itself.
+func ReflectedErrorClass(fn string, v Value) (Error, bool) {
+	if !ReflectsErrorAsClass(fn) {
+		return Error{}, false
+	}
+	if _, instance := v.(*Instance); instance && fn == "method" {
+		return Error{}, false
+	}
+	return AsError(v)
+}
+
+// ReflectsInstanceAsClass reports a reflect function that answers for an instance's class; reflect.class and reflect.method keep the instance.
+func ReflectsInstanceAsClass(fn string) bool {
+	return fn != "class" && fn != "method" && ReflectsErrorAsClass(fn)
+}
+
+// IsBuiltinErrorClassValue reports whether class is a built-in error class value rather than a user class of the same name.
+func IsBuiltinErrorClassValue(class *Class) bool {
+	if class == nil {
+		return false
+	}
+	builtin, ok := BuiltinErrorClass(class.Name)
+	return ok && builtin == class
 }
 
 // BuiltinErrorParent is the one source of the built-in error hierarchy: the parent class of a built-in error class, or "" for Error, FatalError, and non-built-ins.
@@ -174,3 +303,28 @@ func CallRecovering(f func() (Value, error)) (value Value, err error) {
 
 // NamedArgsUnsupported is the one message both runtimes raise for named arguments to a callee that has no declared parameter names.
 const NamedArgsUnsupported = "named arguments are only supported for Geblang functions and methods"
+
+// ErrorMessageArg validates the optional message an error class without its own constructor takes; given is false when none was passed.
+func ErrorMessageArg(class string, args []Value) (message String, given bool, err error) {
+	if len(args) > 1 {
+		return String{}, false, fmt.Errorf("%s expects zero or one argument", class)
+	}
+	if len(args) == 0 {
+		return String{}, false, nil
+	}
+	message, ok := args[0].(String)
+	if !ok {
+		return String{}, false, fmt.Errorf("%s message must be string", class)
+	}
+	return message, true, nil
+}
+
+// ErrorMessageNames rejects any argument name other than message for an error class without its own constructor.
+func ErrorMessageNames(class string, names []string) error {
+	for _, name := range names {
+		if name != "" && !strings.EqualFold(name, "message") {
+			return fmt.Errorf("%s has no parameter %s", class, name)
+		}
+	}
+	return nil
+}

@@ -1,8 +1,11 @@
 package bytecode_test
 
 import (
+	"regexp"
 	"testing"
 )
+
+var tempModulePath = regexp.MustCompile(` /\S+/(\w+\.gb):`)
 
 func TestUncaughtImportTimeErrorTraces(t *testing.T) {
 	throwing := `module throwing;
@@ -33,11 +36,12 @@ init {
 		{"ImportInsideFunction", map[string]string{"throwing": throwing}, "func load(): void {\n    import throwing;\n}\nload();\n",
 			"uncaught ValueError: module boom\n  at boom (line 3)\n  at <module throwing> (line 5)\n  at load (line 2)\n  at <top level> (line 4)"},
 		{"StaticRejection", map[string]string{"direct": "module direct;\nthrow ValueError(\"x\");\n"}, "import direct;\n",
-			"uncaught RuntimeError: module direct: line 2:1: free-standing top-level statement is not allowed in a module file; wrap imperative setup in an init { ... } block\n  at <top level> (line 1)"},
+			"uncaught RuntimeError: module direct: direct.gb:2:1: free-standing top-level statement is not allowed in a module file; wrap imperative setup in an init { ... } block\n  at <top level> (line 1)"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			ev, vm := uncaughtOnBothBackendsModulesDir(t, tc.modules, tc.main)
+			ev, vm = tempModulePath.ReplaceAllString(ev, " $1:"), tempModulePath.ReplaceAllString(vm, " $1:")
 			if ev != vm || vm != tc.want {
 				t.Fatalf("evaluator:\n%s\nvm:\n%s\nwant:\n%s", ev, vm, tc.want)
 			}

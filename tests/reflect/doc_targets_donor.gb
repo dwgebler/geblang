@@ -1,0 +1,28 @@
+module doc_targets_donor;
+import reflect;
+
+/** Donor interface. */
+export interface Shape {
+    /** Area of the shape. */
+    func area(): int;
+}
+
+/** Donor class. */
+export class Square implements Shape {
+    func area(): int {
+        return 4;
+    }
+}
+
+/** Donor function. */
+export func helper(): int {
+    return 1;
+}
+
+export func ownDocs(): list<any> {
+    return [reflect.doc(Shape), reflect.doc(Square), reflect.doc(helper), reflect.interfaceMethods(Shape)[0]["doc"]];
+}
+
+export func docOf(any target): any {
+    return reflect.doc(target);
+}

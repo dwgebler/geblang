@@ -145,7 +145,9 @@ lazy evaluation or runtime-constructed sequences.
 
 Two eager integer-range builtins exist. `range(int start, int end)` (or
 `range(int start, int end, int step)`) builds an
-*inclusive* list (`range(0, 3)` is `[0, 1, 2, 3]`). `zrange` is the *exclusive*,
+*inclusive* list (`range(0, 3)` is `[0, 1, 2, 3]`), and the one-arg form
+`range(n)` is `range(0, n)` (`range(3)` is `[0, 1, 2, 3]`, `range(-2)` is
+`[0, -1, -2]`). `zrange` is the *exclusive*,
 Python-style counterpart: `zrange(0, 3)` is `[0, 1, 2]`, and the one-arg form
 `zrange(n)` ranges from 0 (`zrange(5)` is `[0, 1, 2, 3, 4]`). Both accept an
 optional step and infer a negative step when `start > end`. The `a..b` and

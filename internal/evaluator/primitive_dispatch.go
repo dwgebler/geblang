@@ -39,8 +39,12 @@ func (e *Evaluator) evalMethodCall(receiver runtime.Value, name string, args []r
 			}
 			return e.applyFunction(method, args)
 		}
-		if method, ok := lookupStaticMethod(class, "__callStatic"); ok {
-			return e.applyFunction(method, []runtime.Value{runtime.String{Value: name}, &runtime.List{Elements: args}})
+		if hooks := lookupStaticMethodOverloads(class, "__callStatic"); len(hooks) > 0 {
+			hookArgs, err := magicHookArgs(class.Name, name, "__callStatic", hooks, args, nil)
+			if err != nil {
+				return nil, err
+			}
+			return e.applyFunction(selectMagicHook(hooks, hookArgs), hookArgs)
 		}
 		return nil, fmt.Errorf("unknown static method %s.%s", class.Name, name)
 	}
@@ -53,8 +57,15 @@ func (e *Evaluator) evalMethodCall(receiver runtime.Value, name string, args []r
 			}
 			return e.applyFunctionWithThis(method, args, instance)
 		}
-		if method, ok := lookupMethod(instance.Class, "__call"); ok {
-			return e.applyFunctionWithThis(method, []runtime.Value{runtime.String{Value: name}, &runtime.List{Elements: args}}, instance)
+		if value, handled, err := native.ErrorInstanceMethod(instance, name, args); handled {
+			return value, err
+		}
+		if hooks := lookupMethodOverloads(instance.Class, "__call"); len(hooks) > 0 {
+			hookArgs, err := magicHookArgs(instance.Class.Name, name, "__call", hooks, args, nil)
+			if err != nil {
+				return nil, err
+			}
+			return e.applyFunctionWithThis(selectMagicHook(hooks, hookArgs), hookArgs, instance)
 		}
 		if err := staticViaInstanceError(instance.Class, name, false); err != nil {
 			return nil, err

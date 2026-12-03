@@ -680,8 +680,19 @@ func (vm *VM) dispatchMethodCall(instruction Instruction, ip int, callTypeArgs [
 			if err != nil {
 				var notFound *runtime.MethodNotFoundError
 				if errors.As(err, &notFound) {
+					if value, handled, merr := native.ErrorInstanceMethod(instance, nameValue.Value, args); handled {
+						if merr != nil {
+							return 0, vm.callPropagate(instruction, merr)
+						}
+						vm.push(value)
+						return ip, nil
+					}
 					if vm.hasForeignMagic(instance, "__call") {
-						return vm.callForeignMagic(instruction, ip, instance, "__call", []runtime.Value{runtime.String{Value: nameValue.Value}, &runtime.List{Elements: args}}, nil)
+						hookArgs, herr := vm.magicHookArgs(instance.Class.Module, instance.Class.Name, instance.Class.Name, nameValue.Value, "__call", false, args, nil)
+						if herr != nil {
+							return vm.propagateModuleError(instruction, ip, herr)
+						}
+						return vm.callForeignMagic(instruction, ip, instance, "__call", hookArgs, nil)
 					}
 					return vm.throwTyped(instruction, ip, "RuntimeError", vm.missingMemberMessage(instance, nameValue.Value, fmt.Sprintf("unknown method %s.%s", notFound.Class, notFound.Method), false))
 				}
@@ -733,15 +744,22 @@ func (vm *VM) dispatchMethodCall(instruction Instruction, ip int, callTypeArgs [
 				}
 			}
 			if fallbackIndices, ok := vm.lookupMethodLower(classInfo, "__call"); ok {
-				functionIndex, err := vm.selectRuntimeFunction(instruction, plainOverload("__call"), fallbackIndices, []runtime.Value{runtime.String{Value: nameValue.Value}, &runtime.List{Elements: args}}, 1)
-				if err != nil {
-					return 0, err
+				plain := []runtime.Value{runtime.String{Value: nameValue.Value}, &runtime.List{Elements: args}}
+				if functionIndex, serr := vm.selectRuntimeFunction(instruction, plainOverload("__call"), fallbackIndices, plain, 1); serr == nil {
+					return vm.startPrevalidatedFunction(instruction, ip, &vm.curMod.Chunk.Functions[functionIndex], append([]runtime.Value{instance}, plain...), nil)
 				}
-				callArgs := []runtime.Value{instance, runtime.String{Value: nameValue.Value}, &runtime.List{Elements: args}}
-				return vm.startPrevalidatedFunction(instruction, ip, &vm.curMod.Chunk.Functions[functionIndex], callArgs, nil)
+				hookArgs, herr := vm.magicHookArgs(vm.moduleName, classInfo.Name, instance.Class.Name, nameValue.Value, "__call", false, args, nil)
+				if herr != nil {
+					return vm.propagateModuleError(instruction, ip, herr)
+				}
+				return vm.callLocalMagic(instruction, ip, classInfo, instance, hookArgs)
 			}
 			if vm.inheritsAcrossModules(classInfo) && vm.hasForeignMagic(instance, "__call") {
-				return vm.callForeignMagic(instruction, ip, instance, "__call", []runtime.Value{runtime.String{Value: nameValue.Value}, &runtime.List{Elements: args}}, nil)
+				hookArgs, herr := vm.magicHookArgs(vm.moduleName, classInfo.Name, instance.Class.Name, nameValue.Value, "__call", false, args, nil)
+				if herr != nil {
+					return vm.propagateModuleError(instruction, ip, herr)
+				}
+				return vm.callForeignMagic(instruction, ip, instance, "__call", hookArgs, nil)
 			}
 			return vm.throwTyped(instruction, ip, "RuntimeError", vm.missingMemberMessage(instance, nameValue.Value, fmt.Sprintf("unknown method %s.%s", instance.Class.Name, nameValue.Value), false))
 		}
@@ -996,7 +1014,7 @@ func (vm *VM) dispatchMethodCall(instruction Instruction, ip int, callTypeArgs [
 					return 0, vm.callPropagate(instruction, err)
 				}
 			}
-			return 0, vm.runtimeError(instruction, "module %s has no export %s", module.Name, nameValue.Value)
+			return 0, vm.runtimeError(instruction, "module %s has no export %s", moduleLabel(module), nameValue.Value)
 		}
 		if function, ok := value.(runtime.BytecodeFunction); ok {
 			function = vm.bindCallTypeArgs(function, callTypeArgs)
@@ -1069,6 +1087,12 @@ func (vm *VM) dispatchMethodCall(instruction Instruction, ip int, callTypeArgs [
 			return ip, nil
 		}
 		return 0, vm.runtimeError(instruction, "%s.%s is not callable", module.Name, nameValue.Value)
+	}
+	if class, ok := receiver.(*runtime.Class); ok && runtime.IsBuiltinErrorClassValue(class) {
+		if nameValue.Value != "__invoke" {
+			return vm.throwTyped(instruction, ip, "RuntimeError", fmt.Sprintf("unknown static method %s.%s", class.Name, nameValue.Value))
+		}
+		return vm.pushBuiltinError(instruction, ip, class.Name, args, nil)
 	}
 	if function, ok := receiver.(runtime.BytecodeFunction); ok {
 		function = vm.bindCallTypeArgs(function, callTypeArgs)
@@ -1639,6 +1663,10 @@ func bindCatalogNamedArgs(receiver runtime.Value, method string, args []runtime.
 }
 
 func (vm *VM) dispatchNamedCall(instruction Instruction, ip int, receiver runtime.Value, methodName string, args []runtime.Value, names []string) (int, error) {
+	if class, ok := receiver.(*runtime.Class); ok && methodName == "__invoke" && runtime.IsBuiltinErrorClassValue(class) {
+		vm.pendingCallTypeArgs = nil
+		return vm.pushBuiltinError(instruction, ip, class.Name, args, names)
+	}
 	if _, isNull := receiver.(runtime.Null); isNull && methodName != "__invoke" {
 		vm.pendingCallTypeArgs = nil
 		return vm.throwTyped(instruction, ip, "RuntimeError", native.NullReceiverError(methodName).Error())
@@ -1787,7 +1815,7 @@ func (vm *VM) dispatchNamedCall(instruction Instruction, ip int, receiver runtim
 	if module, ok := receiver.(*runtime.Module); ok {
 		value, found := module.Exports[methodName]
 		if !found {
-			return 0, vm.runtimeError(instruction, "module %s has no export %s", module.Name, methodName)
+			return 0, vm.runtimeError(instruction, "module %s has no export %s", moduleLabel(module), methodName)
 		}
 		if function, ok := value.(runtime.BytecodeFunction); ok {
 			if vm.moduleLoader == nil {
@@ -1825,6 +1853,14 @@ func (vm *VM) dispatchNamedCall(instruction Instruction, ip int, receiver runtim
 	}
 	if class, ok := receiver.(runtime.BytecodeClass); ok && methodName == "__invoke" && class.Module != vm.moduleName && vm.moduleLoader != nil {
 		return vm.dispatchCrossModuleNamedConstruct(instruction, ip, class, args, names, callTypeArgs)
+	}
+	if class, ok := receiver.(runtime.BytecodeClass); ok && methodName == "__invoke" && (class.Module == vm.moduleName || vm.moduleLoader == nil) {
+		result, err := vm.ConstructClassFastNamed(class.Index, args, names, callTypeArgs)
+		if err != nil {
+			return vm.propagateModuleError(instruction, ip, err)
+		}
+		vm.push(result)
+		return ip, nil
 	}
 	if class, ok := receiver.(runtime.BytecodeClass); ok && methodName != "__invoke" {
 		var result runtime.Value
@@ -1924,7 +1960,11 @@ func (vm *VM) dispatchNamedCall(instruction Instruction, ip int, receiver runtim
 		if cerr != nil {
 			var notFound *runtime.MethodNotFoundError
 			if errors.As(cerr, &notFound) && native.HasNames(names) && vm.hasForeignMagic(instance, "__call") {
-				return vm.throwTyped(instruction, ip, "RuntimeError", native.MagicCallNamedArgsError(instance.Class.Name, methodName, "__call").Error())
+				hookArgs, herr := vm.magicHookArgs(instance.Class.Module, instance.Class.Name, instance.Class.Name, methodName, "__call", false, args, names)
+				if herr != nil {
+					return vm.propagateModuleError(instruction, ip, herr)
+				}
+				return vm.callForeignMagic(instruction, ip, instance, "__call", hookArgs, nil)
 			}
 			return vm.propagateModuleError(instruction, ip, cerr)
 		}
@@ -1957,8 +1997,19 @@ func (vm *VM) dispatchNamedCall(instruction Instruction, ip int, receiver runtim
 				}
 			}
 		}
+		if value, handled, merr := native.ErrorInstanceMethod(instance, methodName, args); handled && !native.HasNames(names) {
+			if merr != nil {
+				return 0, vm.callPropagate(instruction, merr)
+			}
+			vm.push(value)
+			return ip, nil
+		}
 		if native.HasNames(names) && len(vm.OverloadSignatures(classInfo.Name, "__call", false)) > 0 {
-			return vm.throwTyped(instruction, ip, "RuntimeError", native.MagicCallNamedArgsError(instance.Class.Name, methodName, "__call").Error())
+			hookArgs, herr := vm.magicHookArgs(vm.moduleName, classInfo.Name, instance.Class.Name, methodName, "__call", false, args, names)
+			if herr != nil {
+				return vm.propagateModuleError(instruction, ip, herr)
+			}
+			return vm.callLocalMagic(instruction, ip, classInfo, instance, hookArgs)
 		}
 		return vm.throwTyped(instruction, ip, "RuntimeError", vm.missingMemberMessage(instance, methodName, fmt.Sprintf("unknown method %s.%s", instance.Class.Name, methodName), false))
 	}
@@ -2012,6 +2063,9 @@ func (vm *VM) dispatchNamedCall(instruction Instruction, ip int, receiver runtim
 }
 
 func (vm *VM) callBuiltinParentMethod(classInfo *ClassInfo, instance *runtime.Instance, name string, args []runtime.Value) (runtime.Value, bool, error) {
+	if value, handled, err := native.ErrorInstanceMethod(instance, name, args); handled {
+		return value, true, err
+	}
 	if !isBuiltinTestMethod(name) || !vm.hasTestAncestor(classInfo) {
 		return nil, false, nil
 	}

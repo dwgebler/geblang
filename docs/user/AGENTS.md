@@ -180,7 +180,7 @@ set<int>          s  = {1, 2, 3};      # brace literal w/o ':' is a set
 for (i in 1..5) {}     # inclusive: 1,2,3,4,5
 for (i in 0..<10) {}     # exclusive end
 let xs = (1..5).toList();
-range(1, 9, 2);           # builtin -> [1, 3, 5, 7, 9] (inclusive)
+range(1, 9, 2);           # builtin -> [1, 3, 5, 7, 9] (inclusive); range(n) is range(0, n)
 zrange(0, 5);             # exclusive, Python-style -> [0,1,2,3,4]; zrange(n) from 0
 r.length;
 r.first;

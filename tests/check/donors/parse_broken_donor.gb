@@ -1,0 +1,3 @@
+module parse_broken_donor;
+
+export func answer(): int { return 1 +; }

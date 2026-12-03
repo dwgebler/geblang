@@ -45,14 +45,15 @@ func newHarnessLoader(stdout io.Writer, stateful bytecode.StatefulNativeCaller) 
 				messages := make([]string, 0, len(diagnostics))
 				for _, d := range diagnostics {
 					if d.Line > 0 {
-						messages = append(messages, fmt.Sprintf("line %d:%d: %s", d.Line, d.Column, d.Message))
+						messages = append(messages, fmt.Sprintf("%s:%d:%d: %s", sourcePath, d.Line, d.Column, d.Message))
 						continue
 					}
-					messages = append(messages, d.Message)
+					messages = append(messages, fmt.Sprintf("%s: %s", sourcePath, d.Message))
 				}
 				return bytecode.Chunk{}, fmt.Errorf("%s", strings.Join(messages, "\n"))
 			}
-			return bytecode.CompileWithOptions(program, source, canonical, bytecode.CompileOptions{TypeAliasLookup: aliases})
+			chunk, err := bytecode.CompileWithOptions(program, source, canonical, bytecode.CompileOptions{TypeAliasLookup: aliases})
+			return chunk, bytecode.InFile(sourcePath, err)
 		},
 		LookupBuiltin: func(canonical, alias string) *runtime.Module {
 			if e, ok := stateful.(*evaluator.Evaluator); ok {

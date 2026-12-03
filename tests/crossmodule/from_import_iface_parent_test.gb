@@ -1,0 +1,120 @@
+/**
+ * @title From-imported interface parents
+ * @summary An interface may extend, and a class may implement or extend, a
+ *          name brought in by `from ... import`, with or without an alias.
+ *          The link keeps instanceof, catch, reflection and inherited
+ *          defaults working.
+ */
+import test;
+import reflect;
+from from_import_iface_parent_donor import Shape, Box, Named, Base, Failure;
+from from_import_iface_parent_donor import Shape as Outline, Box as Crate, Failure as Fault;
+
+interface Square extends Shape {
+}
+
+interface Tagged extends Outline, Named {
+}
+
+interface IntBox extends Box<int> {
+}
+
+interface TextCrate extends Crate<string> {
+}
+
+class Tile extends Base implements Square {
+    func area(): int {
+        return 3;
+    }
+}
+
+class Badge implements Tagged {
+    func area(): int {
+        return 5;
+    }
+}
+
+class Counter implements IntBox {
+    func get(): int {
+        return 7;
+    }
+}
+
+class Label implements TextCrate {
+    func get(): string {
+        return "label";
+    }
+}
+
+class SquareFault extends Fault implements Square {
+    func area(): int {
+        return 9;
+    }
+}
+
+class OutlineFault extends Failure implements Outline {
+    func area(): int {
+        return 1;
+    }
+}
+
+class FromImportIfaceParentTest extends test.Test {
+    @test
+    func reflectReportsParents(): void {
+        this.assertEquals(["Shape"], reflect.interfaceParents(Square));
+        this.assertEquals(["Named", "Shape"], reflect.interfaceParents(Tagged).sorted());
+        this.assertEquals(["Box"], reflect.interfaceParents(IntBox));
+        this.assertEquals(["Box"], reflect.interfaceParents(TextCrate));
+        this.assertEquals(["Square"], reflect.interfaces(Tile));
+        this.assertEquals(["Shape"], reflect.interfaces(OutlineFault));
+    }
+
+    @test
+    func instanceofFollowsTheImportedParent(): void {
+        this.assertTrue(Tile() instanceof Shape);
+        this.assertTrue(Tile() instanceof Outline);
+        this.assertTrue(Tile() instanceof Base);
+        this.assertTrue(Badge() instanceof Named);
+        this.assertTrue(Badge() instanceof Shape);
+        this.assertTrue(Counter() instanceof Box);
+        this.assertTrue(Label() instanceof Crate);
+    }
+
+    @test
+    func inheritedDefaultsDispatch(): void {
+        this.assertEquals("shape 3", Tile().describe());
+        this.assertEquals("shape 5", Badge().describe());
+        this.assertEquals(7, Counter().get());
+    }
+
+    @test
+    func catchByImportedAndAliasedTypes(): void {
+        let caught = [];
+        try {
+            throw SquareFault("a");
+        } catch (Shape e) {
+            caught.push("shape");
+        }
+        try {
+            throw SquareFault("b");
+        } catch (Outline e) {
+            caught.push("outline");
+        }
+        try {
+            throw OutlineFault("c");
+        } catch (Outline e) {
+            caught.push("direct");
+        }
+        try {
+            throw Fault("d");
+        } catch (Fault e) {
+            caught.push("fault");
+        }
+        try {
+            throw SquareFault("e");
+        } catch (ValueError | Outline e) {
+            caught.push("union");
+        }
+        this.assertEquals(["shape", "outline", "direct", "fault", "union"], caught);
+    }
+}

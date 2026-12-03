@@ -1,0 +1,52 @@
+/**
+ * @title Spread arguments in parent calls across modules
+ * @summary parent(...) spreads reach an imported parent class, whether it
+ *          declares a constructor or is an error class taking its message,
+ *          and a spread inside an imported class still works.
+ */
+import test;
+import parent_spread_donor as donor;
+
+class Local extends donor.Base {
+    func Local(list<any> args) { parent(...args); }
+}
+
+class LocalNamed extends donor.Base {
+    func LocalNamed(dict<string, any> options) { parent(...options); }
+}
+
+class LocalFailure extends donor.Failure {
+    func LocalFailure(list<any> args) { parent(...args); }
+}
+
+class LocalKeyedFailure extends donor.Failure {
+    func LocalKeyedFailure(dict<string, any> options) { parent(...options); }
+}
+
+class ParentSpreadCrossModuleTest extends test.Test {
+    @test
+    func spreadReachesAnImportedConstructor(): void {
+        let a = Local([1, 2]);
+        this.assertEquals([1, 2], [a.x, a.y]);
+        let b = LocalNamed({"y": 6, "x": 5});
+        this.assertEquals([5, 6], [b.x, b.y]);
+    }
+
+    @test
+    func spreadSuppliesAnImportedErrorMessage(): void {
+        this.assertEquals("local", LocalFailure(["local"]).message);
+        this.assertEquals("keyed", LocalKeyedFailure({"message": "keyed"}).message);
+        try {
+            LocalKeyedFailure({"code": 1});
+            this.fail("expected RuntimeError");
+        } catch (RuntimeError e) {
+            this.assertEquals("Failure has no parameter code", e.message);
+        }
+    }
+
+    @test
+    func spreadInsideAnImportedClass(): void {
+        this.assertEquals("wrapped", donor.Wrapped(["wrapped"]).message);
+        this.assertEquals("direct", donor.Failure(...{"message": "direct"}).message);
+    }
+}

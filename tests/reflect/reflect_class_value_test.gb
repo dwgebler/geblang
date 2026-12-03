@@ -1,0 +1,103 @@
+/**
+ * @title reflect.class returns the class value
+ * @summary The class reflect.class finds by name is the class itself: it
+ *          constructs like the class with any arguments, compares equal to
+ *          it, and works with every other reflect call. A name bound to
+ *          anything but a class raises a RuntimeError.
+ */
+import reflect;
+import test;
+
+class Point {
+    string label;
+    int size;
+    func Point(string label, int size = 2) { this.label = label; this.size = size; }
+    func describe(): string { return "${this.label}${this.size}"; }
+    static func origin(): Point { return Point("o", 0); }
+}
+
+class Labelled extends Point {
+    func Labelled(string label) { parent(label, 9); }
+}
+
+class Failure extends Error {}
+
+class Coded extends RuntimeError {
+    int code = 1;
+}
+
+class Box<T> {
+    T value;
+    func Box(T value) { this.value = value; }
+}
+
+enum Color { Red, Green }
+
+interface Named {
+    func name(): string;
+}
+
+any holder = Point;
+any number = 3;
+
+class ReflectClassValueTest extends test.Test {
+    func attempt(callable f): string {
+        try {
+            return "${f()}";
+        } catch (RuntimeError e) {
+            return "raised: " + e.message;
+        }
+        return "";
+    }
+
+    @test
+    func constructsLikeTheClass(): void {
+        any cls = reflect.class("Point");
+        this.assertEquals("a2", cls("a").describe());
+        this.assertEquals("b5", cls(size: 5, label: "b").describe());
+        this.assertEquals("c3", cls(...["c", 3]).describe());
+        this.assertEquals("d2", cls(...{"label": "d"}).describe());
+        this.assertEquals("s9", reflect.class("Labelled")("s").describe());
+        this.assertEquals("o0", cls.origin().describe());
+        this.assertEquals(7, reflect.class("Box")(7).value);
+    }
+
+    @test
+    func isTheClassValue(): void {
+        any cls = reflect.class("Point");
+        this.assertEquals("Point", "${typeof(cls)}");
+        this.assertTrue(cls == Point);
+        this.assertTrue(cls("i") instanceof Point);
+        this.assertTrue(reflect.class(Point("x")) == cls);
+        this.assertTrue(reflect.parentClass(reflect.class("Labelled")) == Point);
+        this.assertEquals("Point", reflect.className(cls));
+        this.assertEquals(["describe"], reflect.methods(cls));
+        this.assertEquals(["origin"], reflect.staticMethods(cls));
+    }
+
+    @test
+    func constructsErrorClasses(): void {
+        any failure = reflect.class("Failure");
+        this.assertEquals("boom", failure("boom").message);
+        this.assertEquals("named", failure(message: "named").message);
+        this.assertEquals("spread", failure(...["spread"]).message);
+        this.assertEquals("raised: Failure message must be string", this.attempt(func(): any { return failure(5); }));
+        any coded = reflect.class("Coded")("c");
+        this.assertEquals(["c", 1], [coded.message, coded.code]);
+        try {
+            throw failure("thrown");
+        } catch (Failure e) {
+            this.assertEquals("thrown", e.message);
+        }
+    }
+
+    @test
+    func resolvesBindingsByName(): void {
+        this.assertTrue(reflect.class("holder") == Point);
+        this.assertEquals("raised: reflect.class \"Color\" is Color, not class", this.attempt(func(): any { return reflect.class("Color"); }));
+        this.assertEquals("raised: reflect.class \"Named\" is interface, not class", this.attempt(func(): any { return reflect.class("Named"); }));
+        this.assertEquals("raised: reflect.class \"number\" is int, not class", this.attempt(func(): any { return reflect.class("number"); }));
+        this.assertEquals("raised: reflect.function \"Color\" is Color, not function", this.attempt(func(): any { return reflect.function("Color"); }));
+        this.assertNull(reflect.class("Missing"));
+    }
+}

@@ -995,9 +995,6 @@ func valueMatchesTypeRef(typeParams map[string]bool, value runtime.Value, typ *a
 		}
 		return true
 	}
-	// Error-derived classes are wrapped as runtime.Error rather than
-	// *runtime.Instance. Walk the captured parent chain so a parameter
-	// typed `HttpException` accepts a `BadRequestError` value.
 	if errValue, ok := value.(runtime.Error); ok {
 		return runtime.ErrorValueIsA(errValue, simpleTypeName(typ.Name), typeNamesEqual)
 	}

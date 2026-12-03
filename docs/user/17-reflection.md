@@ -134,7 +134,7 @@ subclass extends clauses bind a class's type parameters.
 
 ## Looking things up by name or value
 
-`reflect.class`, `reflect.function`, and `reflect.module` each accept either a
+`reflect.class`, `reflect.interface`, `reflect.function`, and `reflect.module` each accept either a
 name string or a value of the matching kind, and return the corresponding
 reflectable target (or `null` when nothing resolves):
 
@@ -152,9 +152,56 @@ io.println(reflect.className(byName));   # Dog
 io.println(reflect.className(byValue));  # Dog
 ```
 
+The class `reflect.class` returns is the class value itself, the same one the
+class name refers to: `typeof` gives the class name, it equals the class
+(`reflect.class("Dog") == Dog`), and calling it constructs the class exactly as
+calling `Dog` does, with positional, named and spread arguments. This holds for
+error classes, generic classes and classes imported from another module, and
+the value can be stored, passed to another module, or given to any other
+`reflect` call.
+
+The built-in error classes (`Error`, `RuntimeError`, `TypeError` and the rest
+listed in [Errors](08-errors.md)) resolve the same way:
+`reflect.class("RuntimeError") == RuntimeError`, unless a local or declared
+name shadows them. `reflect.isBuiltin` is `true` for them, `reflect.parent`
+gives the parent's name (`"Error"` for `RuntimeError`, `null` for `Error`),
+and they report no methods, fields, static methods or decorators.
+`reflect.function("RuntimeError")` raises `reflect.function "RuntimeError" is
+class, not function`.
+
 `reflect.class` given any other kind of value (a number, list, function and so
 on) raises a `RuntimeError` such as `reflect.class expects class, instance, or
-name string, got int`.
+name string, got int`. A name bound to something other than a class, such as
+an enum, an interface, a function or a variable, raises `reflect.class "Color"
+is Color, not class`; a variable holding a class resolves to that class.
+Likewise `reflect.function` given the name of a binding that is not a function
+raises `reflect.function "Color" is Color, not function`.
+
+The name need not be a literal. A name computed at runtime, such as one held
+in a variable or built from other strings, resolves exactly as the same name
+written as a literal: top-level functions (exported or not), overload sets,
+classes, enums, interfaces, variables and imported modules, plus the local
+variables and parameters in scope where the call is made, including those of
+an enclosing function seen from a closure or nested function. A local shadows
+a top-level declaration of the same name. A variable is visible to a lookup
+only once its declaration has run: in its own initialiser (`any ov =
+reflect.function("ov");`) or before a later top-level declaration of the name,
+the lookup skips it and finds what else the name resolves to, such as a
+function an imported module exports. In `"prefix.name"`, a prefix bound
+to anything but a module raises `reflect lookup "Box.make": Box is not a
+module`.
+
+```gb
+func helper(int n): int {
+    return n * 2;
+}
+
+func call(string name, int n): int {
+    return reflect.function(name)(n);
+}
+
+io.println(call("helper", 4));   # 8
+```
 
 A class name string is resolved as follows:
 
@@ -174,6 +221,29 @@ A class name string is resolved as follows:
   it should use the resolved `class` that `reflect.parameters`,
   `reflect.fields`, `reflect.constructors` and `reflect.returnClass` report.
 
+`reflect.interface(name)` resolves an interface exactly as `reflect.class`
+resolves a class: locals and parameters, the calling module's declarations and
+`from` imports (including aliases), `"alias.Name"` for an imported module's
+exports, `"module.Name"` for a canonical module name (exported or not), a bare
+name across loaded modules, and computed names. It returns the interface value
+itself (`reflect.interface("Shape") == Shape`), which `reflect.doc`,
+`reflect.location`, `reflect.interfaceMethods` and `reflect.interfaceParents`
+accept, and `null` when nothing resolves. A name bound to another kind raises
+`reflect.interface "Dog" is class, not interface`, and a value other than an
+interface or a name raises `reflect.interface expects interface or name string,
+got int`:
+
+```gb
+interface Shape {
+    func area(): int;
+}
+
+let s = reflect.interface("Shape");
+io.println(s == Shape);                        # true
+io.println(reflect.interfaceMethods(s)[0]["name"]);   # area
+io.println(reflect.interface("Missing"));      # null
+```
+
 `reflect.function(name)` returns the named top-level function itself: it
 renders as `<func name>`, has `typeof` `func`, and can be called. Pass it to
 `reflect.parameters`, `reflect.returnType`, `reflect.decorators`, and the other
@@ -181,7 +251,12 @@ introspection calls below. For a decorated function it is the decorated value,
 the same one the name refers to; for an overloaded name it is the whole
 overload set, which picks the matching overload when called. An imported
 function resolves the same way, by its `from` import name or as
-`"module.name"`. Names match exactly, case included, for `reflect.function`
+`"module.name"`, and a bare name also finds a function another loaded module
+exports. When several loaded modules export the name, the module whose
+canonical name sorts first alphabetically wins, as for a class; import order
+does not matter, and `"module.name"` picks a specific one. A function its module does not export stays private: inside that
+module its name resolves, but from the entry script or any other module
+`reflect.function` returns `null` for it, by bare or qualified name. Names match exactly, case included, for `reflect.function`
 and `reflect.class` alike: `reflect.function("Top")` is `null` when only
 `func top` exists:
 
@@ -416,7 +491,9 @@ matching overload raises `no matching overload for Counter.add`.
 An overloaded static reflected with `reflect.staticMethod` also renders as
 `<func name>`, and its miss names the class it was reflected from, so
 `reflect.staticMethod(B, "s")` for a `B` that inherits all of `A.s` raises
-`no matching overload for B.s`, as the call `B.s(...)` does.
+`no matching overload for B.s`, as the call `B.s(...)` does. The value is the
+static method value itself: `reflect.staticMethod(A, "s") is A.s` (and `==`)
+is `true`, and the two are the same dict or set key.
 `reflect.staticMethods(class)` lists only the class's own static methods.
 
 `reflect.constructors(class)` returns one entry per constructor overload, each a
@@ -442,8 +519,15 @@ io.println(reflect.interfaces(Dog));   # ["Greeter"]
 resolved in the module that declares the child, so it is the right class even
 when the parent was written through an import alias or another module declares
 a class with the same name. A parent exported by a built-in module, such as
-`test.Test`, is returned as that class. It returns `null` for a class with no
-parent and for the built-in error classes such as `Error`. Walk a hierarchy with it rather than
+`test.Test`, is returned as that class. A built-in error parent is returned as
+its class value, so for `class AppErr extends RuntimeError {}`
+`reflect.parentClass(AppErr) == RuntimeError`, and the built-in classes
+continue the walk: `reflect.parentClass(RuntimeError)` is `Error` and
+`reflect.parentClass(TimeoutError)` is `IOError`. It returns `null` for a
+class with no parent, including `Error` and `FatalError`. Every class of such
+a walk can be passed to `reflect.methods`, `reflect.interfaces`,
+`reflect.fields` and the other class reflection calls; the built-in error
+classes report none. Walk a hierarchy with it rather than
 `reflect.class(reflect.parent(c))`:
 
 ```gb
@@ -453,6 +537,40 @@ while (current != null) {
     current = reflect.parentClass(current);
 }
 ```
+
+### Passing an instance instead of its class
+
+`reflect.className`, `reflect.parent`, `reflect.parentClass`,
+`reflect.methods`, `reflect.fields`, `reflect.interfaces`,
+`reflect.staticMethods`, `reflect.constructors`, `reflect.staticMethod`,
+`reflect.location`, `reflect.doc` and `reflect.docs` accept an instance in
+place of a class and answer for the instance's class, whether that class is
+declared in this module or another, is generic, or is a subclass: for the
+declarations above, `reflect.constructors(Dog("Rex", null))` is the same as
+`reflect.constructors(Dog)`, `reflect.staticMethod(obj, name)` is
+`reflect.staticMethod(reflect.class(obj), name)`, and `reflect.doc(obj)` is the
+class's docblock. `reflect.class(obj)` returns that class, and
+`reflect.method(obj, name)` is the exception that keeps the instance: it
+returns the method bound to `obj`. `reflect.isBuiltin`, `reflect.decorators`,
+`reflect.hasDecorator` and `reflect.decorator` take the class itself and raise
+for an instance; pass `reflect.class(obj)` to them. A value that is neither a
+class nor an instance, such as `reflect.constructors(42)`, raises.
+
+An enum variant stands in for its enum the same way for `reflect.doc`,
+`reflect.docs`, `reflect.location` and `reflect.methods`: `reflect.doc(Color.Red)`
+is the docblock of `Color`, and `reflect.location(Color.Red)` is where `Color`
+is declared.
+
+An error value is an instance of its error class for reflection, whether it
+was constructed, caught, or received from another module. The calls above, and
+`reflect.class`, answer for that class: `reflect.parent(AppErr("x"))` is `"RuntimeError"` and
+`reflect.parentClass(AppErr("x")) == RuntimeError`, and an instance of a
+built-in error class reflects as that built-in class
+(`reflect.parentClass(ValueError("x")) == Error`). An instance of a user
+error class binds `reflect.method` and answers `reflect.getField`,
+`reflect.setField` and `reflect.typeBindings` as any instance does.
+Calls that take only a class, such as `reflect.isBuiltin` and
+`reflect.decorators`, reject an error value as they reject any instance.
 
 ### Parameter metadata
 
@@ -664,7 +782,7 @@ runtime. A docblock is either a run of `##` line comments or a `/** ... */`
 block placed directly above the declaration.
 
 `reflect.doc(target)` returns the raw docblock string for a function, method,
-class, or interface, or `null` when it has none:
+class, interface or enum, or `null` when it has none:
 
 ```gb
 /** Greets a person by name. */
@@ -683,13 +801,22 @@ the summary), and `lines` (the raw lines):
 io.println(reflect.docs(greet)["summary"]);   # Greets a person by name.
 ```
 
+The target is the declaration itself: an identifier, an imported member, or a
+value holding one. A name string is not looked up, so `reflect.doc("Greeter")`
+raises a `RuntimeError` on both runtimes, as do `reflect.docs`,
+`reflect.interfaceMethods` and `reflect.interfaceParents` given a string. To
+start from a name, resolve it first with `reflect.class`, `reflect.interface`
+or `reflect.function`.
+
 Field docblocks are surfaced separately, through the `doc` key of each
 `reflect.fields` entry (see [Class reflection](#class-reflection) above).
 
 ## Modules
 
 `reflect.module("name")` resolves an imported module by name. `reflect.exports`,
-`reflect.location`, and friends accept the resulting module value.
+`reflect.location`, and friends accept the resulting module value, and its
+exports can be called through it (`reflect.module("mymod").add(1, 2)`), with
+named and spread arguments, as through the import name.
 
 `reflect.exports(module)` lists, sorted, the names a user module exports:
 functions, classes, enums, interfaces and `let` values. Type aliases are not
@@ -734,14 +861,20 @@ io.println(reflect.exports(m));   # ["Thing", "add", "sub"]
 ["Thing", "add", "sub"]
 ```
 
-`reflect.location(target)` returns the source position of a function, class
-or interface declaration as `{module, line, column}`, or `null` when no position was
+`reflect.location(target)` returns the source position of a function, class,
+interface or enum declaration as `{module, line, column}`, or `null` when no position was
 recorded:
 
 ```gb
 let cls = reflect.class("Thing");
 io.println(reflect.location(cls)["line"]);   # the line Thing was declared on
 ```
+
+`module` is the canonical name of the declaring module. For the program being
+run, that is the name its `module X;` declaration gives, the same under
+`geblang run` (cached or not, on either runtime), `geblang test` (including a
+same-module test file) and a `geblang build` binary, whichever module asks. A
+script with no `module` declaration reports `""`.
 
 Function literals and capturing closures report the position of their `func`
 token. Bound, static and inherited method values report the original method's
@@ -811,7 +944,7 @@ the introduction to `dir` and `typeof`.
   structure, parameters, decorators, and locations are all available.
 - **Decorators** are inspectable metadata, not erased.
 - **Docblocks** are retained: `reflect.doc` / `reflect.docs` expose the comment
-  written above a function, method, class, or interface, and each
+  written above a function, method, class, interface or enum, and each
   `reflect.fields` entry carries its field's `doc`.
 - **Generics** are reified: `instanceof list<int>` and `reflect.typeBindings`
   resolve concrete type arguments at runtime.

@@ -1,0 +1,79 @@
+/**
+ * @title Error message rules across modules
+ * @summary The rules for where an error's message comes from hold for error
+ *          classes imported from another module and for local classes that
+ *          extend them.
+ */
+import test;
+import error_message_rules_donor as donor;
+
+class LocalPlain extends donor.Ignores {}
+
+class LocalForwards extends donor.Ignores {
+    func LocalForwards(string m) { parent(m); }
+}
+
+class LocalCoded extends donor.Coded {
+    func LocalCoded(string m) { parent(m); }
+}
+
+class ParentPlain extends donor.Plain {
+    func ParentPlain() { parent("parent plain"); }
+}
+
+class ParentNamed extends donor.Plain {
+    func ParentNamed() { parent(message: "parent named"); }
+}
+
+class ParentFielded extends donor.Fielded {
+    func ParentFielded(any message) { parent(message); }
+}
+
+class ParentKeeps extends donor.Fielded {
+    func ParentKeeps() { parent(); }
+}
+
+class ErrorMessageRulesCrossmoduleTest extends test.Test {
+    @test
+    func parentIntoImportedConstructorLessErrorClass(): void {
+        this.assertEquals("parent plain", ParentPlain().message);
+        this.assertEquals("parent named", ParentNamed().message);
+        any e = ParentFielded("fielded");
+        this.assertEquals(["fielded", 4], [e.message, e.code]);
+        this.assertEquals("from donor root", ParentKeeps().message);
+        this.assertThrowsOf(func(): void { ParentFielded(5); }, "RuntimeError", "Fielded message must be string");
+    }
+
+    @test
+    func importedConstructorDoesNotBorrowTheMessage(): void {
+        this.assertEquals("", donor.Ignores("a").message);
+        this.assertEquals("b", LocalPlain("b").message);
+        this.assertEquals("", LocalForwards("c").message);
+        this.assertEquals("", LocalCoded("d").message);
+        this.assertEquals(2, LocalCoded("d").code);
+        any cls = donor.Ignores;
+        this.assertEquals("", cls("value").message);
+        any local = LocalForwards;
+        this.assertEquals("", local("local value").message);
+    }
+
+    @test
+    func namedArgumentsThroughClassValues(): void {
+        any sized = donor.Sized;
+        this.assertEquals([3, 1], [sized(w: 3).w, sized(w: 3).h]);
+        any plain = donor.Plain;
+        this.assertEquals("imported", plain(message: "imported").message);
+        this.assertEquals("from donor", donor.makeNamed(LocalPlain).message);
+        this.assertEquals("from donor", donor.makeNamed(donor.Plain).message);
+    }
+
+    @test
+    func nonStringMessagesAreRejected(): void {
+        any five = 5;
+        this.assertThrowsOf(func(): void { donor.Plain(five); }, "RuntimeError", "Plain message must be string");
+        this.assertThrowsOf(func(): void { donor.Plain(message: five); }, "RuntimeError", "Plain message must be string");
+        this.assertThrowsOf(func(): void { LocalPlain(five); }, "RuntimeError", "LocalPlain message must be string");
+        this.assertThrowsOf(func(): void { donor.makeWith(LocalPlain, five); }, "RuntimeError", "LocalPlain message must be string");
+        this.assertEquals("ok", donor.makeWith(LocalPlain, "ok").message);
+    }
+}

@@ -42,10 +42,10 @@ func TestBuiltinTypeNameDeclarationsRejectedOnEveryPath(t *testing.T) {
 	fail(`local.gb:2:9: error[parse]: cannot use built-in type name "int"`, "check", "local.gb")
 	fail(`donor.gb:2:13: error[parse]: cannot use built-in type name "string"`, "check", "donor.gb")
 	out := filepath.Join(dir, "builtinnames")
-	if output, err := exec.Command(bin, "build", "--entry", "app", "--out", out, dir).CombinedOutput(); err != nil {
-		t.Fatalf("build: %v\n%s", err, output)
+	if output, err := exec.Command(bin, "build", "--entry", "app", "--out", out, dir).CombinedOutput(); err == nil || !strings.Contains(string(output), "donor.gb:"+module) {
+		t.Fatalf("build: err %v, output %q, want %q", err, output, "donor.gb:"+module)
 	}
-	if output, err := exec.Command(out).CombinedOutput(); err == nil || !strings.Contains(string(output), module) {
-		t.Fatalf("built binary: err %v, output %q, want %q", err, output, module)
+	if _, err := os.Stat(out); !os.IsNotExist(err) {
+		t.Fatalf("build wrote a binary despite the parse error: %v", err)
 	}
 }

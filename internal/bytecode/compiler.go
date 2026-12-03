@@ -38,6 +38,7 @@ type Compiler struct {
 	// never reclaimed on scope exit).
 	locals          int64
 	localsStack     []int64
+	scopeBases      []int
 	funcs           map[string][]int64
 	functionCursors map[string]int
 	classes         map[string]int64
@@ -189,8 +190,9 @@ func CompileWithOptions(program *ast.Program, source []byte, compilerVersion str
 		nativeSymbols:   opts.NativeSymbols,
 		typeAliasLookup: opts.TypeAliasLookup,
 		chunk: Chunk{
-			SourceHash: SourceHash(source),
-			Compiler:   compilerVersion,
+			SourceHash:     SourceHash(source),
+			Compiler:       compilerVersion,
+			DeclaredModule: program.SourceModule(),
 		},
 		AssertionsDisabled:  AssertionsDisabled,
 		currentFuncIndex:    -1,
@@ -390,6 +392,15 @@ func CompileWithOptions(program *ast.Program, source []byte, compilerVersion str
 			c.chunk.GlobalNames[slot] = name
 		}
 	}
+	for key, indices := range c.funcs {
+		if len(indices) == 0 || strings.Contains(key, ".") || !isSourceIdentifier(key) || int(indices[0]) >= len(c.chunk.Functions) {
+			continue
+		}
+		if c.chunk.FunctionNames == nil {
+			c.chunk.FunctionNames = map[string][]int64{}
+		}
+		c.chunk.FunctionNames[c.chunk.Functions[indices[0]].Name] = append([]int64(nil), indices...)
+	}
 	embedPaths := make([]string, 0, len(c.embeds))
 	for p := range c.embeds {
 		embedPaths = append(embedPaths, p)
@@ -486,6 +497,26 @@ func (e locatedError) Error() string {
 }
 
 func (e locatedError) Position() (int, int) { return e.line, e.column }
+
+type fileError struct {
+	msg string
+	err error
+}
+
+func (e fileError) Error() string { return e.msg }
+func (e fileError) Unwrap() error { return e.err }
+
+// InFile prefixes a compile error of the module at path with its file, giving path:line:col: message.
+func InFile(path string, err error) error {
+	if err == nil {
+		return nil
+	}
+	msg := err.Error()
+	if rest, ok := strings.CutPrefix(msg, "line "); ok {
+		return fileError{msg: path + ":" + rest, err: err}
+	}
+	return fileError{msg: path + ": " + msg, err: err}
+}
 
 func (e locatedError) Unwrap() error {
 	return e.err
@@ -725,6 +756,7 @@ func (c *Compiler) allocateLocal() int64 {
 func (c *Compiler) pushFunctionLocals() {
 	c.localsStack = append(c.localsStack, c.locals)
 	c.locals = 0
+	c.scopeBases = append(c.scopeBases, len(c.scopes)-1)
 }
 
 // popFunctionLocals returns the LocalCount of the just-compiled function
@@ -734,7 +766,44 @@ func (c *Compiler) popFunctionLocals() int64 {
 	last := len(c.localsStack) - 1
 	c.locals = c.localsStack[last]
 	c.localsStack = c.localsStack[:last]
+	c.scopeBases = c.scopeBases[:len(c.scopeBases)-1]
 	return count
+}
+
+// visibleLocals lists the current function's named locals, innermost binding first per name, for a computed reflect lookup.
+func (c *Compiler) visibleLocals() []string {
+	base := 1
+	if len(c.scopeBases) > 0 {
+		base = c.scopeBases[len(c.scopeBases)-1]
+	}
+	seen := map[string]bool{}
+	var names []string
+	for i := len(c.scopes) - 1; i >= base; i-- {
+		scopeNames := make([]string, 0, len(c.scopes[i]))
+		for name := range c.scopes[i] {
+			scopeNames = append(scopeNames, name)
+		}
+		sort.Strings(scopeNames)
+		for _, name := range scopeNames {
+			b := c.scopes[i][name]
+			if seen[name] || !isSourceIdentifier(name) {
+				continue
+			}
+			seen[name] = true
+			if b.kind == "local" && !b.deleted {
+				names = append(names, name)
+			}
+		}
+	}
+	return names
+}
+
+func isSourceIdentifier(name string) bool {
+	if name == "" {
+		return false
+	}
+	first := name[0]
+	return first == '_' || (first >= 'a' && first <= 'z') || (first >= 'A' && first <= 'Z')
 }
 
 func (c *Compiler) declareFunction(name string) int64 {

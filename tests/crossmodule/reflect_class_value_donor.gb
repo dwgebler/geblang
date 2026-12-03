@@ -1,0 +1,29 @@
+module reflect_class_value_donor;
+
+import reflect;
+
+export class Widget {
+    int size;
+    func Widget(int size = 4) { this.size = size; }
+    static func large(): Widget { return Widget(40); }
+}
+
+export class Broken extends Error {}
+
+export enum Shade { Light, Dark }
+
+export func build(any cls): any {
+    return cls(size: 6);
+}
+
+export func ownClass(): any {
+    return reflect.class("Widget");
+}
+
+export func isWidget(any value): bool {
+    return value instanceof Widget;
+}
+
+export func add(int a, int b = 1): int {
+    return a + b;
+}

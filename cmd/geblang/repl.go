@@ -826,6 +826,9 @@ func formatREPLValueAt(value runtime.Value, depth int) string {
 	case runtime.Set:
 		return replFormatSet(v, depth)
 	case *runtime.Instance:
+		if err, ok := runtime.AsError(v); ok {
+			return replFormatError(err)
+		}
 		return replFormatInstance(v, depth)
 	case runtime.EnumVariant:
 		return replFormatEnumVariant(v, depth)

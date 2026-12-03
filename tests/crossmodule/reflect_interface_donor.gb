@@ -1,0 +1,22 @@
+module reflect_interface_donor;
+
+import reflect;
+
+/** Draws itself. */
+export interface Drawable {
+    func draw(): string;
+}
+
+export interface Sized {
+}
+
+export class Canvas {
+}
+
+/** Private contract. */
+interface Internal {
+}
+
+export func lookup(string name): any {
+    return reflect.interface(name);
+}

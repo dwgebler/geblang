@@ -1,0 +1,87 @@
+/**
+ * @title parent(msg) into an error class without a constructor
+ * @summary A subclass constructor's `parent(msg)` or `parent(message: msg)`
+ *          into an error class that declares no constructor sets the message,
+ *          as constructing that class with the message does: its ancestors'
+ *          no-argument constructors run first, fields keep their defaults,
+ *          the message must be a string and at most one argument is allowed.
+ */
+import test;
+
+class Base extends Error {}
+
+class Positional extends Base {
+    func Positional() { parent("positional"); }
+}
+
+class Named extends Base {
+    func Named() { parent(message: "named"); }
+}
+
+class Root extends Error {
+    static int runs = 0;
+    func Root() {
+        Root.runs += 1;
+        parent("from root");
+    }
+}
+
+class Middle extends Root {
+    int code = 7;
+}
+
+class Overrides extends Middle {
+    int extra = 1;
+    func Overrides() { parent("overridden"); }
+}
+
+class Keeps extends Middle {
+    func Keeps() { parent(); }
+}
+
+class Forwards extends Middle {
+    func Forwards(any message) { parent(message); }
+}
+
+class TooMany extends Base {
+    func TooMany() { parent("a", "b"); }
+}
+
+class BuiltinForwards extends RuntimeError {
+    func BuiltinForwards(any message) { parent(message); }
+}
+
+class ErrorParentMessageTest extends test.Test {
+    @test
+    func setsTheMessage(): void {
+        this.assertEquals("positional", Positional().message);
+        this.assertEquals("named", Named().message);
+        this.assertThrowsOf(func(): void { throw Positional(); }, Base, "positional");
+    }
+
+    @test
+    func ancestorsRunFirstAndFieldsKeepDefaults(): void {
+        Root.runs = 0;
+        any e = Overrides();
+        this.assertEquals("overridden", e.message);
+        this.assertEquals(7, e.code);
+        this.assertEquals(1, e.extra);
+        this.assertEquals(1, Root.runs);
+        this.assertEquals("from root", Keeps().message);
+        this.assertEquals(2, Root.runs);
+    }
+
+    @test
+    func messageMustBeAString(): void {
+        this.assertEquals("ok", Forwards("ok").message);
+        this.assertThrowsOf(func(): void { Forwards(5); }, "RuntimeError", "Middle message must be string");
+        this.assertThrowsOf(func(): void { Forwards(null); }, "RuntimeError", "Middle message must be string");
+        this.assertThrowsOf(func(): void { BuiltinForwards(5); }, "RuntimeError", "RuntimeError message must be string");
+        this.assertEquals("builtin", BuiltinForwards("builtin").message);
+    }
+
+    @test
+    func atMostOneArgument(): void {
+        this.assertThrowsOf(func(): void { TooMany(); }, "RuntimeError", "Base expects zero or one argument");
+    }
+}

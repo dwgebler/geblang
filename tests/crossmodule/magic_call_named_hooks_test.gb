@@ -1,0 +1,124 @@
+/**
+ * @title Named arguments reaching __call and __callStatic
+ * @summary A hook declared with a `dict<string, any>` parameter receives the
+ * named arguments: `(name, named)` for named-only calls and
+ * `(name, args, named)` for mixed ones, for local, inherited and imported
+ * classes, on instance and static hooks alike.
+ */
+import test;
+import magic_call_named_donor as donor;
+
+class Local {
+    func __call(string name, list<any> args): any {
+        return "list:${name}:${args}";
+    }
+    func __call(string name, dict<string, any> named): any {
+        return "named:${name}:${named}";
+    }
+    func __call(string name, list<any> args, dict<string, any> named): any {
+        return "both:${name}:${args}:${named}";
+    }
+    static func __callStatic(string name, list<any> args): any {
+        return "slist:${name}:${args}";
+    }
+    static func __callStatic(string name, dict<string, any> named): any {
+        return "snamed:${name}:${named}";
+    }
+    static func __callStatic(string name, list<any> args, dict<string, any> named): any {
+        return "sboth:${name}:${args}:${named}";
+    }
+    func viaThis(): any {
+        return this.inner(1, flag: true);
+    }
+}
+
+class LocalKid extends Local {}
+
+class NamedOnly {
+    func __call(string name, dict<string, any> named): any {
+        return "named:${name}:${named}";
+    }
+}
+
+class Loose {
+    func __call(string name, any args): any {
+        return "loose:${name}:${args}";
+    }
+}
+
+class ImportedKid extends donor.Proxy {}
+
+class BothOnlyKid extends donor.BothOnly {}
+
+class OverridesList extends donor.BothOnly {
+    func __call(string name, list<any> args): any {
+        return "own:${name}:${args}";
+    }
+}
+
+class MagicCallNamedHooksTest extends test.Test {
+    @test
+    func routesEachCallShapeToItsForm(): void {
+        any local = Local();
+        this.assertEquals("list:find:[1, 2]", local.find(1, 2));
+        this.assertEquals("named:find:{\"limit\": 5, \"after\": 2}", local.find(limit: 5, after: 2));
+        this.assertEquals("both:find:[1]:{\"limit\": 5}", local.find(1, limit: 5));
+        this.assertEquals("list:find:[1, 2]", local.find(...[1, 2]));
+        this.assertEquals("named:find:{\"a\": 1, \"b\": 2}", local.find(...{"b": 2, "a": 1}));
+        this.assertEquals("both:find:[1]:{\"z\": 3}", local.find(...[1], ...{"z": 3}));
+        this.assertEquals("both:find:[1]:{\"limit\": 5}", local?.find(1, limit: 5));
+        this.assertEquals("both:inner:[1]:{\"flag\": true}", local.viaThis());
+        this.assertEquals("both:find:[1]:{\"limit\": 5}", LocalKid().find(1, limit: 5));
+    }
+
+    @test
+    func routesStaticCalls(): void {
+        this.assertEquals("slist:make:[1]", Local.make(1));
+        this.assertEquals("snamed:make:{\"size\": 2}", Local.make(size: 2));
+        this.assertEquals("sboth:make:[1]:{\"size\": 2}", Local.make(1, size: 2));
+        this.assertEquals("snamed:make:{\"size\": 2}", Local.make(...{"size": 2}));
+        this.assertEquals("sboth:make:[1]:{\"size\": 2}", LocalKid.make(1, size: 2));
+    }
+
+    @test
+    func onlyDictParametersReceiveNames(): void {
+        this.assertEquals("named:find:{\"limit\": 5}", NamedOnly().find(limit: 5));
+        this.assertThrowsOf(func(): void {
+            NamedOnly().find(1, limit: 5);
+        }, "RuntimeError", "NamedOnly.find is handled by __call, which does not accept named arguments; declare __call(string name, list<any> args, dict<string, any> named) to accept them");
+        this.assertThrowsOf(func(): void {
+            Loose().find(limit: 5);
+        }, "RuntimeError", "Loose.find is handled by __call, which does not accept named arguments");
+        this.assertEquals("loose:find:[1]", Loose().find(1));
+        this.assertThrowsOf(func(): void {
+            Local().find(limit: 1, ...{"limit": 2});
+        }, "RuntimeError", "Local.find parameter limit passed more than once");
+    }
+
+    @test
+    func routesImportedHooks(): void {
+        any proxy = donor.Proxy();
+        this.assertEquals("list:find:[1]", proxy.find(1));
+        this.assertEquals("named:find:{\"limit\": 5}", proxy.find(limit: 5));
+        this.assertEquals("both:find:[1]:{\"limit\": 5}", proxy.find(1, limit: 5));
+        this.assertEquals("both:find:[1]:{\"limit\": 5}", donor.ProxyKid().find(1, limit: 5));
+        this.assertEquals("both:find:[1]:{\"limit\": 5}", ImportedKid().find(1, limit: 5));
+        this.assertEquals("named:find:{\"limit\": 5}", ImportedKid().find(limit: 5));
+        this.assertEquals("sboth:make:[1]:{\"size\": 2}", donor.Proxy.make(1, size: 2));
+        this.assertEquals("sboth:make:[1]:{\"size\": 2}", ImportedKid.make(1, size: 2));
+        this.assertEquals("snamed:make:{\"size\": 2}", ImportedKid.make(...{"size": 2}));
+        this.assertEquals("both:fromDonor:[1]:{\"flag\": true}", donor.callFromDonor(Local()));
+    }
+
+    @test
+    func bothFormAloneTakesEveryShape(): void {
+        any only = donor.BothOnly();
+        this.assertEquals("only:find:[1]:{}", only.find(1));
+        this.assertEquals("only:find:[]:{\"limit\": 5}", only.find(limit: 5));
+        this.assertEquals("only:find:[1]:{}", BothOnlyKid().find(1));
+        this.assertEquals("sonly:make:[1]:{}", donor.BothOnly.make(1));
+        this.assertEquals("sonly:make:[]:{\"size\": 2}", BothOnlyKid.make(size: 2));
+        this.assertEquals("own:find:[1]", OverridesList().find(1));
+        this.assertEquals("only:find:[1]:{\"limit\": 5}", OverridesList().find(1, limit: 5));
+    }
+}

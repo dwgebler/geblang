@@ -833,13 +833,12 @@ var magicMethods = []struct {
 }{
 	// Dynamic dispatch.
 	{"__invoke", "callable-object dispatch (instance(...) and func-typed)"},
-	{"__call", "fallback for unknown instance method names"},
-	{"__callStatic", "fallback for unknown static method names"},
+	{"__call", "fallback for unknown instance method names: (name, args), (name, named) or (name, args, named)"},
+	{"__callStatic", "fallback for unknown static method names: (name, args), (name, named) or (name, args, named)"},
 	{"__get", "fallback for unknown field reads"},
 	{"__set", "fallback for unknown field writes"},
 	{"__getStatic", "fallback for unknown static-value reads"},
 	{"__setStatic", "fallback for unknown static-value writes"},
-	{"__parentMsg", "explicit fallthrough to the parent class chain"},
 	// Iteration protocol (1.0.6).
 	{"__iter", "iterator-protocol: returns the iterator for `for in`"},
 	{"__done", "iterator-protocol: true when iteration finished"},

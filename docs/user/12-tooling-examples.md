@@ -326,13 +326,18 @@ app.gb:8:13: error[type]: image has no exported type NopeType
 ```
 
 Checking a file also checks the project modules it imports, directly or
-through other modules, because running the file loads them. An error inside an
-imported module (a parse error, an inheritance cycle, a wrong-kind `extends`)
-is reported at its own file and line, once even when several checked files
-import that module, and makes `check` exit non-zero. Only errors are reported
-for imported modules; their warnings appear when you check those files
+through other modules, because running the file loads them. This includes an
+`import` inside a function, method or block, which loads when that code runs.
+An error inside an imported module (a parse error, an inheritance cycle, a
+wrong-kind `extends`) is reported at its own file and line, once even when
+several checked files import that module, and makes `check` exit non-zero.
+When an imported module does not parse, only its parse errors are reported:
+uses of that module in the importing file are not checked against the partial
+parse, so no misleading follow-on errors appear. Only errors are reported for
+imported modules; their warnings appear when you check those files
 themselves. A circular import between project modules is an error at the
-import that closes the cycle:
+import that closes the cycle; an `import` inside a function never closes a
+cycle, because it loads lazily:
 
 ```sh
 $ geblang check main.gb
@@ -428,7 +433,7 @@ These functions are available without an import, on both execution backends:
 | Builtin | Purpose |
 |---------|---------|
 | `typeof(value)` | The value's type, as a type value. See [Reflection](17-reflection.md). |
-| `range(start, end[, step])` | An inclusive list of integers: `range(0, 3)` is `[0, 1, 2, 3]`. See [Control flow](04-control-flow.md). |
+| `range(start, end[, step])`, `range(n)` | An inclusive list of integers: `range(0, 3)` is `[0, 1, 2, 3]`; `range(n)` is `range(0, n)`. See [Control flow](04-control-flow.md). |
 | `zrange(start, end[, step])`, `zrange(n)` | The exclusive form: `zrange(0, 3)` is `[0, 1, 2]`; `zrange(n)` starts at 0. |
 | `assert(condition[, message])` | Raise `AssertionError` when `condition` is false. See [Errors](08-errors.md#the-assert-builtin). |
 | `parent(args)` | Call the parent class's constructor from a constructor. See [Classes](06-classes-interfaces.md). |

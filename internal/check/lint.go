@@ -117,7 +117,7 @@ func lintProgram(file, source string, program *ast.Program) []Diagnostic {
 	return append(diagnostics, lintSwallowedAssertions(file, program)...)
 }
 
-// reflectLookupName returns the "mod.member" literal passed to reflect.function/class/module,
+// reflectLookupName returns the "mod.member" literal passed to reflect.function/class/interface/module,
 // whose first segment names an import that the lookup needs at runtime.
 func reflectLookupName(expr ast.Expression, imports map[string]*lintImport) (string, bool) {
 	call, ok := expr.(*ast.CallExpression)
@@ -129,7 +129,7 @@ func reflectLookupName(expr ast.Expression, imports map[string]*lintImport) (str
 		return "", false
 	}
 	switch selector.Name.Value {
-	case "function", "class", "module":
+	case "function", "class", "interface", "module":
 	default:
 		return "", false
 	}

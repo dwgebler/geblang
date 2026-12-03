@@ -264,15 +264,11 @@ func (vm *VM) instanceOf(instruction Instruction) error {
 				return nil
 			}
 		}
-		vm.push(runtime.Bool{Value: false})
+		vm.push(runtime.Bool{Value: instance.Err != nil && vm.errorValueMatches(*instance.Err, stripped)})
 		return nil
 	}
 	if errValue, ok := value.(runtime.Error); ok {
-		// Error-derived class instances are wrapped as runtime.Error
-		// rather than *runtime.Instance. Walk the parent chain
-		// captured at construction so `instanceof Parent` matches an
-		// error subclass even when the parent class was declared in
-		// another module.
+		// The parent chain captured at construction matches ancestors declared in other modules.
 		stripped := stripModulePrefix(target)
 		vm.push(runtime.Bool{Value: vm.errorValueMatches(errValue, stripped)})
 		return nil
@@ -842,7 +838,7 @@ func (vm *VM) cast(instruction Instruction, ip int) (int, error) {
 		return finish(value)
 	}
 	stripped := stripModulePrefix(strings.TrimPrefix(target, "?"))
-	if errValue, ok := value.(runtime.Error); ok {
+	if errValue, ok := runtime.AsError(value); ok {
 		if vm.errorValueMatches(errValue, stripped) {
 			return finish(value)
 		}
@@ -1802,6 +1798,9 @@ func (vm *VM) runtimeValueMatchesTypeSpec(value runtime.Value, spec vmTypeSpec) 
 	}
 	// Error-derived values: walk the captured parent chain so a
 	// parameter typed `HttpException` accepts a `BadRequestError`.
+	if errValue, ok := runtime.AsError(value); ok && runtime.ErrorValueIsA(errValue, stripped, strings.EqualFold) {
+		return true
+	}
 	if errValue, ok := value.(runtime.Error); ok {
 		return runtime.ErrorValueIsA(errValue, stripped, strings.EqualFold)
 	}

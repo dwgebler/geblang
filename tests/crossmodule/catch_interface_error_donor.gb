@@ -1,0 +1,24 @@
+module catch_interface_error_donor;
+
+import catch_interface_iface_donor as ifaces;
+
+export class CodedError extends RuntimeError implements ifaces.Coded {
+    func code(): int { return 7; }
+}
+
+export class RetryError extends CodedError implements ifaces.Retryable {
+    func attempts(): int { return 3; }
+}
+
+export func raiseRetry(): void {
+    throw RetryError("donor");
+}
+
+export func catchCoded(callable fn): string {
+    try {
+        fn();
+    } catch (ifaces.Coded c) {
+        return "donor caught ${c.code()}";
+    }
+    return "none";
+}

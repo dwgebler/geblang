@@ -624,6 +624,17 @@ evaluation of an anonymous `func` literal, and each `obj.method` binding,
 creates a new value, so `obj.method is obj.method` is `false`; keep the value in
 a variable to compare it later.
 
+Function values have no other notion of equality, so `==` and `!=` on them
+agree with `is`: `helper == helper` and `reflect.function("helper") == helper`
+are `true`, an imported function equals itself however it is reached, and an
+overload set equals itself. A static method value is the same value
+`reflect.staticMethod` returns, overloaded or not, so `reflect.staticMethod(K,
+"make") is K.make` is `true`, also for a class imported from another module;
+a subclass that inherits the whole overload set gives the parent's value
+(`Sub.make is K.make`), while one that adds an overload has its own. Function
+values key dicts and sets the same way, so `{helper, reflect.function("helper")}`
+has one element.
+
 Identity holds across modules. A function passed into another module comes back
 as the same function, whether that module returns it, stores it and hands it
 back later, or puts it in a returned list or dict: `donor.echo(helper) is

@@ -1,0 +1,31 @@
+/**
+ * @title Bare-name lookups of a name several modules export
+ * @summary reflect.function and reflect.class by bare name pick the loaded
+ * module whose canonical name sorts first, whatever the import order.
+ */
+import test;
+import reflect;
+import dup_export_alpha;
+import dup_export_zeta;
+
+class DuplicateExportLookupTest extends test.Test {
+    @test
+    func functionFromFirstModuleAlphabetically(): void {
+        for (i in range(0, 10)) {
+            this.assertEquals("alpha", reflect.function("dupShared")());
+        }
+        this.assertTrue(reflect.function("dupShared") == dup_export_alpha.dupShared);
+    }
+
+    @test
+    func classFromFirstModuleAlphabetically(): void {
+        this.assertEquals("alpha", reflect.class("DupExported")().who());
+        this.assertTrue(reflect.class("DupExported") == dup_export_alpha.DupExported);
+    }
+
+    @test
+    func qualifiedNamesStillPickTheirModule(): void {
+        this.assertEquals("zeta", reflect.function("dup_export_zeta.dupShared")());
+        this.assertTrue(reflect.class("dup_export_zeta.DupExported") == dup_export_zeta.DupExported);
+    }
+}

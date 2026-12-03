@@ -82,11 +82,33 @@ func (w *ImportedModules) walk(key string) {
 			continue
 		}
 		w.edges[key] = append(w.edges[key], importEdge{canonical: canonical, target: target, line: tok.Line, column: tok.Column})
-		if _, direct := w.checked[target]; !direct && !w.walked[target] {
-			w.checkImported(target)
-		}
-		w.walk(target)
+		w.visit(target)
 	}
+	// Nested imports load lazily, so they are checked but never close an import cycle.
+	for _, path := range nestedImportPaths(program) {
+		if target, ok := projectModule(file, strings.Join(path, "."), opts); ok {
+			w.visit(target)
+		}
+	}
+}
+
+func (w *ImportedModules) visit(target string) {
+	if _, direct := w.checked[target]; !direct && !w.walked[target] {
+		w.checkImported(target)
+	}
+	w.walk(target)
+}
+
+func nestedImportPaths(program *ast.Program) [][]string {
+	var paths [][]string
+	(&astVisitor{block: func(block *ast.BlockStatement) {
+		for _, stmt := range block.Statements {
+			if path, _ := importPath(stmt); len(path) > 0 {
+				paths = append(paths, path)
+			}
+		}
+	}}).program(program)
+	return paths
 }
 
 func (w *ImportedModules) checkImported(key string) {

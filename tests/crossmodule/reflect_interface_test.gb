@@ -1,0 +1,115 @@
+/**
+ * @title reflect.interface lookups
+ * @summary reflect.interface resolves an interface by name the way
+ *          reflect.class resolves a class: locals, top-level declarations,
+ *          from-imports and aliases, qualified module names and computed
+ *          names, rejecting other kinds and returning null when unknown.
+ */
+import test;
+import reflect;
+import reflect_interface_donor as donor;
+from reflect_interface_donor import Drawable;
+from reflect_interface_donor import Sized as Measured;
+
+/** Local contract. */
+interface Local extends Drawable {
+}
+
+class Widget {
+}
+
+enum Tone {
+    Low
+}
+
+func helper(): int {
+    return 1;
+}
+
+func lookupError(string name): string {
+    try {
+        reflect.interface(name);
+    } catch (Error e) {
+        return e.message;
+    }
+    return "no error";
+}
+
+class ReflectInterfaceTest extends test.Test {
+    @test
+    func resolvesDeclaredAndImportedNames(): void {
+        this.assertTrue(reflect.interface("Local") == Local);
+        this.assertTrue(reflect.interface("Drawable") == Drawable);
+        this.assertTrue(reflect.interface("Measured") == Measured);
+        this.assertTrue(reflect.interface("donor.Drawable") == Drawable);
+        this.assertTrue(reflect.interface(Local) == Local);
+        this.assertEquals("interface", typeof(reflect.interface("Local")));
+        this.assertEquals("Local contract.", reflect.doc(reflect.interface("Local")));
+        this.assertEquals(["Drawable"], reflect.interfaceParents(reflect.interface("Local")));
+        this.assertEquals("Draws itself.", reflect.doc(reflect.interface("donor.Drawable")));
+    }
+
+    @test
+    func computedNamesAndLocals(): void {
+        string name = "Local";
+        this.assertTrue(reflect.interface(name) == Local);
+        let alias = Drawable;
+        string aliasName = "alias";
+        this.assertTrue(reflect.interface(aliasName) == Drawable);
+        string qualified = "donor.Drawable";
+        this.assertTrue(reflect.interface(qualified) == Drawable);
+    }
+
+    @test
+    func unexportedInterfaces(): void {
+        this.assertNull(reflect.interface("donor.Internal"));
+        this.assertEquals("Private contract.", reflect.doc(reflect.interface("reflect_interface_donor.Internal")));
+        this.assertEquals("Private contract.", reflect.doc(reflect.interface("Internal")));
+        this.assertTrue(donor.lookup("Internal") == reflect.interface("Internal"));
+        this.assertTrue(donor.lookup("Local") == Local);
+    }
+
+    @test
+    func unknownNamesAreNull(): void {
+        this.assertNull(reflect.interface("Missing"));
+        this.assertNull(reflect.interface("donor.Missing"));
+        this.assertNull(reflect.interface("reflect_interface_donor.Canvas"));
+    }
+
+    @test
+    func otherKindsRaise(): void {
+        this.assertEquals("reflect.interface \"Widget\" is class, not interface", lookupError("Widget"));
+        this.assertEquals("reflect.interface \"Tone\" is Tone, not interface", lookupError("Tone"));
+        this.assertEquals("reflect.interface \"helper\" is func, not interface", lookupError("helper"));
+        this.assertEquals("reflect.interface \"donor\" is module, not interface", lookupError("donor"));
+        this.assertEquals("reflect.interface \"donor.Canvas\" is class, not interface", lookupError("donor.Canvas"));
+        this.assertEquals("reflect.interface \"RuntimeError\" is class, not interface", lookupError("RuntimeError"));
+        this.assertEquals("reflect lookup \"Widget.x\": Widget is not a module", lookupError("Widget.x"));
+        string literal = "no error";
+        try {
+            reflect.interface("Widget");
+        } catch (Error e) {
+            literal = e.message;
+        }
+        this.assertEquals("reflect.interface \"Widget\" is class, not interface", literal);
+    }
+
+    @test
+    func nonNameValuesRaise(): void {
+        any values = [Widget, Widget(), 3, null];
+        let messages = [];
+        for (any v in values) {
+            try {
+                reflect.interface(v);
+            } catch (Error e) {
+                messages.push(e.message);
+            }
+        }
+        this.assertEquals([
+            "reflect.interface expects interface or name string, got class",
+            "reflect.interface expects interface or name string, got Widget",
+            "reflect.interface expects interface or name string, got int",
+            "reflect.interface expects interface or name string, got null"
+        ], messages);
+    }
+}

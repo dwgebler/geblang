@@ -1,0 +1,47 @@
+module error_class_instances_donor;
+
+export interface Coded {
+    func code(): int;
+
+    func describe(): string {
+        return this.message + "#" + (this.code() as string);
+    }
+}
+
+export class LibErr extends RuntimeError implements Coded {
+    int n = 7;
+
+    func code(): int {
+        return this.n;
+    }
+
+    func bump(int step = 1): LibErr {
+        this.n = this.n + step;
+        return this;
+    }
+
+    static func make(string m): LibErr {
+        return LibErr(m);
+    }
+}
+
+export func fail(string m): void {
+    throw LibErr(m);
+}
+
+export func codeOf(LibErr e): int {
+    return e.code();
+}
+
+export func hintOf(any e): string {
+    return e.hint();
+}
+
+export func rethrowBumped(callable body): void {
+    try {
+        body();
+    } catch (LibErr e) {
+        e.bump(10);
+        throw e;
+    }
+}

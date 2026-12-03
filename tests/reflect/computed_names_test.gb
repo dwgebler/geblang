@@ -1,0 +1,172 @@
+/**
+ * @title Reflect lookups by computed name
+ * @summary reflect.function and reflect.class resolve a name held in a
+ * variable exactly as they resolve the same name written as a literal:
+ * top-level functions, overload sets, classes, enums, interfaces, variables
+ * and the locals in scope, including inside closures and nested functions.
+ */
+import test;
+import reflect;
+import computed_names_donor as donor;
+from computed_names_donor import pub, DonorBox;
+
+func plain(int n): int {
+    return n;
+}
+
+func over(int n): int {
+    return n;
+}
+
+func over(string s): string {
+    return "s:" + s;
+}
+
+class Box {
+}
+
+enum Color { Red }
+
+interface Shape {
+    func area(): int;
+}
+
+any heldClass = Box;
+
+func describeFunction(string name): string {
+    try {
+        any found = reflect.function(name);
+        return found == null ? "null" : "${typeof(found)}";
+    } catch (Error e) {
+        return e.message;
+    }
+}
+
+func describeClass(string name): string {
+    try {
+        any found = reflect.class(name);
+        return found == null ? "null" : "${typeof(found)}";
+    } catch (Error e) {
+        return e.message;
+    }
+}
+
+class Probe {
+    int field = 1;
+
+    func classOf(string name): string {
+        any local = Box;
+        callable localFn = plain;
+        try {
+            return "${typeof(reflect.class(name))}";
+        } catch (Error e) {
+            return e.message;
+        }
+    }
+}
+
+class ComputedNamesTest extends test.Test {
+    @test
+    func topLevelFunctions(): void {
+        string name = "plain";
+        this.assertEquals(3, reflect.function(name)(3));
+        this.assertTrue(reflect.function(name) == plain);
+        string overloaded = "over";
+        this.assertEquals("s:x", reflect.function(overloaded)("x"));
+        this.assertEquals(4, reflect.function(overloaded)(4));
+        this.assertEquals("reflect.class \"plain\" is func, not class", describeClass(name));
+    }
+
+    @test
+    func declarations(): void {
+        this.assertEquals("Box", describeClass("Box"));
+        this.assertEquals("reflect.function \"Box\" is class, not function", describeFunction("Box"));
+        this.assertEquals("reflect.class \"Color\" is Color, not class", describeClass("Color"));
+        this.assertEquals("reflect.function \"Shape\" is interface, not function", describeFunction("Shape"));
+        this.assertEquals("reflect.class \"Shape\" is interface, not class", describeClass("Shape"));
+        this.assertEquals("Box", describeClass("heldClass"));
+        this.assertEquals("reflect.class \"test\" is module, not class", describeClass("test"));
+        this.assertEquals("reflect.function \"donor\" is module, not function", describeFunction("donor"));
+        this.assertEquals("null", describeFunction("missing"));
+        this.assertEquals("null", describeClass("missing"));
+    }
+
+    @test
+    func qualifiedNames(): void {
+        this.assertEquals("func", describeFunction("donor.pub"));
+        this.assertEquals("reflect.class \"donor.pub\" is func, not class", describeClass("donor.pub"));
+        this.assertEquals("DonorBox", describeClass("donor.DonorBox"));
+        this.assertEquals("func", describeFunction("pub"));
+        this.assertEquals("DonorBox", describeClass("DonorBox"));
+        this.assertEquals("reflect lookup \"Box.make\": Box is not a module", describeClass("Box.make"));
+        this.assertEquals("reflect lookup \"plain.x\": plain is not a module", describeFunction("plain.x"));
+    }
+
+    @test
+    func locals(): void {
+        any localClass = Box;
+        callable localFn = plain;
+        string className = "localClass";
+        string fnName = "localFn";
+        this.assertEquals("Box", "${typeof(reflect.class(className))}");
+        this.assertEquals(9, reflect.function(fnName)(9));
+        for (int i in [1]) {
+            any loopLocal = Color;
+            string loopName = "loopLocal";
+            try {
+                reflect.class(loopName);
+                this.fail("expected an error");
+            } catch (Error e) {
+                this.assertEquals("reflect.class \"loopLocal\" is Color, not class", e.message);
+            }
+        }
+    }
+
+    @test
+    func methodLocals(): void {
+        Probe p = Probe();
+        this.assertEquals("Box", p.classOf("local"));
+        this.assertEquals("reflect.class \"localFn\" is func, not class", p.classOf("localFn"));
+        this.assertEquals("reflect.class \"this\" is Probe, not class", p.classOf("this"));
+        this.assertEquals("reflect.class \"name\" is string, not class", p.classOf("name"));
+    }
+
+    @test
+    func closuresAndNestedFunctions(): void {
+        any captured = Box;
+        string name = "captured";
+        func nested(): string {
+            return "${typeof(reflect.class(name))}";
+        }
+        callable lambda = func(): string {
+            callable deeper = func(): string {
+                return "${typeof(reflect.class(name))}";
+            };
+            return deeper();
+        };
+        callable literal = func(): string {
+            return "${typeof(reflect.class("captured"))}";
+        };
+        this.assertEquals("Box", nested());
+        this.assertEquals("Box", lambda());
+        this.assertEquals("Box", literal());
+    }
+
+    @test
+    func localsShadowDeclarations(): void {
+        func plain(int n): int {
+            return n * 1000;
+        }
+        string name = "plain";
+        this.assertEquals(2000, reflect.function(name)(2));
+        this.assertEquals(2000, reflect.function("plain")(2));
+    }
+
+    @test
+    func otherModules(): void {
+        this.assertEquals(101, donor.callByName("hidden", 1));
+        this.assertEquals(2, donor.callByName("pub", 1));
+        this.assertEquals("DonorBox", donor.kindOf("DonorBox"));
+        this.assertEquals("reflect.class \"hidden\" is func, not class", donor.kindOf("hidden"));
+    }
+}

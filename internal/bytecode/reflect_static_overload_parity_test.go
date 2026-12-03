@@ -31,7 +31,7 @@ io.println([v is reflect.staticMethod(A, "s"), A.s is A.s, A.s is v]);
 		"RuntimeError: no matching overload for A.s\n" +
 		"RuntimeError: no matching overload for B.s\n" +
 		"RuntimeError: no matching overload for C.s\n" +
-		"[true, true, false]\n"
+		"[true, true, true]\n"
 	ev, vm := parityOutputs(t, source)
 	if ev != want {
 		t.Fatalf("evaluator output:\n%s\nwant:\n%s", ev, want)

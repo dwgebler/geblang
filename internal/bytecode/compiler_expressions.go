@@ -352,6 +352,10 @@ func (c *Compiler) compileExpressionInner(expr ast.Expression) error {
 				c.emitAt(OpLoadTypeParam, expr.Token.Line, expr.Token.Column, c.addConstant(runtime.String{Value: expr.Value}), c.addConstant(runtime.String{Value: owner}))
 				return nil
 			}
+			if runtime.IsBuiltinErrorClass(expr.Value) {
+				c.emitAt(OpLoadErrorClass, expr.Token.Line, expr.Token.Column, c.addConstant(runtime.String{Value: expr.Value}))
+				return nil
+			}
 			if runtime.IsBuiltinTypeName(expr.Value) {
 				c.emitConstant(runtime.Type{Name: strings.ToLower(expr.Value)}, expr.Token.Line, expr.Token.Column)
 				return nil
@@ -563,6 +567,24 @@ func (c *Compiler) compileExpressionInner(expr ast.Expression) error {
 				if !isBuiltinErrorParent && !isCrossModuleParent && (currentClass.ParentIndex < 0 || int(currentClass.ParentIndex) >= len(c.chunk.Classes)) {
 					return fmt.Errorf("%s has no parent class", currentClass.Name)
 				}
+				if _, hasSpread := callSpreadIndex(expr.Arguments); hasSpread {
+					resolved, ok := c.resolveName("this")
+					if !ok {
+						return fmt.Errorf("parent constructor is only available inside instance methods")
+					}
+					if resolved.kind == "local" {
+						c.emitAt(OpGetLocal, expr.Token.Line, expr.Token.Column, resolved.slot)
+					} else {
+						c.emitAt(OpGetGlobal, expr.Token.Line, expr.Token.Column, resolved.slot)
+					}
+					meta, err := c.compileSpreadCallArguments(expr.Arguments)
+					if err != nil {
+						return err
+					}
+					operands := append([]int64{c.classStack[len(c.classStack)-1], int64(len(expr.Arguments))}, meta...)
+					c.emitAt(OpCallParentConstructor, expr.Token.Line, expr.Token.Column, operands...)
+					return nil
+				}
 				var orderedArgs []ast.Expression
 				selectedCtor := int64(-1)
 				if !isBuiltinErrorParent && !isCrossModuleParent {
@@ -573,16 +595,25 @@ func (c *Compiler) compileExpressionInner(expr ast.Expression) error {
 						if err != nil {
 							return err
 						}
+					} else if c.classExtendsBuiltinError(parent) || c.foreignRootedChain(parent) {
+						var err error
+						if orderedArgs, err = errorMessageArguments(parent.Name, expr.Arguments); err != nil {
+							return err
+						}
 					} else {
 						orderedArgs = positionalArguments(expr.Arguments)
 						if orderedArgs == nil && len(expr.Arguments) > 0 {
 							return fmt.Errorf("%s constructor does not accept named arguments", parent.Name)
 						}
 					}
+				} else if isBuiltinErrorParent {
+					var err error
+					if orderedArgs, err = errorMessageArguments(currentClass.ParentName, expr.Arguments); err != nil {
+						return err
+					}
 				} else {
-					// Cross-module or builtin-error parent: positional only at
-					// compile time. Overload selection (cross-module) happens
-					// at runtime via the module loader.
+					// Cross-module parent: positional only at compile time;
+					// the module loader selects the overload at run time.
 					orderedArgs = positionalArguments(expr.Arguments)
 					if orderedArgs == nil && len(expr.Arguments) > 0 {
 						if isCrossModuleParent {
@@ -656,8 +687,8 @@ func (c *Compiler) compileExpressionInner(expr ast.Expression) error {
 				return c.compileAssertCall(expr)
 			}
 			if ident.Value == "range" {
-				if len(expr.Arguments) < 2 || len(expr.Arguments) > 3 {
-					return fmt.Errorf("range expects (start, end) or (start, end, step)")
+				if len(expr.Arguments) < 1 || len(expr.Arguments) > 3 {
+					return fmt.Errorf("range expects (n), (start, end), or (start, end, step)")
 				}
 				for _, arg := range expr.Arguments {
 					if arg.Name != nil {
@@ -686,6 +717,17 @@ func (c *Compiler) compileExpressionInner(expr ast.Expression) error {
 				return nil
 			}
 			if isBuiltinErrorClass(ident.Value) {
+				if _, hasSpread := callSpreadIndex(expr.Arguments); hasSpread {
+					classIndex := int64(len(c.chunk.Constants))
+					c.chunk.Constants = append(c.chunk.Constants, runtime.String{Value: ident.Value})
+					meta, err := c.compileSpreadCallArguments(expr.Arguments)
+					if err != nil {
+						return err
+					}
+					operands := append([]int64{classIndex, int64(len(expr.Arguments))}, meta...)
+					c.emitAt(OpMakeError, expr.Token.Line, expr.Token.Column, operands...)
+					return nil
+				}
 				if len(expr.Arguments) > 1 {
 					return fmt.Errorf("%s expects zero or one argument", ident.Value)
 				}
@@ -708,23 +750,6 @@ func (c *Compiler) compileExpressionInner(expr ast.Expression) error {
 			 * lowercased but the language distinguishes case. */
 			if classIndex, ok := c.classes[strings.ToLower(ident.Value)]; ok && c.chunk.Classes[classIndex].Name == ident.Value {
 				classInfo := c.chunk.Classes[classIndex]
-				if c.classExtendsBuiltinError(classInfo) && c.plainUserErrorChain(classInfo) {
-					if len(expr.Arguments) > 1 {
-						return fmt.Errorf("%s expects zero or one argument", ident.Value)
-					}
-					for _, arg := range expr.Arguments {
-						if arg.Name != nil && !strings.EqualFold(arg.Name.Value, "message") {
-							return fmt.Errorf("%s has no parameter %s", ident.Value, arg.Name.Value)
-						}
-						if err := c.compileExpression(arg.Value); err != nil {
-							return err
-						}
-					}
-					classNameIndex := int64(len(c.chunk.Constants))
-					c.chunk.Constants = append(c.chunk.Constants, runtime.String{Value: classInfo.Name})
-					c.emitAt(OpMakeError, expr.Token.Line, expr.Token.Column, classNameIndex, int64(len(expr.Arguments)))
-					return nil
-				}
 				if _, hasSpread := callSpreadIndex(expr.Arguments); hasSpread {
 					meta, err := c.compileSpreadCallArguments(expr.Arguments)
 					if err != nil {
@@ -1578,6 +1603,37 @@ func (s *freeVarSet) scanStatement(stmt ast.Statement) {
 	}
 }
 
+// captureReflectLocals makes a body with a computed reflect lookup capture every local it could name.
+func (c *Compiler) captureReflectLocals(scanner *freeVarSet) {
+	if !scanner.free[reflectAllLocals] {
+		return
+	}
+	for _, name := range c.visibleLocals() {
+		scanner.free[name] = true
+	}
+}
+
+// reflectAllLocals marks a body whose computed reflect.function/class name may read any local in scope.
+const reflectAllLocals = "<reflect-locals>"
+
+// scanReflectLookup records the locals a reflect.function/class name lookup can read, since the name is not an identifier.
+func (s *freeVarSet) scanReflectLookup(call *ast.CallExpression) {
+	selector, ok := call.Callee.(*ast.SelectorExpression)
+	if !ok || len(call.Arguments) != 1 || (selector.Name.Value != "function" && selector.Name.Value != "class") {
+		return
+	}
+	if _, ok := selector.Object.(*ast.Identifier); !ok {
+		return
+	}
+	if literal, ok := call.Arguments[0].Value.(*ast.StringLiteral); ok {
+		if !strings.Contains(literal.Value, ".") && !s.defined[literal.Value] {
+			s.free[literal.Value] = true
+		}
+		return
+	}
+	s.free[reflectAllLocals] = true
+}
+
 func (s *freeVarSet) scanExpr(expr ast.Expression) {
 	if expr == nil {
 		return
@@ -1607,6 +1663,7 @@ func (s *freeVarSet) scanExpr(expr ast.Expression) {
 		s.scanExpr(expr.Left)
 		s.scanExpr(expr.Value)
 	case *ast.CallExpression:
+		s.scanReflectLookup(expr)
 		s.scanExpr(expr.Callee)
 		for _, arg := range expr.Arguments {
 			s.scanExpr(arg.Value)
@@ -1703,6 +1760,7 @@ func (c *Compiler) compileFunctionLiteralAt(expr *ast.FunctionLiteral, reserved 
 	// Collect free variables: identifiers used in body not declared as params.
 	scanner := newFreeVarSet(expr.Parameters)
 	scanner.scanFunction(expr.Parameters, expr.Body)
+	c.captureReflectLocals(scanner)
 
 	// Resolve which free variables are local upvalues vs. globals.
 	type upvalueCapture struct {
@@ -2050,7 +2108,7 @@ func (c *Compiler) compileBuiltinCall(expr *ast.CallExpression, module, name str
 
 func (c *Compiler) compileReflectCall(expr *ast.CallExpression, name string) error {
 	switch name {
-	case "function", "class":
+	case "function", "class", "interface":
 		if len(expr.Arguments) != 1 {
 			return fmt.Errorf("reflect.%s expects exactly one argument", name)
 		}
@@ -2059,14 +2117,19 @@ func (c *Compiler) compileReflectCall(expr *ast.CallExpression, name string) err
 			if err != nil {
 				return err
 			}
-			if handled && name == "function" {
-				if c.namesFunctionValue(literal.Value) {
-					// The function value itself, so the result is callable as on the evaluator.
-					expr = &ast.CallExpression{Token: expr.Token, Callee: expr.Callee, Arguments: []ast.CallArgument{{Value: &ast.Identifier{Token: literal.Token, Value: literal.Value}}}}
-					return c.compileReflectCall(expr, name)
+			if !strings.Contains(literal.Value, ".") && c.reflectNameIsBound(name, literal.Value) && !c.isTopLevelVariable(literal.Value) {
+				// The bound value itself, as the evaluator's environment lookup yields it.
+				if err := c.compileExpression(&ast.Identifier{Token: literal.Token, Value: literal.Value}); err != nil {
+					return err
 				}
+				c.emitConstant(runtime.Null{}, expr.Token.Line, expr.Token.Column)
+				c.emitConstant(runtime.String{Value: literal.Value}, expr.Token.Line, expr.Token.Column)
+				nameIndex := int64(len(c.chunk.Constants))
+				c.chunk.Constants = append(c.chunk.Constants, runtime.String{Value: "reflect." + name})
+				c.emitAt(OpNativeCall, expr.Token.Line, expr.Token.Column, nameIndex, 3)
+				return nil
 			}
-			if handled {
+			if handled && name == "function" {
 				c.emitConstant(value, expr.Token.Line, expr.Token.Column)
 				return nil
 			}
@@ -2098,9 +2161,21 @@ func (c *Compiler) compileReflectCall(expr *ast.CallExpression, name string) err
 		if err := c.compileExpression(expr.Arguments[0].Value); err != nil {
 			return err
 		}
+		argc := int64(1)
+		// A computed name reads locals at runtime, so pass the ones in scope by name.
+		if locals := c.visibleLocals(); len(locals) > 0 {
+			for _, local := range locals {
+				c.emitConstant(runtime.String{Value: local}, expr.Token.Line, expr.Token.Column)
+				if err := c.compileExpression(&ast.Identifier{Token: expr.Token, Value: local}); err != nil {
+					return err
+				}
+			}
+			c.emitAt(OpBuildDict, expr.Token.Line, expr.Token.Column, int64(len(locals)))
+			argc = 2
+		}
 		nameIndex := int64(len(c.chunk.Constants))
 		c.chunk.Constants = append(c.chunk.Constants, runtime.String{Value: "reflect." + name})
-		c.emitAt(OpNativeCall, expr.Token.Line, expr.Token.Column, nameIndex, 1)
+		c.emitAt(OpNativeCall, expr.Token.Line, expr.Token.Column, nameIndex, argc)
 		return nil
 	case "module":
 		if err := c.compileReflectModuleLookup(expr); err != nil {
@@ -2134,22 +2209,8 @@ func (c *Compiler) compileReflectCall(expr *ast.CallExpression, name string) err
 		if len(expr.Arguments) != 2 && name != "decorators" && !reflectSingleValueCall(name) {
 			return fmt.Errorf("reflect.%s expects value and decorator name", name)
 		}
-		if name == "typeOf" {
+		if name == "typeOf" || name == "interfaceMethods" || name == "interfaceParents" {
 			if err := c.compileExpression(expr.Arguments[0].Value); err != nil {
-				return err
-			}
-		} else if name == "interfaceMethods" || name == "interfaceParents" {
-			if err := c.compileReflectInterfaceArgument(expr.Arguments[0].Value); err != nil {
-				return err
-			}
-		} else if name == "doc" || name == "docs" {
-			if ident, ok := expr.Arguments[0].Value.(*ast.Identifier); ok {
-				if _, found := c.interfaces[strings.ToLower(ident.Value)]; found {
-					c.emitConstant(runtime.String{Value: ident.Value}, ident.Token.Line, ident.Token.Column)
-				} else if err := c.compileReflectTargetArgument(expr.Arguments[0].Value); err != nil {
-					return err
-				}
-			} else if err := c.compileReflectTargetArgument(expr.Arguments[0].Value); err != nil {
 				return err
 			}
 		} else {
@@ -2197,16 +2258,6 @@ func reflectSingleValueCall(name string) bool {
 	default:
 		return false
 	}
-}
-
-func (c *Compiler) compileReflectInterfaceArgument(expr ast.Expression) error {
-	if ident, ok := expr.(*ast.Identifier); ok {
-		if _, found := c.interfaces[strings.ToLower(ident.Value)]; found {
-			c.emitConstant(runtime.String{Value: ident.Value}, ident.Token.Line, ident.Token.Column)
-			return nil
-		}
-	}
-	return c.compileExpression(expr)
 }
 
 func (c *Compiler) compileReflectModuleLookup(expr *ast.CallExpression) error {
@@ -2322,6 +2373,27 @@ func (c *Compiler) reflectTargetFromExpression(expr ast.Expression) (runtime.Dec
 	return runtime.DecoratorTarget{}, false, nil
 }
 
+// reflectNameIsBound reports whether reflect.function or reflect.class should resolve name to the value it compiles to.
+func (c *Compiler) reflectNameIsBound(lookup, name string) bool {
+	if lookup == "function" {
+		return c.namesFunctionValue(name)
+	}
+	if _, ok := c.resolveName(name); ok {
+		return true
+	}
+	if _, ok := c.reflectClassTarget(name); ok {
+		return false
+	}
+	_, ok := c.reflectFunctionTarget(name)
+	return ok
+}
+
+// isTopLevelVariable reports a top-level variable, which may still be unset, so its lookup resolves at runtime as in the evaluator.
+func (c *Compiler) isTopLevelVariable(name string) bool {
+	resolved, ok := c.resolveName(name)
+	return ok && resolved.kind == "global" && c.globalDeclKinds[name].kind == "var"
+}
+
 // namesFunctionValue reports whether name, exactly as written, compiles to a value: a binding in scope or a top-level function.
 func (c *Compiler) namesFunctionValue(name string) bool {
 	if _, ok := c.resolveName(name); ok {
@@ -2367,6 +2439,8 @@ func (c *Compiler) reflectNamedTarget(expr *ast.CallExpression, name string) (ru
 			return nil, false, err
 		}
 		return target, true, nil
+	case "interface":
+		return nil, false, nil
 	default:
 		return nil, false, fmt.Errorf("unsupported reflect lookup %s", name)
 	}
@@ -2386,7 +2460,7 @@ func (c *Compiler) compileReflectQualifiedLookup(expr *ast.CallExpression, name 
 	}
 	// Multi-dot names match the evaluator: canonical classes resolve at runtime, functions are unknown.
 	if strings.Contains(exportName, ".") {
-		if name == "class" {
+		if name == "class" || name == "interface" {
 			c.emitConstant(runtime.String{Value: nameLiteral.Value}, expr.Token.Line, expr.Token.Column)
 			return 1, nil
 		}
@@ -2403,13 +2477,9 @@ func (c *Compiler) compileReflectQualifiedLookup(expr *ast.CallExpression, name 
 			c.emitConstant(runtime.String{Value: nameLiteral.Value}, expr.Token.Line, expr.Token.Column)
 			return 3, nil
 		}
-		// A canonical module.Class name resolves at runtime; other unknown modules yield null like the evaluator.
-		if name == "class" {
-			c.emitConstant(runtime.String{Value: nameLiteral.Value}, expr.Token.Line, expr.Token.Column)
-			return 1, nil
-		}
-		c.emitConstant(runtime.Null{}, expr.Token.Line, expr.Token.Column)
-		return 0, nil
+		// The prefix may name a class or function, which the runtime rejects as not a module like the evaluator.
+		c.emitConstant(runtime.String{Value: nameLiteral.Value}, expr.Token.Line, expr.Token.Column)
+		return 1, nil
 	}
 	if resolved.kind == "local" {
 		c.emitAt(OpGetLocal, expr.Token.Line, expr.Token.Column, resolved.slot)
@@ -3546,6 +3616,18 @@ func (c *Compiler) compileOrderedArguments(function FunctionInfo, args []ast.Exp
 		}
 	}
 	return nil
+}
+
+// errorMessageArguments orders the arguments to an error class that takes only the optional message, accepting message: as its one name.
+func errorMessageArguments(class string, args []ast.CallArgument) ([]ast.Expression, error) {
+	ordered := make([]ast.Expression, 0, len(args))
+	for _, arg := range args {
+		if arg.Name != nil && !strings.EqualFold(arg.Name.Value, "message") {
+			return nil, fmt.Errorf("%s has no parameter %s", class, arg.Name.Value)
+		}
+		ordered = append(ordered, arg.Value)
+	}
+	return ordered, nil
 }
 
 func positionalArguments(args []ast.CallArgument) []ast.Expression {

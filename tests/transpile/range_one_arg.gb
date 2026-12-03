@@ -1,0 +1,9 @@
+import io;
+
+/* One-argument range(n) is range(0, n), inclusive. */
+
+io.println(range(3));
+io.println(range(0));
+io.println(range(-2));
+int n = 4;
+io.println([x * 2 for x in range(n)]);

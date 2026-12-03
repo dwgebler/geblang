@@ -1,0 +1,37 @@
+module magic_call_named_donor;
+
+export class Proxy {
+    func __call(string name, list<any> args): any {
+        return "list:${name}:${args}";
+    }
+    func __call(string name, dict<string, any> named): any {
+        return "named:${name}:${named}";
+    }
+    func __call(string name, list<any> args, dict<string, any> named): any {
+        return "both:${name}:${args}:${named}";
+    }
+    static func __callStatic(string name, list<any> args): any {
+        return "slist:${name}:${args}";
+    }
+    static func __callStatic(string name, dict<string, any> named): any {
+        return "snamed:${name}:${named}";
+    }
+    static func __callStatic(string name, list<any> args, dict<string, any> named): any {
+        return "sboth:${name}:${args}:${named}";
+    }
+}
+
+export class BothOnly {
+    func __call(string name, list<any> args, dict<string, any> named): any {
+        return "only:${name}:${args}:${named}";
+    }
+    static func __callStatic(string name, list<any> args, dict<string, any> named): any {
+        return "sonly:${name}:${args}:${named}";
+    }
+}
+
+export class ProxyKid extends Proxy {}
+
+export func callFromDonor(any target): any {
+    return target.fromDonor(1, flag: true);
+}

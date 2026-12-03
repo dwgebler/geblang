@@ -8,7 +8,7 @@ Import `reflect` for runtime metadata:
 - functions: `function`, `parameters`, `returnType`, `returnClass`, `doc`, `docs`
 - classes: `class`, `fields`, `methods`, `staticMethods`, `parent`,
   `parentClass`, `isBuiltin`, `interfaces`, `constructors`, `typeBindings`
-- interfaces: `interfaceMethods`, `interfaceParents`
+- interfaces: `interface`, `interfaceMethods`, `interfaceParents`
 - modules: `module`, `exports`
 - method lookup: `method`, `staticMethod`
 - values: `typeOf`
@@ -21,7 +21,7 @@ names held in variables follow the same rule.
 
 Docblocks use `##` line comments or `/** ... */` block comments immediately
 before the declaration they describe. They are attached to functions, classes,
-interfaces, methods, static methods, constructors, and interface method
+interfaces, enums, methods, static methods, constructors, and interface method
 signatures.
 
 Use `reflect.doc(value)` to read the raw docblock for a reflected value. It
@@ -82,7 +82,7 @@ middleware, services, and metadata.
 ### Source locations (1.0.6)
 
 `reflect.location(target)` returns a dict `{module, line, column}` for any
-function, class, interface, or instance, or `null` when the target carries no recorded
+function, class, interface, enum, enum variant, or instance, or `null` when the target carries no recorded
 location (native builtins). Useful for diagnostics, code-generation, and
 framework error messages that want to point back at the user's source.
 

@@ -1,0 +1,4 @@
+module entry_location_probe;
+
+class Sibling {
+}

@@ -1,0 +1,130 @@
+/**
+ * @title Catching errors by interface
+ * @summary A catch clause naming an interface catches a user error whose class
+ * implements it, directly, through a parent, or through interface inheritance,
+ * exactly as instanceof decides. Clauses are tried in order, union catch types
+ * match any of their arms, and built-in errors never match a user interface.
+ */
+import test;
+
+interface Coded {
+    func code(): int;
+}
+
+interface Retryable extends Coded {
+    func attempts(): int;
+}
+
+interface Tagged<T> {
+    func tag(): T;
+}
+
+class CodedError extends RuntimeError implements Coded {
+    func code(): int { return 7; }
+}
+
+class RetryError extends CodedError implements Retryable {
+    func attempts(): int { return 3; }
+}
+
+class InheritedCodedError extends CodedError {}
+
+class TaggedError extends ValueError implements Tagged<string> {
+    func tag(): string { return "t"; }
+}
+
+func classify(Error e): string {
+    try {
+        throw e;
+    } catch (Retryable r) {
+        return "retryable ${r.attempts()}";
+    } catch (Coded c) {
+        return "coded ${c.code()}";
+    } catch (Tagged<string> t) {
+        return "tagged ${t.tag()}";
+    } catch (Error other) {
+        return "error ${other.class}";
+    }
+}
+
+class CatchInterfaceTest extends test.Test {
+    @test
+    func matchesDirectParentAndExtendedInterfaces(): void {
+        this.assertEquals("coded 7", classify(CodedError("a")));
+        this.assertEquals("coded 7", classify(InheritedCodedError("b")));
+        this.assertEquals("retryable 3", classify(RetryError("c")));
+        this.assertEquals("tagged t", classify(TaggedError("d")));
+    }
+
+    @test
+    func builtInErrorsNeverMatchUserInterface(): void {
+        this.assertEquals("error ValueError", classify(ValueError("e")));
+        this.assertEquals("error RuntimeError", classify(RuntimeError("f")));
+    }
+
+    @test
+    func firstMatchingClauseWins(): void {
+        let seen = "";
+        try {
+            throw RetryError("x");
+        } catch (Coded c) {
+            seen = "coded";
+        } catch (Retryable r) {
+            seen = "retryable";
+        }
+        this.assertEquals("coded", seen);
+    }
+
+    @test
+    func boundValueIsTheThrownInstance(): void {
+        let thrown = RetryError("same");
+        try {
+            throw thrown;
+        } catch (Coded c) {
+            this.assertTrue(c == thrown);
+            this.assertTrue(c instanceof RetryError);
+        }
+    }
+
+    @test
+    func genericInterfaceArgumentsMustMatch(): void {
+        let seen = "";
+        try {
+            throw TaggedError("x");
+        } catch (Tagged<int> t) {
+            seen = "int";
+        } catch (Tagged<string> t) {
+            seen = "string";
+        }
+        this.assertEquals("string", seen);
+    }
+
+    @test
+    func unionCatchMatchesOnlyItsArms(): void {
+        let seen = "";
+        try {
+            throw CodedError("x");
+        } catch (IOError | Coded e) {
+            seen = "union";
+        }
+        this.assertEquals("union", seen);
+        try {
+            throw ValueError("y");
+        } catch (IOError | TypeError e) {
+            seen = "wrong";
+        } catch (Error e) {
+            seen = e.class;
+        }
+        this.assertEquals("ValueError", seen);
+    }
+
+    @test
+    func uncaughtWhenNoClauseMatches(): void {
+        this.assertThrows(func(): void {
+            try {
+                throw RuntimeError("plain");
+            } catch (Coded c) {
+            }
+        });
+    }
+}

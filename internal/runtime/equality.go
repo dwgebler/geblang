@@ -93,9 +93,12 @@ func LeafValuesEqual(left Value, right Value) (equal bool, handled bool) {
 			leftValue.Start.Cmp(rightValue.Start) == 0 &&
 			leftValue.End.Cmp(rightValue.End) == 0 &&
 			leftValue.Step.Cmp(rightValue.Step) == 0, true
-	case BytecodeFunction:
-		rightValue, ok := right.(BytecodeFunction)
-		return ok && leftValue.Module == rightValue.Module && leftValue.Name == rightValue.Name && leftValue.Index == rightValue.Index, true
+	case BytecodeFunction, BytecodeClosure, Function, OverloadedFunction:
+		return ValuesIdentical(left, right), true
+	case DecoratorTarget:
+		if leftValue.Callable != nil && isFunctionTarget(leftValue.Target) {
+			return ValuesIdentical(left, right), true
+		}
 	case BytecodeClass:
 		switch rv := right.(type) {
 		case BytecodeClass:

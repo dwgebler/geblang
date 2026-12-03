@@ -221,19 +221,7 @@ func Source(file, source string, opts Options) (*ast.Program, []Diagnostic) {
 	p := parser.New(lexer.New(source))
 	program := p.ParseProgram()
 	if len(p.Errors()) > 0 {
-		diags := make([]Diagnostic, 0, len(p.Errors()))
-		for _, msg := range p.Errors() {
-			line, col, text := parseParserError(msg)
-			diags = append(diags, Diagnostic{
-				File:     file,
-				Line:     line,
-				Column:   col,
-				Severity: SeverityError,
-				Rule:     "parse",
-				Message:  text,
-			})
-		}
-		return nil, diags
+		return nil, ParseDiagnostics(file, p.Errors())
 	}
 	// A same-module test file is analyzed merged with the module under
 	// test so its private references resolve.
@@ -296,18 +284,13 @@ func SameModuleTestProgram(file string, program *ast.Program, resolver *modules.
 	merged := make([]ast.Statement, 0, len(moduleProgram.Statements)+len(program.Statements))
 	merged = append(merged, withoutModuleDeclarations(moduleProgram.Statements)...)
 	merged = append(merged, withoutModuleDeclarations(program.Statements)...)
-	return &ast.Program{Statements: merged}, true
+	return &ast.Program{Statements: merged, MergedModule: canonical}, true
 }
 
 // DeclaredModuleName returns the program's `module X;` canonical name,
 // or "" when the program is a plain script.
 func DeclaredModuleName(program *ast.Program) string {
-	for _, stmt := range program.Statements {
-		if decl, ok := stmt.(*ast.ModuleStatement); ok {
-			return strings.Join(decl.Path, ".")
-		}
-	}
-	return ""
+	return program.DeclaredModule()
 }
 
 func withoutModuleDeclarations(statements []ast.Statement) []ast.Statement {

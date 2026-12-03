@@ -1372,6 +1372,9 @@ type EnumVariantDefRuntime struct {
 
 type EnumDef struct {
 	Name        string
+	Doc         string
+	DefLine     int64
+	DefColumn   int64
 	BackingType string
 	Variants    []EnumVariantDefRuntime
 	// Module is the enum's home module; the VM routes a method call to that
@@ -1642,6 +1645,11 @@ type Error struct {
 	Message    string
 	StackTrace string
 	Fields     map[string]Value
+	// Declared marks an error constructed from a user class declared in Module, so reflect can recover that class.
+	Declared bool
+	Module   string
+	// Object is the user error-class instance this error was thrown from.
+	Object *Instance
 	// Parents captures the parent class chain (immediate parent first,
 	// "Error" last for the built-in chain) so cross-module `instanceof`
 	// / catch on error-derived classes can walk past the chunk
@@ -1909,12 +1917,19 @@ type Instance struct {
 	// Extra class names checked by `instanceof` on top of the
 	// regular parent chain; set by class-decorator typed delegation.
 	ExtraTypeNames []string
+	// Err is the error state of an instance of a user error class.
+	Err *Error
 	// mu guards Fields while async tasks are live (see AsyncEnter).
 	mu sync.Mutex
 }
 
 func (v *Instance) TypeName() string { return v.Class.Name }
-func (v *Instance) Inspect() string  { return "<" + v.Class.Name + ">" }
+func (v *Instance) Inspect() string {
+	if v.Err != nil {
+		return v.Err.Inspect()
+	}
+	return "<" + v.Class.Name + ">"
+}
 
 // LockField marks a set-once `@immutable` field locked. Called when its
 // declaring class's constructor completes; later writes throw.

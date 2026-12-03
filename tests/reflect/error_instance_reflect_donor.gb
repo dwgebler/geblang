@@ -1,0 +1,24 @@
+module error_instance_reflect_donor;
+import reflect;
+
+/** A library error. */
+export class LibErr extends ValueError {
+    func code(): int {
+        return 1;
+    }
+}
+
+export class LibErr2 extends LibErr {
+}
+
+export func make(): any {
+    return LibErr2("y");
+}
+
+export func parentClassOf(any value): any {
+    return reflect.parentClass(value);
+}
+
+export func parentOf(any value): any {
+    return reflect.parent(value);
+}

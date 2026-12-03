@@ -1808,7 +1808,7 @@ func (vm *VM) errorsIs(args []runtime.Value) (runtime.Value, error) {
 	if len(args) != 2 {
 		return nil, fmt.Errorf("errors.is expects two arguments")
 	}
-	err, ok := args[0].(runtime.Error)
+	err, ok := runtime.AsError(args[0])
 	if !ok {
 		return nil, fmt.Errorf("errors.is: first argument must be an error, got %s", args[0].TypeName())
 	}

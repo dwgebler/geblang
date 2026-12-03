@@ -1,0 +1,34 @@
+module error_message_rules_donor;
+
+export class Ignores extends Error {
+    func Ignores(string m) {}
+}
+
+export class Coded extends Error {
+    int code = 1;
+    func Coded(string m) { this.code = 2; }
+}
+
+export class Plain extends Error {}
+
+export class Rooted extends Error {
+    func Rooted() { parent("from donor root"); }
+}
+
+export class Fielded extends Rooted {
+    int code = 4;
+}
+
+export class Sized {
+    int w;
+    int h;
+    func Sized(int w, int h = 1) { this.w = w; this.h = h; }
+}
+
+export func makeNamed(any cls): any {
+    return cls(message: "from donor");
+}
+
+export func makeWith(any cls, any message): any {
+    return cls(message);
+}

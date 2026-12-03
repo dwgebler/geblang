@@ -143,6 +143,15 @@ func (p *Parser) Errors() []string {
 	return p.errors
 }
 
+// ErrorsIn renders the parse errors as file:line:col lines.
+func (p *Parser) ErrorsIn(file string) string {
+	lines := make([]string, len(p.errors))
+	for i, msg := range p.errors {
+		lines[i] = file + ":" + msg
+	}
+	return strings.Join(lines, "\n")
+}
+
 func (p *Parser) ParseProgram() *ast.Program {
 	program := &ast.Program{}
 	for !p.curTokenIs(token.EOF) {
@@ -516,6 +525,10 @@ func applyDocComment(stmt ast.Statement, doc string) {
 			stmt.Doc = doc
 		}
 	case *ast.InterfaceStatement:
+		if stmt.Doc == "" {
+			stmt.Doc = doc
+		}
+	case *ast.EnumStatement:
 		if stmt.Doc == "" {
 			stmt.Doc = doc
 		}
@@ -2281,7 +2294,7 @@ func (p *Parser) isEnumDestructuringPattern() bool {
 }
 
 func (p *Parser) parseEnumStatement() ast.Statement {
-	stmt := &ast.EnumStatement{Token: p.curToken}
+	stmt := &ast.EnumStatement{Token: p.curToken, Doc: p.curToken.Doc}
 	if !p.expectPeek(token.Ident) {
 		return stmt
 	}

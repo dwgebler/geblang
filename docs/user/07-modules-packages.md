@@ -111,6 +111,11 @@ shapes import Shape; class Circle extends Shape { ... }` works the same
 as the qualified `extends shapes.Shape`. Either way, an instance of the
 subclass is accepted wherever the parent type is expected: by a parameter
 typed `shapes.Shape`, and by a field that `Shape` declares with its own type.
+Imported interfaces work the same way: after `from shapes import Drawable;`
+(or the alias `from shapes import Drawable as D;`), `interface Round extends Drawable {}` and
+`class Circle implements Drawable` link to `shapes.Drawable`, and a
+`catch (Drawable e)` clause matches errors implementing it. An interface
+that extends an imported class fails with `"Shape" is not an interface`.
 
 An `as` alias names the same type as the original, including its type
 arguments. With `from store import Holder as RH;`, a class written
@@ -723,6 +728,26 @@ uncaught ValueError: config missing
 ```
 
 `sys.exit` during an import ends the program with that exit code.
+
+A module whose source does not parse, or that fails static analysis (a type
+error, an unknown member), is reported by file, line and column, the same way
+as an error in the file being run. `geblang run`, `geblang test` and
+`geblang build` check every top-level import, including modules imported by
+imported modules and modules from manifest dependencies, before anything runs:
+
+```text
+lib/shapes.gb:4:31: expected expression, got ;
+lib/shapes.gb:9:12: cannot return string from area returning int
+```
+
+Warnings in imported modules are printed but never stop the program. A module
+already compiled into the bytecode cache is not checked again.
+
+An `import` inside a function loads when the function runs, so an error there
+raises a `RuntimeError` whose message starts with `parse module NAME:` for a
+parse error or `module NAME:` otherwise, followed by the same `file:line:col`
+lines. The same applies to a module that fails when the program's own compiled
+form is reused from the cache.
 
 ### Script files
 

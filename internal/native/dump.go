@@ -35,6 +35,9 @@ func DumpValue(value runtime.Value) string {
 	case runtime.Error:
 		return value.Class + "(" + strconv.Quote(value.Message) + ")"
 	case *runtime.Instance:
+		if value.Err != nil {
+			return DumpValue(*value.Err)
+		}
 		parts := make([]string, 0, len(value.Fields))
 		for name, field := range value.Fields {
 			parts = append(parts, name+": "+DumpValue(field))

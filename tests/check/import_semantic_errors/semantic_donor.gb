@@ -1,0 +1,3 @@
+module semantic_donor;
+
+export func answer(): int { return "one"; }

@@ -127,19 +127,6 @@ func (vm *VM) constructDecorated(instruction Instruction, ip int, classInfo *Cla
 	if err := vm.checkClassConstraints(instruction, classInfo, instance.TypeBindings); err != nil {
 		return 0, err
 	}
-	if plan.extendsError {
-		msg := ""
-		if m, ok := instance.Fields["__parentMsg"].(runtime.String); ok {
-			msg = m.Value
-		}
-		delete(instance.Fields, "__parentMsg")
-		var fields map[string]runtime.Value
-		if len(instance.Fields) > 0 {
-			fields = instance.Fields
-		}
-		vm.push(runtime.Error{Class: classInfo.Name, Message: msg, Fields: fields, Parents: vm.errorParentChain(classInfo)})
-		return ip, nil
-	}
 	if classInfo.DestructorIndex >= 0 {
 		vm.trackDestructible(instance)
 	}

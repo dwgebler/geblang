@@ -1,0 +1,86 @@
+/**
+ * @title Named arguments through class values
+ * @summary Calling a class held in a variable binds named arguments to the
+ *          constructor exactly as calling the class by name does: defaults,
+ *          overloads, decorated constructors, generic classes, error classes
+ *          and dict spread all behave the same.
+ */
+import test;
+
+class Point {
+    int x;
+    int y;
+    func Point(int x, int y = 0) { this.x = x; this.y = y; }
+}
+
+class Shape {
+    string kind;
+    func Shape(int sides) { this.kind = "sides ${sides}"; }
+    func Shape(string name, bool filled = false) { this.kind = "${name} ${filled}"; }
+}
+
+class Box<T> {
+    T value;
+    func Box(T value) { this.value = value; }
+}
+
+func doubled(callable ctor): callable {
+    return func(any ... args): any { return ctor(...args); };
+}
+
+class Traced {
+    int n;
+    @doubled
+    func Traced(int n, int step = 1) { this.n = n + step; }
+}
+
+class Plain extends Error {}
+
+class Coded extends Error {
+    int code;
+    func Coded(int code, string m = "default") { parent(m); this.code = code; }
+}
+
+class ClassValueNamedArgsTest extends test.Test {
+    @test
+    func bindsNamesAndDefaults(): void {
+        any cls = Point;
+        any p = cls(y: 2, x: 1);
+        this.assertEquals([1, 2], [p.x, p.y]);
+        this.assertEquals(0, cls(x: 5).y);
+    }
+
+    @test
+    func selectsOverloadsByName(): void {
+        any cls = Shape;
+        this.assertEquals("sides 3", cls(sides: 3).kind);
+        this.assertEquals("square true", cls(filled: true, name: "square").kind);
+    }
+
+    @test
+    func genericAndDecoratedConstructors(): void {
+        any box = Box;
+        this.assertEquals(7, box(value: 7).value);
+        any traced = Traced;
+        this.assertEquals(11, traced(n: 9, step: 2).n);
+    }
+
+    @test
+    func errorClasses(): void {
+        any plain = Plain;
+        this.assertEquals("dyn", plain(message: "dyn").message);
+        this.assertEquals("dict", plain(...{"message": "dict"}).message);
+        any coded = Coded;
+        any e = coded(m: "x", code: 3);
+        this.assertEquals(["x", 3], [e.message, e.code]);
+        this.assertEquals("default", coded(code: 4).message);
+    }
+
+    @test
+    func unknownNamesAreRejected(): void {
+        any cls = Point;
+        this.assertThrowsOf(func(): void { cls(z: 1); }, "RuntimeError", "no matching overload for Point");
+        any plain = Plain;
+        this.assertThrowsOf(func(): void { plain(msg: "m"); }, "RuntimeError", "Plain has no parameter msg");
+    }
+}

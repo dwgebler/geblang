@@ -1,0 +1,25 @@
+module computed_names_donor;
+import reflect;
+
+func hidden(int n): int {
+    return n + 100;
+}
+
+export func pub(int n): int {
+    return n + 1;
+}
+
+export class DonorBox {
+}
+
+export func callByName(string name, int n): int {
+    return reflect.function(name)(n);
+}
+
+export func kindOf(string name): string {
+    try {
+        return "${typeof(reflect.class(name))}";
+    } catch (Error e) {
+        return e.message;
+    }
+}

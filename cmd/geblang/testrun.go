@@ -40,6 +40,11 @@ func prepareTestProgram(path string, tags []string, classFilter string, methodFi
 	base, sameModule := check.SameModuleTestProgram(path, parsed, resolver)
 	if !sameModule {
 		if declared := check.DeclaredModuleName(parsed); declared != "" {
+			if modulePath, rerr := resolver.Resolve(declared); rerr == nil {
+				if err := parseDiagnosticsError(check.ModuleParseErrors(modulePath, analysisModuleCache)); err != nil {
+					return nil, err
+				}
+			}
 			return nil, fmt.Errorf("%s declares module %s but no module source resolves to that name; a same-module test file must sit alongside the module it tests", path, declared)
 		}
 		base = parsed
@@ -68,7 +73,7 @@ func prepareTestProgram(path string, tags []string, classFilter string, methodFi
 	if err != nil {
 		return nil, err
 	}
-	program := &ast.Program{Statements: append(append([]ast.Statement{}, base.Statements...), runnerProgram.Statements...)}
+	program := &ast.Program{Statements: append(append([]ast.Statement{}, base.Statements...), runnerProgram.Statements...), MergedModule: base.MergedModule}
 	return &preparedTest{program: program, source: source, dir: filepath.Dir(path)}, nil
 }
 
@@ -115,7 +120,7 @@ func runTestFileVM(prep *preparedTest, path string, allowFFI []string) (int64, i
 			resolverPaths := append([]string{filepath.Dir(sp)}, modPaths...)
 			// Imported-module warnings go to stderr so the captured test output stays clean.
 			moduleResolver := modules.NewResolver(resolverPaths)
-			an := crossModuleAnalyzer(sp, prog, moduleResolver, os.Stderr, fmt.Sprintf("warning: module %s: ", canonical))
+			an := moduleAnalyzer(sp, prog, moduleResolver, os.Stderr, fmt.Sprintf("warning: module %s: ", canonical))
 			return loadOrCompileBytecode(sp, src, prog, an, moduleResolver, &moduleCacheTarget{canonical: canonical, paths: resolverPaths})
 		},
 		Cached: func(canonical, sp string, src []byte, modPaths []string) (bytecode.Chunk, bool) {

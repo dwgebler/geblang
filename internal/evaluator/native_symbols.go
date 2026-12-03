@@ -24,7 +24,7 @@ func CachedNativeModuleSymbols() map[string]map[string]struct{} {
 
 // reflectDynamicMembers are reflect members dispatched ahead of the
 // builtinModules table (so they are not enumerable from e.builtins).
-var reflectDynamicMembers = []string{"function", "class", "module", "classes"}
+var reflectDynamicMembers = []string{"function", "class", "interface", "module", "classes"}
 
 // NativeModuleSymbols returns the authoritative set of valid member
 // names per native module, taken from the engine itself rather than the

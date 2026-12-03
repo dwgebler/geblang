@@ -38,7 +38,50 @@ when execution actually exits the protected scope.
 Catch clauses are checked in order. Put specific error classes before broader
 base classes. `catch (Error e)` acts as a catch-all for any throwable error.
 An untyped `catch { ... }` block also catches everything but does not bind the
-error value.
+error value. `catch (any e)` (or `catch (?any e)`) catches exactly what an
+untyped catch does and binds the error; as a later clause it catches whatever
+the earlier clauses did not.
+
+A catch type can also be an interface. The clause catches an error whose class
+implements that interface, directly, through a parent class or through an
+interface that extends it, exactly as `instanceof` decides, including
+interfaces and error classes declared in other modules. A union type such as
+`catch (IOError | TimeoutError e)` catches an error matching any of its arms.
+Built-in errors such as `ValueError` implement no user interface, so an
+interface clause never catches them.
+
+<!-- doctest:run -->
+```gb
+import io;
+
+interface Retryable {
+    func attempts(): int;
+}
+
+class BusyError extends RuntimeError implements Retryable {
+    func attempts(): int {
+        return 3;
+    }
+}
+
+func handle(Error e): string {
+    try {
+        throw e;
+    } catch (Retryable r) {
+        return "retry " + (r.attempts() as string) + " times";
+    } catch (Error other) {
+        return "give up on " + other.class;
+    }
+}
+
+io.println(handle(BusyError("busy")));
+io.println(handle(ValueError("bad")));
+```
+
+```text
+retry 3 times
+give up on ValueError
+```
 
 The error variable belongs to its `catch` clause, so each clause may use the
 same name. The clause body is a nested scope: it may declare a variable with
@@ -113,10 +156,19 @@ try {
 }
 ```
 
-An error class that declares no constructor of its own takes an optional
-string message, positionally or as `message:`. This holds whether or not the
-class or its ancestors declare fields (they keep their defaults) and whether
-its parent is declared in the same module or imported from another:
+An error's message comes from exactly two places:
+
+1. **The optional message of a class without its own constructor.** An error
+   class that declares no constructor (a built-in one such as `RuntimeError`,
+   or your own) takes one optional message, positionally or as `message:`,
+   however it is called: by name, through a class value, with spread or dict
+   spread arguments, from another module, and whether or not the class or its
+   ancestors declare fields (they keep their defaults).
+2. **`parent(msg)` in a constructor.** A constructor sets its error's message
+   by passing it to `parent(...)`. When the parent is an error class without
+   its own constructor, `parent(msg)`, `parent(message: msg)` and a spread
+   such as `parent(...args)` take that class's optional message, exactly as
+   constructing the class with the same arguments would.
 
 ```gb
 throw AppError();                       # no message
@@ -124,11 +176,19 @@ throw AppError("connection refused");   # with message
 throw AppError(message: "timed out");   # named
 ```
 
-Passing more than one argument is an error: `geblang check` and the compiler
-report it at a direct call, and a call through a class value or with spread
-arguments raises a `RuntimeError` (`AppError expects zero or one argument`).
-An error class that declares a constructor takes that constructor's
-parameters instead.
+Nothing else sets the message. An error class that declares a constructor
+takes that constructor's parameters, and a string argument the constructor
+does not pass to `parent(...)` is not the message.
+
+Wherever the optional message is taken, the same checks apply:
+
+- More than one argument raises a `RuntimeError` (`AppError expects zero or
+  one argument`); `geblang check` and the compiler report it at a direct call.
+- A name other than `message` raises `AppError has no parameter name`.
+- The message must be a string: any other value, including `null`, raises a
+  `RuntimeError` (`AppError message must be string`) before any inherited
+  constructor runs. `geblang check` reports it when the argument's type is
+  known not to be a string.
 
 Caught error values expose `class` and `message` fields:
 
@@ -179,10 +239,65 @@ try {
 Custom fields are accessible on the caught error by name just like `message`
 and `class`.
 
+### Methods and other class members
+
+An error class is an ordinary class. Constructing it gives an instance of that
+class which also carries the error's message and, once thrown, its stack
+trace. Its methods, fields, interfaces and their default methods, static
+methods, overloads, named arguments, magic methods such as `__string`,
+`@immutable`, and destructors behave as they do for any class: inside the
+class, through a subclass, from another module, and on an error that was
+thrown and caught.
+
+<!-- doctest:run -->
+```gb
+import io;
+
+class QuotaError extends RuntimeError {
+    int limit;
+
+    func QuotaError(int limit) {
+        parent("quota exceeded");
+        this.limit = limit;
+    }
+
+    func hint(): string {
+        return this.message + " (limit " + (this.limit as string) + ")";
+    }
+}
+
+try {
+    throw QuotaError(10);
+} catch (QuotaError e) {
+    e.limit = 20;
+    io.println(e.hint());          # quota exceeded (limit 20)
+    let hint = e.hint;
+    io.println(hint());            # quota exceeded (limit 20)
+}
+```
+
+```text
+quota exceeded (limit 20)
+quota exceeded (limit 20)
+```
+
+Every error also has the methods `getMessage()`, `getClass()`,
+`stackTrace()`, `frames()` and `hasStackTrace()`; an error class that declares
+a method of the same name overrides it. `class`, `name` and `message` read the
+error's class name and message and cannot be assigned.
+
+A `catch` clause binds the same instance that was thrown, so a handler that
+changes a field and rethrows passes the change on, and the rethrown error
+keeps the stack trace of its first throw. Reflection, `dir`, `json.stringify`
+and the other functions that accept an instance treat an error instance the
+same way.
+
 An error class that declares no constructor runs the nearest ancestor
 constructor that takes no arguments, as other classes do, and still takes the
-optional message described above. A message passed there replaces one the
-ancestor constructor set with `parent(msg)`:
+optional message described above. Those ancestor constructors run first, so a
+message passed there replaces one an ancestor constructor set with
+`parent(msg)`. The same holds when a subclass constructor reaches the class
+through `parent(msg)`:
 
 ```gb
 class AppError extends Error {
@@ -197,6 +312,14 @@ class StartupError extends AppError {}
 io.println(StartupError().message);            # application failure
 io.println(StartupError("no config").message); # no config
 io.println(StartupError("no config").code);    # 500
+
+class ConfigError extends StartupError {
+    func ConfigError(string file) {
+        parent("cannot read " + file);         # AppError() runs first
+    }
+}
+
+io.println(ConfigError("app.yaml").message);   # cannot read app.yaml
 ```
 
 ## Built-In Error Classes
@@ -220,6 +343,31 @@ io.println(StartupError("no config").code);    # 500
 
 A `catch` clause matches the named class and everything under it, so
 `catch (IOError e)` also catches `TimeoutError` and `TlsError`.
+
+Each built-in error class is also a value, like a class you declare. You can
+store it, pass it to a function in this or another module, return it, compare
+it with `==` and `is`, and use it as a set member or dict key.
+`reflect.class("RuntimeError")` returns the same value. Calling a stored
+class constructs the error with the same message rules as calling it by name:
+one optional message, positionally, as `message:`, or from a list or dict
+spread.
+
+```gb
+func build(any cls, string message): any {
+    return cls(message);
+}
+
+any cls = TimeoutError;
+any e = build(cls, "too slow");
+io.println(typeof(e));                                # TimeoutError
+io.println(e instanceof IOError);                     # true
+io.println(cls == reflect.class("TimeoutError"));     # true
+io.println(cls(...{"message": "late"}).message);      # late
+```
+
+Like a declared class, a class value is not a function: pass it where `any`
+is expected rather than `callable`, and wrap it in a function to use it as a
+`map` callback.
 
 ## Catchable Errors vs FatalError
 
@@ -340,6 +488,12 @@ io.println(wrapped.message);  # request failed: bad input
 
 `errors.is` performs a full hierarchy-aware check. It traverses user-defined
 class chains as well as the built-in error hierarchy.
+
+`errors.wrap` returns a new error of the same class with the context prefixed
+to its message. It keeps the class's ancestry, so `catch` clauses and
+`instanceof` match it as they match the original, and an instance of a user
+error class is copied with its fields. The wrapped error has no stack trace
+until it is thrown.
 
 ### Structured stack traces
 

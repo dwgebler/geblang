@@ -1,10 +1,56 @@
 package runtime
 
 import (
+	"fmt"
 	"reflect"
+	"strings"
 	"sync"
 	"unsafe"
 )
+
+// FunctionKey is the dict/set key of a function value; keys agree exactly when ValuesIdentical does.
+func FunctionKey(value Value) (string, bool) {
+	switch v := canonicalCallable(value).(type) {
+	case Function:
+		switch {
+		case v.Identity != nil:
+			return fmt.Sprintf("fn-id:%p", v.Identity), true
+		case v.Bound != nil:
+			return fmt.Sprintf("fn-bound:%p", v.Bound), true
+		case v.Body != nil:
+			return fmt.Sprintf("fn-body:%p", v.Body), true
+		case v.Native != nil:
+			return fmt.Sprintf("fn-native:%s:%x", v.Name, reflect.ValueOf(v.Native).Pointer()), true
+		}
+	case BytecodeFunction:
+		return fmt.Sprintf("bytecode-func:%s:%d", v.Module, v.Index), true
+	case BytecodeClosure:
+		var upvalues *Value
+		if len(v.Upvalues) > 0 {
+			upvalues = &v.Upvalues[0]
+		}
+		return fmt.Sprintf("bytecode-closure:%s:%d:%p:%p", v.Module, v.FunctionIndex, v.Identity, upvalues), true
+	case OverloadedFunction:
+		var b strings.Builder
+		fmt.Fprintf(&b, "overloads:%s:%s:%v", v.Name, v.Module, v.Indices)
+		members := v.Callables
+		if len(members) == 0 {
+			members = make([]Value, len(v.Overloads))
+			for i, fn := range v.Overloads {
+				members[i] = fn
+			}
+		}
+		for _, member := range members {
+			key, ok := FunctionKey(member)
+			if !ok {
+				return "", false
+			}
+			b.WriteString("|" + key)
+		}
+		return b.String(), true
+	}
+	return "", false
+}
 
 // FunctionIdentity marks one created function value; copies share it, separate creations do not.
 type FunctionIdentity struct{ _ byte }
@@ -24,6 +70,7 @@ func StableFunctionIdentity(key string) *FunctionIdentity {
 
 // ValuesIdentical implements `is`: reference kinds compare by object, value kinds by type and value.
 func ValuesIdentical(left, right Value) bool {
+	left, right = canonicalCallable(left), canonicalCallable(right)
 	switch l := left.(type) {
 	case *Instance:
 		r, ok := right.(*Instance)
@@ -81,6 +128,27 @@ func ValuesIdentical(left, right Value) bool {
 		return equal && left.TypeName() == right.TypeName()
 	}
 	return false
+}
+
+// canonicalCallable reduces the wrappers one callable reaches a script under to a single comparable form.
+func canonicalCallable(value Value) Value {
+	if target, ok := value.(DecoratorTarget); ok && target.Callable != nil && isFunctionTarget(target.Target) {
+		value = target.Callable
+	}
+	if fn, ok := value.(Function); ok && fn.BridgeOrigin != nil {
+		switch fn.BridgeOrigin.(type) {
+		case BytecodeFunction, BytecodeClosure:
+			value = fn.BridgeOrigin
+		}
+	}
+	if closure, ok := value.(BytecodeClosure); ok && len(closure.Upvalues) == 0 && closure.Identity == nil {
+		return BytecodeFunction{Module: closure.Module, Name: closure.Name, Index: closure.FunctionIndex}
+	}
+	return value
+}
+
+func isFunctionTarget(target string) bool {
+	return target == "function" || target == "method" || target == "staticMethod"
 }
 
 func functionsIdentical(l, r Function) bool {

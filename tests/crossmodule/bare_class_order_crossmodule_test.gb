@@ -37,7 +37,7 @@ class BareClassOrderCrossModuleTest extends test.Test {
         this.assertTrue(reflect.parentClass(bco_kids.GrandKid) == bco_kids.Kid);
         this.assertTrue(reflect.parentClass(bco_kids.Kid()) == bco_mid.Base);
         this.assertNull(reflect.parentClass(bco_mid.Base));
-        this.assertNull(reflect.parentClass(bco_kids.Oops));
+        this.assertTrue(reflect.parentClass(bco_kids.Oops) == Error);
     }
 
     @test

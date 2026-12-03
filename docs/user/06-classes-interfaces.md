@@ -18,6 +18,11 @@ class User {
 
 Constructors use the class name. Instance methods use `this`.
 
+A class is also a value: calling a class held in a variable, list or
+parameter (`any cls = User; cls(name: "ada")`) constructs it exactly as
+calling it by name does, including named arguments, defaults, overloads and
+dict spread, whether the class is declared here or imported.
+
 A member is a constructor only when its name matches the class name
 exactly. A method whose name differs by case, such as `box()` on a class
 `Box`, is an ordinary method.
@@ -419,7 +424,15 @@ A class that declares no constructor runs the nearest ancestor constructor
 that can be called without arguments, skipping any ancestors that also declare
 none. The same search applies when a child constructor (or `parent()` with no
 arguments) reaches a parent without a constructor. An ancestor constructor that
-requires arguments is not called automatically.
+requires arguments is not called automatically. Passing arguments to
+`parent(...)` when the parent declares no constructor raises a `RuntimeError`
+(`Base constructor expects no arguments`), except for an error class, which
+takes its optional message there (see [Errors](08-errors.md)).
+
+`parent(...)` accepts the same arguments as calling the parent class by name,
+including list and dict spread (`parent(...args)`, `parent(...options)`), for
+a parent declared here, imported from another module, or built in. A spread
+counts the arguments it expands to, so spreading an empty list passes none.
 
 Automatic parent constructor example:
 
@@ -1869,10 +1882,61 @@ hooks: `static func __getStatic(string name)`, `__setStatic(string name, any
 value)` and `__callStatic(string name, list<any> args)` handle `Class.name`,
 `Class.name = value` and `Class.name(...)` for undeclared static members.
 
-The hook receives the arguments as a positional list, so a call that would
-reach `__call` or `__callStatic` with named arguments (including a dict
-spread) raises a `RuntimeError` such as `Bag.find is handled by __call, which
-does not accept named arguments`.
+`__call` and `__callStatic` come in three forms. Declare any of them as
+overloads of the same hook:
+
+<!-- doctest:run -->
+```gb
+import io;
+
+class Finder {
+    /* positional arguments only */
+    func __call(string name, list<any> args): any {
+        return "${name} ${args}";
+    }
+
+    /* named arguments only */
+    func __call(string name, dict<string, any> named): any {
+        return "${name} ${named}";
+    }
+
+    /* both */
+    func __call(string name, list<any> args, dict<string, any> named): any {
+        return "${name} ${args} ${named}";
+    }
+}
+
+any finder = Finder();
+io.println(finder.find(1, 2));
+io.println(finder.find(limit: 5));
+io.println(finder.find(1, limit: 5));
+```
+
+```text
+find [1, 2]
+find {"limit": 5}
+find [1] {"limit": 5}
+```
+
+`static func __callStatic` takes the same three forms. A call is routed by its
+shape:
+
+- Positional arguments only go to `(name, args)`. When only the three-parameter
+  form is declared, it receives an empty `named` dict.
+- Named arguments only, including a dict spread such as `...{"limit": 5}`, go
+  to `(name, named)`, or to `(name, args, named)` with an empty `args` list when
+  only that form is declared.
+- Positional and named arguments together go to `(name, args, named)`.
+
+The `named` dict holds the names in call order; the keys of a spread dict
+arrive sorted by name. Passing the same name twice raises `RuntimeError` (for
+example `Finder.find parameter limit passed more than once`).
+
+Only a hook whose last parameter is declared as a `dict` type receives named
+arguments. When no declared form accepts them, including a hook typed as
+`__call(string name, any args)`, the call raises a `RuntimeError` such as
+`Bag.find is handled by __call, which does not accept named arguments; declare
+__call(string name, list<any> args, dict<string, any> named) to accept them`.
 
 These hooks belong to the class, wherever it is used. They are inherited by
 subclasses, including a subclass declared in a different module from its

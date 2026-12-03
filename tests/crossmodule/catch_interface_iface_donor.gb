@@ -1,0 +1,9 @@
+module catch_interface_iface_donor;
+
+export interface Coded {
+    func code(): int;
+}
+
+export interface Retryable extends Coded {
+    func attempts(): int;
+}

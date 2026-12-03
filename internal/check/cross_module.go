@@ -1,6 +1,7 @@
 package check
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"sync"
@@ -22,9 +23,10 @@ type ModuleCache struct {
 }
 
 type moduleCacheEntry struct {
-	mtime   time.Time
-	program *ast.Program
-	exports map[string]struct{}
+	mtime       time.Time
+	program     *ast.Program
+	exports     map[string]struct{}
+	parseErrors []string
 }
 
 // NewModuleCache returns an empty cache ready to use.
@@ -32,31 +34,42 @@ func NewModuleCache() *ModuleCache {
 	return &ModuleCache{entries: map[string]moduleCacheEntry{}}
 }
 
+// errModuleParse marks a module whose partial parse must not feed analysis, so its parse errors are reported without knock-on errors.
+var errModuleParse = errors.New("module does not parse")
+
 func (c *ModuleCache) load(path string) (*ast.Program, map[string]struct{}, error) {
-	info, err := os.Stat(path)
+	entry, err := c.entry(path)
 	if err != nil {
 		return nil, nil, err
+	}
+	if len(entry.parseErrors) > 0 {
+		return nil, nil, errModuleParse
+	}
+	return entry.program, entry.exports, nil
+}
+
+func (c *ModuleCache) entry(path string) (moduleCacheEntry, error) {
+	info, err := os.Stat(path)
+	if err != nil {
+		return moduleCacheEntry{}, err
 	}
 	c.mu.Lock()
 	if entry, ok := c.entries[path]; ok && entry.mtime.Equal(info.ModTime()) {
 		c.mu.Unlock()
-		return entry.program, entry.exports, nil
+		return entry, nil
 	}
 	c.mu.Unlock()
 	source, err := os.ReadFile(path)
 	if err != nil {
-		return nil, nil, err
+		return moduleCacheEntry{}, err
 	}
 	p := parser.New(lexer.New(string(source)))
 	program := p.ParseProgram()
-	if len(p.Errors()) > 0 {
-		return program, semantic.ModuleExports(program), nil
-	}
-	exports := semantic.ModuleExports(program)
+	entry := moduleCacheEntry{mtime: info.ModTime(), program: program, exports: semantic.ModuleExports(program), parseErrors: p.Errors()}
 	c.mu.Lock()
-	c.entries[path] = moduleCacheEntry{mtime: info.ModTime(), program: program, exports: exports}
+	c.entries[path] = entry
 	c.mu.Unlock()
-	return program, exports, nil
+	return entry, nil
 }
 
 // checkCrossModuleSymbols flags `foo.bar()` where `foo` is a resolved

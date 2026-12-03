@@ -1,0 +1,5 @@
+module compile_donor;
+
+export func answer(): int { return 1; }
+
+func stray(): void { break; }

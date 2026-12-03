@@ -1,0 +1,38 @@
+module enum_doc_location_donor;
+
+import reflect;
+
+/**
+ * Traffic signals.
+ * Shared across modules.
+ */
+export enum Signal {
+    Stop,
+    Go(int);
+
+    func label(): string {
+        return "signal";
+    }
+}
+
+## Backed status.
+export enum Status: string {
+    Ok = "ok"
+}
+
+/** Private enum. */
+enum Secret {
+    Hidden
+}
+
+export enum Plain {
+    One
+}
+
+export func secret(): any {
+    return Secret.Hidden;
+}
+
+export func signalDocHere(): any {
+    return reflect.doc(Signal);
+}

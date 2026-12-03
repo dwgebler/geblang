@@ -1,0 +1,13 @@
+module parent_spread_donor;
+
+export class Base {
+    int x;
+    int y;
+    func Base(int x, int y = 0) { this.x = x; this.y = y; }
+}
+
+export class Failure extends Error {}
+
+export class Wrapped extends RuntimeError {
+    func Wrapped(list<any> args) { parent(...args); }
+}

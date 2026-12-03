@@ -427,7 +427,6 @@ type callFrame struct {
 	negateReturn bool
 	// ownBridgedReturn unwraps a returned bridge wrapper of this module, as a loader-run method value would.
 	ownBridgedReturn bool
-	isErrorClass     bool
 	isImmutableClass bool
 	// Set-once `@immutable` fields this constructor frame locks on its instance
 	// when it returns.
@@ -2668,7 +2667,6 @@ func (vm *VM) dispatchLoop(instructions []Instruction, inlineExitDepth int) erro
 			}
 			returnIP := slot.returnIP
 			returnOverride := slot.returnOverride
-			isErrorClass := slot.isErrorClass
 			isImmutableClass := slot.isImmutableClass
 			immutableFieldsToLock := slot.immutableFieldsToLock
 			lockInstance := slot.lockInstance
@@ -2690,7 +2688,7 @@ func (vm *VM) dispatchLoop(instructions []Instruction, inlineExitDepth int) erro
 			// reification, no negate, no immutable freeze/field-lock, not a
 			// destructor-bearing constructor. Push the VMValue
 			// straight back without converting through runtime.Value.
-			if returnOverride == nil && !isErrorClass && !isImmutableClass && immutableFieldsToLock == nil && !negateReturn && !isDestructibleConstructor {
+			if returnOverride == nil && !isImmutableClass && immutableFieldsToLock == nil && !negateReturn && !isDestructibleConstructor {
 				vm.pushVM(valueVM)
 				if inlineExitDepth >= 0 && len(vm.frames) <= inlineExitDepth {
 					return nil
@@ -2705,26 +2703,6 @@ func (vm *VM) dispatchLoop(instructions []Instruction, inlineExitDepth int) erro
 			if isDestructibleConstructor {
 				if inst, ok := value.(*runtime.Instance); ok {
 					vm.trackDestructible(inst)
-				}
-			}
-			if isErrorClass {
-				if inst, ok := value.(*runtime.Instance); ok {
-					msg := ""
-					if m, ok2 := inst.Fields["__parentMsg"]; ok2 {
-						if s, ok3 := m.(runtime.String); ok3 {
-							msg = s.Value
-						}
-						delete(inst.Fields, "__parentMsg")
-					}
-					var fields map[string]runtime.Value
-					if len(inst.Fields) > 0 {
-						fields = inst.Fields
-					}
-					var parents []string
-					if classInfo, ok := vm.classInfo(inst.Class.Name); ok {
-						parents = vm.errorParentChain(&*classInfo)
-					}
-					value = runtime.Error{Class: inst.Class.Name, Message: msg, Fields: fields, Parents: parents}
 				}
 			}
 			if isImmutableClass {
@@ -2853,6 +2831,10 @@ func (vm *VM) dispatchLoop(instructions []Instruction, inlineExitDepth int) erro
 			if classInfo := vm.curMod.Chunk.Classes[classIndex]; hasNamed && len(classInfo.ConstructorIndices) > 1 {
 				if _, args, err = vm.selectSpreadOverload(*instruction, plainOverload(classInfo.Name), classInfo.ConstructorIndices, args, names, fromSpread, 1); err != nil {
 					return err
+				}
+			} else if hasNamed && len(classInfo.ConstructorIndices) == 0 && vm.classExtendsBuiltinError(&classInfo) {
+				if err := runtime.ErrorMessageNames(classInfo.Name, names); err != nil {
+					return vm.runtimeError(*instruction, "%s", err.Error())
 				}
 			} else if hasNamed {
 				if len(classInfo.ConstructorIndices) != 1 {
@@ -3463,12 +3445,33 @@ func (vm *VM) identical(instruction Instruction) error {
 	if err != nil {
 		return vm.callPropagate(instruction, err)
 	}
-	vm.push(runtime.Bool{Value: runtime.ValuesIdentical(bridgeIdentity(left), bridgeIdentity(right))})
+	vm.push(runtime.Bool{Value: runtime.ValuesIdentical(left, right)})
 	return nil
 }
 
+// pushBuiltinError constructs a built-in error class called as a value, with the same message rules as calling it by name.
+func (vm *VM) pushBuiltinError(instruction Instruction, ip int, class string, args []runtime.Value, names []string) (int, error) {
+	value, err := builtinErrorValue(class, args, names)
+	if err != nil {
+		return 0, vm.runtimeError(instruction, "%s", err.Error())
+	}
+	vm.push(value)
+	return ip, nil
+}
+
+func builtinErrorValue(class string, args []runtime.Value, names []string) (runtime.Value, error) {
+	if err := runtime.ErrorMessageNames(class, names); err != nil {
+		return nil, err
+	}
+	message, _, err := runtime.ErrorMessageArg(class, args)
+	if err != nil {
+		return nil, err
+	}
+	return runtime.Error{Class: class, Message: message.Value}, nil
+}
+
 func (vm *VM) makeError(instruction Instruction) error {
-	if len(instruction.Operands) != 2 {
+	if len(instruction.Operands) < 2 {
 		return vm.fatalError(instruction, "make error instruction has invalid operands")
 	}
 	class, err := vm.constantStringAt(instruction, instruction.Operands[0], "error class must be string")
@@ -3476,6 +3479,24 @@ func (vm *VM) makeError(instruction Instruction) error {
 		return err
 	}
 	argc := int(instruction.Operands[1])
+	if len(instruction.Operands) > 2 {
+		if len(instruction.Operands) != 2+argc {
+			return vm.fatalError(instruction, "make error instruction argument metadata mismatch")
+		}
+		args, names, _, _, err := vm.collectSpreadCallArgs(instruction, instruction.Operands[2:], true)
+		if err != nil {
+			return err
+		}
+		if err := runtime.ErrorMessageNames(class, names); err != nil {
+			return vm.runtimeError(instruction, "%s", err.Error())
+		}
+		message, _, err := runtime.ErrorMessageArg(class, args)
+		if err != nil {
+			return vm.runtimeError(instruction, "%s", err.Error())
+		}
+		vm.push(runtime.Error{Class: class, Message: message.Value})
+		return nil
+	}
 	if argc > 1 {
 		return vm.runtimeError(instruction, "%s expects zero or one argument", class)
 	}
@@ -3629,7 +3650,7 @@ func (vm *VM) throw(instruction Instruction, ip int) (int, error) {
 	if err != nil {
 		return 0, vm.callPropagate(instruction, err)
 	}
-	errValue, ok := value.(runtime.Error)
+	errValue, ok := runtime.AsError(value)
 	if !ok {
 		return 0, vm.runtimeError(instruction, "throw expects Error, got %s", value.TypeName())
 	}
@@ -3845,18 +3866,58 @@ func (vm *VM) catchException(instruction Instruction, ip int) (int, error) {
 		if err != nil {
 			return 0, err
 		}
-		if !vm.errorValueMatches(*vm.pendingThrow, target) {
+		if !vm.catchTypeMatches(instruction, *vm.pendingThrow, target) {
 			return nextIP - 1, nil
 		}
 	}
 	caught := *vm.pendingThrow
 	vm.pendingThrow = nil
 	if slot >= 0 {
-		if err := vm.setLocal(slot, caught); err != nil {
+		if err := vm.setLocal(slot, runtime.ErrorObject(caught)); err != nil {
 			return 0, vm.callPropagate(instruction, err)
 		}
 	}
 	return ip, nil
+}
+
+func (vm *VM) catchTypeMatches(instruction Instruction, thrown runtime.Error, target string) bool {
+	if arms, ok := vmSplitTopLevelUnion(target); ok {
+		for _, arm := range arms {
+			if vm.catchTypeMatches(instruction, thrown, arm) {
+				return true
+			}
+		}
+		return false
+	}
+	if members, ok := runtime.SplitTopLevelIntersection(target); ok {
+		for _, member := range members {
+			if !vm.catchTypeMatches(instruction, thrown, member) {
+				return false
+			}
+		}
+		return true
+	}
+	base := strings.TrimPrefix(target, "?")
+	if name, _, ok := vmSplitGenericTypeName(base); ok {
+		base = name
+	}
+	if base == "any" || vm.errorValueMatches(thrown, base) {
+		return true
+	}
+	// Only user error instances can implement an interface.
+	if thrown.Object == nil {
+		return false
+	}
+	depth := len(vm.stack)
+	vm.push(runtime.ErrorObject(thrown))
+	vm.push(runtime.String{Value: target})
+	if err := vm.instanceOf(Instruction{Op: OpInstanceOf, Line: instruction.Line, Column: instruction.Column}); err != nil {
+		vm.stack = vm.stack[:depth]
+		return false
+	}
+	result, err := vm.pop()
+	matched, ok := result.(runtime.Bool)
+	return err == nil && ok && matched.Value
 }
 
 func (vm *VM) binaryNumeric(instruction Instruction, ip int) (int, error) {
@@ -5666,12 +5727,12 @@ func (vm *VM) execRange(instruction Instruction, exclusive bool) error {
 		return vm.runtimeError(instruction, "range expects argument count operand")
 	}
 	argc := int(instruction.Operands[0])
-	minArgc := 2
-	if exclusive {
-		minArgc = 1
-	}
-	if argc < minArgc || argc > 3 {
-		return vm.runtimeError(instruction, "range expects (start, end) or (start, end, step)")
+	if argc < 1 || argc > 3 {
+		name := "range"
+		if exclusive {
+			name = "zrange"
+		}
+		return vm.runtimeError(instruction, "%s expects (n), (start, end), or (start, end, step)", name)
 	}
 	var step *big.Int
 	if argc == 3 {
@@ -5693,7 +5754,7 @@ func (vm *VM) execRange(instruction Instruction, exclusive bool) error {
 	if !ok {
 		return vm.runtimeError(instruction, "range end must be int")
 	}
-	// One-arg zrange(n) ranges from 0; otherwise the start is on the stack.
+	// One-arg range(n) and zrange(n) start at 0; otherwise the start is on the stack.
 	startBig := big.NewInt(0)
 	if argc >= 2 {
 		startVal, err := vm.pop()

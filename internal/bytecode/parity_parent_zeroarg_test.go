@@ -91,15 +91,15 @@ let c = C();
 	}
 }
 
-// A user class in an error hierarchy with no constructor is still a caller error (matches direct construction).
+// A user error class with no constructor takes the optional message through parent(...), as direct construction does.
 func TestParityParentArgsUserErrorBaseUncaught(t *testing.T) {
 	evGot, vmGot := uncaughtOnBothBackends(t, `class MyErr extends Error { }
 class Sub extends MyErr {
     func Sub() { parent("msg"); }
 }
-let s = Sub();
+throw Sub();
 `)
-	want := "uncaught RuntimeError: MyErr constructor expects no arguments\n  at Sub.Sub (line 3)\n  at <top level> (line 5)"
+	want := "uncaught Sub: msg\n  at <top level> (line 5)"
 	if evGot != want {
 		t.Fatalf("evaluator mismatch:\n got %q\nwant %q", evGot, want)
 	}

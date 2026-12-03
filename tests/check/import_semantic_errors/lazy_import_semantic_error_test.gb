@@ -1,0 +1,48 @@
+/**
+ * @title Static errors in a lazily imported module
+ * @summary Importing a module that fails analysis or compilation raises a
+ * RuntimeError naming the module file and the line and column of the error.
+ * The module is not cached, so a second import reports it again. This
+ * directory sits under tests/check because the donors are intentionally invalid.
+ */
+import test;
+
+func loadSemantic(): int {
+    import semantic_donor;
+    return semantic_donor.answer();
+}
+
+func loadCompile(): int {
+    import compile_donor;
+    return compile_donor.answer();
+}
+
+class LazyImportSemanticErrorTest extends test.Test {
+    @test
+    func analysisErrorNamesFileLineAndColumn(): void {
+        try {
+            loadSemantic();
+            this.fail("expected RuntimeError");
+        } catch (RuntimeError e) {
+            this.assertTrue(e.message.startsWith("module semantic_donor: "));
+            this.assertTrue(e.message.contains("semantic_donor.gb:3:36: cannot return string from answer returning int"));
+        }
+    }
+
+    @test
+    func compileErrorNamesFileLineAndColumn(): void {
+        try {
+            loadCompile();
+            this.fail("expected RuntimeError");
+        } catch (RuntimeError e) {
+            this.assertTrue(e.message.startsWith("module compile_donor: "));
+            this.assertTrue(e.message.contains("compile_donor.gb:5:22: break is only supported inside bytecode loops"));
+        }
+    }
+
+    @test
+    func brokenModuleIsNotCached(): void {
+        this.assertThrows(func(): void { loadSemantic(); });
+        this.assertThrows(func(): void { loadSemantic(); });
+    }
+}
