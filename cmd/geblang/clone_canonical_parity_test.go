@@ -10,7 +10,7 @@ import (
 // Dropping Module.Canonical on clone made an aliased-native call in a cloned
 // request handler fall back to the global last-write-wins importNames map.
 func TestCloneCanonicalServeNativeAlias(t *testing.T) {
-	bin := buildCMBinary(t)
+	bin := buildGeblangBinary(t, false)
 	dir := t.TempDir()
 
 	mainPath := filepath.Join(dir, "main.gb")

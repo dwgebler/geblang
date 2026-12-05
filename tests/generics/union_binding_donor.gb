@@ -1,0 +1,41 @@
+module union_binding_donor;
+
+export class Slot<T> {
+    ?T value = null;
+    list<?T> history = [null];
+    dict<string, ?T> named = {"none": null};
+
+    func Slot() {}
+
+    func put(T value): void {
+        this.value = value;
+        this.history.push(value);
+    }
+
+    func clear(?T value): void {
+        this.value = value;
+        this.named["cleared"] = value;
+    }
+
+    func current(): ?T {
+        return this.value;
+    }
+
+    func empty(): ?T {
+        ?T none = null;
+        return none;
+    }
+
+    func gaps(): list<?T> {
+        list<?T> out = [null];
+        return out;
+    }
+}
+
+export class SubSlot<V> extends Slot<V> {
+    func SubSlot() { parent(); }
+}
+
+export class TextOrNumberSlot extends Slot<int|string> {
+    func TextOrNumberSlot() { parent(); }
+}

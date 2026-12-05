@@ -1,0 +1,46 @@
+/**
+ * @title A failing teardownClass is reported in the per-test entries
+ * @summary When teardownClass throws, test.run marks the class's last
+ * passing test as failed with "teardownClass: <error>", or adds a
+ * "teardownClass" entry when no test passed, so the per-test entries that
+ * verbose and teamcity output print agree with the counts. This holds for a
+ * hook inherited from another module.
+ */
+import test;
+import teardown_class_entries_donor as donor;
+
+class TwoPassing extends donor.GatedBase {
+    @test
+    func a(): void { this.assertTrue(true); }
+
+    @test
+    func b(): void { this.assertTrue(true); }
+}
+
+class NoTests extends donor.GatedBase {}
+
+class TeardownClassEntriesCrossModuleTest extends test.Test {
+    func summarise(dict<string, any> r): list<string> {
+        list<string> lines = ["${r["total"]} ${r["passed"]} ${r["failed"]}"];
+        for (entry in r["tests"]) {
+            lines.push("${entry["name"]} ${entry["passed"]} ${entry["message"] ?? ""}");
+        }
+        return lines;
+    }
+
+    @test
+    func lastPassingTestTakesTheFailure(): void {
+        donor.GatedBase.armed = true;
+        let r = test.run(TwoPassing);
+        donor.GatedBase.armed = false;
+        this.assertEquals(["2 1 1", "a true ", "b false teardownClass: ValueError: donor teardownClass"], this.summarise(r));
+    }
+
+    @test
+    func classWithoutPassingTestsGetsItsOwnEntry(): void {
+        donor.GatedBase.armed = true;
+        let r = test.run(NoTests);
+        donor.GatedBase.armed = false;
+        this.assertEquals(["1 0 1", "teardownClass false ValueError: donor teardownClass"], this.summarise(r));
+    }
+}

@@ -64,6 +64,7 @@ class MessagingSqsTest extends test.Test {
     @test
     func publishStringBody(): void {
         let mock = startMockSqs();
+        defer io.remove(mock["dir"] as string);
         let q = newSqs(mock["url"] as string);
         q.publish("hello world");
         let body = io.readText(path.join(mock["dir"] as string, "lastBody"));
@@ -74,6 +75,7 @@ class MessagingSqsTest extends test.Test {
     @test
     func publishValidUtf8BytesSentAsString(): void {
         let mock = startMockSqs();
+        defer io.remove(mock["dir"] as string);
         let q = newSqs(mock["url"] as string);
         q.publish(bytes.fromString("hi bytes"));
         let body = io.readText(path.join(mock["dir"] as string, "lastBody"));
@@ -103,6 +105,7 @@ class MessagingSqsTest extends test.Test {
     @test
     func publishJsonEncodesDict(): void {
         let mock = startMockSqs();
+        defer io.remove(mock["dir"] as string);
         let q = newSqs(mock["url"] as string);
         q.publish({"orderId": 42, "amount": 100});
         let body = io.readText(path.join(mock["dir"] as string, "lastBody"));
@@ -114,6 +117,7 @@ class MessagingSqsTest extends test.Test {
     @test
     func receiveReturnsMessageDict(): void {
         let mock = startMockSqs();
+        defer io.remove(mock["dir"] as string);
         let q = newSqs(mock["url"] as string);
         let msg = q.receive(100);
         this.assertNotNull(msg);
@@ -126,6 +130,7 @@ class MessagingSqsTest extends test.Test {
     @test
     func receiveReturnsNullOnEmpty(): void {
         let mock = startMockSqs();
+        defer io.remove(mock["dir"] as string);
         let q = newSqs(mock["url"] as string);
         let _ = q.receive(100);   /* drains the one message */
         let again = q.receive(100);
@@ -136,6 +141,7 @@ class MessagingSqsTest extends test.Test {
     @test
     func ackAcceptsHandleString(): void {
         let mock = startMockSqs();
+        defer io.remove(mock["dir"] as string);
         let q = newSqs(mock["url"] as string);
         let msg = q.receive(100);
         q.ack(msg["handle"]);
@@ -146,6 +152,7 @@ class MessagingSqsTest extends test.Test {
     @test
     func ackAcceptsMessageDict(): void {
         let mock = startMockSqs();
+        defer io.remove(mock["dir"] as string);
         let q = newSqs(mock["url"] as string);
         let msg = q.receive(100);
         q.ack(msg);
@@ -156,6 +163,7 @@ class MessagingSqsTest extends test.Test {
     @test
     func authorizationHeaderHasSigv4Shape(): void {
         let mock = startMockSqs();
+        defer io.remove(mock["dir"] as string);
         let q = newSqs(mock["url"] as string);
         q.publish("x");
         let auth = io.readText(path.join(mock["dir"] as string, "lastAuth"));

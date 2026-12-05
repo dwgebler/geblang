@@ -1,0 +1,176 @@
+/**
+ * @title Errors raised by generator cleanup
+ * @summary A throw in a generator's finally or deferred call while it is
+ * closed surfaces at the close() call or where the for-in loop is left,
+ * replacing a pending error or return, as a finally block's would.
+ */
+import test;
+import collections;
+
+func guarded(list<string> events, bool fail): generator<int> {
+    defer events.push("defer");
+    try {
+        yield 1;
+        yield 2;
+    } finally {
+        events.push("finally");
+        if (fail) {
+            throw ValueError("cleanup failed");
+        }
+    }
+}
+
+func deferThrows(): generator<int> {
+    defer (func(): void { throw IOError("deferred failed"); })();
+    yield 1;
+}
+
+func relay(list<string> events): generator<int> {
+    for (x in guarded(events, true)) {
+        yield x;
+    }
+}
+
+func firstOf(list<string> events): int {
+    for (x in guarded(events, true)) {
+        return x;
+    }
+    return 0;
+}
+
+func failingDeferred(list<string> events): void {
+    defer events.push("other defer");
+    defer (func(): void { throw ValueError("deferred error"); })();
+    throw IOError("original");
+}
+
+class Rows {
+    func each(): generator<int> {
+        try {
+            yield 1;
+        } finally {
+            throw TypeError("method cleanup");
+        }
+    }
+}
+
+class SubRows extends Rows {}
+
+class GeneratorCloseErrorTest extends test.Test {
+    @test
+    func closeRaisesCleanupError(): void {
+        list<string> events = [];
+        let g = guarded(events, true);
+        g.next();
+        try {
+            g.close();
+            events.push("not raised");
+        } catch (ValueError e) {
+            events.push(e.message);
+        }
+        this.assertEquals(["finally", "defer", "cleanup failed"], events);
+    }
+
+    @test
+    func breakRaisesCleanupError(): void {
+        list<string> events = [];
+        try {
+            for (x in guarded(events, true)) {
+                break;
+            }
+            events.push("not raised");
+        } catch (ValueError e) {
+            events.push(e.message);
+        }
+        this.assertEquals(["finally", "defer", "cleanup failed"], events);
+    }
+
+    @test
+    func cleanErrorFreeCloseIsSilent(): void {
+        list<string> events = [];
+        for (x in guarded(events, false)) {
+            break;
+        }
+        events.push("after");
+        this.assertEquals(["finally", "defer", "after"], events);
+    }
+
+    @test
+    func cleanupErrorReplacesBodyError(): void {
+        list<string> events = [];
+        try {
+            for (x in guarded(events, true)) {
+                throw IOError("body");
+            }
+        } catch (IOError e) {
+            events.push("wrong");
+        } catch (ValueError e) {
+            events.push(e.message);
+        }
+        this.assertEquals(["finally", "defer", "cleanup failed"], events);
+    }
+
+    @test
+    func cleanupErrorReplacesReturn(): void {
+        list<string> events = [];
+        try {
+            firstOf(events);
+        } catch (ValueError e) {
+            events.push(e.message);
+        }
+        this.assertEquals(["finally", "defer", "cleanup failed"], events);
+    }
+
+    @test
+    func deferredThrowSurfaces(): void {
+        let g = deferThrows();
+        g.next();
+        this.assertThrows(func(): void { g.close(); }, "IOError");
+    }
+
+    @test
+    func nestedGeneratorCleanupErrorSurfaces(): void {
+        list<string> events = [];
+        try {
+            for (x in relay(events)) {
+                break;
+            }
+        } catch (ValueError e) {
+            events.push(e.message);
+        }
+        this.assertEquals(["finally", "defer", "cleanup failed"], events);
+    }
+
+    @test
+    func lazyTakeSurfacesSourceCleanupError(): void {
+        list<string> events = [];
+        try {
+            for (x in collections.take(guarded(events, true), 1)) {
+                events.push("x ${x}");
+            }
+        } catch (ValueError e) {
+            events.push(e.message);
+        }
+        this.assertEquals(["x 1", "finally", "defer", "cleanup failed"], events);
+    }
+
+    @test
+    func inheritedMethodCleanupErrorSurfaces(): void {
+        this.assertThrows(func(): void {
+            for (x in SubRows().each()) {
+                break;
+            }
+        }, "TypeError");
+    }
+
+    @test
+    func errorLeavingFunctionOutranksDeferredThrow(): void {
+        list<string> events = [];
+        try {
+            failingDeferred(events);
+        } catch (IOError e) {
+            events.push(e.message);
+        }
+        this.assertEquals(["other defer", "original"], events);
+    }
+}

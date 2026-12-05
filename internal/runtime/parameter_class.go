@@ -16,6 +16,30 @@ func ParameterClassNames(typ string) (class string, element string) {
 	return classNameOf(t), ""
 }
 
+// DictValueClassName returns V's class name for dict<K, V>, or "".
+func DictValueClassName(typ string) string {
+	t := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(typ), "?"))
+	inner, ok := strings.CutPrefix(t, "dict<")
+	if !ok || !strings.HasSuffix(inner, ">") {
+		return ""
+	}
+	inner = inner[:len(inner)-1]
+	depth := 0
+	for i, r := range inner {
+		switch r {
+		case '<', '(':
+			depth++
+		case '>', ')':
+			depth--
+		case ',':
+			if depth == 0 {
+				return classNameOf(inner[i+1:])
+			}
+		}
+	}
+	return ""
+}
+
 var builtinGenericTypes = map[string]bool{"list": true, "set": true, "dict": true}
 
 func classNameOf(typ string) string {

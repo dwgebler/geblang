@@ -1,0 +1,81 @@
+/**
+ * @title Self-recursive calls run every call's defers (1.49.0)
+ * @summary A function that defers work and ends with `return f(...)` runs
+ * the deferred calls of every recursive call, innermost first, on both
+ * backends, for functions, methods, static methods and imported functions.
+ */
+import test;
+import tail_call_defers_donor as donor;
+
+list<int> seen = [];
+
+func record(int n): void {
+    seen.push(n);
+}
+
+func takeSeen(): list<int> {
+    let out = seen.copy();
+    seen = [];
+    return out;
+}
+
+func countdown(int n): int {
+    defer record(n);
+    if (n == 0) {
+        return 0;
+    }
+    return countdown(n - 1);
+}
+
+func failing(int n): int {
+    defer record(n);
+    if (n == 0) {
+        throw ValueError("bottom");
+    }
+    return failing(n - 1);
+}
+
+class Walker {
+    func walk(int n): int {
+        defer record(n);
+        if (n == 0) {
+            return 0;
+        }
+        return this.walk(n - 1);
+    }
+
+    static func staticWalk(int n): int {
+        defer record(n);
+        if (n == 0) {
+            return 0;
+        }
+        return Walker.staticWalk(n - 1);
+    }
+}
+
+class TailCallDefersTest extends test.Test {
+    @test
+    func everyCallsDefersRun(): void {
+        countdown(3);
+        this.assertEquals([0, 1, 2, 3], takeSeen());
+    }
+
+    @test
+    func defersRunWhenTheInnermostCallThrows(): void {
+        this.assertThrowsOf(func(): void { failing(2); }, "ValueError");
+        this.assertEquals([0, 1, 2], takeSeen());
+    }
+
+    @test
+    func methodsAndStaticMethods(): void {
+        Walker().walk(2);
+        Walker.staticWalk(1);
+        this.assertEquals([0, 1, 2, 0, 1], takeSeen());
+    }
+
+    @test
+    func importedFunction(): void {
+        donor.countdown(2);
+        this.assertEquals([0, 1, 2], donor.takeRecorded());
+    }
+}

@@ -1,0 +1,21 @@
+module tail_call_defers_donor;
+
+list<int> recorded = [];
+
+func record(int n): void {
+    recorded.push(n);
+}
+
+export func takeRecorded(): list<int> {
+    let out = recorded.copy();
+    recorded = [];
+    return out;
+}
+
+export func countdown(int n): int {
+    defer record(n);
+    if (n == 0) {
+        return 0;
+    }
+    return countdown(n - 1);
+}

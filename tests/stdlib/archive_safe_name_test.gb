@@ -70,7 +70,9 @@ class ArchiveSafeNameTest extends test.Test {
 
     @test
     func streamingEntries(): void {
-        let path = io.tempDir() + "/archive_safe_name_test.tar";
+        let dir = io.tempDir();
+        defer io.remove(dir);
+        let path = dir + "/archive_safe_name_test.tar";
         io.writeBytes(path, archive.tarWrite(mixedEntries));
         let reader = archive.open(path, "tar");
         dict<string, bool> got = {};

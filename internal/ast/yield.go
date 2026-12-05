@@ -2,57 +2,73 @@ package ast
 
 // BlockContainsYield reports whether block yields outside any nested function, which makes its function a generator.
 func BlockContainsYield(block *BlockStatement) bool {
+	return blockContains(block, func(stmt Statement) bool {
+		_, ok := stmt.(*YieldStatement)
+		return ok
+	})
+}
+
+// BlockContainsDefer reports whether block registers a deferred call outside any nested function.
+func BlockContainsDefer(block *BlockStatement) bool {
+	return blockContains(block, func(stmt Statement) bool {
+		s, ok := stmt.(*SimpleStatement)
+		return ok && s.Kind == "defer"
+	})
+}
+
+func blockContains(block *BlockStatement, match func(Statement) bool) bool {
 	if block == nil {
 		return false
 	}
 	for _, stmt := range block.Statements {
-		if statementContainsYield(stmt) {
+		if statementContains(stmt, match) {
 			return true
 		}
 	}
 	return false
 }
 
-func statementContainsYield(stmt Statement) bool {
-	switch s := stmt.(type) {
-	case *YieldStatement:
+func statementContains(stmt Statement, match func(Statement) bool) bool {
+	if match(stmt) {
 		return true
+	}
+	switch s := stmt.(type) {
 	case *IfStatement:
-		if BlockContainsYield(s.Consequence) || BlockContainsYield(s.Alternative) {
+		if blockContains(s.Consequence, match) || blockContains(s.Alternative, match) {
 			return true
 		}
 		for _, elseif := range s.ElseIfs {
-			if BlockContainsYield(elseif.Body) {
+			if blockContains(elseif.Body, match) {
 				return true
 			}
 		}
 	case *WhileStatement:
-		return BlockContainsYield(s.Body)
+		return blockContains(s.Body, match)
 	case *ForStatement:
-		return BlockContainsYield(s.Body)
+		return blockContains(s.Body, match)
 	case *WithStatement:
-		return BlockContainsYield(s.Body)
+		return blockContains(s.Body, match)
 	case *TryStatement:
-		if BlockContainsYield(s.Body) || BlockContainsYield(s.Finally) {
+		if blockContains(s.Body, match) || blockContains(s.Finally, match) {
 			return true
 		}
 		for _, catch := range s.Catches {
-			if BlockContainsYield(catch.Body) {
+			if blockContains(catch.Body, match) {
 				return true
 			}
 		}
 	case *MatchStatement:
 		for _, c := range s.Cases {
-			if BlockContainsYield(c.Body) {
+			if blockContains(c.Body, match) {
 				return true
 			}
 		}
 	case *SelectStatement:
-		if BlockContainsYield(s.Default) {
+		if blockContains(s.Default, match) {
 			return true
 		}
 		for _, c := range s.Cases {
-			if BlockContainsYield(c.Body) {
+			if blockContains(c.Body, match) {
 				return true
 			}
 		}

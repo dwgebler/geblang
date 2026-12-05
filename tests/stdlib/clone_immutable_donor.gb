@@ -1,0 +1,20 @@
+module clone_immutable_donor;
+
+@immutable
+export class Point {
+    int x;
+    int y;
+    func Point(int x, int y) {
+        this.x = x;
+        this.y = y;
+    }
+}
+
+export class Account {
+    @immutable string id;
+    string owner;
+    func Account(string id, string owner) {
+        this.id = id;
+        this.owner = owner;
+    }
+}

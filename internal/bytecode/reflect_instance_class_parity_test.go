@@ -72,15 +72,15 @@ io.println(attempt(() => reflect.method(42, "y")));
 io.println(attempt(() => reflect.doc("x")));
 io.println(attempt(() => reflect.docs([1])));
 `
-	want := "[\"Widget\", \"Base\", [], [\"make\"], [], [[{\"class\": null, \"elementClass\": null, \"hasDefault\": false, \"name\": \"n\", \"type\": \"int\", \"variadic\": false}]], <func make>, <func baseMake>, \"Local widget.\", false, false]\n" +
-		"[\"LibWidget\", \"LibBase\", [\"area\"], [\"make\"], [\"Tagged\"], [[{\"class\": null, \"elementClass\": null, \"hasDefault\": false, \"name\": \"size\", \"type\": \"int\", \"variadic\": false}]], <func make>, <func baseMake>, \"A library widget.\", false, false]\n" +
+	want := "[\"Widget\", \"Base\", [], [\"make\"], [], [[{\"class\": null, \"elementClass\": null, \"hasDefault\": false, \"name\": \"n\", \"type\": \"int\", \"valueClass\": null, \"variadic\": false}]], <func make>, <func baseMake>, \"Local widget.\", false, false]\n" +
+		"[\"LibWidget\", \"LibBase\", [\"area\"], [\"make\"], [\"Tagged\"], [[{\"class\": null, \"elementClass\": null, \"hasDefault\": false, \"name\": \"size\", \"type\": \"int\", \"valueClass\": null, \"variadic\": false}]], <func make>, <func baseMake>, \"A library widget.\", false, false]\n" +
 		"[\"LocalSub\", \"LibWidget\", [], [], [], [[]], <func make>, <func baseMake>, \"Local sub.\", false, false]\n" +
-		"[\"Box\", null, [], [], [], [[{\"class\": null, \"elementClass\": null, \"hasDefault\": false, \"name\": \"v\", \"type\": \"T\", \"variadic\": false}]], null, null, \"A box.\", false, false]\n" +
+		"[\"Box\", null, [], [], [], [[{\"class\": null, \"elementClass\": null, \"hasDefault\": false, \"name\": \"v\", \"type\": \"T\", \"valueClass\": null, \"variadic\": false}]], null, null, \"A box.\", false, false]\n" +
 		"[true, true, true]\n" +
 		"[true, true]\n" +
-		"[[[{\"class\": null, \"elementClass\": null, \"hasDefault\": false, \"name\": \"n\", \"type\": \"int\", \"variadic\": false}]], <func make>, \"Local widget.\", false]\n" +
+		"[[[{\"class\": null, \"elementClass\": null, \"hasDefault\": false, \"name\": \"n\", \"type\": \"int\", \"valueClass\": null, \"variadic\": false}]], <func make>, \"Local widget.\", false]\n" +
 		"[[[]], <func make>, \"Local sub.\", false]\n" +
-		"[[[{\"class\": null, \"elementClass\": null, \"hasDefault\": false, \"name\": \"size\", \"type\": \"int\", \"variadic\": false}]], <func make>, \"A library widget.\", false]\n" +
+		"[[[{\"class\": null, \"elementClass\": null, \"hasDefault\": false, \"name\": \"size\", \"type\": \"int\", \"valueClass\": null, \"variadic\": false}]], <func make>, \"A library widget.\", false]\n" +
 		"4\n" +
 		"reflect.decorators expects function or class, got Widget\n" +
 		"reflect.isBuiltin expects class, got Widget\n" +

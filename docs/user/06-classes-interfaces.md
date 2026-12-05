@@ -801,6 +801,11 @@ class Point {
 See the `freeze` module documentation for `freeze.shallow`, `freeze.deep`,
 `freeze.isFrozen`, `.copy()`, and `const` collection auto-freeze behavior.
 
+A deep copy keeps an instance's immutability: `clone.deep(p)` of an
+`@immutable` instance (and a `deepCopy()` or `store.Store` snapshot that holds
+one) is frozen as well, and set-once fields stay locked in the copy. See
+[clone](stdlib/20-utilities.md#clone---deep-copies).
+
 ### Set-once fields
 
 For finer control, annotate an individual field with `@immutable` instead of
@@ -2192,6 +2197,13 @@ At the program-exit sweep, destructors fire in reverse-creation order (LIFO)
 so younger instances - which may depend on older ones - clean up first.
 Destructor exceptions are logged to stderr but never abort the sweep; every
 remaining instance still gets a chance to run.
+
+A destructor that calls `sys.exit(code)` during the sweep sets the program's
+exit status without printing an error, and the remaining destructors still
+run. When several do, the last one to run wins. A program that already ended
+with a non-zero status (a failing `sys.exit`, a non-zero `main` result or an
+uncaught error) keeps that status. A destructor run by `del` exits at once,
+like any other call to `sys.exit`.
 
 ### Explicit destruction with `del`
 

@@ -116,9 +116,9 @@ func cancelWait(callable wait): void {
         entered.send(true);
         try {
             wait();
-            finished.send("acquired");
+            finished.trySend("acquired");
         } catch (CancelledError error) {
-            finished.send("cancelled");
+            finished.trySend("cancelled");
         }
     });
     entered.recv();

@@ -196,7 +196,10 @@ raises `ValueError`) and has lower memory-hardness than Argon2id. Prefer Argon2i
 ### JWT - unified sign and verify
 
 `crypt.jwtSign(payload, key, opts?)` and `crypt.jwtVerify(token, key, opts?)`
-handle every supported algorithm through a single pair. The third `opts`
+handle every supported algorithm through a single pair.
+`crypt.jwtVerifyDetailed(token, key, opts?)` runs the same checks and also
+reports why a token was rejected; see
+[Why verification failed](#why-verification-failed-cryptjwtverifydetailed). The third `opts`
 argument is optional; when omitted, signing defaults to HS256 and verify
 accepts the algorithms that match the key's type (see "Algorithm-confusion
 defence" below).
@@ -358,7 +361,7 @@ if (payload == null) {
 
 `jwtVerifyRS256` and `jwtVerifyES256` apply the same checks.
 
-#### Why verification failed
+#### Why verification failed: `crypt.jwtVerifyDetailed`
 
 `jwtVerify` returns `null` for every failure. When the reason matters, for
 example to ask the client to refresh an expired token but log a forged one,
@@ -382,14 +385,21 @@ takes the same options, and returns a dict:
 | `invalid_claim` | `exp` or `nbf` is present but not a number |
 
 ```gb
-let result = crypt.jwtVerifyDetailed(token, secret);
-if (result["valid"] as bool) {
-    let claims = result["payload"] as dict<string, any>;
-} else if (result["reason"] == "expired") {
-    # ask the client to refresh
-} else {
-    # reject, and log the reason
-}
+import crypt;
+import io;
+
+let secret = "my-signing-secret";
+let token = crypt.jwtSign({"sub": "ada", "exp": 2000}, secret);
+
+let fresh = crypt.jwtVerifyDetailed(token, secret, {"now": 1000});
+io.println(fresh["valid"]);                                      # true
+io.println((fresh["payload"] as dict<string, any>)["sub"]);      # ada
+
+let stale = crypt.jwtVerifyDetailed(token, secret, {"now": 3000});
+io.println("${stale["valid"]} ${stale["reason"]}");             # false expired
+io.println(stale["payload"]);                                    # null
+
+io.println(crypt.jwtVerifyDetailed(token, "wrong-secret")["reason"]);   # bad_signature
 ```
 
 The payload is withheld for every failure, including an expired token with a

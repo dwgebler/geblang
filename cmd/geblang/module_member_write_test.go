@@ -9,7 +9,7 @@ import (
 )
 
 func TestUnknownModuleMemberWritesReportLikeReadsOnBothBackends(t *testing.T) {
-	bin := buildCMBinary(t)
+	bin := buildGeblangBinary(t, false)
 	cases := map[string]struct{ body, want string }{
 		"read":            {"import io;\nimport donor;\nio.println(donor.nope);\n", "line 3:18: donor has no exported member nope"},
 		"write":           {"import donor;\ndonor.nope = 1;\n", "line 2:7: donor has no exported member nope"},
@@ -44,7 +44,7 @@ func TestUnknownModuleMemberWritesReportLikeReadsOnBothBackends(t *testing.T) {
 }
 
 func TestUnknownModuleMemberWriteInImportedModuleFailsEverywhere(t *testing.T) {
-	bin := buildCMBinary(t)
+	bin := buildGeblangBinary(t, false)
 	dir := t.TempDir()
 	os.WriteFile(filepath.Join(dir, "donor.gb"), []byte("module donor;\nexport let count = 0;\n"), 0644)
 	os.WriteFile(filepath.Join(dir, "bad.gb"), []byte("module bad;\nimport donor;\nexport func f(): void { donor.nope += 1; }\n"), 0644)

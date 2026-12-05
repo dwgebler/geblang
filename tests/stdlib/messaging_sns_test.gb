@@ -111,6 +111,7 @@ class MessagingSnsTest extends test.Test {
     @test
     func subscribeDispatchesMessagesFromPairedSqsQueue(): void {
         let mock = startMockSqs();
+        defer io.remove(mock["dir"] as string);
         let t = messaging.topic({
             "driver":    "sns",
             "region":    "us-east-1",

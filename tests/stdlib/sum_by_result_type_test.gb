@@ -1,0 +1,37 @@
+/**
+ * @title sumBy result type follows the keys
+ * @summary list.sumBy and collections.sumBy return float when any key is a
+ *          float, otherwise the exact sum: int when whole (0 for an empty
+ *          list), decimal when not.
+ */
+import test;
+import collections;
+
+func same(any x): any { return x; }
+
+class SumByResultTypeTest extends test.Test {
+    @test
+    func wholeExactSumsAreInt(): void {
+        list<int> none = [];
+        this.assertEquals("int", typeof([1, 2].sumBy(same)));
+        this.assertEquals("int", typeof([1.5, 1.5].sumBy(same)));
+        this.assertEquals(3, [1.5, 1.5].sumBy(same));
+        this.assertEquals("int", typeof(none.sumBy(same)));
+        this.assertEquals(0, none.sumBy(same));
+        this.assertEquals("int", typeof(collections.sumBy([1.5, 1.5], same)));
+    }
+
+    @test
+    func fractionalExactSumsAreDecimal(): void {
+        this.assertEquals("decimal", typeof([1.5, 1].sumBy(same)));
+        this.assertEquals("2.5", "${[1.5, 1].sumBy(same)}");
+        this.assertEquals("decimal", typeof(collections.sumBy([0.25, 1], same)));
+    }
+
+    @test
+    func anyFloatKeyGivesFloat(): void {
+        this.assertEquals("float", typeof([1, 2.0f].sumBy(same)));
+        this.assertEquals("float", typeof([0.5, 1.5f].sumBy(same)));
+        this.assertEquals("float", typeof(collections.sumBy([1, 2.0f], same)));
+    }
+}

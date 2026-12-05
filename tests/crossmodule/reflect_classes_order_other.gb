@@ -1,0 +1,19 @@
+module reflect_classes_order_other;
+
+import reflect;
+import reflect_classes_order_deep as deep;
+
+export class RcoThing {}
+
+export class RcoZed extends deep.RcoThing {}
+
+export func rcoNames(): list<string> {
+    list<string> out = [];
+    for (cls in reflect.classes()) {
+        string n = reflect.className(cls) as string;
+        if (n.startsWith("Rco")) {
+            out.push(n);
+        }
+    }
+    return out;
+}

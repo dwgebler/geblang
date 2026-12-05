@@ -41,7 +41,7 @@ func assertParitySuccess(t *testing.T, label, vm, eval string, vmErr, evalErr er
 
 // probe1: qualified inheritance template method (base.describe() calls overridden this.sound())
 func TestCrossModuleParityQualifiedTemplateMethod(t *testing.T) {
-	bin := buildCMBinary(t)
+	bin := buildGeblangBinary(t, false)
 	dir := t.TempDir()
 
 	os.WriteFile(filepath.Join(dir, "base.gb"), []byte(
@@ -69,7 +69,7 @@ func TestCrossModuleParityQualifiedTemplateMethod(t *testing.T) {
 
 // probe2: from-import inheritance, inherited+overridden result
 func TestCrossModuleParityFromImportInheritance(t *testing.T) {
-	bin := buildCMBinary(t)
+	bin := buildGeblangBinary(t, false)
 	dir := t.TempDir()
 
 	os.WriteFile(filepath.Join(dir, "base.gb"), []byte(
@@ -97,7 +97,7 @@ func TestCrossModuleParityFromImportInheritance(t *testing.T) {
 
 // probe3: multi-level chain across modules (C extends B, B extends mod.A)
 func TestCrossModuleParityMultiLevelChain(t *testing.T) {
-	bin := buildCMBinary(t)
+	bin := buildGeblangBinary(t, false)
 	dir := t.TempDir()
 
 	os.WriteFile(filepath.Join(dir, "mod.gb"), []byte(
@@ -130,7 +130,7 @@ func TestCrossModuleParityMultiLevelChain(t *testing.T) {
 
 // probe4: generic base class across module (Box<string> and Box<int>)
 func TestCrossModuleParityGenericBase(t *testing.T) {
-	bin := buildCMBinary(t)
+	bin := buildGeblangBinary(t, false)
 	dir := t.TempDir()
 
 	os.WriteFile(filepath.Join(dir, "mod.gb"), []byte(
@@ -159,7 +159,7 @@ func TestCrossModuleParityGenericBase(t *testing.T) {
 
 // probe5: cross-module interface with default method; instanceof check
 func TestCrossModuleParityInterfaceDefault(t *testing.T) {
-	bin := buildCMBinary(t)
+	bin := buildGeblangBinary(t, false)
 	dir := t.TempDir()
 
 	os.WriteFile(filepath.Join(dir, "iface.gb"), []byte(
@@ -194,7 +194,7 @@ func TestCrossModuleParityInterfaceDefault(t *testing.T) {
 
 // probe6: cross-module inherited field read and mutation
 func TestCrossModuleParityInheritedField(t *testing.T) {
-	bin := buildCMBinary(t)
+	bin := buildGeblangBinary(t, false)
 	dir := t.TempDir()
 
 	os.WriteFile(filepath.Join(dir, "base.gb"), []byte(
@@ -226,7 +226,7 @@ func TestCrossModuleParityInheritedField(t *testing.T) {
 // probe7 (compile-error parity): wrong-type arg to an inherited cross-module method
 // must fail identically on both backends with the same diagnostic line.
 func TestCrossModuleParityCompileErrorInheritedMethod(t *testing.T) {
-	bin := buildCMBinary(t)
+	bin := buildGeblangBinary(t, false)
 	dir := t.TempDir()
 
 	os.WriteFile(filepath.Join(dir, "base.gb"), []byte(
@@ -246,7 +246,7 @@ func TestCrossModuleParityCompileErrorInheritedMethod(t *testing.T) {
 
 	extract := func(b []byte) string {
 		for _, line := range strings.Split(string(b), "\n") {
-			if strings.Contains(line, "no matching overload") {
+			if strings.Contains(line, "Sub.greet expects string for parameter") {
 				return strings.TrimSpace(line)
 			}
 		}
@@ -266,7 +266,7 @@ func TestCrossModuleParityCompileErrorInheritedMethod(t *testing.T) {
 	vmDiag := extract(vmOut)
 	evDiag := extract(evOut)
 	if vmDiag == "" {
-		t.Fatalf("VM: no 'no matching overload' diagnostic in output:\n%s", vmOut)
+		t.Fatalf("VM: no Sub.greet parameter diagnostic in output:\n%s", vmOut)
 	}
 	if vmDiag != evDiag {
 		t.Fatalf("compile-error diagnostic differs across backends:\nVM:   %q\neval: %q", vmDiag, evDiag)
@@ -278,7 +278,7 @@ func TestCrossModuleParityCompileErrorInheritedMethod(t *testing.T) {
 // plain method, a cross-module template method (this.x() stays polymorphic),
 // and runtime overload selection across the boundary.
 func TestCrossModuleParityExplicitParentMethodMultiLevel(t *testing.T) {
-	bin := buildCMBinary(t)
+	bin := buildGeblangBinary(t, false)
 	dir := t.TempDir()
 
 	os.WriteFile(filepath.Join(dir, "mod.gb"), []byte(
@@ -329,7 +329,7 @@ func TestCrossModuleParityExplicitParentMethodMultiLevel(t *testing.T) {
 // (B > mod.A), multi-level (C > B > mod.A), the qualified target (mod.A), and
 // a negative (an unrelated class is not an instance).
 func TestCrossModuleParityInstanceof(t *testing.T) {
-	bin := buildCMBinary(t)
+	bin := buildGeblangBinary(t, false)
 	dir := t.TempDir()
 
 	os.WriteFile(filepath.Join(dir, "mod.gb"), []byte(
@@ -373,7 +373,7 @@ func writeStampable(t *testing.T, dir string) {
 // implementer's own class index, so the subclass missed the fallback while the
 // evaluator's runtime chain found it.
 func TestCrossModuleParityInterfaceDefaultSubclass(t *testing.T) {
-	bin := buildCMBinary(t)
+	bin := buildGeblangBinary(t, false)
 	dir := t.TempDir()
 	writeStampable(t, dir)
 
@@ -400,7 +400,7 @@ func TestCrossModuleParityInterfaceDefaultSubclass(t *testing.T) {
 // from-import ("Stampable is not exported") because exported interfaces were
 // not surfaced as module exports.
 func TestCrossModuleParityFromImportInterfaceDefault(t *testing.T) {
-	bin := buildCMBinary(t)
+	bin := buildGeblangBinary(t, false)
 	dir := t.TempDir()
 	writeStampable(t, dir)
 
@@ -427,7 +427,7 @@ func TestCrossModuleParityFromImportInterfaceDefault(t *testing.T) {
 // did not carry the interface-fallback tables, so a `geblang build` binary
 // failed where `geblang run` succeeded.
 func TestCrossModuleBuiltBinaryInterfaceDefault(t *testing.T) {
-	bin := buildCMBinary(t)
+	bin := buildGeblangBinary(t, false)
 	dir := t.TempDir()
 	writeStampable(t, dir)
 
@@ -464,7 +464,7 @@ func TestCrossModuleBuiltBinaryInterfaceDefault(t *testing.T) {
 // local direct subclass (Mid) and grandchild (Leaf). The VM walked ParentIndex
 // chunk-locally only and could not see the static on the foreign base.
 func TestCrossModuleParityStaticValue(t *testing.T) {
-	bin := buildCMBinary(t)
+	bin := buildGeblangBinary(t, false)
 	dir := t.TempDir()
 
 	os.WriteFile(filepath.Join(dir, "shapes.gb"), []byte(
@@ -494,7 +494,7 @@ func TestCrossModuleParityStaticValue(t *testing.T) {
 // probe14: a local subclass shadowing a cross-module static must win over the
 // inherited one; the boundary hop only fires when the same-chunk walk misses.
 func TestCrossModuleParityStaticValueOverride(t *testing.T) {
-	bin := buildCMBinary(t)
+	bin := buildGeblangBinary(t, false)
 	dir := t.TempDir()
 
 	os.WriteFile(filepath.Join(dir, "shapes.gb"), []byte(
@@ -524,7 +524,7 @@ func TestCrossModuleParityStaticValueOverride(t *testing.T) {
 // probe15: a static method declared on a cross-module ancestor, called through a
 // local subclass and grandchild, including arg passing and a sibling static read.
 func TestCrossModuleParityStaticMethod(t *testing.T) {
-	bin := buildCMBinary(t)
+	bin := buildGeblangBinary(t, false)
 	dir := t.TempDir()
 
 	os.WriteFile(filepath.Join(dir, "shapes.gb"), []byte(
@@ -554,7 +554,7 @@ func TestCrossModuleParityStaticMethod(t *testing.T) {
 // unoverridden by the local intermediate but implemented by the grandchild;
 // the grandchild is concrete, the intermediate is not.
 func TestCrossModuleParityAbstractSatisfiedAcrossChain(t *testing.T) {
-	bin := buildCMBinary(t)
+	bin := buildGeblangBinary(t, false)
 	dir := t.TempDir()
 
 	os.WriteFile(filepath.Join(dir, "base.gb"), []byte(
@@ -588,7 +588,7 @@ func TestCrossModuleParityAbstractSatisfiedAcrossChain(t *testing.T) {
 // local subclass implements must reject construction identically on both
 // backends, with the same diagnostic. The VM previously constructed it.
 func TestCrossModuleParityAbstractUnimplementedRejected(t *testing.T) {
-	bin := buildCMBinary(t)
+	bin := buildGeblangBinary(t, false)
 	dir := t.TempDir()
 
 	os.WriteFile(filepath.Join(dir, "base.gb"), []byte(
@@ -621,7 +621,7 @@ func TestCrossModuleParityAbstractUnimplementedRejected(t *testing.T) {
 // probe18: cross-module statics and abstract enforcement must hold in a built
 // binary, where module bodies run through wrapper sub-VMs.
 func TestCrossModuleBuiltBinaryStaticAndAbstract(t *testing.T) {
-	bin := buildCMBinary(t)
+	bin := buildGeblangBinary(t, false)
 	dir := t.TempDir()
 
 	os.WriteFile(filepath.Join(dir, "shapes.gb"), []byte(

@@ -11,7 +11,32 @@ import (
 var (
 	goroutineTasks sync.Map
 	boundTasks     atomic.Int64
+	// cancelledRunning counts cancelled tasks whose bodies are still running.
+	cancelledRunning atomic.Int64
+	cancelMu         sync.Mutex
+	cancelEpoch      uint64
+	cancelSignal     = make(chan struct{})
 )
+
+// CancelledRunning reports how many cancelled tasks are still running their bodies; while zero no running code is in a cancelled task.
+func CancelledRunning() int64 {
+	return cancelledRunning.Load()
+}
+
+// CancelEpoch returns the count of cancellations so far and a channel closed at the next one.
+func CancelEpoch() (uint64, <-chan struct{}) {
+	cancelMu.Lock()
+	defer cancelMu.Unlock()
+	return cancelEpoch, cancelSignal
+}
+
+func announceCancel() {
+	cancelMu.Lock()
+	cancelEpoch++
+	close(cancelSignal)
+	cancelSignal = make(chan struct{})
+	cancelMu.Unlock()
+}
 
 // GoroutineID returns the calling goroutine's id, parsed from the stack header because Go does not export it.
 func GoroutineID() int64 {
@@ -34,7 +59,9 @@ func RunAsTask(task *Task, body func() (Value, error)) (Value, error) {
 	id := GoroutineID()
 	goroutineTasks.Store(id, task)
 	boundTasks.Add(1)
+	task.setRunning(true)
 	defer func() {
+		task.setRunning(false)
 		goroutineTasks.Delete(id)
 		boundTasks.Add(-1)
 	}()
@@ -63,6 +90,9 @@ func AwaitTask(t *Task) TaskResult {
 	}
 	select {
 	case <-t.DoneChan():
+		if current.Cancelled() {
+			return TaskResult{Value: Null{}, Err: ErrTaskCancelled}
+		}
 		return t.Await()
 	case <-current.CancelChan():
 		return TaskResult{Value: Null{}, Err: ErrTaskCancelled}

@@ -239,11 +239,24 @@ func loaderClassDeserializer(loader ModuleLoader) native.ClassDeserializerFunc {
 // re-draining the registry, bounded by maxDepth to guard against
 // pathological recursion.
 func (vm *VM) Cleanup() error {
+	vm.sweepDestructors(false)
+	return nil
+}
+
+// sweepDestructors runs the destructor sweep; with captureExit a destructor's sys.exit is returned (the last one wins) instead of reported.
+func (vm *VM) sweepDestructors(captureExit bool) (exit ExitError, exited bool) {
+	report := func(inst *runtime.Instance, err error) {
+		if code, ok := runtime.SysExitCode(err); ok && captureExit {
+			exit, exited = ExitError{Code: code, Destructor: inst.Class.Name}, true
+			return
+		}
+		fmt.Fprintln(vm.destructorStderr(), runtime.RenderDestructorFailure(inst.Class.Name, destructorFailure(err)))
+	}
 	const maxDepth = 4
 	for depth := 0; depth < maxDepth; depth++ {
 		batch := vm.TakeDestructibles()
 		if len(batch) == 0 {
-			return nil
+			return exit, exited
 		}
 		for i := len(batch) - 1; i >= 0; i-- {
 			inst := batch[i]
@@ -253,7 +266,7 @@ func (vm *VM) Cleanup() error {
 			if inst.Class.Module != vm.moduleName && vm.moduleLoader != nil {
 				inst.Destroyed = true
 				if err := vm.moduleLoader.CallModuleDestructor(inst.Class.Module, inst.Class.Name, inst, vm); err != nil {
-					fmt.Fprintln(vm.destructorStderr(), runtime.RenderDestructorFailure(inst.Class.Name, destructorFailure(err)))
+					report(inst, err)
 				}
 				continue
 			}
@@ -263,11 +276,11 @@ func (vm *VM) Cleanup() error {
 			}
 			inst.Destroyed = true
 			if _, err := vm.CallDestructor(classInfo.DestructorIndex, inst, false); err != nil {
-				fmt.Fprintln(vm.destructorStderr(), runtime.RenderDestructorFailure(inst.Class.Name, destructorFailure(err)))
+				report(inst, err)
 			}
 		}
 	}
-	return nil
+	return exit, exited
 }
 
 // CallDestructor runs a class destructor on instance, through its decorators when it has any.
@@ -773,6 +786,7 @@ func (vm *VM) resetForReuse() {
 	vm.isolatedGlobals = false
 	vm.EndActivation()
 	vm.pendingThrow = nil
+	vm.pendingExit, vm.pendingExitCode = false, 0
 	vm.exceptionHandlers = vm.exceptionHandlers[:0]
 	vm.constantsExtra = nil
 	vm.staticLocal = nil
@@ -790,8 +804,9 @@ func (vm *VM) resetForReuse() {
 	vm.forwardThis = nil
 	vm.forwardOwner = receiverOwner{}
 	vm.generatorExecution = false
-	vm.generatorYield = nil
-	vm.generatorDone = nil
+	vm.generatorPipe = nil
+	vm.depthBase = 0
+	vm.openGenerators = nil
 	// nil, not a fresh map: the loader path overwrites these via RestoreInterfaceFallbackState and the wrapper-callVM path only reads them; only class-definition (load) writes them, never a pooled worker.
 	vm.interfaceFallbacks = nil
 	vm.interfaceExtraFields = nil
@@ -965,9 +980,13 @@ func (vm *VM) SetReentryActive(b bool) { vm.reentryActive = b }
 // IncReentryDepth re-enters a borrowed worker for caller, which carries the innermost decorated-call receiver.
 func (vm *VM) IncReentryDepth(caller *VM) {
 	vm.reentryDepth++
-	vm.reentrySaved = append(vm.reentrySaved, forwardState{this: vm.forwardThis, owner: vm.forwardOwner})
+	vm.reentrySaved = append(vm.reentrySaved, forwardState{this: vm.forwardThis, owner: vm.forwardOwner, depthBase: vm.depthBase})
 	if caller != nil && caller != vm && caller.forwardThis != nil {
 		vm.forwardThis, vm.forwardOwner = caller.forwardThis, caller.forwardOwner
+	}
+	if caller != nil && caller != vm {
+		vm.depthBase = caller.callDepth() - len(vm.frames)
+		vm.maxCallDepth = caller.maxCallDepth
 	}
 }
 
@@ -977,6 +996,7 @@ func (vm *VM) DecReentryDepth() int {
 		saved := vm.reentrySaved[n-1]
 		vm.reentrySaved = vm.reentrySaved[:n-1]
 		vm.forwardThis, vm.forwardOwner = saved.this, saved.owner
+		vm.depthBase = saved.depthBase
 	}
 	return vm.reentryDepth
 }
@@ -1013,5 +1033,8 @@ func (vm *VM) StatefulNative() StatefulNativeCaller {
 }
 
 func (vm *VM) SetMaxCallDepth(limit int) {
+	if limit <= 0 {
+		limit = DefaultMaxCallDepth
+	}
 	vm.maxCallDepth = limit
 }

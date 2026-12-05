@@ -1672,10 +1672,7 @@ export func main(list<string> args): int {
 }
 
 func TestCLIAllowFFIAppliesToModule(t *testing.T) {
-	gebBin := filepath.Join(t.TempDir(), "geblang")
-	if out, err := exec.Command("go", "build", "-o", gebBin, ".").CombinedOutput(); err != nil {
-		t.Fatalf("go build geblang: %v\n%s", err, out)
-	}
+	gebBin := buildGeblangBinary(t, false)
 	dir := t.TempDir()
 	if err := os.MkdirAll(filepath.Join(dir, "src", "app"), 0o755); err != nil {
 		t.Fatalf("mkdir src: %v", err)
@@ -2516,14 +2513,8 @@ io.println("fast");
 }
 
 func TestBuildProducesSelfContainedExecutable(t *testing.T) {
-	// Build a real geblang binary to use as the bundle base.
-	// Calling runBuild() directly would embed the test binary, which re-runs
-	// all tests when spawned - causing an infinite recursive loop.
-	gebBin := filepath.Join(t.TempDir(), "geblang")
-	buildOut, err := exec.Command("go", "build", "-o", gebBin, ".").CombinedOutput()
-	if err != nil {
-		t.Fatalf("go build geblang: %v\n%s", err, buildOut)
-	}
+	// runBuild() directly would embed the test binary, which re-runs the tests when spawned.
+	gebBin := buildGeblangBinary(t, false)
 
 	pkgDir := t.TempDir()
 	srcDir := filepath.Join(pkgDir, "src")
@@ -2572,12 +2563,7 @@ export func main(list<string> args): void {
 }
 
 func TestBuildIncludesVendoredPackageDependencies(t *testing.T) {
-	// Build a real geblang binary to use as the bundle base.
-	gebBin := filepath.Join(t.TempDir(), "geblang")
-	buildOut, err := exec.Command("go", "build", "-o", gebBin, ".").CombinedOutput()
-	if err != nil {
-		t.Fatalf("go build geblang: %v\n%s", err, buildOut)
-	}
+	gebBin := buildGeblangBinary(t, false)
 
 	pkgDir := t.TempDir()
 	srcDir := filepath.Join(pkgDir, "src")
@@ -2719,10 +2705,7 @@ func TestReplInsertSemicolonsRespectsNesting(t *testing.T) {
 // and the evaluator (`geblang test <file>`), and that a valid program
 // runs clean on both.
 func TestUndefinedBareTypeFailsBothBackends(t *testing.T) {
-	gebBin := filepath.Join(t.TempDir(), "geblang")
-	if out, err := exec.Command("go", "build", "-o", gebBin, ".").CombinedOutput(); err != nil {
-		t.Fatalf("go build geblang: %v\n%s", err, out)
-	}
+	gebBin := buildGeblangBinary(t, false)
 
 	dir := t.TempDir()
 	bad := filepath.Join(dir, "bad.gb")
@@ -2753,10 +2736,7 @@ func TestUndefinedBareTypeFailsBothBackends(t *testing.T) {
 
 // TestRunSubcommandAliasesBareScriptForm: `geblang run <script>` mirrors the bare form.
 func TestRunSubcommandAliasesBareScriptForm(t *testing.T) {
-	gebBin := filepath.Join(t.TempDir(), "geblang")
-	if out, err := exec.Command("go", "build", "-o", gebBin, ".").CombinedOutput(); err != nil {
-		t.Fatalf("go build geblang: %v\n%s", err, out)
-	}
+	gebBin := buildGeblangBinary(t, false)
 
 	dir := t.TempDir()
 	script := filepath.Join(dir, "hello.gb")
@@ -2802,10 +2782,7 @@ func TestRunSubcommandAliasesBareScriptForm(t *testing.T) {
 // TestBuildRuntimeFlagEmbedsSuppliedRuntime: `build --runtime <bin>` embeds the bundle into the given runtime.
 func TestBuildRuntimeFlagEmbedsSuppliedRuntime(t *testing.T) {
 	tmp := t.TempDir()
-	gebBin := filepath.Join(tmp, "geblang")
-	if out, err := exec.Command("go", "build", "-o", gebBin, ".").CombinedOutput(); err != nil {
-		t.Fatalf("go build geblang: %v\n%s", err, out)
-	}
+	gebBin := buildGeblangBinary(t, false)
 	proj := filepath.Join(tmp, "proj")
 	if err := os.MkdirAll(filepath.Join(proj, "src"), 0o755); err != nil {
 		t.Fatalf("mkdir: %v", err)

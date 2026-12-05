@@ -1,0 +1,80 @@
+import test;
+import reflect;
+import value_class_donor as donor;
+from value_class_donor import Address as Place;
+
+class Local {
+    string label = "";
+}
+
+class Holder {
+    dict<string, Local> local = {};
+    ?dict<int, donor.Address> remote = null;
+    dict<string, Place> aliased = {};
+    dict<string, list<Local>> nested = {};
+    dict<string, int> scalars = {};
+    list<Local> items = [];
+    ?Local one = null;
+}
+
+class Child extends Holder {
+    dict<string, Local> own = {};
+}
+
+func fieldMeta(any cls, string name, string key): any {
+    for (entry in reflect.fields(cls, inherited: true)) {
+        let field = entry as dict<string, any>;
+        if (field["name"] == name) {
+            return field[key];
+        }
+    }
+    throw ValueError("no field " + name);
+}
+
+func fieldValueClass(any cls, string name): any {
+    return fieldMeta(cls, name, "valueClass");
+}
+
+func keyed(dict<string, Local> values, ?dict<int, Place> places, int plain): dict<string, donor.Address> {
+    return {};
+}
+
+class ValueClassTest extends test.Test {
+    @test
+    func dictFieldsReportTheirValueClass(): void {
+        this.assertEquals(Local, fieldValueClass(Holder, "local"));
+        this.assertEquals(donor.Address, fieldValueClass(Holder, "remote"));
+        this.assertEquals(donor.Address, fieldValueClass(Holder, "aliased"));
+    }
+
+    @test
+    func nonDictAndNestedFieldsReportNull(): void {
+        for (name in ["nested", "scalars", "items", "one"]) {
+            this.assertNull(fieldValueClass(Holder, name));
+        }
+        this.assertEquals(Local, fieldMeta(Holder, "items", "elementClass"));
+    }
+
+    @test
+    func subclassesReportOwnAndInheritedFields(): void {
+        this.assertEquals(Local, fieldValueClass(Child, "own"));
+        this.assertEquals(donor.Address, fieldValueClass(Child, "remote"));
+    }
+
+    @test
+    func importedClassesResolveInTheirModule(): void {
+        this.assertEquals(donor.Address, fieldValueClass(donor.Book, "branches"));
+        let params = reflect.parameters(donor.byCode) as list<any>;
+        this.assertEquals(donor.Address, (params[0] as dict<string, any>)["valueClass"]);
+        this.assertEquals(donor.Address, (reflect.returnClass(donor.byCode) as dict<string, any>)["valueClass"]);
+    }
+
+    @test
+    func parametersAndReturnsReportTheirValueClass(): void {
+        let params = reflect.parameters(keyed) as list<any>;
+        this.assertEquals(Local, (params[0] as dict<string, any>)["valueClass"]);
+        this.assertEquals(Place, (params[1] as dict<string, any>)["valueClass"]);
+        this.assertNull((params[2] as dict<string, any>)["valueClass"]);
+        this.assertEquals(donor.Address, (reflect.returnClass(keyed) as dict<string, any>)["valueClass"]);
+    }
+}

@@ -1,0 +1,70 @@
+import clone;
+import io;
+import reflect;
+import store;
+import test;
+import clone_class_donor as donor;
+
+@Label("base")
+class LocalBase {
+    @Label("field")
+    string value = "Ada";
+
+    @Label("inherited")
+    func inherited(): string {
+        return this.value;
+    }
+}
+
+@Label("child")
+class LocalChild extends LocalBase {
+    @Label("own")
+    func own(): string {
+        return this.value;
+    }
+}
+
+func verify(any value): void {
+    let values = store.Store();
+    values.set("entry", value);
+    for (copied in [values.get("entry"), clone.deep(value)]) {
+        let cls = reflect.class(copied);
+        assert(!reflect.isBuiltin(cls));
+        assert(
+            reflect.decorators(cls)[0]["args"][0] == reflect.decorators(reflect.class(value))[0]["args"][0]
+        );
+        assert(reflect.fields(copied, inherited: true)[0]["decorators"][0]["args"][0] == "field");
+        assert(reflect.decorators(reflect.method(copied, "inherited"))[0]["args"][0] == "inherited");
+        assert((reflect.method(copied, "inherited"))() == "Ada");
+        let parentClass = reflect.parentClass(cls);
+        if (parentClass != null) {
+            assert(reflect.decorators(parentClass)[0]["args"][0] == "base");
+            assert(reflect.decorators(reflect.method(copied, "own"))[0]["args"][0] == "own");
+        }
+    }
+}
+
+verify(LocalBase());
+verify(LocalChild());
+verify(donor.Base());
+verify(donor.Child());
+io.println("clone-metadata-ok");
+
+class CloneClassMetadataTest extends test.Test {
+    @test
+    func localBase(): void {
+        verify(LocalBase());
+    }
+    @test
+    func localChild(): void {
+        verify(LocalChild());
+    }
+    @test
+    func importedBase(): void {
+        verify(donor.Base());
+    }
+    @test
+    func importedChild(): void {
+        verify(donor.Child());
+    }
+}

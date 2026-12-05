@@ -155,7 +155,8 @@ class ModuleIdentityFormsTest extends test.Test {
             consumeFacadeNames(signals);
         }
 
-        this.assertThrows(func(): void { consumeBetaUsers(users); });
+        any untyped = users;
+        this.assertThrows(func(): void { consumeBetaUsers(untyped); });
         this.assertThrows(func(): void { consumeOtherNames(signals); });
         this.assertThrows(func(): void { any alias = users; alias.push(User()); });
     }

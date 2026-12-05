@@ -197,6 +197,7 @@ func (vm *VM) runLeasedFunction(function *FunctionInfo, caller *VM, base, from i
 			vm.defers = vm.defers[:entryDefers]
 		}
 	}()
+	defer vm.adoptCallDepth(caller)()
 	nextIP, err := vm.enterFunctionVMValue(Instruction{}, 0, function, caller.stack[from:], nil, false)
 	caller.truncateStackRange(base)
 	if err != nil {

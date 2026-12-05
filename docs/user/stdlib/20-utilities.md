@@ -195,6 +195,30 @@ io.println(original.v);   # 1   (independent)
 graphs (self-referential lists and object cycles are handled). It works
 identically on the evaluator and the VM.
 
+A copied instance keeps the immutability of the original. The copy of an
+instance of an `@immutable` class (or a subclass of one, or an instance frozen
+with `freeze.shallow` / `freeze.deep`) is frozen too, and a set-once
+`@immutable` field stays locked while the other fields of the copy remain
+writable. This holds for `clone.deep`, for `deepCopy()` on a collection that
+holds the instance, and for `store.Store` snapshots, including classes declared
+in another module. Frozen collections are different: like `.copy()`,
+`clone.deep` and `deepCopy()` return an unfrozen list, dict or set.
+
+```gb
+import clone;
+
+@immutable
+class Point {
+    int x;
+    func Point(int x) {
+        this.x = x;
+    }
+}
+
+let p = clone.deep(Point(1));
+p.x = 2;   # throws ImmutableError
+```
+
 ---
 
 ## maps - Dict-Like Objects

@@ -27,7 +27,9 @@ class HttpAutocertCacheDirTest extends test.Test {
             this.assertThrows(func(): void {
                 http.listen("127.0.0.1:0", noop, {"tls": {"autoCert": "example.com"}});
             }, "set tls.autoCertCacheDir to a private directory");
-            let server = http.listen("127.0.0.1:0", noop, {"tls": {"autoCert": "example.com", "autoCertCacheDir": io.tempDir("geb-acme-")}});
+            let cacheDir = io.tempDir("geb-acme-");
+            defer io.remove(cacheDir);
+            let server = http.listen("127.0.0.1:0", noop, {"tls": {"autoCert": "example.com", "autoCertCacheDir": cacheDir}});
             http.close(server);
         } finally {
             sys.setenv("HOME", home ?? "");

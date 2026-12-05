@@ -57,11 +57,11 @@ e.local();
 	for _, want := range []string{
 		"10:3: error[semantic]: shop.Cart has no method missing",
 		"11:3: error[semantic]: no matching overload for shop.Cart.add",
-		"12:3: error[semantic]: no matching overload for shop.Cart.add",
-		"13:3: error[semantic]: no matching overload for shop.Cart.greet",
+		"12:3: error[semantic]: shop.Cart.add expects int for parameter 'qty', got string",
+		"13:3: error[semantic]: shop.Cart.greet expects string for parameter 'who', got int",
 		"16:3: error[semantic]: s.Cart has no method nope",
 		"19:3: error[semantic]: Basket has no method gone",
-		"20:3: error[semantic]: no matching overload for Basket.greet",
+		"20:3: error[semantic]: Basket.greet expects string for parameter 'who', got bool",
 		"23:3: error[semantic]: shop.Item has no method local",
 	} {
 		if !strings.Contains(joined, want) {

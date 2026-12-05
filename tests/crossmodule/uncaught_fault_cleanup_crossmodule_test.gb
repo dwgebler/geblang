@@ -1,0 +1,63 @@
+/**
+ * @title Runtime fault cleanup across modules
+ * @summary A runtime fault raised in an imported function, generator,
+ * constructor or inherited method runs that module's deferred calls before
+ * the caller's catch sees it.
+ */
+import test;
+import uncaught_fault_cleanup_donor;
+
+class LocalThing extends uncaught_fault_cleanup_donor.Thing {
+    func LocalThing(list<string> events) {
+        parent(events, false);
+    }
+}
+
+class UncaughtFaultCleanupCrossModuleTest extends test.Test {
+    @test
+    func importedFunctionDefersRun(): void {
+        list<string> events = [];
+        try {
+            uncaught_fault_cleanup_donor.fault(events);
+        } catch (RuntimeError e) {
+            events.push("caught");
+        }
+        this.assertEquals(["donor defer", "caught"], events);
+    }
+
+    @test
+    func importedGeneratorDefersRun(): void {
+        list<string> events = [];
+        try {
+            for (x in uncaught_fault_cleanup_donor.items(events)) {
+                events.push("x ${x}");
+            }
+        } catch (RuntimeError e) {
+            events.push("caught");
+        }
+        this.assertEquals(["x 1", "donor gen defer", "caught"], events);
+    }
+
+    @test
+    func importedConstructorDefersRun(): void {
+        list<string> events = [];
+        try {
+            uncaught_fault_cleanup_donor.Thing(events, true);
+        } catch (RuntimeError e) {
+            events.push("caught");
+        }
+        this.assertEquals(["donor ctor defer", "caught"], events);
+    }
+
+    @test
+    func inheritedMethodDefersRun(): void {
+        list<string> events = [];
+        LocalThing local = LocalThing(events);
+        try {
+            local.faultMethod(events);
+        } catch (ValueError e) {
+            events.push("caught");
+        }
+        this.assertEquals(["donor ctor defer", "donor method defer", "caught"], events);
+    }
+}

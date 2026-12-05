@@ -3,6 +3,7 @@ package runtime
 import (
 	"math/big"
 	"reflect"
+	"sync"
 
 	"geblang/internal/ast"
 )
@@ -20,6 +21,10 @@ type cloneState struct {
 	// keepFrozen makes clones carry the source's Frozen flag. Used by the
 	// shared-store snapshot path, where frozenness is part of the value.
 	keepFrozen bool
+	// shareTypes keeps class and interface identity for value-level copies.
+	shareTypes bool
+	// keepInstanceFrozen keeps instance immutability while collections still copy unfrozen.
+	keepInstanceFrozen bool
 }
 
 // dictIdentity returns a stable pointer key for a dict's shared backing (the data store, or the literal Entries map), so aliases clone once and self-referential dicts terminate.
@@ -43,6 +48,8 @@ func CloneEnvironment(env *Environment) *Environment {
 
 func CloneValue(value Value) Value {
 	state := newCloneState()
+	state.shareTypes = true
+	state.keepInstanceFrozen = true
 	return state.cloneValue(value)
 }
 
@@ -52,6 +59,7 @@ func CloneValue(value Value) Value {
 func CloneSnapshot(value Value) Value {
 	state := newCloneState()
 	state.keepFrozen = true
+	state.shareTypes = true
 	return state.cloneValue(value)
 }
 
@@ -309,32 +317,49 @@ func (s *cloneState) cloneModule(module *Module) *Module {
 }
 
 func (s *cloneState) cloneClass(class *Class) *Class {
-	if class == nil {
-		return nil
+	if class == nil || s.shareTypes {
+		return class
 	}
 	if cloned, ok := s.classes[class]; ok {
 		return cloned
 	}
 	cloned := &Class{
-		Name:                 class.Name,
-		Doc:                  class.Doc,
-		Module:               class.Module,
-		DefinitionModule:     class.DefinitionModule,
-		DefinitionLine:       class.DefinitionLine,
-		DefinitionColumn:     class.DefinitionColumn,
-		ParentArguments:      append([]string(nil), class.ParentArguments...),
-		ImplementsArguments:  append([][]string(nil), class.ImplementsArguments...),
-		TypeParameters:       append([]string(nil), class.TypeParameters...),
-		TypeParamConstraints: cloneTypeParamConstraints(class.TypeParamConstraints),
-		Fields:               append([]Field(nil), class.Fields...),
-		Methods:              map[string][]Function{},
-		StaticMethods:        map[string][]Function{},
-		MethodMetadata:       map[string][]FunctionMetadata{},
-		StaticMetadata:       map[string][]FunctionMetadata{},
-		StaticValues:         map[string]Value{},
-		Constructors:         make([]Function, len(class.Constructors)),
+		Name:                  class.Name,
+		Doc:                   class.Doc,
+		Module:                class.Module,
+		DefinitionModule:      class.DefinitionModule,
+		DefinitionLine:        class.DefinitionLine,
+		DefinitionColumn:      class.DefinitionColumn,
+		ParentArguments:       append([]string(nil), class.ParentArguments...),
+		ImplementsArguments:   append([][]string(nil), class.ImplementsArguments...),
+		TypeParameters:        append([]string(nil), class.TypeParameters...),
+		TypeParamConstraints:  cloneTypeParamConstraints(class.TypeParamConstraints),
+		Fields:                append([]Field(nil), class.Fields...),
+		Decorators:            append([]ast.Decorator(nil), class.Decorators...),
+		Declared:              class.Declared,
+		Immutable:             class.Immutable,
+		ImmutableFields:       append([]string(nil), class.ImmutableFields...),
+		StaticTypes:           cloneTypeParamConstraints(class.StaticTypes),
+		StaticFieldDecorators: map[string][]ast.Decorator{},
+		Methods:               map[string][]Function{},
+		StaticMethods:         map[string][]Function{},
+		MethodMetadata:        map[string][]FunctionMetadata{},
+		StaticMetadata:        map[string][]FunctionMetadata{},
+		StaticValues:          map[string]Value{},
+		Constructors:          make([]Function, len(class.Constructors)),
 	}
 	s.classes[class] = cloned
+	if class.FieldChecks != nil {
+		// Cached checks reference the original environment and must be rebuilt.
+		cloned.FieldChecks = &sync.Map{}
+	}
+	if class.Destructor != nil {
+		destructor := s.cloneFunction(*class.Destructor)
+		cloned.Destructor = &destructor
+	}
+	for name, decorators := range class.StaticFieldDecorators {
+		cloned.StaticFieldDecorators[name] = append([]ast.Decorator(nil), decorators...)
+	}
 	cloned.Parent = s.cloneClass(class.Parent)
 	cloned.Implements = make([]*Interface, len(class.Implements))
 	for i, iface := range class.Implements {
@@ -363,8 +388,8 @@ func (s *cloneState) cloneClass(class *Class) *Class {
 }
 
 func (s *cloneState) cloneInterface(iface *Interface) *Interface {
-	if iface == nil {
-		return nil
+	if iface == nil || s.shareTypes {
+		return iface
 	}
 	if cloned, ok := s.ifaces[iface]; ok {
 		return cloned
@@ -425,7 +450,7 @@ func (s *cloneState) cloneInstance(instance *Instance) *Instance {
 			cloned.TypeBindings[name] = bound
 		}
 	}
-	if s.keepFrozen {
+	if s.keepFrozen || s.keepInstanceFrozen {
 		cloned.Frozen = instance.Frozen
 		if len(instance.LockedFields) > 0 {
 			cloned.LockedFields = make(map[string]bool, len(instance.LockedFields))

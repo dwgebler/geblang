@@ -1,0 +1,60 @@
+/**
+ * @title sys.exit in a destructor at program end sets the exit code (1.49.0)
+ * @summary A destructor run by the end-of-program sweep that calls sys.exit
+ * ends the program with its code, silently, unless the main program already
+ * exited non-zero. Each case runs as a child program on both runtimes, from
+ * the repository root where make builds ./geblang.
+ */
+import io;
+import sys;
+import test;
+
+const BINARY = "./geblang";
+const DONOR = "tests/crossmodule/destructor_exit_donor.gb";
+
+func runChild(string body, bool evaluator): dict<string, any> {
+    let dir = io.tempDir("dtorexit-*");
+    io.writeText(dir + "/destructor_exit_donor.gb", io.readText(DONOR));
+    io.writeText(dir + "/main.gb", body);
+    let args = evaluator ? ["run", "--disable-vm", dir + "/main.gb"] : ["run", dir + "/main.gb"];
+    let r = sys.run(BINARY, args);
+    io.remove(dir);
+    return r;
+}
+
+class DestructorExitTest extends test.Test {
+    func check(string body, int code, string stdout): void {
+        this.assertTrue(io.exists(BINARY));
+        for (evaluator in [false, true]) {
+            let r = runChild(body, evaluator);
+            this.assertEquals(code, r["code"] as int);
+            this.assertEquals(stdout, r["stdout"] as string);
+            this.assertEquals("", r["stderr"] as string);
+        }
+    }
+
+    @test
+    func normalEndTakesDestructorCode(): void {
+        this.check("import io;\nimport destructor_exit_donor as d;\nlet c = d.Closer(7);\nio.println(\"end\");\n", 7, "end\ncloser 7\n");
+    }
+
+    @test
+    func explicitZeroExitTakesDestructorCode(): void {
+        this.check("import sys;\nimport destructor_exit_donor as d;\nlet c = d.Closer(8);\nsys.exit(0);\n", 8, "closer 8\n");
+    }
+
+    @test
+    func nonZeroMainExitWins(): void {
+        this.check("import sys;\nimport destructor_exit_donor as d;\nlet c = d.Closer(9);\nsys.exit(3);\n", 3, "closer 9\n");
+    }
+
+    @test
+    func lastDestructorExitWins(): void {
+        this.check("import destructor_exit_donor as d;\nlet a = d.Closer(10);\nlet b = d.Closer(11);\n", 10, "closer 11\ncloser 10\n");
+    }
+
+    @test
+    func localClassDestructor(): void {
+        this.check("import io;\nimport sys;\nclass Local { func ~Local() { io.println(\"local\"); sys.exit(12); } }\nlet l = Local();\n", 12, "local\n");
+    }
+}

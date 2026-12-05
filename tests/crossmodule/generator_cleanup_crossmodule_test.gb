@@ -1,0 +1,45 @@
+/**
+ * @title Generator cleanup across modules
+ * @summary An imported generator, or an inherited generator method, runs its
+ * finally and deferred calls before the consumer continues.
+ */
+import test;
+import generator_cleanup_donor;
+
+class LocalSteps extends generator_cleanup_donor.Steps {}
+
+class GeneratorCleanupCrossModuleTest extends test.Test {
+    @test
+    func importedGeneratorCleansUpOnBreak(): void {
+        list<string> events = [];
+        for (x in generator_cleanup_donor.counted(events)) {
+            events.push("x ${x}");
+            break;
+        }
+        events.push("after");
+        this.assertEquals(["x 1", "donor defer", "after"], events);
+    }
+
+    @test
+    func inheritedGeneratorMethodCleansUp(): void {
+        let steps = LocalSteps();
+        for (x in steps.each("break")) {
+            steps.events.push("x ${x}");
+            break;
+        }
+        for (x in steps.each("all")) {
+            steps.events.push("x ${x}");
+        }
+        this.assertEquals(["x 1", "finally break", "defer break", "x 1", "x 2", "finally all", "defer all"], steps.events);
+    }
+
+    @test
+    func closeRunsImportedCleanup(): void {
+        list<string> events = [];
+        let g = generator_cleanup_donor.counted(events);
+        g.next();
+        g.close();
+        events.push("closed");
+        this.assertEquals(["donor defer", "closed"], events);
+    }
+}

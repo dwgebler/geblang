@@ -10,7 +10,7 @@ import (
 )
 
 func TestWorkspaceCLI_ExecutesChecksCachesAndBuildsFromRootAndMember(t *testing.T) {
-	bin := buildCMBinary(t)
+	bin := buildGeblangBinary(t, false)
 	root := t.TempDir()
 	fixture := filepath.Join("..", "..", "examples", "project-workspace")
 	err := filepath.WalkDir(fixture, func(path string, entry fs.DirEntry, walkErr error) error {

@@ -1,0 +1,106 @@
+/**
+ * @title Call depth below the limit
+ * @summary Recursion of every call shape runs to completion below the call
+ * depth limit, including tail calls, which count toward the limit like any
+ * other call. Exceeding the limit raises a FatalError that no catch, finally
+ * or deferred call sees, so it is covered by the Go-level tests.
+ */
+import test;
+
+func tailCount(int n, int acc): int {
+    if (n == 0) {
+        return acc;
+    }
+    return tailCount(n - 1, acc + 1);
+}
+
+func even(int n): bool {
+    if (n == 0) {
+        return true;
+    }
+    return odd(n - 1);
+}
+
+func odd(int n): bool {
+    if (n == 0) {
+        return false;
+    }
+    return even(n - 1);
+}
+
+class Chain {
+    int length = 0;
+    func Chain(int n) {
+        if (n > 0) {
+            this.length = Chain(n - 1).length + 1;
+        }
+    }
+    func depth(int n): int {
+        if (n == 0) {
+            return 0;
+        }
+        return 1 + this.depth(n - 1);
+    }
+}
+
+class Nested {
+    int n;
+    func Nested(int n) { this.n = n; }
+    func __string(): string {
+        if (this.n == 0) {
+            return "end";
+        }
+        return "${Nested(this.n - 1)}";
+    }
+}
+
+func failAt(int n): int {
+    if (n == 0) {
+        throw ValueError("bottom");
+    }
+    return failAt(n - 1);
+}
+
+func viaMap(int n): int {
+    if (n == 0) {
+        return 0;
+    }
+    return [n].map(func(int x): int { return viaMap(x - 1) + 1; })[0];
+}
+
+class CallDepthTest extends test.Test {
+    @test
+    func tailRecursionBelowTheLimit(): void {
+        this.assertEquals(9990, tailCount(9990, 0));
+    }
+
+    @test
+    func mutualRecursion(): void {
+        this.assertTrue(even(9000));
+    }
+
+    @test
+    func methodsAndConstructors(): void {
+        this.assertEquals(9000, Chain(1).depth(9000));
+        this.assertEquals(1000, Chain(1000).length);
+    }
+
+    @test
+    func closuresDundersAndCallbacks(): void {
+        let fact = func(int n): int { return 0; };
+        fact = func(int n): int { if (n == 0) { return 0; } return 1 + fact(n - 1); };
+        this.assertEquals(9000, fact(9000));
+        this.assertEquals("end", "${Nested(300)}");
+        this.assertEquals(1000, viaMap(1000));
+    }
+
+    @test
+    func recursionInsideTryStillCatchesErrors(): void {
+        try {
+            failAt(5000);
+            this.fail("expected ValueError");
+        } catch (ValueError e) {
+            this.assertEquals("bottom", e.message);
+        }
+    }
+}

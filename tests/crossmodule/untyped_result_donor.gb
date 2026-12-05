@@ -1,0 +1,11 @@
+module untyped_result_donor;
+
+export func loose() { return 11; }
+
+export func word() { return "w"; }
+
+export func typed(int n): int { return n; }
+
+export class Maker {
+    func make() { return 3; }
+}

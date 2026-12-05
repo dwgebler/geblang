@@ -1,0 +1,71 @@
+/**
+ * @title Closures called from native callbacks keep their own trace frames
+ * @summary A closure that a native higher-order function or a lazy iterator
+ * calls is traced as <closure> at its own line, and its enclosing function
+ * keeps the call-site line, on both backends and across modules.
+ */
+import test;
+import collections;
+import callback_closure_frames_donor as donor;
+
+func viaMap(int n): int {
+    if (n == 0) {
+        throw ValueError("bottom");
+    }
+    return [n].map(func(int x): int { return viaMap(x - 1); })[0];
+}
+
+func lazyThrow(): void {
+    for (x in collections.lazyMap([1], func(int v): int { throw ValueError("lazy"); })) {
+    }
+}
+
+class Walker {
+    func walk(int n): int {
+        if (n == 0) {
+            throw ValueError("method");
+        }
+        return [n].map(func(int x): int { return this.walk(x - 1); })[0];
+    }
+}
+
+class CallbackClosureFramesTest extends test.Test {
+    func framesOf(callable action): list<string> {
+        try {
+            action();
+        } catch (Error e) {
+            return ["${f.function()}:${f.line()}" for f in e.stackTrace().frames()];
+        }
+        return [];
+    }
+
+    @test
+    func closureReturningEnclosingCallIsItsOwnFrame(): void {
+        let frames = this.framesOf(func(): void { viaMap(2); });
+        this.assertEquals(["viaMap:13", "<closure>:15", "viaMap:15", "<closure>:15", "viaMap:15"], frames.slice(0, 5));
+    }
+
+    @test
+    func lazyIteratorCallbackKeepsEnclosingLine(): void {
+        let frames = this.framesOf(func(): void { lazyThrow(); });
+        this.assertEquals(["<closure>:19", "lazyThrow:19"], frames.slice(0, 2));
+    }
+
+    @test
+    func methodClosureFrames(): void {
+        let frames = this.framesOf(func(): void { Walker().walk(1); });
+        this.assertEquals(["Walker.walk:26", "<closure>:28", "Walker.walk:28"], frames.slice(0, 3));
+    }
+
+    @test
+    func importedClosureFrames(): void {
+        let frames = this.framesOf(func(): void { donor.viaMap(2); });
+        this.assertEquals(["viaMap:7", "<closure>:9", "viaMap:9", "<closure>:9", "viaMap:9"], frames.slice(0, 5));
+    }
+
+    @test
+    func importedLazyIteratorCallback(): void {
+        let frames = this.framesOf(func(): void { donor.lazyEach([1], func(int v): int { throw ValueError("cb"); }); });
+        this.assertEquals(["<closure>:68", "lazyEach:13"], frames.slice(0, 2));
+    }
+}

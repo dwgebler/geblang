@@ -11,7 +11,7 @@ import (
 // A method-body type error must fail the compile path identically on the VM and
 // the evaluator (they share the analyzer front-end).
 func TestMethodBodyTypeErrorBothBackends(t *testing.T) {
-	bin := buildCMBinary(t)
+	bin := buildGeblangBinary(t, false)
 	dir := t.TempDir()
 	mainPath := filepath.Join(dir, "main.gb")
 	os.WriteFile(mainPath, []byte(
@@ -25,7 +25,7 @@ func TestMethodBodyTypeErrorBothBackends(t *testing.T) {
 		if err == nil {
 			t.Fatalf("mode %v: expected failure, got success: %s", mode, out)
 		}
-		if !strings.Contains(string(out), "no matching overload for Greeter.greet") {
+		if !strings.Contains(string(out), "Greeter.greet expects string for parameter 'name', got int") {
 			t.Fatalf("mode %v: expected method-body arg error, got: %s", mode, out)
 		}
 	}
@@ -34,7 +34,7 @@ func TestMethodBodyTypeErrorBothBackends(t *testing.T) {
 // from-import inheritance must work on both backends: `from base import Base; class Sub extends Base`
 // calling an inherited method must produce identical output.
 func TestFromImportInheritanceBothBackends(t *testing.T) {
-	bin := buildCMBinary(t)
+	bin := buildGeblangBinary(t, false)
 	dir := t.TempDir()
 	os.WriteFile(filepath.Join(dir, "base.gb"), []byte(
 		"module base;\nexport class Base {\n    func tag(string s): string { return \"tag:\" + s; }\n}\n"), 0644)
@@ -65,7 +65,7 @@ func TestFromImportInheritanceBothBackends(t *testing.T) {
 // Aliased from-import as parent must resolve to the real class on both backends,
 // not the alias name (regression: was yielding "base.B" instead of "base.Base").
 func TestFromImportAliasedInheritanceBothBackends(t *testing.T) {
-	bin := buildCMBinary(t)
+	bin := buildGeblangBinary(t, false)
 	dir := t.TempDir()
 	os.WriteFile(filepath.Join(dir, "base.gb"), []byte(
 		"module base;\nexport class Base {\n    func tag(string s): string { return \"tag:\" + s; }\n}\n"), 0644)
@@ -97,7 +97,7 @@ func TestFromImportAliasedInheritanceBothBackends(t *testing.T) {
 // a this-call to an inherited base method with a wrong-typed arg must fail
 // identically on both backends (analysis-time, shared analyzer).
 func TestMethodBodyTypeErrorCrossModuleQualified(t *testing.T) {
-	bin := buildCMBinary(t)
+	bin := buildGeblangBinary(t, false)
 	dir := t.TempDir()
 	os.WriteFile(filepath.Join(dir, "base.gb"), []byte(
 		"module base;\nexport class Base {\n    func tag(string s): string { return s; }\n}\n"), 0644)
@@ -113,7 +113,7 @@ func TestMethodBodyTypeErrorCrossModuleQualified(t *testing.T) {
 		if err == nil {
 			t.Fatalf("mode %v: expected failure, got success: %s", mode, out)
 		}
-		if !strings.Contains(string(out), "no matching overload") {
+		if !strings.Contains(string(out), "Sub.tag expects string for parameter 's', got int") {
 			t.Fatalf("mode %v: expected cross-module qualified-parent method error, got: %s", mode, out)
 		}
 	}

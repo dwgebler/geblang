@@ -8,16 +8,6 @@ import (
 	"testing"
 )
 
-// buildNativeTestGeblang builds the geblang CLI under test, returning its path.
-func buildNativeTestGeblang(t *testing.T) string {
-	t.Helper()
-	bin := filepath.Join(t.TempDir(), "geblang")
-	if out, err := exec.Command("go", "build", "-o", bin, ".").CombinedOutput(); err != nil {
-		t.Fatalf("go build geblang: %v\n%s", err, out)
-	}
-	return bin
-}
-
 // nativeBuildEnv forces an offline build so the test proves the vendored
 // pipeline needs no network or module proxy.
 func nativeBuildEnv() []string {
@@ -33,7 +23,7 @@ func TestBuildNativeMatchesInterpreter(t *testing.T) {
 	if testing.Short() {
 		t.Skip("skipping native build e2e in -short mode")
 	}
-	bin := buildNativeTestGeblang(t)
+	bin := buildGeblangBinary(t, false)
 
 	dir := t.TempDir()
 	src := `import io;
@@ -109,7 +99,7 @@ func TestBuildNativeRegex(t *testing.T) {
 	if testing.Short() {
 		t.Skip("skipping native build e2e in -short mode")
 	}
-	bin := buildNativeTestGeblang(t)
+	bin := buildGeblangBinary(t, false)
 
 	dir := t.TempDir()
 	src := `import io;
@@ -166,7 +156,7 @@ func TestBuildNativeBytesUrlCsv(t *testing.T) {
 	if testing.Short() {
 		t.Skip("skipping native build e2e in -short mode")
 	}
-	bin := buildNativeTestGeblang(t)
+	bin := buildGeblangBinary(t, false)
 
 	dir := t.TempDir()
 	src := `import io;
@@ -229,7 +219,7 @@ func TestBuildNativeUrlObjectXml(t *testing.T) {
 	if testing.Short() {
 		t.Skip("skipping native build e2e in -short mode")
 	}
-	bin := buildNativeTestGeblang(t)
+	bin := buildGeblangBinary(t, false)
 
 	dir := t.TempDir()
 	src := `import io;
@@ -293,7 +283,7 @@ func TestBuildNativeAnyNavigation(t *testing.T) {
 	if testing.Short() {
 		t.Skip("skipping native build e2e in -short mode")
 	}
-	bin := buildNativeTestGeblang(t)
+	bin := buildGeblangBinary(t, false)
 
 	dir := t.TempDir()
 	src := `import io;
@@ -360,7 +350,7 @@ func TestBuildNativeAnyIndexAssign(t *testing.T) {
 	if testing.Short() {
 		t.Skip("skipping native build e2e in -short mode")
 	}
-	bin := buildNativeTestGeblang(t)
+	bin := buildGeblangBinary(t, false)
 
 	dir := t.TempDir()
 	src := `import io;
@@ -422,7 +412,7 @@ func TestBuildNativeAnyByHof(t *testing.T) {
 	if testing.Short() {
 		t.Skip("skipping native build e2e in -short mode")
 	}
-	bin := buildNativeTestGeblang(t)
+	bin := buildGeblangBinary(t, false)
 
 	dir := t.TempDir()
 	src := `import io;
@@ -479,7 +469,7 @@ func TestBuildNativeDateTimeObject(t *testing.T) {
 	if testing.Short() {
 		t.Skip("skipping native build e2e in -short mode")
 	}
-	bin := buildNativeTestGeblang(t)
+	bin := buildGeblangBinary(t, false)
 
 	dir := t.TempDir()
 	src := `import io;
@@ -544,7 +534,7 @@ func TestBuildNativeTemplate(t *testing.T) {
 	if testing.Short() {
 		t.Skip("skipping native build e2e in -short mode")
 	}
-	bin := buildNativeTestGeblang(t)
+	bin := buildGeblangBinary(t, false)
 
 	dir := t.TempDir()
 	src := `import io;
@@ -600,7 +590,7 @@ func TestBuildNativeFailsLoudlyOnUnicode(t *testing.T) {
 	if testing.Short() {
 		t.Skip("skipping native build e2e in -short mode")
 	}
-	bin := buildNativeTestGeblang(t)
+	bin := buildGeblangBinary(t, false)
 
 	dir := t.TempDir()
 	src := `import io;
@@ -639,7 +629,7 @@ func TestBuildNativeFailsLoudlyOnUnsupported(t *testing.T) {
 	if testing.Short() {
 		t.Skip("skipping native build e2e in -short mode")
 	}
-	bin := buildNativeTestGeblang(t)
+	bin := buildGeblangBinary(t, false)
 
 	dir := t.TempDir()
 	src := `import io;
@@ -687,7 +677,7 @@ func TestBuildNativeEnumMethods(t *testing.T) {
 	if testing.Short() {
 		t.Skip("skipping native build e2e in -short mode")
 	}
-	bin := buildNativeTestGeblang(t)
+	bin := buildGeblangBinary(t, false)
 
 	dir := t.TempDir()
 	src := `import io;
@@ -773,7 +763,7 @@ func TestBuildNativeAnyHof(t *testing.T) {
 	if testing.Short() {
 		t.Skip("skipping native build e2e in -short mode")
 	}
-	bin := buildNativeTestGeblang(t)
+	bin := buildGeblangBinary(t, false)
 
 	dir := t.TempDir()
 	src := `import io;
@@ -862,7 +852,7 @@ func TestBuildRequiresExportedMain(t *testing.T) {
 	if testing.Short() {
 		t.Skip("skipping build e2e in -short mode")
 	}
-	bin := buildNativeTestGeblang(t)
+	bin := buildGeblangBinary(t, false)
 
 	src := `module app;
 import io;
@@ -912,7 +902,7 @@ func TestBuildEntryMainArgsAndExitCode(t *testing.T) {
 	if testing.Short() {
 		t.Skip("skipping build e2e in -short mode")
 	}
-	bin := buildNativeTestGeblang(t)
+	bin := buildGeblangBinary(t, false)
 
 	src := `module app;
 import io;
@@ -966,7 +956,7 @@ func TestBuildEntryMainZeroArg(t *testing.T) {
 	if testing.Short() {
 		t.Skip("skipping build e2e in -short mode")
 	}
-	bin := buildNativeTestGeblang(t)
+	bin := buildGeblangBinary(t, false)
 
 	src := `module app;
 import io;
@@ -1015,7 +1005,7 @@ func TestBuildNativeAnyMethods(t *testing.T) {
 	if testing.Short() {
 		t.Skip("skipping native build e2e in -short mode")
 	}
-	bin := buildNativeTestGeblang(t)
+	bin := buildGeblangBinary(t, false)
 
 	dir := t.TempDir()
 	src := `import io;
@@ -1079,7 +1069,7 @@ func TestBuildNativeTaggedEnumMethods(t *testing.T) {
 	if testing.Short() {
 		t.Skip("skipping native build e2e in -short mode")
 	}
-	bin := buildNativeTestGeblang(t)
+	bin := buildGeblangBinary(t, false)
 
 	dir := t.TempDir()
 	src := `import io;
@@ -1161,7 +1151,7 @@ func TestBuildNativeNumericChecks(t *testing.T) {
 	if testing.Short() {
 		t.Skip("skipping native build e2e in -short mode")
 	}
-	bin := buildNativeTestGeblang(t)
+	bin := buildGeblangBinary(t, false)
 
 	dir := t.TempDir()
 	src := `import io;

@@ -1,0 +1,72 @@
+/**
+ * @title sys.exit inside an async function fails its task (1.49.0)
+ * @summary Both runtimes turn a sys.exit inside an async body, including one
+ * reached through a synchronous call, a native callback or another module, into
+ * a RuntimeError raised where the task is awaited.
+ */
+import async;
+import sys;
+import test;
+import async_sys_exit_donor as donor;
+
+async func plain(): int {
+    sys.exit(10);
+    return 1;
+}
+
+class Worker {
+    async func run(): int {
+        sys.exit(11);
+        return 1;
+    }
+}
+
+func bail(): void {
+    sys.exit(14);
+}
+
+async func viaSync(): int {
+    bail();
+    return 1;
+}
+
+async func viaCallback(): list<int> {
+    return [1].map(func(int x): int { sys.exit(15); return x; });
+}
+
+class AsyncSysExitTest extends test.Test {
+    @test
+    func plainFunction(): void {
+        this.assertThrowsOf(func(): void { await plain(); }, "RuntimeError", "async function attempted to exit with code 10");
+    }
+
+    @test
+    func asyncMethod(): void {
+        this.assertThrowsOf(func(): void { await Worker().run(); }, "RuntimeError", "async function attempted to exit with code 11");
+    }
+
+    @test
+    func crossModuleFunction(): void {
+        this.assertThrowsOf(func(): void { await donor.quit(); }, "RuntimeError", "async function attempted to exit with code 12");
+    }
+
+    @test
+    func crossModuleMethod(): void {
+        this.assertThrowsOf(func(): void { await donor.Service().run(); }, "RuntimeError", "async function attempted to exit with code 13");
+    }
+
+    @test
+    func throughSynchronousCall(): void {
+        this.assertThrowsOf(func(): void { await viaSync(); }, "RuntimeError", "async function attempted to exit with code 14");
+    }
+
+    @test
+    func throughNativeCallback(): void {
+        this.assertThrowsOf(func(): void { await viaCallback(); }, "RuntimeError", "async function attempted to exit with code 15");
+    }
+
+    @test
+    func throughCombinator(): void {
+        this.assertThrowsOf(func(): void { await async.all([plain()]); }, "RuntimeError", "async function attempted to exit with code 10");
+    }
+}

@@ -1,0 +1,14 @@
+module async_sys_exit_donor;
+import sys;
+
+export async func quit(): int {
+    sys.exit(12);
+    return 1;
+}
+
+export class Service {
+    async func run(): int {
+        sys.exit(13);
+        return 1;
+    }
+}

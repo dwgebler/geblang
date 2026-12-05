@@ -1,0 +1,25 @@
+module sys_exit_contexts_donor;
+import sys;
+
+export class Quits {
+    func Quits(int code) {
+        sys.exit(code);
+    }
+}
+
+export class QuitsBase {
+    func QuitsBase() {
+        sys.exit(41);
+    }
+}
+
+export class QuitsOnString {
+    func __string(): string {
+        sys.exit(42);
+        return "never";
+    }
+}
+
+export func mapExits(list<int> xs, int code): list<int> {
+    return xs.map(func(int x): int { sys.exit(code); return x; });
+}

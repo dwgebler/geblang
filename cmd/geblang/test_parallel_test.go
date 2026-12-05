@@ -122,7 +122,7 @@ func TestParallelTestFiles_PublicCLI(t *testing.T) {
 			if err == nil {
 				t.Fatal("expected failure")
 			}
-			for _, want := range []string{"b_error_test.gb", "FAIL Failing", "tests: total=3 failed=1 passed=1 skipped=1"} {
+			for _, want := range []string{"b_error_test.gb", "FAIL Failing", "tests: total=4 failed=2 passed=1 skipped=1"} {
 				if !strings.Contains(output, want) {
 					t.Fatalf("missing %q:\n%s", want, output)
 				}
@@ -292,7 +292,7 @@ class CrashTest extends test.Test { @test func crash(): void { http.get(%q + "?p
 			if err == nil {
 				t.Fatal("expected terminated worker failure")
 			}
-			for _, want := range []string{"a_crash_test.gb", "no valid result", "tests: total=2 failed=0 passed=2 skipped=0"} {
+			for _, want := range []string{"a_crash_test.gb", "no valid result", "tests: total=3 failed=1 passed=2 skipped=0"} {
 				if !strings.Contains(output, want) {
 					t.Fatalf("missing %q:\n%s", want, output)
 				}

@@ -1,0 +1,46 @@
+module intersection_param_donor;
+
+export interface Named {
+    func name(): string;
+}
+
+export interface Aged {
+    func age(): int;
+}
+
+export type NamedAged = Named & Aged;
+
+export class Person implements Named, Aged {
+    func name(): string { return "person"; }
+    func age(): int { return 30; }
+}
+
+export class OnlyNamed implements Named {
+    func name(): string { return "only"; }
+}
+
+export func describe(Named & Aged who): string {
+    return who.name();
+}
+
+export func describeAlias(NamedAged who): string {
+    return who.name();
+}
+
+export func pair(int n, string label): string {
+    return "${label}${n}";
+}
+
+export class Greeter {
+    func greet(Named & Aged who): string {
+        return "hi " + who.name();
+    }
+}
+
+export class Badge {
+    NamedAged who;
+
+    func Badge(Named & Aged who) {
+        this.who = who;
+    }
+}

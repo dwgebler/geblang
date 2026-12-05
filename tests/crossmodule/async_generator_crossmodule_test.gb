@@ -1,0 +1,32 @@
+/**
+ * @title Async generators across modules
+ * @summary An imported async function or method containing yield returns a
+ * generator, not a task, including an inherited method and a static one.
+ */
+import test;
+import async_generator_donor;
+
+class LocalSource extends async_generator_donor.Source {}
+
+class AsyncGeneratorCrossModuleTest extends test.Test {
+    @test
+    func importedFunctionIsGenerator(): void {
+        let g = async_generator_donor.items(2);
+        this.assertEquals("generator", typeof(g));
+        this.assertEquals([10, 20], [x for x in g]);
+    }
+
+    @test
+    func inheritedMethodIsGenerator(): void {
+        let source = LocalSource();
+        this.assertEquals("generator", typeof(source.each()));
+        this.assertEquals(["p", "q"], [x for x in source.each()]);
+        let bound = source.each;
+        this.assertEquals(["p", "q"], [x for x in bound()]);
+    }
+
+    @test
+    func staticMethodIsGenerator(): void {
+        this.assertEquals(["s"], [x for x in async_generator_donor.Source.all()]);
+    }
+}

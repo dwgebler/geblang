@@ -31,7 +31,9 @@ func GeneratorMethod(g *runtime.Generator, name string, args []runtime.Value) (r
 		}
 		return runtime.Bool{Value: done}, nil
 	case "close":
-		g.Close()
+		if err := g.Close(); err != nil {
+			return nil, err
+		}
 		return runtime.Null{}, nil
 	default:
 		return nil, fmt.Errorf("generator has no method %s", name)

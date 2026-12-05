@@ -39,6 +39,9 @@ func (vm *VM) tailCall(instruction Instruction) (int, error) {
 	if int(argc) != paramCount {
 		return 0, vm.runtimeError(instruction, "tail call arity mismatch: %s expects %d, got %d", function.Name, paramCount, argc)
 	}
+	if vm.callDepth() >= vm.maxCallDepth {
+		return 0, vm.callDepthExceeded(instruction)
+	}
 	n := len(vm.stack)
 	if int(argc) > n {
 		return 0, vm.fatalError(instruction, "stack underflow")
@@ -87,6 +90,7 @@ func (vm *VM) tailCall(instruction Instruction) (int, error) {
 	}
 	// Keep frame.callLine at the original entry site; the tail-call site is the [xN] line.
 	frame.tailRepeat++
+	frame.tailTotal++
 	frame.tailCallLine = int(instruction.Line)
 	frame.negateReturn = false
 	frame.isImmutableClass = false
@@ -96,7 +100,6 @@ func (vm *VM) tailCall(instruction Instruction) (int, error) {
 	frame.isDestructibleConstructor = false
 	frame.typeBindings = nil
 	frame.generator = nil
-	frame.generatorDone = nil
 	vm.pendingTypeBindings = nil
 	// Release the caller-function's own locals (the frame was reusing
 	// them; the eventual OpReturn will use frame.locals, which still
@@ -115,6 +118,30 @@ func (vm *VM) tailCall(instruction Instruction) (int, error) {
 		vm.defers[frameDepth] = vm.defers[frameDepth][:0]
 	}
 	return int(function.Entry) - 1, nil
+}
+
+// callDepth counts the active calls of this synchronous call chain, including tail calls that reused a frame.
+func (vm *VM) callDepth() int {
+	depth := vm.depthBase + len(vm.frames)
+	if depth > vm.depthBase {
+		depth += vm.frames[len(vm.frames)-1].tailTotal
+	}
+	return depth
+}
+
+// callDepthExceeded raises the non-catchable FatalError the evaluator raises past the call depth limit.
+func (vm *VM) callDepthExceeded(instruction Instruction) error {
+	return vm.uncaughtThrowError(instruction, runtime.Error{Class: "FatalError", Message: fmt.Sprintf("maximum call depth exceeded (%d)", vm.maxCallDepth), Fatal: true})
+}
+
+// adoptCallDepth continues host's call depth in a nested run on this VM and returns the restore.
+func (vm *VM) adoptCallDepth(host *VM) func() {
+	old := vm.depthBase
+	if host != nil && host != vm {
+		vm.depthBase = host.callDepth() - len(vm.frames)
+		vm.maxCallDepth = host.maxCallDepth
+	}
+	return func() { vm.depthBase = old }
 }
 
 func (vm *VM) call(instruction Instruction, ip int) (int, error) {
@@ -235,7 +262,7 @@ func (vm *VM) startAsyncFunction(index int64, args []runtime.Value) *runtime.Tas
 			return runtime.CallRecovering(func() (runtime.Value, error) { return worker.CallFunctionBound(index, args, bindings, false) })
 		})
 		worker.writeBackGlobals()
-		task.Complete(result, bridgedError(err))
+		task.Complete(result, bridgedError(runtime.AsyncExitError(err)))
 	}()
 	return task
 }
@@ -251,6 +278,7 @@ func (parent *VM) spawnAsyncWorker() *VM {
 		chunk.Instructions = append([]Instruction(nil), chunk.Instructions...)
 	}
 	worker := NewVMWithModuleLoader(chunk, parent.stdout, parent.moduleLoader)
+	worker.maxCallDepth = parent.maxCallDepth
 	worker.restoreGlobalsVM(parent.globals)
 	worker.SetModuleName(parent.moduleName)
 	worker.SetModulePaths(parent.modulePaths)
@@ -281,99 +309,35 @@ func (vm *VM) lazyGenerator(index int64, args []runtime.Value) *runtime.Generato
 	targets := vm.writeBackTargets()
 	bindings := vm.pendingTypeBindings
 	vm.pendingTypeBindings = nil
-	items := make(chan vmGeneratorItem)
-	doneCh := make(chan struct{})
-	stop := sync.Once{}
-	start := sync.Once{}
-	closed := false
-	var pendingErr error
-	return runtime.NewClosableGenerator(func() (runtime.Value, bool, error) {
-		start.Do(func() {
-			callVM := vm.spawnAsyncWorker()
-			callVM.applyWriteBack(targets)
-			callVM.generatorExecution = true
-			callVM.generatorYield = items
-			callVM.generatorDone = doneCh
-			go func() {
-				defer close(items)
-				_, err := runtime.CallRecovering(func() (runtime.Value, error) { return callVM.CallFunctionBound(index, args, bindings, false) })
-				callVM.writeBackGlobals()
-				if err != nil {
-					select {
-					case items <- vmGeneratorItem{err: err}:
-					case <-doneCh:
-					}
-				}
-			}()
-		})
-		if closed {
-			return nil, false, pendingErr
-		}
-		item, ok := <-items
-		if !ok {
-			closed = true
-			return nil, false, nil
-		}
-		if item.err != nil {
-			closed = true
-			pendingErr = bridgedError(item.err)
-			return nil, false, pendingErr
-		}
-		return item.value, true, nil
-	}, func() {
-		stop.Do(func() {
-			close(doneCh)
-		})
-	})
+	pipe := runtime.NewGeneratorPipe()
+	return pipe.Generator(func() {
+		callVM := vm.spawnAsyncWorker()
+		callVM.applyWriteBack(targets)
+		callVM.generatorExecution = true
+		callVM.generatorPipe = pipe
+		go func() {
+			_, err := runtime.CallRecovering(func() (runtime.Value, error) { return callVM.CallFunctionBound(index, args, bindings, false) })
+			callVM.writeBackGlobals()
+			pipe.Finish(err)
+		}()
+	}, bridgedError)
 }
 
 func (vm *VM) lazyClosureGenerator(closure runtime.BytecodeClosure, args []runtime.Value) *runtime.Generator {
 	vm.noteEscape()
 	targets := vm.writeBackTargets()
-	items := make(chan vmGeneratorItem)
-	doneCh := make(chan struct{})
-	stop := sync.Once{}
-	start := sync.Once{}
-	closed := false
-	var pendingErr error
-	return runtime.NewClosableGenerator(func() (runtime.Value, bool, error) {
-		start.Do(func() {
-			callVM := vm.spawnAsyncWorker()
-			callVM.applyWriteBack(targets)
-			callVM.generatorExecution = true
-			callVM.generatorYield = items
-			callVM.generatorDone = doneCh
-			go func() {
-				defer close(items)
-				_, err := runtime.CallRecovering(func() (runtime.Value, error) { return callVM.callCallable(closure, args) })
-				callVM.writeBackGlobals()
-				if err != nil {
-					select {
-					case items <- vmGeneratorItem{err: err}:
-					case <-doneCh:
-					}
-				}
-			}()
-		})
-		if closed {
-			return nil, false, pendingErr
-		}
-		item, ok := <-items
-		if !ok {
-			closed = true
-			return nil, false, nil
-		}
-		if item.err != nil {
-			closed = true
-			pendingErr = bridgedError(item.err)
-			return nil, false, pendingErr
-		}
-		return item.value, true, nil
-	}, func() {
-		stop.Do(func() {
-			close(doneCh)
-		})
-	})
+	pipe := runtime.NewGeneratorPipe()
+	return pipe.Generator(func() {
+		callVM := vm.spawnAsyncWorker()
+		callVM.applyWriteBack(targets)
+		callVM.generatorExecution = true
+		callVM.generatorPipe = pipe
+		go func() {
+			_, err := runtime.CallRecovering(func() (runtime.Value, error) { return callVM.callCallable(closure, args) })
+			callVM.writeBackGlobals()
+			pipe.Finish(err)
+		}()
+	}, bridgedError)
 }
 
 func (vm *VM) startAsyncCallable(fn runtime.Value, args []runtime.Value) *runtime.Task {
@@ -386,8 +350,9 @@ func (vm *VM) startDecoratedAsync(fn runtime.Value, args []runtime.Value, receiv
 }
 
 type forwardState struct {
-	this  runtime.Value
-	owner receiverOwner
+	this      runtime.Value
+	owner     receiverOwner
+	depthBase int
 }
 
 // receiverOwner names the decorated method whose original body a forwarded receiver belongs to.
@@ -443,7 +408,7 @@ func (vm *VM) startAsyncTask(fn runtime.Value, args []runtime.Value, receiver ru
 			return result, err
 		})
 		worker.writeBackGlobals()
-		task.Complete(result, bridgedError(err))
+		task.Complete(result, bridgedError(runtime.AsyncExitError(err)))
 	}()
 	return task
 }
@@ -524,12 +489,8 @@ func (vm *VM) enterFunctionVMValue(instruction Instruction, ip int, function *Fu
 
 // enterFunctionVMValueProven skips the check of each non-null argument whose bit the compiler set in proven.
 func (vm *VM) enterFunctionVMValueProven(instruction Instruction, ip int, function *FunctionInfo, stackArgs []runtime.VMValue, returnOverride runtime.Value, prevalidated bool, proven uint64) (int, error) {
-	maxDepth := vm.maxCallDepth
-	if maxDepth <= 0 {
-		maxDepth = DefaultMaxCallDepth
-	}
-	if len(vm.frames) >= maxDepth {
-		return 0, vm.fatalError(instruction, "maximum call depth exceeded (%d)", maxDepth)
+	if vm.callDepth() >= vm.maxCallDepth {
+		return 0, vm.callDepthExceeded(instruction)
 	}
 	argc := len(stackArgs)
 	paramCount := len(function.ParamSlots)
@@ -645,6 +606,10 @@ func (vm *VM) enterFunctionVMValueProven(instruction Instruction, ip int, functi
 	frame.callLine = int(instruction.Line)
 	frame.tailRepeat = 0
 	frame.tailCallLine = 0
+	frame.tailTotal = 0
+	if depth := len(vm.frames); depth > 1 {
+		frame.tailTotal = vm.frames[depth-2].tailTotal
+	}
 	frame.negateReturn = false
 	frame.ownBridgedReturn = false
 	frame.isImmutableClass = false
@@ -654,13 +619,11 @@ func (vm *VM) enterFunctionVMValueProven(instruction Instruction, ip int, functi
 	frame.isDestructibleConstructor = false
 	frame.shared = function.SharesParentFrame
 	if function.IsGenerator && vm.generatorExecution {
-		frame.generator = vm.generatorYield
-		frame.generatorDone = vm.generatorDone
+		frame.generator = vm.generatorPipe
 		// Only the entry call runs inline; generators the body calls must stay lazy.
 		vm.generatorExecution = false
 	} else {
 		frame.generator = nil
-		frame.generatorDone = nil
 	}
 	frame.typeBindings = nil
 	frameDepth := len(vm.frames)
@@ -1102,12 +1065,8 @@ func (vm *VM) startPrevalidatedFunction(instruction Instruction, ip int, functio
 }
 
 func (vm *VM) startFunctionWithValidation(instruction Instruction, ip int, function *FunctionInfo, provided []runtime.Value, returnOverride runtime.Value, validateTypes bool) (int, error) {
-	maxDepth := vm.maxCallDepth
-	if maxDepth <= 0 {
-		maxDepth = DefaultMaxCallDepth
-	}
-	if len(vm.frames) >= maxDepth {
-		return 0, vm.fatalError(instruction, "maximum call depth exceeded (%d)", maxDepth)
+	if vm.callDepth() >= vm.maxCallDepth {
+		return 0, vm.callDepthExceeded(instruction)
 	}
 	if len(provided) > 0 && runtime.MethodPatchesActive() {
 		if replacement, ok := vm.methodPatchFor(function, provided[0]); ok {
@@ -1235,6 +1194,10 @@ func (vm *VM) startFunctionWithValidation(instruction Instruction, ip int, funct
 	frame.callLine = int(instruction.Line)
 	frame.tailRepeat = 0
 	frame.tailCallLine = 0
+	frame.tailTotal = 0
+	if depth := len(vm.frames); depth > 1 {
+		frame.tailTotal = vm.frames[depth-2].tailTotal
+	}
 	frame.negateReturn = false
 	frame.ownBridgedReturn = false
 	frame.isImmutableClass = false
@@ -1244,13 +1207,11 @@ func (vm *VM) startFunctionWithValidation(instruction Instruction, ip int, funct
 	frame.isDestructibleConstructor = false
 	frame.shared = function.SharesParentFrame
 	if function.IsGenerator && vm.generatorExecution {
-		frame.generator = vm.generatorYield
-		frame.generatorDone = vm.generatorDone
+		frame.generator = vm.generatorPipe
 		// Only the entry call runs inline; generators the body calls must stay lazy.
 		vm.generatorExecution = false
 	} else {
 		frame.generator = nil
-		frame.generatorDone = nil
 	}
 	frame.typeBindings = nil
 	// Reuse the backing array slot for this frame's defers rather than
@@ -3212,6 +3173,11 @@ func (vm *VM) enterDirectRun() func() {
 
 // SetTraceCaller names the VM whose call enters this worker's next direct run, so that run's traces continue through the caller.
 func (vm *VM) SetTraceCaller(caller *VM) {
+	vm.depthBase = 0
+	if caller != nil && caller != vm {
+		vm.depthBase = caller.callDepth() - len(vm.frames)
+		vm.maxCallDepth = caller.maxCallDepth
+	}
 	if caller == vm || caller != nil && int(caller.wrapperDepth.Load())+caller.linkedChildren > 0 {
 		caller = nil
 	}
@@ -4417,6 +4383,10 @@ func (vm *VM) runWrapperWithRawCall(args []runtime.Value, wrapper []Instruction,
 
 // runWrapperNative is runWrapperWithRawCall with an optional native caller that overrides the parent's for this call.
 func (vm *VM) runWrapperNative(args []runtime.Value, wrapper []Instruction, rawIndex int64, isolated bool, reentryHost *VM, preCloned []runtime.VMValue, native StatefulNativeCaller, link traceLink) (runtime.Value, error) {
+	// Fail at the call site in the caller, which holds the trace, before a frameless run would.
+	if link.host != nil && link.host.callDepth() >= link.host.maxCallDepth {
+		return nil, link.host.callDepthExceeded(Instruction{Line: int32(link.line)})
+	}
 	chunk := vm.chunk
 	meta := vm.chunk.sharedMeta
 	var callVM *VM
@@ -4428,6 +4398,10 @@ func (vm *VM) runWrapperNative(args []runtime.Value, wrapper []Instruction, rawI
 		// wrapper runs appended after the parent code, so nothing is
 		// shifted or copied per call.
 		base := vm.chunk.Instructions
+		if vm.wrapperBase != nil {
+			// A nested wrapper call builds on the original code, not this wrapper's grown copy, so depth does not grow each copy.
+			base = vm.wrapperBase
+		}
 		translated := make([]Instruction, len(wrapper))
 		operandCount := 0
 		for _, instruction := range wrapper {
@@ -4560,8 +4534,7 @@ func (vm *VM) runWrapperNative(args []runtime.Value, wrapper []Instruction, rawI
 	callVM.decoratorsApplied = true
 	callVM.methodReceiverFuncs = vm.methodReceiverFuncs
 	callVM.generatorExecution = state.generatorExecution
-	callVM.generatorYield = state.generatorYield
-	callVM.generatorDone = state.generatorDone
+	callVM.generatorPipe = state.generatorPipe
 	if rawIndex >= 0 {
 		callVM.rawFunctionCalls = copyBoolMap(callVM.rawFunctionCalls)
 		callVM.rawFunctionCalls[rawIndex] = true
@@ -4569,10 +4542,17 @@ func (vm *VM) runWrapperNative(args []runtime.Value, wrapper []Instruction, rawI
 	// A transient wrap-bridge run never owns a destructor lifetime; it hands its destructibles up to the caller. The per-request isolated root keeps sweeping its own at request end.
 	callVM.runSuppressCleanup = !isolated
 	vm.wrapperDepth.Add(1)
+	callVM.maxCallDepth = vm.maxCallDepth
 	if link.host != nil {
 		callVM.setTraceLink(link)
+		callVM.depthBase = link.host.callDepth()
+	} else if reentryHost != nil {
+		callVM.depthBase = reentryHost.callDepth()
+	} else {
+		callVM.depthBase = vm.depthBase
 	}
 	runErr := callVM.Run()
+	callVM.depthBase = 0
 	if link.host != nil {
 		callVM.restoreTraceHost(nil, 0, false)
 		callVM.traceHostDecorated = ""

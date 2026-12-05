@@ -10,55 +10,70 @@ import test;
 import async;
 import store;
 import async.scope as ascope;
+import async.sync as sync;
 import async_cancellation_donor as donor;
 
 class AsyncCancellationTest extends test.Test {
     func flags(): store.Store {
-        let log = store.Store();
+        let events = store.Store();
         for (key in ["after", "caught", "finally", "deferred", "again", "child", "slow", "loser", "inner", "crossModule", "scopeSibling"]) {
-            log.set(key, false);
+            events.set(key, false);
         }
-        return log;
+        return events;
+    }
+
+    func signal(): sync.WaitGroup {
+        let wg = sync.WaitGroup();
+        wg.add(1);
+        return wg;
     }
 
     @test
     func cancelledTaskStopsAtItsAwait(): void {
-        let log = this.flags();
+        let events = this.flags();
+        let started = this.signal();
+        let exited = this.signal();
         let job = async.run(func(): int {
-            await async.sleep(300);
-            log.set("after", true);
+            defer exited.done();
+            started.done();
+            await async.sleep(10000);
+            events.set("after", true);
             return 1;
         });
-        await async.sleep(50);
+        started.wait();
         job.cancel();
-        await async.sleep(400);
+        exited.wait();
         this.assertTrue(job.cancelled);
-        this.assertFalse(log.get("after") as bool);
+        this.assertFalse(events.get("after") as bool);
     }
 
     @test
-    func cancellationUnwindsThroughCatchFinallyAndDefer(): void {
-        let log = this.flags();
+    func cancelledBodyUnwindsThroughCatchFinallyAndDefer(): void {
+        let events = this.flags();
+        let started = this.signal();
+        let exited = this.signal();
         let job = async.run(func(): void {
-            defer log.set("deferred", true);
+            defer exited.done();
+            defer events.set("deferred", true);
             try {
-                await async.sleep(300);
+                started.done();
+                await async.sleep(10000);
             } catch (CancelledError e) {
-                log.set("caught", e.message == "task cancelled");
+                events.set("caught", e.message == "task cancelled");
                 try {
                     await async.sleep(10);
                 } catch (CancelledError again) {
-                    log.set("again", true);
+                    events.set("again", true);
                 }
             } finally {
-                log.set("finally", true);
+                events.set("finally", true);
             }
         });
-        await async.sleep(50);
+        started.wait();
         async.cancel(job);
-        await async.sleep(200);
+        exited.wait();
         for (key in ["caught", "again", "finally", "deferred"]) {
-            this.assertEquals([key, true], [key, log.get(key)]);
+            this.assertEquals([key, true], [key, events.get(key)]);
         }
     }
 
@@ -73,82 +88,105 @@ class AsyncCancellationTest extends test.Test {
 
     @test
     func childTasksKeepRunning(): void {
-        let log = this.flags();
+        let events = this.flags();
+        let started = this.signal();
+        let release = this.signal();
+        let childExited = this.signal();
         let owner = async.run(func(): void {
             let child = async.run(func(): void {
-                await async.sleep(150);
-                log.set("child", true);
+                defer childExited.done();
+                release.wait();
+                events.set("child", true);
             });
+            started.done();
             await child;
         });
-        await async.sleep(50);
+        started.wait();
         owner.cancel();
-        await async.sleep(300);
-        this.assertTrue(log.get("child") as bool);
+        this.assertThrowsOf(func(): void { await owner; }, "CancelledError");
+        release.done();
+        childExited.wait();
+        this.assertTrue(events.get("child") as bool);
     }
 
     @test
     func allFailsFastAndStopsTheOthers(): void {
-        let log = this.flags();
+        let events = this.flags();
+        let started = this.signal();
+        let exited = this.signal();
         let slow = async.run(func(): void {
-            await async.sleep(300);
-            log.set("slow", true);
+            defer exited.done();
+            started.done();
+            await async.sleep(10000);
+            events.set("slow", true);
         });
+        started.wait();
         let failing = async.run(func(): void { throw ValueError("boom"); });
         this.assertThrowsOf(func(): void { await async.all([slow, failing]); }, "ValueError", "boom");
-        await async.sleep(400);
+        exited.wait();
         this.assertTrue(slow.cancelled);
-        this.assertFalse(log.get("slow") as bool);
+        this.assertFalse(events.get("slow") as bool);
     }
 
     @test
     func raceAndTimeoutStopTheLosers(): void {
-        let log = this.flags();
+        let events = this.flags();
+        let exited = sync.WaitGroup();
+        exited.add(2);
         let fast = async.run(func(): string { return "fast"; });
         let loser = async.run(func(): string {
-            await async.sleep(300);
-            log.set("loser", true);
+            defer exited.done();
+            await async.sleep(10000);
+            events.set("loser", true);
             return "slow";
         });
         this.assertEquals("fast", await async.race([fast, loser]));
         let inner = async.run(func(): void {
-            await async.sleep(300);
-            log.set("inner", true);
+            defer exited.done();
+            await async.sleep(10000);
+            events.set("inner", true);
         });
         this.assertThrowsOf(func(): void { await async.timeout(inner, 50); }, "TimeoutError");
-        await async.sleep(400);
-        this.assertFalse(log.get("loser") as bool);
-        this.assertFalse(log.get("inner") as bool);
+        exited.wait();
+        this.assertFalse(events.get("loser") as bool);
+        this.assertFalse(events.get("inner") as bool);
     }
 
     @test
     func scopeStopsSiblingsWhenOneFails(): void {
-        let log = this.flags();
+        let events = this.flags();
+        let exited = this.signal();
         this.assertThrowsOf(func(): void {
             ascope.scope(func(any group): void {
                 group.spawn(func(): void {
-                    await async.sleep(300);
-                    log.set("scopeSibling", true);
+                    defer exited.done();
+                    await async.sleep(10000);
+                    events.set("scopeSibling", true);
                 });
                 group.spawn(func(): void { throw ValueError("scope failed"); });
             });
         }, "ValueError");
-        await async.sleep(400);
-        this.assertFalse(log.get("scopeSibling") as bool);
+        exited.wait();
+        this.assertFalse(events.get("scopeSibling") as bool);
     }
 
     @test
     func awaitsInsideCrossModuleCallsStop(): void {
-        let log = this.flags();
+        let events = this.flags();
+        let started = sync.WaitGroup();
+        started.add(2);
+        let exited = sync.WaitGroup();
+        exited.add(2);
         let job = async.run(func(): void {
-            donor.pauseSync(log, "crossModule", 300);
+            defer exited.done();
+            donor.pauseSync(events, "crossModule", 10000, started);
         });
-        let viaAsync = donor.pause(log, "after", 300);
-        await async.sleep(50);
+        let viaAsync = donor.pause(events, "after", 10000, started, exited);
+        started.wait();
         job.cancel();
         viaAsync.cancel();
-        await async.sleep(400);
-        this.assertFalse(log.get("crossModule") as bool);
-        this.assertFalse(log.get("after") as bool);
+        exited.wait();
+        this.assertFalse(events.get("crossModule") as bool);
+        this.assertFalse(events.get("after") as bool);
     }
 }

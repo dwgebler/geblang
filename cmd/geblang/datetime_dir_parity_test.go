@@ -10,7 +10,7 @@ import (
 // dir of a datetime value type must surface its method names, byte-identical
 // on both backends.
 func TestDatetimeDirParity(t *testing.T) {
-	bin := buildCMBinary(t)
+	bin := buildGeblangBinary(t, false)
 
 	cases := []struct {
 		label string

@@ -172,10 +172,11 @@ func (vm *VM) reflectNativeCall(fn string, args []runtime.Value) (runtime.Value,
 		if len(args) != 0 {
 			return nil, fmt.Errorf("reflect.classes takes no arguments")
 		}
-		out := vm.collectChunkClasses(vm.chunk)
+		var out []runtime.Value
 		if vm.moduleLoader != nil {
-			out = append(out, vm.moduleLoader.ListAllClasses()...)
+			out = vm.moduleLoader.ListAllClasses()
 		}
+		out = append(out, vm.collectChunkClasses(vm.chunk)...)
 		return &runtime.List{Elements: dedupeClassValues(out)}, nil
 	case "exports":
 		if len(args) != 1 {
@@ -287,6 +288,7 @@ func (vm *VM) reflectNativeCall(fn string, args []runtime.Value) (runtime.Value,
 			className, elementName := runtime.ParameterClassNames(parameter.Type)
 			putBytecodeDict(entry.Entries, "class", vm.resolveScopedClass(className, metadata.Module))
 			putBytecodeDict(entry.Entries, "elementClass", vm.resolveScopedClass(elementName, metadata.Module))
+			putBytecodeDict(entry.Entries, "valueClass", vm.resolveScopedClass(runtime.DictValueClassName(parameter.Type), metadata.Module))
 			values = append(values, entry)
 		}
 		return &runtime.List{Elements: values}, nil
@@ -328,6 +330,7 @@ func (vm *VM) reflectNativeCall(fn string, args []runtime.Value) (runtime.Value,
 		entries := map[string]runtime.DictEntry{}
 		putBytecodeDict(entries, "class", vm.resolveScopedClass(className, metadata.Module))
 		putBytecodeDict(entries, "elementClass", vm.resolveScopedClass(elementName, metadata.Module))
+		putBytecodeDict(entries, "valueClass", vm.resolveScopedClass(runtime.DictValueClassName(metadata.ReturnType), metadata.Module))
 		return runtime.DictFromEntries(entries, nil), nil
 	case "returnType":
 		if len(args) != 1 {
@@ -2901,21 +2904,24 @@ func (vm *VM) withFieldClasses(result runtime.Value, target runtime.Value) runti
 			out = append(out, entry)
 			continue
 		}
-		tagged := runtime.DictFromEntries(make(map[string]runtime.DictEntry, len(dict.Entries)+2), nil)
+		tagged := runtime.DictFromEntries(make(map[string]runtime.DictEntry, len(dict.Entries)+3), nil)
 		for k, v := range dict.Entries {
 			tagged.Entries[k] = v
 		}
-		var className, elementName string
+		var className, elementName, valueName string
 		if typ, isString := dict.EntryValue(native.DictKey(runtime.String{Value: "type"})).(runtime.String); isString {
 			className, elementName = runtime.ParameterClassNames(typ.Value)
+			valueName = runtime.DictValueClassName(typ.Value)
 		}
-		classValue, elementValue := runtime.Value(runtime.Null{}), runtime.Value(runtime.Null{})
+		classValue, elementValue, valueClass := runtime.Value(runtime.Null{}), runtime.Value(runtime.Null{}), runtime.Value(runtime.Null{})
 		if haveClass {
 			classValue = vm.resolveScopedClass(className, class.Module)
 			elementValue = vm.resolveScopedClass(elementName, class.Module)
+			valueClass = vm.resolveScopedClass(valueName, class.Module)
 		}
 		putBytecodeDict(tagged.Entries, "class", classValue)
 		putBytecodeDict(tagged.Entries, "elementClass", elementValue)
+		putBytecodeDict(tagged.Entries, "valueClass", valueClass)
 		out = append(out, tagged)
 	}
 	return &runtime.List{Elements: out}
@@ -2948,6 +2954,7 @@ func (vm *VM) withOverloadParameterClasses(result runtime.Value, module string) 
 			className, elementName := runtime.ParameterClassNames(typ.Value)
 			putBytecodeDict(tagged.Entries, "class", vm.resolveScopedClass(className, module))
 			putBytecodeDict(tagged.Entries, "elementClass", vm.resolveScopedClass(elementName, module))
+			putBytecodeDict(tagged.Entries, "valueClass", vm.resolveScopedClass(runtime.DictValueClassName(typ.Value), module))
 			resolved = append(resolved, tagged)
 		}
 		out = append(out, &runtime.List{Elements: resolved})

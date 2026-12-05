@@ -17,7 +17,7 @@ export func make(int x, string label = "a"): string { return "${label}${x}"; }
 `
 
 func TestImportedNamedCallsCheckedOnEveryRunPath(t *testing.T) {
-	bin := buildCMBinary(t)
+	bin := buildGeblangBinary(t, false)
 	project := t.TempDir()
 	write := func(name, content string) {
 		if err := os.WriteFile(filepath.Join(project, name), []byte(content), 0o644); err != nil {

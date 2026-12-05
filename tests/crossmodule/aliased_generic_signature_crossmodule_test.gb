@@ -26,6 +26,11 @@ class LocalShelf<T> {
     }
 }
 
+/* Preserve runtime identity checks independently of static argument diagnostics. */
+func runtimeCrate(any value): any {
+    return value;
+}
+
 class AliasedGenericSignatureCrossModuleTest extends test.Test {
     @test
     func sameModuleReturnAndParameter(): void {
@@ -51,7 +56,11 @@ class AliasedGenericSignatureCrossModuleTest extends test.Test {
     func aSameNamedClassFromAnotherModuleIsRejected(): void {
         let local = LocalShelf<goods.Apple>();
         let crossModule = donor.Shelf<goods.Apple>();
-        this.assertThrows(func(): void { local.count(other.Crate<goods.Apple>()); }, "TypeError");
-        this.assertThrows(func(): void { crossModule.count(other.Crate<goods.Apple>()); }, "TypeError");
+        this.assertThrows(func(): void {
+            local.count(runtimeCrate(other.Crate<goods.Apple>()));
+        }, "TypeError");
+        this.assertThrows(func(): void {
+            crossModule.count(runtimeCrate(other.Crate<goods.Apple>()));
+        }, "TypeError");
     }
 }

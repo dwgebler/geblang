@@ -1,0 +1,16 @@
+module finally_exit_donor;
+import sys;
+
+export let trail = [];
+
+export func bail(int code): void {
+    sys.exit(code);
+}
+
+export func guarded(int code): void {
+    try { sys.exit(code); } finally { trail.push("donor finally"); }
+}
+
+export class Resource {
+    func __exit(): void { trail.push("donor exit hook"); }
+}

@@ -37,6 +37,23 @@ type ClassifiedError struct {
 func (e ClassifiedError) Error() string      { return e.Message }
 func (e ClassifiedError) ErrorClass() string { return e.Class }
 
+// FieldedError is a native error whose fields become readable members of the Geblang error it raises.
+type FieldedError interface {
+	error
+	ErrorFields() map[string]Value
+}
+
+// ClassifiedFieldsError is a ClassifiedError carrying fields; a pointer so it stays comparable.
+type ClassifiedFieldsError struct {
+	Class   string
+	Message string
+	Fields  map[string]Value
+}
+
+func (e *ClassifiedFieldsError) Error() string                 { return e.Message }
+func (e *ClassifiedFieldsError) ErrorClass() string            { return e.Class }
+func (e *ClassifiedFieldsError) ErrorFields() map[string]Value { return e.Fields }
+
 // Returned by cross-module method dispatch when the target method
 // doesn't exist, so callers distinguish "missing" from "ran-and-threw".
 type MethodNotFoundError struct {
@@ -48,7 +65,7 @@ func (e *MethodNotFoundError) Error() string {
 	return "unknown method " + e.Class + "." + e.Method
 }
 
-var builtinErrorClassNames = []string{"Error", "RuntimeError", "TypeError", "ValueError", "IOError", "ParseError", "MatchError", "ImmutableError", "PermissionError", "AssertionError", "FatalError", "TimeoutError", "TlsError", "CancelledError"}
+var builtinErrorClassNames = []string{"Error", "RuntimeError", "TypeError", "ValueError", "IOError", "ParseError", "MatchError", "ImmutableError", "PermissionError", "AssertionError", "FatalError", "TimeoutError", "TlsError", "CancelledError", "MissingFieldError"}
 
 // BuiltinErrorClassNames lists every built-in error class.
 func BuiltinErrorClassNames() []string {
@@ -199,6 +216,8 @@ func BuiltinErrorParent(class string) string {
 		return "IOError"
 	case "CancelledError":
 		return "RuntimeError"
+	case "MissingFieldError":
+		return "ValueError"
 	case "RuntimeError", "TypeError", "ValueError", "IOError", "ParseError", "MatchError", "ImmutableError", "PermissionError", "AssertionError":
 		return "Error"
 	default:
@@ -228,7 +247,12 @@ func ErrorValueIsA(err Error, target string, equal func(a, b string) bool) bool 
 }
 
 func NewRecoverableError(err error) Error {
-	return Error{Class: RecoverableErrorClass(err), Message: recoverableErrorMessage(err)}
+	recovered := Error{Class: RecoverableErrorClass(err), Message: recoverableErrorMessage(err)}
+	var fielded FieldedError
+	if errors.As(err, &fielded) {
+		recovered.Fields = fielded.ErrorFields()
+	}
+	return recovered
 }
 
 func RecoverableErrorClass(err error) string {

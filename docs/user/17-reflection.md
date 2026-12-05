@@ -367,7 +367,7 @@ io.println(reflect.className(Dog));   # Dog
 
 `reflect.fields(class)` returns one dict per declared field, sorted by name,
 each with `name`, `type`, `nullable`, `hasDefault`, `doc`, `decorators`,
-`class` and `elementClass`. `hasDefault` is `true` when the field declares an
+`class`, `elementClass` and `valueClass`. `hasDefault` is `true` when the field declares an
 initial value, literal or computed (`int count = 0;`). `type` is the field's
 type as written; `nullable` is `true` when that type admits `null`, including
 through an alias such as `type MaybeNum = ?Num;`. A docblock (a `##` line comment or a `/** ... */`
@@ -381,10 +381,10 @@ class Pet {
 }
 
 io.println(reflect.fields(Pet));
-# [{"class": null, "decorators": [], "doc": "the breed, or null if unknown", "elementClass": null, "hasDefault": false, "name": "breed", "nullable": true, "type": "?string"}]
+# [{"class": null, "decorators": [], "doc": "the breed, or null if unknown", "elementClass": null, "hasDefault": false, "name": "breed", "nullable": true, "type": "?string", "valueClass": null}]
 ```
 
-`class` and `elementClass` are described under
+`class`, `elementClass` and `valueClass` are described under
 [parameter metadata](#parameter-metadata); a field's type is resolved in the
 module that declares the field. Fields a class gains from the interfaces it
 implements, including those declared on their parent interfaces, are listed
@@ -501,8 +501,8 @@ list of parameter dicts (see [parameter metadata](#parameter-metadata) below):
 
 ```gb
 io.println(reflect.constructors(Dog));
-# [[{"class": null, "elementClass": null, "hasDefault": false, "name": "name", "type": "string", "variadic": false},
-# {"class": null, "elementClass": null, "hasDefault": false, "name": "breed", "type": "?string", "variadic": false}]]
+# [[{"class": null, "elementClass": null, "hasDefault": false, "name": "name", "type": "string", "valueClass": null, "variadic": false},
+# {"class": null, "elementClass": null, "hasDefault": false, "name": "breed", "type": "?string", "valueClass": null, "variadic": false}]]
 ```
 
 `reflect.parent(class)` returns the parent class name as a string, or `null`
@@ -575,8 +575,8 @@ Calls that take only a class, such as `reflect.isBuiltin` and
 ### Parameter metadata
 
 `reflect.parameters(function)` returns one dict per parameter. Each entry has
-`name`, `type` (the type as written, with `type` aliases resolved), `hasDefault`, `variadic`, `class` and
-`elementClass`, plus `decorators` when the parameter has any.
+`name`, `type` (the type as written, with `type` aliases resolved), `hasDefault`, `variadic`, `class`,
+`elementClass` and `valueClass`, plus `decorators` when the parameter has any.
 `reflect.returnType(function)` returns the declared return type, including its
 type arguments (`list<int>`, `?Box<string>`):
 
@@ -586,13 +586,13 @@ func handler(int id, string name = "anon"): string {
 }
 
 io.println(reflect.parameters(handler));
-# [{"class": null, "elementClass": null, "hasDefault": false, "name": "id", "type": "int", "variadic": false},
-# {"class": null, "elementClass": null, "hasDefault": true, "name": "name", "type": "string", "variadic": false}]
+# [{"class": null, "elementClass": null, "hasDefault": false, "name": "id", "type": "int", "valueClass": null, "variadic": false},
+# {"class": null, "elementClass": null, "hasDefault": true, "name": "name", "type": "string", "valueClass": null, "variadic": false}]
 
 io.println(reflect.returnType(handler));   # string
 ```
 
-`class` and `elementClass` give the class the type names, resolved in
+`class`, `elementClass` and `valueClass` give the class the type names, resolved in
 the module that declares the function, so import aliases, `from` imports and
 unexported classes all resolve even when the caller is another module:
 
@@ -600,8 +600,11 @@ unexported classes all resolve even when the caller is another module:
   (the generic class `Box`).
 - `elementClass` is the element class for `list<Widget>`, `set<Widget>` and
   `Widget[]`.
-- Both are `null` for primitives, `dict`, unions, function types and type
-  parameters.
+- `valueClass` is the value class for `dict<string, Widget>` and
+  `?dict<int, Widget>`. It is `null` when the value type is not itself a
+  class, as in `dict<string, list<Widget>>`.
+- All three are `null` for primitives, unions, function types and type
+  parameters. `class` and `elementClass` are also `null` for `dict`.
 - A class provided by a built-in module, such as `http.Request`, resolves like
   any other class. Use `reflect.isBuiltin(cls)` to tell it from a class
   declared in source, for example to skip classes that have no fields of
@@ -665,7 +668,7 @@ A framework that binds request bodies or builds schemas should read `class`
 rather than calling `reflect.class(p["type"])`: the alias `geo` only exists in
 the module that imported it.
 
-`reflect.returnClass(function)` returns `{class, elementClass}` for the
+`reflect.returnClass(function)` returns `{class, elementClass, valueClass}` for the
 declared return type, resolved the same way.
 
 The same shape is produced for class fields (`reflect.fields`), constructors
@@ -676,7 +679,9 @@ uniformly.
 
 `reflect.classes()` takes no arguments and returns a list of every class
 declared in the program. Frameworks use it to scan for classes carrying a
-particular decorator:
+particular decorator. The entry file's classes come first, then each module's
+in the order the modules started loading, each in declaration order. Classes
+with the same name in different modules are all listed.
 
 ```gb
 let all = reflect.classes();

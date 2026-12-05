@@ -1,0 +1,12 @@
+module destructor_exit_donor;
+import io;
+import sys;
+
+export class Closer {
+    int code;
+    func Closer(int code) { this.code = code; }
+    func ~Closer() {
+        io.println("closer ${this.code}");
+        sys.exit(this.code);
+    }
+}

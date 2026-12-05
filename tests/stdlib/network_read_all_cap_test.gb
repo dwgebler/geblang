@@ -48,7 +48,9 @@ class NetworkReadAllCapTest extends test.Test {
         this.assertEquals(30, io.readLines(dial("lines").stream.handle).length());
         net.closeListener(srv["handle"]);
 
-        string path = io.tempDir("readallcap_") + "/f.txt";
+        string dir = io.tempDir("readallcap_");
+        defer io.remove(dir);
+        string path = dir + "/f.txt";
         io.writeText(path, "file contents");
         let f = io.open(path, "r");
         this.assertEquals("file contents", io.readAll(f));

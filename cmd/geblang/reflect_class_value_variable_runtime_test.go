@@ -9,7 +9,7 @@ import (
 
 // reflect.methods/staticMethods/parent on a class value held in a variable are byte-identical across cold VM, cached .gbc, evaluator, and a built binary.
 func TestReflectClassValueViaVariableAcrossRuntimePaths(t *testing.T) {
-	bin := buildCMBinary(t)
+	bin := buildGeblangBinary(t, false)
 	pkgDir := t.TempDir()
 	srcDir := filepath.Join(pkgDir, "src")
 	if err := os.MkdirAll(srcDir, 0o755); err != nil {

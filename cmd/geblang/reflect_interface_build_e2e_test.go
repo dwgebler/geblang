@@ -8,10 +8,7 @@ import (
 )
 
 func TestBuiltBinaryReflectsInterfaces(t *testing.T) {
-	bin := filepath.Join(t.TempDir(), "geblang")
-	if buildOut, err := exec.Command("go", "build", "-o", bin, ".").CombinedOutput(); err != nil {
-		t.Fatalf("go build geblang: %v\n%s", err, buildOut)
-	}
+	bin := buildGeblangBinary(t, false)
 	dir := t.TempDir()
 	files := map[string]string{
 		"geblang.yaml": "name: ifaceapp\nversion: 1.0.0\n",

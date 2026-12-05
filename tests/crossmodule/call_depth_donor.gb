@@ -1,0 +1,21 @@
+module call_depth_donor;
+
+export func countDown(int n): int {
+    if (n == 0) {
+        return 0;
+    }
+    return 1 + countDown(n - 1);
+}
+
+export func relay(any f, int n): int {
+    return f(n);
+}
+
+export class Walker {
+    func walk(int n): int {
+        if (n == 0) {
+            return 0;
+        }
+        return 1 + this.walk(n - 1);
+    }
+}

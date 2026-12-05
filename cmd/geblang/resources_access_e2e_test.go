@@ -9,10 +9,7 @@ import (
 )
 
 func TestResourceAccessSourceCacheAndBuiltRemap(t *testing.T) {
-	bin := filepath.Join(t.TempDir(), "geblang")
-	if output, err := exec.Command("go", "build", "-o", bin, ".").CombinedOutput(); err != nil {
-		t.Fatalf("build geblang: %v\n%s", err, output)
-	}
+	bin := buildGeblangBinary(t, false)
 	project := t.TempDir()
 	write := func(name, content string) {
 		location := filepath.Join(project, filepath.FromSlash(name))
@@ -87,10 +84,7 @@ app.main();
 }
 
 func TestResourceDirectoriesSourceAndBuilt(t *testing.T) {
-	bin := filepath.Join(t.TempDir(), "geblang")
-	if output, err := exec.Command("go", "build", "-o", bin, ".").CombinedOutput(); err != nil {
-		t.Fatalf("build geblang: %v\n%s", err, output)
-	}
+	bin := buildGeblangBinary(t, false)
 	project := t.TempDir()
 	write := func(name, content string) {
 		location := filepath.Join(project, filepath.FromSlash(name))

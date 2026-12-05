@@ -199,6 +199,7 @@ func (g *fuzzGen) classBlock() (decls string, calls []string) {
 	base := g.intLit()
 	bump := g.intLit()
 	var d strings.Builder
+	d.WriteString("import reflect;\n")
 	// Base: field, value(), labeled() that calls this.value() (override-dispatched).
 	d.WriteString("class Base {\n")
 	d.WriteString("  int n;\n")
@@ -230,6 +231,13 @@ func (g *fuzzGen) classBlock() (decls string, calls []string) {
 	d.WriteString("  func get(): T { return this.item; }\n")
 	d.WriteString("  func put(T v): void { this.item = v; }\n")
 	d.WriteString("  func ident<T>(T x): string { return typeof(x) as string; }\n")
+	d.WriteString("}\n")
+	// Nullable field and params whose T binds a union or intersection (evaluator dropped the ? until 1.49.0).
+	d.WriteString("class NBox<T> {\n")
+	d.WriteString("  ?T item = null;\n")
+	d.WriteString("  list<?T> seen = [null];\n")
+	d.WriteString("  func NBox() {}\n")
+	d.WriteString("  func put(?T v): ?T { this.item = v; this.seen.push(v); return this.item; }\n")
 	d.WriteString("}\n")
 	// Extends-clause binding, parent calls into a bound T, and float literal args (1.37.1).
 	d.WriteString("class Wrap<U> extends Box<U> {\n")
@@ -275,6 +283,9 @@ func (g *fuzzGen) classBlock() (decls string, calls []string) {
 		"for (poly in [Base(1), Sub(2), Leaf(3), Base(4), inst]) { io.println(\"${poly.value()} ${poly.labeled()} ${poly.name()}\"); }",
 		"io.println(viaBase(inst)); io.println(viaBase(Base("+g.intLit()+")));",
 		"io.println(Dest().run());",
+		"let nb = NBox<int|string>(); nb.put(\"s\"); nb.put(1); io.println(\"${nb.put(null)} ${nb.seen}\"); let ni = NBox<Base&Base>(); io.println(ni.put(null));",
+		// reflect.classes() order once differed (evaluator sorted by name).
+		`list<string> rcn = []; for (rc in reflect.classes()) { string rn = reflect.className(rc) as string; if (["Base", "Sub", "Leaf", "Box", "Wrap", "FloatWrap", "Scale", "Dest"].contains(rn)) { rcn.push(rn); } } io.println("${rcn}");`,
 	)
 	// Explicit type-arg enforcement + binding-aware instanceof (1.20.0):
 	// matching constructions succeed, mismatching constructor and method

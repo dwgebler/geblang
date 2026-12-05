@@ -12,10 +12,7 @@ import (
 // resources glob, then runs the binary and confirms it reads the embedded file
 // from sys.bundleDir() (no source tree present at run time).
 func TestBuildEmbedsAndServesResource(t *testing.T) {
-	bin := filepath.Join(t.TempDir(), "geblang")
-	if buildOut, err := exec.Command("go", "build", "-o", bin, ".").CombinedOutput(); err != nil {
-		t.Fatalf("go build geblang: %v\n%s", err, buildOut)
-	}
+	bin := buildGeblangBinary(t, false)
 
 	dir := t.TempDir()
 	write := func(rel, content string) {

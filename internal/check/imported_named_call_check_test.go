@@ -113,11 +113,11 @@ io.println(Local.tally(label: 1));
 		"no matching overload for named_call_donor.Box: got (sise: int) @14:26",
 		"no matching overload for Box: got (size: string) @15:9",
 		"no matching overload for d.Box: got (label: int) @16:11",
-		"no matching overload for d.scale: got (box: Box, factor: string) @17:14",
-		"no matching overload for total: got (label: int) @18:12",
-		"no matching overload for d.maybe: got (name: int) @19:14",
+		"d.scale expects float for parameter 'factor', got string @17:14",
+		"total expects string for parameter 'label', got int @18:12",
+		"d.maybe expects ?string for parameter 'name', got int @19:14",
 		"no matching overload for d.maybe: got (nam: string) @20:14",
-		"no matching overload for Local.tally: got (label: int) @21:18",
+		"Local.tally expects string for parameter 'label', got int @21:18",
 	}
 	if got := errorMessages(diags); !slices.Equal(got, want) {
 		t.Fatalf("got  %q\nwant %q", got, want)

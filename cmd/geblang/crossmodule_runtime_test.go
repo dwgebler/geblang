@@ -21,7 +21,7 @@ const cmrExpected = "from-base\n"
 
 // An entry-file class instantiated + invoked reflectively from an imported module must resolve entry-file globals on both backends.
 func TestEntryClassReflectDispatchResolvesEntryGlobals(t *testing.T) {
-	bin := buildCMBinary(t)
+	bin := buildGeblangBinary(t, false)
 	run := func(args ...string) string {
 		dir := t.TempDir()
 		os.WriteFile(filepath.Join(dir, "di.gb"),
@@ -54,7 +54,7 @@ func TestEntryClassReflectDispatchResolvesEntryGlobals(t *testing.T) {
 // TestCrossModuleCacheHitIdenticalOutput runs main.gb twice from the same dir,
 // ensuring the .gbc cache-hit path produces identical output to the cold run.
 func TestCrossModuleCacheHitIdenticalOutput(t *testing.T) {
-	bin := buildCMBinary(t)
+	bin := buildGeblangBinary(t, false)
 	dir := t.TempDir()
 	os.WriteFile(filepath.Join(dir, "base.gb"), []byte(cmrBaseGb), 0644)
 	os.WriteFile(filepath.Join(dir, "main.gb"), []byte(cmrMainGb), 0644)
@@ -86,7 +86,7 @@ func TestCrossModuleCacheHitIdenticalOutput(t *testing.T) {
 }
 
 func TestPrimitiveMethodCaseSensitivityAcrossRuntimePaths(t *testing.T) {
-	bin := buildCMBinary(t)
+	bin := buildGeblangBinary(t, false)
 	pkgDir := t.TempDir()
 	srcDir := filepath.Join(pkgDir, "src")
 	if err := os.MkdirAll(srcDir, 0o755); err != nil {
@@ -171,7 +171,7 @@ export func main(list<string> args): void {
 }
 
 func TestStringRuneCacheAcrossRuntimePaths(t *testing.T) {
-	bin := buildCMBinary(t)
+	bin := buildGeblangBinary(t, false)
 	pkgDir := t.TempDir()
 	srcDir := filepath.Join(pkgDir, "src")
 	if err := os.MkdirAll(srcDir, 0o755); err != nil {
@@ -250,7 +250,7 @@ export func main(list<string> args): void {
 // TestCrossModuleBuildBinaryIdenticalOutput builds a standalone binary from a
 // cross-module package and asserts its output matches a direct geblang run.
 func TestCrossModuleBuildBinaryIdenticalOutput(t *testing.T) {
-	bin := buildCMBinary(t)
+	bin := buildGeblangBinary(t, false)
 
 	// Package layout: geblang.yaml + src/cmrbuild/base.gb + src/cmrbuild/main.gb
 	pkgDir := t.TempDir()
@@ -303,7 +303,7 @@ func TestCrossModuleBuildBinaryIdenticalOutput(t *testing.T) {
 
 // TestCrossModuleInheritedDeserializeAcrossRuntimePaths pins json.parseAs dispatch of a cross-module-inherited static __deserialize__ across cold VM, cached .gbc, and evaluator (own, inherited, override).
 func TestCrossModuleInheritedDeserializeAcrossRuntimePaths(t *testing.T) {
-	bin := buildCMBinary(t)
+	bin := buildGeblangBinary(t, false)
 	pkgDir := t.TempDir()
 	srcDir := filepath.Join(pkgDir, "src")
 	if err := os.MkdirAll(srcDir, 0o755); err != nil {
@@ -383,7 +383,7 @@ export func main(list<string> args): void {
 
 // Regression guard: json.parseAs of a plain constructor-hydrated entry-module subclass whose parent is in an imported module, across cold VM, cached .gbc, evaluator, and the built binary (where the entry loads as a sub-module).
 func TestEntryModuleSubclassCrossModuleParentDeserialize(t *testing.T) {
-	bin := buildCMBinary(t)
+	bin := buildGeblangBinary(t, false)
 	pkgDir := t.TempDir()
 	srcDir := filepath.Join(pkgDir, "src")
 	if err := os.MkdirAll(srcDir, 0o755); err != nil {
@@ -457,7 +457,7 @@ export func main(list<string> args): void {
 // TestCrossModuleBothBackendsIdenticalOutput runs main.gb on the VM and the
 // evaluator and asserts identical stdout (divergence probe).
 func TestCrossModuleBothBackendsIdenticalOutput(t *testing.T) {
-	bin := buildCMBinary(t)
+	bin := buildGeblangBinary(t, false)
 	dir := t.TempDir()
 	os.WriteFile(filepath.Join(dir, "base.gb"), []byte(cmrBaseGb), 0644)
 	mainPath := filepath.Join(dir, "main.gb")
@@ -493,7 +493,7 @@ const cmNamedExpected = "1 2 3 4\n"
 
 // A cross-module named function call binds identically across the cold VM, the .gbc cache-hit, and the evaluator.
 func TestCrossModuleNamedCallAcrossRuntimePaths(t *testing.T) {
-	bin := buildCMBinary(t)
+	bin := buildGeblangBinary(t, false)
 	dir := t.TempDir()
 	os.WriteFile(filepath.Join(dir, "donor.gb"), []byte(cmNamedDonorGb), 0644)
 	os.WriteFile(filepath.Join(dir, "main.gb"), []byte(cmNamedMainGb), 0644)
@@ -563,7 +563,7 @@ const cmNamedCtorExpected = "Point(1, 2)\nPoint(5, 10)\nBox(5,hi,0)\nBox(0,w,3)\
 
 // A cross-module named constructor call binds and selects the overload identically across the cold VM, the .gbc cache-hit, and the evaluator.
 func TestCrossModuleNamedCtorAcrossRuntimePaths(t *testing.T) {
-	bin := buildCMBinary(t)
+	bin := buildGeblangBinary(t, false)
 	dir := t.TempDir()
 	os.WriteFile(filepath.Join(dir, "base.gb"), []byte(cmNamedCtorBaseGb), 0644)
 	os.WriteFile(filepath.Join(dir, "donor.gb"), []byte(cmNamedCtorDonorGb), 0644)
@@ -595,7 +595,7 @@ func TestCrossModuleNamedCtorAcrossRuntimePaths(t *testing.T) {
 
 // A cross-module named constructor call in a built binary matches a direct run.
 func TestCrossModuleNamedCtorBuildBinary(t *testing.T) {
-	bin := buildCMBinary(t)
+	bin := buildGeblangBinary(t, false)
 	pkgDir := t.TempDir()
 	srcDir := filepath.Join(pkgDir, "src")
 	os.MkdirAll(srcDir, 0755)
@@ -664,7 +664,7 @@ const cmOverloadExpected = "int:5\nstr:x\ntwo:1,2\nint:9\nstr:val\n"
 
 // A cross-module exported overload set selects the overload identically across the cold VM, the .gbc cache-hit, and the evaluator.
 func TestCrossModuleOverloadAcrossRuntimePaths(t *testing.T) {
-	bin := buildCMBinary(t)
+	bin := buildGeblangBinary(t, false)
 	dir := t.TempDir()
 	os.WriteFile(filepath.Join(dir, "donor.gb"), []byte(cmOverloadDonorGb), 0644)
 	os.WriteFile(filepath.Join(dir, "main.gb"), []byte(cmOverloadMainGb), 0644)
@@ -695,7 +695,7 @@ func TestCrossModuleOverloadAcrossRuntimePaths(t *testing.T) {
 
 // A cross-module exported overload set resolves in a built binary matching a direct run.
 func TestCrossModuleOverloadBuildBinary(t *testing.T) {
-	bin := buildCMBinary(t)
+	bin := buildGeblangBinary(t, false)
 	pkgDir := t.TempDir()
 	srcDir := filepath.Join(pkgDir, "src")
 	os.MkdirAll(srcDir, 0755)
@@ -734,7 +734,7 @@ func TestCrossModuleOverloadBuildBinary(t *testing.T) {
 
 // A cross-module named function call in a built binary matches a direct run.
 func TestCrossModuleNamedCallBuildBinary(t *testing.T) {
-	bin := buildCMBinary(t)
+	bin := buildGeblangBinary(t, false)
 	pkgDir := t.TempDir()
 	srcDir := filepath.Join(pkgDir, "src")
 	os.MkdirAll(srcDir, 0755)

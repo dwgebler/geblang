@@ -33,6 +33,7 @@ export class Channel<T> {
     /**
      * Sends `value` to the channel, blocking until a receiver is ready
      * (unbuffered) or the buffer has space. Throws on send-after-close.
+     * In a cancelled task, raises CancelledError without sending.
      */
     func send(T value): void {
         native.send(this._h, value);
@@ -40,7 +41,8 @@ export class Channel<T> {
 
     /**
      * Receives the next value. Blocks until one is available. Returns
-     * `null` when the channel is closed and drained.
+     * `null` when the channel is closed and drained. In a cancelled task,
+     * raises CancelledError without taking a value.
      */
     func recv(): ?T {
         return native.recv(this._h);
@@ -66,8 +68,8 @@ export class Channel<T> {
 
     /**
      * Closes the channel. Subsequent sends throw; pending and
-     * subsequent recvs drain the buffer then return null. Double-close
-     * throws.
+     * subsequent recvs drain the buffer, and any send already blocked,
+     * then return null. Double-close throws.
      */
     func close(): void {
         native.close(this._h);

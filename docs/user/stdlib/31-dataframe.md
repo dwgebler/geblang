@@ -27,7 +27,7 @@ and leave the original unchanged; unchanged columns share storage.
 | `fromDict(cols)` | `{"name": [...], "age": [...]}` column lists |
 | `fromRecords(rows)` | List of row dicts; columns are the key union |
 | `fromCsv(text, opts = {})` | CSV text with a header row |
-| `fromJson(text)` | JSON array of records |
+| `fromJson(text)` | JSON array of records; a record that repeats a key is an error (1.49.0) |
 | `readCsv(path, opts = {})` | CSV file |
 | `fromQuery(conn, sql, params...)` | Rows from a `db` connection |
 

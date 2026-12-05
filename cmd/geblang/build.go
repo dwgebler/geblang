@@ -8,6 +8,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	"geblang/internal/ast"
 	"geblang/internal/bundle"
@@ -623,17 +624,27 @@ func rebasedBundleChunk(gbc []byte, root string) []byte {
 }
 
 func runBundledWithArgs(b *bundle.Bundle, args []string) int {
-	hash := b.Hash()
-	tempDir := filepath.Join(os.TempDir(), "geblang-"+hash)
-
-	if err := b.ExtractToSeeding(tempDir, func(sp string, src, gbc []byte) {
-		cachePath := bytecode.CachePath(bytecodeCacheDir(), sp, src, version)
-		_ = os.MkdirAll(filepath.Dir(cachePath), 0o755)
-		_ = os.WriteFile(cachePath, rebasedBundleChunk(gbc, tempDir), 0o644)
-	}); err != nil {
+	tempRoot := os.TempDir()
+	tempDir, private, err := extractBundleDir(tempRoot, bundleDirPrefix+b.Hash(), func(dir string) error {
+		return b.ExtractToSeeding(dir, func(stage, sp string, src, gbc []byte) {
+			cachePath := bytecode.CachePath(bytecodeCacheDirIn(filepath.Join(stage, cacheDirName)), sp, src, version)
+			_ = os.MkdirAll(filepath.Dir(cachePath), 0o755)
+			_ = os.WriteFile(cachePath, rebasedBundleChunk(gbc, dir), 0o644)
+		})
+	})
+	if err != nil {
 		fmt.Fprintf(os.Stderr, "geblang: bundle extract: %v\n", err)
 		return 1
 	}
+	if private {
+		defer func() {
+			// Windows cannot remove a file that is still open.
+			_ = bundleDirLock.Close()
+			_ = os.RemoveAll(tempDir)
+		}()
+	}
+	evictStaleBundleDirs(tempRoot, filepath.Base(tempDir), time.Now())
+	bundleCacheRoot = filepath.Join(tempDir, cacheDirName)
 
 	stdlibDir := filepath.Join(tempDir, "stdlib")
 	modules.UseBundledStdlib(stdlibDir)

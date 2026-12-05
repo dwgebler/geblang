@@ -423,3 +423,16 @@ func comparisonSymbol(name string) string {
 		return "?"
 	}
 }
+
+// TestExitError fails a test that called sys.exit, so the run continues with the next test.
+type TestExitError struct{ Code int }
+
+func (e TestExitError) Error() string { return fmt.Sprintf("called sys.exit(%d)", e.Code) }
+
+// TestConstructorExit is the failure for a test class whose constructor called sys.exit, or nil.
+func TestConstructorExit(err error) error {
+	if code, ok := SysExitCode(err); ok {
+		return fmt.Errorf("constructor: %w", TestExitError{Code: code})
+	}
+	return nil
+}

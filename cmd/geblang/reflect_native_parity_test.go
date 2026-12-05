@@ -10,7 +10,7 @@ import (
 // reflect.* name-lookups over imported native modules must resolve identically
 // on the VM and the evaluator (the evaluator is canonical).
 func TestReflectNativeModuleParity(t *testing.T) {
-	bin := buildCMBinary(t)
+	bin := buildGeblangBinary(t, false)
 	cases := []struct {
 		name   string
 		source string

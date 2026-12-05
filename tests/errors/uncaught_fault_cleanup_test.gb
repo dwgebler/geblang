@@ -1,0 +1,119 @@
+/**
+ * @title Runtime fault cleanup without a local try
+ * @summary A runtime fault raised where no try is active, such as in an async
+ * task or a callback a native calls, still runs deferred calls and closes the
+ * generators its for-in loops were walking before the error leaves it.
+ */
+import test;
+import async;
+
+func steps(list<string> events): generator<int> {
+    try {
+        yield 1;
+        yield 2;
+    } finally {
+        events.push("gen finally");
+    }
+}
+
+async func faultingTask(list<string> events): int {
+    defer events.push("task defer");
+    for (x in steps(events)) {
+        int zero = 0;
+        return x // zero;
+    }
+    return 0;
+}
+
+async func throwingTask(list<string> events): int {
+    defer events.push("throw defer");
+    throw ValueError("task");
+}
+
+class Worker {
+    list<string> events;
+
+    func Worker(list<string> events) {
+        this.events = events;
+    }
+
+    func run(): int {
+        defer this.events.push("method defer");
+        return [1].map(func(int v): int {
+            defer this.events.push("callback defer");
+            int zero = 0;
+            return v // zero;
+        })[0];
+    }
+}
+
+class SubWorker extends Worker {
+    func SubWorker(list<string> events) {
+        parent(events);
+    }
+}
+
+class UncaughtFaultCleanupTest extends test.Test {
+    @test
+    func asyncTaskFaultRunsCleanup(): void {
+        list<string> events = [];
+        try {
+            await faultingTask(events);
+        } catch (RuntimeError e) {
+            events.push("caught ${e.message}");
+        }
+        this.assertEquals(["gen finally", "task defer", "caught integer division by zero"], events);
+    }
+
+    @test
+    func asyncTaskThrowRunsDefer(): void {
+        list<string> events = [];
+        try {
+            await throwingTask(events);
+        } catch (ValueError e) {
+            events.push("caught");
+        }
+        this.assertEquals(["throw defer", "caught"], events);
+    }
+
+    @test
+    func nativeCallbackFaultRunsDefers(): void {
+        list<string> events = [];
+        try {
+            Worker(events).run();
+        } catch (RuntimeError e) {
+            events.push("caught");
+        }
+        this.assertEquals(["callback defer", "method defer", "caught"], events);
+    }
+
+    @test
+    func inheritedMethodCallbackFaultRunsDefers(): void {
+        list<string> events = [];
+        try {
+            SubWorker(events).run();
+        } catch (RuntimeError e) {
+            events.push("caught");
+        }
+        this.assertEquals(["callback defer", "method defer", "caught"], events);
+    }
+
+    @test
+    func runTaskFaultRunsCleanup(): void {
+        list<string> events = [];
+        let task = async.run(func(): int {
+            defer events.push("run defer");
+            for (x in steps(events)) {
+                list<int> empty = [];
+                return empty[x];
+            }
+            return 0;
+        });
+        try {
+            await task;
+        } catch (ValueError e) {
+            events.push("caught");
+        }
+        this.assertEquals(["gen finally", "run defer", "caught"], events);
+    }
+}

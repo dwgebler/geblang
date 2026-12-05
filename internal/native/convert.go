@@ -990,9 +990,9 @@ func ValueToYAMLCtx(ctx ConversionContext, value runtime.Value) (any, error) {
 	}
 }
 
-// ParseJSONText parses a JSON string into a runtime.Value.
+// ParseJSONText parses a JSON string into a runtime.Value, rejecting duplicate object keys.
 func ParseJSONText(text string) (runtime.Value, *ParseError) {
-	return parseJSONDirect(text)
+	return parseJSONDirect(text, false)
 }
 
 // ParseTOMLText parses a TOML string into a runtime.Value.

@@ -22,6 +22,10 @@ order. Each still gets a fresh instance (see
 [Setup and teardown](#setup-and-teardown)), so the order is only visible in
 output and side effects outside the instance.
 
+A test class may declare its own constructor, with or without `parent()`;
+`test.Test` itself declares none, so `parent()` there takes no arguments. The
+runner constructs each instance with no arguments.
+
 Tests run on the bytecode VM by default, the same backend `geblang build`
 ships, so a test that passes cannot hide a VM-only regression. See "Which
 backend runs your tests" below for the runtime flag and the escape hatch for
@@ -58,6 +62,11 @@ Each test file is checked like a script before it runs: an error that
 `geblang check` or `geblang run` reports, such as a module used without an
 import, fails the file.
 
+Every test file runs its top-level code, including a file that declares no
+test classes, so a top-level `assert`, throw or `sys.exit` there fails the
+file. Only `--class` skips a file: one with no class of that name does not
+run at all.
+
 ## Parallel test files
 
 Use `--jobs N` to run up to N files concurrently:
@@ -86,6 +95,41 @@ databases remain shared: give independent files their own resources, or use
 Parallel workers receive EOF on standard input; use scoped CLI input or
 `io.withStdin` in interactive tests. Engine profiling stays with the parent
 process; use sequential execution when profiling test execution.
+
+## Temporary files
+
+`geblang test` gives each run its own temporary directory, a
+`geblang-test-run-*` directory inside the system temp path, and points the
+process temp path at it for the whole run: `TMPDIR` on Linux and macOS, and
+`TMP` and `TEMP` as well on Windows. Everything that asks for the temp path
+uses it, including `sys.tmpdir()`, `io.tempDir()`, `io.tempFile()` and any child
+process a test starts. Parallel workers share their parent's directory.
+
+The directory and everything in it are removed when the run ends, whether the
+tests pass, fail, or the file cannot be loaded, so a suite does not leave temp
+files behind even when a test forgets to clean up. Files a test writes to the
+temp path therefore do not survive into the next `geblang test` run. If a run
+is killed before it can clean up, the next `geblang test` run in the same temp
+path removes the directory, once it is ten minutes old.
+
+Tests should still remove what they create, because the same file may be run
+by other tools. `defer` keeps the clean-up next to the creation and runs even
+when an assertion fails:
+
+```gb
+import io;
+import test;
+
+class ReportTest extends test.Test {
+    @test
+    func writesReport(): void {
+        let dir = io.tempDir("report-*");
+        defer io.remove(dir);
+        io.writeText(dir + "/report.txt", "ok");
+        this.assertTrue(io.exists(dir + "/report.txt"));
+    }
+}
+```
 
 ## Assertions
 
@@ -274,6 +318,49 @@ class SharedConnectionTest extends test.Test {
     }
 }
 ```
+
+A hook that throws fails tests the same way in every output format. A failing
+`setup` or `teardown` fails that test (`teardown: ValueError: ...`). A failing
+`setupClass` fails every test in the class (`setupClass: ...`). A failing
+`teardownClass` fails the class's last passing test
+(`FAIL b: teardownClass: ...` in verbose output), or is listed as its own
+failed `teardownClass` entry when no test in the class passed, so the
+summary counts always match the listed results.
+
+## Tests that call `sys.exit`
+
+A `sys.exit` call inside a test does not end the run. The test fails with a
+message naming the exit code, such as `FAIL ExitTest: exits: called sys.exit(3)`,
+and the remaining tests in the file and the run still execute, so the run
+exits unsuccessfully. This holds for every exit code, including
+`sys.exit(0)`, for an exit from code the test calls in another module, from a
+lifecycle hook (reported as `teardown: called sys.exit(6)`, for example), and
+from a callable passed to `assertThrows` or `assertThrowsOf`, which does not
+count as the expected throw. Both runtimes and `--jobs` behave the same way.
+
+A test class whose constructor calls `sys.exit` (its own or one it inherits,
+from any module) fails each of its tests with a message such as
+`FAIL ServiceTest: connects: constructor: called sys.exit(2)`. When the exit
+happens while the runner builds the class's shared instance, every test in the
+class fails and `setupClass` and `teardownClass` do not run; when it happens
+for one test's own instance, only that test fails. Other classes and files
+still run.
+
+A constructor that throws behaves the same way, with the error in the
+message: `FAIL ServiceTest: connects: constructor: ValueError: no config`.
+A file that fails to parse, import a module or run its top-level code is
+reported with its error and counted as one failed test, included in the
+summary's `total` and `failed`; the remaining files still run, the summary line
+is printed and the run exits unsuccessfully. Output the file printed before it
+failed is shown ahead of the error, in every format and with `--jobs`. With
+`--format teamcity` the failed file is reported as a failed test named after
+the file.
+
+A destructor that calls `sys.exit` while a test file's objects are cleaned up
+at the end of the file fails that file with a line such as
+`a_test.gb: destructor for Connection called sys.exit(4)`, for any exit code.
+The file's test results still count, the file failure is counted as one more
+failed test, the other files still run and the run exits unsuccessfully.
 
 ## Mocking and patching
 

@@ -1,0 +1,24 @@
+module http_cookie_receiver;
+
+export class Receiver {
+    any jar;
+
+    func Receiver(any jar) {
+        this.jar = jar;
+    }
+
+    func receive(string address, dict<string, any> headers): void {
+        this.jar.receiveCookies(address, headers);
+    }
+}
+
+export class ChildReceiver extends Receiver {
+    func ChildReceiver(any jar) {
+        parent(jar);
+    }
+
+    func receiveBound(string address, dict<string, any> headers): void {
+        let receive = this.jar.receiveCookies;
+        receive(address, headers);
+    }
+}

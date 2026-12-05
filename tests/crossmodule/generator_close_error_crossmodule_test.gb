@@ -1,0 +1,50 @@
+/**
+ * @title Generator cleanup errors across modules
+ * @summary A throw in an imported generator's cleanup surfaces in the
+ * importing module at close() or where its for-in loop is left.
+ */
+import test;
+import generator_close_error_donor;
+
+class LocalSource extends generator_close_error_donor.Source {}
+
+class GeneratorCloseErrorCrossModuleTest extends test.Test {
+    @test
+    func importedCloseRaises(): void {
+        list<string> events = [];
+        let g = generator_close_error_donor.items(events);
+        g.next();
+        try {
+            g.close();
+        } catch (ValueError e) {
+            events.push(e.message);
+        }
+        this.assertEquals(["donor finally", "donor cleanup"], events);
+    }
+
+    @test
+    func importedBreakRaises(): void {
+        list<string> events = [];
+        try {
+            for (x in generator_close_error_donor.items(events)) {
+                break;
+            }
+        } catch (ValueError e) {
+            events.push(e.message);
+        }
+        this.assertEquals(["donor finally", "donor cleanup"], events);
+    }
+
+    @test
+    func inheritedMethodDeferredThrowRaises(): void {
+        list<string> events = [];
+        try {
+            for (x in LocalSource().each(events)) {
+                break;
+            }
+        } catch (IOError e) {
+            events.push(e.message);
+        }
+        this.assertEquals(["donor method defer", "donor deferred"], events);
+    }
+}

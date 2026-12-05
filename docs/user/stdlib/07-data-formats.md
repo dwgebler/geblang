@@ -6,20 +6,21 @@ Geblang includes native parsers and serializers for common data formats.
 
 Import `json`:
 
-- `parse(text)` - parse JSON string into Geblang value
-- `parseAs(text, ClassRef)` - parse and reconstruct a class instance
+- `parse(text, opts = {})` - parse JSON string into Geblang value
+- `parseAs(text, ClassRef, opts = {})` - parse and reconstruct a class instance
   (calls static `__deserialize(dict)` when defined, else the
   constructor matched on parameter names)
-- `tryParse(text)` - parse without throwing; returns a result dict
+- `tryParse(text, opts = {})` - parse without throwing; returns a result dict
   `{"ok": bool, "value": any, "error": any}` (on failure `ok` is
   `false`, `value` is `null`, and `error` describes the problem)
 - `stringify(value, opts = {})` - serialize to JSON string (accepts dicts,
   lists, scalars, and user-defined class instances; classes can override with
   `__serialize()`). `opts.indent` pretty-prints and `opts.sortKeys` sorts
-  dict keys; see [Key order and formatting](#key-order-and-formatting)
+  dict keys; any other option key is an error (1.49.0). See
+  [Key order and formatting](#key-order-and-formatting)
 - `write(value, stream)` - write JSON to an open writable stream, returning the byte count
-- `validate(text)` - returns `bool` (`true` when valid)
-- `validateDetailed(text)` - returns `{"valid": bool, "error": string|null}` with detail
+- `validate(text, opts = {})` - returns `bool` (`true` when valid)
+- `validateDetailed(text, opts = {})` - returns `{"valid": bool, "error": string|null}` with detail
 - `reader(source)` - streaming reader (see below)
 - `stream(source, handler)` - dispatch events to a handler object and return
   the event count (see [Push streaming](#push-streaming))
@@ -55,6 +56,41 @@ precision matters, serialize a decimal as a string explicitly.
 Small unescaped strings extracted from documents larger than 1 MiB own their
 storage when shorter than 4 KiB, so retaining them does not retain the document.
 Other string storage choices are an implementation detail.
+
+### Duplicate keys
+
+An object that repeats a key is rejected by `parse`, `parseAs`, `tryParse`,
+`validate` and `validateDetailed` (1.49.0). The error names the key, and the
+`line`, `column` and `offset` reported by `tryParse` and `validateDetailed`
+point at the repeated key. Each object is checked on its own, so the same key
+in two different objects is fine.
+
+Pass `{"allowDuplicateKeys": true}` as the options dict to accept repeated
+keys; the last value wins. The options dict accepts only
+`allowDuplicateKeys` (a `bool`); any other key or a non-bool value is an error.
+The same rule applies wherever the runtime parses JSON text for you, such as
+an HTTP request or response `json()` body, and to `dataframe.fromJson`.
+
+Numbers follow RFC 8259 strictly (1.49.0): a leading zero (`01`, `-01`), a
+bare `-`, and a missing fraction or exponent digit (`1.`, `1e`) are parse
+errors, and `validate` agrees with `parse`.
+
+<!-- doctest:run -->
+```gb
+import io;
+import json;
+
+let text = "{\"a\": 1, \"a\": 2}";
+io.println(json.validate(text));
+io.println(json.tryParse(text)["error"]["message"]);
+io.println(json.parse(text, {"allowDuplicateKeys": true}));
+```
+
+```text
+false
+duplicate object key "a"
+{"a": 2}
+```
 
 ### Writing to a borrowed stream
 
@@ -403,8 +439,49 @@ A subclass is filled from its own fields and every inherited field (1.41.3),
 including ancestors declared in other modules; each inherited field keeps its
 declared type, so the same conversions and `TypeError`s apply.
 
+`json.parseAs` requires every field that is neither nullable nor given a
+default (1.49.0). When the JSON omits such a field and the result leaves it
+`null`, the call throws `MissingFieldError`, a `ValueError` subclass, such as
+`User.name is required`. Nested objects, including list and dict elements, are
+checked too, and the message gives the path, such as
+`Address.city is required (at stops[1].city)`. Every missing field is
+reported at once: the message joins them with `; ` and `e.fields` lists their
+paths (`["name", "stops[1].city"]`). Declare a field `?T` or give it a default
+to make it optional; fields typed `any` and fields of an unbound type
+parameter are never required.
+
+The options dict takes `allowDuplicateKeys` as for `json.parse`, and
+`allowMissingFields` (a `bool`): `true` skips the required-field check and
+leaves omitted fields `null`, as before 1.49.0.
+
+<!-- doctest:run -->
+```gb
+import io;
+import json;
+
+class User {
+    string name;
+    ?string nick;
+    int visits = 0;
+}
+
+let u = json.parseAs("{\"name\": \"Ada\"}", User);
+io.println("${u.name} ${u.nick} ${u.visits}");
+try {
+    json.parseAs("{\"nick\": \"a\"}", User);
+} catch (MissingFieldError e) {
+    io.println("${e.message} ${e.fields}");
+}
+```
+
+```text
+Ada null 0
+User.name is required ["name"]
+```
+
 The same conventions apply to `yaml.parseAs`, `toml.parseAs`, and
-`xml.parseAs`. See chapter 6's *Serialisation* section for details.
+`xml.parseAs`, except that the required-field check and the duplicate-key
+rule are specific to `json.parseAs`. See chapter 6's *Serialisation* section for details.
 
 ## CSV
 

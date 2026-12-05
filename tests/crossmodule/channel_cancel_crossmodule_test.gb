@@ -1,0 +1,254 @@
+/**
+ * @title Channel operations are cancellation points (1.49.0)
+ * @summary A cancelled task blocked in a channel send, recv, for-in or select
+ * raises CancelledError. A task that is already cancelled raises it before
+ * taking or handing over any value, even when the operation could complete,
+ * so no value is lost. Cancellation is checked before a closed channel's
+ * result. tryRecv and trySend are not cancellation points.
+ */
+import test;
+import async;
+import async.channel as ch;
+import async.sync as sync;
+import async.atomic as atomic;
+import async.tasks as tasks;
+import async.scope as ascope;
+import store;
+import channel_cancel_donor as donor;
+
+/* Runs op in a task that is cancelled before op starts; returns the outcome op reported. */
+func afterCancel(callable op): string {
+    let ready = atomic.AtomicBool(false);
+    let outcome = store.Store();
+    let exited = sync.WaitGroup();
+    exited.add(1);
+    let worker = async.run(func(): void {
+        defer exited.done();
+        while (!ready.load()) {
+        }
+        try {
+            outcome.set("result", "${op()}");
+        } catch (CancelledError e) {
+            outcome.set("result", "cancelled");
+        } catch (Error e) {
+            outcome.set("result", "${typeof(e)}: ${e.message}");
+        }
+    });
+    async.cancel(worker);
+    ready.store(true);
+    exited.wait();
+    return outcome.get("result") as string;
+}
+
+/* Runs op in a task, cancels it once op is under way, and returns what op raised. */
+func whileBlocked(callable op): string {
+    let outcome = store.Store();
+    let started = sync.WaitGroup();
+    let exited = sync.WaitGroup();
+    started.add(1);
+    exited.add(1);
+    let worker = async.run(func(): void {
+        defer exited.done();
+        started.done();
+        try {
+            outcome.set("result", "${op()}");
+        } catch (CancelledError e) {
+            outcome.set("result", "cancelled");
+        }
+    });
+    started.wait();
+    async.cancel(worker);
+    exited.wait();
+    return outcome.get("result") as string;
+}
+
+class ChannelCancelTest extends test.Test {
+    @test
+    func cancelledTaskSendsNothing(): void {
+        let buffered = ch.Channel<int>(1);
+        this.assertEquals("cancelled", afterCancel(func(): any { buffered.send(1); return "sent"; }));
+        this.assertEquals(null, buffered.tryRecv());
+        let viaDonor = ch.Channel<int>(1);
+        this.assertEquals("cancelled", afterCancel(func(): any { donor.put(viaDonor, 2); return "sent"; }));
+        this.assertEquals(null, viaDonor.tryRecv());
+    }
+
+    @test
+    func cancelledTaskReceivesNothing(): void {
+        let buffered = ch.Channel<int>(2);
+        buffered.send(7);
+        this.assertEquals("cancelled", afterCancel(func(): any { return buffered.recv(); }));
+        this.assertEquals("cancelled", afterCancel(func(): any { return donor.take(buffered); }));
+        this.assertEquals("cancelled", afterCancel(func(): any {
+            for (v in buffered) {
+                return v;
+            }
+            return "ended";
+        }));
+        this.assertEquals(7, buffered.tryRecv());
+    }
+
+    @test
+    func cancelledTaskSelectsNothing(): void {
+        let ready = ch.Channel<int>(1);
+        ready.send(3);
+        let roomy = ch.Channel<int>(1);
+        this.assertEquals("cancelled", afterCancel(func(): any {
+            select {
+                case let v = ready.recv(): {
+                    return v;
+                }
+                case roomy.send(4): {
+                    return "sent";
+                }
+                default: {
+                    return "default";
+                }
+            }
+            return "none";
+        }));
+        this.assertEquals(3, ready.tryRecv());
+        this.assertEquals(null, roomy.tryRecv());
+    }
+
+    @test
+    func cancellationComesBeforeAClosedChannel(): void {
+        let closed = ch.Channel<int>(1);
+        closed.close();
+        this.assertEquals("cancelled", afterCancel(func(): any { return closed.recv(); }));
+        this.assertEquals("cancelled", afterCancel(func(): any { closed.send(1); return "sent"; }));
+        this.assertEquals("null", afterCancel(func(): any { return closed.tryRecv(); }));
+        this.assertEquals("RuntimeError: send on closed channel", afterCancel(func(): any { return closed.trySend(1); }));
+    }
+
+    @test
+    func tryMethodsAreNotCancellationPoints(): void {
+        let c = ch.Channel<int>(1);
+        this.assertEquals("true", afterCancel(func(): any { return c.trySend(5); }));
+        this.assertEquals("5", afterCancel(func(): any { return c.tryRecv(); }));
+    }
+
+    @test
+    func blockedOperationsStop(): void {
+        let empty = ch.Channel<int>(0);
+        let full = ch.Channel<int>(1);
+        full.send(1);
+        this.assertEquals("cancelled", whileBlocked(func(): any { return empty.recv(); }));
+        this.assertEquals("cancelled", whileBlocked(func(): any { return donor.take(empty); }));
+        this.assertEquals("cancelled", whileBlocked(func(): any { empty.send(9); return "sent"; }));
+        this.assertEquals("cancelled", whileBlocked(func(): any { full.send(2); return "sent"; }));
+        this.assertEquals("cancelled", whileBlocked(func(): any {
+            for (v in empty) {
+                return v;
+            }
+            return "ended";
+        }));
+        this.assertEquals("cancelled", whileBlocked(func(): any {
+            select {
+                case let v = empty.recv(): {
+                    return v;
+                }
+                case full.send(3): {
+                    return "sent";
+                }
+            }
+            return "none";
+        }));
+        this.assertFalse(empty.trySend(4));
+        this.assertEquals(1, full.tryRecv());
+        this.assertEquals(null, full.tryRecv());
+    }
+
+    @test
+    func cancellationWinsOverAValueSentAfterIt(): void {
+        for (int round in range(1, 100)) {
+            let c = ch.Channel<int>(1);
+            let outcome = store.Store();
+            let started = sync.WaitGroup();
+            let exited = sync.WaitGroup();
+            started.add(1);
+            exited.add(1);
+            let worker = async.run(func(): void {
+                defer exited.done();
+                started.done();
+                try {
+                    outcome.set("got", c.recv());
+                } catch (CancelledError e) {
+                    outcome.set("got", "cancelled");
+                }
+            });
+            started.wait();
+            async.cancel(worker);
+            c.send(round);
+            exited.wait();
+            this.assertEquals(["cancelled", round], [outcome.get("got"), c.tryRecv()]);
+        }
+    }
+
+    @test
+    func groupsCancelChildrenBlockedOnChannels(): void {
+        let never = ch.Channel<int>(0);
+        let stopped = atomic.AtomicInt(0);
+        let exited = sync.WaitGroup();
+        exited.add(3);
+        this.assertThrowsOf(func(): void {
+            tasks.map([1, 2, 3], func(int n): int {
+                if (n == 1) {
+                    exited.done();
+                    throw ValueError("first");
+                }
+                try {
+                    return never.recv() as int;
+                } catch (CancelledError e) {
+                    stopped.add(1);
+                    throw e;
+                } finally {
+                    exited.done();
+                }
+            });
+        }, "ValueError");
+        exited.wait();
+        this.assertEquals(2, stopped.load());
+
+        let scopeExited = sync.WaitGroup();
+        scopeExited.add(1);
+        this.assertThrowsOf(func(): void {
+            ascope.scope(func(any group): void {
+                group.spawn(func(): void {
+                    defer scopeExited.done();
+                    try {
+                        donor.take(never);
+                    } catch (CancelledError e) {
+                        stopped.add(1);
+                        throw e;
+                    }
+                });
+                group.spawn(func(): void { throw ValueError("second"); });
+            });
+        }, "ValueError");
+        scopeExited.wait();
+        this.assertEquals(3, stopped.load());
+
+        let parallelExited = sync.WaitGroup();
+        parallelExited.add(1);
+        this.assertThrowsOf(func(): void {
+            tasks.parallel([
+                func(): any {
+                    defer parallelExited.done();
+                    try {
+                        for (v in never) {
+                            return v;
+                        }
+                    } catch (CancelledError e) {
+                        stopped.add(1);
+                        throw e;
+                    }
+                    return null;
+                },
+                func(): any { throw ValueError("third"); }
+            ]);
+        }, "ValueError");
+        parallelExited.wait();
+        this.assertEquals(4, stopped.load());
+    }
+}

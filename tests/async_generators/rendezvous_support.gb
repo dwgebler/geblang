@@ -1,0 +1,27 @@
+module rendezvous_support;
+
+import async;
+import async.atomic as atomic;
+import time;
+
+## Lets a fixed number of tasks wait for each other; only concurrent tasks can all meet.
+export class Rendezvous {
+    int parties;
+    any arrived;
+
+    func Rendezvous(int parties) {
+        this.parties = parties;
+        this.arrived = atomic.AtomicInt(0);
+    }
+
+    ## Arrives and waits up to five seconds for the others; true when all arrived.
+    func meet(): bool {
+        let count = this.arrived as atomic.AtomicInt;
+        count.add(1);
+        let deadline = time.monotonic() + 5000;
+        while (count.load() < this.parties && time.monotonic() < deadline) {
+            await async.sleep(1);
+        }
+        return count.load() >= this.parties;
+    }
+}

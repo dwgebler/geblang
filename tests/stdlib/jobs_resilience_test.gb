@@ -116,7 +116,9 @@ class JobsResilienceTest extends test.Test {
 
     @test
     func transientStoreErrorsBackOffWithoutStoppingTheWorker(): void {
-        string path = io.tempDir("jobs-resilience-") + "/jobs.db";
+        string dir = io.tempDir("jobs-resilience-");
+        defer io.remove(dir);
+        string path = dir + "/jobs.db";
         let conn = db.Connection("sqlite", path);
         defer conn.close();
         let events = store.Store();
@@ -195,7 +197,9 @@ class JobsResilienceTest extends test.Test {
 
     @test
     func statisticsDoNotWaitForTheSqliteWriterLock(): void {
-        string path = io.tempDir("jobs-readers-") + "/jobs.db";
+        string dir = io.tempDir("jobs-readers-");
+        defer io.remove(dir);
+        string path = dir + "/jobs.db";
         let conn = db.Connection("sqlite", path);
         defer conn.close();
         conn.exec("PRAGMA journal_mode=WAL");

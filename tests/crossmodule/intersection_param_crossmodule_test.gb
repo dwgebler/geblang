@@ -1,0 +1,76 @@
+/**
+ * @title Imported intersection parameters are checked at the call site
+ * @summary Functions, methods and constructors of another module with
+ *          intersection and alias-of-intersection parameters accept a value
+ *          satisfying every member, including a local subclass of an imported
+ *          class; an any-typed mismatch fails at run time naming the parameter,
+ *          as does a single-signature imported function.
+ */
+import test;
+import intersection_param_donor as donor;
+from intersection_param_donor import describe, pair;
+
+class Heir extends donor.Person {}
+
+class Local implements donor.Named, donor.Aged {
+    func name(): string { return "local"; }
+    func age(): int { return 2; }
+}
+
+class IntersectionParamCrossmoduleTest extends test.Test {
+    @test
+    func valuesSatisfyingEveryMemberAreAccepted(): void {
+        donor.Greeter greeter = donor.Greeter();
+        this.assertEquals("person", donor.describe(donor.Person()));
+        this.assertEquals("person", donor.describe(Heir()));
+        this.assertEquals("local", describe(who: Local()));
+        this.assertEquals("person", donor.describeAlias(who: Heir()));
+        this.assertEquals("hi local", greeter.greet(Local()));
+        this.assertEquals("person", donor.Badge(Heir()).who.name());
+    }
+
+    @test
+    func anyTypedMismatchFailsAtRunTime(): void {
+        any only = donor.OnlyNamed();
+        any text = "x";
+        list<string> messages = [];
+        try {
+            donor.describe(only);
+        } catch (TypeError e) {
+            messages.push(e.message);
+        }
+        try {
+            describe(who: only);
+        } catch (TypeError e) {
+            messages.push(e.message);
+        }
+        try {
+            donor.describeAlias(only);
+        } catch (TypeError e) {
+            messages.push(e.message);
+        }
+        try {
+            donor.Greeter().greet(only);
+        } catch (TypeError e) {
+            messages.push(e.message);
+        }
+        try {
+            donor.Badge(who: only);
+        } catch (TypeError e) {
+            messages.push(e.message);
+        }
+        try {
+            pair(text, "n");
+        } catch (TypeError e) {
+            messages.push(e.message);
+        }
+        this.assertEquals([
+            "describe expects Named & Aged for parameter 'who', got OnlyNamed",
+            "describe expects Named & Aged for parameter 'who', got OnlyNamed",
+            "describeAlias expects Named & Aged for parameter 'who', got OnlyNamed",
+            "Greeter.greet expects Named & Aged for parameter 'who', got OnlyNamed",
+            "Badge expects Named & Aged for parameter 'who', got OnlyNamed",
+            "pair expects int for parameter 'n', got string",
+        ], messages);
+    }
+}

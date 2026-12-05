@@ -1,0 +1,76 @@
+/**
+ * @title A cancelled task takes no lock or permit (1.49.0)
+ * @summary A task that is already cancelled when it reaches a blocking
+ * async.sync call or an await raises CancelledError instead of taking a free
+ * permit or lock, every time, including from code in another module.
+ */
+import test;
+import async;
+import async.channel as ch;
+import async.sync as sync;
+import async.atomic as atomic;
+import cancel_acquire_donor as donor;
+
+/* Runs op in a task cancelled before op starts; counts the rounds where op went ahead. */
+func proceededAfterCancel(callable op): int {
+    int count = 0;
+    for (int round in range(1, 200)) {
+        let go = atomic.AtomicBool(false);
+        let finished = ch.Channel<string>(1);
+        let worker = async.run(func(): void {
+            while (!go.load()) {
+            }
+            try {
+                op();
+                finished.trySend("proceeded");
+            } catch (CancelledError e) {
+                finished.trySend("cancelled");
+            }
+        });
+        async.cancel(worker);
+        go.store(true);
+        if (finished.recv() == "proceeded") {
+            count += 1;
+        }
+    }
+    return count;
+}
+
+class CancelAcquireTest extends test.Test {
+    @test
+    func semaphoreAcquire(): void {
+        let gate = sync.Semaphore(1);
+        this.assertEquals(0, proceededAfterCancel(func(): void {
+            gate.acquire();
+            gate.release();
+        }));
+        this.assertTrue(gate.tryAcquire());
+    }
+
+    @test
+    func semaphoreAcquireInAnotherModule(): void {
+        this.assertEquals(0, proceededAfterCancel(func(): void { donor.acquireFresh(); }));
+    }
+
+    @test
+    func locksAndWaitGroup(): void {
+        let m = sync.Mutex();
+        let rw = sync.RWMutex();
+        let wg = sync.WaitGroup();
+        this.assertEquals(0, proceededAfterCancel(func(): void { m.lock(); m.unlock(); }));
+        this.assertEquals(0, proceededAfterCancel(func(): void { rw.lock(); rw.unlock(); }));
+        this.assertEquals(0, proceededAfterCancel(func(): void { rw.rLock(); rw.rUnlock(); }));
+        this.assertEquals(0, proceededAfterCancel(func(): void { wg.wait(); }));
+        this.assertTrue(m.tryLock());
+        this.assertTrue(rw.tryRLock());
+    }
+
+    @test
+    func awaits(): void {
+        let finishedTask = async.run(func(): int { return 1; });
+        await finishedTask;
+        this.assertEquals(0, proceededAfterCancel(func(): void { await finishedTask; }));
+        this.assertEquals(0, proceededAfterCancel(func(): void { await 5; }));
+        this.assertEquals(0, proceededAfterCancel(func(): void { await async.all([finishedTask]); }));
+    }
+}

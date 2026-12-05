@@ -1,0 +1,96 @@
+/**
+ * @title A throwing test class constructor fails that class (1.49.0)
+ * @summary A test class whose constructor throws fails each of its tests
+ * with "constructor: <error>" instead of ending the file, including a
+ * constructor inherited from another module.
+ */
+import test;
+import test_constructor_throw_donor as donor;
+
+let gate = false;
+let built = 0;
+let hooks = [];
+
+class CtorThrow extends test.Test {
+    func CtorThrow() {
+        parent();
+        if (gate) {
+            throw ValueError("class ctor");
+        }
+    }
+
+    func setupClass(): void { hooks.push("setupClass"); }
+
+    func teardownClass(): void { hooks.push("teardownClass"); }
+
+    @test
+    func one(): void { this.assertTrue(true); }
+
+    @test
+    func two(): void { this.assertTrue(true); }
+}
+
+class LaterCtorThrow extends test.Test {
+    func LaterCtorThrow() {
+        parent();
+        if (gate) {
+            built = built + 1;
+            if (built == 3) {
+                throw ValueError("third");
+            }
+        }
+    }
+
+    @test
+    func first(): void { this.assertTrue(true); }
+
+    @test
+    func second(): void { this.assertTrue(true); }
+}
+
+class InheritsThrow extends donor.ThrowingBase {
+    @test
+    func own(): void { this.assertTrue(true); }
+}
+
+func firstLines(any failures): list<string> {
+    let lines = [];
+    for (f in failures as list<any>) {
+        lines.push((f as string).split("\n")[0]);
+    }
+    return lines;
+}
+
+class TestConstructorThrowTest extends test.Test {
+    @test
+    func classConstructorThrowFailsEveryTest(): void {
+        gate = true;
+        hooks = [];
+        let r = test.run(CtorThrow);
+        gate = false;
+        this.assertEquals(2, r["failed"] as int);
+        this.assertEquals([
+            "one: constructor: ValueError: class ctor",
+            "two: constructor: ValueError: class ctor",
+        ], firstLines(r["failures"]));
+        this.assertEquals([], hooks);
+    }
+
+    @test
+    func perTestConstructorThrowFailsThatTest(): void {
+        gate = true;
+        built = 0;
+        let r = test.run(LaterCtorThrow);
+        gate = false;
+        this.assertEquals(1, r["passed"] as int);
+        this.assertEquals(["second: constructor: ValueError: third"], firstLines(r["failures"]));
+    }
+
+    @test
+    func inheritedCrossModuleConstructorThrow(): void {
+        donor.setGate(true);
+        let r = test.run(InheritsThrow);
+        donor.setGate(false);
+        this.assertEquals(["own: constructor: ValueError: base ctor"], firstLines(r["failures"]));
+    }
+}

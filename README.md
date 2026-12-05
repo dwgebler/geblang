@@ -3,7 +3,7 @@
 **Geblang is a statically typed scripting language**: quick to write, checked
 before it runs, parallel on every core, and built into a single self-contained
 executable. It is a general-purpose language implemented in Go. Current
-version: **1.48.0**. It combines the ergonomics of PHP and Python with strong
+version: **1.49.0**. It combines the ergonomics of PHP and Python with strong
 static typing, generics, decorators, async, and runtime reflection.
 
 [Website](https://geblang.com) | [Documentation](https://geblang.com/docs/) |
@@ -89,7 +89,7 @@ the archive for your platform, extract it, and put `geblang` on your `PATH`. The
 [downloads page](https://geblang.com/downloads) lists per-platform links and
 install steps.
 
-To build from source instead:
+To build from source, install Go 1.27.4 or newer, then run:
 
 ```sh
 make build              # produces ./geblang

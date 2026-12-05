@@ -71,7 +71,7 @@ class UnionTypesTest extends test.Test {
         /* Intersection: every branch must match. For an instance
          * of A that does NOT implement B, the call must be
          * rejected. */
-        let a = OnlyA();
+        any a = OnlyA();
         this.assertThrows(func(): void {
             this.needsBoth(a);
         });

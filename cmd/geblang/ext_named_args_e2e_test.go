@@ -16,10 +16,7 @@ func TestExtCallForwardsNamedArgs(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	bin := filepath.Join(t.TempDir(), "geblang")
-	if output, err := exec.Command("go", "build", "-o", bin, ".").CombinedOutput(); err != nil {
-		t.Fatalf("build geblang: %v\n%s", err, output)
-	}
+	bin := buildGeblangBinary(t, false)
 	project := t.TempDir()
 	manifest := "name: extkw\nversion: 0.0.0\nsource: .\nextensions:\n  python_example:\n    command: [\"python3\", \"" + extension + "\"]\n    startup_timeout_ms: 10000\n"
 	if err := os.WriteFile(filepath.Join(project, "geblang.yaml"), []byte(manifest), 0o644); err != nil {

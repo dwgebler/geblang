@@ -1,0 +1,24 @@
+module clone_identity_donor;
+
+export interface Named {
+    func name(): string;
+}
+
+export class Address {
+    static int created = 0;
+    string street = "Main";
+}
+
+export class Entity implements Named {
+    ?Address address = null;
+
+    func name(): string {
+        return "entity";
+    }
+}
+
+export class Customer extends Entity {
+    list<Address> history = [];
+}
+
+export enum Tier { Free, Paid }

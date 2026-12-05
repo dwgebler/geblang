@@ -1,0 +1,42 @@
+import http;
+import io;
+import http_cookie_receiver as receiver;
+
+let jar = http.newCookieJar();
+jar.receiveCookies("https://example.test/login", {
+    "sEt-CoOkIe": [
+        "sid=first; Path=/; HttpOnly; Secure",
+        "area=scoped; Path=/account",
+        "expired=gone; Expires=Thu, 01 Jan 1970 00:00:00 GMT; Path=/",
+        "foreign=blocked; Domain=other.test; Path=/",
+    ],
+});
+assert(jar.cookies("https://example.test/account").length() == 2);
+assert(jar.cookies("https://example.test/elsewhere").length() == 1);
+assert(jar.cookies("http://example.test/elsewhere").isEmpty());
+assert(jar.cookies("https://other.test/account").isEmpty());
+jar.receiveCookies("https://example.test/", {"Set-Cookie": "sid=rotated; Path=/; Secure"});
+assert(jar.cookies("https://example.test/")[0]["value"] == "rotated");
+jar.receiveCookies("https://example.test/", {"Set-Cookie": "sid=; Max-Age=0; Path=/; Secure"});
+assert(jar.cookies("https://example.test/").isEmpty());
+jar.receiveCookies("https://example.test/", {"Set-Cookie": "invalid cookie"});
+assert(jar.cookies("https://example.test/").isEmpty());
+let rejected = false;
+try {
+    jar.receiveCookies("/relative", {});
+} catch (Error error) {
+    rejected = true;
+}
+assert(rejected);
+let child = receiver.ChildReceiver(jar);
+child.receive("https://example.test/", {"Set-Cookie": "inherited=yes; Path=/"});
+child.receiveBound("https://example.test/", {"Set-Cookie": "bound=yes; Path=/"});
+assert(jar.cookies("https://example.test/").length() == 2);
+let invalidHeaders = false;
+try {
+    jar.receiveCookies("https://example.test/", {"Set-Cookie": [17]});
+} catch (Error error) {
+    invalidHeaders = true;
+}
+assert(invalidHeaders);
+io.println("cookie-headers-ok");

@@ -226,7 +226,9 @@ class ImageDrawTest extends test.Test {
 
     @test
     func savedFileReloadsWithTheDrawing(): void {
-        let path = io.tempDir() + "/geblang_image_draw_test.png";
+        let dir = io.tempDir();
+        defer io.remove(dir);
+        let path = dir + "/geblang_image_draw_test.png";
         image.blank(8, 8, "white").circle(4, 4, 3, {"fill": "teal"}).save(path, "png");
         this.assertEquals("#008080ff", image.load(path).getPixel(4, 4));
         io.remove(path);

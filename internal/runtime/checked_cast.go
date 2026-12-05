@@ -240,7 +240,9 @@ func substituteBoundRef(typ *ast.TypeRef, bindings map[string]string, parse func
 		if parsed := parse(bound); parsed != nil {
 			out = *parsed
 		}
-		out.Nullable = out.Nullable || typ.Nullable
+		if typ.Nullable {
+			return out.NullableForm(), true
+		}
 		return &out, true
 	}
 	return substituteBoundArgs(typ, bindings, parse)

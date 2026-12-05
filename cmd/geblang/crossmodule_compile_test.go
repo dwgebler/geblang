@@ -10,20 +10,8 @@ import (
 	"testing"
 )
 
-func buildCMBinary(t testing.TB) string {
-	t.Helper()
-	dir := t.TempDir()
-	bin := filepath.Join(dir, "geblang")
-	cmd := exec.Command("go", "build", "-o", bin, ".")
-	cmd.Env = append(os.Environ(), "GOCACHE=/tmp/geblang-go-cache")
-	if out, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("build: %v\n%s", err, out)
-	}
-	return bin
-}
-
 func TestCrossModuleTypeErrorFailsCompilePathBothBackends(t *testing.T) {
-	bin := buildCMBinary(t)
+	bin := buildGeblangBinary(t, false)
 	dir := t.TempDir()
 	os.WriteFile(filepath.Join(dir, "shapes.gb"), []byte("class Circle {}\n"), 0644)
 	mainPath := filepath.Join(dir, "main.gb")
@@ -43,7 +31,7 @@ func TestCrossModuleTypeErrorFailsCompilePathBothBackends(t *testing.T) {
 // identical on the VM and the evaluator (they share the analyzer), so the
 // compile-time check cannot diverge across backends.
 func TestCrossModuleTypeErrorParityBothBackends(t *testing.T) {
-	bin := buildCMBinary(t)
+	bin := buildGeblangBinary(t, false)
 	dir := t.TempDir()
 	os.WriteFile(filepath.Join(dir, "shapes.gb"), []byte("class Circle {}\n"), 0644)
 	mainPath := filepath.Join(dir, "main.gb")
@@ -74,7 +62,7 @@ func TestCrossModuleTypeErrorParityBothBackends(t *testing.T) {
 // is skipped and the now-stale reference is NOT reported. A control run with a
 // cleared cache re-analyzes and does report it, confirming the skip is real.
 func TestCrossModuleAnalysisSkippedOnCacheHit(t *testing.T) {
-	bin := buildCMBinary(t)
+	bin := buildGeblangBinary(t, false)
 	dir := t.TempDir()
 	modPath := filepath.Join(dir, "mod.gb")
 	mainPath := filepath.Join(dir, "main.gb")
@@ -153,7 +141,7 @@ func snapshotGBC(root string) (gbcSnapshot, error) {
 // .gbc files byte-for-byte identical and with unchanged mtimes: the binary
 // must not re-run the compiler or re-write the cache on a warm hit.
 func TestCrossModuleWarmCacheNoRecompile(t *testing.T) {
-	bin := buildCMBinary(t)
+	bin := buildGeblangBinary(t, false)
 	dir := t.TempDir()
 	os.WriteFile(filepath.Join(dir, "base.gb"), []byte(cmrBaseGb), 0644)
 	os.WriteFile(filepath.Join(dir, "main.gb"), []byte(cmrMainGb), 0644)

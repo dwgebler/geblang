@@ -42,18 +42,24 @@ func (e *Evaluator) testRun(call *ast.CallExpression, args []runtime.Value) (run
 		return nil, err
 	}
 	instanceValue, err := e.instantiateClass(class, nil)
-	if err != nil {
-		return nil, err
-	}
-	instance := instanceValue.(*runtime.Instance)
+	constructFailure := testConstructorFailure(err)
+	instance, _ := instanceValue.(*runtime.Instance)
 	total := int64(0)
 	passed := int64(0)
 	failed := int64(0)
 	skipped := int64(0)
 	failures := []runtime.Value{}
 	tests := []runtime.Value{}
+	lastPassed, lastPassedName := -1, ""
 	methods := filterTestMethods(decoratedMethods(class, "test"), options.tags, options.methods)
-	if err := e.applyOptionalTestHook(instance, "setupClass"); err != nil {
+	if constructFailure != nil {
+		failed = int64(len(methods))
+		for _, method := range methods {
+			total++
+			failures = append(failures, runtime.String{Value: method.Name + ": " + failureWithTrace(constructFailure)})
+			tests = append(tests, testCaseDict(method.Name, false, constructFailure.Error()))
+		}
+	} else if err := e.applyOptionalTestHook(instance, "setupClass"); err != nil {
 		failed = int64(len(methods))
 		for _, method := range methods {
 			total++
@@ -80,12 +86,12 @@ func (e *Evaluator) testRun(call *ast.CallExpression, args []runtime.Value) (run
 			// Each test runs on its own instance so state never carries between tests.
 			testValue, constructErr := e.instantiateClass(class, nil)
 			if constructErr != nil {
-				bodyErr = fmt.Errorf("constructor: %w", constructErr)
+				bodyErr = testConstructorFailure(constructErr)
 			} else {
 				testInstance := testValue.(*runtime.Instance)
 				bodyErr = e.applyOptionalTestHook(testInstance, "setup")
 				if bodyErr == nil {
-					_, bodyErr = e.applyFunctionWithThis(method, nil, testInstance)
+					bodyErr = testCallError(e.applyFunctionWithThis(method, nil, testInstance))
 				}
 				teardownErr = e.applyOptionalTestHook(testInstance, "teardown")
 			}
@@ -116,17 +122,20 @@ func (e *Evaluator) testRun(call *ast.CallExpression, args []runtime.Value) (run
 				continue
 			}
 			passed++
+			lastPassed, lastPassedName = len(tests), method.Name
 			tests = append(tests, testCaseDict(method.Name, true, ""))
 		}
 	}
 	if err := e.applyOptionalTestHook(instance, "teardownClass"); err != nil {
 		failed++
 		failures = append(failures, runtime.String{Value: "teardownClass: " + err.Error()})
-		if passed > 0 {
+		// The failure takes the place of the last passing test so every format reports the same counts.
+		if lastPassed >= 0 {
 			passed--
-		}
-		if total == 0 {
-			total = 1
+			tests[lastPassed] = testCaseDict(lastPassedName, false, "teardownClass: "+err.Error())
+		} else {
+			total++
+			tests = append(tests, testCaseDict("teardownClass", false, err.Error()))
 		}
 	}
 	entries := map[string]runtime.DictEntry{}
@@ -137,6 +146,17 @@ func (e *Evaluator) testRun(call *ast.CallExpression, args []runtime.Value) (run
 	putDict(entries, "failures", &runtime.List{Elements: failures})
 	putDict(entries, "tests", &runtime.List{Elements: tests})
 	return runtime.DictFromEntries(entries, nil), nil
+}
+
+// testConstructorFailure is the failure every affected test reports when a test class cannot be constructed, or nil.
+func testConstructorFailure(err error) error {
+	if err == nil {
+		return nil
+	}
+	if exit := runtime.TestConstructorExit(err); exit != nil {
+		return exit
+	}
+	return fmt.Errorf("constructor: %w", err)
 }
 
 // failureWithTrace appends the thrown error's trace to a test-failure line so the default runner output shows where the failure happened.
@@ -371,11 +391,21 @@ func testMethodTags(method runtime.Function) []string {
 }
 
 func (e *Evaluator) applyOptionalTestHook(instance *runtime.Instance, name string) error {
+	if instance == nil {
+		return nil
+	}
 	method, ok := lookupMethod(instance.Class, name)
 	if !ok {
 		return nil
 	}
-	_, err := e.applyFunctionWithThis(method, nil, instance)
+	return testCallError(e.applyFunctionWithThis(method, nil, instance))
+}
+
+// testCallError turns a sys.exit inside a test into a failure, as the VM runner does.
+func testCallError(_ runtime.Value, err error) error {
+	if exit, ok := asExitError(err); ok {
+		return runtime.TestExitError{Code: exit.code}
+	}
 	return err
 }
 
@@ -465,6 +495,9 @@ func (e *Evaluator) assertThrowsOfImpl(args []runtime.Value) (runtime.Value, err
 		expectedSub = s.Value
 	}
 	_, err = e.applyFunction(fn, nil)
+	if isExitError(err) {
+		return nil, err
+	}
 	if err == nil {
 		return nil, runtime.AssertionFailure("expected callable to throw %s, but it returned normally", expectedClass)
 	}
@@ -524,6 +557,9 @@ func (e *Evaluator) assertThrowsImpl(args []runtime.Value) (runtime.Value, error
 		expectedSub = s.Value
 	}
 	_, err := e.applyFunction(fn, nil)
+	if isExitError(err) {
+		return nil, err
+	}
 	if err == nil {
 		return nil, runtime.AssertionFailure("expected callable to throw, but it returned normally")
 	}

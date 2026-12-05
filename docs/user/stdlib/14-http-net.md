@@ -532,6 +532,33 @@ for (c in jar.cookies("https://api.example.com")) {
 populates the jar from a saved list (useful for reusing a session across
 process restarts). `CookieJar.clear()` empties the jar.
 
+`CookieJar.receiveCookies(url, headers)` ingests response `Set-Cookie` headers
+when a response came from an in-process adapter rather than a network client.
+Header names are case-insensitive; `Set-Cookie` may be a string or a list of
+strings. The jar applies expiry, deletion, domain, path and Secure rules. Pass
+an absolute HTTP(S) response URL so cookies get the correct scope. Invalid
+cookie lines are ignored, as in the network client; invalid argument shapes
+or relative URLs throw.
+
+```gb
+import http;
+import io;
+
+let jar = http.newCookieJar();
+jar.receiveCookies("https://example.test/login", {
+    "Set-Cookie": "sid=one; Path=/; Secure; HttpOnly",
+});
+io.println(jar.cookies("https://example.test/account")[0]["value"]);
+jar.receiveCookies("https://example.test/logout", {"Set-Cookie": "sid=; Max-Age=0; Path=/; Secure"});
+io.println(jar.cookies("https://example.test/account").isEmpty());
+```
+
+```text
+one
+true
+```
+
+
 ### Proxies and connection control
 
 Most production workloads benefit from a small idle pool and a proxy:

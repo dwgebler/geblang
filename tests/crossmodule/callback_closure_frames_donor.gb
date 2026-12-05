@@ -1,0 +1,15 @@
+module callback_closure_frames_donor;
+
+import collections;
+
+export func viaMap(int n): int {
+    if (n == 0) {
+        throw ValueError("bottom");
+    }
+    return [n].map(func(int x): int { return viaMap(x - 1); })[0];
+}
+
+export func lazyEach(list<int> xs, callable f): void {
+    for (x in collections.lazyMap(xs, f)) {
+    }
+}

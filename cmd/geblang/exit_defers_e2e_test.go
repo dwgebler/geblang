@@ -25,7 +25,7 @@ export class Q {
 
 // sys.exit unwinds like a return: pending defers in every active function run, innermost first, on both runtimes.
 func TestExitRunsPendingDefers(t *testing.T) {
-	bin := buildCMBinary(t)
+	bin := buildGeblangBinary(t, false)
 	dir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dir, "exlib.gb"), []byte(exitDefersLib), 0o644); err != nil {
 		t.Fatal(err)
@@ -61,20 +61,20 @@ func inner(): void { defer sys.exit(7); sys.exit(5); }
 defer io.println("top defer");
 inner();
 `, "top defer\n", 7},
-		{"throwing defer replaces the exit", `import io;
+		{"throwing defer keeps the exit", `import io;
 import sys;
 func boom(): void { throw ValueError("cleanup failed"); }
 func inner(): void { defer boom(); sys.exit(5); }
 func outer(): void { defer io.println("outer defer"); inner(); }
 outer();
-`, "outer defer\nuncaught ValueError: cleanup failed\n  at boom (line 3)\n  at inner (line 4)\n  at outer (line 5)\n  at <top level> (line 6)\n", 1},
-		{"throwing defer can be caught", `import io;
+`, "outer defer\n", 5},
+		{"try does not catch a throwing defer during exit", `import io;
 import sys;
 func boom(): void { throw ValueError("cleanup failed"); }
 func inner(): void { defer boom(); sys.exit(5); }
 try { inner(); } catch (ValueError e) { io.println("caught ${e.message}"); }
-io.println("continues");
-`, "caught cleanup failed\ncontinues\n", 0},
+io.println("not reached");
+`, "", 5},
 		{"exit inside an imported module", `import io;
 import exlib;
 func viaLib(): void { defer io.println("main frame defer"); exlib.quit(6); }

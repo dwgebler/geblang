@@ -23,12 +23,14 @@ func fieldAssignDiagnostics(t *testing.T, source string) []Diagnostic {
 }
 
 func TestStaticFieldAssignmentMismatchIsError(t *testing.T) {
-	source := "class A {\n    int n;\n    ?string note;\n    float rate;\n}\nlet a = A();\na.n = \"x\";\na.n = null;\na.rate = 0.5;\n"
+	source := "class A {\n    int n;\n    ?string note;\n    float rate;\n}\nlet a = A();\na.n = \"x\";\na.n = null;\na.rate = 0.5;\n" +
+		"class Box<T> {\n    T value;\n}\nlet b = Box<int>();\nb.value = \"s\";\n"
 	diags := fieldAssignDiagnostics(t, source)
 	for _, want := range []string{
 		"7:3:cannot assign string to int field A.n",
 		"8:3:cannot assign null to int field A.n",
 		"9:3:cannot assign decimal to float field A.rate",
+		"14:3:cannot assign string to int field Box.value",
 	} {
 		found := false
 		for _, d := range diags {
@@ -47,7 +49,7 @@ func TestStaticFieldAssignmentAllowsUnknownsAndLiterals(t *testing.T) {
 	source := "class A {\n    int n;\n    ?string note;\n    float rate;\n    decimal total;\n}\n" +
 		"class Box<T> {\n    T value;\n}\n" +
 		"let a = A();\nany dyn = \"d\";\na.n = dyn;\na.note = null;\na.rate = 2;\na.total = 0;\n" +
-		"let b = Box<int>();\nb.value = \"s\";\n"
+		"let b = Box<int>();\nb.value = 3;\n"
 	for _, d := range fieldAssignDiagnostics(t, source) {
 		if d.Severity == SeverityError && strings.Contains(d.Message, "field") {
 			t.Fatalf("unexpected field error: %+v", d)

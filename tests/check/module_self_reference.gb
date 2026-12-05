@@ -1,0 +1,16 @@
+/**
+ * @title A module cannot refer to itself by its module name (1.49.0)
+ * @summary Inside module module_self_reference, calling
+ * module_self_reference.helper() is reported as "module module_self_reference
+ * cannot refer to itself by name; call its own functions directly"; the module
+ * calls helper() directly instead.
+ */
+module module_self_reference;
+
+export func helper(): int {
+    return 1;
+}
+
+export func caller(): int {
+    return module_self_reference.helper();
+}

@@ -422,6 +422,12 @@ drain the buffer then return `null`. Also: `trySend(value)` /
 `tryRecv()` (non-blocking), and `isClosed()`. A channel iterates with
 `for-in`, ending when it is closed and drained.
 
+`send`, `recv`, `for-in` over a channel and `select` are cancellation points:
+a cancelled task raises `CancelledError` there, without taking or handing over
+a value, and before any closed-channel result. `trySend` and `tryRecv` are not
+cancellation points. See
+[Cancellation and channels](../09-async-generators.md#cancellation-and-channels).
+
 ```gb
 let c = ch.Channel<int>(8);
 async.run(func(): void {

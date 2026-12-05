@@ -35,6 +35,16 @@ A return from `finally` replaces a pending return or exception. Breaking or
 continuing a loop inside a `try` does not leave that `try`; its finalizer runs
 when execution actually exits the protected scope.
 
+`finally` also runs when the protected code calls `sys.exit`, which no `catch`
+clause intercepts; the program then exits with that code (see
+[Defer](04-control-flow.md#defer)).
+
+Deferred calls (see [Defer](04-control-flow.md#defer)) differ from `finally`
+when they throw: every deferred call of the function still runs, and an error
+already leaving the function, or a `sys.exit` in progress, wins over the
+deferred calls' errors. With nothing in flight, the first error a deferred
+call threw is raised once they have all run.
+
 Catch clauses are checked in order. Put specific error classes before broader
 base classes. `catch (Error e)` acts as a catch-all for any throwable error.
 An untyped `catch { ... }` block also catches everything but does not bind the
@@ -337,6 +347,7 @@ io.println(ConfigError("app.yaml").message);   # cannot read app.yaml
 | `RuntimeError` | `Error` | General runtime failures |
 | `TypeError` | `Error` | Runtime type mismatches, including operands, casts, typed boundaries, and index types |
 | `ValueError` | `Error` | Invalid values, including malformed conversions and out-of-range indices |
+| `MissingFieldError` | `ValueError` | `json.parseAs` input omits required fields; `e.fields` lists their paths |
 | `IOError` | `Error` | File, network and operating-system failures, including a process that cannot be started |
 | `TimeoutError` | `IOError` | An operation passed its time limit, such as an HTTP client call |
 | `TlsError` | `IOError` | A TLS handshake or certificate failure |
@@ -401,8 +412,29 @@ try {
   not even `catch (any e)`**. It always unwinds to the top and
   terminates the program. It is reserved for unrecoverable conditions:
   raise one with `throw FatalError("message")` when continuing would be
-  meaningless. Stack-overflow (exceeding the maximum call depth) is also
-  a `FatalError`.
+  meaningless. Stack-overflow (exceeding the maximum call depth of 10000
+  nested calls) is also a `FatalError`. Every call counts toward the
+  limit, including a call in `return` position, a method, constructor or
+  `__string` call, a callback a builtin makes, and a call into another
+  module.
+
+A `FatalError` also skips cleanup on its way out: `finally` blocks, `with`
+cleanup (`__exit`), deferred calls and the cleanup of generators that an
+interrupted `for-in` loop was walking do not run. Destructors still run at
+the end of the program:
+
+```gb
+func work(): void {
+    defer io.println("never printed");
+    try {
+        throw FatalError("stop");
+    } finally {
+        io.println("never printed either");
+    }
+}
+
+work();   # prints only the uncaught FatalError and its trace
+```
 
 ```gb
 if (configMissing) {

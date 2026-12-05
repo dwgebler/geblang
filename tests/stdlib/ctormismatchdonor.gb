@@ -1,0 +1,8 @@
+module ctormismatchdonor;
+
+@dataclass
+export class Ticket {
+    string title;
+    bool done;
+    int level = 1;
+}

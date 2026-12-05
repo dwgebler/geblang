@@ -1,0 +1,14 @@
+/**
+ * @category Tests
+ * @summary geblang check MUST flag a list of one module's class passed where a
+ * list of another module's same-named class is expected
+ * (no matching overload for consumeBetaUsers: got (list<alpha.User>),
+ * expected (list<User>)).
+ */
+import donors.identity_user_a_donor as alpha;
+from donors.identity_user_b_donor import User;
+
+func consumeBetaUsers(list<User> values): void {}
+
+list<alpha.User> users = [alpha.User()];
+consumeBetaUsers(users);

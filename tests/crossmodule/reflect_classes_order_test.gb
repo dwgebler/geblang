@@ -1,0 +1,41 @@
+/**
+ * @title reflect.classes() across modules
+ * @summary Every class is listed, including same-named classes from different
+ * modules: the entry module first, then each module in the order it started
+ * loading, each in declaration order. The list is the same from any module.
+ */
+import test;
+import reflect;
+import reflect_classes_order_other as other;
+
+class RcoThing {}
+
+class RcoSub extends other.RcoThing {}
+
+class ReflectClassesOrderTest extends test.Test {
+    @test
+    func listsSameNamedClassesInImportOrder(): void {
+        list<string> names = [];
+        for (cls in reflect.classes()) {
+            string n = reflect.className(cls) as string;
+            if (n.startsWith("Rco")) {
+                names.push(n);
+            }
+        }
+        this.assertEquals(["RcoThing", "RcoSub", "RcoThing", "RcoZed", "RcoThing", "RcoDeep"], names);
+        this.assertEquals(names, other.rcoNames());
+    }
+
+    @test
+    func sameNamedClassesStayDistinct(): void {
+        list<any> things = [];
+        for (cls in reflect.classes()) {
+            if (reflect.className(cls) == "RcoThing") {
+                things.push(cls);
+            }
+        }
+        this.assertEquals(3, things.length());
+        this.assertFalse(things[0] == things[1]);
+        this.assertFalse(things[1] == things[2]);
+    }
+}

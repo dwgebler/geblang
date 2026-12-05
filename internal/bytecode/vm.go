@@ -95,18 +95,23 @@ type VM struct {
 	// High-water marks of stack, localsStack and frames since the last
 	// resetForReuse: slots above them were never written, so a pooled VM's
 	// reset clears only up to them instead of each slice's whole capacity.
-	stackHigh         int
-	localsHigh        int
-	framesHigh        int
-	currentFrameBP    int
-	frames            []callFrame
-	maxCallDepth      int
+	stackHigh      int
+	localsHigh     int
+	framesHigh     int
+	currentFrameBP int
+	frames         []callFrame
+	maxCallDepth   int
+	// depthBase counts the frames of the suspended VMs whose synchronous call this run continues.
+	depthBase         int
 	defers            [][]deferredAction
 	exceptionHandlers []exceptionHandler
 	pendingThrow      *runtime.Error
-	curMod            *ModuleContext
-	moduleLoader      ModuleLoader
-	moduleName        string
+	// pendingExit marks pendingThrow as a sys.exit unwinding through a finally or with cleanup.
+	pendingExit     bool
+	pendingExitCode int
+	curMod          *ModuleContext
+	moduleLoader    ModuleLoader
+	moduleName      string
 	// holdsLoadLock marks a VM running a module body under the loader's load lock on this goroutine.
 	holdsLoadLock bool
 	// methodPatchPushed marks that a test.patch replacement left its result where the callee's frame would have returned it.
@@ -146,8 +151,10 @@ type VM struct {
 	forwardThis          runtime.Value
 	forwardOwner         receiverOwner
 	generatorExecution   bool
-	generatorYield       chan vmGeneratorItem
-	generatorDone        <-chan struct{}
+	generatorPipe        *runtime.GeneratorPipe
+	openGenerators       []openGenerator
+	unwindLine           int32
+	exitLine             int32
 	typeSpecCache        map[string]vmTypeSpec
 	nominalIDs           map[string]nominalID
 	identityTags         map[string][]string
@@ -445,8 +452,7 @@ type callFrame struct {
 	localCount            int
 	returnOverride        runtime.Value
 	typeBindings          map[string]string
-	generator             chan vmGeneratorItem
-	generatorDone         <-chan struct{}
+	generator             *runtime.GeneratorPipe
 	functionName          string
 	meta                  *frameMeta
 	returnBindings        map[string]string
@@ -454,6 +460,8 @@ type callFrame struct {
 	// tailRepeat/tailCallLine track self-tail-call frame reuse for the [xN] trace collapse.
 	tailRepeat   int
 	tailCallLine int
+	// tailTotal is tailRepeat summed over this frame and every frame below it.
+	tailTotal    int
 	negateReturn bool
 	// ownBridgedReturn unwraps a returned bridge wrapper of this module, as a loader-run method value would.
 	ownBridgedReturn bool
@@ -474,11 +482,6 @@ type callFrame struct {
 	// locals by absolute slot number). When false, the frame owns a
 	// fresh locals slice that is recycled on return.
 	shared bool
-}
-
-type vmGeneratorItem struct {
-	value runtime.Value
-	err   error
 }
 
 type deferredCallKind int8
@@ -555,15 +558,19 @@ type rangeIterator struct {
 
 type ExitError struct {
 	Code int
+	// Destructor names the class whose destructor called sys.exit during the exit sweep.
+	Destructor string
 }
 
 func (e ExitError) Error() string {
-	return fmt.Sprintf("bytecode exited with %d", e.Code)
+	return fmt.Sprintf("exited with code %d", e.Code)
 }
 
 // ExitCode lets exit-aware callers (e.g. signal handlers) recover the
 // code across package boundaries without importing this package.
 func (e ExitError) ExitCode() int { return e.Code }
+
+func (e ExitError) SysExitCode() int { return e.Code }
 
 type recoverableNativeError struct {
 	err error
@@ -856,9 +863,14 @@ func (vm *VM) Run() (err error) {
 		// (success, exit, or runtime error) drain the destructor
 		// registry so end-of-lifetime cleanup is deterministic.
 		defer func() {
+			sweepExit, sweepExited := vm.sweepDestructors(true)
 			cleanupErr := vm.Cleanup()
 			if err == nil && cleanupErr != nil {
 				err = cleanupErr
+			}
+			var mainExit ExitError
+			if sweepExited && (err == nil || errors.As(err, &mainExit) && mainExit.Code == 0) {
+				err = sweepExit
 			}
 		}()
 		if !vm.decoratorsApplied && !vm.applyingDecorators {
@@ -893,7 +905,12 @@ func (vm *VM) Run() (err error) {
 		var exit ExitError
 		if errors.As(loopErr, &exit) {
 			var caught bool
-			if loopErr, caught = vm.unwindForExit(exit); !caught {
+			var cleanupIP int
+			if loopErr, caught, cleanupIP = vm.unwindForExit(exit); cleanupIP >= 0 {
+				vm.runEntryIP = cleanupIP
+				continue
+			}
+			if !caught {
 				return loopErr
 			}
 		}
@@ -1812,6 +1829,7 @@ func (vm *VM) dispatchLoop(instructions []Instruction, inlineExitDepth int) erro
 			if err != nil {
 				return err
 			}
+			vm.exitLine = instruction.Line
 			return ExitError{Code: code}
 		case OpCall:
 			vm.callSiteLine = int(instruction.Line)
@@ -2745,6 +2763,8 @@ func (vm *VM) dispatchLoop(instructions []Instruction, inlineExitDepth int) erro
 			if n := len(vm.defers); n > 0 && len(vm.defers[n-1]) == 0 {
 				vm.defers = vm.defers[:n-1]
 			} else if err := vm.runDefers(*instruction); err != nil {
+				// Restore the emptied slot so unwinding this still-live frame does not consume the caller's defers.
+				vm.defers = vm.defers[:len(vm.defers)+1]
 				return err
 			}
 			// Read out the frame fields we need without copying the whole
@@ -2830,11 +2850,7 @@ func (vm *VM) dispatchLoop(instructions []Instruction, inlineExitDepth int) erro
 			if meta := frame.meta; meta != nil && meta.yieldSpec != nil && !(meta.yieldSpec.kind == vmTypeInt && valueVM.Kind == runtime.VMKindSmallInt) && (!vm.matchVMValueToTypeSpecWith(meta.typeParams, frame.returnCheckBindings(), valueVM, *meta.yieldSpec) || !vm.bindVMCollection(valueVM, *meta.yieldSpec, meta.typeParams, frame.typeBindings)) {
 				return vm.typedFault(*instruction, "TypeError", fmt.Sprintf("%s expects %s yield, got %s", frame.functionName, vm.expandTypeAliases(meta.yieldSpec.raw), vm.descriptiveRuntimeTypeName(valueVM.ToValue())))
 			}
-			select {
-			case frame.generator <- vmGeneratorItem{value: valueVM.ToValue()}:
-			case <-frame.generatorDone:
-				return nil
-			}
+			vm.pushVM(runtime.VMValueBool(!frame.generator.Yield(valueVM.ToValue())))
 		case OpBitAnd, OpBitOr, OpBitXor, OpLShift, OpRShift:
 			nextIP, err := vm.bitwiseInfix(*instruction, ip)
 			if err != nil {
@@ -3763,6 +3779,9 @@ func (vm *VM) throw(instruction Instruction, ip int) (int, error) {
 	if err != nil {
 		return 0, vm.callPropagate(instruction, err)
 	}
+	if marker, ok := value.(exitMarker); ok {
+		return 0, ExitError{Code: marker.code}
+	}
 	errValue, ok := runtime.AsError(value)
 	if !ok {
 		return 0, vm.runtimeError(instruction, "throw expects Error, got %s", value.TypeName())
@@ -3773,9 +3792,13 @@ func (vm *VM) throw(instruction Instruction, ip int) (int, error) {
 }
 
 func (vm *VM) throwRecoverableError(instruction Instruction, ip int, err error) (int, error) {
+	if code, ok := runtime.SysExitCode(err); ok {
+		vm.exitLine = instruction.Line
+		return 0, ExitError{Code: code}
+	}
 	// A vmThrownError carries an original typed throw from another VM; rethrow so catch matches.
 	var thrown vmThrownError
-	if errors.As(err, &thrown) && !thrown.err.IsFatal() {
+	if errors.As(err, &thrown) {
 		captured := vm.withBridgedCallerFrames(err, thrown.err, int(instruction.Line))
 		vm.pendingThrow = &captured
 		return vm.jumpToExceptionHandler(instruction, ip)
@@ -3808,7 +3831,15 @@ func (vm *VM) fatalError(instruction Instruction, format string, args ...any) er
 // conversion failures) catchable on the VM, matching the evaluator.
 func (vm *VM) routeRuntimeFault(loopErr error) (resumeIP int, fatal bool, routeErr error) {
 	value, isFatal := vm.faultToRuntimeError(loopErr)
-	if isFatal || len(vm.exceptionHandlers) == 0 {
+	if isFatal {
+		return 0, true, nil
+	}
+	vm.unwindLine = int32(value.ErrorLine)
+	defer func() { vm.unwindLine = 0 }()
+	if len(vm.exceptionHandlers) == 0 {
+		if err := vm.runUncaughtCleanup(Instruction{}); err != nil {
+			return 0, false, err
+		}
 		return 0, true, nil
 	}
 	vm.pendingThrow = &value
@@ -3880,14 +3911,30 @@ func (vm *VM) withErrorStackTrace(err runtime.Error, line int) runtime.Error {
 	return err
 }
 
-// unwindForExit runs this run's defers frame by frame for sys.exit; caught reports a deferred throw that a live try here can handle.
-func (vm *VM) unwindForExit(exit ExitError) (error, bool) {
-	var result error = exit
-	for len(vm.defers) > vm.runDeferBaseline {
-		derr := vm.runDefers(Instruction{})
-		for len(vm.frames) > 0 && len(vm.frames) >= len(vm.defers) {
+// unwindForExit runs defers frame by frame for sys.exit until a try/finally or with cleanup takes the exit (cleanupIP >= 0); caught reports a deferred throw a live try can handle.
+func (vm *VM) unwindForExit(exit ExitError) (result error, caught bool, cleanupIP int) {
+	vm.unwindLine = vm.exitLine
+	defer func() { vm.unwindLine = 0 }()
+	result = exit
+	deferFloor, frameFloor := vm.runDeferBaseline, 0
+	if vm.runInlineExitDepth >= 0 {
+		// An inline run entered from a deferred action sits on a caller frame whose own slot is already being run.
+		frameFloor = vm.runInlineExitDepth
+		deferFloor = max(deferFloor, frameFloor+1)
+	}
+	for {
+		stop := deferFloor
+		if len(vm.exceptionHandlers) > vm.runHandlerBaseline {
+			stop = max(stop, vm.exceptionHandlers[len(vm.exceptionHandlers)-1].frameDepth+1)
+		}
+		if len(vm.defers) <= stop {
+			break
+		}
+		derr := vm.runUnwindDefers(Instruction{})
+		for len(vm.frames) > frameFloor && len(vm.frames) >= len(vm.defers) {
 			idx := len(vm.frames) - 1
 			slot := &vm.frames[idx]
+			vm.unwindLine = int32(slot.callLine)
 			vm.popLocalsStackFrame(slot)
 			*slot = callFrame{}
 			vm.frames = vm.frames[:idx]
@@ -3904,11 +3951,41 @@ func (vm *VM) unwindForExit(exit ExitError) (error, bool) {
 			vm.exceptionHandlers = vm.exceptionHandlers[:len(vm.exceptionHandlers)-1]
 		}
 		if len(vm.exceptionHandlers) > vm.runHandlerBaseline {
-			return derr, true
+			return derr, true, -1
 		}
 	}
-	return result, false
+	var final ExitError
+	if !errors.As(result, &final) || len(vm.exceptionHandlers) <= vm.runHandlerBaseline {
+		return result, false, -1
+	}
+	handler := vm.exceptionHandlers[len(vm.exceptionHandlers)-1]
+	vm.exceptionHandlers = vm.exceptionHandlers[:len(vm.exceptionHandlers)-1]
+	for len(vm.frames) > handler.frameDepth && len(vm.frames) > frameFloor {
+		idx := len(vm.frames) - 1
+		slot := &vm.frames[idx]
+		vm.unwindLine = int32(slot.callLine)
+		vm.popLocalsStackFrame(slot)
+		*slot = callFrame{}
+		vm.frames = vm.frames[:idx]
+	}
+	vm.pendingThrow = &runtime.Error{Class: "Error", Message: final.Error(), Fatal: true}
+	vm.pendingExit, vm.pendingExitCode = true, final.Code
+	vm.restoreHandlerDepths(handler)
+	return nil, false, handler.handlerIP
 }
+
+// takePendingExit ends a sys.exit's pass through a cleanup handler.
+func (vm *VM) takePendingExit() ExitError {
+	code := vm.pendingExitCode
+	vm.pendingThrow, vm.pendingExit, vm.pendingExitCode = nil, false, 0
+	return ExitError{Code: code}
+}
+
+// exitMarker holds a sys.exit in a finally or with cleanup's saved slot so the cleanup's closing throw resumes the exit.
+type exitMarker struct{ code int }
+
+func (exitMarker) TypeName() string  { return "exit" }
+func (m exitMarker) Inspect() string { return fmt.Sprintf("exit(%d)", m.code) }
 
 func (vm *VM) throwTyped(instruction Instruction, ip int, class, message string) (int, error) {
 	errValue := vm.withErrorStackTrace(runtime.Error{Class: class, Message: message}, int(instruction.Line))
@@ -3920,30 +3997,64 @@ func (vm *VM) rethrow(instruction Instruction, ip int) (int, error) {
 	if vm.pendingThrow == nil {
 		return ip, nil
 	}
+	if vm.pendingExit {
+		return 0, vm.takePendingExit()
+	}
 	return vm.jumpToExceptionHandler(instruction, ip)
 }
 
 func (vm *VM) jumpToExceptionHandler(instruction Instruction, ip int) (int, error) {
+	if !vm.pendingExit && vm.pendingThrow.IsFatal() {
+		// A FatalError skips every catch, finally, with cleanup and deferred call.
+		return 0, vm.uncaughtThrowError(instruction, *vm.pendingThrow)
+	}
 	if len(vm.exceptionHandlers) <= vm.runHandlerBaseline {
-		// Run this run's frames' defers before the uncaught throw propagates out (e.g. across a module boundary, where the caller's worker resumes); runDefers leaves vm.frames for the trace.
-		for len(vm.defers) > vm.runDeferBaseline {
-			if derr := vm.runDefers(instruction); derr != nil {
-				return 0, derr
-			}
+		if derr := vm.runUncaughtCleanup(instruction); derr != nil {
+			return 0, derr
 		}
 		return 0, vm.uncaughtThrowError(instruction, *vm.pendingThrow)
 	}
 	handler := vm.exceptionHandlers[len(vm.exceptionHandlers)-1]
 	vm.exceptionHandlers = vm.exceptionHandlers[:len(vm.exceptionHandlers)-1]
+	track := len(vm.openGenerators) > 0
+	savedLine := vm.unwindLine
+	if track && instruction.Line != 0 {
+		vm.unwindLine = instruction.Line
+	}
 	for len(vm.frames) > handler.frameDepth {
-		if err := vm.runDefers(instruction); err != nil {
+		if err := vm.runUnwindDefers(instruction); err != nil && !vm.adoptCleanupFault(err) {
+			vm.unwindLine = savedLine
 			return 0, err
 		}
 		idx := len(vm.frames) - 1
 		slot := &vm.frames[idx]
+		if track {
+			vm.unwindLine = int32(slot.callLine)
+		}
 		vm.popLocalsStackFrame(slot)
 		*slot = callFrame{}
 		vm.frames = vm.frames[:idx]
+	}
+	vm.restoreHandlerDepths(handler)
+	vm.unwindLine = savedLine
+	return handler.handlerIP - 1, nil
+}
+
+// runUncaughtCleanup runs this run's defers before an uncaught error leaves it; vm.frames stay for the trace.
+func (vm *VM) runUncaughtCleanup(instruction Instruction) error {
+	for len(vm.defers) > vm.runDeferBaseline {
+		if derr := vm.runUnwindDefers(instruction); derr != nil {
+			return derr
+		}
+	}
+	return nil
+}
+
+func (vm *VM) restoreHandlerDepths(handler exceptionHandler) {
+	if len(vm.openGenerators) > 0 {
+		if err := vm.closeOpenGenerators(math.MaxInt, len(vm.exceptionHandlers), 0); err != nil {
+			vm.adoptCleanupFault(err)
+		}
 	}
 	if len(vm.stack) > handler.stackDepth {
 		vm.truncateStack(handler.stackDepth)
@@ -3957,7 +4068,6 @@ func (vm *VM) jumpToExceptionHandler(instruction Instruction, ip int) (int, erro
 	} else {
 		vm.currentFrameBP = 0
 	}
-	return handler.handlerIP - 1, nil
 }
 
 func (vm *VM) catchException(instruction Instruction, ip int) (int, error) {
@@ -3970,6 +4080,13 @@ func (vm *VM) catchException(instruction Instruction, ip int) (int, error) {
 	nextIP := int(instruction.Operands[0])
 	typeIndex := instruction.Operands[1]
 	slot := instruction.Operands[2]
+	if vm.pendingExit && typeIndex < 0 && slot >= 0 {
+		marker := exitMarker{code: vm.takePendingExit().Code}
+		if err := vm.setLocal(slot, marker); err != nil {
+			return 0, vm.callPropagate(instruction, err)
+		}
+		return ip, nil
+	}
 	// Fatal errors are never caught, not even by catch(any); skip this
 	// clause so the pending throw propagates to the top.
 	if vm.pendingThrow.IsFatal() {
@@ -5289,8 +5406,70 @@ func (vm *VM) iterInit(instruction Instruction) error {
 	if err != nil {
 		return err
 	}
+	if iter.generator != nil {
+		vm.openGenerators = append(vm.openGenerators, openGenerator{gen: iter.generator, depth: len(vm.defers), handlers: len(vm.exceptionHandlers), frames: len(vm.frames)})
+	}
 	vm.push(iter)
 	return nil
+}
+
+// openGenerator is a generator a for-in loop is walking; unwinding out of the loop closes it like the evaluator does.
+type openGenerator struct {
+	gen      *runtime.Generator
+	depth    int
+	handlers int
+	frames   int
+}
+
+// closeOpenGenerators closes, innermost first, the loop generators registered at defer depth >= depth or under more than handlers try handlers.
+func (vm *VM) closeOpenGenerators(depth, handlers int, line int32) error {
+	if vm.unwindLine != 0 {
+		line = vm.unwindLine
+	}
+	var result error
+	for len(vm.openGenerators) > 0 {
+		top := vm.openGenerators[len(vm.openGenerators)-1]
+		if top.depth < depth && top.handlers <= handlers {
+			break
+		}
+		vm.openGenerators[len(vm.openGenerators)-1] = openGenerator{}
+		vm.openGenerators = vm.openGenerators[:len(vm.openGenerators)-1]
+		if err := top.gen.Close(); err != nil {
+			result = vm.closeFault(err, top.frames, line)
+		}
+	}
+	return result
+}
+
+// closeFault turns a closed generator's cleanup error into this VM's exit, or a throw traced from the loop's own frame.
+func (vm *VM) closeFault(err error, frames int, line int32) error {
+	if code, ok := runtime.SysExitCode(err); ok {
+		return ExitError{Code: code}
+	}
+	if frames < len(vm.frames) {
+		line = int32(vm.frames[frames].callLine)
+		saved := vm.frames
+		vm.frames = vm.frames[:frames]
+		defer func() { vm.frames = saved }()
+	}
+	return vm.raiseIteratorFault(Instruction{Line: line}, err)
+}
+
+// adoptCleanupFault makes an error or exit raised by cleanup during unwinding the pending throw, as a finally block's would be; false means it is fatal.
+func (vm *VM) adoptCleanupFault(err error) bool {
+	var exit ExitError
+	if errors.As(err, &exit) {
+		vm.pendingThrow = &runtime.Error{Class: "Error", Message: exit.Error(), Fatal: true}
+		vm.pendingExit, vm.pendingExitCode = true, exit.Code
+		return true
+	}
+	value, fatal := vm.faultToRuntimeError(err)
+	if fatal {
+		return false
+	}
+	vm.pendingThrow = &value
+	vm.pendingExit, vm.pendingExitCode = false, 0
+	return true
 }
 
 // iteratorFor turns any iterable value into an iteratorValue. List /
@@ -5333,7 +5512,7 @@ func (vm *VM) userInstanceIterator(instruction Instruction, instance *runtime.In
 		result, err := vm.CallMethod(instance, "__iter", nil)
 		vm.callSiteLine = saved
 		if err != nil {
-			if _, fault := boundaryFaultToError(err); fault {
+			if _, fault := boundaryFaultToError(err); fault || isExitError(err) {
 				return nil, vm.callPropagate(instruction, err)
 			}
 			return nil, vm.runtimeError(instruction, "%s.__iter: %s", instance.Class.Name, err.Error())
@@ -5407,7 +5586,10 @@ func (vm *VM) iterNext(instruction Instruction) (bool, error) {
 		}
 		return true, nil
 	}
+	saved := vm.hofCallLine
+	vm.hofCallLine = int(instruction.Line)
 	next, ok, err := iter.next()
+	vm.hofCallLine = saved
 	if err != nil {
 		return false, vm.raiseIteratorFault(instruction, err)
 	}
@@ -5610,6 +5792,9 @@ func (vm *VM) execDel(instruction Instruction) error {
 				if fault, ok := boundaryFaultToError(err); ok {
 					return vm.uncaughtThrowError(instruction, vm.mergeBoundaryFrames(fault, int(instruction.Line)))
 				}
+				if isExitError(err) {
+					return err
+				}
 				return vm.runtimeError(instruction, "del: destructor: %s", err.Error())
 			}
 		} else if classInfo, ok := vm.classInfo(instance.Class.Name); ok && classInfo.DestructorIndex >= 0 {
@@ -5619,6 +5804,9 @@ func (vm *VM) execDel(instruction Instruction) error {
 			if _, err := vm.CallDestructor(classInfo.DestructorIndex, instance, true); err != nil {
 				if fault, ok := boundaryFaultToError(err); ok {
 					return vm.uncaughtThrowError(instruction, vm.mergeBoundaryFrames(fault, int(instruction.Line)))
+				}
+				if isExitError(err) {
+					return err
 				}
 				return vm.runtimeError(instruction, "del: destructor: %s", err.Error())
 			}
@@ -5652,7 +5840,18 @@ func (vm *VM) iterClose(instruction Instruction) error {
 	if !ok || iter.generator == nil {
 		return nil
 	}
-	iter.generator.Close()
+	for i := len(vm.openGenerators) - 1; i >= 0; i-- {
+		if vm.openGenerators[i].gen == iter.generator {
+			vm.openGenerators = slices.Delete(vm.openGenerators, i, i+1)
+			break
+		}
+	}
+	if err := iter.generator.Close(); err != nil {
+		if code, ok := runtime.SysExitCode(err); ok {
+			return ExitError{Code: code}
+		}
+		return vm.raiseIteratorFault(instruction, err)
+	}
 	return nil
 }
 
@@ -5821,6 +6020,9 @@ func (vm *VM) executeSelect(instruction Instruction, ip int) (int, error) {
 		handles[i] = h
 	}
 	chosen, recvValue, err := native.SelectChannels(handles, kinds, sendValues, hasDefault)
+	if errors.Is(err, runtime.ErrTaskCancelled) {
+		return vm.throwTyped(instruction, ip, "CancelledError", err.Error())
+	}
 	if err != nil {
 		return vm.throwTyped(instruction, ip, "RuntimeError", "select: "+err.Error())
 	}
@@ -6187,7 +6389,12 @@ func (vm *VM) mergeBoundaryFrames(thrown runtime.Error, boundaryLine int) runtim
 	outer, outerTop, linked := vm.snapshotTrace()
 	thrown.CallerLinked = linked
 	if len(outer) > 0 {
-		outer[0].CallLine = boundaryLine
+		if len(thrown.TraceFrames) > 0 {
+			outer[0].CallLine = boundaryLine
+		} else if thrown.ErrorLine == 0 {
+			// Raised entering a frameless run: the boundary call is where it failed.
+			thrown.ErrorLine = boundaryLine
+		}
 		thrown.TraceFrames = append(append([]runtime.StackFrame{}, thrown.TraceFrames...), outer...)
 		thrown.TopLevelLine = outerTop
 	} else if thrown.TopLevelLine == 0 {
@@ -6198,6 +6405,9 @@ func (vm *VM) mergeBoundaryFrames(thrown runtime.Error, boundaryLine int) runtim
 
 // wrapDeferError re-raises a deferred call's typed throw or runtime fault with its clean message (catch class and trace survive); only a non-fault Go error gets the deferred-context wrap.
 func (vm *VM) wrapDeferError(instruction Instruction, deferLine int, err error, format string, args ...any) error {
+	if code, ok := runtime.SysExitCode(err); ok {
+		return ExitError{Code: code}
+	}
 	if fault, ok := boundaryFaultToError(err); ok {
 		return vm.uncaughtThrowError(instruction, vm.mergeBoundaryFrames(fault, deferLine))
 	}
@@ -6250,6 +6460,9 @@ func (vm *VM) constructDeferred(instruction Instruction, action deferredAction, 
 
 // deferNativeError raises a deferred native call's failure with its classified error type, as the same call made directly would.
 func (vm *VM) deferNativeError(instruction Instruction, deferLine int, err error) error {
+	if code, ok := runtime.SysExitCode(err); ok {
+		return ExitError{Code: code}
+	}
 	if fault, ok := boundaryFaultToError(err); ok {
 		return vm.uncaughtThrowError(instruction, vm.mergeBoundaryFrames(fault, deferLine))
 	}
@@ -6276,24 +6489,55 @@ func (vm *VM) stitchHofCallbackError(err error) error {
 }
 
 func (vm *VM) runDefers(instruction Instruction) error {
+	return vm.runFrameDefers(instruction, false)
+}
+
+// runUnwindDefers runs the top frame's defers while an error or exit leaves it; their own errors yield to it.
+func (vm *VM) runUnwindDefers(instruction Instruction) error {
+	return vm.runFrameDefers(instruction, true)
+}
+
+// runFrameDefers runs every deferred action; a sys.exit outranks errors, otherwise the first error wins.
+func (vm *VM) runFrameDefers(instruction Instruction, unwinding bool) error {
 	if len(vm.defers) == 0 {
 		return nil
 	}
 	current := len(vm.defers) - 1
-	actions := vm.defers[current]
-	defer clear(actions)
-	vm.defers = vm.defers[:current]
-	var exit error
-	for i := len(actions) - 1; i >= 0; i-- {
-		if err := vm.runDeferredAction(instruction, actions[i]); err != nil {
-			// A deferred sys.exit still lets the remaining defers run; a later exit or error replaces it.
+	var exit, first error
+	if len(vm.openGenerators) > 0 {
+		if err := vm.closeOpenGenerators(current+1, math.MaxInt, instruction.Line); err != nil {
 			var ex ExitError
 			if errors.As(err, &ex) {
 				exit = err
-				continue
+			} else {
+				first = err
 			}
+		}
+	}
+	actions := vm.defers[current]
+	defer clear(actions)
+	// A call made by a deferred action re-extends vm.defers over this slot; it must not see these actions again.
+	vm.defers[current] = actions[:0]
+	vm.defers = vm.defers[:current]
+	for i := len(actions) - 1; i >= 0; i-- {
+		err := vm.runDeferredAction(instruction, actions[i])
+		if err == nil {
+			continue
+		}
+		var ex ExitError
+		if errors.As(err, &ex) {
+			exit, first = err, nil
+			continue
+		}
+		if _, fatal := vm.faultToRuntimeError(err); fatal {
 			return err
 		}
+		if first == nil && exit == nil && !unwinding {
+			first = err
+		}
+	}
+	if first != nil {
+		return first
 	}
 	return exit
 }
@@ -6506,7 +6750,14 @@ func (vm *VM) runDeferredAction(instruction Instruction, action deferredAction) 
 			}
 			args = reordered
 		}
-		if _, err := vm.callCallable(action.value, args); err != nil {
+		savedHofLine := vm.hofCallLine
+		vm.hofCallLine = action.line
+		_, err := vm.callCallable(action.value, args)
+		vm.hofCallLine = savedHofLine
+		if err != nil {
+			if fault, ok := boundaryFaultToError(err); ok {
+				return vm.uncaughtThrowError(instruction, fault)
+			}
 			return vm.wrapDeferError(instruction, action.line, err, "deferred callable call: %v", err)
 		}
 	default:
@@ -7324,7 +7575,7 @@ type decoratedSpan struct {
 
 // linkedSnapshot appends each suspended host's frames; any broken link leaves only this VM's own frames for the boundary merge to finish.
 func (vm *VM) linkedSnapshot(own []runtime.StackFrame, ownTop int) ([]runtime.StackFrame, int, bool) {
-	frames, top := own, ownTop
+	frames, top := append([]runtime.StackFrame(nil), own...), ownTop
 	var spans []decoratedSpan
 	for cur, hops := vm, 0; ; hops++ {
 		host := cur.traceHost
@@ -7347,7 +7598,7 @@ func (vm *VM) linkedSnapshot(own []runtime.StackFrame, ownTop int) ([]runtime.St
 			if slices.ContainsFunc(outer, func(f runtime.StackFrame) bool { return f.CallLine == 0 }) {
 				return own, ownTop, false
 			}
-			frames, top = append(frames[:len(frames):len(frames)], outer...), outerTop
+			frames, top = append(frames, outer...), outerTop
 		}
 		cur = host
 	}
@@ -7511,10 +7762,10 @@ func (vm *VM) uncaughtThrowError(instruction Instruction, thrown runtime.Error) 
 		Class:        thrown.Class,
 		Message:      thrown.Message,
 		ErrorLine:    errorLine,
-		Frames:       runtime.CollapseFrames(frames),
+		Frames:       slices.Clone(frames),
 		TopLevelLine: topLevel,
 	}
-	return &wrappedError{prefix: u.Render(), inner: vmThrownError{err: thrown}}
+	return &wrappedError{uncaught: u, inner: vmThrownError{err: thrown}}
 }
 
 // bridgedCallError marks an error returned through the stateful-native bridge, whose callbacks run in their own VM call and capture only their own frames.
@@ -7554,11 +7805,22 @@ func (vm *VM) withBridgedCallerFrames(err error, thrown runtime.Error, callLine 
 // inner vmThrownError via errors.As while still seeing the formatted
 // runtime-error stack trace via Error().
 type wrappedError struct {
-	prefix string
-	inner  error
+	prefix   string
+	uncaught *runtime.UncaughtError
+	render   sync.Once
+	inner    error
 }
 
-func (e *wrappedError) Error() string { return e.prefix }
+// Error renders lazily: nested callback boundaries rewrap the same throw once per level.
+func (e *wrappedError) Error() string {
+	e.render.Do(func() {
+		if e.uncaught != nil {
+			e.uncaught.Frames = runtime.CollapseFrames(e.uncaught.Frames)
+			e.prefix = e.uncaught.Render()
+		}
+	})
+	return e.prefix
+}
 func (e *wrappedError) Unwrap() error { return e.inner }
 
 // boundaryErrorLine stamps a Fast-path worker's zero-frame, zero-line error to the call site so the merged trace's innermost frame still shows a line.

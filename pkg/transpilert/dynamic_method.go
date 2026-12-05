@@ -569,16 +569,26 @@ func listMethod(l AnyList, name string, args []any) any {
 		if len(xs) == 0 {
 			return nil
 		}
-		sum, hasFloat, floatSum := sumByAccumulate(xs, fn, name)
-		count := int64(len(xs))
-		if hasFloat {
-			return floatSum / float64(count)
+		sum := new(big.Rat)
+		for _, el := range xs {
+			key := fn(el)
+			switch k := key.(type) {
+			case float64:
+				if math.IsNaN(k) || math.IsInf(k, 0) {
+					panic(NewError("ValueError", "list.averageBy: selector returned "+strconv.FormatFloat(k, 'g', -1, 64)+", which has no decimal value"))
+				}
+				sum.Add(sum, FloatToDecimal(k))
+			case *big.Rat:
+				sum.Add(sum, k)
+			default:
+				r, ok := numericRatNoFloat(key)
+				if !ok {
+					panic(NewError("RuntimeError", "list.averageBy: selector must return a number, got "+gbTypeName(key)))
+				}
+				sum.Add(sum, r)
+			}
 		}
-		avg := new(big.Rat).Quo(sum, new(big.Rat).SetInt64(count))
-		if avg.IsInt() {
-			return FromBig(new(big.Int).Set(avg.Num()))
-		}
-		return avg
+		return sum.Quo(sum, new(big.Rat).SetInt64(int64(len(xs))))
 	case "uniqueBy":
 		return NewList(listUniqueBy(xs, hofKeyFn(name, args)))
 	case "takeWhile", "dropWhile", "indexBy", "scan",

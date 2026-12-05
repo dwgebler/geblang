@@ -91,6 +91,9 @@ type Loader struct {
 
 	// records holds one *moduleRecord per canonical module; reads are lock-free, loads serialize on loadLock.
 	records sync.Map
+	// loadOrder lists source modules as they start loading, for reflect.classes().
+	loadOrderMu sync.Mutex
+	loadOrder   []string
 	// sortedModules caches the record keys in order for bare-name class lookup; modulesGen invalidates it.
 	sortedModules atomic.Pointer[sortedModuleNames]
 	modulesGen    atomic.Uint64
@@ -299,6 +302,9 @@ func (l *Loader) loadLocked(canonical string, alias string) (*runtime.Module, er
 	}
 	l.loading[path] = true
 	defer delete(l.loading, path)
+	l.loadOrderMu.Lock()
+	l.loadOrder = append(l.loadOrder, canonical)
+	l.loadOrderMu.Unlock()
 
 	source, err := os.ReadFile(path)
 	if err != nil {
@@ -1023,6 +1029,9 @@ func (l *Loader) CallParentInModule(module string, className string, methodName 
 	if class, ok := l.nativeClassFor(module, className); ok {
 		methods := class.Methods[strings.ToLower(methodName)]
 		if methodName == className {
+			if len(class.Constructors) == 0 {
+				return runtime.Null{}, nativeParentWithoutConstructor(className, len(args))
+			}
 			methods = class.Constructors
 		}
 		if len(methods) == 1 && methods[0].Native != nil {
@@ -1064,6 +1073,9 @@ func (l *Loader) CallModuleOverloadedSpread(module string, indices []int64, name
 
 func (l *Loader) CallParentInModuleNamed(module string, className string, methodName string, instance *runtime.Instance, args []runtime.Value, names []string, caller *bytecode.VM) (runtime.Value, error) {
 	if class, ok := l.nativeClassFor(module, className); ok {
+		if methodName == className && len(class.Constructors) == 0 {
+			return runtime.Null{}, nativeParentWithoutConstructor(className, len(args))
+		}
 		if len(class.Methods[strings.ToLower(methodName)]) == 0 && methodName != className && instance != nil && instance.Class != nil {
 			return nil, &runtime.MethodNotFoundError{Class: instance.Class.Name, Method: methodName}
 		}
@@ -1084,11 +1096,24 @@ func (l *Loader) CallParentInModuleNamed(module string, className string, method
 	return caller.OwnBridgedValue(result), err
 }
 
+// nativeParentWithoutConstructor makes parent() on a constructorless native class a no-op, as the evaluator does.
+func nativeParentWithoutConstructor(className string, argc int) error {
+	if argc != 0 {
+		return fmt.Errorf("%s constructor expects no arguments", className)
+	}
+	return nil
+}
+
 // CallInheritedConstructorInModule runs the zero-argument constructor a class inherits, on its home module's worker.
 func (l *Loader) CallInheritedConstructorInModule(module string, className string, instance *runtime.Instance, caller *bytecode.VM) error {
-	if class, ok := l.nativeClassFor(module, className); ok && len(class.Constructors) == 1 && class.Constructors[0].Native != nil {
-		_, err := class.Constructors[0].Native(instance, nil)
-		return err
+	if class, ok := l.nativeClassFor(module, className); ok {
+		if len(class.Constructors) == 1 && class.Constructors[0].Native != nil {
+			_, err := class.Constructors[0].Native(instance, nil)
+			return err
+		}
+		if len(class.Constructors) == 0 {
+			return nil
+		}
 	}
 	chunk, ok := l.chunkValue(module)
 	if !ok {
@@ -1645,13 +1670,16 @@ func (l *Loader) ListAllClasses() []runtime.Value {
 			out = append(out, bytecode.BuildBytecodeClass(chunk, classInfo, int64(i), module))
 		}
 	}
-	l.records.Range(func(k, v any) bool {
-		appendChunkClasses(k.(string), v.(*moduleRecord).chunk)
-		return true
-	})
-	// Entry chunk too, so reflect.classes() from an imported module sees it.
 	if l.hasMainChunk {
 		appendChunkClasses("", l.mainChunk)
+	}
+	l.loadOrderMu.Lock()
+	order := append([]string(nil), l.loadOrder...)
+	l.loadOrderMu.Unlock()
+	for _, module := range order {
+		if v, ok := l.records.Load(module); ok {
+			appendChunkClasses(module, v.(*moduleRecord).chunk)
+		}
 	}
 	return out
 }

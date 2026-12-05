@@ -10,7 +10,7 @@ import (
 // reflect.location(class).module must report the declaring module's
 // canonical name identically on both backends ("" for the root program).
 func TestReflectLocationParity(t *testing.T) {
-	bin := buildCMBinary(t)
+	bin := buildGeblangBinary(t, false)
 	dir := t.TempDir()
 
 	os.WriteFile(filepath.Join(dir, "mymod.gb"), []byte(
@@ -48,7 +48,7 @@ func TestReflectLocationParity(t *testing.T) {
 // type) on both backends. The evaluator previously returned null for the
 // bare-name lookup because it had no cross-module function registry.
 func TestReflectFunctionCrossModuleParity(t *testing.T) {
-	bin := buildCMBinary(t)
+	bin := buildGeblangBinary(t, false)
 	dir := t.TempDir()
 
 	os.WriteFile(filepath.Join(dir, "mymod.gb"), []byte(
@@ -80,7 +80,7 @@ func TestReflectFunctionCrossModuleParity(t *testing.T) {
 // global-function registry: reflect.function("inner") is null on both
 // backends. Only top-level function declarations are reflectable by bare name.
 func TestReflectNestedFunctionNotGlobal(t *testing.T) {
-	bin := buildCMBinary(t)
+	bin := buildGeblangBinary(t, false)
 	dir := t.TempDir()
 
 	mainPath := filepath.Join(dir, "main.gb")
@@ -109,7 +109,7 @@ func TestReflectNestedFunctionNotGlobal(t *testing.T) {
 // The VM previously returned null because its module-export class value
 // carried no location fields.
 func TestReflectQualifiedClassLocationParity(t *testing.T) {
-	bin := buildCMBinary(t)
+	bin := buildGeblangBinary(t, false)
 	dir := t.TempDir()
 
 	os.WriteFile(filepath.Join(dir, "mymod.gb"), []byte(

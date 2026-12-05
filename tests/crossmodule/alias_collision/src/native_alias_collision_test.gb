@@ -1,0 +1,42 @@
+/**
+ * @title A native module alias next to a same-named source module
+ * @summary `import store as kv;` with `import alias_collision.store as store;`
+ * keeps `kv.Store` as the native store class, in the importer and inside the
+ * imported module; `from store import Store` does too.
+ */
+import test;
+import store as kv;
+import alias_collision.store as store;
+from store import Store as NativeStore;
+
+class AppStore extends store.Store {
+}
+
+class NativeAliasCollisionTest extends test.Test {
+    @test
+    func aliasedNativeClassKeepsItsMethods(): void {
+        let s = kv.Store();
+        s.set("a", 1);
+        this.assertEquals(1, s.get("a"));
+        this.assertEquals(1, s.len());
+        s.delete("a");
+        this.assertEquals(0, s.len());
+    }
+
+    @test
+    func fromImportedNativeClassKeepsItsMethods(): void {
+        let s = NativeStore();
+        s.set("b", 2);
+        this.assertEquals(2, s.get("b"));
+    }
+
+    @test
+    func sameNamedSourceModuleStillResolves(): void {
+        let own = store.Store();
+        own.put("c", 3);
+        this.assertEquals(1, own.size());
+        let sub = AppStore();
+        sub.put("d", 4);
+        this.assertEquals(1, sub.size());
+    }
+}

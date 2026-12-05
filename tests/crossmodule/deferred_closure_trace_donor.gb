@@ -1,0 +1,24 @@
+module deferred_closure_trace_donor;
+
+export func fail(): void {
+    throw ValueError("donor");
+}
+
+export class Box {
+    func boom(): void {
+        throw ValueError("box");
+    }
+}
+
+export func deferClosure(): void {
+    defer (func(): void { throw ValueError("donor closure"); })();
+}
+
+func passThrough(callable f): callable {
+    return f;
+}
+
+@passThrough
+export func decorated(): void {
+    throw ValueError("decorated");
+}

@@ -1,0 +1,146 @@
+/**
+ * @title Deep copies keep immutability
+ * @summary clone.deep and deepCopy() of an @immutable instance stay frozen,
+ * set-once fields stay locked, and other fields stay writable.
+ */
+import test;
+import clone;
+import freeze;
+import store;
+import clone_immutable_donor as donor;
+
+@immutable
+class Point {
+    int x;
+    int y;
+    func Point(int x, int y) {
+        this.x = x;
+        this.y = y;
+    }
+}
+
+class Point3 extends Point {
+    int z;
+    func Point3(int x, int y, int z) {
+        parent(x, y);
+        this.z = z;
+    }
+}
+
+class Account {
+    @immutable string id;
+    string owner;
+    func Account(string id, string owner) {
+        this.id = id;
+        this.owner = owner;
+    }
+}
+
+class Savings extends Account {
+    @immutable string branch;
+    int rate;
+    func Savings(string id, string owner) {
+        parent(id, owner);
+        this.branch = "main";
+        this.rate = 1;
+    }
+}
+
+class LocalPoint extends donor.Point {
+    int z;
+    func LocalPoint(int x, int y, int z) {
+        parent(x, y);
+        this.z = z;
+    }
+}
+
+class LocalAccount extends donor.Account {
+    func LocalAccount(string id, string owner) {
+        parent(id, owner);
+    }
+}
+
+class Counter {
+    int n;
+    func Counter() {
+        this.n = 0;
+    }
+}
+
+class CloneImmutableTest extends test.Test {
+    @test
+    func wholeClassStaysFrozen(): void {
+        let p = clone.deep(Point(1, 2));
+        this.assertTrue(freeze.isFrozen(p));
+        this.assertEquals(3, p.x + p.y);
+        this.assertThrowsOf(func(): void { p.x = 5; }, ImmutableError);
+    }
+
+    @test
+    func subclassOwnAndInheritedFieldsStayFrozen(): void {
+        let p = clone.deep(Point3(1, 2, 3));
+        this.assertThrowsOf(func(): void { p.z = 5; }, ImmutableError);
+        this.assertThrowsOf(func(): void { p.x = 5; }, ImmutableError);
+    }
+
+    @test
+    func setOnceFieldsStayLocked(): void {
+        let a = clone.deep(Account("a1", "Ada"));
+        a.owner = "Bob";
+        this.assertEquals("Bob", a.owner);
+        this.assertThrowsOf(func(): void { a.id = "a2"; }, ImmutableError);
+        let s = clone.deep(Savings("s1", "Sam"));
+        s.rate = 2;
+        this.assertThrowsOf(func(): void { s.id = "s2"; }, ImmutableError);
+        this.assertThrowsOf(func(): void { s.branch = "east"; }, ImmutableError);
+    }
+
+    @test
+    func crossModuleClassesKeepImmutability(): void {
+        let p = clone.deep(donor.Point(1, 2));
+        this.assertThrowsOf(func(): void { p.x = 5; }, ImmutableError);
+        let lp = clone.deep(LocalPoint(1, 2, 3));
+        this.assertThrowsOf(func(): void { lp.z = 5; }, ImmutableError);
+        this.assertThrowsOf(func(): void { lp.y = 5; }, ImmutableError);
+        let a = clone.deep(LocalAccount("l1", "Lee"));
+        a.owner = "Lou";
+        this.assertThrowsOf(func(): void { a.id = "l2"; }, ImmutableError);
+    }
+
+    @test
+    func nestedCopiesKeepImmutability(): void {
+        let xs = [Point(1, 1)].deepCopy();
+        this.assertThrowsOf(func(): void { xs[0].x = 5; }, ImmutableError);
+        let d = {"p": Point(1, 1)}.deepCopy();
+        this.assertThrowsOf(func(): void { d["p"].x = 5; }, ImmutableError);
+    }
+
+    @test
+    func storeSnapshotsKeepImmutability(): void {
+        let s = store.Store();
+        s.set("p", Point(1, 1));
+        this.assertThrowsOf(func(): void { s.get("p").x = 5; }, ImmutableError);
+        s.set("a", Account("a1", "Ada"));
+        let a = s.get("a");
+        a.owner = "Bob";
+        this.assertThrowsOf(func(): void { a.id = "x"; }, ImmutableError);
+    }
+
+    @test
+    func mutableInstancesStayMutable(): void {
+        let original = Counter();
+        let c = clone.deep(original);
+        c.n = 5;
+        this.assertEquals(0, original.n);
+        this.assertEquals(5, c.n);
+        this.assertFalse(freeze.isFrozen(c));
+    }
+
+    @test
+    func frozenCollectionsStillCopyUnfrozen(): void {
+        let xs = freeze.shallow([1, 2]);
+        this.assertFalse(freeze.isFrozen(clone.deep(xs)));
+        this.assertFalse(freeze.isFrozen(xs.deepCopy()));
+        this.assertFalse(freeze.isFrozen(xs.copy()));
+    }
+}

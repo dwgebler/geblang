@@ -143,6 +143,11 @@ func (w *cancellableWaitGroup) wait() error {
 	case <-cancel:
 		return runtime.ErrTaskCancelled
 	case <-done:
-		return nil
+		select {
+		case <-cancel:
+			return runtime.ErrTaskCancelled
+		default:
+			return nil
+		}
 	}
 }

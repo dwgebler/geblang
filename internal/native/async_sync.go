@@ -175,8 +175,16 @@ func registerAsyncSyncSemaphore(r *Registry) {
 			<-ch
 			return runtime.Null{}, nil
 		}
+		if current.Cancelled() {
+			return nil, runtime.ErrTaskCancelled
+		}
 		select {
 		case <-ch:
+			// Cancellation wins a tie with a released permit, as it does for the locks.
+			if current.Cancelled() {
+				ch <- struct{}{}
+				return nil, runtime.ErrTaskCancelled
+			}
 			return runtime.Null{}, nil
 		case <-current.CancelChan():
 			return nil, runtime.ErrTaskCancelled

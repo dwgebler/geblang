@@ -25,6 +25,10 @@ func normalizeTestError(err error, topLevelLine int) error {
 	if err == nil {
 		return nil
 	}
+	var exit ExitError
+	if errors.As(err, &exit) {
+		return runtime.TestExitError{Code: exit.Code}
+	}
 	if fault, ok := boundaryFaultToError(err); ok {
 		if fault.TopLevelLine == 0 {
 			fault.TopLevelLine = topLevelLine
@@ -32,6 +36,17 @@ func normalizeTestError(err error, topLevelLine int) error {
 		return cleanTestError{err: fault}
 	}
 	return err
+}
+
+// testConstructorFailure is the failure every affected test reports when a test class cannot be constructed, or nil.
+func testConstructorFailure(err error, topLevelLine int) error {
+	if err == nil {
+		return nil
+	}
+	if exit := runtime.TestConstructorExit(err); exit != nil {
+		return exit
+	}
+	return fmt.Errorf("constructor: %w", normalizeTestError(err, topLevelLine))
 }
 
 // testFailureWithTrace mirrors the evaluator's failureWithTrace: clean message plus the thrown error's full frame trace.
@@ -112,9 +127,12 @@ func (vm *VM) assertThrowsOfImpl(args []runtime.Value) (runtime.Value, error) {
 	if err == nil {
 		return nil, runtime.AssertionFailure("expected callable to throw %s, but it returned normally", expectedClass)
 	}
+	if isExitError(err) {
+		return nil, err
+	}
 	actualClass := extractThrownErrorClass(err)
 	text := thrownErrorText(err)
-	if !vm.errorTypeMatchesClass(actualClass, expectedClass) {
+	if !vm.thrownErrorMatchesClass(err, actualClass, expectedClass) {
 		return nil, runtime.AssertionFailure("expected %s, got %s", expectedClass, text)
 	}
 	if expectedSub != "" && !strings.Contains(text, expectedSub) {
@@ -123,10 +141,18 @@ func (vm *VM) assertThrowsOfImpl(args []runtime.Value) (runtime.Value, error) {
 	return runtime.Null{}, nil
 }
 
+// isExitError keeps sys.exit from counting as the expected throw.
+func isExitError(err error) bool {
+	_, ok := runtime.SysExitCode(err)
+	return ok
+}
+
 func classNameFromArgValue(v runtime.Value) (string, error) {
 	switch x := v.(type) {
 	case runtime.String:
 		return x.Value, nil
+	case *runtime.Class:
+		return x.Name, nil
 	case runtime.BytecodeClass:
 		return x.Name, nil
 	}
@@ -173,6 +199,21 @@ func (vm *VM) errorTypeMatchesClass(actual, target string) bool {
 	return false
 }
 
+// thrownErrorMatchesClass also consults the thrown error's parent chain, which covers classes declared in other modules.
+func (vm *VM) thrownErrorMatchesClass(err error, actual, target string) bool {
+	if vm.errorTypeMatchesClass(actual, target) {
+		return true
+	}
+	if thrown, ok := boundaryFaultToError(err); ok {
+		for _, parent := range thrown.Parents {
+			if parent == target || parent[strings.LastIndexByte(parent, '.')+1:] == target {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 func (vm *VM) lookupErrorParent(class string) (string, bool) {
 	for _, c := range vm.chunk.Classes {
 		if c.Name == class {
@@ -206,6 +247,9 @@ func (vm *VM) assertThrowsImpl(args []runtime.Value) (runtime.Value, error) {
 	_, err := vm.callCallable(args[0], nil)
 	if err == nil {
 		return nil, runtime.AssertionFailure("expected callable to throw, but it returned normally")
+	}
+	if isExitError(err) {
+		return nil, err
 	}
 	if text := thrownErrorText(err); expectedSub != "" && !strings.Contains(text, expectedSub) {
 		return nil, runtime.AssertionFailure("expected error containing %q, got %q", expectedSub, text)
@@ -398,16 +442,14 @@ func (vm *VM) RunTestClassAt(classIndex int64, tagFilter []string, methodFilter 
 	collectMethods(vm.chunk, classInfo)
 
 	instanceValue, err := vm.ConstructClass(classIndex, nil)
-	if err != nil {
-		return nil, err
-	}
 	instance, ok := instanceValue.(*runtime.Instance)
-	if !ok {
-		return nil, fmt.Errorf("ConstructClass did not return an instance")
+	if err == nil && !ok {
+		err = fmt.Errorf("ConstructClass did not return an instance")
 	}
+	constructFailure := testConstructorFailure(err, topLevelLine)
 
 	hasMethod := func(name string) bool {
-		return vm.HasInstanceMethod(instance, name)
+		return instance != nil && vm.HasInstanceMethod(instance, name)
 	}
 	// Enter test methods directly on this VM (not a runWrapper callVM) so they observe normal top-level state: async functions used as values wrap in a Task (the wrapper VM forces syncMode), and test.mock patches on this VM's registry are visible to the body.
 	callHook := func(target *runtime.Instance, name string) error {
@@ -440,6 +482,7 @@ func (vm *VM) RunTestClassAt(classIndex int64, tagFilter []string, methodFilter 
 	skipped := int64(0)
 	failures := []runtime.Value{}
 	tests := []runtime.Value{}
+	lastPassed, lastPassedName := -1, ""
 
 	buildTestEntry := func(name string, ok bool, message string) runtime.Value {
 		entries := map[string]runtime.DictEntry{}
@@ -468,7 +511,15 @@ func (vm *VM) RunTestClassAt(classIndex int64, tagFilter []string, methodFilter 
 	}
 
 	setupFailed := false
-	if hasMethod("setupClass") {
+	if constructFailure != nil {
+		setupFailed = true
+		failed = int64(len(testMethods))
+		for _, m := range testMethods {
+			total++
+			failures = append(failures, runtime.String{Value: m.displayName + ": " + testFailureWithTrace(constructFailure)})
+			tests = append(tests, buildTestEntry(m.displayName, false, constructFailure.Error()))
+		}
+	} else if hasMethod("setupClass") {
 		if err := callHook(instance, "setupClass"); err != nil {
 			err = normalizeTestError(err, topLevelLine)
 			setupFailed = true
@@ -498,7 +549,7 @@ func (vm *VM) RunTestClassAt(classIndex int64, tagFilter []string, methodFilter 
 				if constructErr == nil {
 					constructErr = fmt.Errorf("ConstructClass did not return an instance")
 				}
-				bodyErr = fmt.Errorf("constructor: %w", constructErr)
+				bodyErr = testConstructorFailure(constructErr, topLevelLine)
 			} else {
 				if hasMethod("setup") {
 					bodyErr = callHook(testInstance, "setup")
@@ -535,6 +586,7 @@ func (vm *VM) RunTestClassAt(classIndex int64, tagFilter []string, methodFilter 
 				tests = append(tests, buildTestEntry(m.displayName, false, testErr.Error()))
 			} else {
 				passed++
+				lastPassed, lastPassedName = len(tests), m.displayName
 				tests = append(tests, buildTestEntry(m.displayName, true, ""))
 			}
 		}
@@ -545,11 +597,13 @@ func (vm *VM) RunTestClassAt(classIndex int64, tagFilter []string, methodFilter 
 			err = normalizeTestError(err, topLevelLine)
 			failed++
 			failures = append(failures, runtime.String{Value: "teardownClass: " + err.Error()})
-			if passed > 0 {
+			// The failure takes the place of the last passing test so every format reports the same counts.
+			if lastPassed >= 0 {
 				passed--
-			}
-			if total == 0 {
-				total = 1
+				tests[lastPassed] = buildTestEntry(lastPassedName, false, "teardownClass: "+err.Error())
+			} else {
+				total++
+				tests = append(tests, buildTestEntry("teardownClass", false, err.Error()))
 			}
 		}
 	}

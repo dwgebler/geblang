@@ -360,7 +360,7 @@ func (c *Compiler) compileExpressionInner(expr ast.Expression) error {
 				c.emitConstant(runtime.Type{Name: strings.ToLower(expr.Value)}, expr.Token.Line, expr.Token.Column)
 				return nil
 			}
-			return fmt.Errorf("unknown bytecode name %s", expr.Value)
+			return c.unknownNameError(expr.Value)
 		}
 		if resolved.kind == "local" {
 			c.emitAt(OpGetLocal, expr.Token.Line, expr.Token.Column, resolved.slot)
@@ -1879,9 +1879,12 @@ func (c *Compiler) compileFunctionLiteralAt(expr *ast.FunctionLiteral, reserved 
 	fn.DefaultConstants = defaultConstants
 	fn.UpvalueCount = upvalueCount
 	fn.Variadic = len(expr.Parameters) > 0 && expr.Parameters[len(expr.Parameters)-1].Variadic
-	fn.Async = expr.Async
 	fn.IsGenerator = ast.BlockContainsYield(expr.Body)
+	// An async function containing yield is a generator, not a task.
+	fn.Async = expr.Async && !fn.IsGenerator
 
+	c.literalDepth++
+	defer func() { c.literalDepth-- }()
 	c.inFunc++
 	c.returnTypes = append(c.returnTypes, fn.ReturnType)
 	c.yieldTypes = append(c.yieldTypes, c.yieldTypeFor(expr.ReturnType))
@@ -2793,7 +2796,7 @@ func (c *Compiler) compileAssignmentExpression(expr *ast.AssignmentExpression) e
 	case *ast.Identifier:
 		resolved, ok := c.resolveName(left.Value)
 		if !ok {
-			return fmt.Errorf("unknown bytecode name %s", left.Value)
+			return c.unknownNameError(left.Value)
 		}
 		if arg, ok := selfListPushAssignment(left.Value, expr.Value); ok {
 			if err := c.compileExpression(arg); err != nil {
@@ -3483,6 +3486,10 @@ func (c *Compiler) staticFunctionParamAssignable(function FunctionInfo, target s
 }
 
 func (c *Compiler) staticFunctionReturnAssignable(function FunctionInfo, expected string) bool {
+	// No return annotation: the result is dynamic and checked where it lands.
+	if function.ReturnCheckType == "" {
+		return true
+	}
 	// Async annotations describe the awaited value; the call itself produces a Task.
 	if function.Async && !function.IsGenerator && c.staticTypeAssignable(expected, "Task") {
 		return true

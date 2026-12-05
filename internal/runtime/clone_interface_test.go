@@ -30,9 +30,12 @@ func TestCloneInterfaceCopiesEveryField(t *testing.T) {
 			t.Fatalf("fixture leaves Interface.%s unset; set it so the clone check covers it", original.Type().Field(i).Name)
 		}
 	}
-	cloned, ok := CloneValue(iface).(*Interface)
-	if !ok || cloned == iface {
-		t.Fatalf("CloneValue returned %#v", cloned)
+	if CloneValue(iface) != Value(iface) || CloneSnapshot(iface) != Value(iface) {
+		t.Fatal("value clones must keep interface identity")
+	}
+	cloned := newCloneState().cloneInterface(iface)
+	if cloned == iface {
+		t.Fatal("isolation clone shared the interface")
 	}
 	copied := reflect.ValueOf(cloned).Elem()
 	for i := 0; i < copied.NumField(); i++ {

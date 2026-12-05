@@ -8,10 +8,7 @@ import (
 )
 
 func TestLocaleSourceCacheAndBuiltBinary(t *testing.T) {
-	bin := filepath.Join(t.TempDir(), "geblang")
-	if output, err := exec.Command("go", "build", "-o", bin, ".").CombinedOutput(); err != nil {
-		t.Fatalf("build geblang: %v\n%s", err, output)
-	}
+	bin := buildGeblangBinary(t, false)
 	project := t.TempDir()
 	write := func(name, content string) {
 		if err := os.WriteFile(filepath.Join(project, name), []byte(content), 0o644); err != nil {

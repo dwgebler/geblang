@@ -1726,57 +1726,9 @@ func (e *Evaluator) evalMethodCall(receiver runtime.Value, name string, args []r
 			if len(args) != 1 {
 				return nil, fmt.Errorf("list.averageBy expects one argument (function)")
 			}
-			if len(value.Elements) == 0 {
-				return runtime.Null{}, nil
-			}
-			sum := new(big.Rat)
-			hasFloat := false
-			var floatSum float64
-			for _, el := range value.Elements {
-				key, err := e.callValue(args[0], []runtime.Value{el})
-				if err != nil {
-					return nil, err
-				}
-				switch k := key.(type) {
-				case runtime.SmallInt:
-					if hasFloat {
-						floatSum += float64(k.Value)
-					} else {
-						sum.Add(sum, new(big.Rat).SetInt64(k.Value))
-					}
-				case runtime.Int:
-					if hasFloat {
-						f, _ := new(big.Float).SetInt(k.Value).Float64()
-						floatSum += f
-					} else {
-						sum.Add(sum, new(big.Rat).SetInt(k.Value))
-					}
-				case runtime.Decimal:
-					if hasFloat {
-						f, _ := k.Value.Float64()
-						floatSum += f
-					} else {
-						sum.Add(sum, k.Value)
-					}
-				case runtime.Float:
-					if !hasFloat {
-						floatSum, _ = sum.Float64()
-						hasFloat = true
-					}
-					floatSum += k.Value
-				default:
-					return nil, fmt.Errorf("list.averageBy: selector must return a number, got %s", key.TypeName())
-				}
-			}
-			count := int64(len(value.Elements))
-			if hasFloat {
-				return runtime.Float{Value: floatSum / float64(count)}, nil
-			}
-			avg := new(big.Rat).Quo(sum, new(big.Rat).SetInt64(count))
-			if avg.IsInt() {
-				return runtime.Int{Value: new(big.Int).Set(avg.Num())}, nil
-			}
-			return runtime.Decimal{Value: avg}, nil
+			return native.DecimalMean(len(value.Elements), func(i int) (runtime.Value, error) {
+				return e.callValue(args[0], []runtime.Value{value.Elements[i]})
+			}, "list.averageBy")
 		case "topK":
 			if len(args) != 1 {
 				return nil, fmt.Errorf("list.topK expects one argument (count)")

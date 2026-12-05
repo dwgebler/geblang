@@ -12,10 +12,7 @@ import (
 // exported `main`, on both the VM and the evaluator, with the return value used
 // as the exit code. A file with no exported main runs as a plain script.
 func TestAutoInvokeExportedMain(t *testing.T) {
-	bin := filepath.Join(t.TempDir(), "geblang")
-	if out, err := exec.Command("go", "build", "-o", bin, ".").CombinedOutput(); err != nil {
-		t.Fatalf("go build geblang: %v\n%s", err, out)
-	}
+	bin := buildGeblangBinary(t, false)
 
 	dir := t.TempDir()
 	write := func(name, content string) string {
@@ -102,10 +99,7 @@ func helper(): string { return "h"; }
 
 // TestSysExitPropagates checks sys.exit terminates cleanly with its code from an exported main and across a module boundary, on both backends.
 func TestSysExitPropagates(t *testing.T) {
-	bin := filepath.Join(t.TempDir(), "geblang")
-	if out, err := exec.Command("go", "build", "-o", bin, ".").CombinedOutput(); err != nil {
-		t.Fatalf("go build geblang: %v\n%s", err, out)
-	}
+	bin := buildGeblangBinary(t, false)
 
 	mainDir := t.TempDir()
 	exportMain := filepath.Join(mainDir, "exitmain.gb")
@@ -165,7 +159,7 @@ export func main(list<string> args): int {
 		if code != c.want {
 			t.Errorf("%s: exit code = %d, want %d; out=%q", c.name, code, c.want, out)
 		}
-		for _, bad := range []string{"uncaught", "cannot cast", "bytecode exited"} {
+		for _, bad := range []string{"uncaught", "cannot cast", "exited with code"} {
 			if strings.Contains(out, bad) {
 				t.Errorf("%s: sys.exit surfaced as an error (%q); out=%q", c.name, bad, out)
 			}

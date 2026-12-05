@@ -18,6 +18,10 @@ class IoAccessTest extends test.Test {
         this.dir = io.tempDir();
     }
 
+    func tearDown(): void {
+        io.remove(this.dir);
+    }
+
     func write(string name, int mode): string {
         let file = path.join(this.dir, name);
         io.writeText(file, "x");

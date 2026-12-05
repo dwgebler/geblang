@@ -370,7 +370,7 @@ func TestParityAsyncRace(t *testing.T) {
 	runParity(t, `import async;
 import io;
 let fast = async.run(func(): string { async.await(async.sleep(10)); return "fast"; });
-let slow = async.run(func(): string { async.await(async.sleep(500)); return "slow"; });
+let slow = async.run(func(): string { async.await(async.sleep(60000)); return "slow"; });
 io.println(async.await(async.race([fast, slow])));
 `, "fast\n")
 }
@@ -381,7 +381,7 @@ func TestParityAsyncTimeout(t *testing.T) {
 	runErrorParity(t, `import async;
 import io;
 let slow = async.run(func(): string {
-    async.await(async.sleep(500));
+    async.await(async.sleep(60000));
     return "never";
 });
 io.println(async.await(async.timeout(slow, 30)));

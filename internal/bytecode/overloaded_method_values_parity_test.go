@@ -110,7 +110,7 @@ func
 null
 null
 string
-[{"class": null, "elementClass": null, "hasDefault": false, "name": "b", "type": "bool", "variadic": false}]
+[{"class": null, "elementClass": null, "hasDefault": false, "name": "b", "type": "bool", "valueClass": null, "variadic": false}]
 no matching overload for Kid.make
 no matching overload for Base.fmt
 no matching overload for Base.fmt
@@ -125,7 +125,7 @@ paint-int:2
 paint-int:3
 only1
 true
-[{"class": null, "elementClass": null, "hasDefault": false, "name": "n", "type": "int", "variadic": false}]
+[{"class": null, "elementClass": null, "hasDefault": false, "name": "n", "type": "int", "valueClass": null, "variadic": false}]
 `
 
 // TestParityOverloadedMethodValues pins that method and static method values of an overloaded name select the overload per call, like a direct call.

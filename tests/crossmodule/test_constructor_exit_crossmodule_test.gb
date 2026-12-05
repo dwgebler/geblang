@@ -1,0 +1,82 @@
+/**
+ * @title sys.exit in a test class constructor fails that class (1.49.0)
+ * @summary A test class whose constructor calls sys.exit fails each of its
+ * tests with "constructor: called sys.exit(N)" instead of ending the run,
+ * including a constructor inherited from another module.
+ */
+import sys;
+import test;
+import test_constructor_exit_donor as donor;
+
+let gate = false;
+let built = 0;
+
+class CtorExit extends test.Test {
+    func CtorExit() {
+        parent();
+        if (gate) {
+            sys.exit(5);
+        }
+    }
+
+    @test
+    func one(): void { this.assertTrue(true); }
+
+    @test
+    func two(): void { this.assertTrue(true); }
+}
+
+class LaterCtorExit extends test.Test {
+    func LaterCtorExit() {
+        parent();
+        if (gate) {
+            built = built + 1;
+            if (built == 3) {
+                sys.exit(6);
+            }
+        }
+    }
+
+    @test
+    func first(): void { this.assertTrue(true); }
+
+    @test
+    func second(): void { this.assertTrue(true); }
+}
+
+class InheritsExit extends donor.ExitingBase {
+    @test
+    func own(): void { this.assertTrue(true); }
+}
+
+class TestConstructorExitTest extends test.Test {
+    @test
+    func classConstructorExitFailsEveryTest(): void {
+        gate = true;
+        let r = test.run(CtorExit);
+        gate = false;
+        this.assertEquals(2, r["failed"] as int);
+        this.assertEquals([
+            "one: constructor: called sys.exit(5)",
+            "two: constructor: called sys.exit(5)",
+        ], r["failures"] as list<any>);
+    }
+
+    @test
+    func perTestConstructorExitFailsThatTest(): void {
+        gate = true;
+        built = 0;
+        let r = test.run(LaterCtorExit);
+        gate = false;
+        this.assertEquals(1, r["passed"] as int);
+        this.assertEquals(["second: constructor: called sys.exit(6)"], r["failures"] as list<any>);
+    }
+
+    @test
+    func inheritedCrossModuleConstructorExit(): void {
+        donor.setGate(true);
+        let r = test.run(InheritsExit);
+        donor.setGate(false);
+        this.assertEquals(["own: constructor: called sys.exit(9)"], r["failures"] as list<any>);
+    }
+}

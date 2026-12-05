@@ -9,6 +9,7 @@ import (
 
 	"geblang/internal/bcloader"
 	"geblang/internal/bytecode"
+	"geblang/internal/tmpenv"
 )
 
 // A built binary seeds its cache with module chunks whose alias fingerprints point into the extraction directory.
@@ -45,7 +46,7 @@ export func main(list<string> args): int {
 	for i := 0; i < 2; i++ {
 		cmd := exec.Command(out)
 		cmd.Dir = runDir
-		cmd.Env = append(os.Environ(), "TMPDIR="+tmp)
+		cmd.Env = tmpenv.With(os.Environ(), tmp)
 		got, err := cmd.CombinedOutput()
 		if err != nil || string(got) != "int int\n" {
 			t.Fatalf("run %d: %v %q", i, err, got)

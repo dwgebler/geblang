@@ -43,7 +43,7 @@ func writeCMBenchFixture(tb testing.TB) (dir string, mainPath string) {
 // BenchmarkCrossModuleColdStart times a full cold run: cache absent so the
 // binary must parse, analyze (cross-module), compile, write .gbc, and execute.
 func BenchmarkCrossModuleColdStart(b *testing.B) {
-	bin := buildCMBinary(b)
+	bin := buildGeblangBinary(b, false)
 	dir, _ := writeCMBenchFixture(b)
 	cacheDir := filepath.Join(dir, ".geblang-cache")
 	b.ResetTimer()
@@ -60,7 +60,7 @@ func BenchmarkCrossModuleColdStart(b *testing.B) {
 // BenchmarkCrossModuleWarmCache times a warm run: .gbc already present so the
 // binary loads the cached chunk and skips parse+analyze+compile.
 func BenchmarkCrossModuleWarmCache(b *testing.B) {
-	bin := buildCMBinary(b)
+	bin := buildGeblangBinary(b, false)
 	dir, _ := writeCMBenchFixture(b)
 
 	// Prime the cache before timing.

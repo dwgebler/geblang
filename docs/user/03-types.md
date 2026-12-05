@@ -276,6 +276,27 @@ io.println(missing as string);  # null
 # missing.upper();              # RuntimeError: cannot call method upper on null
 ```
 
+A nullable value can be passed where a non-null type is expected: a function,
+method, static method or constructor parameter accepts a `?int` argument
+wherever it accepts an `int`, and `geblang check` only rejects the call when the
+non-null type itself does not fit. An actual `null` still raises a `TypeError`
+when the call runs:
+
+```gb
+class Counter {
+    func add(int n): int {
+        return n;
+    }
+}
+
+?int maybe = 3;
+Counter().add(maybe);             # ok: 3
+?int none = null;
+# Counter().add(none);            # TypeError: add expects int for parameter 'n', got null
+?string text = "x";
+# Counter().add(text);            # error: Counter.add expects int for parameter 'n', got ?string
+```
+
 ### Narrowing and assignment
 
 A `!= null` check, an `instanceof` test (also inside `&&` chains and `?:`), or
@@ -379,13 +400,26 @@ functions, constructors and methods imported from another source module,
 positional or named, including a nullable union (`?int | string`) and an
 alias of a union (`type Key = int | string`) declared in the other module:
 `geblang check` and the compile step reject `lib.maybe(key: true)` as
-`no matching overload for lib.maybe: got (key: bool)`. An argument typed
-`any` is checked when the call runs.
+`lib.maybe expects int | string for parameter 'key', got bool`. An argument
+typed `any` is checked when the call runs.
 
 The intersection operator `&` is also supported in parameter and
 return positions: a value must match every branch. It's mainly useful
-for interface intersection, e.g. `Comparable & Hashable`. `instanceof` and
-match type patterns follow the same rule: `v instanceof Comparable & Hashable`,
+for interface intersection, e.g. `Comparable & Hashable`.
+
+Calls are checked against an intersection parameter the same way as against
+a union: an argument fits when its static type satisfies every member, such
+as a class implementing both interfaces or a subclass of one. This covers
+functions, methods, constructors and methods of a generic class, positional
+or named, an alias of an intersection and a nullable alias (`?Key`, which
+also accepts `null`), and the functions, constructors and methods of another
+source module. Passing a class that implements only `Comparable` is reported
+by `geblang check` and before the program runs as
+`sortKey expects Comparable & Hashable for parameter 'k', got Version`. An
+argument typed `any` or of a type the checker cannot see is checked when the
+call runs.
+
+`instanceof` and match type patterns follow the same rule: `v instanceof Comparable & Hashable`,
 or an alias `type Key = Comparable & Hashable` tested as `v instanceof Key`, is
 true when `v` matches every member. `&` binds tighter than `|`
 (`v instanceof A & B | int`), and `?Key` also matches null. Inside
@@ -471,6 +505,30 @@ first([Dog()]);   # TypeError: first expects Shape return, got Dog
 
 A function that falls off the end without returning returns `null`, which
 fails a non-nullable return annotation such as `Dog` or `int`.
+
+A function, method or function literal with no return annotation returns a
+dynamic value. Its result may be passed to any parameter, assigned to any
+typed variable or returned from any typed function without a compile-time or
+`geblang check` error; the receiving parameter, variable or return annotation
+checks the actual value at run time. A function annotated `: void` is not
+dynamic: passing its result to a typed parameter is still an error.
+
+```gb
+func count() {
+    return 5;
+}
+
+func word() {
+    return "w";
+}
+
+func double(int n): int {
+    return n * 2;
+}
+
+double(count());  # 10
+double(word());   # TypeError: double expects int for parameter 'n', got string
+```
 
 A type parameter in a return or parameter type is checked against the type
 bound for it: the receiver's binding (`Box<string>`), an explicit call type
@@ -1317,6 +1375,11 @@ io.println(t.isCorrectType("Grace"));   # true
 io.println(t.isCorrectType(42));        # false
 ```
 
+The checker substitutes a receiver's known generic arguments into its own and
+inherited method signatures, including across imports. A known string passed
+to an int-bound parameter is a static error; input whose type is unknown during
+checking is still checked by the runtime when the method is called.
+
 ### Type parameters as values
 
 Inside generic code, a type parameter can be used anywhere a class reference
@@ -1440,6 +1503,17 @@ This applies to inherited methods too: with `class IntBox extends Box<int>`,
 calling `put("nope")` on an `IntBox` throws, because the extends clause bound
 `T = int` for every instance. A method's *own* type parameters
 (`func tag<U>(U label)`) are unaffected - they bind per call as always.
+
+`geblang check` follows the bindings through a method's declared return. A
+method returning `T`, `?T`, `list<T>` or the generic class itself yields that
+type with the receiver's arguments, so after
+`let b = Basket<Product>().add(Product("KB-01"));` the call `b.add("KB-03")` is
+rejected as `Basket.add expects Product for parameter 'item', got string`. This
+covers chained calls, inherited, static and imported methods, an untyped `let`
+holding the result (unless the program assigns to that name again), typed
+declarations, and fields typed with `T` read or written through the result.
+A result used as an argument or assigned to a typed target is still accepted
+when a value of its declared type might fit, such as a subclass.
 
 `instanceof` consults the same bindings. A parameterized check against a user
 generic class is true when the class matches and the recorded bindings match

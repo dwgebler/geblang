@@ -6,18 +6,26 @@ func TestParitySemaphoreAcquireStopsOnCancel(t *testing.T) {
 	ev, vm := parityOutputsStdlib(t, `import io;
 import async;
 import async.sync as sync;
-import sys;
 let gate = sync.Semaphore(1);
 gate.acquire();
+let started = sync.WaitGroup();
+let stopped = sync.WaitGroup();
+started.add(1);
+stopped.add(1);
 let waiter = async.run(func(): string {
-    gate.acquire();
-    return "acquired";
+    try {
+        started.done();
+        gate.acquire();
+        return "acquired";
+    } finally {
+        stopped.done();
+    }
 });
-sys.sleep(30);
+started.wait();
 async.cancel(waiter);
 try { io.println(await waiter); } catch (CancelledError e) { io.println("cancelled"); }
+stopped.wait();
 gate.release();
-sys.sleep(30);
 io.println(gate.tryAcquire());
 `)
 	want := "cancelled\ntrue\n"

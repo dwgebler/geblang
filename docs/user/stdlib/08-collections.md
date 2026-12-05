@@ -509,8 +509,8 @@ interchangeable.
 | `topBy(key, k)` | `list<T>` | Top `k` elements by key (descending) |
 | `topK(k)` | `list<T>` | Top `k` elements by natural ordering |
 | `bottomK(k)` | `list<T>` | Bottom `k` elements by natural ordering |
-| `sumBy(key)` | `int\|decimal` | Sum of the numeric key for each element |
-| `averageBy(key)` | `decimal` | Mean of the numeric key |
+| `sumBy(key)` | `int\|decimal\|float` | Sum of the numeric key for each element: `float` if any key is a float; otherwise the exact sum, as `int` when it is whole (so `1.5` + `1.5` gives `3`, and an empty list gives `0`) and `decimal` when it is not |
+| `averageBy(key)` | `decimal\|null` | Exact decimal mean of the numeric key, also for a whole mean or a float key (taken at its shortest decimal spelling, as `as decimal` reads it); `null` if empty |
 | `frequencies()` | `dict<any, int>` | Count of each distinct value |
 | `mode()` | `T\|null` | Most-frequent element |
 | `uniqueBy(key)` | `list<T>` | Remove duplicates compared by `key(element)` (keeps first) |

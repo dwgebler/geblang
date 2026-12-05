@@ -19,7 +19,10 @@ io.println(await task);
 The declared return type describes the awaited value; the call itself is a
 `Task` of that type. `Task<int> task = double(21);` is valid, and `geblang check`
 rejects `int n = double(21);` (await it instead) and a `Task<string>` for an
-`int` result. An async function containing `yield` is a generator, not a task.
+`int` result. An async function containing `yield` is a generator, not a task:
+calling it returns a `generator` that runs its body lazily as values are taken,
+and the body may `await`. This holds for async methods, static methods, enum
+methods, function literals and decorated async functions too.
 
 Each task runs independently of the code that started it, in parallel on any
 available CPU core; the runtime schedules many tasks over a small pool of
@@ -147,6 +150,9 @@ holds. Work that never awaits, such as a long calculation, runs until it
 finishes; await something (`await async.sleep(0)`) between steps to give
 cancellation a place to stop it. Tasks that the cancelled task started keep
 running unless they belong to the same scope (see below).
+
+Channel `send` and `recv`, a `for` loop over a channel, and `select` are
+cancellation points as well; see [Channels](#channels).
 
 ```gb
 let job = async.run(func(): int {
@@ -487,6 +493,19 @@ try {
 Use this pattern to start work early, then handle the failure at the point where
 the result becomes necessary.
 
+A `FatalError` inside a task is re-raised the same way, from `await`,
+`task.await()`, `async.all`, `async.race` or a helper such as `tasks.map`, and
+no `catch` intercepts it. The program ends with a single report whose trace
+runs from the task's frames to the line that awaited it.
+
+`sys.exit` inside an async function, or in anything it calls, does not end the
+program. It fails the task with a `RuntimeError` whose message is
+`async function attempted to exit with code N`, raised where the task is
+awaited like any other task error. A task that is never awaited drops it. To
+end the program from async work, return a status and call `sys.exit` from the
+synchronous code that awaits it. A generator body is not a task: `sys.exit`
+there ends the program as usual.
+
 ## Generators
 
 Generator functions use `yield` and return lazy `generator` values:
@@ -651,6 +670,54 @@ for (line in lines(["a.log", "b.log"])) {
 }
 ```
 
+A generator body only runs while its consumer is waiting for a value, so its
+output never interleaves with the consumer's. Its `finally` blocks, `with`
+cleanup and deferred calls run before the consumer continues: when the
+consumer asks for the value after the last one, and when the generator is
+closed. A `for-in` loop closes its generator when it is left early by
+`break`, `return`, a thrown error or `sys.exit`, and `close()` does the same.
+A `catch` in the generator does not see the close. A generator that is
+neither finished nor closed never runs its cleanup:
+
+```gb
+func numbered(): generator<int> {
+    defer io.println("cleanup");
+    yield 1;
+    yield 2;
+}
+
+for (n in numbered()) {
+    io.println(n);
+    break;
+}
+io.println("after");
+# prints 1, then cleanup, then after
+```
+
+The generator's cleanup behaves like a `finally` block at the point where the
+generator is closed. If it throws, the error is raised by the `close()` call,
+or where the `for-in` loop is left; it replaces a pending error, `return` or
+`sys.exit` and a surrounding `try` can catch it. If it calls `sys.exit`, the
+program exits with that code. A `FatalError` leaving the loop closes nothing.
+
+```gb
+func guarded(): generator<int> {
+    try {
+        yield 1;
+    } finally {
+        throw IOError("flush failed");
+    }
+}
+
+try {
+    for (n in guarded()) {
+        break;
+    }
+} catch (IOError e) {
+    io.println(e.message);   # flush failed
+}
+```
+
 Generators and async solve different problems. Generators avoid building a full
 collection before iteration. Async tasks allow other work to continue while a
 result is pending. For a large remote dataset, an API should usually combine
@@ -700,6 +767,50 @@ for (msg in incoming) {
     handle(msg);
 }
 ```
+
+### Cancellation and channels
+
+`send`, `recv`, a `for` loop over a channel and `select` (with or without
+`default`) are cancellation points. A task blocked in one of them raises
+`CancelledError` when it is cancelled. A task that has already been cancelled
+raises `CancelledError` before it sends or receives anything, even when the
+operation could complete at once.
+
+Cancellation always wins over a value: a cancelled task never takes a value
+from a channel and never hands one over, so no value is lost. If the task is
+cancelled before another task sends, the value stays in the channel for the
+next receiver. Cancellation is also checked before a closed channel, so in a
+cancelled task `recv()` on a closed channel raises `CancelledError` rather than
+returning `null`, and `send()` raises `CancelledError` rather than the
+send-after-close error.
+
+`trySend` and `tryRecv` never raise `CancelledError`. Cleanup code in a
+cancelled task, such as a `catch (CancelledError e)` block that reports back,
+can still use `trySend` on a buffered channel:
+
+```gb
+import async;
+import async.channel as ch;
+import io;
+
+let jobs = ch.Channel<int>(0);
+let report = ch.Channel<string>(1);
+let worker = async.run(func(): void {
+    try {
+        for (job in jobs) {
+            io.println("job ${job}");
+        }
+    } catch (CancelledError e) {
+        report.trySend("worker stopped");
+    }
+});
+worker.cancel();
+io.println(report.recv());   # worker stopped
+```
+
+A `send` that is blocked when its channel is closed still delivers its value
+to a later receiver; `close()` does not wait for it. A blocked `select` send
+case raises the send-after-close error instead.
 
 ### Typical patterns
 
@@ -812,6 +923,11 @@ try {
 | `RWMutex` | `lock`, `unlock`, `tryLock`, `rLock`, `rUnlock`, `tryRLock` | Reader-writer lock. Many readers may coexist; writers are exclusive. |
 | `Semaphore` | `acquire`, `release`, `tryAcquire` | Counted concurrency guard. Constructor: `Semaphore(permits)`; permits must be at least 1. |
 | `WaitGroup` | `add(delta)`, `done`, `wait` | Counter for "this many tasks are running"; `wait()` blocks until the counter hits zero. |
+
+`lock`, `rLock`, `acquire` and `wait` are cancellation points. In a task that
+has been cancelled they raise `CancelledError` without taking the lock or
+permit, even when one is free, and a task cancelled while it waits stops
+waiting. The `try` variants never raise `CancelledError`.
 
 ### `async.atomic`: lock-free cells
 

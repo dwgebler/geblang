@@ -18,7 +18,7 @@ func runSourceModuleRegression(t *testing.T, fixtureDir, module string, names []
 	if len(expected) > 0 {
 		want = expected[0]
 	}
-	bin := buildCMBinary(t)
+	bin := buildGeblangBinary(t, false)
 	dir := t.TempDir()
 	files := map[string]string{
 		"geblang.yaml": "name: module_probe\nsource: .\n",

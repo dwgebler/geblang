@@ -10,10 +10,7 @@ import (
 
 // A built binary carries capabilities baked at build time (geblang.yaml permissions block and/or build --allow-* flags), so a gated op runs with no launch flag. Gate state shows in the error class: closed throws PermissionError, open fails for another reason (no ORT / no library).
 func TestBuiltBinaryCapabilities(t *testing.T) {
-	bin := filepath.Join(t.TempDir(), "geblang")
-	if o, err := exec.Command("go", "build", "-o", bin, ".").CombinedOutput(); err != nil {
-		t.Fatalf("go build geblang: %v\n%s", err, o)
-	}
+	bin := buildGeblangBinary(t, false)
 
 	onnxApp := `module app;
 import onnx;

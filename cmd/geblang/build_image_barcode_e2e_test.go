@@ -9,10 +9,7 @@ import (
 
 // Fresh compile, .gbc cache hit, evaluator and bundled binary must all print the same output.
 func TestImageDrawingAndBarcodesOnCachedAndBuiltPaths(t *testing.T) {
-	bin := filepath.Join(t.TempDir(), "geblang")
-	if out, err := exec.Command("go", "build", "-o", bin, ".").CombinedOutput(); err != nil {
-		t.Fatalf("go build geblang: %v\n%s", err, out)
-	}
+	bin := buildGeblangBinary(t, false)
 	stdlib, err := filepath.Abs(filepath.Join("..", "..", "stdlib"))
 	if err != nil {
 		t.Fatal(err)

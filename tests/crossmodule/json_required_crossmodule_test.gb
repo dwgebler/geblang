@@ -1,0 +1,47 @@
+/**
+ * @title json.parseAs required fields across modules
+ * @summary An imported class, its nested imported class and a local subclass
+ * of it all reject a missing non-nullable field without a default.
+ */
+import test;
+import json;
+import jsonreqmodels;
+from jsonreqmodels import Account, Place;
+
+class Member extends Account {
+    string handle;
+}
+
+class JsonRequiredCrossModuleTest extends test.Test {
+    @test
+    func importedClassRequiresItsFields(): void {
+        this.assertThrowsOf(func(): void {
+            json.parseAs("{\"place\": {\"city\": \"c\"}}", Account);
+        }, "MissingFieldError", "Account.id is required");
+        this.assertThrowsOf(func(): void {
+            json.parseAs("{\"id\": \"a\", \"place\": {}}", Account);
+        }, "MissingFieldError", "Place.city is required (at place.city)");
+    }
+
+    @test
+    func localSubclassRequiresOwnAndInheritedFields(): void {
+        this.assertThrowsOf(func(): void {
+            json.parseAs("{\"id\": \"a\", \"place\": {\"city\": \"c\"}}", Member);
+        }, "MissingFieldError", "Member.handle is required");
+        this.assertThrowsOf(func(): void {
+            json.parseAs("{\"handle\": \"h\", \"place\": {\"city\": \"c\"}}", Member);
+        }, "MissingFieldError", "Member.id is required");
+    }
+
+    @test
+    func completeDocumentsParse(): void {
+        Member m = json.parseAs(
+            "{\"id\": \"a\", \"handle\": \"h\", \"place\": {\"city\": \"c\"}}",
+            Member
+        );
+        this.assertEquals("a h 1 c", "${m.id} ${m.handle} ${m.level} ${m.place.city}");
+        this.assertNull(m.place.zip);
+        Place p = json.parseAs("{\"city\": \"x\"}", jsonreqmodels.Place);
+        this.assertEquals("x", p.city);
+    }
+}

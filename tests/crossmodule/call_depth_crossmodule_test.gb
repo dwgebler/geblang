@@ -1,0 +1,43 @@
+/**
+ * @title Call depth across modules
+ * @summary Recursion that stays under the call depth limit runs to completion
+ * when it crosses module boundaries, through imported functions, inherited
+ * methods and callbacks passed into another module.
+ */
+import test;
+import call_depth_donor;
+
+class LocalWalker extends call_depth_donor.Walker {}
+
+func viaRelay(int n): int {
+    if (n == 0) {
+        return 0;
+    }
+    return 1 + call_depth_donor.relay(viaRelay, n - 1);
+}
+
+class CallDepthCrossModuleTest extends test.Test {
+    @test
+    func importedRecursion(): void {
+        this.assertEquals(9000, call_depth_donor.countDown(9000));
+    }
+
+    @test
+    func inheritedRecursion(): void {
+        this.assertEquals(2000, LocalWalker().walk(2000));
+    }
+
+    @test
+    func recursionThroughCallbacks(): void {
+        this.assertEquals(2000, viaRelay(2000));
+    }
+
+    @test
+    func repeatedCallsDoNotAccumulateDepth(): void {
+        int total = 0;
+        for (let int i = 0; i < 20000; i++) {
+            total += call_depth_donor.relay(func(int n): int { return n; }, 1);
+        }
+        this.assertEquals(20000, total);
+    }
+}

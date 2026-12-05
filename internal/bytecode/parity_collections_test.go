@@ -553,7 +553,7 @@ import collections;
 let xs = [1, 2, 3];
 io.println(collections.averageBy(xs, func(int n): int { return n; }));
 io.println(collections.averageBy([], func(int n): int { return n; }));
-`, "2\nnull\n")
+`, "2.0\nnull\n")
 }
 
 func TestParityCollectionsTopKBottomK(t *testing.T) {
@@ -1545,7 +1545,7 @@ sortBy3=[3, 2, 1]
 minBy=1
 maxBy=3
 sumBy=6
-averageBy=2
+averageBy=2.0
 topBy=[3, 2]
 topK=[3, 2]
 bottomK=[1, 2]

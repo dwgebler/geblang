@@ -8,7 +8,7 @@ import (
 )
 
 func TestReflectLocationNamesDeclaredEntryModuleEverywhere(t *testing.T) {
-	bin := buildCMBinary(t)
+	bin := buildGeblangBinary(t, false)
 	dir := t.TempDir()
 	files := map[string]string{
 		"geblang.yaml": "name: locapp\nversion: 1.0.0\n",

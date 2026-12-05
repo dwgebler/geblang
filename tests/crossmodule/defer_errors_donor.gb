@@ -1,0 +1,25 @@
+module defer_errors_donor;
+
+func boom(string m): void {
+    throw ValueError(m);
+}
+
+export func cleanup(list<string> events): void {
+    defer events.push("donor last");
+    defer boom("donor second");
+    defer boom("donor first");
+    events.push("donor body");
+}
+
+export func failing(list<string> events): void {
+    defer events.push("donor other");
+    defer boom("donor defer");
+    throw TypeError("donor original");
+}
+
+export class Resource {
+    func release(list<string> events): void {
+        defer events.push("released");
+        defer boom("release failed");
+    }
+}

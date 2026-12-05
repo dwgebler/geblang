@@ -33,8 +33,8 @@ func init() {
 // prior path: integers fitting int64 become runtime.SmallInt, larger
 // integers become runtime.Int, anything with `.` / `e` / `E` becomes
 // runtime.Decimal.
-func parseJSONDirect(text string) (runtime.Value, *ParseError) {
-	p := jsonParser{src: text, pos: 0}
+func parseJSONDirect(text string, allowDuplicateKeys bool) (runtime.Value, *ParseError) {
+	p := jsonParser{src: text, pos: 0, allowDuplicateKeys: allowDuplicateKeys}
 	p.skipWhitespace()
 	value, err := p.parseValue()
 	if err != nil {
@@ -90,7 +90,8 @@ type jsonParser struct {
 	// "s"+key allocation on every entry. Bounded so pathological
 	// inputs with thousands of unique keys don't grow the cache
 	// unboundedly.
-	keyCache map[string]jsonKeyEntry
+	keyCache           map[string]jsonKeyEntry
+	allowDuplicateKeys bool
 }
 
 // jsonKeyEntry interns both the dict map-key and the boxed runtime.Value
@@ -141,10 +142,7 @@ func (p *jsonParser) parseValue() (runtime.Value, error) {
 
 func (p *jsonParser) parseObject() (runtime.Value, error) {
 	p.pos++ // skip {
-	var pending [8]struct {
-		key   string
-		entry runtime.DictEntry
-	}
+	var pending [8]jsonPendingEntry
 	count := 0
 	d := runtime.Dict{}
 	finish := func() runtime.Dict {
@@ -167,17 +165,8 @@ func (p *jsonParser) parseObject() (runtime.Value, error) {
 		if p.pos >= len(p.src) || p.src[p.pos] != '"' {
 			return nil, fmt.Errorf("expected string key in object")
 		}
+		keyStart := p.pos
 		key, err := p.parseString()
-		if err != nil {
-			return nil, err
-		}
-		p.skipWhitespace()
-		if p.pos >= len(p.src) || p.src[p.pos] != ':' {
-			return nil, fmt.Errorf("expected ':' after object key")
-		}
-		p.pos++
-		p.skipWhitespace()
-		value, err := p.parseValue()
 		if err != nil {
 			return nil, err
 		}
@@ -190,6 +179,20 @@ func (p *jsonParser) parseObject() (runtime.Value, error) {
 			if len(p.keyCache) < jsonKeyCacheLimit {
 				p.keyCache[key] = entry
 			}
+		}
+		if !p.allowDuplicateKeys && jsonSeenKey(pending[:min(count, len(pending))], d, count, entry.mapKey) {
+			p.pos = keyStart
+			return nil, fmt.Errorf("duplicate object key %q", key)
+		}
+		p.skipWhitespace()
+		if p.pos >= len(p.src) || p.src[p.pos] != ':' {
+			return nil, fmt.Errorf("expected ':' after object key")
+		}
+		p.pos++
+		p.skipWhitespace()
+		value, err := p.parseValue()
+		if err != nil {
+			return nil, err
 		}
 		item := runtime.DictEntry{Key: entry.keyVal, Value: value}
 		if count < len(pending) {
@@ -220,6 +223,25 @@ func (p *jsonParser) parseObject() (runtime.Value, error) {
 			return nil, fmt.Errorf("expected ',' or '}' in object")
 		}
 	}
+}
+
+type jsonPendingEntry struct {
+	key   string
+	entry runtime.DictEntry
+}
+
+// jsonSeenKey scans the inline pending slots linearly and only consults the dict once an object outgrows them.
+func jsonSeenKey(pending []jsonPendingEntry, d runtime.Dict, count int, mapKey string) bool {
+	if count > len(pending) {
+		_, found := d.GetEntry(mapKey)
+		return found
+	}
+	for i := range pending {
+		if pending[i].key == mapKey {
+			return true
+		}
+	}
+	return false
 }
 
 func (p *jsonParser) parseArray() (runtime.Value, error) {
@@ -397,23 +419,21 @@ func (p *jsonParser) parseNumber() (runtime.Value, error) {
 	if p.src[p.pos] == '-' {
 		p.pos++
 	}
-	for p.pos < len(p.src) {
-		c := p.src[p.pos]
-		if c < '0' || c > '9' {
-			break
-		}
-		p.pos++
+	intStart := p.pos
+	if p.skipDigits() == 0 {
+		return nil, fmt.Errorf("invalid number literal %q", p.src[start:p.pos])
+	}
+	if p.src[intStart] == '0' && p.pos-intStart > 1 {
+		text := p.src[start:p.pos]
+		p.pos = start
+		return nil, fmt.Errorf("invalid number literal %q: leading zero", text)
 	}
 	isFloat := false
 	if p.pos < len(p.src) && p.src[p.pos] == '.' {
 		isFloat = true
 		p.pos++
-		for p.pos < len(p.src) {
-			c := p.src[p.pos]
-			if c < '0' || c > '9' {
-				break
-			}
-			p.pos++
+		if p.skipDigits() == 0 {
+			return nil, fmt.Errorf("invalid number literal %q", p.src[start:p.pos])
 		}
 	}
 	if p.pos < len(p.src) && (p.src[p.pos] == 'e' || p.src[p.pos] == 'E') {
@@ -422,12 +442,8 @@ func (p *jsonParser) parseNumber() (runtime.Value, error) {
 		if p.pos < len(p.src) && (p.src[p.pos] == '+' || p.src[p.pos] == '-') {
 			p.pos++
 		}
-		for p.pos < len(p.src) {
-			c := p.src[p.pos]
-			if c < '0' || c > '9' {
-				break
-			}
-			p.pos++
+		if p.skipDigits() == 0 {
+			return nil, fmt.Errorf("invalid number literal %q", p.src[start:p.pos])
 		}
 	}
 	text := p.src[start:p.pos]
@@ -455,6 +471,14 @@ func (p *jsonParser) parseNumber() (runtime.Value, error) {
 		return nil, fmt.Errorf("invalid integer literal %q", text)
 	}
 	return runtime.Int{Value: value}, nil
+}
+
+func (p *jsonParser) skipDigits() int {
+	start := p.pos
+	for p.pos < len(p.src) && p.src[p.pos] >= '0' && p.src[p.pos] <= '9' {
+		p.pos++
+	}
+	return p.pos - start
 }
 
 func (p *jsonParser) skipWhitespace() {

@@ -703,11 +703,66 @@ If a deferred call fails, the error is reported at the `defer` statement's
 line and keeps its class, so `catch (IOError e)` catches a failed deferred
 file operation.
 
-`sys.exit(code)` also runs pending deferred calls: every function that is
-still active runs its deferred calls, innermost first, and then the program
-exits with `code`. A deferred call that calls `sys.exit` again replaces the
-code; one that throws replaces the exit with that error, which a surrounding
-`try` can catch.
+Deferred calls also run when an error leaves the function, whether it was
+thrown or raised by the runtime (a division by zero, an index out of range, a
+failed builtin call), and whether or not any `try` is active. Generators that
+an interrupted `for-in` loop was walking are closed on the same way out, so
+their `finally` blocks and deferred calls run before the error reaches the
+caller or ends the program. A `FatalError` is the exception (see
+[Errors](08-errors.md)).
+
+Every deferred call runs, even when an earlier one throws. Once they have all
+run, the function raises the first error a deferred call threw, and later
+errors from other deferred calls are dropped. An error that was already
+leaving the function takes precedence: errors thrown by its deferred calls are
+dropped and the original error continues to the caller. A deferred call that
+throws a `FatalError` stops at once, skipping the remaining deferred calls.
+
+```gb
+func close(string name): void {
+    io.println("closing ${name}");
+    throw IOError("${name} failed to close");
+}
+
+func work(): void {
+    defer close("a");
+    defer close("b");
+    io.println("working");
+}
+
+try {
+    work();
+} catch (IOError e) {
+    io.println(e.message);
+}
+# prints "working", "closing b", "closing a", then "b failed to close"
+```
+
+`sys.exit(code)` also runs pending deferred calls and cleanup: every function
+that is still active runs its deferred calls, innermost first, and then the
+program exits with `code`. On the way out, each enclosing `finally` block and
+`with` cleanup (`__exit`) runs as well, before the deferred calls of the
+function it sits in, as it would for a thrown error; `catch` clauses never
+catch the exit. A deferred call or `finally` block that calls `sys.exit` again
+replaces the code. A deferred call that throws while the program is exiting
+does not stop the exit: the error is dropped, the remaining deferred calls run
+and the program exits with the same code. A deferred `sys.exit` likewise
+takes precedence over errors from the function's other deferred calls. A
+`finally` block that throws replaces the exit with that error, which a
+surrounding `try` can catch. A `return` or `break` inside such a `finally`
+discards the exit, as it discards a pending error.
+
+```gb
+func save(): void {
+    defer io.println("deferred");
+    try {
+        sys.exit(3);
+    } finally {
+        io.println("finally");
+    }
+}
+# prints "finally", then "deferred", then exits with status 3
+```
 
 `defer` is especially useful with files, sockets, database transactions, and
 locks:

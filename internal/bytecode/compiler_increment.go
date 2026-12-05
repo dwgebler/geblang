@@ -1,8 +1,6 @@
 package bytecode
 
 import (
-	"fmt"
-
 	"geblang/internal/ast"
 	"geblang/internal/token"
 )
@@ -12,7 +10,7 @@ func (c *Compiler) compileIncrement(operand ast.Expression, operator string, pre
 	if ident, ok := operand.(*ast.Identifier); ok {
 		resolved, found := c.resolveName(ident.Value)
 		if !found {
-			return fmt.Errorf("unknown bytecode name %s", ident.Value)
+			return c.unknownNameError(ident.Value)
 		}
 		if resolved.typ == "int" {
 			c.emitIntSlotIncrement(resolved, operator, line, column)

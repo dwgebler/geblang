@@ -1,0 +1,105 @@
+/**
+ * @title Nullable arguments to methods (1.49.0)
+ * @summary A nullable-typed value passed to a method, static method, constructor
+ * or generic receiver method is checked like a plain function argument: its
+ * non-null type must fit, and only an actual null is rejected at run time.
+ */
+import test;
+import nullable_args_donor;
+from nullable_args_donor import Shelf, Crate;
+
+class Counter {
+    func Counter() {}
+
+    func put(int v): string {
+        return "put ${v}";
+    }
+
+    func anyOf(any v): string {
+        return "any ${v}";
+    }
+
+    static func make(int v): string {
+        return "make ${v}";
+    }
+}
+
+class SubCounter extends Counter {
+    func viaThis(?int v): string {
+        return this.put(v);
+    }
+}
+
+class RemoteChild extends nullable_args_donor.Shelf {}
+
+class Box<T> {
+    func Box() {}
+
+    func put(T v): string {
+        return "box ${v}";
+    }
+}
+
+class Sized {
+    int size;
+
+    func Sized(int size) {
+        this.size = size;
+    }
+}
+
+func plain(int v): int {
+    return v;
+}
+
+class NullableMethodArgsTest extends test.Test {
+    @test
+    func functionsAndMethodsAcceptNonNullValues(): void {
+        ?int n = 3;
+        int r = plain(n);
+        this.assertEquals(3, r);
+        this.assertEquals("put 3", Counter().put(n));
+        this.assertEquals("any 3", Counter().anyOf(n));
+        this.assertEquals("make 3", Counter.make(n));
+        this.assertEquals("put 3", Counter().put(v: n));
+        this.assertEquals(3, Sized(n).size);
+    }
+
+    @test
+    func inheritedMethodsAcceptNonNullValues(): void {
+        ?int n = 4;
+        this.assertEquals("put 4", SubCounter().put(n));
+        this.assertEquals("put 4", SubCounter().viaThis(n));
+        this.assertEquals("put 4", RemoteChild().put(n));
+    }
+
+    @test
+    func genericReceiversAcceptNonNullValues(): void {
+        ?int n = 5;
+        this.assertEquals("box 5", Box<int>().put(n));
+        this.assertEquals("box 5", Box<any>().put(n));
+        ?int none = null;
+        this.assertEquals("box null", Box<?int>().put(none));
+    }
+
+    @test
+    func importedClassesAcceptNonNullValues(): void {
+        ?int n = 6;
+        this.assertEquals("put 6", nullable_args_donor.Shelf().put(n));
+        this.assertEquals("tag 6", Shelf().tag(n));
+        this.assertEquals("make 6", Shelf.make(n));
+        this.assertEquals("crate 6", Crate<int>().put(n));
+        this.assertEquals(6, nullable_args_donor.Sized(n).size);
+    }
+
+    @test
+    func anActualNullStillThrows(): void {
+        ?int none = null;
+        this.assertThrowsOf(func(): void { Counter().put(none); }, "TypeError", "put expects int for parameter 'v', got null");
+        this.assertThrowsOf(func(): void { Counter.make(none); }, "TypeError", "make expects int for parameter 'v', got null");
+        this.assertThrowsOf(func(): void { SubCounter().viaThis(none); }, "TypeError", "put expects int for parameter 'v', got null");
+        this.assertThrowsOf(func(): void { RemoteChild().put(none); }, "TypeError", "put expects int for parameter 'v', got null");
+        this.assertThrowsOf(func(): void { Box<int>().put(none); }, "TypeError", "put expects int for parameter 'v', got null");
+        this.assertThrowsOf(func(): void { Sized(none); }, "TypeError", "Sized expects int for parameter 'size', got null");
+    }
+}

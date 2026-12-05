@@ -5,16 +5,19 @@
  */
 import test;
 import async;
-import time;
+import rendezvous_support as rv;
 
 class ExchangeRates {
-    static async func rateFor(string code): int {
-        await async.sleep(150);
+    static async func rateFor(string code, ?rv.Rendezvous all = null): int {
+        if (all != null && !all.meet()) {
+            return -1;
+        }
         return code.length();
     }
 
     static async func ratesFor(list<string> codes): list<int> {
-        return async.all([ExchangeRates.rateFor(code) for code in codes]).await();
+        let all = rv.Rendezvous(codes.length());
+        return async.all([ExchangeRates.rateFor(code, all) for code in codes]).await();
     }
 }
 
@@ -28,8 +31,6 @@ class StaticAsyncMethodsTest extends test.Test {
 
     @test
     func staticAsyncCallsRunConcurrently(): void {
-        let started = time.monotonic();
         this.assertEquals([3, 3, 3], ExchangeRates.ratesFor(["GBP", "EUR", "USD"]).await());
-        this.assertLessThan(400, time.monotonic() - started);
     }
 }

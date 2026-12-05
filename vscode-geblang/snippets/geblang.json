@@ -494,6 +494,13 @@
         ],
         "description": "Iterate every non-overlapping regex match"
     },
+    "http.CookieJar receive response cookies": {
+        "prefix": "httpreceivecookies",
+        "body": [
+            "${1:jar}.receiveCookies(\"${2:https://example.test/}\", ${3:headers});"
+        ],
+        "description": "Store Set-Cookie headers with native expiry, deletion and scope handling"
+    },
     "http.newClient with cookie jar": {
         "prefix": "httpsession",
         "body": [

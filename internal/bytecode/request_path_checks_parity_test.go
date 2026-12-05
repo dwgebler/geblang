@@ -47,14 +47,14 @@ try {
     io.println(e.message);
 }
 `
-	want := "[\"class\", \"elementClass\", \"hasDefault\", \"name\", \"type\", \"variadic\"]\n" +
-		"[\"aaa\", \"class\", \"elementClass\", \"hasDefault\", \"name\", \"type\", \"variadic\", \"zzz\"]\n" +
-		"[\"aaa\", \"class\", \"elementClass\", \"hasDefault\", \"type\", \"variadic\", \"zzz\"]\n" +
-		"aaa=1\nclass=null\nelementClass=null\nhasDefault=false\ntype=int\nvariadic=false\nzzz=2\n7\n7\n" +
+	want := "[\"class\", \"elementClass\", \"hasDefault\", \"name\", \"type\", \"valueClass\", \"variadic\"]\n" +
+		"[\"aaa\", \"class\", \"elementClass\", \"hasDefault\", \"name\", \"type\", \"valueClass\", \"variadic\", \"zzz\"]\n" +
+		"[\"aaa\", \"class\", \"elementClass\", \"hasDefault\", \"type\", \"valueClass\", \"variadic\", \"zzz\"]\n" +
+		"aaa=1\nclass=null\nelementClass=null\nhasDefault=false\ntype=int\nvalueClass=null\nvariadic=false\nzzz=2\n8\n8\n" +
 		"takesInts expects dict<string, int> for parameter 'd', got dict (value for key class is null)\n" +
 		"takesAny expects dict<string, any> for parameter 'd', got dict<int,string>\n" +
 		"2\n3\n2\n" +
-		"{\"class\": null, \"elementClass\": null, \"hasDefault\": true, \"name\": \"b\", \"type\": \"string\", \"variadic\": false}\n" +
+		"{\"class\": null, \"elementClass\": null, \"hasDefault\": true, \"name\": \"b\", \"type\": \"string\", \"valueClass\": null, \"variadic\": false}\n" +
 		"cannot cast dict to dict<string, string>: [\"class\"] is null, not string\n"
 	ev, vm := parityOutputs(t, source)
 	if ev != vm || ev != want {

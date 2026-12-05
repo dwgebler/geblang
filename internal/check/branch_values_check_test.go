@@ -55,14 +55,14 @@ func run(bool yes, any v): void {
 	want := []string{
 		"cannot assign int to string field Local.name @11:7",
 		"cannot assign int to ?string field Local.tag @12:7",
-		"no matching overload for Local.put: got (int) @14:7",
+		"Local.put expects string for parameter 's', got int @14:7",
 		"cannot assign int to string field LocalChild.name @16:7",
-		"no matching overload for LocalChild.put: got (int) @17:7",
+		"LocalChild.put expects string for parameter 's', got int @17:7",
 		"cannot assign int to string field Derived.name @19:7",
 		"cannot assign int to ?string field Derived.tag @20:7",
-		"no matching overload for Derived.rename: got (int) @21:7",
-		"no matching overload for branch_donor.label: got (int) @22:18",
-		"no matching overload for label: got (int) @23:5",
+		"Derived.rename expects string for parameter 's', got int @21:7",
+		"branch_donor.label expects string for parameter 's', got int @22:18",
+		"label expects string for parameter 's', got int @23:5",
 		"string.split expects string for parameter 'separator', got int @24:23",
 	}
 	if got := errorMessages(diags); strings.Join(got, "\n") != strings.Join(want, "\n") {

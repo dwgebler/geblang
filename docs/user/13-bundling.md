@@ -628,6 +628,9 @@ temporary directory under the system temp path:
 
 ```
 /tmp/geblang-<hash>/
+  .geblang-bundle.lock
+  .geblang-cache/
+  BUNDLE.json
   src/
     ...
   stdlib/
@@ -637,11 +640,64 @@ temporary directory under the system temp path:
 The directory name includes a SHA-256 hash of the zip contents, so different
 bundle versions use different directories and never collide. On subsequent runs,
 the extracted directory already exists and extraction is skipped - the startup
-overhead is paid only once.
+overhead is paid only once. Every run of the same binary, including several
+running at once, shares that one directory. The system temp path is the one the
+OS reports: `$TMPDIR` on Linux and macOS (falling back to `/tmp`), and `%TMP%`
+or `%TEMP%` on Windows. The extraction root is also exported to the program as
+`GEBLANG_BUNDLE_DIR`.
 
-Precompiled bytecode is loaded into the interpreter's bytecode cache at
-extraction time so recompilation is avoided even after the cache directory is
-cleared.
+### Private extraction directories
+
+The extraction directory is created with mode `0700`, so only the user running
+the binary can read or change the extracted program. Because its name is
+predictable, a bundled binary reuses an existing `geblang-<hash>` directory
+only when it is a real directory (not a symbolic link) owned by the current
+user and not writable by its group or by others. Anything else at that path,
+such as a directory another user created on a shared `/tmp`, a symbolic link
+or a plain file, is left untouched and never run: the binary extracts to a
+fresh private directory named `geblang-<hash>-<16 hex digits>` instead, runs
+from there, and removes it when the program ends. That costs the one-time
+extraction on every start until the path is cleared, so remove the offending
+entry if you see such directories appear.
+
+On Windows the system temp path is already private to each user, so the
+directory type is checked but ownership and permissions are not.
+
+### Cleaning up old extractions
+
+Rebuilding a program changes its hash, so each build extracts to a new
+directory. To stop these piling up, a bundled binary cleans up on startup:
+
+- Each run marks its own directory as used and holds a shared lock on the
+  `.geblang-bundle.lock` file inside it for as long as the process lives. The
+  lock is released by the operating system when the process exits, even after
+  a crash.
+- It then looks at the other `geblang-<64 hex digits>` directories (and the
+  `geblang-<64 hex digits>-<16 hex digits>` private extractions) in the same
+  temp path and removes those that no run has used for 30 days. Directories
+  owned by another user are never removed. A directory
+  whose lock is held by a running instance is never removed, however long ago
+  that instance started, so a long-running server keeps its files.
+- Only directories with exactly that name shape and a lock file are considered.
+  Directories left by binaries built before this feature have no lock file and
+  are left alone; delete them by hand once no old binary is running.
+
+Clean-up is best effort and silent: it looks at a bounded number of entries,
+removes at most a few directories per start, and skips anything it lacks
+permission to change. Locking uses `flock` on Linux and macOS and `LockFileEx`
+on Windows.
+
+### Bytecode cache
+
+A bundled binary keeps its bytecode cache in `.geblang-cache/` inside its
+extraction directory, never in the working directory, so running it leaves the
+directory you run it from untouched. The precompiled bytecode is written there
+at extraction time, and anything compiled while the program runs (such as the
+small launcher that calls `main`) is cached there on first use, so later runs
+compile nothing. The cache is removed with the extraction directory, and a
+private fallback extraction discards its cache when the program ends.
+`geblang run` and `geblang test` still cache in `.geblang-cache/` in the
+working directory.
 
 ## Inspecting A Bundle
 

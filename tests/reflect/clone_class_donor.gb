@@ -1,0 +1,20 @@
+module clone_class_donor;
+
+@Label("base")
+export class Base {
+    @Label("field")
+    string value = "Ada";
+
+    @Label("inherited")
+    func inherited(): string {
+        return this.value;
+    }
+}
+
+@Label("child")
+export class Child extends Base {
+    @Label("own")
+    func own(): string {
+        return this.value;
+    }
+}

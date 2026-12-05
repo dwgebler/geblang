@@ -1,0 +1,135 @@
+/**
+ * @title Generator cleanup order
+ * @summary A generator's finally, with cleanup and deferred calls run before
+ * the consumer continues: on exhaustion, break, return, a thrown error and
+ * close(). A generator that is never finished or closed never runs them.
+ */
+import test;
+
+list<string> events = [];
+
+func steps(string tag): generator<int> {
+    defer events.push("defer ${tag}");
+    try {
+        yield 1;
+        yield 2;
+    } catch (any e) {
+        events.push("caught inside ${tag}");
+    } finally {
+        events.push("finally ${tag}");
+    }
+}
+
+class Resource {
+    func __enter(): Resource { events.push("enter"); return this; }
+    func __exit(): void { events.push("exit"); }
+}
+
+func guarded(): generator<int> {
+    with (r = Resource()) {
+        yield 1;
+        yield 2;
+    }
+}
+
+func wrapped(): generator<int> {
+    defer events.push("outer defer");
+    for (x in steps("inner")) {
+        yield x;
+    }
+}
+
+class Feed {
+    func each(): generator<int> {
+        defer events.push("method defer");
+        yield 1;
+        yield 2;
+    }
+}
+
+class SubFeed extends Feed {}
+
+func firstStep(): int {
+    for (x in steps("return")) {
+        return x;
+    }
+    return 0;
+}
+
+class GeneratorCleanupTest extends test.Test {
+    func setup(): void {
+        events.clear();
+    }
+
+    @test
+    func exhaustionRunsCleanupBeforeLoopEnds(): void {
+        for (x in steps("all")) {
+            events.push("x ${x}");
+        }
+        events.push("after");
+        this.assertEquals(["x 1", "x 2", "finally all", "defer all", "after"], events);
+    }
+
+    @test
+    func breakRunsCleanupButNotCatch(): void {
+        for (x in steps("break")) {
+            events.push("x ${x}");
+            break;
+        }
+        events.push("after");
+        this.assertEquals(["x 1", "finally break", "defer break", "after"], events);
+    }
+
+    @test
+    func returnAndThrowCloseTheGenerator(): void {
+        this.assertEquals(1, firstStep());
+        try {
+            for (x in steps("throw")) {
+                throw ValueError("stop");
+            }
+        } catch (ValueError e) {
+            events.push("caught ${e.message}");
+        }
+        this.assertEquals(["finally return", "defer return", "finally throw", "defer throw", "caught stop"], events);
+    }
+
+    @test
+    func closeAndDoneRunCleanup(): void {
+        let g = steps("close");
+        g.next();
+        g.close();
+        events.push("closed");
+        let d = steps("done");
+        d.next();
+        d.next();
+        events.push("before done");
+        this.assertTrue(d.done());
+        this.assertEquals(["finally close", "defer close", "closed", "before done", "finally done", "defer done"], events);
+    }
+
+    @test
+    func withNestedMethodAndClosureGenerators(): void {
+        for (x in guarded()) { break; }
+        for (x in wrapped()) { break; }
+        for (x in SubFeed().each()) { break; }
+        let lambda = func(): generator<int> { defer events.push("closure defer"); yield 1; yield 2; };
+        for (x in lambda()) { break; }
+        this.assertEquals(["enter", "exit", "finally inner", "defer inner", "outer defer", "method defer", "closure defer"], events);
+    }
+
+    @test
+    func comprehensionStaysLazy(): void {
+        for (x in (events.push("v ${v}").length() for v in [1, 2, 3])) {
+            events.push("x");
+            break;
+        }
+        this.assertEquals(["v 1", "x"], events);
+    }
+
+    @test
+    func abandonedGeneratorNeverCleansUp(): void {
+        let g = steps("abandoned");
+        g.next();
+        this.assertEquals([], events);
+    }
+}

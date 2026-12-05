@@ -1,0 +1,19 @@
+module alias_collision.store;
+
+import store as kv;
+
+export class Store {
+    kv.Store items;
+
+    func Store() {
+        this.items = kv.Store();
+    }
+
+    func put(string key, any value): void {
+        this.items.set(key, value);
+    }
+
+    func size(): int {
+        return this.items.len();
+    }
+}

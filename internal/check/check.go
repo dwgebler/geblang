@@ -154,8 +154,9 @@ func CrossModuleAnalysis(file string, program *ast.Program, opts Options) []Diag
 			analyzer.SetClassMethodSignatureResolver(graph.methodSignatures)
 			analyzer.SetStaticMethodSignatureResolver(graph.staticMethodSignatures)
 			analyzer.SetClassFieldTypeResolver(graph.fieldType)
+			analyzer.SetBoundClassFieldTypeResolver(graph.boundFieldType)
 			analyzer.SetClassStaticMemberResolver(graph.staticMember)
-			analyzer.SetModuleFunctionSignatureResolver(moduleFunctionResolver(program, opts, cache))
+			analyzer.SetModuleFunctionSignatureResolver(moduleFunctionResolver(program, opts, cache, graph))
 			analyzer.SetModuleMemberResolver(func(canonical, name string) (bool, bool) {
 				exports, ok := resolveExportSet(canonical, IsNativeImport(canonical), opts, cache)
 				if !ok {
@@ -531,15 +532,30 @@ func restatesCallMismatch(analyzer, compiler string) bool {
 		if rest, ok := strings.CutPrefix(analyzer, "no matching overload for "); ok && strings.Contains(rest, "."+callee+": got (") {
 			return true
 		}
+		if method, ok := analyzerParamMismatchCallee(analyzer); ok && strings.HasSuffix(method, "."+callee) {
+			return true
+		}
 	}
 	if callee, _, ok := strings.Cut(compiler, " expects "); ok && !strings.Contains(callee, " ") && strings.Contains(compiler, " for parameter ") {
 		if strings.HasPrefix(analyzer, "no matching overload for "+callee+": got (") {
+			return true
+		}
+		if method, ok := analyzerParamMismatchCallee(analyzer); ok && !strings.Contains(callee, ".") && strings.HasSuffix(method, "."+callee) {
 			return true
 		}
 		rest, ok := strings.CutPrefix(analyzer, "no matching overload for ")
 		return ok && !strings.Contains(callee, ".") && strings.Contains(rest, "."+callee+": got (")
 	}
 	return false
+}
+
+// analyzerParamMismatchCallee extracts Class.method from the analyzer's "Class.method expects T for parameter ..." form.
+func analyzerParamMismatchCallee(analyzer string) (string, bool) {
+	callee, _, ok := strings.Cut(analyzer, " expects ")
+	if !ok || strings.Contains(callee, " ") || !strings.Contains(analyzer, " for parameter '") {
+		return "", false
+	}
+	return callee, true
 }
 
 // sameStatement reports whether two source positions lie in one statement: no `;`, `{` or `}` token separates them.

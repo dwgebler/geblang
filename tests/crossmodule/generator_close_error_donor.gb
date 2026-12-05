@@ -1,0 +1,19 @@
+module generator_close_error_donor;
+
+export func items(list<string> events): generator<int> {
+    try {
+        yield 1;
+        yield 2;
+    } finally {
+        events.push("donor finally");
+        throw ValueError("donor cleanup");
+    }
+}
+
+export class Source {
+    func each(list<string> events): generator<int> {
+        defer (func(): void { throw IOError("donor deferred"); })();
+        defer events.push("donor method defer");
+        yield 1;
+    }
+}

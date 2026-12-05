@@ -15,6 +15,11 @@ class Deep<Y> extends donor.SubX<Y> {}
 
 class Mid<W> extends donor.Box<W> {}
 
+/* Keep the renamed-binding rejection at the runtime boundary. */
+func runtimeInput(any value): any {
+    return value;
+}
+
 class RenamedTypeParamsCrossmoduleTest extends test.Test {
     @test
     func rawChainStaysUnbound(): void {
@@ -30,7 +35,7 @@ class RenamedTypeParamsCrossmoduleTest extends test.Test {
             donor.SubX<int>().get(Item());
         });
         this.assertThrows(func(): void {
-            Deep<int>().take(Item());
+            Deep<int>().take(runtimeInput(Item()));
         });
         this.assertThrows(func(): void {
             Mid<int>().get(Item());

@@ -1,0 +1,33 @@
+module nullable_args_donor;
+
+export class Shelf {
+    func Shelf() {}
+
+    func put(int v): string {
+        return "put ${v}";
+    }
+
+    func tag(any v): string {
+        return "tag ${v}";
+    }
+
+    static func make(int v): string {
+        return "make ${v}";
+    }
+}
+
+export class Crate<T> {
+    func Crate() {}
+
+    func put(T v): string {
+        return "crate ${v}";
+    }
+}
+
+export class Sized {
+    int size;
+
+    func Sized(int size) {
+        this.size = size;
+    }
+}

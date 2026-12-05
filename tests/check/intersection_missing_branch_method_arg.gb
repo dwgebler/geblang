@@ -1,0 +1,30 @@
+/**
+ * @category Tests
+ * @summary geblang check MUST flag an instance implementing only one member of
+ * an intersection parameter passed to a method from a local binding
+ * (Holder.needsBoth expects A & B for parameter 'v', got OnlyA).
+ */
+interface A {
+    func a(): string;
+}
+
+interface B {
+    func b(): string;
+}
+
+class OnlyA implements A {
+    func a(): string { return "a"; }
+}
+
+class Holder {
+    func needsBoth(A & B v): string {
+        return v.a() + v.b();
+    }
+
+    func run(): string {
+        let a = OnlyA();
+        return this.needsBoth(a);
+    }
+}
+
+let out = Holder().run();

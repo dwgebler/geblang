@@ -10,7 +10,7 @@ import (
 // A module identifier used as a value is rejected by the semantic analyzer,
 // which gates both the VM run path and the --disable-vm evaluator path.
 func TestModuleAsValueRejectedBothBackends(t *testing.T) {
-	bin := buildCMBinary(t)
+	bin := buildGeblangBinary(t, false)
 	dir := t.TempDir()
 
 	mainPath := filepath.Join(dir, "main.gb")

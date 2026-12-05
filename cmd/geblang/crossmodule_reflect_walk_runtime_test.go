@@ -9,7 +9,7 @@ import (
 
 // A cross-module parent-chain walk and dir on the class value are byte-identical across cold VM, cached .gbc, evaluator, and a built binary.
 func TestCrossModuleReflectParentWalkAcrossRuntimePaths(t *testing.T) {
-	bin := buildCMBinary(t)
+	bin := buildGeblangBinary(t, false)
 	pkgDir := t.TempDir()
 	srcDir := filepath.Join(pkgDir, "src")
 	if err := os.MkdirAll(srcDir, 0o755); err != nil {

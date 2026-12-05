@@ -1,0 +1,71 @@
+/**
+ * @title sys.exit inside a test fails that test (1.49.0)
+ * @summary A test, hook or assertThrows callable that calls sys.exit fails with
+ * a message naming the code, and the remaining tests still run, on both
+ * runtimes. The subject classes exit only when the gate flag is set, so they
+ * pass during normal suite discovery and fail only for the inspected test.run.
+ */
+import sys;
+import test;
+
+let __gebExitGate = false;
+
+func bail(int code): void {
+    if (__gebExitGate) {
+        sys.exit(code);
+    }
+}
+
+class ExitSubject extends test.Test {
+    @test
+    func exitsThree(): void { bail(3); }
+
+    @test
+    func exitsZero(): void { bail(0); }
+
+    @test
+    func exitsInsideAssertThrows(): void {
+        if (__gebExitGate) {
+            this.assertThrows(func(): void { sys.exit(17); });
+        }
+    }
+
+    @test
+    func stillRuns(): void { this.assertTrue(true); }
+}
+
+class TeardownExitSubject extends test.Test {
+    func teardown(): void { bail(6); }
+
+    @test
+    func one(): void { this.assertTrue(true); }
+}
+
+class TestRunnerSysExitTest extends test.Test {
+
+    @test
+    func exitFailsTheTestAndTheRunContinues(): void {
+        __gebExitGate = true;
+        let r = test.run(ExitSubject);
+        __gebExitGate = false;
+
+        this.assertEquals(4, r["total"] as int);
+        this.assertEquals(3, r["failed"] as int);
+        this.assertEquals(1, r["passed"] as int);
+        let failures = r["failures"] as list<any>;
+        this.assertEquals("exitsThree: called sys.exit(3)", failures[0] as string);
+        this.assertEquals("exitsZero: called sys.exit(0)", failures[1] as string);
+        this.assertEquals("exitsInsideAssertThrows: called sys.exit(17)", failures[2] as string);
+    }
+
+    @test
+    func exitInTeardownFailsTheTest(): void {
+        __gebExitGate = true;
+        let r = test.run(TeardownExitSubject);
+        __gebExitGate = false;
+
+        this.assertEquals(1, r["failed"] as int);
+        let failures = r["failures"] as list<any>;
+        this.assertEquals("one: teardown: called sys.exit(6)", failures[0] as string);
+    }
+}

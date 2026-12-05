@@ -1,0 +1,47 @@
+/**
+ * @title averageBy always returns a decimal
+ * @summary list.averageBy and collections.averageBy return the exact decimal
+ *          mean whether the mean is whole or not and whatever numeric type the
+ *          selector returns; an empty list gives null.
+ */
+import test;
+import collections;
+
+class AverageByDecimalTest extends test.Test {
+    @test
+    func wholeMeanIsDecimal(): void {
+        list<int> xs = [1, 3];
+        decimal mean = xs.averageBy(func(int n): int { return n; });
+        this.assertEquals(2.0, mean);
+        this.assertEquals("decimal", typeof(mean));
+        this.assertEquals("decimal", typeof(collections.averageBy(xs, func(int n): int { return n; })));
+    }
+
+    @test
+    func everyNumericSelectorGivesDecimal(): void {
+        list<int> xs = [1, 2];
+        this.assertEquals(1.5, xs.averageBy(func(int n): int { return n; }));
+        this.assertEquals(0.75, xs.averageBy(func(int n): decimal { return n / 2; }));
+        list<float> fs = [0.1f, 0.2f];
+        decimal fromFloats = fs.averageBy(func(float f): float { return f; });
+        this.assertEquals(0.15, fromFloats);
+    }
+
+    @test
+    func emptyListIsNull(): void {
+        list<int> none = [];
+        this.assertEquals(null, none.averageBy(func(int n): int { return n; }));
+    }
+
+    @test
+    func nonFiniteFloatIsRejected(): void {
+        list<float> fs = [1.0f];
+        string message = "";
+        try {
+            fs.averageBy(func(float f): float { return f / 0.0f; });
+        } catch (ValueError e) {
+            message = e.message;
+        }
+        this.assertEquals("list.averageBy: selector returned +Inf, which has no decimal value", message);
+    }
+}

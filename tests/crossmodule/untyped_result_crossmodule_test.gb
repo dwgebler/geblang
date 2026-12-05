@@ -1,0 +1,32 @@
+/**
+ * @title Imported untyped function results are dynamic
+ * @summary Results of another module's functions and methods without a return
+ *          annotation fit typed parameters on either side of the module
+ *          boundary; a value of the wrong type fails at run time.
+ */
+import test;
+import untyped_result_donor as donor;
+from untyped_result_donor import loose;
+
+func one(int n): int { return n; }
+
+class UntypedResultCrossmoduleTest extends test.Test {
+    @test
+    func importedUntypedResultsFitTypedParameters(): void {
+        this.assertEquals(11, one(donor.loose()));
+        this.assertEquals(11, one(loose()));
+        this.assertEquals(11, donor.typed(donor.loose()));
+        this.assertEquals(3, donor.typed(n: donor.Maker().make()));
+    }
+
+    @test
+    func wrongTypesFailAtRunTime(): void {
+        string message = "";
+        try {
+            donor.typed(donor.word());
+        } catch (TypeError e) {
+            message = e.message;
+        }
+        this.assertEquals("typed expects int for parameter 'n', got string", message);
+    }
+}

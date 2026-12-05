@@ -21,7 +21,7 @@ class IoExistsTest extends test.Test {
     func trueForExistingFile(): void {
         let file = this.tempFile();
         this.assertTrue(io.exists(file));
-        io.remove(file);
+        io.remove(path.dir(file));
     }
 
     @test
@@ -34,6 +34,6 @@ class IoExistsTest extends test.Test {
         let file = this.tempFile();
         this.assertFalse(io.exists(file + "/child.html"));
         this.assertFalse(io.exists(file + "/a/b/c"));
-        io.remove(file);
+        io.remove(path.dir(file));
     }
 }

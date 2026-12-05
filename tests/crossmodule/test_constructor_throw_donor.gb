@@ -1,0 +1,17 @@
+module test_constructor_throw_donor;
+import test;
+
+let gate = false;
+
+export func setGate(bool on): void {
+    gate = on;
+}
+
+export class ThrowingBase extends test.Test {
+    func ThrowingBase() {
+        parent();
+        if (gate) {
+            throw ValueError("base ctor");
+        }
+    }
+}

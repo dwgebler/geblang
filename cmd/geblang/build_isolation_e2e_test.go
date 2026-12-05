@@ -11,10 +11,7 @@ import (
 // TestBuiltBinaryIgnoresWorkingDirectoryAndKeepsPackageModuleNames builds an app whose dependency has a module
 // declared with a stdlib's short name, then runs the binary from a directory that contains a stdlib.
 func TestBuiltBinaryIgnoresWorkingDirectoryAndKeepsPackageModuleNames(t *testing.T) {
-	bin := filepath.Join(t.TempDir(), "geblang")
-	if out, err := exec.Command("go", "build", "-o", bin, ".").CombinedOutput(); err != nil {
-		t.Fatalf("go build geblang: %v\n%s", err, out)
-	}
+	bin := buildGeblangBinary(t, false)
 	dir := t.TempDir()
 	write := func(root, rel, content string) {
 		p := filepath.Join(root, filepath.FromSlash(rel))

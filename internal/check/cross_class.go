@@ -25,9 +25,11 @@ type classGraph struct {
 }
 
 type moduleScope struct {
-	model        semantic.ModuleModel
-	imports      map[string]string
-	from         map[string][2]string
+	model   semantic.ModuleModel
+	imports map[string]string
+	from    map[string][2]string
+	// opaque holds the names native imports bind; the graph cannot see their classes.
+	opaque       map[string]bool
 	canonicalize func(*ast.TypeRef) *ast.TypeRef
 }
 
@@ -48,7 +50,7 @@ type classKey struct {
 
 // newModuleScope records a module's declarations plus its import bindings and from-import local names.
 func newModuleScope(program *ast.Program) *moduleScope {
-	scope := &moduleScope{model: semantic.ExtractModel(program), imports: map[string]string{}, from: map[string][2]string{}}
+	scope := &moduleScope{model: semantic.ExtractModel(program), imports: map[string]string{}, from: map[string][2]string{}, opaque: map[string]bool{}}
 	if program == nil {
 		return scope
 	}
@@ -56,7 +58,16 @@ func newModuleScope(program *ast.Program) *moduleScope {
 		switch st := stmt.(type) {
 		case *ast.ImportStatement:
 			canonical := joinPath(st.Path)
-			if canonical == "" || IsNativeImport(canonical) {
+			if canonical == "" {
+				continue
+			}
+			if IsNativeImport(canonical) {
+				if st.Alias != nil {
+					scope.opaque[st.Alias.Value] = true
+				} else {
+					scope.opaque[canonical] = true
+					scope.opaque[st.Path[len(st.Path)-1]] = true
+				}
 				continue
 			}
 			scope.imports[canonical] = canonical
@@ -67,7 +78,15 @@ func newModuleScope(program *ast.Program) *moduleScope {
 			}
 		case *ast.FromImportStatement:
 			canonical := joinPath(st.Path)
-			if canonical == "" || IsNativeImport(canonical) {
+			if canonical == "" {
+				continue
+			}
+			if IsNativeImport(canonical) {
+				for _, n := range st.Names {
+					if n.Name != nil {
+						scope.opaque[n.Local()] = true
+					}
+				}
 				continue
 			}
 			for _, n := range st.Names {
@@ -198,26 +217,33 @@ func simpleName(name string) string {
 	return name
 }
 
-// target maps a qualified or from-imported name written in scope to its declaring module and bare name.
-func (g *classGraph) target(scope *moduleScope, name string) (*moduleScope, string, bool) {
+// target maps a qualified or from-imported name written in scope to its declaring module and bare name; bound reports that scope binds the name, and mod is nil when that module is not visible.
+func (g *classGraph) target(scope *moduleScope, name string) (mod *moduleScope, bare string, bound bool) {
 	if dot := strings.LastIndex(name, "."); dot >= 0 {
-		canonical, ok := scope.imports[name[:dot]]
-		if !ok {
-			return nil, "", false
+		qualifier := name[:dot]
+		if scope.opaque[qualifier] {
+			return nil, "", true
 		}
-		mod := g.module(canonical)
-		return mod, name[dot+1:], mod != nil
+		if canonical, ok := scope.imports[qualifier]; ok {
+			return g.module(canonical), name[dot+1:], true
+		}
+		return nil, "", false
+	}
+	if scope.opaque[name] {
+		return nil, "", true
 	}
 	if ref, ok := scope.from[name]; ok {
-		mod := g.module(ref[0])
-		return mod, ref[1], mod != nil
+		return g.module(ref[0]), ref[1], true
 	}
 	return nil, "", false
 }
 
 // lookupClass resolves name as written in scope; a bare name the file shares with an import stays ambiguous, since receiver types may be spelled in another module's context.
 func (g *classGraph) lookupClass(scope *moduleScope, name string) (scopedClass, bool) {
-	if mod, bare, ok := g.target(scope, name); ok {
+	if mod, bare, bound := g.target(scope, name); bound {
+		if mod == nil {
+			return scopedClass{}, false
+		}
 		decl, found := mod.model.Classes[bare]
 		return scopedClass{decl, mod}, found
 	}
@@ -262,7 +288,10 @@ func (g *classGraph) portableRef(scope *moduleScope, ref *ast.TypeRef) bool {
 
 // lookupInterface resolves name like lookupClass; ok is false only on an ambiguous name.
 func (g *classGraph) lookupInterface(scope *moduleScope, name string) (scopedInterface, bool, bool) {
-	if mod, bare, ok := g.target(scope, name); ok {
+	if mod, bare, bound := g.target(scope, name); bound {
+		if mod == nil {
+			return scopedInterface{}, false, false
+		}
 		decl, found := mod.model.Interfaces[bare]
 		return scopedInterface{decl, mod}, found, true
 	}
@@ -388,13 +417,12 @@ func (g *classGraph) subclassShadows(className, memberLower string) bool {
 }
 
 // methodSignatures returns the class's own and inherited overloads; ok=false on any uncertainty in the chain so callers stay silent.
-func (g *classGraph) methodSignatures(className, methodLower string) ([]semantic.MethodSignature, []string, bool) {
+func (g *classGraph) methodSignatures(className, methodLower string, typeArguments []*ast.TypeRef) ([]semantic.MethodSignature, bool) {
 	seen := map[classKey]bool{}
 	var sigs []semantic.MethodSignature
-	var receiverTypeParams []string
 	for scope, name, parent := g.file, className, ""; name != ""; {
 		if g.testBase[parent] {
-			base, _, ok := testBaseSignatures(methodLower)
+			base, ok := testBaseSignatures(methodLower)
 			if ok {
 				sigs = append(sigs, base...)
 			}
@@ -403,75 +431,49 @@ func (g *classGraph) methodSignatures(className, methodLower string) ([]semantic
 		c, ok := g.lookupClass(scope, name)
 		key := classKey{c.scope, c.decl.Name}
 		if !ok || seen[key] || c.decl.HasCall || c.decl.Decorated {
-			return nil, nil, false
-		}
-		first := len(seen) == 0
-		if first {
-			receiverTypeParams = c.decl.TypeParams
+			return nil, false
 		}
 		seen[key] = true
-		for _, sig := range c.decl.MethodSigs[methodLower] {
-			if !first {
-				sig = withoutClassTypeParams(sig, c.decl.TypeParams)
+		bindings := map[string]*ast.TypeRef{}
+		for i, param := range c.decl.TypeParams {
+			if i < len(typeArguments) {
+				bindings[param] = typeArguments[i]
 			}
-			sigs = append(sigs, g.withPortableParams(c.scope, sig))
 		}
+		for _, sig := range c.decl.MethodSigs[methodLower] {
+			bound := sig
+			bound.Params = make([]*ast.TypeRef, len(sig.Params))
+			for i, ref := range sig.Params {
+				bound.Params[i] = g.boundParamRef(c.scope, ref, c.decl.TypeParams, sig.TypeParams, bindings)
+			}
+			bound.Return = g.boundMethodRef(c.scope, sig.Return, c.decl.TypeParams, sig.TypeParams, bindings)
+			sigs = append(sigs, bound)
+		}
+		parentArguments := make([]*ast.TypeRef, len(c.decl.ParentArguments))
+		for i, ref := range c.decl.ParentArguments {
+			parentArguments[i] = g.boundMethodRef(c.scope, ref, c.decl.TypeParams, nil, bindings)
+		}
+		typeArguments = parentArguments
 		scope, name, parent = c.scope, c.decl.Parent, c.decl.Parent
 	}
 	if len(sigs) == 0 {
-		return nil, nil, false
+		return nil, false
 	}
-	return sigs, receiverTypeParams, true
+	return sigs, true
 }
 
 // staticMethodSignatures is methodSignatures for a call on the class name: ok is false unless every overload is an undecorated static.
-func (g *classGraph) staticMethodSignatures(className, methodLower string) ([]semantic.MethodSignature, []string, bool) {
-	sigs, typeParams, ok := g.methodSignatures(className, methodLower)
+func (g *classGraph) staticMethodSignatures(className, methodLower string, typeArguments []*ast.TypeRef) ([]semantic.MethodSignature, bool) {
+	sigs, ok := g.methodSignatures(className, methodLower, typeArguments)
 	if !ok {
-		return nil, nil, false
+		return nil, false
 	}
 	for _, sig := range sigs {
 		if !sig.Static || sig.Decorated {
-			return nil, nil, false
+			return nil, false
 		}
 	}
-	return sigs, typeParams, true
-}
-
-// withoutClassTypeParams copies sig with every parameter naming one of typeParams made untyped.
-func withoutClassTypeParams(sig semantic.MethodSignature, typeParams []string) semantic.MethodSignature {
-	if len(typeParams) == 0 {
-		return sig
-	}
-	out := sig
-	out.Params = make([]*ast.TypeRef, len(sig.Params))
-	for i, p := range sig.Params {
-		if !typeRefNamesAny(p, typeParams) {
-			out.Params[i] = p
-		}
-	}
-	if typeRefNamesAny(sig.Return, typeParams) {
-		out.Return = nil
-	}
-	return out
-}
-
-// withPortableParams leaves untyped every parameter, and the return, whose declared type reads differently from the file under check.
-func (g *classGraph) withPortableParams(scope *moduleScope, sig semantic.MethodSignature) semantic.MethodSignature {
-	out := sig
-	out.Params = make([]*ast.TypeRef, len(sig.Params))
-	for i, p := range sig.Params {
-		if g.portableRef(scope, p) {
-			out.Params[i] = p
-		} else if scope.canonicalize != nil {
-			// An alias of built-in types reads the same everywhere once expanded.
-			if expanded := scope.canonicalize(p); g.portableRef(scope, expanded) {
-				out.Params[i] = expanded
-			}
-		}
-	}
-	out.Return = g.portableReturn(scope, sig.Return)
-	return out
+	return sigs, true
 }
 
 // portableReturn spells a return type as the file under check reads it: unchanged, or qualified by the file's alias for the declaring module.
@@ -557,6 +559,36 @@ func (g *classGraph) fieldType(className, fieldLower string) (*ast.TypeRef, bool
 	return nil, false
 }
 
+// boundFieldType is fieldType with the class's type parameters bound to typeArguments through every ancestor's parent arguments.
+func (g *classGraph) boundFieldType(className, fieldLower string, typeArguments []*ast.TypeRef) (*ast.TypeRef, bool) {
+	seen := map[classKey]bool{}
+	for scope, name := g.file, className; name != ""; {
+		c, ok := g.lookupClass(scope, name)
+		key := classKey{c.scope, c.decl.Name}
+		if !ok || seen[key] || c.decl.HasCall || c.decl.Decorated {
+			return nil, false
+		}
+		seen[key] = true
+		bindings := map[string]*ast.TypeRef{}
+		for i, param := range c.decl.TypeParams {
+			if i < len(typeArguments) {
+				bindings[param] = typeArguments[i]
+			}
+		}
+		if ref, found := c.decl.FieldTypes[fieldLower]; found {
+			bound := g.boundMethodRef(c.scope, ref, c.decl.TypeParams, nil, bindings)
+			return bound, bound != nil
+		}
+		parentArguments := make([]*ast.TypeRef, len(c.decl.ParentArguments))
+		for i, ref := range c.decl.ParentArguments {
+			parentArguments[i] = g.boundMethodRef(c.scope, ref, c.decl.TypeParams, nil, bindings)
+		}
+		typeArguments = parentArguments
+		scope, name = c.scope, c.decl.Parent
+	}
+	return nil, false
+}
+
 // interfaceFieldType reports an interface-provided field's declared type; ok is false only on an ambiguous name.
 func (g *classGraph) interfaceFieldType(scope *moduleScope, name, fieldLower string, seen map[classKey]bool) (*ast.TypeRef, bool, bool) {
 	i, found, ok := g.lookupInterface(scope, name)
@@ -609,7 +641,7 @@ func (g *classGraph) addInterfaceMembers(scope *moduleScope, name string, member
 }
 
 // testBaseSignatures types every parameter any: only the argument count of an inherited assertion is checked.
-func testBaseSignatures(methodLower string) ([]semantic.MethodSignature, []string, bool) {
+func testBaseSignatures(methodLower string) ([]semantic.MethodSignature, bool) {
 	for name, doc := range native.TestBaseMethods {
 		if strings.ToLower(name) != methodLower {
 			continue
@@ -625,7 +657,7 @@ func testBaseSignatures(methodLower string) ([]semantic.MethodSignature, []strin
 			}
 			sigs = append(sigs, sig)
 		}
-		return sigs, nil, true
+		return sigs, true
 	}
-	return nil, nil, false
+	return nil, false
 }

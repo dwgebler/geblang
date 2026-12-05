@@ -9,10 +9,7 @@ import (
 )
 
 func TestCalendarPeriodCachedAndBuiltBinary(t *testing.T) {
-	bin := filepath.Join(t.TempDir(), "geblang")
-	if output, err := exec.Command("go", "build", "-o", bin, ".").CombinedOutput(); err != nil {
-		t.Fatalf("build geblang: %v\n%s", err, output)
-	}
+	bin := buildGeblangBinary(t, false)
 	project := t.TempDir()
 	cacheHome := filepath.Join(project, "cache")
 	cacheEnv := append(os.Environ(), "XDG_CACHE_HOME="+cacheHome)

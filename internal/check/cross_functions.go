@@ -9,7 +9,7 @@ import (
 )
 
 // moduleFunctionResolver returns the analyzer hook that supplies the signatures of functions and constructors declared in the file's imported source modules: by module alias for `alias.name(...)`, or by local name for `from m import name`. Native modules are left to the native catalog checks.
-func moduleFunctionResolver(program *ast.Program, opts Options, cache *ModuleCache) func(string, string) ([]semantic.MethodSignature, bool) {
+func moduleFunctionResolver(program *ast.Program, opts Options, cache *ModuleCache, graph *classGraph) func(string, string) ([]semantic.MethodSignature, bool) {
 	aliases := collectImportAliases(program)
 	type fromName struct{ canonical, member string }
 	froms := map[string]fromName{}
@@ -53,8 +53,9 @@ func moduleFunctionResolver(program *ast.Program, opts Options, cache *ModuleCac
 		}
 		sigs, ok := semantic.ModuleCallSignatures(prog, member)
 		canonicalize := typealias.Canonicalizer(prog, canonical)
+		scope := graph.module(canonical)
 		for i := range sigs {
-			sigs[i].Params = canonicalParams(sigs[i].Params, canonicalize)
+			sigs[i].Params = portableParams(graph, scope, sigs[i], canonicalize)
 			sigs[i].Return = portableModuleReturn(prog, qualifier, sigs[i].Return, func(class string) bool {
 				return froms[class] == fromName{canonical: canonical, member: class}
 			})
@@ -91,14 +92,35 @@ func portableModuleReturn(prog *ast.Program, qualifier string, ref *ast.TypeRef,
 	return &ast.TypeRef{Token: ref.Token, Name: qualifier + "." + ref.Name, Nullable: ref.Nullable}
 }
 
-// canonicalParams expands the declaring module's type aliases so an alias of built-in types is checked like its target.
-func canonicalParams(params []*ast.TypeRef, canonicalize func(*ast.TypeRef) *ast.TypeRef) []*ast.TypeRef {
-	out := make([]*ast.TypeRef, len(params))
-	for i, p := range params {
-		if p != nil {
-			p = canonicalize(p)
+// portableParams spells each parameter type as the checked file reads it; a type the file cannot name becomes untyped (nil).
+func portableParams(graph *classGraph, scope *moduleScope, sig semantic.MethodSignature, canonicalize func(*ast.TypeRef) *ast.TypeRef) []*ast.TypeRef {
+	out := make([]*ast.TypeRef, len(sig.Params))
+	for i, p := range sig.Params {
+		if p == nil {
+			continue
 		}
-		out[i] = p
+		if scope != nil {
+			out[i] = graph.boundParamRef(scope, p, nil, sig.TypeParams, nil)
+			continue
+		}
+		if expanded := canonicalize(p); builtinTypeRef(expanded) {
+			out[i] = expanded
+		}
 	}
 	return out
+}
+
+func builtinTypeRef(ref *ast.TypeRef) bool {
+	if ref == nil {
+		return true
+	}
+	if ref.Operator == "" && !ast.IsBuiltinTypeName(ref.Name) {
+		return false
+	}
+	for _, arg := range ref.Arguments {
+		if !builtinTypeRef(arg) {
+			return false
+		}
+	}
+	return builtinTypeRef(ref.Left) && builtinTypeRef(ref.Right)
 }

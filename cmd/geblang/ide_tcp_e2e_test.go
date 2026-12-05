@@ -16,7 +16,7 @@ import (
 )
 
 func TestIDEServers_TCPBindingAndProtocol(t *testing.T) {
-	bin := buildCMBinary(t)
+	bin := buildGeblangBinary(t, false)
 	for _, server := range []string{"lsp", "dap"} {
 		for _, tc := range []struct {
 			name string

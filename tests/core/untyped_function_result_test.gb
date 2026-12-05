@@ -1,0 +1,66 @@
+/**
+ * @title Untyped function results are dynamic
+ * @summary A function, method, static method or lambda without a return
+ *          annotation produces a dynamic value: it may be passed to any typed
+ *          parameter, nested call, named argument or overload set, and a value
+ *          of the wrong type fails at run time where it lands.
+ */
+import test;
+
+func mystery() { return 5; }
+func word() { return "w"; }
+func one(int n): int { return n; }
+func named(int n, string s): string { return "${n}${s}"; }
+func over(int n): string { return "int ${n}"; }
+func over(string s): string { return "string ${s}"; }
+func wrap(): int { return mystery(); }
+func badWrap(): int { return word(); }
+
+class Holder {
+    func raw() { return 7; }
+
+    static func sraw() { return 8; }
+
+    func use(int n): int { return n; }
+}
+
+class UntypedFunctionResultTest extends test.Test {
+    @test
+    func untypedResultsFitTypedParameters(): void {
+        let h = Holder();
+        let lam = func() { return 9; };
+        int typed = mystery();
+        this.assertEquals(5, one(mystery()));
+        this.assertEquals(5, one(one(mystery())));
+        this.assertEquals("5w", named(s: word(), n: mystery()));
+        this.assertEquals(5, wrap());
+        this.assertEquals(5, typed);
+        this.assertEquals(7, one(h.raw()));
+        this.assertEquals(8, one(Holder.sraw()));
+        this.assertEquals(7, h.use(h.raw()));
+        this.assertEquals(9, one(lam()));
+    }
+
+    @test
+    func overloadIsSelectedByTheRuntimeValue(): void {
+        this.assertEquals("int 5", over(mystery()));
+        this.assertEquals("string w", over(word()));
+    }
+
+    @test
+    func wrongTypesFailAtRunTime(): void {
+        string message = "";
+        try {
+            one(word());
+        } catch (TypeError e) {
+            message = e.message;
+        }
+        this.assertEquals("one expects int for parameter 'n', got string", message);
+        try {
+            badWrap();
+        } catch (TypeError e) {
+            message = e.message;
+        }
+        this.assertEquals("badWrap expects int return, got string", message);
+    }
+}

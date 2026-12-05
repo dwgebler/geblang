@@ -1,0 +1,125 @@
+import clone;
+import io;
+import reflect;
+import store;
+import test;
+import clone_identity_donor as donor;
+
+class Address {
+    static int created = 0;
+    string street = "Main";
+}
+
+class Entity {
+    ?Address address = null;
+}
+
+class Customer extends Entity {
+    list<Address> history = [];
+}
+
+class Holder {
+    any callback = null;
+    donor.Tier tier = donor.Tier.Paid;
+}
+
+func cloned(any value): list<any> {
+    let values = store.Store();
+    values.set("entry", value);
+    return [clone.deep(value), values.get("entry")];
+}
+
+func localEntity(): Entity {
+    let e = Entity();
+    e.address = Address();
+    return e;
+}
+
+func localCustomer(): Customer {
+    let c = Customer();
+    c.address = Address();
+    c.history.push(Address());
+    return c;
+}
+
+func donorCustomer(): donor.Customer {
+    let c = donor.Customer();
+    c.address = donor.Address();
+    c.history.push(donor.Address());
+    return c;
+}
+
+class CloneIdentityTest extends test.Test {
+    @test
+    func localBaseKeepsClass(): void {
+        for (copy in cloned(localEntity())) {
+            assert(reflect.class(copy) == Entity);
+            assert(reflect.class(copy.address) == Address);
+            assert(copy.address instanceof Address);
+        }
+        assert(reflect.class(clone.deep(Address())) == Address);
+    }
+
+    @test
+    func localSubclassKeepsClass(): void {
+        for (copy in cloned(localCustomer())) {
+            assert(reflect.class(copy) == Customer);
+            assert(reflect.parentClass(reflect.class(copy)) == Entity);
+            assert(reflect.class(copy.history[0]) == Address);
+            assert(copy instanceof Entity);
+        }
+    }
+
+    @test
+    func donorClassesKeepIdentity(): void {
+        for (copy in cloned(donorCustomer())) {
+            assert(reflect.class(copy) == donor.Customer);
+            assert(reflect.parentClass(reflect.class(copy)) == donor.Entity);
+            assert(reflect.class(copy.address) == donor.Address);
+            assert(reflect.class(copy.history[0]) == donor.Address);
+            assert(copy instanceof donor.Named);
+            assert(copy.name() == "entity");
+        }
+    }
+
+    @test
+    func containersKeepClass(): void {
+        for (copy in cloned([localEntity(), {"c": donorCustomer()}])) {
+            assert(reflect.class(copy[0]) == Entity);
+            assert(reflect.class(copy[1]["c"]) == donor.Customer);
+        }
+        assert(reflect.class([Address()].copy()[0]) == Address);
+    }
+
+    @test
+    func classValuesKeepIdentityAndStatics(): void {
+        for (copy in cloned(Address)) {
+            assert(copy == Address);
+        }
+        for (copy in cloned(donor.Address)) {
+            assert(copy == donor.Address);
+        }
+        let local = clone.deep(Address);
+        local.created = 4;
+        assert(Address.created == 4);
+        let imported = clone.deep(donor.Address);
+        imported.created = 6;
+        assert(donor.Address.created == 6);
+    }
+
+    @test
+    func capturedValuesKeepClass(): void {
+        let h = Holder();
+        h.callback = func(): bool {
+            return reflect.class(donor.Address()) == donor.Address;
+        };
+        for (copy in cloned(h)) {
+            let callback = copy.callback;
+            assert(callback());
+            assert(copy.tier == donor.Tier.Paid);
+        }
+    }
+}
+
+let e = clone.deep(localEntity());
+io.println("${reflect.class(e) == Entity} ${reflect.class(e.address) == Address}");

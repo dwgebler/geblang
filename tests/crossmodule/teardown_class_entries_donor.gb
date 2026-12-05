@@ -1,0 +1,12 @@
+module teardown_class_entries_donor;
+import test;
+
+export class GatedBase extends test.Test {
+    static bool armed = false;
+
+    func teardownClass(): void {
+        if (GatedBase.armed) {
+            throw ValueError("donor teardownClass");
+        }
+    }
+}

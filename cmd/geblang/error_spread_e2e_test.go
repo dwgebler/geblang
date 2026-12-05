@@ -9,10 +9,7 @@ import (
 
 // TestErrorSpreadCachedAndBuilt runs spread construction of built-in errors and parent(...) spreads fresh, from the .gbc cache, and as a built binary.
 func TestErrorSpreadCachedAndBuilt(t *testing.T) {
-	bin := filepath.Join(t.TempDir(), "geblang")
-	if out, err := exec.Command("go", "build", "-o", bin, ".").CombinedOutput(); err != nil {
-		t.Fatalf("go build geblang: %v\n%s", err, out)
-	}
+	bin := buildGeblangBinary(t, false)
 	dir := t.TempDir()
 	write := func(rel, content string) {
 		if err := os.WriteFile(filepath.Join(dir, rel), []byte(content), 0o644); err != nil {

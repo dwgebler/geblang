@@ -58,7 +58,6 @@ io.println(u.optionalAlias(null));
 io.println(u.ratio(1));
 io.println(u.ratio(1.5f));
 io.println(u.either(Item()));
-io.println(u.either(true));
 Slot s = u.Slot("id");
 io.println(slot.put(3));
 io.println(slot.put(k: "k"));
@@ -86,23 +85,25 @@ io.println(slot.put(true));
 io.println(slot.put(k: 1.5));
 io.println(slot.keyed(false));
 io.println(u.ratio(2.5));
+io.println(u.either(true));
 `)
 	want := []string{
-		"no matching overload for union_param_donor.maybe: got (null, bool) @8:30",
-		"no matching overload for u.maybe: got (key: bool) @9:14",
-		"no matching overload for maybe: got (null, decimal) @10:12",
-		"no matching overload for u.pick: got (bool) @11:14",
-		"no matching overload for pick: got (k: list<int>) @12:12",
-		"no matching overload for u.hidden: got (bool) @13:14",
-		"no matching overload for u.optional: got (bool) @14:14",
-		"no matching overload for u.optionalAlias: got (decimal) @15:14",
-		"no matching overload for u.ratio: got (bool) @16:14",
-		"no matching overload for u.Slot: got (bool) @17:12",
-		"no matching overload for Slot: got (id: bool) @18:10",
-		"no matching overload for Slot.put: got (bool) @19:17",
-		"no matching overload for Slot.put: got (k: decimal) @20:17",
-		"no matching overload for Slot.keyed: got (bool) @21:17",
-		"no matching overload for u.ratio: got (decimal) @22:14",
+		"union_param_donor.maybe expects int | string for parameter 'key', got bool @8:30",
+		"u.maybe expects int | string for parameter 'key', got bool @9:14",
+		"maybe expects int | string for parameter 'key', got decimal @10:12",
+		"u.pick expects int | string for parameter 'k', got bool @11:14",
+		"pick expects int | string for parameter 'k', got list<int> @12:12",
+		"u.hidden expects int | string for parameter 'k', got bool @13:14",
+		"u.optional expects ?int | string for parameter 'k', got bool @14:14",
+		"u.optionalAlias expects ?int | ?string for parameter 'k', got decimal @15:14",
+		"u.ratio expects float | string for parameter 'r', got bool @16:14",
+		"u.Slot expects int | string for parameter 'id', got bool @17:12",
+		"Slot expects int | string for parameter 'id', got bool @18:10",
+		"Slot.put expects int | string for parameter 'k', got bool @19:17",
+		"Slot.put expects int | string for parameter 'k', got decimal @20:17",
+		"Slot.keyed expects int | string for parameter 'k', got bool @21:17",
+		"u.ratio expects float | string for parameter 'r', got decimal @22:14",
+		"u.either expects Item | int for parameter 'v', got bool @23:14",
 	}
 	if !slices.Equal(got, want) {
 		t.Fatalf("got  %q\nwant %q", got, want)
@@ -129,10 +130,10 @@ K.s(true);
 `
 	_, diags := Source(filepath.Join(dir, "main.gb"), src, classCheckOpts(dir))
 	want := []string{
-		"no matching overload for K.m: got (bool) @12:3",
-		"no matching overload for K.m: got (k: decimal) @13:3",
-		"no matching overload for K.n: got (bool) @14:3",
-		"no matching overload for K.s: got (bool) @15:3",
+		"K.m expects int | string for parameter 'k', got bool @12:3",
+		"K.m expects int | string for parameter 'k', got decimal @13:3",
+		"K.n expects ?Key for parameter 'k', got bool @14:3",
+		"K.s expects float | string for parameter 'k', got bool @15:3",
 	}
 	if got := errorMessages(diags); !slices.Equal(got, want) {
 		t.Fatalf("got  %q\nwant %q", got, want)

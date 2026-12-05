@@ -11,6 +11,7 @@ class PathRealTest extends test.Test {
     @test
     func resolvesSymlinkToTarget(): void {
         let dir = io.tempDir("geb-real-*");
+        defer io.remove(dir);
         let target = path.join(dir, "target.txt");
         io.writeText(target, "x");
         let link = path.join(dir, "link.txt");
@@ -21,6 +22,7 @@ class PathRealTest extends test.Test {
     @test
     func canonicalPathIsAbsolute(): void {
         let dir = io.tempDir("geb-real-*");
+        defer io.remove(dir);
         let file = path.join(dir, "f.txt");
         io.writeText(file, "y");
         let real = path.real(file);
@@ -31,7 +33,9 @@ class PathRealTest extends test.Test {
     func symlinkEscapeIsDetectableByContainmentCheck(): void {
         # A link inside the root pointing outside resolves out of the root.
         let root = io.tempDir("geb-real-root-*");
+        defer io.remove(root);
         let outside = io.tempDir("geb-real-out-*");
+        defer io.remove(outside);
         let secret = path.join(outside, "secret.txt");
         io.writeText(secret, "z");
         let escape = path.join(root, "escape.txt");

@@ -1,0 +1,7 @@
+module cancel_acquire_donor;
+import async.sync as sync;
+
+export func acquireFresh(): void {
+    let gate = sync.Semaphore(1);
+    gate.acquire();
+}

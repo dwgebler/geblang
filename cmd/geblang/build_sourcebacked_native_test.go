@@ -14,10 +14,7 @@ import (
 // from the bundle, so the built binary failed at runtime. The build must embed
 // the source and the binary must run.
 func TestBuildBundlesSourceBackedNativeModule(t *testing.T) {
-	bin := filepath.Join(t.TempDir(), "geblang")
-	if out, err := exec.Command("go", "build", "-o", bin, ".").CombinedOutput(); err != nil {
-		t.Fatalf("go build geblang: %v\n%s", err, out)
-	}
+	bin := buildGeblangBinary(t, false)
 
 	dir := t.TempDir()
 	if err := os.MkdirAll(filepath.Join(dir, "src"), 0o755); err != nil {

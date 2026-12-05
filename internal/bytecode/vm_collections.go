@@ -202,7 +202,18 @@ func (vm *VM) collectionsNativeCall(fn string, args []runtime.Value) (runtime.Va
 
 type collectionsNativeIterator struct {
 	next  func() (runtime.Value, bool, error)
-	close func()
+	close func() error
+}
+
+// closeWith closes the source; an error its cleanup raises replaces err.
+func (it collectionsNativeIterator) closeWith(err error) error {
+	if it.close == nil {
+		return err
+	}
+	if cerr := it.close(); cerr != nil {
+		return cerr
+	}
+	return err
 }
 
 func collectionsNativeIntArg(value runtime.Value, label string) (*big.Int, error) {
@@ -316,24 +327,19 @@ func (vm *VM) collectionsNativeTake(args []runtime.Value) (runtime.Value, error)
 	remaining := new(big.Int).Set(count)
 	return runtime.NewClosableGenerator(func() (runtime.Value, bool, error) {
 		if remaining.Sign() <= 0 {
-			if source.close != nil {
-				source.close()
-			}
-			return nil, false, nil
+			return nil, false, source.closeWith(nil)
 		}
 		next, ok, err := source.next()
 		if err != nil || !ok {
-			if source.close != nil {
-				source.close()
+			if err = source.closeWith(err); err != nil {
+				return nil, false, err
 			}
-			return next, ok, err
+			return next, ok, nil
 		}
 		remaining.Sub(remaining, big.NewInt(1))
 		return next, true, nil
-	}, func() {
-		if source.close != nil {
-			source.close()
-		}
+	}, func() error {
+		return source.closeWith(nil)
 	}), nil
 }
 
@@ -349,23 +355,18 @@ func (vm *VM) collectionsNativeLazyMap(args []runtime.Value) (runtime.Value, err
 	return runtime.NewClosableGenerator(func() (runtime.Value, bool, error) {
 		next, ok, err := source.next()
 		if err != nil || !ok {
-			if source.close != nil {
-				source.close()
+			if err = source.closeWith(err); err != nil {
+				return nil, false, err
 			}
-			return next, ok, err
+			return next, ok, nil
 		}
 		mapped, err := vm.callCallable(fn, []runtime.Value{next})
 		if err != nil {
-			if source.close != nil {
-				source.close()
-			}
-			return nil, false, err
+			return nil, false, source.closeWith(err)
 		}
 		return mapped, true, nil
-	}, func() {
-		if source.close != nil {
-			source.close()
-		}
+	}, func() error {
+		return source.closeWith(nil)
 	}), nil
 }
 
@@ -382,33 +383,25 @@ func (vm *VM) collectionsNativeLazyFilter(args []runtime.Value) (runtime.Value, 
 		for {
 			next, ok, err := source.next()
 			if err != nil || !ok {
-				if source.close != nil {
-					source.close()
+				if err = source.closeWith(err); err != nil {
+					return nil, false, err
 				}
-				return next, ok, err
+				return next, ok, nil
 			}
 			keep, err := vm.callCallable(fn, []runtime.Value{next})
 			if err != nil {
-				if source.close != nil {
-					source.close()
-				}
-				return nil, false, err
+				return nil, false, source.closeWith(err)
 			}
 			predOK, err := native.PredicateResult("collections.lazyFilter", keep)
 			if err != nil {
-				if source.close != nil {
-					source.close()
-				}
-				return nil, false, err
+				return nil, false, source.closeWith(err)
 			}
 			if predOK {
 				return next, true, nil
 			}
 		}
-	}, func() {
-		if source.close != nil {
-			source.close()
-		}
+	}, func() error {
+		return source.closeWith(nil)
 	}), nil
 }
 
@@ -1398,57 +1391,10 @@ func (vm *VM) listHigherOrderMethod(instruction Instruction, list *runtime.List,
 		if len(args) != 1 {
 			return nil, true, fmt.Errorf("list.averageBy expects one argument (function)")
 		}
-		if len(list.Elements) == 0 {
-			return runtime.Null{}, true, nil
-		}
-		sum := new(big.Rat)
-		hasFloat := false
-		var floatSum float64
-		for _, el := range list.Elements {
-			key, err := vm.callCallable(args[0], []runtime.Value{el})
-			if err != nil {
-				return nil, true, err
-			}
-			switch k := key.(type) {
-			case runtime.SmallInt:
-				if hasFloat {
-					floatSum += float64(k.Value)
-				} else {
-					sum.Add(sum, new(big.Rat).SetInt64(k.Value))
-				}
-			case runtime.Int:
-				if hasFloat {
-					f, _ := new(big.Float).SetInt(k.Value).Float64()
-					floatSum += f
-				} else {
-					sum.Add(sum, new(big.Rat).SetInt(k.Value))
-				}
-			case runtime.Decimal:
-				if hasFloat {
-					f, _ := k.Value.Float64()
-					floatSum += f
-				} else {
-					sum.Add(sum, k.Value)
-				}
-			case runtime.Float:
-				if !hasFloat {
-					floatSum, _ = sum.Float64()
-					hasFloat = true
-				}
-				floatSum += k.Value
-			default:
-				return nil, true, fmt.Errorf("list.averageBy: selector must return a number, got %s", key.TypeName())
-			}
-		}
-		count := int64(len(list.Elements))
-		if hasFloat {
-			return runtime.Float{Value: floatSum / float64(count)}, true, nil
-		}
-		avg := new(big.Rat).Quo(sum, new(big.Rat).SetInt64(count))
-		if avg.IsInt() {
-			return runtime.Int{Value: new(big.Int).Set(avg.Num())}, true, nil
-		}
-		return runtime.Decimal{Value: avg}, true, nil
+		mean, err := native.DecimalMean(len(list.Elements), func(i int) (runtime.Value, error) {
+			return vm.callCallable(args[0], []runtime.Value{list.Elements[i]})
+		}, "list.averageBy")
+		return mean, true, err
 	case "topK":
 		if len(args) != 1 {
 			return nil, true, fmt.Errorf("list.topK expects one argument (count)")

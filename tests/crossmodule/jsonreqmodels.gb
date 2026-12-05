@@ -1,0 +1,12 @@
+module jsonreqmodels;
+
+export class Place {
+    string city;
+    ?string zip;
+}
+
+export class Account {
+    string id;
+    int level = 1;
+    Place place;
+}

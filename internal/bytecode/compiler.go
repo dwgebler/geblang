@@ -64,15 +64,18 @@ type Compiler struct {
 	laterGlobalWrites map[int64]bool
 	// Registry index of the function body being compiled (-1 at top level); gates TCE to self-calls.
 	currentFuncIndex int64
-	classStack       []int64
-	finalizers       []finalizerContext
-	expectedTypes    []string
-	returnTypes      []string
-	yieldTypes       []string
-	reflectFuncs     map[string]runtime.DecoratorTarget
-	reflectClasses   map[string]runtime.DecoratorTarget
-	reflectMethods   map[string]map[string]runtime.DecoratorTarget
-	reflectStatics   map[string]map[string]runtime.DecoratorTarget
+	// literalDepth counts function literals open inside the current function body; their returns never tail-call it.
+	literalDepth   int
+	funcDefers     bool
+	classStack     []int64
+	finalizers     []finalizerContext
+	expectedTypes  []string
+	returnTypes    []string
+	yieldTypes     []string
+	reflectFuncs   map[string]runtime.DecoratorTarget
+	reflectClasses map[string]runtime.DecoratorTarget
+	reflectMethods map[string]map[string]runtime.DecoratorTarget
+	reflectStatics map[string]map[string]runtime.DecoratorTarget
 	// moduleAliases maps an `import X as Y` alias name to its canonical
 	// dotted module path. Populated for every native (bytecode-callable)
 	// import so module-recognition sites can translate `Y.fn(...)` calls
@@ -877,7 +880,7 @@ func (c *Compiler) populateFunctionSignature(index int64, fn *ast.FunctionStatem
 	info.ReturnType = c.bytecodeReturnType(fn.ReturnType)
 	info.ReturnCheckType = c.bytecodeReturnCheckType(fn.ReturnType)
 	info.TypeParameters = typeParameterNames(fn.Generics)
-	info.Async = fn.Async
+	info.Async = fn.Async && !ast.BlockContainsYield(fn.Body)
 }
 
 func (c *Compiler) nextFunctionIndex(name string) int64 {
@@ -1370,4 +1373,11 @@ func negateNumericConstant(value runtime.Value) (runtime.Value, error) {
 		return runtime.Float{Value: -v.Value}, nil
 	}
 	return nil, fmt.Errorf("cannot negate %s constant", value.TypeName())
+}
+
+func (c *Compiler) unknownNameError(name string) error {
+	if name != "" && name == c.chunk.DeclaredModule {
+		return fmt.Errorf("module %s cannot refer to itself by name; call its own functions directly", name)
+	}
+	return fmt.Errorf("unknown bytecode name %s", name)
 }

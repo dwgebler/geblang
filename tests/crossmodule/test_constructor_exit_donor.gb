@@ -1,0 +1,18 @@
+module test_constructor_exit_donor;
+import sys;
+import test;
+
+let gate = false;
+
+export func setGate(bool on): void {
+    gate = on;
+}
+
+export class ExitingBase extends test.Test {
+    func ExitingBase() {
+        parent();
+        if (gate) {
+            sys.exit(9);
+        }
+    }
+}

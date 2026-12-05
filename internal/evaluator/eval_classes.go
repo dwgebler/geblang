@@ -89,7 +89,7 @@ func (e *Evaluator) applyCallableFunctionDecorators(fn runtime.Function, decorat
 		current.OriginalEnv = fn.Env
 		current.OriginalReturnType = fn.ReturnType
 		current.OriginalBody = fn.Body
-		current.DecoratedAsync = fn.Async
+		current.DecoratedAsync = fn.Async && !fn.IsGenerator
 	} else {
 		current.AsyncInline = false
 	}
@@ -1098,6 +1098,9 @@ func (e *Evaluator) instantiateClassWithBindings(class *runtime.Class, args []ru
 	if len(class.Constructors) > 0 {
 		constructor, err := selectOverload(class.Name, class.Constructors, args)
 		if err != nil {
+			if strings.HasPrefix(err.Error(), "no matching overload") {
+				err = singleOverloadMismatch(class.Constructors, args, instance, err)
+			}
 			return nil, err
 		}
 		if len(bindings) > 0 {
@@ -1185,6 +1188,7 @@ func (e *Evaluator) registerGlobalClass(class *runtime.Class) {
 	e.globalClasses[class.Name] = class
 	key := class.DefinitionModule + "." + class.Name
 	if _, seen := e.moduleClasses[key]; !seen {
+		e.classOrder = append(e.classOrder, class)
 		modules := append(e.classModulesByName[class.Name], class.DefinitionModule)
 		sort.Strings(modules)
 		e.classModulesByName[class.Name] = modules
@@ -2219,6 +2223,9 @@ func classAbstractnessReason(class *runtime.Class) (string, bool) {
 
 // decoratorCallError prefixes a decorator failure while keeping the cause's error class.
 func decoratorCallError(cause error, prefix string) error {
+	if isExitError(cause) {
+		return cause
+	}
 	class, message := "RuntimeError", cause.Error()
 	var classified runtime.ClassifiedError
 	var thrown thrownError

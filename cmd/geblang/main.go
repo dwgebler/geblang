@@ -577,6 +577,7 @@ func printHelp(writer io.Writer, topic string) bool {
 		fmt.Fprintln(writer, "Tests run on the bytecode VM by default; a file the VM cannot compile fails loudly.")
 		fmt.Fprintln(writer, "--jobs N runs up to N files in isolated processes (default 1); methods remain sequential.")
 		fmt.Fprintln(writer, "Parallel output is buffered per file and printed in discovery order; failures are aggregated.")
+		fmt.Fprintln(writer, "Each run points the temp dir (TMPDIR) at its own directory and removes it when the run ends.")
 		fmt.Fprintln(writer, "--runtime evaluator (alias --disable-vm) runs the whole suite on the tree-walking evaluator.")
 		fmt.Fprintln(writer, "A file with a '# @vm-divergence: <key>' comment and a matching KNOWN_DIVERGENCES.md row")
 		fmt.Fprintln(writer, "runs on the evaluator as an accepted divergence and is reported in the summary.")
@@ -1758,14 +1759,23 @@ func runTests(args []string) {
 		fmt.Fprintln(os.Stderr, "usage: geblang test [--jobs N] [--tag name] [--verbose|--format <summary|verbose|teamcity>] <file-or-dir>")
 		os.Exit(2)
 	}
+	cleanupTemp := func() {}
+	if workerResultPath == "" {
+		cleanupTemp = useTestTempRoot()
+	}
+	defer cleanupTemp()
+	exit := func(code int) {
+		cleanupTemp()
+		os.Exit(code)
+	}
 	files, err := discoverTestFiles(paths[0])
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
-		os.Exit(1)
+		exit(1)
 	}
 	if len(files) == 0 {
 		fmt.Fprintln(os.Stderr, "no test files found")
-		os.Exit(1)
+		exit(1)
 	}
 	ledgerRoot := paths[0]
 	if workerResultPath != "" && workerLedgerRoot != "" {
@@ -1774,25 +1784,25 @@ func runTests(args []string) {
 	ledger, err := loadDivergenceLedger(ledgerRoot)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
-		os.Exit(1)
+		exit(1)
 	}
 	annotations := map[string]string{}
 	for _, file := range files {
 		key, err := scanVMDivergence(file)
 		if err != nil {
 			fmt.Fprintln(os.Stderr, err)
-			os.Exit(1)
+			exit(1)
 		}
 		annotations[file] = key
 	}
 	if err := validateDivergences(files, annotations, ledger); err != nil {
 		fmt.Fprintln(os.Stderr, err)
-		os.Exit(1)
+		exit(1)
 	}
 	if workerResultPath != "" {
 		if jobs != 1 || len(files) != 1 {
 			fmt.Fprintln(os.Stderr, "a test worker requires one file and jobs=1")
-			os.Exit(2)
+			exit(2)
 		}
 		file := files[0]
 		total, failed, skipped, runErr := runTestFile(file, tags, classFilter, methodFilters, format, allowFFI, evaluatorLane || annotations[file] != "")
@@ -1802,10 +1812,10 @@ func runTests(args []string) {
 		}
 		if err := writeTestFileResult(workerResultPath, result); err != nil {
 			fmt.Fprintln(os.Stderr, err)
-			os.Exit(1)
+			exit(1)
 		}
 		if runErr != nil || failed > 0 {
-			os.Exit(1)
+			exit(1)
 		}
 		return
 	}
@@ -1840,13 +1850,13 @@ func runTests(args []string) {
 		results, err := runParallelTestFiles(files, jobs, workerArgs)
 		if err != nil {
 			fmt.Fprintln(os.Stderr, err)
-			os.Exit(1)
+			exit(1)
 		}
 		for index, result := range results {
 			_, _ = os.Stderr.Write(result.stderr)
 			_, _ = os.Stdout.Write(result.stdout)
 			if result.Error != "" {
-				fmt.Fprintf(os.Stderr, "%s: %s\n", files[index], result.Error)
+				reportTestFileFailure(files[index], result.Error, format)
 				fileErrors++
 			}
 			total += result.Total
@@ -1858,14 +1868,17 @@ func runTests(args []string) {
 			useEval := evaluatorLane || annotations[file] != ""
 			fileTotal, fileFailed, fileSkipped, err := runTestFile(file, tags, classFilter, methodFilters, format, allowFFI, useEval)
 			if err != nil {
-				fmt.Fprintf(os.Stderr, "%s: %v\n", file, err)
-				os.Exit(1)
+				reportTestFileFailure(file, err.Error(), format)
+				fileErrors++
 			}
 			total += fileTotal
 			failed += fileFailed
 			skipped += fileSkipped
 		}
 	}
+	// A file that failed to load or run counts as one failed test.
+	total += int64(fileErrors)
+	failed += int64(fileErrors)
 	passed := total - failed - skipped
 	if divergences > 0 {
 		if format == "teamcity" {
@@ -1880,8 +1893,24 @@ func runTests(args []string) {
 		fmt.Printf("tests: total=%d failed=%d passed=%d skipped=%d\n", total, failed, passed, skipped)
 	}
 	if failed > 0 || fileErrors > 0 {
-		os.Exit(1)
+		exit(1)
 	}
+}
+
+func reportTestFileFailure(file, message, format string) {
+	fmt.Fprintf(os.Stderr, "%s: %s\n", file, message)
+	if format != "teamcity" {
+		return
+	}
+	summary, details, _ := strings.Cut(message, "\n")
+	name := teamcityEscape(file)
+	fmt.Printf("##teamcity[testStarted name='%s' locationHint='file://%s']\n", name, name)
+	fmt.Printf("##teamcity[testFailed name='%s' message='%s' details='%s']\n", name, teamcityEscape(summary), teamcityEscape(details))
+	fmt.Printf("##teamcity[testFinished name='%s']\n", name)
+}
+
+func teamcityEscape(s string) string {
+	return strings.NewReplacer("|", "||", "'", "|'", "[", "|[", "]", "|]", "\n", "|n", "\r", "|r").Replace(s)
 }
 
 func parseTestJobs(value string) (int, error) {
@@ -2325,17 +2354,29 @@ func loadOrCompileBytecode(sourcePath string, source []byte, astProgram *ast.Pro
 	return chunk, nil
 }
 
+const cacheDirName = ".geblang-cache"
+
+// bundleCacheRoot keeps a built binary's cache inside its extraction dir, so it never writes to the working directory.
+var bundleCacheRoot string
+
 func bytecodeCacheRoot() string {
-	return ".geblang-cache"
+	if bundleCacheRoot != "" {
+		return bundleCacheRoot
+	}
+	return cacheDirName
 }
 
-// bytecodeCacheDir is per binary, so a rebuilt compiler never serves another build's chunks under the same chunk version.
 func bytecodeCacheDir() string {
+	return bytecodeCacheDirIn(bytecodeCacheRoot())
+}
+
+// bytecodeCacheDirIn is per binary, so a rebuilt compiler never serves another build's chunks under the same chunk version.
+func bytecodeCacheDirIn(root string) string {
 	dir := version
 	if id := buildIdentity(); id != "" {
 		dir += "-" + id
 	}
-	return filepath.Join(bytecodeCacheRoot(), dir)
+	return filepath.Join(root, dir)
 }
 
 // startGoProfile starts --go-profile, or exits when its file cannot be written.

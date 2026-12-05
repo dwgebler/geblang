@@ -1,0 +1,61 @@
+module receiver_binding_probe;
+import json;
+import receiver_binding_donor as donor;
+
+class LocalBag<T> {
+    list<T> values = [];
+
+    func add(T value): void {
+        this.values.push(value);
+    }
+}
+
+class LocalInts extends LocalBag<int> {
+    func doubled(int value): void {
+        this.add(value * 2);
+    }
+}
+
+export func verify(): void {
+    let local = LocalBag<int>();
+    local.add(3);
+    local.add(value: 4);
+    assert(local.values == [3, 4]);
+    let child = LocalInts();
+    child.doubled(5);
+    assert(child.values == [10]);
+
+    let imported = donor.Bag<int>();
+    imported.add(7);
+    imported.add(value: 8);
+    let append = imported.add;
+    append(9);
+    assert(imported.values == [7, 8, 9]);
+    assert(imported.choose<string>(9, "label") == 9);
+    assert(donor.IntBag.identity(3) == 3);
+    let floating = donor.Bag<float>();
+    floating.add(1);
+    assert(floating.values == [1.0f]);
+    let inherited = donor.IntBag();
+    inherited.add(4);
+    inherited.doubled(6);
+    assert(inherited.values == [4, 12]);
+    let nested = donor.NestedBag<int>();
+    nested.add([2, 3]);
+    nested.one(4);
+    assert(nested.values == [[2, 3], [4]]);
+    let nullable = donor.Bag<?int>();
+    nullable.add(null);
+    nullable.add(5);
+    assert(nullable.values == [null, 5]);
+
+    let body = json.parse('{"value":"external"}');
+    bool rejected = false;
+    try {
+        imported.add(body["value"]);
+    } catch (TypeError error) {
+        rejected = true;
+    }
+    assert(rejected);
+    assert(imported.values == [7, 8, 9]);
+}

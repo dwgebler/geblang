@@ -5,8 +5,17 @@
 import test;
 import async;
 import time.scheduler as sched;
+import time;
 
 class SchedulerTest extends test.Test {
+    func waitForTicks(callable count, int wanted): void {
+        let deadline = time.monotonic() + 5000;
+        while ((count() as int) < wanted && time.monotonic() < deadline) {
+            async.await(async.sleep(5));
+        }
+        this.assertTrue((count() as int) >= wanted);
+    }
+
     @test
     func timerFiresAfterDelay(): void {
         bool fired = false;
@@ -31,9 +40,8 @@ class SchedulerTest extends test.Test {
     func tickerAccumulatesTicks(): void {
         int n = 0;
         let ticker = sched.Ticker(20, func(): void { n = n + 1; });
-        async.await(async.sleep(75));
+        this.waitForTicks(func(): int { return n; }, 2);
         ticker.stop();
-        # Sleep gives at least 3 full ticks; allow >=2 for scheduler jitter.
         this.assertTrue(ticker.ticks() >= 2);
         this.assertTrue(n >= 2);
     }
@@ -42,8 +50,9 @@ class SchedulerTest extends test.Test {
     func tickerStopHaltsFurtherFires(): void {
         int n = 0;
         let ticker = sched.Ticker(20, func(): void { n = n + 1; });
-        async.await(async.sleep(50));
+        this.waitForTicks(func(): int { return n; }, 1);
         ticker.stop();
+        ticker.ticks();
         let recorded = n;
         async.await(async.sleep(80));
         # n should not have grown after stop().

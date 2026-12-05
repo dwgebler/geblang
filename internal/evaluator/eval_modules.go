@@ -337,6 +337,7 @@ func (e *Evaluator) loadUserModule(canonical, alias string) (*runtime.Module, er
 	}
 	e.loading[path] = true
 	defer delete(e.loading, path)
+	e.moduleLoadOrder = append(e.moduleLoadOrder, canonical)
 
 	program, err := e.parseAnalyzedModule(canonical, path)
 	if err != nil {
@@ -370,7 +371,7 @@ func (e *Evaluator) loadUserModule(canonical, alias string) (*runtime.Module, er
 		return nil, fmt.Errorf("evaluate module %s: %w", canonical, err)
 	}
 	if sig.exited {
-		return nil, moduleExit{code: sig.exitCode}
+		return nil, exitError{code: sig.exitCode}
 	}
 	if sig.kind == "throw" && sig.thrown != nil {
 		return nil, importedModuleThrow(*sig.thrown, canonical, importFrames, importLine, importTop)
@@ -733,14 +734,8 @@ func exportedStatementName(stmt ast.Statement) string {
 	}
 }
 
-// moduleExit carries sys.exit out of a module's top level to the importing statement.
-type moduleExit struct{ code int }
-
-func (m moduleExit) Error() string { return fmt.Sprintf("exit(%d)", m.code) }
-
 func moduleImportFailure(err error) (signal, error) {
-	var exit moduleExit
-	if errors.As(err, &exit) {
+	if exit, ok := asExitError(err); ok {
 		return signal{exited: true, exitCode: exit.code}, nil
 	}
 	return signal{}, err

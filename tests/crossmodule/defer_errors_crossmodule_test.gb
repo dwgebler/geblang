@@ -1,0 +1,137 @@
+/**
+ * @title Every deferred call runs when one throws (1.49.0)
+ * @summary The remaining deferred calls still run after one throws; the
+ * first deferred error is raised, an error already leaving the function wins
+ * over deferred errors, on both backends and across modules.
+ */
+import test;
+import defer_errors_donor as donor;
+
+func boom(string m): void {
+    throw ValueError(m);
+}
+
+func two(list<string> events): void {
+    defer events.push("last");
+    defer boom("second");
+    defer boom("first");
+    events.push("body");
+}
+
+func inflight(list<string> events): void {
+    defer events.push("other");
+    defer boom("defer error");
+    throw TypeError("original");
+}
+
+func nested(list<string> events): void {
+    defer events.push("outer other");
+    defer boom("outer defer");
+    inflight(events);
+}
+
+func returning(): int {
+    defer boom("returning defer");
+    return 7;
+}
+
+func caller(list<string> events): void {
+    defer events.push("caller defer");
+    try {
+        returning();
+    } catch (ValueError e) {
+        events.push("caught ${e.message}");
+    }
+    events.push("caller after");
+}
+
+func rows(list<string> events): generator<int> {
+    defer events.push("rows other");
+    defer boom("rows defer");
+    yield 1;
+}
+
+class Base {
+    func release(list<string> events): void {
+        defer events.push("base other");
+        defer boom("base defer");
+    }
+}
+
+class Derived extends Base {
+}
+
+class Ctor {
+    func Ctor(list<string> events) {
+        defer events.push("ctor other");
+        defer boom("ctor defer");
+    }
+}
+
+async func work(list<string> events): int {
+    defer events.push("async other");
+    defer boom("async defer");
+    return 1;
+}
+
+func outcome(callable f): string {
+    try {
+        f();
+    } catch (Error e) {
+        return "${typeof(e)}: ${e.message}";
+    }
+    return "no error";
+}
+
+class DeferErrorsTest extends test.Test {
+    @test
+    func remainingDefersRunAndFirstErrorWins(): void {
+        list<string> events = [];
+        this.assertEquals("ValueError: first", outcome(func(): void { two(events); }));
+        this.assertEquals(["body", "last"], events);
+    }
+
+    @test
+    func errorLeavingTheFunctionWins(): void {
+        list<string> events = [];
+        this.assertEquals("TypeError: original", outcome(func(): void { inflight(events); }));
+        this.assertEquals(["other"], events);
+    }
+
+    @test
+    func originalErrorCrossesCallersDefers(): void {
+        list<string> events = [];
+        this.assertEquals("TypeError: original", outcome(func(): void { nested(events); }));
+        this.assertEquals(["other", "outer other"], events);
+    }
+
+    @test
+    func callerDefersWaitForTheCaller(): void {
+        list<string> events = [];
+        caller(events);
+        this.assertEquals(["caught returning defer", "caller after", "caller defer"], events);
+    }
+
+    @test
+    func generatorMethodConstructorAndAsync(): void {
+        list<string> events = [];
+        this.assertEquals("ValueError: rows defer", outcome(func(): void {
+            for (v in rows(events)) {
+                events.push("row ${v}");
+            }
+        }));
+        this.assertEquals("ValueError: base defer", outcome(func(): void { Derived().release(events); }));
+        this.assertEquals("ValueError: ctor defer", outcome(func(): void { Ctor(events); }));
+        this.assertEquals("ValueError: async defer", outcome(func(): void { await work(events); }));
+        this.assertEquals(["row 1", "rows other", "base other", "ctor other", "async other"], events);
+    }
+
+    @test
+    func importedFunctionsAndMethods(): void {
+        list<string> events = [];
+        this.assertEquals("ValueError: donor first", outcome(func(): void { donor.cleanup(events); }));
+        this.assertEquals("TypeError: donor original", outcome(func(): void { donor.failing(events); }));
+        this.assertEquals("ValueError: release failed", outcome(func(): void { donor.Resource().release(events); }));
+        this.assertEquals(["donor body", "donor last", "donor other", "released"], events);
+    }
+}

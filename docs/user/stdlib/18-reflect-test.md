@@ -304,12 +304,12 @@ class DecoderTest extends test.Test {
 ```
 
 `assertThrowsOf` adds a class check on top. The second argument is
-either a class value (for user-defined classes that are in scope
-as identifiers) or a class name as a string (which also covers
-the built-in error classes - `RuntimeError`, `TypeError`,
-`ValueError`, `IOError`, `ParseError`, `MatchError`,
-`ImmutableError`, `PermissionError`). The optional third argument
-is a substring that must appear in the error message:
+either a class value (a user-defined class, an imported one such as
+`errors.QuotaError`, or a built-in error class such as `ValueError`)
+or a class name as a string (`"PermissionError"`). The check walks
+the parent chain, including parents declared in another module. The
+optional third argument is a substring that must appear in the error
+message:
 
 ```gb
 import test;
@@ -324,7 +324,7 @@ class CustomError extends RuntimeError {
 class ThrowsTest extends test.Test {
     @test
     func builtinClassByName(): void {
-        /* Built-in errors are referenced by name string. */
+        /* Built-in errors can also be referenced by name string. */
         this.assertThrowsOf(func(): void {
             ffi.dlopen("/etc/blocked.so");
         }, "PermissionError");

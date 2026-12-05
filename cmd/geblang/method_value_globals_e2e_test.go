@@ -47,7 +47,7 @@ const mvgExpected = "same-module 1\ncross-module 2 global=2\nreflect 3 global=3\
 
 // Method values, tasks and generators must keep their module-global writes on every runtime path, including a built binary whose entry module runs on a worker.
 func TestMethodValueGlobalWritesAcrossRuntimePaths(t *testing.T) {
-	bin := buildCMBinary(t)
+	bin := buildGeblangBinary(t, false)
 	pkgDir := t.TempDir()
 	srcDir := filepath.Join(pkgDir, "src")
 	if err := os.MkdirAll(srcDir, 0o755); err != nil {

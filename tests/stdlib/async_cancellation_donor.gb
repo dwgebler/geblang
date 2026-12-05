@@ -1,15 +1,19 @@
 module async_cancellation_donor;
 
 import async;
+import async.sync as sync;
 import store;
 
-export async func pause(store.Store log, string key, int ms): int {
+export async func pause(store.Store log, string key, int ms, sync.WaitGroup started, sync.WaitGroup exited): int {
+    defer exited.done();
+    started.done();
     await async.sleep(ms);
     log.set(key, true);
     return ms;
 }
 
-export func pauseSync(store.Store log, string key, int ms): void {
+export func pauseSync(store.Store log, string key, int ms, sync.WaitGroup started): void {
+    started.done();
     await async.sleep(ms);
     log.set(key, true);
 }

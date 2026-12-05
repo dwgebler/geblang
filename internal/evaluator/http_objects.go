@@ -156,6 +156,61 @@ func (e *Evaluator) httpClientObjectClasses() []*runtime.Class {
 		jar.SetCookies(parsedURL, cookies)
 		return runtime.Null{}, nil
 	}}}
+	cookieJarClass.Methods["receivecookies"] = []runtime.Function{{Name: "receiveCookies", Native: func(this *runtime.Instance, args []runtime.Value) (runtime.Value, error) {
+		if len(args) != 2 {
+			return nil, fmt.Errorf("CookieJar.receiveCookies expects (url, headers)")
+		}
+		address, ok := args[0].(runtime.String)
+		if !ok {
+			return nil, fmt.Errorf("CookieJar.receiveCookies url must be string")
+		}
+		parsed, err := neturl.Parse(address.Value)
+		if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Hostname() == "" {
+			return nil, fmt.Errorf("CookieJar.receiveCookies requires an absolute HTTP(S) URL")
+		}
+		headers, ok := args[1].(runtime.Dict)
+		if !ok {
+			return nil, fmt.Errorf("CookieJar.receiveCookies headers must be a dict")
+		}
+		response := &http.Response{Header: http.Header{}}
+		var headerErr error
+		headers.ForEachEntry(func(_ string, entry runtime.DictEntry) bool {
+			key, ok := entry.Key.(runtime.String)
+			if !ok {
+				headerErr = fmt.Errorf("CookieJar.receiveCookies header names must be strings")
+				return false
+			}
+			if !strings.EqualFold(key.Value, "Set-Cookie") {
+				return true
+			}
+			switch value := entry.Value.(type) {
+			case runtime.String:
+				response.Header.Add("Set-Cookie", value.Value)
+			case *runtime.List:
+				for _, item := range value.Elements {
+					text, ok := item.(runtime.String)
+					if !ok {
+						headerErr = fmt.Errorf("CookieJar.receiveCookies Set-Cookie values must be strings")
+						return false
+					}
+					response.Header.Add("Set-Cookie", text.Value)
+				}
+			default:
+				headerErr = fmt.Errorf("CookieJar.receiveCookies Set-Cookie must be a string or list of strings")
+				return false
+			}
+			return true
+		})
+		if headerErr != nil {
+			return nil, headerErr
+		}
+		jar, err := e.cookieJarFromValue(this, "CookieJar.receiveCookies")
+		if err != nil {
+			return nil, err
+		}
+		jar.SetCookies(parsed, response.Cookies())
+		return runtime.Null{}, nil
+	}}}
 	cookieJarClass.Methods["clear"] = []runtime.Function{{Name: "clear", Native: func(this *runtime.Instance, _ []runtime.Value) (runtime.Value, error) {
 		id, ok := this.Fields["handle"].(runtime.Int)
 		if !ok {

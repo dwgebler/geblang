@@ -16,7 +16,7 @@ import (
 // where both backends read the same native-symbols set. For every module both
 // backends must produce a non-empty list (no crash).
 func TestDirModuleParity(t *testing.T) {
-	bin := buildCMBinary(t)
+	bin := buildGeblangBinary(t, false)
 	cases := []struct {
 		label         string
 		imp           string

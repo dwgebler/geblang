@@ -11,7 +11,7 @@ import reflect;
 import nested_parseas_donor as donor;
 
 class Inner {
-    string label;
+    string label = "";
 }
 
 class Item {
@@ -21,11 +21,11 @@ class Item {
 
 class Outer {
     string name;
-    Inner inner;
-    list<Item> items;
-    dict<string, Inner> tags;
-    dict<string, any> extra;
-    Inner wrong;
+    ?Inner inner;
+    list<Item> items = [];
+    dict<string, Inner> tags = {};
+    dict<string, any> extra = {};
+    Inner wrong = Inner();
 }
 
 class Shipment {

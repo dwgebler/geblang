@@ -1,0 +1,21 @@
+module generator_cleanup_donor;
+
+export class Steps {
+    list<string> events = [];
+
+    func each(string tag): generator<int> {
+        defer this.events.push("defer ${tag}");
+        try {
+            yield 1;
+            yield 2;
+        } finally {
+            this.events.push("finally ${tag}");
+        }
+    }
+}
+
+export func counted(list<string> events): generator<int> {
+    defer events.push("donor defer");
+    yield 1;
+    yield 2;
+}

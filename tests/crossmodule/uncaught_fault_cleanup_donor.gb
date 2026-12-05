@@ -1,0 +1,30 @@
+module uncaught_fault_cleanup_donor;
+
+export func fault(list<string> events): int {
+    defer events.push("donor defer");
+    int zero = 0;
+    return 1 // zero;
+}
+
+export func items(list<string> events): generator<int> {
+    defer events.push("donor gen defer");
+    yield 1;
+    int zero = 0;
+    yield 1 // zero;
+}
+
+export class Thing {
+    func Thing(list<string> events, bool fail) {
+        defer events.push("donor ctor defer");
+        if (fail) {
+            int zero = 0;
+            events.push("${1 // zero}");
+        }
+    }
+
+    func faultMethod(list<string> events): int {
+        defer events.push("donor method defer");
+        list<int> empty = [];
+        return empty[3];
+    }
+}

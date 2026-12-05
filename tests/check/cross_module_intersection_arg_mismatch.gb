@@ -1,0 +1,8 @@
+/**
+ * @category Tests
+ * @summary geblang check MUST flag a call to another module's function whose
+ *          argument satisfies only one member of its intersection parameter.
+ */
+import donors.intersection_param_donor as donor;
+
+let text = donor.describe(donor.OnlyNamed());

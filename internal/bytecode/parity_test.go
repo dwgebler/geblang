@@ -2953,13 +2953,10 @@ for (x in Outer()) { io.println(x); }
 `, "10\n20\n30\n1\n2\n3\n")
 }
 
-// TestVMTailCallElimination exercises 1.0.6's OpTailCall path under
-// the VM. The evaluator's call-depth limit caps mutual recursion at
-// ~10k frames; the VM with TCE collapses the chain into a single
-// frame and finishes whatever depth the loop runs to. We assert the
-// VM reaches a depth (100_000) the evaluator could not.
+// TestVMTailCallElimination checks that a reused tail-call frame still counts toward the call depth limit.
 func TestVMTailCallElimination(t *testing.T) {
-	source := `import io;
+	run := func(depth int) (string, error) {
+		source := fmt.Sprintf(`import io;
 
 func loop(int n, int acc): int {
     if (n == 0) {
@@ -2968,23 +2965,27 @@ func loop(int n, int acc): int {
     return loop(n - 1, acc + 1);
 }
 
-io.println(loop(100000, 0));
-`
-	p := parser.New(lexer.New(source))
-	program := p.ParseProgram()
-	if len(p.Errors()) != 0 {
-		t.Fatalf("parse errors: %v", p.Errors())
+io.println(loop(%d, 0));
+`, depth)
+		p := parser.New(lexer.New(source))
+		program := p.ParseProgram()
+		if len(p.Errors()) != 0 {
+			t.Fatalf("parse errors: %v", p.Errors())
+		}
+		chunk, err := bytecode.Compile(program, []byte(source), "tce")
+		if err != nil {
+			t.Fatalf("compile: %v", err)
+		}
+		var out bytes.Buffer
+		err = bytecode.NewVM(chunk, &out).Run()
+		return out.String(), err
 	}
-	chunk, err := bytecode.Compile(program, []byte(source), "tce")
-	if err != nil {
-		t.Fatalf("compile: %v", err)
+	if got, err := run(9990); err != nil || got != "9990\n" {
+		t.Fatalf("depth 9990: output %q, error %v", got, err)
 	}
-	var out bytes.Buffer
-	if err := bytecode.NewVM(chunk, &out).Run(); err != nil {
-		t.Fatalf("vm: %v", err)
-	}
-	if got, want := out.String(), "100000\n"; got != want {
-		t.Fatalf("output mismatch: got %q want %q", got, want)
+	want := "uncaught FatalError: maximum call depth exceeded (10000)\n  at loop (line 7)\n  at loop (line 7) [x9999]\n  at <top level> (line 10)"
+	if _, err := run(100000); err == nil || err.Error() != want {
+		t.Fatalf("depth 100000: error %v, want %q", err, want)
 	}
 }
 
@@ -4906,7 +4907,7 @@ io.println(xs.averageBy(func(int n): any { return n * 2; }));
 let rows = json.parse("[{\"v\": 10}, {\"v\": 20}]");
 io.println(rows.sumBy(func(any r): any { return (r as dict<string, any>)["v"]; }));
 `, `10
-5
+5.0
 30
 `)
 }
@@ -6717,5 +6718,65 @@ func TestParityAsyncCallsInTypedTaskContexts(t *testing.T) {
 	})
 	t.Run("imported", func(t *testing.T) {
 		runParityModulesDir(t, dir, "import async_task_context_probe; async_task_context_probe.verify();", "async-task-context-ok\n")
+	})
+}
+
+func TestParityCookieJarReceivesResponseHeaders(t *testing.T) {
+	source, err := os.ReadFile("../../tests/stdlib/http_cookie_jar_receive.gb")
+	if err != nil {
+		t.Fatal(err)
+	}
+	donor, err := os.ReadFile("../../tests/stdlib/http_cookie_receiver.gb")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	writeModule(t, dir, "http_cookie_receiver", string(donor))
+	runParityModulesDir(t, dir, string(source), "cookie-headers-ok\n")
+}
+
+func TestParityURLDictionaryAndObjectShapes(t *testing.T) {
+	source, err := os.ReadFile("../../tests/stdlib/url_shapes.gb")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ev, vm := parityOutputsStdlib(t, string(source))
+	if ev != vm || vm != "url-shapes-ok\n" {
+		t.Fatalf("evaluator %q; VM %q", ev, vm)
+	}
+}
+
+func TestParityClonedClassMetadata(t *testing.T) {
+	source, err := os.ReadFile("../../tests/reflect/clone_class_metadata.gb")
+	if err != nil {
+		t.Fatal(err)
+	}
+	donor, err := os.ReadFile("../../tests/reflect/clone_class_donor.gb")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	writeModule(t, dir, "clone_class_donor", string(donor))
+	runParityModulesDir(t, dir, string(source), "clone-metadata-ok\n")
+}
+
+func TestParityBoundGenericMethodReceivers(t *testing.T) {
+	dir := t.TempDir()
+	var probe string
+	for _, name := range []string{"receiver_binding_donor", "receiver_binding_probe"} {
+		source, err := os.ReadFile("../../tests/generics/" + name + ".gb")
+		if err != nil {
+			t.Fatal(err)
+		}
+		writeModule(t, dir, name, string(source))
+		if name == "receiver_binding_probe" {
+			probe = strings.Replace(string(source), "module receiver_binding_probe;", "", 1)
+		}
+	}
+	t.Run("entry classes", func(t *testing.T) {
+		runParityModulesDir(t, dir, probe+"\nimport io; verify(); io.println(\"receiver-bindings-ok\");", "receiver-bindings-ok\n")
+	})
+	t.Run("imported classes", func(t *testing.T) {
+		runParityModulesDir(t, dir, "import io; import receiver_binding_probe; receiver_binding_probe.verify(); io.println(\"receiver-bindings-ok\");", "receiver-bindings-ok\n")
 	})
 }

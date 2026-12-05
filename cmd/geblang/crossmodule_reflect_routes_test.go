@@ -9,7 +9,7 @@ import (
 
 // reflect.methods (and the decorated route walk) on a class from a cross-module instance must match across cold VM, cached .gbc, evaluator, and a built binary (empty on every VM path in 1.32.0).
 func TestCrossModuleReflectRoutesAcrossRuntimePaths(t *testing.T) {
-	bin := buildCMBinary(t)
+	bin := buildGeblangBinary(t, false)
 	pkgDir := t.TempDir()
 	srcDir := filepath.Join(pkgDir, "src")
 	if err := os.MkdirAll(srcDir, 0o755); err != nil {

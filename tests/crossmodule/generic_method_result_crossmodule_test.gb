@@ -1,0 +1,34 @@
+/**
+ * @title Imported method results keep the receiver's generic bindings
+ * @summary Methods of a generic class from another module, called directly,
+ *          chained, through an untyped let or on an imported subclass that
+ *          binds the parameter, are typed with the receiver's type arguments;
+ *          an any-typed mismatch fails at run time.
+ */
+import test;
+import generic_method_result_donor as donor;
+from generic_method_result_donor import Basket, Product;
+
+class GenericMethodResultCrossmoduleTest extends test.Test {
+    @test
+    func resultsAreTypedWithReceiverBindings(): void {
+        let b = Basket<Product>().add(Product("a"));
+        let pb = donor.ProductBasket().add(donor.Product("p")).add(donor.Product("q"));
+        string sku = b.first().sku;
+        this.assertEquals("a", sku);
+        this.assertEquals("p", pb.first().sku);
+    }
+
+    @test
+    func anyTypedMismatchFailsAtRunTime(): void {
+        any text = "x";
+        let pb = donor.ProductBasket().add(donor.Product("p"));
+        string message = "";
+        try {
+            pb.add(text);
+        } catch (TypeError e) {
+            message = e.message;
+        }
+        this.assertEquals("Basket.add expects generic_method_result_donor.Product for parameter 'item', got string", message);
+    }
+}

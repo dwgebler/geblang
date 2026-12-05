@@ -1,0 +1,11 @@
+module channel_cancel_donor;
+
+import async.channel as ch;
+
+export func take(ch.Channel<int> c): ?int {
+    return c.recv();
+}
+
+export func put(ch.Channel<int> c, int v): void {
+    c.send(v);
+}

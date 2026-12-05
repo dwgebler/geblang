@@ -861,8 +861,10 @@ func matchValueToTypeRefWith(typeParams map[string]bool, inherited map[string]st
 			if strings.ContainsAny(bound, "<>|&?[") {
 				if parsed, ok := parsedBoundTypeRef(bound); ok {
 					copied := *parsed
-					copied.Nullable = copied.Nullable || typ.Nullable
 					substituted = &copied
+					if typ.Nullable {
+						substituted = copied.NullableForm()
+					}
 				}
 			}
 			return runtime.MatchesCheckedCast(value, substituted, func(value runtime.Value, typ *ast.TypeRef) bool { return matchValueToTypeRef(typeParams, value, typ) })

@@ -52,6 +52,8 @@ import (
 type Result struct {
 	ExitCode int
 	Exited   bool
+	// ExitDestructor names the class whose destructor called sys.exit during the exit sweep.
+	ExitDestructor string
 }
 
 const DefaultMaxCallDepth = 10000
@@ -110,6 +112,9 @@ type Evaluator struct {
 	// moduleClasses keys every user class by "module.Name" so same-named classes stay distinct.
 	moduleClasses      map[string]*runtime.Class
 	classModulesByName map[string][]string
+	// classOrder and moduleLoadOrder give reflect.classes() the VM's order.
+	classOrder      []*runtime.Class
+	moduleLoadOrder []string
 	// moduleInterfaces and interfaceModulesByName mirror the class registry for reflect.interface.
 	moduleInterfaces       map[string]*runtime.Interface
 	interfaceModulesByName map[string][]string
@@ -438,15 +443,9 @@ type evalFrame struct {
 	env      *runtime.Environment // environment at function entry (for per-frame variable inspection)
 }
 
-type generatorItem struct {
-	value runtime.Value
-	err   error
-}
-
 type yieldFrame struct {
 	values []runtime.Value
-	ch     chan generatorItem
-	done   <-chan struct{}
+	pipe   *runtime.GeneratorPipe
 	check  *yieldCheck
 }
 
@@ -930,9 +929,13 @@ func (e *Evaluator) lookupCookieJar(id int64) (http.CookieJar, bool) {
 
 func (e *Evaluator) Eval(program *ast.Program) (result Result, err error) {
 	defer func() {
+		sweepCode, sweepClass, sweepExited := e.sweepDestructors(true)
 		cleanupErr := e.Cleanup()
 		if err == nil && cleanupErr != nil {
 			err = cleanupErr
+		}
+		if sweepExited && err == nil && result.ExitCode == 0 {
+			result = Result{ExitCode: sweepCode, Exited: true, ExitDestructor: sweepClass}
 		}
 	}()
 	ast.NormalizeBuiltinTypeCase(program)
@@ -982,10 +985,15 @@ func (e *Evaluator) Eval(program *ast.Program) (result Result, err error) {
 // handled by draining the registry repeatedly, up to maxDepth
 // rounds, to guard against accidental destructor recursion.
 func (e *Evaluator) runDestructorSweep() {
+	e.sweepDestructors(false)
+}
+
+// sweepDestructors runs the destructor sweep; with captureExit a destructor's sys.exit is returned (the last one wins) instead of reported.
+func (e *Evaluator) sweepDestructors(captureExit bool) (exitCode int, exitClass string, exited bool) {
 	const maxDepth = 4
 	for depth := 0; depth < maxDepth; depth++ {
 		if len(e.destructibleInstances) == 0 {
-			return
+			return exitCode, exitClass, exited
 		}
 		batch := e.destructibleInstances
 		e.destructibleInstances = nil
@@ -996,10 +1004,15 @@ func (e *Evaluator) runDestructorSweep() {
 			}
 			inst.Destroyed = true
 			if _, err := e.applyFunctionWithThis(*inst.Class.Destructor, nil, inst); err != nil {
+				if code, ok := runtime.SysExitCode(err); ok && captureExit {
+					exitCode, exitClass, exited = code, inst.Class.Name, true
+					continue
+				}
 				fmt.Fprintln(e.stderr, runtime.RenderDestructorFailure(inst.Class.Name, destructorFailure(err)))
 			}
 		}
 	}
+	return exitCode, exitClass, exited
 }
 
 func (e *Evaluator) Cleanup() error {
@@ -1259,6 +1272,9 @@ func (e *Evaluator) evalStatementInList(stmt ast.Statement, env *runtime.Environ
 		if errors.Is(err, ErrDebugEvaluationCancelled) {
 			return signal{kind: "debugCancelled"}, true
 		}
+		if exit, ok := asExitError(err); ok {
+			return signal{exited: true, exitCode: exit.code}, true
+		}
 		var thrown thrownError
 		if errors.As(err, &thrown) {
 			errValue := e.withTrace(e.withConsumerFrames(err, thrown.value))
@@ -1399,9 +1415,6 @@ func (e *Evaluator) evalStatement(stmt ast.Statement, env *runtime.Environment) 
 				return signal{}, err
 			}
 			value = evaluated
-			if exit, ok := value.(exitValue); ok {
-				return signal{exited: true, exitCode: exit.code}, nil
-			}
 			checked, err := e.checkTypedVariable(expectedType, value)
 			if err != nil {
 				return signal{}, err
@@ -1449,14 +1462,8 @@ func (e *Evaluator) evalStatement(stmt ast.Statement, env *runtime.Environment) 
 		if stmt.Expression == nil {
 			return signal{}, nil
 		}
-		value, err := e.evalExpression(stmt.Expression, env)
-		if err != nil {
-			return signal{}, err
-		}
-		if exit, ok := value.(exitValue); ok {
-			return signal{exited: true, exitCode: exit.code}, nil
-		}
-		return signal{}, nil
+		_, err := e.evalExpression(stmt.Expression, env)
+		return signal{}, err
 	case *ast.IfStatement:
 		condition, err := e.evalBoolCondition(stmt.Condition, env)
 		if err != nil {
@@ -2244,6 +2251,9 @@ func (e *Evaluator) evalSelectStatement(stmt *ast.SelectStatement, env *runtime.
 		}
 	}
 	chosen, recvValue, err := native.SelectChannels(handles, kinds, sendValues, stmt.Default != nil)
+	if errors.Is(err, runtime.ErrTaskCancelled) {
+		return signal{}, err
+	}
 	if err != nil {
 		return signal{}, fmt.Errorf("select: %s", err.Error())
 	}
@@ -2554,7 +2564,10 @@ func (e *Evaluator) evalTryStatement(stmt *ast.TryStatement, env *runtime.Enviro
 	if err != nil {
 		return signal{}, err
 	}
-	if sig.kind == "throw" && sig.thrown != nil && !sig.thrown.IsFatal() {
+	if fatalSignal(sig, nil) {
+		return sig, nil
+	}
+	if sig.kind == "throw" && sig.thrown != nil {
 		handled := false
 		for _, clause := range stmt.Catches {
 			if !e.catchMatches(clause, *sig.thrown, env) {
@@ -2569,6 +2582,9 @@ func (e *Evaluator) evalTryStatement(stmt *ast.TryStatement, env *runtime.Enviro
 			sig, err = e.evalBlock(clause.Body, catchEnv)
 			if err != nil {
 				return signal{}, err
+			}
+			if fatalSignal(sig, nil) {
+				return sig, nil
 			}
 			handled = true
 			break
@@ -2620,6 +2636,9 @@ func (e *Evaluator) evalWithStatement(stmt *ast.WithStatement, env *runtime.Envi
 		}
 	}
 	sig, bodyErr := e.evalBlock(stmt.Body, scope)
+	if fatalSignal(sig, bodyErr) {
+		return sig, bodyErr
+	}
 	cleanupErr := e.runWithCleanup(resource)
 	// __exit raising replaces any body outcome (Python __exit__ semantics), matching the VM.
 	if cleanupErr != nil {
@@ -2811,7 +2830,26 @@ func (e *Evaluator) evalSmallRangeLoop(stmt *ast.ForStatement, loopEnv *runtime.
 	}
 }
 
-func (e *Evaluator) evalForInStatement(stmt *ast.ForStatement, loopEnv *runtime.Environment) (signal, error) {
+// fatalSignal reports a FatalError outcome, which skips catch, finally, with cleanup and deferred calls.
+func fatalSignal(sig signal, err error) bool {
+	if sig.kind == "throw" && sig.thrown != nil && sig.thrown.IsFatal() {
+		return true
+	}
+	var thrown thrownError
+	return err != nil && errors.As(err, &thrown) && thrown.value.IsFatal()
+}
+
+// closeUnlessFatal closes a for-in loop's generator as the loop ends, except when a FatalError ends it; an error or exit its cleanup raises replaces the loop's outcome.
+func closeUnlessFatal(generator *runtime.Generator, sig *signal, err *error) {
+	if fatalSignal(*sig, *err) {
+		return
+	}
+	if cerr := generator.Close(); cerr != nil {
+		*sig, *err = signal{}, cerr
+	}
+}
+
+func (e *Evaluator) evalForInStatement(stmt *ast.ForStatement, loopEnv *runtime.Environment) (result signal, resultErr error) {
 	iterable, err := e.evalExpression(stmt.Iterable, loopEnv)
 	if err != nil {
 		return signal{}, err
@@ -2874,7 +2912,7 @@ func (e *Evaluator) evalForInStatement(stmt *ast.ForStatement, loopEnv *runtime.
 		return signal{}, nil
 	}
 	if generator, ok := iterable.(*runtime.Generator); ok {
-		defer generator.Close()
+		defer closeUnlessFatal(generator, &result, &resultErr)
 		for {
 			e.stampLine(stmt.Token.Line)
 			value, ok, err := generator.Next()
@@ -2953,7 +2991,7 @@ func (e *Evaluator) evalForInStatement(stmt *ast.ForStatement, loopEnv *runtime.
 	}
 dispatchPassthrough:
 	if generator, ok := iterable.(*runtime.Generator); ok {
-		defer generator.Close()
+		defer closeUnlessFatal(generator, &result, &resultErr)
 		for {
 			e.stampLine(stmt.Token.Line)
 			value, ok, err := generator.Next()
@@ -6543,9 +6581,8 @@ func (e *Evaluator) startDecoratedAsync(fn runtime.Function, args []runtime.Valu
 			}
 			return awaitValue(result)
 		})
-		if exit, ok := value.(exitValue); ok && err == nil {
-			err = fmt.Errorf("async function attempted to exit with code %d", exit.code)
-			value = runtime.Null{}
+		if isExitError(err) {
+			err, value = runtime.AsyncExitError(err), runtime.Null{}
 		}
 		task.Complete(value, detached(err))
 	}()
@@ -6792,7 +6829,7 @@ func (e *Evaluator) applyFunctionWithThisSync(fn runtime.Function, args []runtim
 		return nil, err
 	}
 	if sig.exited {
-		return exitValue{code: sig.exitCode}, nil
+		return nil, exitError{code: sig.exitCode}
 	}
 	if sig.kind == "break" || sig.kind == "continue" {
 		return nil, fmt.Errorf("%s cannot leave a function body", sig.kind)
@@ -6831,66 +6868,28 @@ func (e *Evaluator) lazyGenerator(fn runtime.Function, args []runtime.Value, thi
 	enumThis := e.childEnumThis()
 	// The generator body starts after this call returns, when its bound-wrapper frames are already popped.
 	wrapperCalls := slices.Clone(e.boundWrapperCalls)
-	items := make(chan generatorItem)
-	doneCh := make(chan struct{})
-	stop := sync.Once{}
-	start := sync.Once{}
-	var pendingErr error
-	closed := false
-	return runtime.NewClosableGenerator(func() (runtime.Value, bool, error) {
-		start.Do(func() {
-			// Construct the child evaluator on the parent goroutine to keep
-			// concurrent generator starts race-clean on package-level
-			// native callbacks.
-			child := e.childInScope()
-			child.pendingEnumThis = enumThis
-			child.boundWrapperCalls = wrapperCalls
-			check := newYieldCheck(fn, this)
-			runner := fn
-			runner.IsGenerator = false
-			// The annotation describes the generator object, not the body's completion value.
-			runner.ReturnType = nil
-			child.pushYieldChannel(items, doneCh, check)
-			endThread := child.startDebugThread("generator")
-			go func() {
-				defer endThread()
-				defer close(items)
-				defer child.popYieldFrame()
-				value, err := runtime.CallRecovering(func() (runtime.Value, error) { return child.applyFunctionWithThisSync(runner, args, this) })
-				if err != nil {
-					select {
-					case items <- generatorItem{err: err}:
-					case <-doneCh:
-					}
-					return
-				}
-				if exit, ok := value.(exitValue); ok {
-					select {
-					case items <- generatorItem{err: fmt.Errorf("generator attempted to exit with code %d", exit.code)}:
-					case <-doneCh:
-					}
-				}
-			}()
-		})
-		if closed {
-			return nil, false, pendingErr
-		}
-		item, ok := <-items
-		if !ok {
-			closed = true
-			return nil, false, nil
-		}
-		if item.err != nil {
-			closed = true
-			pendingErr = detached(item.err)
-			return nil, false, pendingErr
-		}
-		return item.value, true, nil
-	}, func() {
-		stop.Do(func() {
-			close(doneCh)
-		})
-	})
+	pipe := runtime.NewGeneratorPipe()
+	return pipe.Generator(func() {
+		// Construct the child evaluator on the parent goroutine to keep
+		// concurrent generator starts race-clean on package-level
+		// native callbacks.
+		child := e.childInScope()
+		child.pendingEnumThis = enumThis
+		child.boundWrapperCalls = wrapperCalls
+		check := newYieldCheck(fn, this)
+		runner := fn
+		runner.IsGenerator = false
+		// The annotation describes the generator object, not the body's completion value.
+		runner.ReturnType = nil
+		child.pushYieldPipe(pipe, check)
+		endThread := child.startDebugThread("generator")
+		go func() {
+			_, err := runtime.CallRecovering(func() (runtime.Value, error) { return child.applyFunctionWithThisSync(runner, args, this) })
+			child.popYieldFrame()
+			endThread()
+			pipe.Finish(err)
+		}()
+	}, detached)
 }
 
 func (e *Evaluator) startAsyncFunction(fn runtime.Function, args []runtime.Value, this *runtime.Instance) *runtime.Task {
@@ -6908,9 +6907,8 @@ func (e *Evaluator) startAsyncFunction(fn runtime.Function, args []runtime.Value
 		value, err := runtime.RunAsTask(task, func() (runtime.Value, error) {
 			return runtime.CallRecovering(func() (runtime.Value, error) { return child.applyFunctionWithThisSync(fn, args, this) })
 		})
-		if exit, ok := value.(exitValue); ok && err == nil {
-			err = fmt.Errorf("async function attempted to exit with code %d", exit.code)
-			value = runtime.Null{}
+		if isExitError(err) {
+			err, value = runtime.AsyncExitError(err), runtime.Null{}
 		}
 		task.Complete(value, detached(err))
 	}()
@@ -7032,8 +7030,8 @@ func (e *Evaluator) pushYieldFrame() {
 	e.yieldFrames = append(e.yieldFrames, &yieldFrame{})
 }
 
-func (e *Evaluator) pushYieldChannel(ch chan generatorItem, done <-chan struct{}, check *yieldCheck) {
-	e.yieldFrames = append(e.yieldFrames, &yieldFrame{ch: ch, done: done, check: check})
+func (e *Evaluator) pushYieldPipe(pipe *runtime.GeneratorPipe, check *yieldCheck) {
+	e.yieldFrames = append(e.yieldFrames, &yieldFrame{pipe: pipe, check: check})
 }
 
 func newYieldCheck(fn runtime.Function, this *runtime.Instance) *yieldCheck {
@@ -7064,13 +7062,8 @@ func (e *Evaluator) appendYield(value runtime.Value) (bool, error) {
 		e.bindCollection(value, c.elem, e.callStack[len(e.callStack)-1].env, c.typeParams)
 	}
 
-	if frame.ch != nil {
-		select {
-		case frame.ch <- generatorItem{value: value}:
-			return false, nil
-		case <-frame.done:
-			return true, nil
-		}
+	if frame.pipe != nil {
+		return !frame.pipe.Yield(value), nil
 	}
 	frame.values = append(frame.values, value)
 	return false, nil
@@ -7187,24 +7180,40 @@ func (e *Evaluator) runAndPopDefers(sig signal) (signal, error) {
 	e.deferFrames[len(e.deferFrames)-1] = nil
 	e.deferFrames = e.deferFrames[:len(e.deferFrames)-1]
 	defer clear(frame.calls)
+	if fatalSignal(sig, nil) {
+		return sig, nil
+	}
+	// Every defer runs: a sys.exit outranks errors, an in-flight throw outranks defer errors, else the first defer error wins.
+	var first error
 	for i := len(frame.calls) - 1; i >= 0; i-- {
-		value, err := e.evalExpression(frame.calls[i].expr, frame.calls[i].env)
-		if err != nil {
-			var thrown thrownError
-			if errors.As(err, &thrown) || errors.Is(err, ErrDebugEvaluationCancelled) {
-				return signal{}, err
-			}
-			// Stamp a native failure's trace here, while the deferring function's frame is still live.
-			if line := frame.calls[i].line; line > 0 {
-				e.currentLine = line
-			}
-			e.faultLine = 0
-			return signal{}, thrownError{value: e.withTrace(runtime.NewRecoverableError(err))}
+		_, err := e.evalExpression(frame.calls[i].expr, frame.calls[i].env)
+		if exit, ok := asExitError(err); ok {
+			sig, first = signal{exited: true, exitCode: exit.code}, nil
+			continue
 		}
-		if exit, ok := value.(exitValue); ok {
-			// The remaining defers still run; a later exit or error replaces this one.
-			sig = signal{exited: true, exitCode: exit.code}
+		if err == nil {
+			continue
 		}
+		if errors.Is(err, ErrDebugEvaluationCancelled) || fatalSignal(signal{}, err) {
+			return signal{}, err
+		}
+		if first != nil || sig.exited || (sig.kind == "throw" && sig.thrown != nil) {
+			continue
+		}
+		var thrown thrownError
+		if errors.As(err, &thrown) {
+			first = err
+			continue
+		}
+		// Stamp a native failure's trace here, while the deferring function's frame is still live.
+		if line := frame.calls[i].line; line > 0 {
+			e.currentLine = line
+		}
+		e.faultLine = 0
+		first = thrownError{value: e.withTrace(runtime.NewRecoverableError(err))}
+	}
+	if first != nil {
+		return signal{}, first
 	}
 	return sig, nil
 }
@@ -7251,12 +7260,23 @@ func (e *Evaluator) evalIncrement(operand ast.Expression, operator string, prefi
 	return old, nil
 }
 
-type exitValue struct {
-	code int
+// exitError carries sys.exit up the Go stack until a statement turns it into an exit signal.
+type exitError struct{ code int }
+
+func (e exitError) Error() string    { return fmt.Sprintf("exited with code %d", e.code) }
+func (e exitError) ExitCode() int    { return e.code }
+func (e exitError) SysExitCode() int { return e.code }
+
+func isExitError(err error) bool {
+	_, ok := runtime.SysExitCode(err)
+	return ok
 }
 
-func (v exitValue) TypeName() string { return "exit" }
-func (v exitValue) Inspect() string  { return fmt.Sprintf("exit(%d)", v.code) }
+// asExitError normalises a sys.exit from either backend to this evaluator's exitError.
+func asExitError(err error) (exitError, bool) {
+	code, ok := runtime.SysExitCode(err)
+	return exitError{code: code}, ok
+}
 
 func selectorName(expr ast.Expression) (string, string, bool) {
 	selector, ok := expr.(*ast.SelectorExpression)

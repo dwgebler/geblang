@@ -146,6 +146,12 @@ normal module resolver, verifies declared module names resolve back to their
 files, reports duplicate module declarations across a checked directory, and
 reports lint warnings such as unused imports and unreachable statements.
 
+An import named only inside a reflection lookup counts as used. That covers
+a string literal such as `reflect.function("shapes.area")`, and a lookup whose
+name is computed, such as `reflect.function(name)`, when the file spells out a
+`"shapes.member"` string somewhere: the import is used if any qualified string
+literal in the file starts with its name.
+
 Some imports are needed only for their effect of loading a module, for example
 so a framework that scans loaded classes can find the classes it declares.
 Nothing in the importing file names them, so `check` reports them as unused.
@@ -203,13 +209,17 @@ with `from mod import f`:
 
 ```sh
 $ geblang check app.gb
-app.gb:4:18: error[semantic]: no matching overload for prices.format: got (int)
+app.gb:4:18: error[semantic]: prices.format expects decimal for parameter 'amount', got int
 ```
 
-This check is conservative too. It compares only parameters of built-in types
-(`int`, `decimal`, `list<string>`, ...), treating a parameter typed with the
-other module's own classes or aliases as accepting anything; it skips calls with
-named or spread arguments, arguments whose type isn't statically known (or is
+A function or constructor with several overloads reports
+`no matching overload for prices.format: got (int)` instead.
+
+This check is conservative too. A parameter typed with one of the other
+module's classes or interfaces is checked only when the calling file can name
+that type (through `import prices` or a `from` import); otherwise it accepts
+anything. Aliases declared in the other module are expanded. It skips calls with
+spread arguments, arguments whose type isn't statically known (or is
 `any`), variadic functions, generic parameters, decorated functions and classes,
 and subclasses that inherit their constructor. An integer literal is accepted
 for a `float` or `decimal` parameter, as at run time.

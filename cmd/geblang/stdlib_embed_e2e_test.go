@@ -10,10 +10,7 @@ import (
 
 // A binary copied somewhere with no stdlib on disk and no GEBLANG_STDLIB must still resolve source stdlib modules (llm, rag, ...) from the embedded copy.
 func TestSelfContainedBinaryResolvesSourceStdlib(t *testing.T) {
-	bin := filepath.Join(t.TempDir(), "geblang")
-	if o, err := exec.Command("go", "build", "-o", bin, ".").CombinedOutput(); err != nil {
-		t.Fatalf("go build geblang: %v\n%s", err, o)
-	}
+	bin := buildGeblangBinary(t, false)
 
 	work := t.TempDir()
 	if err := os.WriteFile(filepath.Join(work, "main.gb"), []byte("import llm;\nimport io;\nio.println(\"ok\");\n"), 0o644); err != nil {

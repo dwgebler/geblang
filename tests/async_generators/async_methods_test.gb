@@ -6,7 +6,7 @@
  */
 import test;
 import async;
-import time;
+import rendezvous_support as rv;
 
 class Fetcher {
     async func fetch(int n, int extra = 0): int {
@@ -14,9 +14,8 @@ class Fetcher {
         return n + extra;
     }
 
-    async func slow(): int {
-        await async.sleep(150);
-        return 1;
+    async func slow(rv.Rendezvous all): int {
+        return all.meet() ? 1 : 0;
     }
 
     async func broken(): int {
@@ -52,10 +51,9 @@ class AsyncMethodsTest extends test.Test {
     @test
     func asyncMethodsRunConcurrently(): void {
         let f = Fetcher();
-        let started = time.monotonic();
-        let results = async.all([f.slow(), f.slow(), f.slow()]).await();
+        let all = rv.Rendezvous(3);
+        let results = async.all([f.slow(all), f.slow(all), f.slow(all)]).await();
         this.assertEquals([1, 1, 1], results);
-        this.assertLessThan(400, time.monotonic() - started);
     }
 
     @test

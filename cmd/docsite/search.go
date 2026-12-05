@@ -6,6 +6,7 @@ import (
 	"path"
 	"regexp"
 	"strings"
+	"unicode/utf8"
 )
 
 const (
@@ -15,7 +16,7 @@ const (
 )
 
 var (
-	sectionHeadingPattern = regexp.MustCompile(`(?s)<h([1-3]) id="([^"]+)">(.*?)</h[1-3]>`)
+	sectionHeadingPattern = regexp.MustCompile(`(?s)<h([1-4]) id="([^"]+)">(.*?)</h[1-4]>`)
 	spacePattern          = regexp.MustCompile(`\s+`)
 )
 
@@ -26,7 +27,7 @@ type searchEntry struct {
 	Text    string `json:"x"`
 }
 
-// buildSearchIndex splits each rendered page at its h1-h3 headings so results link to the matching section.
+// buildSearchIndex splits each rendered page at its h1-h4 headings so results link to the matching section.
 func buildSearchIndex(pages []page) []searchEntry {
 	var entries []searchEntry
 	for _, p := range pages {
@@ -41,14 +42,13 @@ func buildSearchIndex(pages []page) []searchEntry {
 			if text == "" && heading == "" {
 				return
 			}
-			if len(text) > searchTextLimit {
-				text = text[:searchTextLimit]
-			}
 			url := p.Output
 			if anchor != "" {
 				url += "#" + anchor
 			}
-			entries = append(entries, searchEntry{Title: p.Title, Heading: heading, URL: url, Text: text})
+			for _, chunk := range splitSearchText(text) {
+				entries = append(entries, searchEntry{Title: p.Title, Heading: heading, URL: url, Text: chunk})
+			}
 		}
 		if len(matches) == 0 {
 			add(p.Title, "", body)
@@ -66,6 +66,23 @@ func buildSearchIndex(pages []page) []searchEntry {
 		}
 	}
 	return entries
+}
+
+// splitSearchText keeps every word of a long section searchable by cutting it at spaces into entries of at most searchTextLimit bytes.
+func splitSearchText(text string) []string {
+	var chunks []string
+	for len(text) > searchTextLimit {
+		cut := strings.LastIndexByte(text[:searchTextLimit], ' ')
+		if cut <= 0 {
+			cut = searchTextLimit
+			for cut > 0 && !utf8.RuneStart(text[cut]) {
+				cut--
+			}
+		}
+		chunks = append(chunks, text[:cut])
+		text = strings.TrimLeft(text[cut:], " ")
+	}
+	return append(chunks, text)
 }
 
 func plainText(fragment string) string {
@@ -133,7 +150,7 @@ const searchScript = `(function () {
   function search(query) {
     var terms = query.toLowerCase().split(/\s+/).filter(Boolean);
     if (!terms.length) { return { terms: terms, hits: [] }; }
-    var hits = [];
+    var hits = [], byUrl = {};
     index.forEach(function (e) {
       var score = 0;
       for (var i = 0; i < terms.length; i++) {
@@ -145,7 +162,13 @@ const searchScript = `(function () {
         score += s;
       }
       if (e.lh === query.toLowerCase().trim()) { score += 20; }
-      hits.push({ e: e, score: score });
+      var seen = byUrl[e.u];
+      if (seen) {
+        if (score > seen.score) { seen.e = e; seen.score = score; }
+        return;
+      }
+      byUrl[e.u] = { e: e, score: score };
+      hits.push(byUrl[e.u]);
     });
     hits.sort(function (a, b) { return b.score - a.score; });
     return { terms: terms, hits: hits.slice(0, 12) };

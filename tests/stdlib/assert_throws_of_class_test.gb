@@ -1,0 +1,47 @@
+/**
+ * @title assertThrowsOf with class values
+ * @summary assertThrowsOf accepts built-in, user-defined, subclass and
+ * imported error classes as values, matching through the parent chain.
+ */
+import test;
+import assert_throws_of_class_donor as donor;
+
+class ParseFailure extends ValueError {}
+
+class StrictParseFailure extends ParseFailure {}
+
+class LocalQuotaError extends donor.QuotaError {}
+
+class AssertThrowsOfClassTest extends test.Test {
+    @test
+    func builtInClasses(): void {
+        this.assertThrowsOf(func(): void { throw ValueError("bad"); }, ValueError);
+        this.assertThrowsOf(func(): void { throw ImmutableError("frozen"); }, ImmutableError);
+        this.assertThrowsOf(func(): void { throw ValueError("bad"); }, Error, "bad");
+    }
+
+    @test
+    func userDefinedAndSubclasses(): void {
+        this.assertThrowsOf(func(): void { throw ParseFailure("p"); }, ParseFailure);
+        this.assertThrowsOf(func(): void { throw StrictParseFailure("s"); }, ParseFailure);
+        this.assertThrowsOf(func(): void { throw StrictParseFailure("s"); }, ValueError);
+    }
+
+    @test
+    func importedClasses(): void {
+        this.assertThrowsOf(func(): void { donor.exceed(); }, donor.HardQuotaError);
+        this.assertThrowsOf(func(): void { donor.exceed(); }, donor.QuotaError, "over quota");
+        this.assertThrowsOf(func(): void { throw LocalQuotaError("l"); }, donor.QuotaError);
+        this.assertThrowsOf(func(): void { throw LocalQuotaError("l"); }, RuntimeError);
+    }
+
+    @test
+    func mismatchStillFails(): void {
+        this.assertThrowsOf(func(): void {
+            this.assertThrowsOf(func(): void { throw ValueError("v"); }, ParseFailure);
+        }, AssertionError);
+        this.assertThrowsOf(func(): void {
+            this.assertThrowsOf(func(): void { throw ParseFailure("p"); }, donor.QuotaError);
+        }, AssertionError);
+    }
+}

@@ -41,6 +41,7 @@ class OpenaiClientTest extends test.Test {
                 "{\"id\":\"x\",\"model\":\"gpt-5\",\"choices\":[{\"finish_reason\":\"stop\",\"message\":{\"role\":\"assistant\",\"content\":\"Hi there\"}}]," +
                 "\"usage\":{\"prompt_tokens\":7,\"completion_tokens\":3,\"total_tokens\":10}}"};
         });
+        defer io.remove(mock["dir"] as string);
         let c = llm.client({
             "provider": "openai",
             "apiKey":   "sk-test",
@@ -72,6 +73,7 @@ class OpenaiClientTest extends test.Test {
                 "{\"model\":\"text-embedding-3-small\",\"data\":[{\"embedding\":[0.1,0.2,0.3]}]," +
                 "\"usage\":{\"prompt_tokens\":4,\"total_tokens\":4}}"};
         });
+        defer io.remove(mock["dir"] as string);
         let c = llm.client({
             "provider": "openai",
             "apiKey":   "sk-test",
@@ -93,6 +95,7 @@ class OpenaiClientTest extends test.Test {
                 "{\"model\":\"gpt-4o\",\"choices\":[{\"finish_reason\":\"stop\",\"message\":{\"content\":\"A cat.\"}}]," +
                 "\"usage\":{\"prompt_tokens\":50,\"completion_tokens\":4,\"total_tokens\":54}}"};
         });
+        defer io.remove(mock["dir"] as string);
         let c = llm.client({
             "provider": "openai",
             "apiKey":   "sk-test",
@@ -119,6 +122,7 @@ class OpenaiClientTest extends test.Test {
             return {"status": 200, "headers": {}, "body":
                 "{\"model\":\"gpt-4o\",\"choices\":[{\"finish_reason\":\"stop\",\"message\":{\"content\":\"ok\"}}]}"};
         });
+        defer io.remove(mock["dir"] as string);
         let c = llm.client({"provider": "openai", "apiKey": "sk-test",
             "endpoint": "http://127.0.0.1:" + ((mock["port"] as int) as string)});
         let img = bytes.fromHex("89504e470d0a1a0aff10");
@@ -139,6 +143,7 @@ class OpenaiClientTest extends test.Test {
             return {"status": 200, "headers": {}, "body":
                 "{\"data\":[{\"b64_json\":\"" + payload + "\"}]}"};
         });
+        defer io.remove(mock["dir"] as string);
         let c = llm.client({
             "provider": "openai",
             "apiKey":   "sk-test",
@@ -158,6 +163,7 @@ class OpenaiClientTest extends test.Test {
         let mock = startMockServer(func(dict<string, any> _): dict<string, any> {
             return {"status": 401, "headers": {}, "body": "{\"error\":\"invalid_api_key\"}"};
         });
+        defer io.remove(mock["dir"] as string);
         let c = llm.client({
             "provider": "openai",
             "apiKey":   "sk-bad",
@@ -183,6 +189,7 @@ class OpenaiClientTest extends test.Test {
             return {"status": 200, "headers": {}, "body":
                 "{\"data\":[{\"id\":\"gpt-5\",\"owned_by\":\"openai\"},{\"id\":\"text-embedding-3-small\",\"owned_by\":\"openai\"}]}"};
         });
+        defer io.remove(mock["dir"] as string);
         let c = llm.client({"provider": "openai", "apiKey": "sk-test",
             "endpoint": "http://127.0.0.1:" + ((mock["port"] as int) as string)});
         let models = c.models();
@@ -199,6 +206,7 @@ class OpenaiClientTest extends test.Test {
                 "{\"model\":\"text-embedding-3-small\",\"data\":[{\"embedding\":[0.1,0.2]},{\"embedding\":[0.3,0.4]}]," +
                 "\"usage\":{\"prompt_tokens\":8,\"total_tokens\":8}}"};
         });
+        defer io.remove(mock["dir"] as string);
         let c = llm.client({"provider": "openai", "apiKey": "sk-test",
             "endpoint": "http://127.0.0.1:" + ((mock["port"] as int) as string)});
         let resp = c.embedBatch(["a", "b"], {"model": "text-embedding-3-small"});
@@ -217,6 +225,7 @@ class OpenaiClientTest extends test.Test {
                 "{\"model\":\"gpt-5\",\"choices\":[{\"finish_reason\":\"tool_calls\",\"message\":{\"role\":\"assistant\",\"content\":null," +
                 "\"tool_calls\":[{\"id\":\"c1\",\"type\":\"function\",\"function\":{\"name\":\"get_weather\",\"arguments\":\"{\\\"city\\\":\\\"Paris\\\"}\"}}]}}]}"};
         });
+        defer io.remove(mock["dir"] as string);
         let c = llm.client({"provider": "openai", "apiKey": "sk",
             "endpoint": "http://127.0.0.1:" + ((mock["port"] as int) as string)});
         let tools = [{"name": "get_weather", "description": "Get weather", "parameters": {"type": "object"}}];
@@ -238,6 +247,7 @@ class OpenaiClientTest extends test.Test {
             return {"status": 200, "headers": {}, "body":
                 "{\"choices\":[{\"finish_reason\":\"stop\",\"message\":{\"content\":\"Sunny.\"}}]}"};
         });
+        defer io.remove(mock["dir"] as string);
         let c = llm.client({"provider": "openai", "apiKey": "sk",
             "endpoint": "http://127.0.0.1:" + ((mock["port"] as int) as string)});
         let r = c.chat([
@@ -261,6 +271,7 @@ class OpenaiClientTest extends test.Test {
                 "data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}]}\n" +
                 "data: [DONE]\n"};
         });
+        defer io.remove(mock["dir"] as string);
         let c = llm.client({"provider": "openai", "apiKey": "sk",
             "endpoint": "http://127.0.0.1:" + ((mock["port"] as int) as string)});
         let pieces = [];
@@ -284,6 +295,7 @@ class AnthropicClientTest extends test.Test {
                 "\"content\":[{\"type\":\"text\",\"text\":\"Sure thing.\"}]," +
                 "\"usage\":{\"input_tokens\":12,\"output_tokens\":3}}"};
         });
+        defer io.remove(mock["dir"] as string);
         let c = llm.client({
             "provider": "anthropic",
             "apiKey":   "sk-ant-test",
@@ -313,6 +325,7 @@ class AnthropicClientTest extends test.Test {
             return {"status": 200, "headers": {}, "body":
                 "{\"stop_reason\":\"end_turn\",\"content\":[{\"type\":\"text\",\"text\":\"ok\"}]}"};
         });
+        defer io.remove(mock["dir"] as string);
         let c = llm.client({"provider": "anthropic", "apiKey": "x",
             "endpoint": "http://127.0.0.1:" + ((mock["port"] as int) as string)});
         let img = bytes.fromHex("89504e470d0a1a0aff10");
@@ -355,6 +368,7 @@ class AnthropicClientTest extends test.Test {
             return {"status": 200, "headers": {}, "body":
                 "{\"data\":[{\"id\":\"claude-opus-4-8\",\"display_name\":\"Claude Opus\"}]}"};
         });
+        defer io.remove(mock["dir"] as string);
         let c = llm.client({"provider": "anthropic", "apiKey": "x",
             "endpoint": "http://127.0.0.1:" + ((mock["port"] as int) as string)});
         let models = c.models();
@@ -370,6 +384,7 @@ class AnthropicClientTest extends test.Test {
             return {"status": 200, "headers": {}, "body":
                 "{\"stop_reason\":\"tool_use\",\"content\":[{\"type\":\"tool_use\",\"id\":\"tu1\",\"name\":\"get_weather\",\"input\":{\"city\":\"Paris\"}}]}"};
         });
+        defer io.remove(mock["dir"] as string);
         let c = llm.client({"provider": "anthropic", "apiKey": "x",
             "endpoint": "http://127.0.0.1:" + ((mock["port"] as int) as string)});
         let tools = [{"name": "get_weather", "description": "Get weather", "parameters": {"type": "object"}}];
@@ -388,6 +403,7 @@ class AnthropicClientTest extends test.Test {
             return {"status": 200, "headers": {}, "body":
                 "{\"stop_reason\":\"end_turn\",\"content\":[{\"type\":\"text\",\"text\":\"Sunny.\"}]}"};
         });
+        defer io.remove(mock["dir"] as string);
         let c = llm.client({"provider": "anthropic", "apiKey": "x",
             "endpoint": "http://127.0.0.1:" + ((mock["port"] as int) as string)});
         let r = c.chat([
@@ -411,6 +427,7 @@ class AnthropicClientTest extends test.Test {
                 "data: {\"type\":\"content_block_delta\",\"delta\":{\"type\":\"text_delta\",\"text\":\" world\"}}\n" +
                 "data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"}}\n"};
         });
+        defer io.remove(mock["dir"] as string);
         let c = llm.client({"provider": "anthropic", "apiKey": "x",
             "endpoint": "http://127.0.0.1:" + ((mock["port"] as int) as string)});
         let pieces = [];
@@ -433,6 +450,7 @@ class BedrockClientTest extends test.Test {
                 "\"content\":[{\"type\":\"text\",\"text\":\"Hello!\"}]," +
                 "\"usage\":{\"input_tokens\":5,\"output_tokens\":2}}"};
         });
+        defer io.remove(mock["dir"] as string);
         let c = llm.client({
             "provider":  "bedrock",
             "region":    "us-east-1",
@@ -466,6 +484,7 @@ class BedrockClientTest extends test.Test {
             return {"status": 200, "headers": {}, "body":
                 "{\"stop_reason\":\"end_turn\",\"content\":[{\"type\":\"text\",\"text\":\"ok\"}]}"};
         });
+        defer io.remove(mock["dir"] as string);
         let c = llm.client({"provider": "bedrock", "region": "us-east-1", "accessKey": "AK", "secretKey": "SK",
             "endpoint": "http://127.0.0.1:" + ((mock["port"] as int) as string)});
         let img = bytes.fromHex("89504e470d0a1a0aff10");
@@ -484,6 +503,7 @@ class BedrockClientTest extends test.Test {
             return {"status": 200, "headers": {}, "body":
                 "{\"embedding\":[0.5,0.6,0.7],\"inputTextTokenCount\":11}"};
         });
+        defer io.remove(mock["dir"] as string);
         let c = llm.client({
             "provider":  "bedrock",
             "region":    "us-east-1",
@@ -509,6 +529,7 @@ class BedrockClientTest extends test.Test {
             return {"status": 200, "headers": {}, "body":
                 "{\"embeddings\":{\"float\":[[0.1,0.2,0.3,0.4]]},\"id\":\"x\"}"};
         });
+        defer io.remove(mock["dir"] as string);
         let c = llm.client({
             "provider":  "bedrock",
             "region":    "us-east-1",
@@ -534,6 +555,7 @@ class BedrockClientTest extends test.Test {
             return {"status": 200, "headers": {}, "body":
                 "{\"images\":[\"" + payload + "\"]}"};
         });
+        defer io.remove(mock["dir"] as string);
         let c = llm.client({
             "provider":  "bedrock",
             "region":    "us-east-1",
@@ -562,6 +584,7 @@ class BedrockClientTest extends test.Test {
             return {"status": 200, "headers": {}, "body":
                 "{\"artifacts\":[{\"base64\":\"" + payload + "\",\"seed\":42}]}"};
         });
+        defer io.remove(mock["dir"] as string);
         let c = llm.client({
             "provider":  "bedrock",
             "region":    "us-east-1",
@@ -627,6 +650,7 @@ class BedrockClientTest extends test.Test {
             return {"status": 200, "headers": {}, "body":
                 "{\"embedding\":[0.1,0.2,0.3],\"inputTextTokenCount\":3}"};
         });
+        defer io.remove(mock["dir"] as string);
         let c = llm.client({"provider": "bedrock", "region": "us-east-1",
             "accessKey": "AK", "secretKey": "SK",
             "endpoint": "http://127.0.0.1:" + ((mock["port"] as int) as string)});
@@ -643,6 +667,7 @@ class BedrockClientTest extends test.Test {
             return {"status": 200, "headers": {}, "body":
                 "{\"modelSummaries\":[{\"modelId\":\"amazon.titan-embed-text-v2:0\",\"modelName\":\"Titan\",\"providerName\":\"Amazon\"}]}"};
         });
+        defer io.remove(mock["dir"] as string);
         let c = llm.client({"provider": "bedrock", "region": "us-east-1",
             "accessKey": "AK", "secretKey": "SK",
             "controlEndpoint": "http://127.0.0.1:" + ((mock["port"] as int) as string)});
@@ -659,6 +684,7 @@ class BedrockClientTest extends test.Test {
             return {"status": 200, "headers": {}, "body":
                 "{\"stop_reason\":\"tool_use\",\"content\":[{\"type\":\"tool_use\",\"id\":\"tu1\",\"name\":\"get_weather\",\"input\":{\"city\":\"Paris\"}}]}"};
         });
+        defer io.remove(mock["dir"] as string);
         let c = llm.client({"provider": "bedrock", "region": "us-east-1", "accessKey": "AK", "secretKey": "SK",
             "endpoint": "http://127.0.0.1:" + ((mock["port"] as int) as string)});
         let tools = [{"name": "get_weather", "description": "Get weather", "parameters": {"type": "object"}}];
@@ -719,6 +745,7 @@ class LlmTimeoutTest extends test.Test {
     func timeoutMsBoundsEachProviderCall(): void {
         for (provider in ["openai", "anthropic", "bedrock"]) {
             let mock = this.slowEndpoint();
+            defer io.remove(mock["dir"] as string);
             let c = llm.client({
                 "provider": provider, "apiKey": "k", "region": "us-east-1", "accessKey": "AK", "secretKey": "SK",
                 "endpoint": "http://127.0.0.1:" + ((mock["port"] as int) as string),

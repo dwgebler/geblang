@@ -55,7 +55,9 @@ class LogLevelsTest extends test.Test {
 
     @test
     func fileLoggerTakesOptions(): void {
-        let path = io.tempDir() + "/log_levels_test.log";
+        let dir = io.tempDir();
+        defer io.remove(dir);
+        let path = dir + "/log_levels_test.log";
         log.Logger logger = log.file(path, {"level": "info"});
         logger.debug("dropped");
         logger.info("kept");

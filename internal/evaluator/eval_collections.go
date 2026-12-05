@@ -164,7 +164,18 @@ func collectionsJoin(call *ast.CallExpression, args []runtime.Value) (runtime.Va
 
 type collectionsIterator struct {
 	next  func() (runtime.Value, bool, error)
-	close func()
+	close func() error
+}
+
+// closeWith closes the source; an error its cleanup raises replaces err.
+func (it collectionsIterator) closeWith(err error) error {
+	if it.close == nil {
+		return err
+	}
+	if cerr := it.close(); cerr != nil {
+		return cerr
+	}
+	return err
 }
 
 func collectionsIntArg(value runtime.Value, label string) (*big.Int, error) {
@@ -278,24 +289,19 @@ func collectionsTake(call *ast.CallExpression, args []runtime.Value) (runtime.Va
 	remaining := new(big.Int).Set(count)
 	return runtime.NewClosableGenerator(func() (runtime.Value, bool, error) {
 		if remaining.Sign() <= 0 {
-			if source.close != nil {
-				source.close()
-			}
-			return nil, false, nil
+			return nil, false, source.closeWith(nil)
 		}
 		next, ok, err := source.next()
 		if err != nil || !ok {
-			if source.close != nil {
-				source.close()
+			if err = source.closeWith(err); err != nil {
+				return nil, false, err
 			}
-			return next, ok, err
+			return next, ok, nil
 		}
 		remaining.Sub(remaining, big.NewInt(1))
 		return next, true, nil
-	}, func() {
-		if source.close != nil {
-			source.close()
-		}
+	}, func() error {
+		return source.closeWith(nil)
 	}), nil
 }
 
@@ -311,23 +317,18 @@ func (e *Evaluator) collectionsLazyMap(call *ast.CallExpression, args []runtime.
 	return runtime.NewClosableGenerator(func() (runtime.Value, bool, error) {
 		next, ok, err := source.next()
 		if err != nil || !ok {
-			if source.close != nil {
-				source.close()
+			if err = source.closeWith(err); err != nil {
+				return nil, false, err
 			}
-			return next, ok, err
+			return next, ok, nil
 		}
 		mapped, err := e.callValue(fn, []runtime.Value{next})
 		if err != nil {
-			if source.close != nil {
-				source.close()
-			}
-			return nil, false, err
+			return nil, false, source.closeWith(err)
 		}
 		return mapped, true, nil
-	}, func() {
-		if source.close != nil {
-			source.close()
-		}
+	}, func() error {
+		return source.closeWith(nil)
 	}), nil
 }
 
@@ -344,33 +345,25 @@ func (e *Evaluator) collectionsLazyFilter(call *ast.CallExpression, args []runti
 		for {
 			next, ok, err := source.next()
 			if err != nil || !ok {
-				if source.close != nil {
-					source.close()
+				if err = source.closeWith(err); err != nil {
+					return nil, false, err
 				}
-				return next, ok, err
+				return next, ok, nil
 			}
 			keep, err := e.callValue(fn, []runtime.Value{next})
 			if err != nil {
-				if source.close != nil {
-					source.close()
-				}
-				return nil, false, err
+				return nil, false, source.closeWith(err)
 			}
 			predOK, err := native.PredicateResult("collections.lazyFilter", keep)
 			if err != nil {
-				if source.close != nil {
-					source.close()
-				}
-				return nil, false, err
+				return nil, false, source.closeWith(err)
 			}
 			if predOK {
 				return next, true, nil
 			}
 		}
-	}, func() {
-		if source.close != nil {
-			source.close()
-		}
+	}, func() error {
+		return source.closeWith(nil)
 	}), nil
 }
 

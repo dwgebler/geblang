@@ -1,0 +1,11 @@
+import io;
+import url;
+
+let parts = url.parse("https://example.test/path?x=1");
+assert(parts instanceof dict);
+assert(parts["host"] == "example.test");
+assert(url.stringify(parts) == "https://example.test/path?x=1");
+let object = url.URL("https://example.test/path?x=1");
+assert(object.host() == "example.test");
+assert(object.resolve("../other").path() == "/other");
+io.println("url-shapes-ok");

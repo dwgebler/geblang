@@ -282,6 +282,12 @@ func (c *Compiler) compileStatement(stmt ast.Statement) error {
 			c.emitConstant(runtime.Null{}, stmt.Token.Line, stmt.Token.Column)
 		}
 		c.emitAt(OpYield, stmt.Token.Line, stmt.Token.Column)
+		// A closed generator leaves at the yield like a bare return, running its finally, with and defer cleanup.
+		resume := c.emitJump(OpJumpIfFalse, stmt.Token.Line, stmt.Token.Column)
+		if err := c.compileStatement(&ast.ReturnStatement{Token: stmt.Token}); err != nil {
+			return err
+		}
+		c.patchJump(resume)
 		return nil
 	case *ast.ExpressionStatement:
 		if c.tryEmitFusedStringAppendStmt(stmt.Expression) {
@@ -350,7 +356,8 @@ func (c *Compiler) tryEmitTailCall(stmt *ast.ReturnStatement) (bool, error) {
 		return false, nil
 	}
 	// TCE only for self-recursion: eliding a different caller's frame destroys its trace entry.
-	if index != c.currentFuncIndex {
+	// A reused frame would drop the defers its earlier calls registered.
+	if index != c.currentFuncIndex || c.literalDepth > 0 || c.funcDefers {
 		return false, nil
 	}
 	fn := c.chunk.Functions[index]
@@ -503,7 +510,7 @@ func (c *Compiler) compileDestructuringStatement(stmt *ast.DestructuringStatemen
 func (c *Compiler) emitDestructuredStore(name string, line, column int) error {
 	resolved, ok := c.resolveName(name)
 	if !ok {
-		return fmt.Errorf("unknown bytecode name %s", name)
+		return c.unknownNameError(name)
 	}
 	c.emitTypedVariableCheck(resolved.declared, nil, line, column)
 	if resolved.kind == "local" {
@@ -943,7 +950,7 @@ func (c *Compiler) compileFunctionWithPrologue(stmt *ast.FunctionStatement, name
 	if n := len(stmt.Parameters); n > 0 && stmt.Parameters[n-1].Variadic {
 		c.chunk.Functions[index].Variadic = true
 	}
-	c.chunk.Functions[index].Async = stmt.Async
+	c.chunk.Functions[index].Async = stmt.Async && !c.chunk.Functions[index].IsGenerator
 	if nestedStatement {
 		c.chunk.Functions[index].OuterTypeParameters = c.enclosingTypeParameters()
 	}
@@ -955,11 +962,11 @@ func (c *Compiler) compileFunctionWithPrologue(stmt *ast.FunctionStatement, name
 	// enclosing for-loop's iterator close (whose slot lives in another frame).
 	savedLoops, savedFinalizers := c.loops, c.finalizers
 	c.loops, c.finalizers = nil, nil
-	savedFuncIndex := c.currentFuncIndex
-	c.currentFuncIndex = index
+	savedFuncIndex, savedLiteralDepth, savedDefers := c.currentFuncIndex, c.literalDepth, c.funcDefers
+	c.currentFuncIndex, c.literalDepth, c.funcDefers = index, 0, ast.BlockContainsDefer(stmt.Body)
 	defer func() {
 		c.loops, c.finalizers = savedLoops, savedFinalizers
-		c.currentFuncIndex = savedFuncIndex
+		c.currentFuncIndex, c.literalDepth, c.funcDefers = savedFuncIndex, savedLiteralDepth, savedDefers
 	}()
 	if prologue != nil {
 		if err := prologue(); err != nil {

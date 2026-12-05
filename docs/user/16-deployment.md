@@ -21,7 +21,7 @@ For containerised deployments, build inside a minimal base image and copy
 the artefact into a small runtime image:
 
 ```dockerfile
-FROM golang:1.26 AS build
+FROM golang:1.27.4 AS build
 WORKDIR /src
 COPY . .
 RUN GOTOOLCHAIN=local go build -o /out/geblang ./cmd/geblang
@@ -99,8 +99,9 @@ Don't do this for long-running services.
 ### Bytecode Cache
 
 Binaries produced by `geblang build` bundle precompiled bytecode, so
-they need no cache and no warm-up - first start is already the fast
-path.
+they need no warm-up - first start is already the fast path. Their cache
+lives inside the extraction directory, not the working directory, so the
+working directory can be read-only.
 
 When you deploy source and run it with `geblang` directly, compiled
 bytecode is cached under `.geblang-cache/<toolchain-version>-<build-id>/` relative

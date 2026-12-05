@@ -1,0 +1,143 @@
+/**
+ * @title finally and with cleanup run when sys.exit unwinds (1.49.0)
+ * @summary A finally block or with __exit hook on the way out of a sys.exit
+ * runs before the deferred calls of its function, catch clauses never catch
+ * the exit, and a finally that exits again or throws replaces the exit.
+ */
+import sys;
+import test;
+import finally_exit_donor as donor;
+
+let gate = false;
+let trail = [];
+
+func quit(int code): void {
+    if (gate) {
+        sys.exit(code);
+    }
+}
+
+func calledFunction(): void {
+    try { quit(1); } finally { trail.push("called finally"); }
+}
+
+class Guarded {
+    func Guarded() {
+        try { quit(2); } finally { trail.push("constructor finally"); }
+    }
+}
+
+class Runner {
+    func run(): void {
+        try { quit(3); } finally { trail.push("method finally"); }
+    }
+}
+
+func generating(): generator<int> {
+    try { yield 1; quit(4); } finally { trail.push("generator finally"); }
+}
+
+class Resource {
+    func __exit(): void { trail.push("exit hook"); }
+}
+
+func ordering(): void {
+    defer trail.push("defer");
+    try { defer trail.push("defer in try"); quit(5); } finally { trail.push("finally"); }
+}
+
+class ExitSubject extends test.Test {
+    @test
+    func nested(): void {
+        if (gate) {
+            try { try { quit(6); } finally { trail.push("inner"); } } finally { trail.push("outer"); }
+        }
+    }
+
+    @test
+    func called(): void { if (gate) { calledFunction(); } }
+
+    @test
+    func constructor(): void { if (gate) { Guarded(); } }
+
+    @test
+    func method(): void { if (gate) { Runner().run(); } }
+
+    @test
+    func generator(): void { if (gate) { for (x in generating()) { } } }
+
+    @test
+    func withHook(): void { if (gate) { with (r = Resource()) { quit(7); } } }
+
+    @test
+    func finallyBeforeDefers(): void { if (gate) { ordering(); } }
+
+    @test
+    func catchDoesNotCatch(): void {
+        if (gate) {
+            try { quit(8); } catch (any e) { trail.push("caught"); } finally { trail.push("catch finally"); }
+        }
+    }
+
+    @test
+    func finallyExitsAgain(): void {
+        if (gate) {
+            try { quit(9); } finally { quit(10); }
+        }
+    }
+
+    @test
+    func crossModuleExit(): void {
+        if (gate) {
+            try { donor.bail(11); } finally { trail.push("main finally"); }
+        }
+    }
+
+    @test
+    func crossModuleFinally(): void { if (gate) { donor.guarded(12); } }
+
+    @test
+    func crossModuleWith(): void { if (gate) { with (r = donor.Resource()) { quit(13); } } }
+}
+
+class FinallyOnExitTest extends test.Test {
+    @test
+    func everyCleanupRuns(): void {
+        gate = true;
+        let r = test.run(ExitSubject);
+        gate = false;
+        this.assertEquals([
+            "nested: called sys.exit(6)",
+            "called: called sys.exit(1)",
+            "constructor: called sys.exit(2)",
+            "method: called sys.exit(3)",
+            "generator: called sys.exit(4)",
+            "withHook: called sys.exit(7)",
+            "finallyBeforeDefers: called sys.exit(5)",
+            "catchDoesNotCatch: called sys.exit(8)",
+            "finallyExitsAgain: called sys.exit(10)",
+            "crossModuleExit: called sys.exit(11)",
+            "crossModuleFinally: called sys.exit(12)",
+            "crossModuleWith: called sys.exit(13)",
+        ], r["failures"] as list<any>);
+        this.assertEquals([
+            "inner", "outer", "called finally", "constructor finally", "method finally",
+            "generator finally", "exit hook", "finally", "defer in try", "defer",
+            "catch finally", "main finally",
+        ], trail);
+        this.assertEquals(["donor finally", "donor exit hook"], donor.trail);
+    }
+
+    @test
+    func finallyThrowReplacesExit(): void {
+        gate = true;
+        let message = "";
+        try {
+            try { quit(14); } finally { throw ValueError("cleanup"); }
+        } catch (ValueError e) {
+            message = e.message;
+        }
+        gate = false;
+        this.assertEquals("cleanup", message);
+    }
+}

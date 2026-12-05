@@ -1,0 +1,63 @@
+/**
+ * @title Constructors under the native test.Test base
+ * @summary A class extending test.Test, directly or through a base in another
+ * module, may declare its own constructor with or without parent().
+ */
+import test;
+import native_parent_ctor_donor as donor;
+
+class OwnCtorTest extends test.Test {
+    int n;
+
+    func OwnCtorTest() {
+        this.n = 1;
+    }
+
+    @test
+    func constructorRan(): void {
+        this.assertEquals(1, this.n);
+    }
+}
+
+class ExplicitParentTest extends test.Test {
+    int n;
+
+    func ExplicitParentTest() {
+        parent();
+        this.n = 2;
+    }
+
+    @test
+    func constructorRan(): void {
+        this.assertEquals(2, this.n);
+    }
+}
+
+class ImportedCtorBaseTest extends donor.CtorSuite {
+    int n;
+
+    func ImportedCtorBaseTest() {
+        this.n = 3;
+    }
+
+    @test
+    func bothConstructorsRan(): void {
+        this.assertEquals(10, this.base);
+        this.assertEquals(3, this.n);
+    }
+}
+
+class ImportedPlainBaseTest extends donor.PlainSuite {
+    int n;
+
+    func ImportedPlainBaseTest() {
+        parent();
+        this.n = 4;
+    }
+
+    @test
+    func constructorRan(): void {
+        this.assertEquals(20, this.base);
+        this.assertEquals(4, this.n);
+    }
+}

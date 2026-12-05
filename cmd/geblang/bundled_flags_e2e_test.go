@@ -9,10 +9,7 @@ import (
 )
 
 func TestBundledStandardFlags(t *testing.T) {
-	bin := filepath.Join(t.TempDir(), "geblang")
-	if buildOut, err := exec.Command("go", "build", "-o", bin, ".").CombinedOutput(); err != nil {
-		t.Fatalf("go build geblang: %v\n%s", err, buildOut)
-	}
+	bin := buildGeblangBinary(t, false)
 
 	build := func(name, source string) string {
 		dir := t.TempDir()

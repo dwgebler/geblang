@@ -1,0 +1,128 @@
+/**
+ * @title Nullable type parameters bound to unions
+ * @summary `?T` stays nullable when `T` is bound to a union or intersection, in fields, parameters, returns, locals and collections, across modules and subclasses.
+ */
+import test;
+import union_binding_donor as donor;
+
+interface Named { func name(): string; }
+interface Sized { func size(): int; }
+class Item implements Named, Sized {
+    func name(): string { return "item"; }
+    func size(): int { return 1; }
+}
+
+class Holder<T> {
+    ?T value = null;
+    list<?T> history = [null];
+    dict<string, ?T> named = {"none": null};
+
+    func Holder() {}
+
+    func put(T value): void {
+        this.value = value;
+        this.history.push(value);
+    }
+
+    func clear(?T value): void {
+        this.value = value;
+        this.named["cleared"] = value;
+    }
+
+    func current(): ?T {
+        return this.value;
+    }
+
+    func empty(): ?T {
+        ?T none = null;
+        return none;
+    }
+
+    func gaps(): list<?T> {
+        list<?T> out = [null];
+        return out;
+    }
+}
+
+class SubHolder<V> extends Holder<V> {
+    func SubHolder() { parent(); }
+}
+
+class TextOrNumberHolder extends Holder<int|string> {
+    func TextOrNumberHolder() { parent(); }
+}
+
+class UnionBindingNullableTest extends test.Test {
+    @test
+    func localClassBoundToUnion(): void {
+        Holder<int|string> h = Holder<int|string>();
+        this.assertEquals(null, h.current());
+        h.put("x");
+        h.put(2);
+        this.assertEquals(2, h.current());
+        h.clear(null);
+        this.assertEquals(null, h.current());
+        this.assertEquals(null, h.empty());
+        this.assertEquals([null], h.gaps());
+        this.assertEquals([null, "x", 2], h.history);
+        this.assertEquals({"none": null, "cleared": null}, h.named);
+    }
+
+    @test
+    func localSubclassesBoundToUnion(): void {
+        SubHolder<int|string> s = SubHolder<int|string>();
+        s.put("y");
+        s.clear(null);
+        this.assertEquals(null, s.current());
+        TextOrNumberHolder t = TextOrNumberHolder();
+        t.put(3);
+        this.assertEquals(3, t.current());
+        t.clear(null);
+        this.assertEquals(null, t.empty());
+    }
+
+    @test
+    func intersectionAndNullableUnionBindings(): void {
+        Holder<Named&Sized> i = Holder<Named&Sized>();
+        i.put(Item());
+        i.clear(null);
+        this.assertEquals(null, i.current());
+        Holder<?int|string> n = Holder<?int|string>();
+        n.put(null);
+        this.assertEquals([null, null], n.history);
+    }
+
+    @test
+    func wrongValuesAreStillRejected(): void {
+        Holder<int|string> h = Holder<int|string>();
+        any bad = 1.5;
+        any none = null;
+        this.assertThrowsOf(func(): void { h.clear(bad); }, "TypeError", "Holder.clear expects ?int | ?string for parameter 'value', got decimal");
+        this.assertThrowsOf(func(): void { h.put(none); }, "TypeError", "Holder.put expects int | string for parameter 'value', got null");
+    }
+
+    @test
+    func donorClassBoundToUnion(): void {
+        donor.Slot<int|string> s = donor.Slot<int|string>();
+        s.put("x");
+        s.clear(null);
+        this.assertEquals(null, s.current());
+        this.assertEquals(null, s.empty());
+        this.assertEquals([null], s.gaps());
+        this.assertEquals([null, "x"], s.history);
+        this.assertEquals({"none": null, "cleared": null}, s.named);
+    }
+
+    @test
+    func donorSubclassesBoundToUnion(): void {
+        donor.SubSlot<int|string> s = donor.SubSlot<int|string>();
+        s.put(1);
+        s.clear(null);
+        this.assertEquals(null, s.current());
+        donor.TextOrNumberSlot t = donor.TextOrNumberSlot();
+        t.put("z");
+        t.clear(null);
+        this.assertEquals(null, t.empty());
+        this.assertEquals([null, "z"], t.history);
+    }
+}

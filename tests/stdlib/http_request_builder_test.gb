@@ -68,7 +68,9 @@ class HttpRequestBuilderTest extends test.Test {
 
     @test
     func withBodyFileStreamsTheFile(): void {
-        let path = io.tempDir() + "/gb_builder_upload_test.bin";
+        let dir = io.tempDir();
+        defer io.remove(dir);
+        let path = dir + "/gb_builder_upload_test.bin";
         io.writeText(path, "abc".repeat(500));
         let server = http.listen("127.0.0.1:0", func(dict<string, any> req): dict<string, any> {
             let body = req["body"] as string;

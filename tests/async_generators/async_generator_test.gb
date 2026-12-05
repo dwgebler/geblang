@@ -1,0 +1,100 @@
+/**
+ * @title Async functions containing yield
+ * @summary An async function, method or function literal whose body contains
+ * yield is a generator, not a task; its body may await.
+ */
+import test;
+
+async func later(int v): int {
+    return v * 10;
+}
+
+async func numbers(int limit): generator<int> {
+    for (i in [1, 2, 3]) {
+        if (i > limit) {
+            return;
+        }
+        yield await later(i);
+    }
+}
+
+func keep(any f): any {
+    return f;
+}
+
+@keep
+async func decorated(): generator<int> {
+    yield 5;
+}
+
+enum Kind {
+    One;
+
+    async func values(): generator<int> {
+        yield 3;
+    }
+}
+
+class Bag {
+    async func items(): generator<string> {
+        yield "a";
+        yield "b";
+    }
+}
+
+class SubBag extends Bag {}
+
+async func total(): int {
+    int sum = 0;
+    for (x in numbers(3)) {
+        sum += x;
+    }
+    return sum;
+}
+
+class AsyncGeneratorTest extends test.Test {
+    @test
+    func functionIsGenerator(): void {
+        let g = numbers(2);
+        this.assertEquals("generator", typeof(g));
+        this.assertEquals([10, 20], [x for x in g]);
+    }
+
+    @test
+    func decoratedFunctionIsGenerator(): void {
+        this.assertEquals("generator", typeof(decorated()));
+        this.assertEquals([5], [x for x in decorated()]);
+    }
+
+    @test
+    func methodsAreGenerators(): void {
+        this.assertEquals([3], [x for x in Kind.One.values()]);
+        this.assertEquals(["a", "b"], [x for x in Bag().items()]);
+        this.assertEquals(["a", "b"], [x for x in SubBag().items()]);
+    }
+
+    @test
+    func literalAndNestedAreGenerators(): void {
+        let lit = async func(): generator<int> {
+            yield 9;
+        };
+        async func inner(): generator<int> {
+            yield 4;
+        }
+        this.assertEquals([9], [x for x in lit()]);
+        this.assertEquals([4], [x for x in inner()]);
+    }
+
+    @test
+    func consumedInsideTask(): void {
+        this.assertEquals(60, await total());
+    }
+
+    @test
+    func steppedByHand(): void {
+        let g = numbers(3);
+        this.assertEquals(10, g.next());
+        g.close();
+        this.assertTrue(g.done());
+    }
+}

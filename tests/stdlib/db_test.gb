@@ -46,7 +46,9 @@ class DbTest extends test.Test {
 
     @test
     func concurrentFirstOpensOfANewFileAllSucceed(): void {
-        string file = path.join(io.tempDir("geb-db-open-"), "fresh.sqlite");
+        string dir = io.tempDir("geb-db-open-");
+        defer io.remove(dir);
+        string file = path.join(dir, "fresh.sqlite");
         list<Task<any>> opens = [];
         for (i in 0..<8) {
             opens.push(async.run(func(): string {
@@ -63,6 +65,7 @@ class DbTest extends test.Test {
     @test
     func fileDatabaseDefaultsToWal(): void {
         let dir = io.tempDir("waltest-");
+        defer io.remove(dir);
         let c = db.Connection("sqlite", dir + "/t.db");
         let mode = c.query("PRAGMA journal_mode").toList()[0]["journal_mode"];
         this.assertEquals("wal", (mode as string).lower());
@@ -120,8 +123,17 @@ class DbTest extends test.Test {
 }
 
 class SqliteTuningTest extends test.Test {
+    string walDir = "";
+
+    func teardown(): void {
+        if (this.walDir != "") {
+            io.remove(this.walDir);
+        }
+    }
+
     func walConn(): any {
-        let file = path.join(io.tempDir("geb-db-wal-"), "app.sqlite");
+        this.walDir = io.tempDir("geb-db-wal-");
+        let file = path.join(this.walDir, "app.sqlite");
         return db.Connection({
             "driver": "sqlite",
             "dsn": file,
@@ -155,7 +167,9 @@ class SqliteTuningTest extends test.Test {
 
     @test
     func txLockImmediateTakesTheWriteLockAtBegin(): void {
-        let file = path.join(io.tempDir("geb-txlock-"), "app.sqlite");
+        let dir = io.tempDir("geb-txlock-");
+        defer io.remove(dir);
+        let file = path.join(dir, "app.sqlite");
         let a = this.lockConn(file, "immediate");
         a.exec("CREATE TABLE t (id INTEGER PRIMARY KEY)");
         let b = this.lockConn(file, "immediate");
@@ -172,7 +186,9 @@ class SqliteTuningTest extends test.Test {
 
     @test
     func txLockDeferredBeginsWithoutTheLock(): void {
-        let file = path.join(io.tempDir("geb-txlock-"), "app.sqlite");
+        let dir = io.tempDir("geb-txlock-");
+        defer io.remove(dir);
+        let file = path.join(dir, "app.sqlite");
         let a = this.lockConn(file, "deferred");
         a.exec("CREATE TABLE t (id INTEGER PRIMARY KEY)");
         let b = this.lockConn(file, "deferred");
@@ -186,7 +202,9 @@ class SqliteTuningTest extends test.Test {
 
     @test
     func txLockRejectsUnknownModes(): void {
-        this.assertThrows(func(): void { this.lockConn(path.join(io.tempDir("geb-txlock-"), "x.sqlite"), "eager"); }, "txLock");
+        let dir = io.tempDir("geb-txlock-");
+        defer io.remove(dir);
+        this.assertThrows(func(): void { this.lockConn(path.join(dir, "x.sqlite"), "eager"); }, "txLock");
     }
 
     @test
@@ -199,7 +217,9 @@ class SqliteTuningTest extends test.Test {
 
     @test
     func rejectsInvalidSynchronous(): void {
-        let file = path.join(io.tempDir("geb-db-bad-"), "x.sqlite");
+        let dir = io.tempDir("geb-db-bad-");
+        defer io.remove(dir);
+        let file = path.join(dir, "x.sqlite");
         this.assertThrows(func(): void {
             db.Connection({"driver": "sqlite", "dsn": file, "synchronous": "SOMETIMES"});
         });

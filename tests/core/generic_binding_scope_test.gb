@@ -34,6 +34,11 @@ class Deep<Y> extends SubX<Y> {}
 
 class Pair<A, B> extends Box<B> {}
 
+/* Keep runtime-rejection inputs opaque to static checking. */
+func runtimeInput(any value): any {
+    return value;
+}
+
 class GenericBindingScopeTest extends test.Test {
     @test
     func rawInstanceStaysRawAcrossCalls(): void {
@@ -48,14 +53,14 @@ class GenericBindingScopeTest extends test.Test {
         let t = Typed(Item());
         this.assertEquals({"T": "Item"}, reflect.typeBindings(t));
         this.assertThrows(func(): void {
-            t.take(Other());
+            t.take(runtimeInput(Other()));
         });
         Box<Item> declared = Box();
         this.assertThrows(func(): void {
-            declared.take(Other());
+            declared.take(runtimeInput(Other()));
         });
         this.assertThrows(func(): void {
-            Box<Item>().take(Other());
+            Box<Item>().take(runtimeInput(Other()));
         });
     }
 
@@ -74,7 +79,7 @@ class GenericBindingScopeTest extends test.Test {
             SubX<int>().get(Item());
         });
         this.assertThrows(func(): void {
-            Deep<int>().take(Item());
+            Deep<int>().take(runtimeInput(Item()));
         });
         this.assertThrows(func(): void {
             Pair<Item, int>().get(Item());

@@ -102,8 +102,13 @@ source module, whether called through the module (`shapes.make(size: 2)`,
 an aliased `s.Box(size: 2)`) or by a `from`-imported name. A named call that
 no overload binds, or whose argument types no bound overload accepts, is
 rejected by `geblang check` and before the program runs, as
-`no matching overload for shapes.make: got (sise: int)`. An argument typed
-`any` is checked by name only; its type is checked when the call runs. Calls
+`no matching overload for shapes.make: got (sise: int)`. When the called
+function or constructor has a single signature and the arguments bind, the
+error names the parameter instead, as it does for a local function:
+`shapes.make expects int for parameter 'size', got string`. Parameter types
+naming the other module's classes and interfaces are checked when the calling
+file can name them (through `import shapes` or a `from` import). An argument
+typed `any` is checked by name only; its type is checked when the call runs. Calls
 to a decorated imported function, or to an imported class that declares no
 constructor of its own but extends a parent, are checked when the call runs.
 
@@ -613,7 +618,9 @@ Use closures for callbacks, collection helpers, middleware, decorators, and
 small pieces of behavior that do not need a full class.
 
 A function literal without a return type returns whatever its `return`
-statements return, unchecked, and `null` if it ends without returning.
+statements return, unchecked, and `null` if it ends without returning. Like
+any function without a return annotation, its result is dynamic: it may be
+passed to a typed parameter, which checks the value at run time.
 
 ## Arrow Functions
 

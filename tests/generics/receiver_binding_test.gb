@@ -1,0 +1,9 @@
+import test;
+import receiver_binding_probe as probe;
+
+class ReceiverBindingTest extends test.Test {
+    @test
+    func genericReceiversPreserveTheirContracts(): void {
+        probe.verify();
+    }
+}

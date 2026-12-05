@@ -1,0 +1,271 @@
+/**
+ * @title JSON duplicate keys and parseAs required fields
+ * @summary json.parse, tryParse, parseAs, validate and validateDetailed reject a
+ * repeated object key unless allowDuplicateKeys is set, and json.parseAs
+ * rejects a missing non-nullable field without a default.
+ */
+import test;
+import json;
+import dataframe;
+
+class Address {
+    string city;
+    ?string zip;
+}
+
+class Base {
+    string id;
+}
+
+class User extends Base {
+    string name;
+    int age = 3;
+    ?string nick;
+    Address home;
+    list<Address> others = [];
+    dict<string, Address> byName = {};
+}
+
+class Box<T> {
+    T item;
+}
+
+class Loose {
+    any x;
+}
+
+class Named {
+    string label;
+
+    func Named(string label) {
+        this.label = label;
+    }
+}
+
+func decode<T>(string body): T {
+    return json.parseAs(body, T);
+}
+
+class JsonDuplicateKeysTest extends test.Test {
+    @test
+    func rejectsDuplicateKeysByDefault(): void {
+        this.assertThrowsOf(func(): void {
+            json.parse("{\"a\": 1, \"a\": 2}");
+        }, "RuntimeError", "duplicate object key \"a\"");
+        this.assertThrowsOf(func(): void {
+            json.parse("{\"o\": {\"b\": 1, \"b\": 2}}");
+        }, "RuntimeError", "duplicate object key \"b\"");
+        this.assertThrowsOf(func(): void {
+            json.parse("[{\"a\": 1, \"\\u0061\": 2}]");
+        }, "RuntimeError", "duplicate object key \"a\"");
+        this.assertFalse(json.validate("{\"a\": 1, \"a\": 2}"));
+    }
+
+    @test
+    func rejectsDuplicatesPastTheInlineSlots(): void {
+        let wide = "{\"a\":1,\"b\":2,\"c\":3,\"d\":4,\"e\":5,\"f\":6,\"g\":7,\"h\":8,\"i\":9,\"j\":10,\"c\":11}";
+        this.assertThrowsOf(func(): void {
+            json.parse(wide);
+        }, "RuntimeError", "duplicate object key \"c\"");
+        let ninth = "{\"a\":1,\"b\":2,\"c\":3,\"d\":4,\"e\":5,\"f\":6,\"g\":7,\"h\":8,\"a\":9}";
+        this.assertThrowsOf(func(): void {
+            json.parse(ninth);
+        }, "RuntimeError", "duplicate object key \"a\"");
+    }
+
+    @test
+    func sameKeyInDifferentObjectsIsFine(): void {
+        let value = json.parse("{\"a\": {\"a\": 1}, \"b\": [{\"a\": 1}, {\"a\": 2}]}");
+        this.assertEquals(2, value["b"][1]["a"]);
+        this.assertTrue(json.validate("[{\"k\": 1}, {\"k\": 2}]"));
+    }
+
+    @test
+    func reportsThePositionOfTheRepeatedKey(): void {
+        let detailed = json.validateDetailed("{\n  \"a\": 1,\n  \"a\": 2\n}");
+        this.assertFalse(detailed["valid"]);
+        this.assertEquals("duplicate object key \"a\"", detailed["error"]["message"]);
+        this.assertEquals(3, detailed["error"]["line"]);
+        this.assertEquals(3, detailed["error"]["column"]);
+        this.assertEquals(15, detailed["error"]["offset"]);
+        let result = json.tryParse("{\"a\": 1, \"a\": 2}");
+        this.assertFalse(result["ok"]);
+        this.assertEquals(10, result["error"]["offset"]);
+    }
+
+    @test
+    func allowDuplicateKeysKeepsTheLastValue(): void {
+        dict<string, any> opts = {"allowDuplicateKeys": true};
+        this.assertEquals({"a": 2}, json.parse("{\"a\": 1, \"a\": 2}", opts));
+        this.assertTrue(json.validate("{\"a\": 1, \"a\": 2}", opts));
+        this.assertTrue(json.validateDetailed("{\"a\": 1, \"a\": 2}", opts)["valid"]);
+        this.assertEquals({"a": 2}, json.tryParse("{\"a\": 1, \"a\": 2}", opts)["value"]);
+        this.assertThrows(func(): void {
+            json.parse("{\"a\": 1, \"a\": 2}", {"allowDuplicateKeys": false});
+        });
+    }
+
+    @test
+    func rejectsUnknownOrMistypedOptions(): void {
+        this.assertThrowsOf(func(): void {
+            json.parse("{}", {"strict": true});
+        }, "RuntimeError", "json.parse options: unknown key \"strict\"");
+        this.assertThrowsOf(func(): void {
+            json.validate("{}", {"allowDuplicateKeys": "yes"});
+        }, "RuntimeError", "json.validate options.allowDuplicateKeys must be bool");
+        this.assertThrowsOf(func(): void {
+            json.parseAs("{}", Loose, {"x": 1});
+        }, "RuntimeError", "json.parseAs options: unknown key \"x\"");
+    }
+}
+
+class JsonParseAsRequiredTest extends test.Test {
+    @test
+    func missingOwnAndInheritedFieldsAreErrors(): void {
+        this.assertThrowsOf(func(): void {
+            json.parseAs("{\"id\": \"1\", \"home\": {\"city\": \"x\"}}", User);
+        }, "MissingFieldError", "User.name is required");
+        this.assertThrowsOf(func(): void {
+            json.parseAs("{\"name\": \"n\", \"home\": {\"city\": \"x\"}}", User);
+        }, "MissingFieldError", "User.id is required");
+    }
+
+    @test
+    func nestedObjectsReportTheirPath(): void {
+        this.assertThrowsOf(func(): void {
+            json.parseAs("{\"id\": \"1\", \"name\": \"n\", \"home\": {}}", User);
+        }, "MissingFieldError", "Address.city is required (at home.city)");
+        this.assertThrowsOf(func(): void {
+            json.parseAs(
+                "{\"id\": \"1\", \"name\": \"n\", \"home\": {\"city\": \"x\"}, \"others\": [{\"city\": \"a\"}, {\"zip\": \"z\"}]}",
+                User
+            );
+        }, "MissingFieldError", "Address.city is required (at others[1].city)");
+        this.assertThrowsOf(func(): void {
+            json.parseAs(
+                "{\"id\": \"1\", \"name\": \"n\", \"home\": {\"city\": \"x\"}, \"byName\": {\"k\": {}}}",
+                User
+            );
+        }, "MissingFieldError", "Address.city is required (at byName.k.city)");
+    }
+
+    @test
+    func missingFieldErrorListsEveryPath(): void {
+        try {
+            json.parseAs("{\"home\": {}, \"others\": [{\"zip\": \"z\"}]}", User);
+            this.fail("expected MissingFieldError");
+        } catch (MissingFieldError e) {
+            this.assertTrue(e instanceof ValueError);
+            this.assertEquals(["name", "home.city", "others[0].city", "id"], e.fields);
+            this.assertEquals(
+                "User.name is required; Address.city is required (at home.city); Address.city is required (at others[0].city); User.id is required",
+                e.message
+            );
+        }
+    }
+
+    @test
+    func allowMissingFieldsSkipsTheCheck(): void {
+        User u = json.parseAs("{\"home\": {}}", User, {"allowMissingFields": true});
+        this.assertNull(u.name);
+        this.assertNull(u.home.city);
+        this.assertThrowsOf(func(): void {
+            json.parse("{}", {"allowMissingFields": true});
+        }, "RuntimeError", "json.parse options: unknown key \"allowMissingFields\"");
+    }
+
+    @test
+    func nullableAndDefaultedFieldsStayOptional(): void {
+        User u = json.parseAs("{\"id\": \"1\", \"name\": \"n\", \"home\": {\"city\": \"x\"}}", User);
+        this.assertEquals(3, u.age);
+        this.assertNull(u.nick);
+        this.assertNull(u.home.zip);
+        this.assertEquals(0, u.others.length());
+        this.assertNull(json.parseAs("{}", Loose).x);
+    }
+
+    @test
+    func typeParametersFollowTheirBinding(): void {
+        this.assertThrowsOf(func(): void {
+            decode<Box<string>>("{}");
+        }, "MissingFieldError", "Box.item is required");
+        this.assertNull(decode<Box<?string>>("{}").item);
+        this.assertNull(json.parseAs("{}", Box).item);
+    }
+
+    @test
+    func constructorClassesStillReportMissingParameters(): void {
+        this.assertThrows(func(): void {
+            json.parseAs("{}", Named);
+        });
+        this.assertEquals("x", json.parseAs("{\"label\": \"x\"}", Named).label);
+    }
+
+    @test
+    func duplicateKeysApplyToParseAs(): void {
+        this.assertThrowsOf(func(): void {
+            json.parseAs("{\"id\": \"1\", \"id\": \"2\"}", User);
+        }, "RuntimeError", "duplicate object key \"id\"");
+        User u = json.parseAs(
+            "{\"id\": \"1\", \"id\": \"2\", \"name\": \"n\", \"home\": {\"city\": \"x\"}}",
+            User,
+            {"allowDuplicateKeys": true}
+        );
+        this.assertEquals("2", u.id);
+    }
+}
+
+class JsonNumberGrammarTest extends test.Test {
+    @test
+    func leadingZerosAreRejected(): void {
+        for (text in ["01", "-01", "[00]", "{\"a\": 007}"]) {
+            this.assertFalse(json.validate(text));
+            this.assertFalse(json.tryParse(text)["ok"]);
+            this.assertThrows(func(): void {
+                json.parse(text);
+            });
+        }
+        this.assertEquals(
+            "invalid number literal \"01\": leading zero",
+            json.tryParse("01")["error"]["message"]
+        );
+    }
+
+    @test
+    func incompleteNumbersAreRejected(): void {
+        for (text in ["1.", "-", "1e", "1e+"]) {
+            this.assertFalse(json.validate(text));
+            this.assertFalse(json.tryParse(text)["ok"]);
+        }
+    }
+
+    @test
+    func validNumbersStillParse(): void {
+        this.assertEquals(0, json.parse("0"));
+        this.assertEquals(0, json.parse("-0"));
+        this.assertEquals(10, json.parse("10"));
+        this.assertEquals(0.5, json.parse("0.5"));
+        this.assertTrue(json.validate("0e1"));
+    }
+}
+
+class JsonOptionKeysTest extends test.Test {
+    @test
+    func stringifyRejectsUnknownOptions(): void {
+        this.assertThrowsOf(func(): void {
+            json.stringify({"a": 1}, {"pretty": true});
+        }, "RuntimeError", "json.stringify options: unknown key \"pretty\"");
+        this.assertEquals(
+            "{\"a\":2,\"b\":1}",
+            json.stringify({"b": 1, "a": 2}, {"sortKeys": true, "indent": 0})
+        );
+    }
+
+    @test
+    func dataframeRecordsRejectDuplicateKeys(): void {
+        this.assertThrowsOf(func(): void {
+            dataframe.fromJson("[{\"a\": 1, \"a\": 2}]");
+        }, "RuntimeError", "duplicate object key \"a\"");
+        this.assertEquals(2, dataframe.fromJson("[{\"a\": 1}, {\"a\": 2}]").rows());
+    }
+}

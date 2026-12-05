@@ -111,16 +111,16 @@ io.println(C.one());
 io.println(s.C.nope(1));
 `)
 	want := []string{
-		"no matching overload for C.one: got (int) @8:14",
-		"no matching overload for static_call_donor.C.one: got (int) @9:32",
-		"no matching overload for s.C.one: got (label: int) @10:16",
+		"C.one expects string for parameter 'label', got int @8:14",
+		"static_call_donor.C.one expects string for parameter 'label', got int @9:32",
+		"s.C.one expects string for parameter 'label', got int @10:16",
 		"no matching overload for s.C.pair: got (bool) @11:16",
-		"no matching overload for D.one: got (int) @12:14",
+		"D.one expects string for parameter 'label', got int @12:14",
 		"no matching overload for s.D.pair: got (a: string, b: int) @13:16",
-		"no matching overload for E.one: got (int) @14:14",
-		"no matching overload for R.root: got (int) @15:14",
-		"no matching overload for s.R.root: got (label: int) @16:16",
-		"no matching overload for C.keyed: got (bool) @17:14",
+		"E.one expects string for parameter 'label', got int @14:14",
+		"R.root expects string for parameter 'label', got int @15:14",
+		"s.R.root expects string for parameter 'label', got int @16:16",
+		"C.keyed expects int | string for parameter 'k', got bool @17:14",
 		"no matching overload for C.one: got () @18:14",
 		"s.C has no method nope @19:16",
 	}

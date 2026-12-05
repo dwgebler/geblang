@@ -149,6 +149,12 @@ Declarations without `export` are private to the module. Use this for helper
 functions, constants, and implementation classes that should not become part of
 the public API.
 
+Inside a module, call its own functions, classes and variables directly by
+name, exported or not. A module cannot import itself or refer to itself
+through its module name: in `module users`, write `normalizeId(id)`, not
+`users.normalizeId(id)`, which is reported as `module users cannot refer to
+itself by name; call its own functions directly`.
+
 ```gb
 module app.users;
 

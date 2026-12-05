@@ -60,15 +60,15 @@ func (s *Session) Eval(program *ast.Program) (SessionResult, error) {
 	if len(program.Statements) == 1 {
 		if stmt, ok := program.Statements[0].(*ast.ExpressionStatement); ok && stmt.Expression != nil {
 			value, err := s.evaluator.evalExpression(stmt.Expression, s.env)
+			if exit, ok := asExitError(err); ok {
+				return SessionResult{ExitCode: exit.code, Exited: true}, nil
+			}
 			if err != nil {
 				var thrown thrownError
 				if errors.As(err, &thrown) {
 					return SessionResult{}, uncaughtFromThrown(thrown.value)
 				}
 				return SessionResult{}, sessionUncaught(err)
-			}
-			if exit, ok := value.(exitValue); ok {
-				return SessionResult{ExitCode: exit.code, Exited: true}, nil
 			}
 			return sessionResult(value, stmt.Expression), nil
 		}
@@ -95,6 +95,10 @@ func (s *Session) Eval(program *ast.Program) (SessionResult, error) {
 				return SessionResult{}, nil
 			}
 			value, err := s.evaluator.evalExpression(stmt.Expression, s.env)
+			after := signal{}
+			if exit, ok := asExitError(err); ok {
+				after, err = signal{exited: true, exitCode: exit.code}, nil
+			}
 			if err != nil {
 				_, _ = s.evaluator.runAndPopDefers(signal{})
 				var thrown thrownError
@@ -103,7 +107,7 @@ func (s *Session) Eval(program *ast.Program) (SessionResult, error) {
 				}
 				return SessionResult{}, sessionUncaught(err)
 			}
-			sig, err = s.evaluator.runAndPopDefers(signal{})
+			sig, err = s.evaluator.runAndPopDefers(after)
 			if err != nil {
 				return SessionResult{}, uncaughtFromError(err)
 			}
@@ -112,9 +116,6 @@ func (s *Session) Eval(program *ast.Program) (SessionResult, error) {
 			}
 			if sig.kind == "throw" && sig.thrown != nil {
 				return SessionResult{}, uncaughtFromThrown(*sig.thrown)
-			}
-			if exit, ok := value.(exitValue); ok {
-				return SessionResult{ExitCode: exit.code, Exited: true}, nil
 			}
 			return sessionResult(value, stmt.Expression), nil
 		}

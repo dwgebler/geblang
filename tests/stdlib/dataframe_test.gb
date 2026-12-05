@@ -113,7 +113,9 @@ class DataFrameTest extends test.Test {
     @test
     func csvFileRoundTrip(): void {
         let users = this.sample();
-        let path = io.tempDir() + "/df_users_test.csv";
+        let dir = io.tempDir();
+        defer io.remove(dir);
+        let path = dir + "/df_users_test.csv";
         df.writeCsv(users, path);
         let back = df.readCsv(path, {"types": {"age": "int"}});
         this.assertEquals(users.dtypes(), back.dtypes());

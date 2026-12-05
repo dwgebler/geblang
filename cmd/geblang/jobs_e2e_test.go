@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"database/sql"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -283,9 +284,41 @@ export func main(list<string> args): int {
 			}
 			run(command(bin, "worker", mode, "--entry", "app", "lease-worker", "--once"))
 			if got := run(command(bin, "worker", mode, "--entry", "app", "inspect")); got != "sqlite\n1\n99\n" {
-				t.Fatalf("recovered job %s crash=%t: %q", mode, crash, got)
+				t.Fatalf("recovered job %s crash=%t: %q\n%s", mode, crash, got, jobRows(database))
 			}
 		}
 	}
 
+}
+
+func jobRows(database string) string {
+	connection, err := sql.Open("sqlite", database)
+	if err != nil {
+		return err.Error()
+	}
+	defer connection.Close()
+	var out strings.Builder
+	fmt.Fprintf(&out, "now=%d\n", time.Now().UnixMilli())
+	for _, query := range []string{
+		"SELECT status, attempts, max_attempts, run_at_ms, IFNULL(lease_until_ms, -1), IFNULL(last_error, '') FROM geblang_jobs_items",
+		"SELECT sequence, IFNULL(outcome, ''), IFNULL(error, ''), started_at_ms, IFNULL(finished_at_ms, -1) FROM geblang_jobs_attempts",
+	} {
+		rows, err := connection.Query(query)
+		if err != nil {
+			fmt.Fprintln(&out, err)
+			continue
+		}
+		for rows.Next() {
+			values := make([]any, 6)
+			pointers := make([]any, 6)
+			for i := range values {
+				pointers[i] = &values[i]
+			}
+			columns, _ := rows.Columns()
+			_ = rows.Scan(pointers[:len(columns)]...)
+			fmt.Fprintln(&out, values[:len(columns)]...)
+		}
+		rows.Close()
+	}
+	return out.String()
 }

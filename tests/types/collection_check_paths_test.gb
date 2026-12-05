@@ -20,23 +20,23 @@ class CollectionCheckPathsTest extends test.Test {
     @test
     func nativeDictKeepsSortedKeysAcrossEdits(): void {
         let p = reflect.parameters(reflectedTarget)[0] as dict<string, any>;
-        this.assertEquals("[\"class\", \"elementClass\", \"hasDefault\", \"name\", \"type\", \"variadic\"]", "${p.keys()}");
+        this.assertEquals("[\"class\", \"elementClass\", \"hasDefault\", \"name\", \"type\", \"valueClass\", \"variadic\"]", "${p.keys()}");
         p["aaa"] = 1;
         p["zzz"] = 2;
-        this.assertEquals("[\"aaa\", \"class\", \"elementClass\", \"hasDefault\", \"name\", \"type\", \"variadic\", \"zzz\"]", "${p.keys()}");
+        this.assertEquals("[\"aaa\", \"class\", \"elementClass\", \"hasDefault\", \"name\", \"type\", \"valueClass\", \"variadic\", \"zzz\"]", "${p.keys()}");
         p.remove("name");
         list<string> seen = [];
         for (k, v in p) {
             seen.push(k);
         }
-        this.assertEquals("[\"aaa\", \"class\", \"elementClass\", \"hasDefault\", \"type\", \"variadic\", \"zzz\"]", "${seen}");
+        this.assertEquals("[\"aaa\", \"class\", \"elementClass\", \"hasDefault\", \"type\", \"valueClass\", \"variadic\", \"zzz\"]", "${seen}");
     }
 
     @test
     func nativeDictParameterChecks(): void {
         let p = reflect.parameters(reflectedTarget)[1];
-        this.assertEquals(6, countAny(p as dict<string, any>));
-        this.assertEquals(6, countAnyKeys(p as dict<string, any>));
+        this.assertEquals(7, countAny(p as dict<string, any>));
+        this.assertEquals(7, countAnyKeys(p as dict<string, any>));
         string message = "";
         try {
             countInts(p as dict<string, any>);

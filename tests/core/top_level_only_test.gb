@@ -1,0 +1,8 @@
+/**
+ * @title A test file without test classes runs its top-level code
+ * @summary geblang test runs the top-level code of a test file that
+ * declares no test classes, so an assert or throw there fails the file.
+ */
+let words = "a,b,c".split(",");
+assert(words.length() == 3, "split should give three parts");
+assert(words[1] == "b");

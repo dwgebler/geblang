@@ -176,12 +176,22 @@ parsing, help text, prompts, and terminal formatting.
 | Function | Returns | Description |
 |----------|---------|-------------|
 | `sleep(ms)` | `void` | Block for the given milliseconds |
-| `exit(code)` | never | Exit the script with the given process status, after running every pending `defer` (innermost first) |
+| `exit(code)` | never | Exit the script with the given process status, after running every pending `finally`, `with` cleanup and `defer` (innermost first) |
 
 ```gb
 sys.sleep(500);
 sys.exit(0);
 ```
+
+`sys.exit` ends the program from any call, not only from top-level code: a
+constructor (including one reached through `parent()` or from another module),
+a field initialiser, a dunder hook such as `__string`, `__add` or `__next`, a
+decorator or the wrapper it returns, a destructor run by `del`, a deferred
+call, a generator body, or a callback that a built-in such as `list.map`,
+`list.sortBy` or `json.stringify` calls. `catch` never catches it, but `finally`
+blocks and `with` cleanup on the way out still run. A destructor that calls it
+during the end-of-program sweep sets the exit status unless the program already
+ended with a non-zero one.
 
 `sys.sleep` blocks the current execution thread. In async code, prefer
 `async.sleep(ms)` so the scheduler can continue other work while waiting.

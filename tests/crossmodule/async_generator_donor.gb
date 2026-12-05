@@ -1,0 +1,25 @@
+module async_generator_donor;
+
+async func scaled(int v): int {
+    return v * 10;
+}
+
+export async func items(int limit): generator<int> {
+    for (i in [1, 2, 3]) {
+        if (i > limit) {
+            return;
+        }
+        yield await scaled(i);
+    }
+}
+
+export class Source {
+    async func each(): generator<string> {
+        yield "p";
+        yield "q";
+    }
+
+    static async func all(): generator<string> {
+        yield "s";
+    }
+}

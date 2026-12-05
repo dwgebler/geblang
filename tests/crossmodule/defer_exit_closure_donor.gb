@@ -1,0 +1,10 @@
+module defer_exit_closure_donor;
+import sys;
+
+export func bail(int code): void {
+    sys.exit(code);
+}
+
+export class Stopper {
+    func stop(int code): void { sys.exit(code); }
+}

@@ -1,0 +1,9 @@
+module assert_throws_of_class_donor;
+
+export class QuotaError extends RuntimeError {}
+
+export class HardQuotaError extends QuotaError {}
+
+export func exceed(): void {
+    throw HardQuotaError("over quota");
+}

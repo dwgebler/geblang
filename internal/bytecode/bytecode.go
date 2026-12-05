@@ -16,7 +16,7 @@ import (
 
 const (
 	Magic   = "GEBBC"
-	Version = uint16(150)
+	Version = uint16(151)
 )
 
 // Spread-call per-argument metadata: a named arg carries its name constant index, others use these sentinels.

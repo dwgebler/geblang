@@ -12,6 +12,7 @@ import watch;
 import io;
 import sys;
 import path;
+import time;
 
 # Callbacks fire on a fsnotify goroutine and write back to module
 # globals through the wrap-bridge. Locals captured by the closure
@@ -22,6 +23,14 @@ list<string> watchedPaths = [];
 int watchedHits = 0;
 
 class WatchTest extends test.Test {
+    func waitUntil(callable ready): bool {
+        let deadline = time.monotonic() + 5000;
+        while (!(ready() as bool) && time.monotonic() < deadline) {
+            sys.sleep(5);
+        }
+        return ready() as bool;
+    }
+
     func resetState(): void {
         watchedKinds = [];
         watchedPaths = [];
@@ -36,12 +45,11 @@ class WatchTest extends test.Test {
         let h = watch.start(p, func(dict<string, any> e): void {
             watchedKinds = watchedKinds.push(e["type"] as string);
         });
-        sys.sleep(50);
         io.writeText(p, "v2");
-        sys.sleep(150);
+        bool seen = this.waitUntil(func(): bool { return watchedKinds.contains("write"); });
         watch.stop(h);
         io.remove(p);
-        this.assertTrue(watchedKinds.contains("write"));
+        this.assertTrue(seen);
     }
 
     @test
@@ -52,9 +60,8 @@ class WatchTest extends test.Test {
         let h = watch.start(p, func(dict<string, any> e): void {
             watchedHits = watchedHits + 1;
         });
-        sys.sleep(50);
         io.writeText(p, "v2");
-        sys.sleep(150);
+        this.assertTrue(this.waitUntil(func(): bool { return watchedHits > 0; }));
         watch.stop(h);
         let before = watchedHits;
         io.writeText(p, "v3");
@@ -72,18 +79,18 @@ class WatchTest extends test.Test {
         let h = watch.start(dir, func(dict<string, any> e): void {
             watchedPaths = watchedPaths.push(e["path"] as string);
         }, {"recursive": true});
-        sys.sleep(50);
         let target = path.join(sub, "leaf.txt");
         io.writeText(target, "hello");
-        sys.sleep(150);
+        bool found = this.waitUntil(func(): bool {
+            for (p in watchedPaths) {
+                if ((p as string).contains("leaf.txt")) {
+                    return true;
+                }
+            }
+            return false;
+        });
         watch.stop(h);
         io.remove(dir);
-        bool found = false;
-        for (p in watchedPaths) {
-            if ((p as string).contains("leaf.txt")) {
-                found = true;
-            }
-        }
         this.assertTrue(found);
     }
 }

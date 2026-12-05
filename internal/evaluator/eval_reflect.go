@@ -20,16 +20,43 @@ func (e *Evaluator) evalReflectClassesCall(call *ast.CallExpression, env *runtim
 	if len(args) != 0 {
 		return nil, fmt.Errorf("reflect.classes takes no arguments")
 	}
-	names := make([]string, 0, len(e.globalClasses))
-	for n := range e.globalClasses {
-		names = append(names, n)
+	return &runtime.List{Elements: e.reflectClassList()}, nil
+}
+
+// reflectClassList orders classes as the VM does: entry module, then modules in the order they started loading, each in declaration order.
+func (e *Evaluator) reflectClassList() []runtime.Value {
+	rank := map[string]int{"": 0}
+	var classes []*runtime.Class
+	for cur := e; cur != nil; cur = cur.parent {
+		for _, m := range cur.moduleLoadOrder {
+			if _, ok := rank[m]; !ok {
+				rank[m] = len(rank)
+			}
+		}
+		classes = append(classes, cur.classOrder...)
 	}
-	sort.Strings(names)
-	out := make([]runtime.Value, 0, len(names))
-	for _, n := range names {
-		out = append(out, e.globalClasses[n])
+	unloaded := len(rank)
+	position := func(c *runtime.Class) int {
+		if r, ok := rank[c.DefinitionModule]; ok {
+			return r
+		}
+		return unloaded
 	}
-	return &runtime.List{Elements: out}, nil
+	seen := map[string]bool{}
+	ordered := make([]*runtime.Class, 0, len(classes))
+	for _, c := range classes {
+		key := c.DefinitionModule + "." + c.Name
+		if !seen[key] {
+			seen[key] = true
+			ordered = append(ordered, c)
+		}
+	}
+	sort.SliceStable(ordered, func(i, j int) bool { return position(ordered[i]) < position(ordered[j]) })
+	out := make([]runtime.Value, 0, len(ordered))
+	for _, c := range ordered {
+		out = append(out, c)
+	}
+	return out
 }
 
 func (e *Evaluator) evalReflectLookupCall(call *ast.CallExpression, env *runtime.Environment, name string) (runtime.Value, error) {
@@ -533,6 +560,7 @@ func (e *Evaluator) reflectParameters(call *ast.CallExpression, args []runtime.V
 		className, elementName := runtime.ParameterClassNames(parameter.Type)
 		putDict(entry.Entries, "class", e.resolveScopedClass(className, scope))
 		putDict(entry.Entries, "elementClass", e.resolveScopedClass(elementName, scope))
+		putDict(entry.Entries, "valueClass", e.resolveScopedClass(runtime.DictValueClassName(parameter.Type), scope))
 		values = append(values, entry)
 	}
 	return &runtime.List{Elements: values}, nil
@@ -643,6 +671,7 @@ func (e *Evaluator) reflectReturnClass(call *ast.CallExpression, args []runtime.
 	entries := map[string]runtime.DictEntry{}
 	putDict(entries, "class", e.resolveScopedClass(className, scope))
 	putDict(entries, "elementClass", e.resolveScopedClass(elementName, scope))
+	putDict(entries, "valueClass", e.resolveScopedClass(runtime.DictValueClassName(fn.ReturnType), scope))
 	return runtime.DictFromEntries(entries, nil), nil
 }
 
@@ -873,6 +902,7 @@ func (e *Evaluator) reflectOwnFields(call *ast.CallExpression, args []runtime.Va
 			className, elementName := runtime.ParameterClassNames(typeRefToString(field.Type))
 			putDict(fd, "class", e.resolveScopedClass(className, cls.Env))
 			putDict(fd, "elementClass", e.resolveScopedClass(elementName, cls.Env))
+			putDict(fd, "valueClass", e.resolveScopedClass(runtime.DictValueClassName(typeRefToString(field.Type)), cls.Env))
 			entries = append(entries, runtime.DictFromEntries(fd, nil))
 		}
 		sort.SliceStable(entries, func(i, j int) bool {
@@ -1071,6 +1101,7 @@ func (e *Evaluator) reflectConstructorsResolved(call *ast.CallExpression, args [
 			className, elementName := runtime.ParameterClassNames(typ.Value)
 			putDict(dict.Entries, "class", e.resolveScopedClass(className, class.Env))
 			putDict(dict.Entries, "elementClass", e.resolveScopedClass(elementName, class.Env))
+			putDict(dict.Entries, "valueClass", e.resolveScopedClass(runtime.DictValueClassName(typ.Value), class.Env))
 		}
 	}
 	return result, nil

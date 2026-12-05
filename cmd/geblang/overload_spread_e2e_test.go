@@ -35,7 +35,7 @@ const osExpected = "two 1 2\none 3\nrect 4x5\nsquare 6\nbox 9\n"
 
 // Spreads into overloads and deferred constructions agree on every runtime path, including a built binary.
 func TestOverloadSpreadAcrossRuntimePaths(t *testing.T) {
-	bin := buildCMBinary(t)
+	bin := buildGeblangBinary(t, false)
 	pkgDir := t.TempDir()
 	srcDir := filepath.Join(pkgDir, "src")
 	if err := os.MkdirAll(srcDir, 0o755); err != nil {

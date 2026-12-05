@@ -1,0 +1,29 @@
+module receiver_binding_donor;
+
+export class Bag<T> {
+    list<T> values = [];
+
+    func add(T value): void {
+        this.values.push(value);
+    }
+
+    static func identity(T value): T {
+        return value;
+    }
+
+    func choose<U>(T value, U label): T {
+        return value;
+    }
+}
+
+export class IntBag extends Bag<int> {
+    func doubled(int value): void {
+        parent.add(value * 2);
+    }
+}
+
+export class NestedBag<U> extends Bag<list<U>> {
+    func one(U value): void {
+        this.add([value]);
+    }
+}

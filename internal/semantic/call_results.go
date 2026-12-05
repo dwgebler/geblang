@@ -34,17 +34,17 @@ func (a *Analyzer) callResultType(expr ast.Expression, local bool) (typeInfo, bo
 			if !ok {
 				return typeInfo{}, false
 			}
-			return a.agreedReturn(sigs, nil, len(call.Arguments))
+			return a.agreedReturn(sigs, len(call.Arguments))
 		}
-		recv, ok := a.methodReceiverClass(callee.Object)
+		recv, ok := a.methodReceiver(callee.Object)
 		if !ok || a.classMethodSigs == nil {
 			return typeInfo{}, false
 		}
-		sigs, classTypeParams, ok := a.classMethodSigs(recv, strings.ToLower(callee.Name.Value))
+		sigs, ok := a.classMethodSigs(recv.name, strings.ToLower(callee.Name.Value), a.methodReceiverArgs(recv))
 		if !ok {
 			return typeInfo{}, false
 		}
-		return a.agreedReturn(sigs, classTypeParams, len(call.Arguments))
+		return a.agreedReturn(sigs, len(call.Arguments))
 	case *ast.Identifier:
 		if bound, shadowed := a.lookup(callee.Value); shadowed && bound.functionDeclaration == nil {
 			return typeInfo{}, false
@@ -58,7 +58,7 @@ func (a *Analyzer) callResultType(expr ast.Expression, local bool) (typeInfo, bo
 			if !ok {
 				return typeInfo{}, false
 			}
-			return a.agreedReturn(sigs, nil, len(call.Arguments))
+			return a.agreedReturn(sigs, len(call.Arguments))
 		}
 		if !local {
 			return typeInfo{}, false
@@ -82,19 +82,111 @@ func (a *Analyzer) callResultType(expr ast.Expression, local bool) (typeInfo, bo
 	return typeInfo{}, false
 }
 
-// methodReceiverClass names the class a method call dispatches on: a statically typed instance, or the class itself for a static call.
-func (a *Analyzer) methodReceiverClass(obj ast.Expression) (string, bool) {
+// methodReceiver types the class a method call dispatches on: a statically typed instance with its type arguments, or the class itself for a static call.
+func (a *Analyzer) methodReceiver(obj ast.Expression) (typeInfo, bool) {
 	if class, ok := a.staticClassReceiver(obj); ok {
-		return class, true
+		return typeInfo{name: class, known: true}, true
 	}
 	if ident, ok := obj.(*ast.Identifier); ok && ident.Value == "parent" {
-		return "", false
+		return typeInfo{}, false
 	}
-	recv := a.expressionTypeName(obj)
+	recv := a.receiverTypeName(obj)
 	if !recv.known || recv.nullable || len(recv.union) > 0 || !a.isClassName(recv.name) {
-		return "", false
+		return typeInfo{}, false
 	}
-	return recv.name, true
+	return recv, true
+}
+
+// receiverTypeName types a method or field receiver, also through a method call's declared return or a let holding one.
+func (a *Analyzer) receiverTypeName(expr ast.Expression) typeInfo {
+	if t := a.expressionTypeName(expr); t.known {
+		return t
+	}
+	switch e := expr.(type) {
+	case *ast.CallExpression:
+		if selector, ok := e.Callee.(*ast.SelectorExpression); ok && selector.Name != nil && !selector.Optional {
+			if result, ok := a.methodResultType(e, selector); ok {
+				return result
+			}
+		}
+	case *ast.Identifier:
+		if bound, ok := a.lookup(e.Value); ok && bound.callResult != nil {
+			return *bound.callResult
+		}
+	}
+	return typeInfo{}
+}
+
+// methodResultType types a class method call by the return its overloads agree on, bound to the receiver's type arguments.
+func (a *Analyzer) methodResultType(call *ast.CallExpression, selector *ast.SelectorExpression) (typeInfo, bool) {
+	if a.classMethodSigs == nil || len(call.TypeArguments) > 0 {
+		return typeInfo{}, false
+	}
+	for _, arg := range call.Arguments {
+		if arg.Spread || arg.Name != nil {
+			return typeInfo{}, false
+		}
+	}
+	if ident, ok := selector.Object.(*ast.Identifier); ok && a.moduleAliases[ident.Value] {
+		return typeInfo{}, false
+	}
+	recv, ok := a.methodReceiver(selector.Object)
+	if !ok {
+		return typeInfo{}, false
+	}
+	sigs, ok := a.classMethodSigs(recv.name, strings.ToLower(selector.Name.Value), a.methodReceiverArgs(recv))
+	if !ok {
+		return typeInfo{}, false
+	}
+	result, ok := a.agreedReturn(sigs, len(call.Arguments))
+	if !ok || result.name == "void" || !a.nameableHere(result) {
+		return typeInfo{}, false
+	}
+	return result, true
+}
+
+// receiverFieldType is a field's declared type with a generic receiver's type arguments bound.
+func (a *Analyzer) receiverFieldType(recv typeInfo, fieldLower string) (*ast.TypeRef, bool) {
+	if len(recv.args) > 0 && a.boundFieldType != nil {
+		ref, ok := a.boundFieldType(recv.name, fieldLower, a.methodReceiverArgs(recv))
+		if ok && a.nameableHere(a.typeInfoFromRef(ref)) {
+			return ref, true
+		}
+	}
+	return a.classFieldType(recv.name, fieldLower)
+}
+
+// nameableHere reports whether every type t names resolves in this file, so later checks compare it against the right declaration.
+func (a *Analyzer) nameableHere(t typeInfo) bool {
+	members := t.union
+	if len(t.intersection) > 0 {
+		members = t.intersection
+	}
+	if len(members) > 0 {
+		for _, member := range members {
+			if !a.nameableHere(member) {
+				return false
+			}
+		}
+		return true
+	}
+	if !t.known {
+		return false
+	}
+	if a.typeParamScope[t.name] == 0 && !a.declaresTypeHere(t.name) {
+		if a.sourceTypes == nil {
+			return false
+		}
+		if _, ok := a.sourceTypes.decl(a.sourceTypes.root, t.name); !ok {
+			return false
+		}
+	}
+	for _, arg := range t.args {
+		if !a.nameableHere(arg) {
+			return false
+		}
+	}
+	return true
 }
 
 // staticClassReceiver names the class a bare, from-imported or module-qualified class reference denotes.
@@ -125,14 +217,14 @@ func (a *Analyzer) isClassName(name string) bool {
 }
 
 // agreedReturn is the return type every overload taking argCount arguments declares, when they agree and none is generic.
-func (a *Analyzer) agreedReturn(sigs []MethodSignature, classTypeParams []string, argCount int) (typeInfo, bool) {
+func (a *Analyzer) agreedReturn(sigs []MethodSignature, argCount int) (typeInfo, bool) {
 	var result typeInfo
 	found := false
 	for _, sig := range sigs {
 		if argCount < sig.Required || (!sig.Variadic && argCount > len(sig.Params)) {
 			continue
 		}
-		if sig.Return == nil || refNamesAny(sig.Return, sig.TypeParams) || refNamesAny(sig.Return, classTypeParams) {
+		if sig.Return == nil || refNamesAny(sig.Return, sig.TypeParams) {
 			return typeInfo{}, false
 		}
 		info := a.typeInfoFromRef(sig.Return)
@@ -170,6 +262,14 @@ func (a *Analyzer) resultMisfits(target, actual typeInfo) bool {
 		return false
 	}
 	if actual.nullable && target.acceptsNull() {
+		return false
+	}
+	if target.name == actual.name && len(target.args) == len(actual.args) {
+		for i := range target.args {
+			if a.resultMisfits(target.args[i], actual.args[i]) {
+				return true
+			}
+		}
 		return false
 	}
 	t := typeInfo{name: target.name, known: true}

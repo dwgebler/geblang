@@ -879,7 +879,7 @@ type Generator struct {
 	elements []Value
 	index    int
 	next     func() (Value, bool, error)
-	close    func()
+	close    func() error
 	closed   bool
 	// prefetch backs done(): it peeks one item ahead; Next consumes it first.
 	prefetched  Value
@@ -894,7 +894,7 @@ func NewGenerator(next func() (Value, bool, error)) *Generator {
 	return &Generator{next: next}
 }
 
-func NewClosableGenerator(next func() (Value, bool, error), close func()) *Generator {
+func NewClosableGenerator(next func() (Value, bool, error), close func() error) *Generator {
 	return &Generator{next: next, close: close}
 }
 
@@ -953,21 +953,23 @@ func (v *Generator) PeekDone() (bool, error) {
 	return false, nil
 }
 
-func (v *Generator) Close() {
+// Close ends the generator, returning an error or exit its cleanup raised.
+func (v *Generator) Close() error {
 	if v == nil {
-		return
+		return nil
 	}
 	v.mu.Lock()
 	if v.closed {
 		v.mu.Unlock()
-		return
+		return nil
 	}
 	v.closed = true
 	closeFn := v.close
 	v.mu.Unlock()
 	if closeFn != nil {
-		closeFn()
+		return closeFn()
 	}
+	return nil
 }
 
 // BoundMethod is a method bound to its receiver, dispatched on whichever evaluator calls it.
@@ -1574,6 +1576,8 @@ type Task struct {
 	mu         sync.Mutex
 	result     TaskResult
 	cancelled  bool
+	running    int
+	counted    bool
 }
 
 func NewTask() *Task {
@@ -1609,10 +1613,33 @@ func (v *Task) Cancel() {
 	v.cancelOnce.Do(func() {
 		v.mu.Lock()
 		v.cancelled = true
+		if v.running > 0 && !v.counted {
+			v.counted = true
+			cancelledRunning.Add(1)
+		}
 		v.mu.Unlock()
 		close(v.cancel)
+		announceCancel()
 	})
 	v.Complete(Null{}, ErrTaskCancelled)
+}
+
+func (v *Task) setRunning(on bool) {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	if on {
+		v.running++
+		if v.cancelled && !v.counted {
+			v.counted = true
+			cancelledRunning.Add(1)
+		}
+		return
+	}
+	v.running--
+	if v.running == 0 && v.counted {
+		v.counted = false
+		cancelledRunning.Add(-1)
+	}
 }
 
 // Cancelled reports whether Cancel has been called.

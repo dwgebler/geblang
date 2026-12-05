@@ -15,10 +15,7 @@ import (
 func TestBuildWritesNoticesSidecar(t *testing.T) {
 	// Build from source so the test always reflects the current code, never a
 	// stale binary on PATH or in the repo root.
-	bin := filepath.Join(t.TempDir(), "geblang")
-	if buildOut, err := exec.Command("go", "build", "-o", bin, ".").CombinedOutput(); err != nil {
-		t.Fatalf("go build geblang: %v\n%s", err, buildOut)
-	}
+	bin := buildGeblangBinary(t, false)
 
 	dir := t.TempDir()
 	app := "module app;\nimport io;\nexport func main(list<string> args): int {\n    io.println(\"hi\");\n    return 0;\n}\n"

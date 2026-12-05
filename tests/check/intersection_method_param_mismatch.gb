@@ -1,0 +1,24 @@
+/**
+ * @category Tests
+ * @summary geblang check MUST flag a method call whose argument satisfies only
+ *          one member of an intersection parameter.
+ */
+interface Named {
+    func name(): string;
+}
+
+interface Aged {
+    func age(): int;
+}
+
+class Half implements Named {
+    func name(): string { return "half"; }
+}
+
+class Shower {
+    func show(Named & Aged who): string {
+        return who.name();
+    }
+}
+
+let shown = Shower().show(Half());

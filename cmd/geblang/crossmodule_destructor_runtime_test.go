@@ -9,7 +9,7 @@ import (
 
 // A cross-module destructor fires at del/exit identically across the evaluator, cold VM, cached .gbc VM, and a built binary; the built path also proves DestructorIndex survives chunk serialization.
 func TestCrossModuleDestructorAcrossRuntimePaths(t *testing.T) {
-	bin := buildCMBinary(t)
+	bin := buildGeblangBinary(t, false)
 	pkgDir := t.TempDir()
 	srcDir := filepath.Join(pkgDir, "src")
 	if err := os.MkdirAll(srcDir, 0o755); err != nil {

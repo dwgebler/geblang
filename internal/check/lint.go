@@ -74,13 +74,24 @@ func lintProgram(file, source string, program *ast.Program) []Diagnostic {
 		markType(ref.Right)
 	}
 	var unreachable []Diagnostic
+	var qualifiedLiterals []string
+	dynamicReflect := false
 	walker := &astVisitor{
 		expr: func(expr ast.Expression) {
-			if id, ok := expr.(*ast.Identifier); ok {
-				markUsed(id.Value)
+			switch e := expr.(type) {
+			case *ast.Identifier:
+				markUsed(e.Value)
+			case *ast.StringLiteral:
+				if qualifiedNamePattern.MatchString(e.Value) {
+					qualifiedLiterals = append(qualifiedLiterals, e.Value)
+				}
 			}
-			if name, ok := reflectLookupName(expr, imports); ok {
-				markUsed(name)
+			if arg, ok := reflectLookupArgument(expr, imports); ok {
+				if literal, isLiteral := arg.(*ast.StringLiteral); isLiteral {
+					markUsed(literal.Value)
+				} else {
+					dynamicReflect = true
+				}
 			}
 		},
 		typeRef: markType,
@@ -100,6 +111,12 @@ func lintProgram(file, source string, program *ast.Program) []Diagnostic {
 		},
 	}
 	walker.program(program)
+	// A lookup by computed name may resolve any "import.member" string the file spells out.
+	if dynamicReflect {
+		for _, literal := range qualifiedLiterals {
+			markUsed(literal)
+		}
+	}
 	allowUnused := allowsUnusedImports(source, program)
 	for _, imp := range imports {
 		if !imp.used && !allowUnused {
@@ -117,37 +134,33 @@ func lintProgram(file, source string, program *ast.Program) []Diagnostic {
 	return append(diagnostics, lintSwallowedAssertions(file, program)...)
 }
 
-// reflectLookupName returns the "mod.member" literal passed to reflect.function/class/interface/module,
-// whose first segment names an import that the lookup needs at runtime.
-func reflectLookupName(expr ast.Expression, imports map[string]*lintImport) (string, bool) {
+// reflectLookupArgument returns the name argument of a reflect.function/class/interface/module call.
+func reflectLookupArgument(expr ast.Expression, imports map[string]*lintImport) (ast.Expression, bool) {
 	call, ok := expr.(*ast.CallExpression)
 	if !ok || len(call.Arguments) == 0 || call.Arguments[0].Name != nil {
-		return "", false
+		return nil, false
 	}
 	selector, ok := call.Callee.(*ast.SelectorExpression)
 	if !ok || selector.Name == nil {
-		return "", false
+		return nil, false
 	}
 	switch selector.Name.Value {
 	case "function", "class", "interface", "module":
 	default:
-		return "", false
+		return nil, false
 	}
 	object, ok := selector.Object.(*ast.Identifier)
 	if !ok {
-		return "", false
+		return nil, false
 	}
 	if imp, found := imports[strings.ToLower(object.Value)]; !found || imp.module != "reflect" {
-		return "", false
+		return nil, false
 	}
-	literal, ok := call.Arguments[0].Value.(*ast.StringLiteral)
-	if !ok {
-		return "", false
-	}
-	return literal.Value, true
+	return call.Arguments[0].Value, true
 }
 
 var (
+	qualifiedNamePattern  = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*\.[A-Za-z_][A-Za-z0-9_.]*$`)
 	docBlockPattern       = regexp.MustCompile(`(?s)/\*\*.*?\*/`)
 	allowUnusedImportsTag = regexp.MustCompile(`(?m)^[ \t]*(?:/\*\*)?[ \t]*\*?[ \t]*@allowUnusedImports\b`)
 )

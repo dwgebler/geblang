@@ -1,0 +1,13 @@
+module value_class_donor;
+
+export class Address {
+    string street = "";
+}
+
+export class Book {
+    dict<string, Address> branches = {};
+}
+
+export func byCode(dict<string, Address> codes): dict<int, Address> {
+    return {};
+}

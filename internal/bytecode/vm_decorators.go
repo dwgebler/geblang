@@ -729,6 +729,9 @@ func (vm *VM) applyFieldDecorators(instruction Instruction, classInfo *ClassInfo
 
 // decoratorFault raises a decorator failure at the decorated declaration, keeping the cause's error class.
 func (vm *VM) decoratorFault(line int64, message string, cause error) error {
+	if isExitError(cause) {
+		return cause
+	}
 	class := "RuntimeError"
 	if cause != nil {
 		detail := cause.Error()

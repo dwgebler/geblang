@@ -1,0 +1,14 @@
+module sys_exit_native_callback_donor;
+import sys;
+
+export func exiting(int x): int {
+    sys.exit(60);
+    return x;
+}
+
+export class Serialized {
+    func __serialize(): dict {
+        sys.exit(61);
+        return {};
+    }
+}

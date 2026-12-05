@@ -1,0 +1,151 @@
+/**
+ * @title Stack traces of a throwing deferred call (1.49.0)
+ * @summary A deferred closure, bound method, imported function or decorated
+ * call that throws reports each caller frame once, with its line, on both
+ * backends.
+ */
+import test;
+import errors;
+import deferred_closure_trace_donor as donor;
+
+func viaClosure(): void {
+    defer (func(): void { throw ValueError("closure"); })();
+}
+
+func viaCapture(string message): void {
+    defer (func(): void { throw ValueError(message); })();
+}
+
+func viaBound(): void {
+    let b = donor.Box().boom;
+    defer b();
+}
+
+func viaImported(): void {
+    let f = donor.fail;
+    defer f();
+}
+
+func viaDecorated(): void {
+    defer donor.decorated();
+}
+
+class Holder {
+    string label = "method";
+
+    func Holder(bool fail) {
+        if (fail) {
+            defer (func(): void { throw ValueError("ctor"); })();
+        }
+    }
+
+    func run(): void {
+        defer (func(): void { throw ValueError(this.label); })();
+    }
+}
+
+func rows(): generator<int> {
+    defer (func(): void { throw ValueError("generator"); })();
+    yield 1;
+}
+
+func drain(): void {
+    for (v in rows()) {
+    }
+}
+
+func labels(ValueError e): list<string> {
+    return errors.frames(e).map(func(dict<string, any> frame): string { return "${frame["function"]}:${frame["line"] > 0}"; });
+}
+
+func count(list<string> frames, string name): int {
+    return frames.filter(func(string f): bool { return f.startsWith(name + ":"); }).length();
+}
+
+class DeferredClosureTraceTest extends test.Test {
+    @test
+    func closureFramesAppearOnce(): void {
+        try {
+            viaClosure();
+        } catch (ValueError e) {
+            let frames = labels(e);
+            this.assertEquals(["<closure>:true", "viaClosure:true", "DeferredClosureTraceTest.closureFramesAppearOnce:true"], frames.slice(0, 3));
+            this.assertEquals(1, count(frames, "viaClosure"));
+            return;
+        }
+        this.fail("no error");
+    }
+
+    @test
+    func capturingClosure(): void {
+        try {
+            viaCapture("c");
+        } catch (ValueError e) {
+            this.assertEquals(["<closure>:true", "viaCapture:true", "DeferredClosureTraceTest.capturingClosure:true"], labels(e).slice(0, 3));
+            return;
+        }
+        this.fail("no error");
+    }
+
+    @test
+    func boundMethodAndImportedFunction(): void {
+        try {
+            viaBound();
+        } catch (ValueError e) {
+            this.assertEquals(["Box.boom:true", "viaBound:true"], labels(e).slice(0, 2));
+            this.assertEquals(1, count(labels(e), "viaBound"));
+        }
+        try {
+            viaImported();
+        } catch (ValueError e) {
+            this.assertEquals(["fail:true", "viaImported:true"], labels(e).slice(0, 2));
+            this.assertEquals(1, count(labels(e), "viaImported"));
+        }
+    }
+
+    @test
+    func decoratedFunction(): void {
+        try {
+            viaDecorated();
+        } catch (ValueError e) {
+            this.assertEquals(1, count(labels(e), "viaDecorated"));
+            this.assertTrue(labels(e).contains("viaDecorated:true"));
+            return;
+        }
+        this.fail("no error");
+    }
+
+    @test
+    func methodConstructorAndGenerator(): void {
+        try {
+            Holder(false).run();
+        } catch (ValueError e) {
+            this.assertEquals(["<closure>:true", "Holder.run:true"], labels(e).slice(0, 2));
+            this.assertEquals(1, count(labels(e), "Holder.run"));
+        }
+        try {
+            Holder(true);
+        } catch (ValueError e) {
+            this.assertEquals(["<closure>:true", "Holder.Holder:true"], labels(e).slice(0, 2));
+            this.assertEquals(1, count(labels(e), "Holder.Holder"));
+        }
+        try {
+            drain();
+        } catch (ValueError e) {
+            this.assertEquals("<closure>:true", labels(e)[0]);
+            this.assertEquals(1, count(labels(e), "drain"));
+        }
+    }
+
+    @test
+    func closureDeferredInsideAnImportedFunction(): void {
+        try {
+            donor.deferClosure();
+        } catch (ValueError e) {
+            this.assertEquals(["<closure>:true", "deferClosure:true"], labels(e).slice(0, 2));
+            this.assertEquals(1, count(labels(e), "deferClosure"));
+            return;
+        }
+        this.fail("no error");
+    }
+}

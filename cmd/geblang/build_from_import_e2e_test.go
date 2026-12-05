@@ -10,10 +10,7 @@ import (
 
 // TestBuildBundlesModulesReachedOnlyByFromImport confirms a module imported only with `from m import f` ships in the binary, including one supplying decorators.
 func TestBuildBundlesModulesReachedOnlyByFromImport(t *testing.T) {
-	bin := filepath.Join(t.TempDir(), "geblang")
-	if out, err := exec.Command("go", "build", "-o", bin, ".").CombinedOutput(); err != nil {
-		t.Fatalf("go build geblang: %v\n%s", err, out)
-	}
+	bin := buildGeblangBinary(t, false)
 	dir := t.TempDir()
 	write := func(rel, content string) {
 		p := filepath.Join(dir, filepath.FromSlash(rel))

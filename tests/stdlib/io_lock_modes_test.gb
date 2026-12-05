@@ -9,15 +9,17 @@ import io;
 import file;
 
 class IoLockModesTest extends test.Test {
+    string dir = "";
     string path = "";
 
     func setup(): void {
-        this.path = io.tempDir() + "/io_lock_modes_test.txt";
+        this.dir = io.tempDir();
+        this.path = this.dir + "/io_lock_modes_test.txt";
         io.writeText(this.path, "x");
     }
 
     func teardown(): void {
-        io.remove(this.path);
+        io.remove(this.dir);
     }
 
     @test

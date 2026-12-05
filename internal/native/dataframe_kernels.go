@@ -661,6 +661,9 @@ func dfCsvText(frame *runtime.DataFrame) (string, error) {
 // dfJsonRecords parses a JSON array of objects; key union, nulls for
 // absent fields.
 func dfJsonRecords(text string) (*runtime.DataFrame, error) {
+	if _, perr := ParseJSONText(text); perr != nil {
+		return nil, fmt.Errorf("json records parse: %s", perr.Message)
+	}
 	var records []map[string]any
 	if err := json.Unmarshal([]byte(text), &records); err != nil {
 		return nil, fmt.Errorf("json records parse: %v", err)

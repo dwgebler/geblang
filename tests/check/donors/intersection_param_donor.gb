@@ -1,0 +1,17 @@
+module intersection_param_donor;
+
+export interface Named {
+    func name(): string;
+}
+
+export interface Aged {
+    func age(): int;
+}
+
+export class OnlyNamed implements Named {
+    func name(): string { return "only"; }
+}
+
+export func describe(Named & Aged who): string {
+    return who.name();
+}

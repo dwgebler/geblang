@@ -56,20 +56,6 @@ for (i in 1..3) {
 http.close(server);
 `
 
-func buildGeblangBinary(t *testing.T, raceDetector bool) string {
-	t.Helper()
-	bin := filepath.Join(t.TempDir(), "geblang")
-	args := []string{"build"}
-	if raceDetector {
-		args = append(args, "-race")
-	}
-	args = append(args, "-o", bin, ".")
-	if out, err := exec.Command("go", args...).CombinedOutput(); err != nil {
-		t.Fatalf("go build geblang: %v\n%s", err, out)
-	}
-	return bin
-}
-
 func writeProgram(t *testing.T, src string) string {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "prog.gb")

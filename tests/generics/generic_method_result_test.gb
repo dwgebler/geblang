@@ -1,0 +1,84 @@
+/**
+ * @title Method results keep the receiver's generic bindings
+ * @summary A method returning T, ?T, list<T> or the generic class itself is
+ *          typed with the receiver's type arguments, through chained calls,
+ *          an untyped let, inherited and static methods, and fields read off
+ *          the result; geblang check rejects a mismatch, so only an any-typed
+ *          value reaches the run-time TypeError.
+ */
+import test;
+
+class Product {
+    string sku;
+
+    func Product(string sku) {
+        this.sku = sku;
+    }
+}
+
+class Basket<T> {
+    list<T> items = [];
+    ?T last = null;
+
+    func add(T item): Basket<T> {
+        this.items.push(item);
+        this.last = item;
+        return this;
+    }
+
+    func first(): T {
+        return this.items[0];
+    }
+
+    func all(): list<T> {
+        return this.items;
+    }
+
+    func latest(): ?T {
+        return this.last;
+    }
+
+    static func ofProducts(): Basket<Product> {
+        return Basket<Product>();
+    }
+}
+
+class ProductBasket extends Basket<Product> {}
+
+class GenericMethodResultTest extends test.Test {
+    @test
+    func resultsAreTypedWithReceiverBindings(): void {
+        let b = Basket<Product>().add(Product("a")).add(Product("b"));
+        string sku = b.first().sku;
+        Product last = b.latest() ?? Product("none");
+        list<Product> all = b.all();
+        let inherited = ProductBasket().add(Product("c"));
+        let built = Basket.ofProducts().add(Product("d"));
+        this.assertEquals("a", sku);
+        this.assertEquals("b", last.sku);
+        this.assertEquals(2, all.length());
+        this.assertEquals("c", inherited.first().sku);
+        this.assertEquals("d", built.first().sku);
+    }
+
+    @test
+    func anyTypedMismatchFailsAtRunTime(): void {
+        any text = "KB-03";
+        let b = Basket<Product>().add(Product("a"));
+        list<string> messages = [];
+        try {
+            b.add(text);
+        } catch (TypeError e) {
+            messages.push(e.message);
+        }
+        try {
+            ProductBasket().add(Product("c")).add(text);
+        } catch (TypeError e) {
+            messages.push(e.message);
+        }
+        this.assertEquals([
+            "Basket.add expects Product for parameter 'item', got string",
+            "Basket.add expects Product for parameter 'item', got string",
+        ], messages);
+    }
+}

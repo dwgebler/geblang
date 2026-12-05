@@ -26,7 +26,7 @@ type preparedTest struct {
 	dir     string
 }
 
-// prepareTestProgram builds the merged runner program; a nil result (no error) means the file declares no test classes.
+// prepareTestProgram builds the merged runner program; a nil result (no error) means a class filter matched no test class in the file.
 func prepareTestProgram(path string, tags []string, classFilter string, methodFilters []string, format string) (*preparedTest, error) {
 	source, err := os.ReadFile(path)
 	if err != nil {
@@ -53,6 +53,7 @@ func prepareTestProgram(path string, tags []string, classFilter string, methodFi
 		return nil, err
 	}
 	classes := testClasses(parsed, base, resolver)
+	declared := len(classes)
 	if classFilter != "" {
 		filtered := classes[:0]
 		for _, name := range classes {
@@ -66,7 +67,8 @@ func prepareTestProgram(path string, tags []string, classFilter string, methodFi
 	if err := analyzeCrossModule(path, base, resolver); err != nil {
 		return nil, err
 	}
-	if len(classes) == 0 {
+	// A file without test classes still runs its top-level code so a failure there is reported.
+	if len(classes) == 0 && (declared > 0 || classFilter != "") {
 		return nil, nil
 	}
 	runnerProgram, err := parseOnly(buildTestRunner(classes, tags, methodFilters, format))
@@ -89,13 +91,28 @@ func runTestFileEvaluator(prep *preparedTest, allowFFI []string) (int64, int64, 
 	}
 	result, err := ev.Eval(prep.program)
 	if err != nil {
+		printTestOutput(out.String())
 		return 0, 0, 0, err
 	}
+	if result.Exited && result.ExitDestructor != "" {
+		return destructorExitFailure(out.String(), result.ExitDestructor, result.ExitCode)
+	}
 	if result.Exited && result.ExitCode != 0 {
+		printTestOutput(out.String())
 		return 0, 0, 0, fmt.Errorf("test runner exited with %d", result.ExitCode)
 	}
 	printTestOutput(out.String())
 	return parseTestSummary(out.String())
+}
+
+// destructorExitFailure keeps a file's test results but fails it when an exit-sweep destructor called sys.exit.
+func destructorExitFailure(output, class string, code int) (int64, int64, int64, error) {
+	printTestOutput(output)
+	total, failed, skipped, err := parseTestSummary(output)
+	if err != nil {
+		return 0, 0, 0, err
+	}
+	return total, failed, skipped, fmt.Errorf("destructor for %s called sys.exit(%d)", class, code)
 }
 
 // runTestFileVM runs the runner program on the bytecode VM; a VM compile gap is a loud failure, never a silent evaluator fallback.
@@ -142,10 +159,15 @@ func runTestFileVM(prep *preparedTest, path string, allowFFI []string) (int64, i
 	if err := vm.Run(); err != nil {
 		var exitErr bytecode.ExitError
 		if errors.As(err, &exitErr) {
+			if exitErr.Destructor != "" {
+				return destructorExitFailure(out.String(), exitErr.Destructor, exitErr.Code)
+			}
 			if exitErr.Code != 0 {
+				printTestOutput(out.String())
 				return 0, 0, 0, fmt.Errorf("test runner exited with %d", exitErr.Code)
 			}
 		} else {
+			printTestOutput(out.String())
 			return 0, 0, 0, err
 		}
 	}

@@ -1,0 +1,161 @@
+/**
+ * @title A deferred closure that calls sys.exit ends the program (1.49.0)
+ * @summary A deferred closure, bound method, imported function or decorated
+ * function that calls sys.exit exits with its code from any function kind,
+ * and a later deferred exit replaces an earlier one.
+ */
+import sys;
+import test;
+import defer_exit_closure_donor as donor;
+
+let gate = false;
+let reached = 0;
+
+func viaClosure(): void {
+    let g = func(): void { sys.exit(1); };
+    defer g();
+}
+
+func viaImmediateClosure(): void {
+    defer (func(): void { sys.exit(2); })();
+}
+
+class Local {
+    func stop(int code): void { sys.exit(code); }
+    func deferring(): void {
+        let g = func(): void { sys.exit(4); };
+        defer g();
+    }
+}
+
+class DefersInConstructor {
+    func DefersInConstructor() {
+        defer (func(): void { sys.exit(5); })();
+    }
+}
+
+func viaBoundMethod(): void {
+    let m = Local().stop;
+    defer m(3);
+}
+
+func viaImported(): void {
+    let g = donor.bail;
+    defer g(6);
+}
+
+func viaImportedMethod(): void {
+    let m = donor.Stopper().stop;
+    defer m(7);
+}
+
+func wrapping(any next): any {
+    return func(int code): void { next(code); };
+}
+
+@wrapping
+func decorated(int code): void { sys.exit(code); }
+
+func viaDecorated(): void {
+    defer decorated(8);
+}
+
+func generating(): generator<int> {
+    defer (func(): void { sys.exit(9); })();
+    yield 1;
+}
+
+func replacing(): void {
+    defer (func(): void { sys.exit(11); })();
+    defer (func(): void { sys.exit(12); })();
+    sys.exit(10);
+}
+
+func innerExit(): void {
+    defer (func(): void { sys.exit(13); })();
+}
+
+func nesting(): void {
+    defer (func(): void { innerExit(); reached = reached + 1; })();
+}
+
+func deferInsideDeferred(): void {
+    defer (func(): void { defer (func(): void { sys.exit(14); })(); })();
+}
+
+class ExitSubject extends test.Test {
+    @test
+    func closure(): void { if (gate) { viaClosure(); reached = reached + 1; } }
+
+    @test
+    func immediateClosure(): void { if (gate) { viaImmediateClosure(); reached = reached + 1; } }
+
+    @test
+    func boundMethod(): void { if (gate) { viaBoundMethod(); reached = reached + 1; } }
+
+    @test
+    func method(): void { if (gate) { Local().deferring(); reached = reached + 1; } }
+
+    @test
+    func constructor(): void { if (gate) { DefersInConstructor(); reached = reached + 1; } }
+
+    @test
+    func imported(): void { if (gate) { viaImported(); reached = reached + 1; } }
+
+    @test
+    func importedMethod(): void { if (gate) { viaImportedMethod(); reached = reached + 1; } }
+
+    @test
+    func decoratedFunction(): void { if (gate) { viaDecorated(); reached = reached + 1; } }
+
+    @test
+    func generator(): void { if (gate) { for (x in generating()) { } reached = reached + 1; } }
+
+    @test
+    func laterExitWins(): void { if (gate) { replacing(); reached = reached + 1; } }
+
+    @test
+    func nested(): void { if (gate) { nesting(); reached = reached + 1; } }
+
+    @test
+    func insideDeferred(): void { if (gate) { deferInsideDeferred(); reached = reached + 1; } }
+}
+
+class DeferredThrowCatchable extends test.Test {
+    @test
+    func throwFromDeferredClosureIsCaughtOnce(): void {
+        let calls = 0;
+        func f(): void {
+            let g = func(): void { calls = calls + 1; throw ValueError("boom"); };
+            defer g();
+        }
+        let message = "";
+        try { f(); } catch (ValueError e) { message = e.message; }
+        this.assertEquals("boom", message);
+        this.assertEquals(1, calls);
+    }
+}
+
+class DeferExitClosureTest extends test.Test {
+    @test
+    func everyDeferredCallableExits(): void {
+        gate = true;
+        let r = test.run(ExitSubject);
+        gate = false;
+        this.assertEquals(0, reached);
+        this.assertEquals([
+            "closure: called sys.exit(1)",
+            "immediateClosure: called sys.exit(2)",
+            "boundMethod: called sys.exit(3)",
+            "method: called sys.exit(4)",
+            "constructor: called sys.exit(5)",
+            "imported: called sys.exit(6)",
+            "importedMethod: called sys.exit(7)",
+            "decoratedFunction: called sys.exit(8)",
+            "generator: called sys.exit(9)",
+            "laterExitWins: called sys.exit(11)",
+            "nested: called sys.exit(13)",
+            "insideDeferred: called sys.exit(14)",
+        ], r["failures"] as list<any>);
+    }
+}

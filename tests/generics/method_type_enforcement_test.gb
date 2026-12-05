@@ -8,25 +8,45 @@
  *          (unbound) instances stay unconstrained.
  */
 import test;
+import json;
 
 class Box<T> {
     T value;
-    func Box(T value) { this.value = value; }
-    func put(T value): void { this.value = value; }
-    func tag<U>(U label): string { return "${typeof(label)}"; }
+    func Box(T value) {
+        this.value = value;
+    }
+    func put(T value): void {
+        this.value = value;
+    }
+    func tag<U>(U label): string {
+        return "${typeof(label)}";
+    }
 }
 
 class IntBox extends Box<int> {
-    func IntBox(int value) { parent(value); }
+    func IntBox(int value) {
+        parent(value);
+    }
 }
 
-class Animal { func Animal() {} }
-class Dog extends Animal { func Dog() { parent(); } }
+class Animal {
+    func Animal() {}
+}
+
+class Dog extends Animal {
+    func Dog() {
+        parent();
+    }
+}
 
 class Pen<T> {
     T occupant;
-    func Pen(T occupant) { this.occupant = occupant; }
-    func admit(T next): void { this.occupant = next; }
+    func Pen(T occupant) {
+        this.occupant = occupant;
+    }
+    func admit(T next): void {
+        this.occupant = next;
+    }
 }
 
 class MethodTypeEnforcementTest extends test.Test {
@@ -35,7 +55,7 @@ class MethodTypeEnforcementTest extends test.Test {
         let b = Box<string>("hello");
         let threw = false;
         try {
-            b.put(42);
+            b.put(json.parse("42"));
         } catch (TypeError e) {
             threw = true;
             this.assertEquals("Box.put expects string for parameter 'value', got int", e.message);
@@ -70,7 +90,7 @@ class MethodTypeEnforcementTest extends test.Test {
         let ib = IntBox(7);
         let threw = false;
         try {
-            ib.put("nope");
+            ib.put(json.parse('"nope"'));
         } catch (TypeError e) {
             threw = true;
         }

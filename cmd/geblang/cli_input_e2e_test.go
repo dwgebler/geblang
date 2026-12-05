@@ -9,7 +9,7 @@ import (
 )
 
 func TestCLIInput_PipedReadersMatchAcrossCachedAndBuiltExecution(t *testing.T) {
-	bin := buildCMBinary(t)
+	bin := buildGeblangBinary(t, false)
 	project := t.TempDir()
 	env := append(os.Environ(), "XDG_CACHE_HOME="+filepath.Join(project, "cache"))
 	files := map[string]string{

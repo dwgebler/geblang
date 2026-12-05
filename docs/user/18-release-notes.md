@@ -1,5 +1,233 @@
 # Release Notes
 
+## 1.49.0
+
+### Added
+
+- `http.CookieJar.receiveCookies(url, headers)` stores response cookies from
+  header dictionaries, including expiry, deletion, domain, path and Secure
+  handling, without making a network request.
+- Field, parameter, constructor and return reflection report `valueClass`,
+  the class of `V` in `dict<K, V>`, resolved in the declaring module.
+- `MissingFieldError`, a `ValueError` raised by `json.parseAs` for omitted
+  required fields; `e.fields` lists every missing path, such as
+  `["name", "home.city", "stops[0].city"]`.
+- JSON parsing functions take an optional options dict:
+  `{"allowDuplicateKeys": true}` keeps the last value of a repeated key, and
+  `json.parseAs` also accepts `{"allowMissingFields": true}`.
+- `geblang check` checks arguments to intersection-typed (`A & B`) parameters:
+  a value must satisfy every member, for functions, methods, constructors,
+  named arguments, imported calls and aliases.
+- `geblang check` keeps generic bindings through method return types, so
+  `Basket<Product>().add(...)` stays `Basket<Product>` across chained,
+  static, inherited and imported calls and fields typed `T`.
+- Built binaries remove extraction directories in the temp path that no run
+  has used for 30 days. A directory in use by a running
+  instance is never removed.
+
+### Changed
+
+- `json.parse`, `json.tryParse`, `json.parseAs`, `json.validate`,
+  `json.validateDetailed`, `dataframe.fromJson`, HTTP request and response
+  `json()` and JWT decoding reject an object that repeats a key. The error
+  names the key and points at the repeat.
+- JSON numbers follow RFC 8259: a leading zero (`01`), a bare `-`, or a
+  missing fraction or exponent digit (`1.`, `1e`) is a parse error, and
+  `json.validate` agrees with `json.parse`.
+- `json.parseAs` raises `MissingFieldError` when the JSON omits a field that is
+  neither nullable nor defaulted, including fields of nested objects and list
+  or dict elements.
+- `json.stringify` rejects unknown option keys.
+- `list.averageBy` always returns a decimal (null for an empty list); float
+  keys are averaged as decimals and a non-finite key raises `ValueError`.
+- `clone.deep`, `deepCopy()` and `store.Store` snapshots keep an instance's
+  immutability: a copy of an `@immutable` or frozen instance is frozen, and
+  set-once fields stay locked. Frozen collections still copy unfrozen.
+- `geblang test` runs in its own temp directory (`TMPDIR`, and `TMP`/`TEMP` on
+  Windows), removed when the run ends, pass or fail. A directory left by a
+  killed run is removed by a later run.
+- A built binary keeps its bytecode cache in `.geblang-cache/` inside its
+  extraction directory instead of the working directory, so running it no
+  longer creates `.geblang-cache/` where it is started. The cache is removed
+  with the extraction.
+- The message for a `sys.exit` that surfaces as an error reads `exited with
+  code N` on both runtimes.
+- A destructor that calls `sys.exit` during the end-of-program sweep sets the
+  exit status, silently, and the remaining destructors still run; the last
+  such call wins. A program that already ended non-zero keeps its status.
+  Previously the sweep printed a `RuntimeError` and the program exited 0.
+- A test class whose constructor calls `sys.exit` fails its tests with
+  `constructor: called sys.exit(N)` on both runtimes; the other classes and
+  files still run. It used to end the test file and, without `--jobs`, the
+  whole run.
+- Referring to a module by its own name inside that module reports `module X
+  cannot refer to itself by name; call its own functions directly` instead of
+  `unknown bytecode name X`.
+- A `FatalError`, including exceeding the maximum call depth, skips `catch`,
+  `finally`, `with` cleanup, deferred calls and the cleanup of generators an
+  interrupted `for-in` loop was walking, on both runtimes. The evaluator ran
+  `finally` blocks and deferred calls; the VM ran deferred calls for a thrown
+  `FatalError`.
+- A test class whose constructor throws fails each affected test with
+  `constructor: <error>` instead of ending the test file; `setupClass` and
+  `teardownClass` do not run when the shared instance cannot be built.
+- Without `--jobs`, a test file that fails to parse, import or run its
+  top-level code no longer ends `geblang test`: the other files run and the
+  summary is printed, and the run exits unsuccessfully.
+- A destructor that calls `sys.exit` at the end of a test file fails that file
+  with `destructor for X called sys.exit(N)`; its test results still count and
+  the other files run. It used to end the run, or with `--jobs` drop the file's
+  results.
+
+- An error or `sys.exit` raised by a generator's cleanup (`finally`, `with`
+  cleanup or a deferred call) while it is closed, by `close()` or by a
+  `for-in` loop that stops early, propagates from the close or the loop on
+  both runtimes instead of being dropped.
+- A test file without test classes runs its top-level code, so an error or
+  `sys.exit` there fails the file. Only `--class` skips such files.
+- Channel `send`, `recv`, `for-in` over a channel and `select` are
+  cancellation points on both runtimes. A cancelled task raises
+  `CancelledError` there, before any closed-channel result, and never takes or
+  hands over a value. `trySend` and `tryRecv` are unaffected.
+- Closing a channel no longer waits for a blocked `send`; the blocked value is
+  still delivered to a receiver before the channel reports its end.
+- Every deferred call of a function runs even when an earlier one throws, on
+  both runtimes. The first error is raised once they have all run. An error
+  already leaving the function, or a `sys.exit` in progress, takes precedence
+  over errors thrown by deferred calls, so the exit keeps its code. A deferred
+  `FatalError` still stops at once.
+- `geblang test` counts a test file that fails to parse, import, run its
+  top-level code or finish as one failed test in the summary's `total` and
+  `failed`, and `--format teamcity` reports it as a failed test named after the
+  file.
+
+### Fixed
+
+- The result of a function, method or function literal without a return
+  annotation can be passed to typed parameters, assigned to typed variables and
+  returned from typed functions, and is checked at run time. Such calls
+  previously failed with `no matching overload`.
+- On the evaluator, a value of the wrong type for a constructor parameter in
+  `json.parseAs`, including `@dataclass` constructors, raises the same
+  `TypeError` naming the parameter as the VM.
+- `assertThrowsOf` on the VM accepts a built-in error class value such as
+  `ValueError`, and matches parents declared in another module.
+- A mismatched argument to an imported single-signature function reports
+  `X expects T for parameter 'p', got U`, and class and interface parameters
+  of imported functions are checked.
+- `sumBy` documentation and editor hints state its result type: `float` when
+  any key is a float, otherwise `int` for a whole sum and `decimal` for a
+  fractional one.
+- A nullable argument passed to a method, static method, constructor or generic
+  receiver method is accepted wherever its non-null type is, as for functions;
+  only an actual null fails, at run time. A nullable argument for an `any`
+  parameter is no longer rejected.
+- A method with a single signature reports an argument mismatch in the
+  function form, for example `Stack.push expects int for parameter 'item', got
+  string`.
+- On the evaluator, `clone.deep`, `store.Store` snapshots and collection
+  `copy()` keep each instance's class, so `reflect.class(copy) == Class` and
+  static fields are shared, matching the VM.
+- `?T` accepts null on the evaluator when `T` is bound to a union or
+  intersection, such as `Box<int|string>`, in fields, parameters, returns,
+  `list<?T>` and `dict<K, ?T>`, matching the VM.
+- Static checking of method arguments preserves a receiver's generic bindings,
+  including imported and inherited methods, named arguments and nested generic
+  types. Known mismatches are rejected before execution instead of waiting for
+  a runtime type error.
+
+- Evaluator Store snapshots and `clone.deep` preserve class decorators,
+  user-defined class identity and class policies, including on imported and
+  inherited classes.
+- URL module signatures describe `url.parse` as returning a dictionary and
+  `url.stringify` as accepting one, matching their runtime behavior. Use
+  `url.URL` for URL objects and method chaining.
+
+- Static checking no longer resolves a class through a native module alias
+  to a same-named class in a source module. With `import store as kv;` and
+  `import app.store as store;`, `kv.Store` keeps the native class's methods
+  in `geblang check`, `geblang run` and `geblang build`; `from store import
+  Store` behaves the same. This was a regression in 1.48.0.
+- Documentation site search finds terms in level-four subsections and in the
+  later parts of long sections.
+- `reflect.classes()` on the evaluator (`--disable-vm`, `geblang test
+  --runtime=evaluator`) lists every class when two modules declare classes
+  with the same name, instead of only one. Both runtimes now return one fixed
+  order: the entry file's classes, then each module's in the order the modules
+  started loading. The order across imported modules used to vary between
+  runs on the VM and was alphabetical on the evaluator.
+- A built binary's extraction directory is private to the user (mode
+  `0700`). An existing directory at the extraction path that is a symbolic
+  link, not owned by the user, or writable by others is no longer reused: the
+  program extracts to a fresh private directory instead.
+- On the evaluator, a test that calls `sys.exit` fails, as on the VM, and the
+  remaining tests still run; previously it passed. Both runtimes report the
+  failure as `called sys.exit(N)`.
+- On the VM, a `sys.exit` inside a callable passed to `assertThrows` or
+  `assertThrowsOf` fails the test instead of counting as the expected throw.
+- On the VM, a class extending `test.Test`, directly or through a base class in
+  another module, can declare its own constructor, with or without `parent()`;
+  it failed with `unknown method X.Test`.
+- On the evaluator, `sys.exit` ends the program from a constructor, field
+  initialiser, dunder hook, decorator, destructor, deferred call, generator,
+  `match` arm, default argument or callback, as on the VM. It was ignored, or
+  failed with `cannot assign exit to int`, when its call's result was used.
+- `sys.exit` inside a callback that a built-in calls, such as `list.map`,
+  `list.sort` or a `__serialize` hook under `json.stringify`, ends the program
+  on both runtimes. The evaluator ignored it and the VM raised a catchable
+  `RuntimeError` for hooks run by serialisation functions.
+- On the VM, `sys.exit` inside a decorator, an `__iter` hook, a destructor run
+  by `del` or a function called by `defer` ends the program instead of raising
+  a `RuntimeError`.
+- A `sys.exit` inside an async function fails its task with `async function
+  attempted to exit with code N` on both runtimes; the VM reported `bytecode
+  exited with N`.
+- On the VM, a deferred closure, bound method or other callable that calls
+  `sys.exit` ends the program with that code; it overflowed the stack. A
+  deferred closure that throws is caught once instead of running forever.
+- On the VM, `finally` blocks and `with` cleanup (`__exit`) run when
+  `sys.exit` unwinds through them, before the deferred calls of their
+  function, as on the evaluator; `catch` still never catches the exit.
+- A generator's cleanup (`finally`, `with` cleanup and deferred calls) runs
+  before the loop that stopped early, or the `close()` call, continues, in the
+  same order every run on both runtimes. The VM could run it later, in a
+  varying order.
+- On the VM, exceeding the maximum call depth of 10000 raises the uncaught
+  `FatalError` "maximum call depth exceeded (10000)" with the same trace as
+  the evaluator. Tail calls and recursion through `__string` and other dunders,
+  callbacks, constructors and other modules count toward the limit; they ran
+  without bound or hung, and plain recursion reported a `RuntimeError`.
+- `Semaphore.acquire` in a cancelled task raises `CancelledError` instead of
+  sometimes taking a free permit, on both runtimes.
+- On the VM, a runtime error that nothing catches runs the deferred calls of
+  the functions it leaves and closes the generators their `for-in` loops were
+  walking, as on the evaluator. A `FatalError` still skips them.
+- On the VM, an `async func` that contains `yield` returns a generator, not a
+  `Task`, as documented; on the evaluator this also holds for a decorated
+  async generator.
+- On the VM, a `FatalError` raised in an awaited task, including one from
+  `async.all`, `tasks.map` or a scope, is reported once instead of twice.
+- `geblang test` lists a test as failed, in every output format, when
+  `teardownClass` fails after it passed, so the listing agrees with the
+  summary counts.
+- On the VM, a closure that returns a call to its enclosing function appears
+  as `<closure>` in stack traces, and a callback run by a lazy iterator in a
+  `for-in` loop keeps the loop's line, matching the evaluator.
+- Deep recursion through callbacks or `__string` runs much faster on the VM:
+  10000 levels no longer take about 20 seconds.
+- On the VM, a function that defers work and ends with `return` of a call to
+  itself runs the deferred calls of every call, not only the innermost one.
+- On the VM, a deferred call that throws as its function returns no longer
+  runs the caller's deferred calls early or crashes a later top-level `defer`.
+- On the VM, a deferred closure or other callable value that throws lists each
+  caller once in the stack trace, with its line, matching the evaluator in
+  `geblang run`, cached runs and built binaries.
+- `geblang test` shows the output a test file printed before its top-level
+  code failed, ahead of the error, in every format and with `--jobs`.
+- `geblang check` counts an import as used when the file looks it up through
+  `reflect.function`, `class`, `interface` or `module` with a computed name and
+  spells out a `"module.member"` string for it.
+
 ## 1.48.0
 
 ### Added

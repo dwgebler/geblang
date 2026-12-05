@@ -10,11 +10,12 @@ import (
 // method-existence checks. Method/field names are stored lowercased
 // (dispatch is case-insensitive at storage level).
 type ClassDecl struct {
-	Name       string
-	Parent     string   // declared parent class name, or ""
-	Implements []string // implemented interface names
-	Methods    map[string]bool
-	Fields     map[string]bool
+	Name            string
+	Parent          string // declared parent class name, or ""
+	ParentArguments []*ast.TypeRef
+	Implements      []string // implemented interface names
+	Methods         map[string]bool
+	Fields          map[string]bool
 	// HasCall marks a `__call` or `__callStatic` method (dynamic dispatch):
 	// callers must not flag unknown methods on such a class.
 	HasCall bool
@@ -191,6 +192,7 @@ func ExtractModel(program *ast.Program) ModuleModel {
 			}
 			if s.Extends != nil {
 				decl.Parent = s.Extends.Name
+				decl.ParentArguments = s.Extends.Arguments
 			}
 			for _, iface := range s.Implements {
 				decl.Implements = append(decl.Implements, iface.Name)

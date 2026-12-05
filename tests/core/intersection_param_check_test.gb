@@ -1,0 +1,121 @@
+/**
+ * @title Intersection parameters are checked at the call site
+ * @summary Functions, methods, constructors and generic-receiver methods with
+ *          intersection, alias-of-intersection and nullable intersection
+ *          parameters accept a value that satisfies every member, positionally
+ *          and by name; a mismatching argument is rejected before the program
+ *          runs, so only an any-typed argument reaches the run-time TypeError.
+ */
+import test;
+
+interface Named {
+    func name(): string;
+}
+
+interface Aged {
+    func age(): int;
+}
+
+class Both implements Named, Aged {
+    func name(): string { return "both"; }
+    func age(): int { return 1; }
+}
+
+class Child extends Both {}
+
+class Half implements Named {
+    func name(): string { return "half"; }
+}
+
+type NamedAged = Named & Aged;
+type MaybeNamedAged = ?NamedAged;
+
+func show(Named & Aged who): string {
+    return who.name();
+}
+
+func showAlias(NamedAged who): string {
+    return who.name();
+}
+
+func showMaybe(MaybeNamedAged who): string {
+    return who == null ? "none" : who.name();
+}
+
+class Shower {
+    func show(Named & Aged who): string {
+        return "m " + who.name();
+    }
+}
+
+class Holder {
+    NamedAged item;
+
+    func Holder(Named & Aged item) {
+        this.item = item;
+    }
+}
+
+class Box<T> {
+    func put(Named & Aged who): string {
+        return "box " + who.name();
+    }
+}
+
+class IntersectionParamCheckTest extends test.Test {
+    @test
+    func valuesSatisfyingEveryMemberAreAccepted(): void {
+        NamedAged both = Both();
+        ?Both maybe = Child();
+        Box<int> box = Box<int>();
+        this.assertEquals("both", show(Both()));
+        this.assertEquals("both", show(Child()));
+        this.assertEquals("both", show(both));
+        this.assertEquals("both", show(maybe));
+        this.assertEquals("both", showAlias(who: Child()));
+        this.assertEquals("none", showMaybe(null));
+        this.assertEquals("both", showMaybe(who: both));
+        this.assertEquals("m both", Shower().show(Child()));
+        this.assertEquals("both", Holder(item: Both()).item.name());
+        this.assertEquals("box both", box.put(Child()));
+    }
+
+    @test
+    func anyTypedMismatchFailsAtRunTime(): void {
+        any half = Half();
+        Box<int> box = Box<int>();
+        list<string> messages = [];
+        try {
+            show(half);
+        } catch (TypeError e) {
+            messages.push(e.message);
+        }
+        try {
+            showMaybe(who: half);
+        } catch (TypeError e) {
+            messages.push(e.message);
+        }
+        try {
+            Shower().show(half);
+        } catch (TypeError e) {
+            messages.push(e.message);
+        }
+        try {
+            Holder(half);
+        } catch (TypeError e) {
+            messages.push(e.message);
+        }
+        try {
+            box.put(who: half);
+        } catch (TypeError e) {
+            messages.push(e.message);
+        }
+        this.assertEquals([
+            "show expects Named & Aged for parameter 'who', got Half",
+            "showMaybe expects ?Named & ?Aged for parameter 'who', got Half",
+            "Shower.show expects Named & Aged for parameter 'who', got Half",
+            "Holder expects Named & Aged for parameter 'item', got Half",
+            "Box.put expects Named & Aged for parameter 'who', got Half",
+        ], messages);
+    }
+}

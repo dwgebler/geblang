@@ -580,12 +580,12 @@ func TestSourceAnalyzesMethodBodyArgErrors(t *testing.T) {
 		"    func ok(): string { return this.greet(\"x\"); }\n" +
 		"}\n"
 	_, diags := Source(file, src, classCheckOpts(dir))
-	if !hasDiag(diags, "semantic", "no matching overload for Greeter.greet") {
+	if !hasDiag(diags, "semantic", "Greeter.greet expects string for parameter 'name', got int") {
 		t.Fatalf("expected method-body arg mismatch, got %+v", diags)
 	}
 	got := 0
 	for _, d := range diags {
-		if strings.Contains(d.Message, "no matching overload for Greeter.greet") {
+		if strings.Contains(d.Message, "Greeter.greet expects string for parameter 'name', got int") {
 			got++
 		}
 	}
@@ -609,7 +609,7 @@ func TestSourceSkipsExistenceOnThisReceiver(t *testing.T) {
 			t.Fatalf("template-method this.step() must not flag: %+v", d)
 		}
 	}
-	if !hasDiag(diags, "semantic", "no matching overload for Tmpl.greet") {
+	if !hasDiag(diags, "semantic", "Tmpl.greet expects string for parameter 'name', got int") {
 		t.Fatalf("arg validation on this must still fire, got %+v", diags)
 	}
 }
@@ -623,7 +623,7 @@ func TestSourceFlagsMethodArgCrossModuleQualifiedParent(t *testing.T) {
 	file := filepath.Join(dir, "main.gb")
 	src := "import base;\nclass Sub extends base.Base {\n    func go(): string { return this.tag(99); }\n}\n"
 	_, diags := Source(file, src, classCheckOpts(dir))
-	if !hasDiag(diags, "semantic", "no matching overload") {
+	if !hasDiag(diags, "semantic", "Sub.tag expects string for parameter 's', got int") {
 		t.Fatalf("expected cross-module qualified-parent method arg error, got %+v", diags)
 	}
 }
@@ -713,7 +713,7 @@ func TestSourceFlagsMethodArgFromImportParent(t *testing.T) {
 	file := filepath.Join(dir, "main.gb")
 	src := "from base import Base;\nclass Sub extends Base {\n    func go(): string { return this.tag(99); }\n}\n"
 	_, diags := Source(file, src, classCheckOpts(dir))
-	if !hasDiag(diags, "semantic", "no matching overload") {
+	if !hasDiag(diags, "semantic", "Sub.tag expects string for parameter 's', got int") {
 		t.Fatalf("expected from-import-parent method arg error, got %+v", diags)
 	}
 }
@@ -724,7 +724,7 @@ func TestSourceAllowsNullForAnyMethodParam(t *testing.T) {
 	src := "class C {\n    func send(any body): int { return 1; }\n    func go(): int { return this.send(null); }\n}\n"
 	_, diags := Source(file, src, classCheckOpts(dir))
 	for _, d := range diags {
-		if strings.Contains(d.Message, "no matching overload") {
+		if d.Severity == SeverityError {
 			t.Fatalf("null must be accepted for an any param: %+v", d)
 		}
 	}

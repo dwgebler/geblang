@@ -1,0 +1,5 @@
+module reflect_classes_order_deep;
+
+export class RcoThing {}
+
+export class RcoDeep {}

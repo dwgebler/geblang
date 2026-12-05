@@ -20,6 +20,7 @@ class PathGlobTest extends test.Test {
     func recursiveMatch(): void {
         # Self-contained tree so the test does not depend on machine paths.
         let dir = io.tempDir("geb-glob-*");
+        defer io.remove(dir);
         io.mkdir(path.join(dir, "sub/deep"), 0o755);
         io.writeText(path.join(dir, "sub/b.go"), "package x");
         io.writeText(path.join(dir, "sub/deep/c.go"), "package x");

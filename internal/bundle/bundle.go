@@ -208,15 +208,15 @@ func (b *Bundle) ExtractTo(dir string, cachePathFor func(sourcePath string, sour
 	if cachePathFor == nil {
 		return b.ExtractToSeeding(dir, nil)
 	}
-	return b.ExtractToSeeding(dir, func(sourcePath string, source, bytecode []byte) {
+	return b.ExtractToSeeding(dir, func(_, sourcePath string, source, bytecode []byte) {
 		cachePath := cachePathFor(sourcePath, source)
 		_ = os.MkdirAll(filepath.Dir(cachePath), 0o755)
 		_ = os.WriteFile(cachePath, bytecode, 0o644)
 	})
 }
 
-// ExtractToSeeding extracts like ExtractTo and hands each module's final source path, source and precompiled bytecode to seed; it is not called when dir already exists.
-func (b *Bundle) ExtractToSeeding(dir string, seed func(sourcePath string, source, bytecode []byte)) error {
+// ExtractToSeeding extracts like ExtractTo and hands seed each module's final source path, source and precompiled bytecode, plus the staging dir that becomes dir; it is not called when dir already exists.
+func (b *Bundle) ExtractToSeeding(dir string, seed func(stageDir, sourcePath string, source, bytecode []byte)) error {
 	if _, err := os.Stat(dir); err == nil {
 		return nil // already extracted
 	}
@@ -276,7 +276,7 @@ func (b *Bundle) ExtractToSeeding(dir string, seed func(sourcePath string, sourc
 		if !ok {
 			continue
 		}
-		seed(filepath.Join(dir, filepath.FromSlash(gbZipPath)), srcBytes, bytecodeData)
+		seed(tmpDir, filepath.Join(dir, filepath.FromSlash(gbZipPath)), srcBytes, bytecodeData)
 	}
 
 	if err := os.Rename(tmpDir, dir); err != nil {

@@ -1,0 +1,24 @@
+/**
+ * @category Tests
+ * @summary geblang check MUST flag a wrong argument to a method called on a
+ *          value typed only by another method's generic return.
+ */
+class Product {
+    string sku;
+
+    func Product(string sku) {
+        this.sku = sku;
+    }
+}
+
+class Basket<T> {
+    list<T> items = [];
+
+    func add(T item): Basket<T> {
+        this.items.push(item);
+        return this;
+    }
+}
+
+let b = Basket<Product>().add(Product("KB-01"));
+b.add("KB-03");

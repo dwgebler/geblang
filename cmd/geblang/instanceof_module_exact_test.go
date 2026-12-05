@@ -9,7 +9,7 @@ import (
 
 // Module-exact instanceof holds identically across evaluator, VM cold, and VM warm (.gbc cache-hit): identity is computed at runtime and survives serialization.
 func TestInstanceofModuleExactAcrossRuntimePaths(t *testing.T) {
-	bin := buildCMBinary(t)
+	bin := buildGeblangBinary(t, false)
 	donor := "export class Config { func Config() {} }\nexport func make(): any { return Config(); }\n"
 	main := `import io;
 import moda;

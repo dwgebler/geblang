@@ -136,7 +136,7 @@ func (e *Evaluator) builtinModuleTable() map[string]map[string]builtinFunc {
 				if err != nil {
 					return nil, err
 				}
-				return exitValue{code: int(code)}, nil
+				return nil, exitError{code: int(code)}
 			},
 			"cwd":                sysCwd,
 			"getenv":             sysGetenv,

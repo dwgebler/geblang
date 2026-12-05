@@ -99,7 +99,7 @@ func (e *Evaluator) invokeSignalHandler(name string, handler runtime.Function) {
 	if child.debug != nil {
 		defer child.startDebugThread("signal " + name)()
 	}
-	result, err := runtime.CallRecovering(func() (runtime.Value, error) {
+	_, err := runtime.CallRecovering(func() (runtime.Value, error) {
 		return child.applyFunction(handler, []runtime.Value{runtime.String{Value: name}})
 	})
 	if err != nil {
@@ -111,10 +111,6 @@ func (e *Evaluator) invokeSignalHandler(name string, handler runtime.Function) {
 		}
 		fmt.Fprintf(os.Stderr, "geblang: %s handler: %v\n", name, err)
 		return
-	}
-	if exit, ok := result.(exitValue); ok {
-		_ = e.Cleanup()
-		os.Exit(exit.code)
 	}
 }
 

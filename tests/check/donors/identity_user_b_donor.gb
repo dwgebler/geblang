@@ -1,0 +1,5 @@
+module identity_user_b_donor;
+
+export class User {
+    string id = "b";
+}

@@ -1,0 +1,14 @@
+module native_parent_ctor_donor;
+import test;
+
+export class CtorSuite extends test.Test {
+    int base;
+
+    func CtorSuite() {
+        this.base = 10;
+    }
+}
+
+export class PlainSuite extends test.Test {
+    int base = 20;
+}
