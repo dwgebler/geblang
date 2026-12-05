@@ -9,6 +9,12 @@ import io;
 import sys;
 
 class DotenvExistingEnvWinsTest extends test.Test {
+    func tearDown(): void {
+        for (name in ["GEB_DOTENV_SET", "GEB_DOTENV_EMPTY", "GEB_DOTENV_NEW", "GEB_LAYER", "GEB_LAYER_ONLY_BASE"]) {
+            sys.unsetenv(name);
+        }
+    }
+
     @test
     func applySkipsVariablesAlreadySet(): void {
         sys.setenv("GEB_DOTENV_SET", "from-shell");

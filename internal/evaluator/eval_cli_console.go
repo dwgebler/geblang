@@ -343,7 +343,7 @@ func (e *Evaluator) dotenvParse(call *ast.CallExpression, args []runtime.Value) 
 	if err != nil {
 		return nil, err
 	}
-	return dotenvParseText(text), nil
+	return dotenvParseText(text, "")
 }
 
 func (e *Evaluator) dotenvLoad(call *ast.CallExpression, args []runtime.Value) (runtime.Value, error) {
@@ -355,7 +355,7 @@ func (e *Evaluator) dotenvLoad(call *ast.CallExpression, args []runtime.Value) (
 	if ioErr != nil {
 		return nil, fmt.Errorf("%s: %v", call.Callee.String(), ioErr)
 	}
-	return dotenvParseText(string(data)), nil
+	return dotenvParseText(string(data), path)
 }
 
 func (e *Evaluator) dotenvApply(call *ast.CallExpression, args []runtime.Value) (runtime.Value, error) {
@@ -396,30 +396,45 @@ func (e *Evaluator) dotenvLoadAndApply(call *ast.CallExpression, args []runtime.
 	return result, nil
 }
 
-func dotenvParseText(text string) runtime.Dict {
+func dotenvParseText(text, path string) (runtime.Value, error) {
 	entries := map[string]runtime.DictEntry{}
-	for _, line := range strings.Split(text, "\n") {
+	for i, line := range strings.Split(text, "\n") {
 		line = strings.TrimSpace(line)
 		if line == "" || strings.HasPrefix(line, "#") {
 			continue
 		}
-		if strings.HasPrefix(line, "export ") {
-			line = strings.TrimSpace(line[7:])
+		if rest, ok := strings.CutPrefix(line, "export"); ok && rest != "" && (rest[0] == ' ' || rest[0] == '\t') {
+			line = strings.TrimSpace(rest)
 		}
 		eqIdx := strings.IndexByte(line, '=')
 		if eqIdx < 0 {
-			continue
+			return nil, dotenvLineError(path, i+1, "expected KEY=VALUE")
 		}
 		key := strings.TrimSpace(line[:eqIdx])
 		if key == "" {
-			continue
+			return nil, dotenvLineError(path, i+1, "empty key")
+		}
+		if strings.ContainsAny(key, " \t\v\f") {
+			return nil, dotenvLineError(path, i+1, "invalid key")
 		}
 		value := dotenvParseValue(line[eqIdx+1:])
 		kv := runtime.String{Value: key}
 		entries[dictKey(kv)] = runtime.DictEntry{Key: kv, Value: runtime.String{Value: value}}
 	}
-	return runtime.DictFromEntries(entries, nil)
+	return runtime.DictFromEntries(entries, nil), nil
 }
+
+// The offending text is never echoed because .env values are often secrets.
+func dotenvLineError(path string, line int, reason string) error {
+	where := "dotenv: "
+	if path != "" {
+		where += path + ": "
+	}
+	return runtime.ClassifiedError{Class: "ValueError", Message: fmt.Sprintf("%sline %d: %s", where, line, reason)}
+}
+
+// Single pass so an escaped backslash is never re-read as the start of another escape.
+var dotenvEscapes = strings.NewReplacer(`\\`, `\`, `\n`, "\n", `\t`, "\t", `\r`, "\r", `\"`, `"`)
 
 func dotenvParseValue(raw string) string {
 	raw = strings.TrimLeft(raw, " \t")
@@ -429,13 +444,7 @@ func dotenvParseValue(raw string) string {
 	if raw[0] == '"' {
 		end := strings.LastIndexByte(raw, '"')
 		if end > 0 {
-			inner := raw[1:end]
-			inner = strings.ReplaceAll(inner, `\n`, "\n")
-			inner = strings.ReplaceAll(inner, `\t`, "\t")
-			inner = strings.ReplaceAll(inner, `\r`, "\r")
-			inner = strings.ReplaceAll(inner, `\"`, `"`)
-			inner = strings.ReplaceAll(inner, `\\`, `\`)
-			return inner
+			return dotenvEscapes.Replace(raw[1:end])
 		}
 	}
 	if raw[0] == '\'' {

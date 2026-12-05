@@ -160,6 +160,7 @@ func (e *Evaluator) builtinModuleTable() map[string]map[string]builtinFunc {
 			"processSignal":      e.sysProcessSignal,
 			"processPid":         e.sysProcessPid,
 			"setenv":             sysSetenv,
+			"unsetenv":           sysUnsetenv,
 			"sleep":              sysSleep,
 			"onSignal":           e.sysOnSignal,
 			"clearSignal":        e.sysClearSignal,

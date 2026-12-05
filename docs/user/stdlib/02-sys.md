@@ -129,6 +129,7 @@ manifest field and how embedding works.
 |----------|---------|-------------|
 | `getenv(name)` | `string|null` | Environment variable value, or `null` when unset |
 | `setenv(name, value)` | `void` | Set an environment variable for the current process and child processes |
+| `unsetenv(name)` | `void` | Remove an environment variable; removing one that is not set is not an error |
 | `environ()` | `dict<string, string>` | Snapshot of the current environment |
 
 ```gb
@@ -143,6 +144,17 @@ io.println(all["PATH"]);
 
 `setenv` affects the current Geblang process and subprocesses launched after the
 call. It does not change the parent shell's environment.
+
+`unsetenv` removes a variable, which is different from setting it to the empty
+string: afterwards `getenv` returns `null`, `environ()` no longer lists it, and
+`dotenv.apply` will set it again. Tests use it to restore the environment:
+
+```gb
+sys.setenv("APP_ENV", "test");
+# ... exercise code that reads APP_ENV ...
+sys.unsetenv("APP_ENV");
+io.println(sys.getenv("APP_ENV"));   # null
+```
 
 Use the `dotenv` module when loading `.env` files:
 

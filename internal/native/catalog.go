@@ -1236,6 +1236,7 @@ var StdlibCatalog = map[string]ModuleDoc{
 		"cwd":              Fn([]string{}, "string", "Returns the current working directory."),
 		"getenv":           Fn([]string{"string name"}, "?string", "Reads an environment variable, or null when it is unset."),
 		"setenv":           Fn([]string{"string name", "string value"}, "void", "Sets an environment variable."),
+		"unsetenv":         Fn([]string{"string name"}, "void", "Removes an environment variable; removing an unset variable is not an error."),
 		"onSignal":         Fn([]string{"string name", "func handler"}, "void", "Registers a handler for a named signal (SIGINT, SIGTERM, SIGHUP, SIGQUIT, SIGUSR1, SIGUSR2); the handler runs isolated and receives the signal name."),
 		"clearSignal":      Fn([]string{"string name"}, "void", "Restores default delivery for a named signal."),
 		"raise":            Fn([]string{"string name"}, "void", "Sends a named signal to the current process."),
@@ -1433,8 +1434,8 @@ var StdlibCatalog = map[string]ModuleDoc{
 		"gc":       Fn([]string{}, "void", "Forces a garbage-collection cycle."),
 	}},
 	"dotenv": {Functions: map[string]FunctionDoc{
-		"load":         Fn([]string{"string path = \".env\""}, "dict<string, string>", "Loads and parses a .env file."),
-		"parse":        Fn([]string{"string text"}, "dict<string, string>", "Parses .env-format text into a dict."),
+		"load":         Fn([]string{"string path = \".env\""}, "dict<string, string>", "Loads and parses a .env file; a malformed line raises ValueError naming the path and line."),
+		"parse":        Fn([]string{"string text"}, "dict<string, string>", "Parses .env-format text into a dict; a malformed line raises ValueError naming the line."),
 		"apply":        Fn([]string{"dict<string, string> vars"}, "void", "Sets each variable that is not already in the process environment; existing variables win."),
 		"loadAndApply": Fn([]string{"string path = \".env\""}, "dict<string, string>", "Loads a .env file and sets each variable not already in the environment."),
 	}},

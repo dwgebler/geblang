@@ -30,6 +30,9 @@
   `url`. Pool options, and SQLite tuning options on `sqlite:` URLs, can be set
   in the URL query; a dict key wins over the URL. URL errors raise `ValueError`
   with the password masked. `postgresql` is accepted as a driver name.
+- `sys.unsetenv(name)` removes an environment variable, so `sys.getenv`
+  returns `null` and `dotenv.apply` sets it again. Removing a variable that is
+  not set is not an error.
 
 ### Changed
 
@@ -106,9 +109,18 @@
   top-level code or finish as one failed test in the summary's `total` and
   `failed`, and `--format teamcity` reports it as a failed test named after the
   file.
+- `dotenv.parse`, `dotenv.load` and `dotenv.loadAndApply` reject a line that
+  is not blank, a `#` comment or `KEY=VALUE` (with optional `export `), and a
+  key that is empty or contains whitespace, with a `ValueError` such as
+  `dotenv: .env: line 3: expected KEY=VALUE`. The line's text is not included.
+  A file with such lines, which loaded before with those lines skipped, now
+  fails.
 
 ### Fixed
 
+- In a double-quoted `.env` value, `\\` is read as one backslash before other
+  escapes, so `A="x\\ny"` gives the four characters `x\ny` instead of `x\`
+  followed by a newline.
 - A SQLite path starting with `//`, or containing `#` or `%`, opens the file
   it names. Such paths were read as URI parts: `//tmp/app.db` failed with
   `invalid uri authority`, and `#` or `%XX` changed the file name.

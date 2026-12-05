@@ -1,0 +1,47 @@
+/**
+ * @title sys.unsetenv removes environment variables
+ * @summary After unsetenv a variable reads as null, is absent from environ, and
+ * dotenv.apply sets it again; removing an unset variable is not an error.
+ */
+import test;
+import dotenv;
+import sys;
+
+class SysUnsetenvTest extends test.Test {
+    func tearDown(): void {
+        sys.unsetenv("GEB_UNSETENV_TEST");
+    }
+
+    @test
+    func unsetRemovesVariable(): void {
+        sys.setenv("GEB_UNSETENV_TEST", "value");
+        sys.unsetenv("GEB_UNSETENV_TEST");
+        this.assertNull(sys.getenv("GEB_UNSETENV_TEST"));
+        this.assertFalse(sys.environ().hasKey("GEB_UNSETENV_TEST"));
+    }
+
+    @test
+    func unsetEmptyVariableMakesItUnset(): void {
+        sys.setenv("GEB_UNSETENV_TEST", "");
+        this.assertEquals("", sys.getenv("GEB_UNSETENV_TEST"));
+        sys.unsetenv("GEB_UNSETENV_TEST");
+        this.assertNull(sys.getenv("GEB_UNSETENV_TEST"));
+    }
+
+    @test
+    func unsetMissingVariableIsNotAnError(): void {
+        sys.unsetenv("GEB_UNSETENV_TEST_NEVER_SET");
+        sys.unsetenv("GEB_UNSETENV_TEST_NEVER_SET");
+        this.assertNull(sys.getenv("GEB_UNSETENV_TEST_NEVER_SET"));
+    }
+
+    @test
+    func dotenvApplySetsAgainAfterUnset(): void {
+        sys.setenv("GEB_UNSETENV_TEST", "shell");
+        dotenv.apply({"GEB_UNSETENV_TEST": "file"});
+        this.assertEquals("shell", sys.getenv("GEB_UNSETENV_TEST"));
+        sys.unsetenv("GEB_UNSETENV_TEST");
+        dotenv.apply({"GEB_UNSETENV_TEST": "file"});
+        this.assertEquals("file", sys.getenv("GEB_UNSETENV_TEST"));
+    }
+}

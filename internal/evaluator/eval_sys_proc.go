@@ -1080,6 +1080,20 @@ func sysSetenv(call *ast.CallExpression, args []runtime.Value) (runtime.Value, e
 	return runtime.Null{}, nil
 }
 
+func sysUnsetenv(call *ast.CallExpression, args []runtime.Value) (runtime.Value, error) {
+	if len(args) != 1 {
+		return nil, fmt.Errorf("%s expects exactly one argument", call.Callee.String())
+	}
+	name, ok := args[0].(runtime.String)
+	if !ok {
+		return nil, fmt.Errorf("%s name must be string", call.Callee.String())
+	}
+	if err := os.Unsetenv(name.Value); err != nil {
+		return nil, err
+	}
+	return runtime.Null{}, nil
+}
+
 func sysSleep(call *ast.CallExpression, args []runtime.Value) (runtime.Value, error) {
 	if len(args) != 1 {
 		return nil, fmt.Errorf("%s expects one argument (milliseconds)", call.Callee.String())

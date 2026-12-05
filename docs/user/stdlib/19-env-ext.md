@@ -65,10 +65,36 @@ The rules, the same for `parse`, `load` and `loadAndApply`:
   everything after the first `=`, so `URL=a=b` gives `a=b`.
 - In an unquoted value, a space followed by `#` starts a comment:
   `DEBUG=false # local only` gives `false`, while `TAG=a#b` keeps `a#b`.
-- A double-quoted value keeps `#` and spaces and turns `\n` into a newline.
+- A double-quoted value keeps `#` and spaces and decodes `\n`, `\t`, `\r`,
+  `\"` and `\\` (one backslash) in a single pass, so `"x\\ny"` gives `x\ny`.
+  Any other backslash is kept as written.
 - A single-quoted value is taken literally: no escapes, no comments.
 - `${OTHER}` and `$OTHER` are not expanded; the text is kept as written.
 - `KEY=` gives the empty string.
+- Values cannot span lines; an opening quote must be closed on the same line.
+- If a key appears more than once, the last value wins.
+
+Parsing is strict. Any other line raises a `ValueError` naming its 1-based
+line number (blank and comment lines count), and the line's text is never
+included because it may hold a secret:
+
+| Line | Error |
+|------|-------|
+| No `=` (`DEBUG`, `export PORT`) | `dotenv: line 3: expected KEY=VALUE` |
+| Nothing before `=` (`=value`) | `dotenv: line 3: empty key` |
+| Whitespace inside the key (`MY KEY=1`) | `dotenv: line 3: invalid key` |
+
+`load` and `loadAndApply` put the path in front:
+`dotenv: config/.env.local: line 3: expected KEY=VALUE`. `loadAndApply` sets
+nothing when the file has an error.
+
+```gb
+try {
+    dotenv.loadAndApply(".env");
+} catch (ValueError e) {
+    io.println(e.message);
+}
+```
 
 ### Layered environments
 
