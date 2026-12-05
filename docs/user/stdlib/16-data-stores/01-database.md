@@ -102,7 +102,11 @@ A `url` value without one of these schemes is still passed to the driver as a
 raw connection string and needs `driver`, and `dsn` / `connectionString` always
 mean a raw connection string; combining one of them with a scheme URL is an
 error. An unsupported scheme, a malformed URL or an invalid option value raises
-`ValueError`; messages mask the URL password.
+`ValueError`. Percent-encode `@ : / ? # %` in a URL user name or password
+(`p%3Fss` for `p?ss`): a password with an unescaped `?`, `/` or `#` makes the
+URL malformed, and the error then names the problem without quoting the URL.
+No connection error repeats a password: one a driver error would quote, from
+the URL or a raw connection string, is replaced with `xxxxx`.
 
 The options-dict form accepts pool tuning alongside the driver and DSN, applied
 at connect time: `maxOpenConns`, `maxIdleConns`, `connMaxLifetimeMs`,

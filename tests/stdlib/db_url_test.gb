@@ -104,6 +104,38 @@ class DbUrlTest extends test.Test {
     }
 
     @test
+    func passwordsWithReservedCharactersNeverAppearInErrors(): void {
+        for (url in [
+            "postgres://app:hun?ter2@127.0.0.1:1/db",
+            "postgres://app:123?hunter2@127.0.0.1:1/db",
+            "postgres://app:hun/ter2@127.0.0.1:1/db",
+            "postgres://app:hun#ter2@127.0.0.1:1/db",
+            "postgres://app:hun@ter2@127.0.0.1:1/db?sslmode=disable",
+            "postgres://app:hun:ter2@127.0.0.1:1/db?sslmode=disable",
+            "postgres://127.0.0.1:1/db?password=hunter2&sslmode=bogus",
+            "mysql://app:hun?ter2@127.0.0.1:1/db",
+            "mysql://app:hun/ter2@127.0.0.1:1/db",
+            "mysql://app:hun#ter2@127.0.0.1:1/db",
+            "mysql://app:hun@ter2@127.0.0.1:1/db?timeout=2s",
+            "mysql://app:hun:ter2@127.0.0.1:1/db?timeout=2s",
+        ]) {
+            for (open in [() => db.connect(url), () => db.Connection({"url": url})]) {
+                ?string failure = null;
+                try {
+                    open();
+                } catch (Error e) {
+                    failure = e.message;
+                }
+                this.assertTrue(failure != null);
+                this.assertFalse((failure ?? "").contains("ter2"));
+            }
+        }
+        this.assertThrows(() => db.connect("postgres://app:hun?ter2@127.0.0.1:1/db"), "malformed database URL (invalid host or port)");
+        this.assertThrows(() => db.connect("postgres", "postgres://127.0.0.1:1/db?password=hunter2&sslmode=bogus"), "password=xxxxx");
+        this.assertThrows(() => db.connect("postgres", "host=127.0.0.1 port=1 password=hunter2 sslmode=bogus"), "password=xxxxx");
+    }
+
+    @test
     func serverSchemesReachTheirDrivers(): void {
         for (url in [
             "postgres://app:hunter2@127.0.0.1:1/db?sslmode=disable&maxOpenConns=2",

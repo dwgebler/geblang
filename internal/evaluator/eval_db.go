@@ -37,11 +37,11 @@ func (e *Evaluator) dbOpen(call *ast.CallExpression, args []runtime.Value) (runt
 	}
 	db, err := sql.Open(driverName, dsn)
 	if err != nil {
-		return nil, err
+		return nil, dburl.ScrubError(err, dsn)
 	}
 	if err := dbPing(db, driverName); err != nil {
 		_ = db.Close()
-		return nil, err
+		return nil, dburl.ScrubError(err, dsn)
 	}
 	if err := dbApplyPoolOptions(call, db, args); err != nil {
 		_ = db.Close()

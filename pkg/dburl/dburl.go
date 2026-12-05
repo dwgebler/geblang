@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"regexp"
 	"strconv"
 	"strings"
 )
@@ -160,15 +161,21 @@ func parseMySQL(raw string) (Spec, error) {
 	return Spec{Driver: MySQL, DSN: dsn, Options: options}, nil
 }
 
+var errMalformedURL = errors.New("malformed database URL (invalid host or port); percent-encode reserved characters (@ : / ? # %) in the user name and password")
+
+// parseURL reports a malformed URL without quoting it: url.Parse errors can quote a password as the port.
 func parseURL(raw string) (*url.URL, error) {
 	u, err := url.Parse(raw)
 	if err != nil {
-		var urlErr *url.Error
 		var escapeErr url.EscapeError
-		if errors.As(err, &urlErr) && !errors.As(err, &escapeErr) {
-			return nil, fmt.Errorf("malformed database URL %s: %v", Redact(raw), urlErr.Err)
+		if errors.As(err, &escapeErr) {
+			return nil, errors.New("malformed database URL (invalid percent-escape); percent-encode reserved characters (@ : / ? # %) in the user name and password")
 		}
-		return nil, fmt.Errorf("malformed database URL %s", Redact(raw))
+		return nil, errMalformedURL
+	}
+	_, rest, _ := strings.Cut(raw, "://")
+	if u.User == nil && userinfoEnd(rest) >= 0 {
+		return nil, errMalformedURL
 	}
 	return u, nil
 }
@@ -231,21 +238,52 @@ func queryUnescape(s string) string {
 	return s
 }
 
-// Redact masks the password in a database URL, including a password query parameter.
+// Redact masks the password in a database URL or connection string; text it cannot parse is masked, never echoed.
 func Redact(raw string) string {
 	scheme, rest, found := strings.Cut(raw, "://")
 	if !found {
-		return raw
+		return redactBare(raw)
 	}
-	beforeQuery, _, _ := strings.Cut(rest, "?")
-	if at := strings.LastIndex(beforeQuery, "@"); at >= 0 {
+	if at := userinfoEnd(rest); at >= 0 {
 		if user, _, hasPassword := strings.Cut(rest[:at], ":"); hasPassword {
 			rest = user + ":xxxxx" + rest[at:]
 		}
+	} else if user, ok := portlessUserinfo(rest); ok {
+		return scheme + "://" + user + ":xxxxx"
 	}
-	base, query, hasQuery := strings.Cut(rest, "?")
+	return scheme + "://" + redactQuery(rest)
+}
+
+// portlessUserinfo reports "user:password" with no "@", where a non-numeric port must be a password.
+func portlessUserinfo(rest string) (string, bool) {
+	authority := rest
+	if end := strings.IndexAny(rest, "/?#"); end >= 0 {
+		authority = rest[:end]
+	}
+	host, port, found := strings.Cut(authority, ":")
+	if !found || strings.HasPrefix(authority, "[") || port == "" || strings.Trim(port, "0123456789") == "" {
+		return "", false
+	}
+	return host, true
+}
+
+func redactBare(raw string) string {
+	if strings.HasPrefix(raw, "sqlite:") {
+		return redactQuery(raw)
+	}
+	if strings.Contains(strings.ToLower(raw), "password") {
+		return "xxxxx"
+	}
+	if at := strings.LastIndex(raw, "@"); at >= 0 {
+		return "xxxxx" + raw[at:]
+	}
+	return raw
+}
+
+func redactQuery(text string) string {
+	base, query, hasQuery := strings.Cut(text, "?")
 	if !hasQuery {
-		return scheme + "://" + base
+		return text
 	}
 	params := strings.Split(query, "&")
 	for i, param := range params {
@@ -253,5 +291,82 @@ func Redact(raw string) string {
 			params[i] = key + "=xxxxx"
 		}
 	}
-	return scheme + "://" + base + "?" + strings.Join(params, "&")
+	return base + "?" + strings.Join(params, "&")
+}
+
+var hostPortPath = regexp.MustCompile(`^(\[[^\]]*\]|[^:/?#\[\]]*)(:[0-9]*)?(/[^?#]*)?$`)
+
+// userinfoEnd finds the "@" ending the userinfo after "://"; an "@" in a key=value query parameter is data.
+func userinfoEnd(rest string) int {
+	for at := strings.LastIndex(rest, "@"); at >= 0; at = strings.LastIndex(rest[:at], "@") {
+		q := strings.LastIndex(rest[:at], "?")
+		if q < 0 {
+			return at
+		}
+		head := rest[:q]
+		if prior := strings.LastIndex(head, "@"); prior >= 0 {
+			head = head[prior+1:]
+		}
+		param := rest[q+1 : at]
+		if amp := strings.LastIndex(param, "&"); amp >= 0 {
+			param = param[amp+1:]
+		}
+		if !hostPortPath.MatchString(head) || !strings.Contains(param, "=") {
+			return at
+		}
+	}
+	return -1
+}
+
+var keywordPassword = regexp.MustCompile(`(?i)\bpassword\s*=\s*('(?:[^'\\]|\\.)*'|[^\s&]*)`)
+
+// Secrets returns the password spellings a connection string may carry, for scrubbing driver errors.
+func Secrets(dsn string) []string {
+	var out []string
+	add := func(secret string) {
+		secret = strings.Trim(secret, "'")
+		if secret == "" {
+			return
+		}
+		out = append(out, secret)
+		if decoded := queryUnescape(secret); decoded != secret {
+			out = append(out, decoded)
+		}
+	}
+	rest := dsn
+	if _, after, found := strings.Cut(dsn, "://"); found {
+		rest = after
+	}
+	if at := userinfoEnd(rest); at >= 0 {
+		if _, password, ok := strings.Cut(rest[:at], ":"); ok {
+			add(password)
+		}
+	}
+	for _, match := range keywordPassword.FindAllStringSubmatch(dsn, -1) {
+		add(match[1])
+	}
+	return out
+}
+
+type scrubbedError struct {
+	message string
+	err     error
+}
+
+func (e scrubbedError) Error() string { return e.message }
+func (e scrubbedError) Unwrap() error { return e.err }
+
+// ScrubError masks any password from dsn that a driver error quotes.
+func ScrubError(err error, dsn string) error {
+	if err == nil {
+		return nil
+	}
+	message := err.Error()
+	for _, secret := range Secrets(dsn) {
+		message = strings.ReplaceAll(message, secret, "xxxxx")
+	}
+	if message == err.Error() {
+		return err
+	}
+	return scrubbedError{message: message, err: err}
 }

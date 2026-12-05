@@ -129,8 +129,8 @@ db.Connection database URL must start with sqlite:, postgres://, postgresql:// o
 db.Connection sqlite database URL needs a file path or :memory:
 db.Connection unknown sqlite database URL option "_pragma"
 db.Connection database URL option wal must be true or false, got "maybe"
-db.Connection malformed database URL postgres://app:xxxxx@host:port/db: invalid port ":port" after host
-db.Connection malformed database URL mysql://app:xxxxx@host/db
+db.Connection malformed database URL (invalid host or port); percent-encode reserved characters (@ : / ? # %) in the user name and password
+db.Connection malformed database URL (invalid percent-escape); percent-encode reserved characters (@ : / ? # %) in the user name and password
 db.Connection database URL option maxOpenConns must be an integer, got "lots"
 db.Connection options.driver "mysql" does not match the postgres database URL
 db.Connection options.driver "sqlite" does not match the mysql database URL

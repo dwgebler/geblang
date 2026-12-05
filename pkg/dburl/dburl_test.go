@@ -1,6 +1,7 @@
 package dburl
 
 import (
+	"errors"
 	"reflect"
 	"strings"
 	"testing"
@@ -56,8 +57,21 @@ var cases = []struct {
 	{name: "unsupported scheme", raw: "ftp://u:secret@host/db", err: `unsupported database URL scheme "ftp"`},
 	{name: "no scheme", raw: "app.db", err: "must start with sqlite:"},
 	{name: "postgres single colon", raw: "postgres:shop", err: `unsupported database URL scheme "postgres"`},
-	{name: "malformed port", raw: "postgres://app:secret@localhost:abc/shop", err: "malformed database URL postgres://app:xxxxx@localhost:abc/shop"},
-	{name: "malformed escape", raw: "mysql://app:se%zzcret@localhost/shop", err: "malformed database URL mysql://app:xxxxx@localhost/shop"},
+	{name: "malformed port", raw: "postgres://app:secret@localhost:abc/shop", err: "malformed database URL (invalid host or port)"},
+	{name: "malformed escape", raw: "mysql://app:se%zzcret@localhost/shop", err: "malformed database URL (invalid percent-escape)"},
+	{name: "postgres password with ?", raw: "postgres://app:se?cret@db/shop", err: "malformed database URL (invalid host or port)"},
+	{name: "postgres password digits then ?", raw: "postgres://app:123?secret@db/shop", err: "malformed database URL (invalid host or port)"},
+	{name: "postgres password with /", raw: "postgres://app:se/cret@db/shop", err: "malformed database URL (invalid host or port)"},
+	{name: "postgres password with #", raw: "postgres://app:se#cret@db/shop", err: "malformed database URL (invalid host or port)"},
+	{name: "postgres password without host", raw: "postgres://app:secret", err: "malformed database URL (invalid host or port)"},
+	{name: "postgres password with @", raw: "postgres://app:se@cret@db/shop", driver: Postgres, dsn: "postgres://app:se@cret@db/shop"},
+	{name: "postgres password with :", raw: "postgres://app:se:cret@db/shop", driver: Postgres, dsn: "postgres://app:se:cret@db/shop"},
+	{name: "postgres query password", raw: "postgres://db/shop?password=secret&sslmode=require", driver: Postgres, dsn: "postgres://db/shop?password=secret&sslmode=require"},
+	{name: "mysql password with ?", raw: "mysql://app:se?cret@db/shop", err: "malformed database URL (invalid host or port)"},
+	{name: "mysql password with /", raw: "mysql://app:se/cret@db/shop", err: "malformed database URL (invalid host or port)"},
+	{name: "mysql password with #", raw: "mysql://app:se#cret@db/shop", err: "malformed database URL (invalid host or port)"},
+	{name: "mysql password with @", raw: "mysql://app:se@cret@db/shop", driver: MySQL, dsn: "app:se@cret@tcp(db)/shop?parseTime=true"},
+	{name: "mysql password with :", raw: "mysql://app:se:cret@db/shop", driver: MySQL, dsn: "app:se:cret@tcp(db)/shop?parseTime=true"},
 	{name: "bad int option", raw: "postgres://localhost/shop?maxOpenConns=many", err: `database URL option maxOpenConns must be an integer, got "many"`},
 	{name: "bad bool option", raw: "sqlite:app.db?wal=yes", err: `database URL option wal must be true or false, got "yes"`},
 	{name: "duplicate option", raw: "sqlite:app.db?wal=true&wal=false", err: "database URL option wal is given more than once"},
@@ -71,7 +85,7 @@ func TestParseCases(t *testing.T) {
 				if err == nil || !strings.Contains(err.Error(), tc.err) {
 					t.Fatalf("Parse(%q) error = %v, want containing %q", tc.raw, err, tc.err)
 				}
-				if strings.Contains(err.Error(), "secret") || strings.Contains(err.Error(), "se%zz") {
+				if strings.Contains(err.Error(), "cret") || strings.Contains(err.Error(), "se%zz") {
 					t.Fatalf("Parse(%q) error leaks the password: %v", tc.raw, err)
 				}
 				return
@@ -108,7 +122,26 @@ func TestRedact(t *testing.T) {
 		"mysql://app:p@ss@localhost/shop":                  "mysql://app:xxxxx@localhost/shop",
 		"postgres://localhost/shop?user=a&password=secret": "postgres://localhost/shop?user=a&password=xxxxx",
 		"postgres://localhost:5432/shop?email=a@b":         "postgres://localhost:5432/shop?email=a@b",
-		"sqlite:app.db": "sqlite:app.db",
+		"sqlite:app.db":                                "sqlite:app.db",
+		"postgres://app:se?cret@db/shop":               "postgres://app:xxxxx@db/shop",
+		"postgres://app:123?secret@db/shop":            "postgres://app:xxxxx@db/shop",
+		"postgres://app:se/cret@db/shop":               "postgres://app:xxxxx@db/shop",
+		"postgres://app:a/b?c@db/shop":                 "postgres://app:xxxxx@db/shop",
+		"postgres://app:se#cret@db/shop":               "postgres://app:xxxxx@db/shop",
+		"postgres://app:se@cret@db/shop":               "postgres://app:xxxxx@db/shop",
+		"postgres://app:se:cret@db/shop":               "postgres://app:xxxxx@db/shop",
+		"mysql://app:se?cret@db/shop?x=1":              "mysql://app:xxxxx@db/shop?x=1",
+		"postgres://app:secret@db/shop?email=a@b":      "postgres://app:xxxxx@db/shop?email=a@b",
+		"postgres://app:secret":                        "postgres://app:xxxxx",
+		"postgres://app:se/cret":                       "postgres://app:xxxxx",
+		"postgres://[::1]/shop":                        "postgres://[::1]/shop",
+		"postgres://app:secret@[::1]:5432/shop":        "postgres://app:xxxxx@[::1]:5432/shop",
+		"postgres://db/shop?Pass%77ord=secret&a=1":     "postgres://db/shop?Pass%77ord=xxxxx&a=1",
+		"postgres://db/shop?password=":                 "postgres://db/shop?password=xxxxx",
+		"sqlite:app.db?password=secret&_fk=1":          "sqlite:app.db?password=xxxxx&_fk=1",
+		"host=db user=app password=secret dbname=shop": "xxxxx",
+		"app:secret@tcp(db:3306)/shop":                 "xxxxx@tcp(db:3306)/shop",
+		"":                                             "",
 	} {
 		if got := Redact(raw); got != want {
 			t.Fatalf("Redact(%q) = %q, want %q", raw, got, want)
@@ -152,4 +185,29 @@ func mustParse(t *testing.T, raw string) Spec {
 		t.Fatal(err)
 	}
 	return spec
+}
+
+func TestScrubErrorMasksEveryPasswordSpelling(t *testing.T) {
+	for _, tc := range []struct{ dsn, message string }{
+		{"postgres://app:s3cret@db/shop", "cannot parse `postgres://app:s3cret@db/shop`: bad"},
+		{"postgres://app:s3%3Fcret@db/shop", "cannot parse: user app password s3?cret"},
+		{"postgres://db/shop?password=s3cret&sslmode=bogus", "cannot parse `postgres://db/shop?password=s3cret&sslmode=bogus`: sslmode is invalid"},
+		{"host=db user=app password='s3 cret' dbname=shop", "cannot parse `host=db password='s3 cret'`"},
+		{"host=db user=app password=s3cret dbname=shop", "password=s3cret rejected"},
+		{"app:s3cret@tcp(db:3306)/shop?parseTime=true", "dial app:s3cret@tcp(db:3306)"},
+		{"app:s3@cret@tcp(db:3306)/shop", "access denied for s3@cret"},
+	} {
+		err := ScrubError(errors.New(tc.message), tc.dsn)
+		if strings.Contains(err.Error(), "s3") || !strings.Contains(err.Error(), "xxxxx") {
+			t.Fatalf("ScrubError(%q, %q) = %q", tc.message, tc.dsn, err.Error())
+		}
+	}
+	plain := errors.New("connection refused")
+	if ScrubError(plain, "postgres://app:s3cret@db/shop") != plain {
+		t.Fatal("ScrubError must return an error that quotes no password unchanged")
+	}
+	wrapped := ScrubError(errors.New("s3cret"), "postgres://app:s3cret@db/shop")
+	if !errors.Is(wrapped, errors.Unwrap(wrapped)) {
+		t.Fatal("ScrubError must keep the original error reachable")
+	}
 }

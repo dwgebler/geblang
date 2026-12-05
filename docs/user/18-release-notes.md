@@ -118,6 +118,12 @@
 
 ### Fixed
 
+- A failed database connection no longer quotes the password. A PostgreSQL
+  connection string with a `password=` query parameter, opened with
+  `db.connect(driver, dsn)`, could be echoed by the driver's error; any
+  password a driver error repeats is now replaced with `xxxxx`. A malformed
+  database URL is reported without quoting it, so a password with an
+  unescaped `?`, `/` or `#` no longer appears in the message.
 - In a double-quoted `.env` value, `\\` is read as one backslash before other
   escapes, so `A="x\\ny"` gives the four characters `x\ny` instead of `x\`
   followed by a newline.
