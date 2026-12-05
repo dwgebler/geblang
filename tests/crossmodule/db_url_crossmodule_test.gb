@@ -1,0 +1,36 @@
+/**
+ * @title Database URLs opened from another module
+ * @summary A function, a class constructor and an inherited constructor in an
+ * imported module open connections from URLs; URL errors cross the boundary
+ * as ValueError.
+ */
+import test;
+import db_url_donor;
+from db_url_donor import Store;
+
+class LocalStore extends Store {
+    func LocalStore() {
+        parent("sqlite::memory:?maxOpenConns=4");
+    }
+}
+
+class DbUrlCrossModuleTest extends test.Test {
+    @test
+    func donorFunctionOpensUrl(): void {
+        let conn = db_url_donor.openUrl("sqlite::memory:?foreignKeys=true");
+        this.assertEquals("sqlite", conn.driver());
+        this.assertEquals(1, conn.queryOne("select 1 as n")["n"]);
+    }
+
+    @test
+    func donorAndInheritedConstructorsApplyDictPrecedence(): void {
+        this.assertEquals(1, Store("sqlite::memory:?maxOpenConns=9").limit());
+        this.assertEquals(1, LocalStore().limit());
+    }
+
+    @test
+    func urlErrorsCrossTheModuleBoundary(): void {
+        this.assertThrowsOf(() => db_url_donor.openUrl("redis://app:pw@host"), "ValueError", "unsupported database URL scheme");
+        this.assertThrowsOf(() => Store("sqlite:x.db?nope=1"), "ValueError", "unknown sqlite database URL option");
+    }
+}

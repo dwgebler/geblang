@@ -1,0 +1,123 @@
+/**
+ * @title Database URLs (1.49.0)
+ * @summary db.connect(url) and db.Connection({"url": ...}) choose the driver
+ * from the scheme, read pool and SQLite options from the query string, let a
+ * dict key win over the URL, and raise ValueError with the password masked.
+ */
+import test;
+import db;
+import io;
+import path;
+
+class DbUrlTest extends test.Test {
+    func roundTrip(db.Connection conn): int {
+        conn.exec("create table if not exists t (n int)");
+        conn.exec("delete from t");
+        conn.exec("insert into t values (?)", 41);
+        return conn.queryOne("select n + 1 as n from t")["n"] as int;
+    }
+
+    @test
+    func memoryUrls(): void {
+        this.assertEquals(42, this.roundTrip(db.connect("sqlite::memory:")));
+        this.assertEquals(42, this.roundTrip(db.Connection("sqlite://:memory:")));
+        this.assertEquals("sqlite", db.connect("sqlite::memory:").driver());
+    }
+
+    @test
+    func fileUrlForms(): void {
+        let dir = io.tempDir("geb-db-url-");
+        defer io.remove(dir);
+        let file = path.join(dir, "app.db");
+        this.assertEquals(42, this.roundTrip(db.connect("sqlite:" + file)));
+        this.assertEquals(42, this.roundTrip(db.connect("sqlite://" + file)));
+        this.assertEquals(42, this.roundTrip(db.connect("sqlite:///" + file.substring(1))));
+        this.assertEquals(42, this.roundTrip(db.Connection({"url": "sqlite:" + file})));
+        this.assertEquals(42, this.roundTrip(db.Connection({"driver": "sqlite", "url": "sqlite:" + file})));
+        this.assertEquals(42, this.roundTrip(db.Connection({"driver": "sqlite", "url": file})));
+        let check = db.connect("sqlite", file);
+        this.assertEquals(41, check.queryOne("select n from t")["n"]);
+        this.assertEquals("wal", check.queryOne("pragma journal_mode")["journal_mode"]);
+    }
+
+    @test
+    func pathsNameTheExactFile(): void {
+        let dir = io.tempDir("geb-db-url-");
+        defer io.remove(dir);
+        let rel = dir.substring(1);
+        this.assertEquals(42, this.roundTrip(db.connect("sqlite:////" + rel + "/four.db")));
+        this.assertEquals(42, this.roundTrip(db.connect("sqlite", "//" + rel + "/raw.db")));
+        this.assertEquals(42, this.roundTrip(db.connect("sqlite:" + dir + "/my db#1%41.db?foreignKeys=1")));
+        this.assertEquals(42, this.roundTrip(db.connect("sqlite", dir + "/raw db#2%42.db")));
+        this.assertEquals(["four.db", "my db#1%41.db", "raw db#2%42.db", "raw.db"], io.listDir(dir).filter((string n) => n.endsWith(".db")).sorted());
+    }
+
+    @test
+    func queryOptions(): void {
+        let dir = io.tempDir("geb-db-url-");
+        defer io.remove(dir);
+        let file = path.join(dir, "opts.db");
+        let conn = db.connect("sqlite:${file}?wal=0&foreignKeys=true&busyTimeoutMs=750&synchronous=FULL&txLock=immediate&maxOpenConns=3");
+        this.assertEquals("delete", conn.queryOne("pragma journal_mode")["journal_mode"]);
+        this.assertEquals(1, conn.queryOne("pragma foreign_keys")["foreign_keys"]);
+        this.assertEquals(750, conn.queryOne("pragma busy_timeout")["timeout"]);
+        this.assertEquals(2, conn.queryOne("pragma synchronous")["synchronous"]);
+        this.assertEquals(3, conn.stats()["maxOpenConnections"]);
+        let tx = conn.begin();
+        tx.exec("create table x (n int)");
+        tx.commit();
+    }
+
+    @test
+    func dictKeyWinsOverUrl(): void {
+        let dir = io.tempDir("geb-db-url-");
+        defer io.remove(dir);
+        let url = "sqlite:${path.join(dir, "p.db")}?maxOpenConns=8&busyTimeoutMs=100";
+        let conn = db.Connection({"url": url, "maxOpenConns": 2, "busyTimeoutMs": 900});
+        this.assertEquals(2, conn.stats()["maxOpenConnections"]);
+        this.assertEquals(900, conn.queryOne("pragma busy_timeout")["timeout"]);
+        let urlOnly = db.Connection({"url": url, "foreignKeys": true});
+        this.assertEquals(8, urlOnly.stats()["maxOpenConnections"]);
+        this.assertEquals(100, urlOnly.queryOne("pragma busy_timeout")["timeout"]);
+    }
+
+    @test
+    func errorsAreValueErrorsWithoutPassword(): void {
+        for (url in [
+            "ftp://app:hunter2@host/db",
+            "postgres://app:hunter2@host:nope/db",
+            "mysql://app:hunter%zz2@host/db",
+            "sqlite:app.db?journal=wal",
+            "sqlite:app.db?wal=perhaps",
+            "app.db",
+        ]) {
+            try {
+                db.connect(url);
+                this.fail("expected ValueError for a bad database URL");
+            } catch (ValueError e) {
+                this.assertFalse(e.message.contains("hunter"));
+            }
+        }
+        this.assertThrowsOf(() => db.Connection({"driver": "mysql", "url": "postgres://app:hunter2@h/db"}), "ValueError", "does not match the postgres database URL");
+        this.assertThrowsOf(() => db.Connection({"url": "sqlite::memory:", "dsn": ":memory:"}), "ValueError", "cannot be combined");
+        this.assertThrows(() => db.connect("sqlite::memory:?maxOpenConns=-2"), "maxOpenConns out of range");
+    }
+
+    @test
+    func serverSchemesReachTheirDrivers(): void {
+        for (url in [
+            "postgres://app:hunter2@127.0.0.1:1/db?sslmode=disable&maxOpenConns=2",
+            "postgresql://app:hunter2@127.0.0.1:1/db?sslmode=disable",
+            "mysql://app:hunter2@127.0.0.1:1/db?timeout=2s",
+        ]) {
+            try {
+                db.connect(url);
+                this.fail("expected a refused connection");
+            } catch (IOError e) {
+                this.assertTrue(e.message.contains("refused"));
+                this.assertFalse(e.message.contains("hunter"));
+            }
+        }
+        this.assertThrowsOf(() => db.connect("postgresql", "postgres://app@127.0.0.1:1/db?sslmode=disable"), "IOError", "refused");
+    }
+}

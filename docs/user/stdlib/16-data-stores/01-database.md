@@ -8,7 +8,7 @@ Supported database drivers:
 | Driver | Geblang name | Notes |
 |--------|--------------|-------|
 | SQLite | `"sqlite"` | File-backed or in-memory SQLite databases |
-| PostgreSQL | `"postgres"` | PostgreSQL server databases |
+| PostgreSQL | `"postgres"` (or `"postgresql"`) | PostgreSQL server databases |
 | MySQL / MariaDB | `"mysql"` | MySQL-compatible server databases |
 
 Use the class API (`db.Connection`) for application code. It is the portable DB
@@ -24,7 +24,7 @@ code.
 ## Connecting
 
 `db.Connection(driver, connectionString)` opens a connection pool using a driver
-name and connection string:
+name and connection string (`db.connect` is the same call):
 
 ```gb
 let sqlite = db.Connection("sqlite", "/tmp/app.sqlite");
@@ -51,6 +51,59 @@ let mysqlSocket = db.Connection(
 );
 ```
 
+### Database URLs
+
+`db.connect(url)` and `db.Connection(url)` take a single database URL; the
+scheme selects the driver:
+
+| URL form | Driver |
+|----------|--------|
+| `sqlite:PATH`, `sqlite://PATH` | SQLite file, relative to the working directory |
+| `sqlite:///ABSOLUTE/PATH` | SQLite file at an absolute path |
+| `sqlite::memory:` | Private in-memory SQLite database |
+| `postgres://...`, `postgresql://...` | PostgreSQL, passed to the driver as a URL |
+| `mysql://user:pass@host:port/db?params` | MySQL, converted to `user:pass@tcp(host:port)/db?params` |
+
+```gb
+let local = db.connect("sqlite:data/app.sqlite");
+let memory = db.connect("sqlite::memory:");
+let pg = db.connect("postgresql://app:secret@localhost:5432/app?sslmode=disable");
+let my = db.connect("mysql://app:secret@127.0.0.1:3306/app?charset=utf8mb4");
+```
+
+Query parameters carry connection options:
+
+- The pool options `maxOpenConns`, `maxIdleConns`, `connMaxLifetimeMs` and
+  `connMaxIdleTimeMs` are accepted by every scheme and removed before the URL
+  reaches the driver.
+- A `sqlite:` URL accepts the SQLite tuning options described below
+  (`busyTimeoutMs`, `wal`, `synchronous`, `foreignKeys`, `cacheSizeKb`,
+  `mmapSizeMb`, `tempStoreMemory`, `txLock`); booleans are `true`/`false` or
+  `1`/`0`. Any other parameter on a `sqlite:` URL is an error.
+- Other PostgreSQL parameters (`sslmode`, `application_name`, ...) pass to the
+  driver unchanged. Other MySQL parameters pass through too, and `parseTime=true`
+  is added unless the URL sets `parseTime`. Percent-encoded MySQL user names and
+  passwords are decoded.
+
+The options dict takes a URL under `url`, alongside pool or SQLite options. A
+dict key wins over the same option in the URL query, so code can override a URL
+read from the environment:
+
+```gb
+let pool = db.Connection({
+    "url": "sqlite:data/app.sqlite?foreignKeys=true&maxOpenConns=8",
+    "maxOpenConns": 4,
+});
+```
+
+With a URL scheme the `driver` key is optional; if it is given it must name the
+same driver (`postgresql` is accepted as an alias of `postgres` everywhere).
+A `url` value without one of these schemes is still passed to the driver as a
+raw connection string and needs `driver`, and `dsn` / `connectionString` always
+mean a raw connection string; combining one of them with a scheme URL is an
+error. An unsupported scheme, a malformed URL or an invalid option value raises
+`ValueError`; messages mask the URL password.
+
 The options-dict form accepts pool tuning alongside the driver and DSN, applied
 at connect time: `maxOpenConns`, `maxIdleConns`, `connMaxLifetimeMs`,
 `connMaxIdleTimeMs`. Setting `maxOpenConns` without `maxIdleConns` keeps the
@@ -72,6 +125,11 @@ PostgreSQL binds parameters over the extended protocol (pgx caches the
 server-side statements), MySQL uses the binary protocol's prepare/execute
 pair, and SQLite binds through its prepared-statement C API. Parameter
 values are never interpolated into SQL text.
+
+A SQLite path names the file literally: spaces, `#` and `%` are part of the
+name, and a path starting with `//` is the absolute path with one leading slash.
+A `?` starts driver parameters, and a DSN starting with `file:` is passed to
+SQLite as a URI unchanged.
 
 A file-backed SQLite database gets server-friendly defaults on every pooled
 connection: WAL journal mode, `synchronous(NORMAL)`, and a five-second

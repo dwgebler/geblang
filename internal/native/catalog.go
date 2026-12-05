@@ -670,8 +670,8 @@ var StdlibCatalog = map[string]ModuleDoc{
 		"shortestPath":    Fn([]string{"dict<any, list<any>> graph", "any from", "any to"}, "?list<any>", "Shortest hop path from 'from' to 'to'; null when unreachable."),
 	}},
 	"db": {Functions: map[string]FunctionDoc{
-		"connect":   Fn([]string{"string driver", "string dsn"}, "Connection", "Opens a database connection."),
-		"open":      Fn([]string{"string driver", "string dsn"}, "Connection", "Opens a database connection."),
+		"connect":   Fn([]string{"string driver", "string dsn"}, "Connection", "Opens a database connection from a driver and DSN, a database URL (sqlite:, postgres://, postgresql://, mysql://; query options allowed), or an options dict.").Or("string url").Or("dict<string, any> options"),
+		"open":      Fn([]string{"string driver", "string dsn"}, "Connection", "Opens a database connection from a driver and DSN, a database URL (sqlite:, postgres://, postgresql://, mysql://; query options allowed), or an options dict.").Or("string url").Or("dict<string, any> options"),
 		"exec":      Fn([]string{"Connection conn", "string sql", "...any args"}, "Result", "Executes a statement."),
 		"query":     Fn([]string{"Connection conn", "string sql", "...any args"}, "list<dict<string, any>>", "Runs a query."),
 		"prepare":   Fn([]string{"Connection conn", "string sql"}, "Statement", "Prepares a reusable statement."),
@@ -689,7 +689,7 @@ var StdlibCatalog = map[string]ModuleDoc{
 		"txExec":    Fn([]string{"Transaction tx", "string sql", "...any args"}, "Result", "Executes a statement within a transaction."),
 		"txQuery":   Fn([]string{"Transaction tx", "string sql", "...any args"}, "Rows", "Runs a query within a transaction."),
 	}, Classes: map[string]string{
-		"Connection":  "Database connection. Open via db.connect(driver, dsn) or db.Connection(...).",
+		"Connection":  "Database connection. Open via db.connect(url), db.connect(driver, dsn) or db.Connection(...).",
 		"Transaction": "In-flight SQL transaction. Returned by Connection.begin(); call .commit() or .rollback().",
 		"Statement":   "Prepared SQL statement. Returned by Connection.prepare().",
 		"Rows":        "Streamed query result. Iterate via .next() / .row() or call .all() to materialise.",

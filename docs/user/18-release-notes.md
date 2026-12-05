@@ -24,6 +24,12 @@
 - Built binaries remove extraction directories in the temp path that no run
   has used for 30 days. A directory in use by a running
   instance is never removed.
+- `db.connect(url)` and `db.Connection(url)` open a connection from a database
+  URL (`sqlite:PATH`, `sqlite:///ABS`, `sqlite::memory:`, `postgres://`,
+  `postgresql://`, `mysql://`), and the options dict accepts a scheme URL under
+  `url`. Pool options, and SQLite tuning options on `sqlite:` URLs, can be set
+  in the URL query; a dict key wins over the URL. URL errors raise `ValueError`
+  with the password masked. `postgresql` is accepted as a driver name.
 
 ### Changed
 
@@ -103,6 +109,9 @@
 
 ### Fixed
 
+- A SQLite path starting with `//`, or containing `#` or `%`, opens the file
+  it names. Such paths were read as URI parts: `//tmp/app.db` failed with
+  `invalid uri authority`, and `#` or `%XX` changed the file name.
 - The result of a function, method or function literal without a return
   annotation can be passed to typed parameters, assigned to typed variables and
   returned from typed functions, and is checked at run time. Such calls

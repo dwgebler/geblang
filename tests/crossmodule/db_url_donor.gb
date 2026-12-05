@@ -1,0 +1,18 @@
+module db_url_donor;
+import db;
+
+export func openUrl(string url): db.Connection {
+    return db.connect(url);
+}
+
+export class Store {
+    db.Connection conn;
+
+    func Store(string url) {
+        this.conn = db.Connection({"url": url, "maxOpenConns": 1});
+    }
+
+    func limit(): int {
+        return this.conn.stats()["maxOpenConnections"] as int;
+    }
+}

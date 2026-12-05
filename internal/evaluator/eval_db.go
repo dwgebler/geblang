@@ -8,8 +8,10 @@ import (
 	"geblang/internal/ast"
 	"geblang/internal/native"
 	"geblang/internal/runtime"
+	"geblang/pkg/dburl"
 	"math/big"
 	neturl "net/url"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -23,7 +25,7 @@ func (e *Evaluator) dbConnectionObject(call *ast.CallExpression, args []runtime.
 }
 
 func (e *Evaluator) dbOpen(call *ast.CallExpression, args []runtime.Value) (runtime.Value, error) {
-	driverName, dsn, err := dbConnectionSpec(call, args)
+	driverName, dsn, args, err := dbConnectionSpec(call, args)
 	if err != nil {
 		return nil, err
 	}
@@ -48,7 +50,7 @@ func (e *Evaluator) dbOpen(call *ast.CallExpression, args []runtime.Value) (runt
 	// A private in-memory sqlite db is distinct per connection, so a pool of
 	// more than one would see separate empty databases. Pin to a single
 	// connection so concurrent access shares one db.
-	if driverName == "sqlite" && sqliteIsPrivateMemory(dsn) {
+	if driverName == "sqlite" && dburl.SQLiteIsPrivateMemory(dsn) {
 		db.SetMaxOpenConns(1)
 	}
 	e.dbMu.Lock()
@@ -967,124 +969,44 @@ func (e *Evaluator) takeStmtHandle(value runtime.Value) (*dbStmtHandle, error) {
 	return stmt, nil
 }
 
-// sqliteDSNWithDefaults gives a file DSN server-friendly defaults (WAL, synchronous NORMAL, busy_timeout 5s); :memory: and DSNs with explicit _pragma/busy_timeout are left as-is.
-func sqliteDSNWithDefaults(dsn string) string {
-	if dsn == ":memory:" || strings.Contains(dsn, "busy_timeout") || strings.Contains(dsn, "_pragma") {
-		return dsn
-	}
-	const pragma = "_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)&_pragma=synchronous(NORMAL)"
-	out := dsn
-	if !strings.HasPrefix(out, "file:") {
-		out = "file:" + out
-	}
-	if strings.Contains(out, "?") {
-		return out + "&" + pragma
-	}
-	return out + "?" + pragma
-}
-
 // sqliteDSNWithOptions turns the sqlite tuning options into `_pragma=` DSN params.
 func (e *Evaluator) sqliteDSNWithOptions(call *ast.CallExpression, dsn string, args []runtime.Value) (string, error) {
-	var options runtime.Dict
-	hasOptions := false
+	var opts dburl.Options
 	if len(args) == 1 {
 		if d, ok := args[0].(runtime.Dict); ok {
-			options, hasOptions = d, true
+			opts = dictDBOptions(d)
 		}
 	}
-	if !hasOptions || dsn == ":memory:" || sqliteIsPrivateMemory(dsn) {
-		return sqliteDSNWithDefaults(dsn), nil
-	}
-	pragmas := []string{}
-	if !strings.Contains(dsn, "busy_timeout") && !strings.Contains(dsn, "_pragma") {
-		busyMs := int64(5000)
-		if v, ok := dictField(options, "busyTimeoutMs"); ok {
-			n, err := intOption(call, v, "busyTimeoutMs")
-			if err != nil {
-				return "", err
-			}
-			busyMs = int64(n)
-		}
-		pragmas = append(pragmas, fmt.Sprintf("busy_timeout(%d)", busyMs))
-		// File databases default to WAL + synchronous(NORMAL); wal:false opts out, an explicit synchronous overrides.
-		wal := true
-		if b, ok := dictBoolField(options, "wal"); ok {
-			wal = b
-		}
-		if wal {
-			pragmas = append(pragmas, "journal_mode(WAL)")
-		}
-		sync := "NORMAL"
-		if s, ok := dictStringField(options, "synchronous"); ok {
-			sync = strings.ToUpper(s)
-		}
-		switch sync {
-		case "OFF", "NORMAL", "FULL", "EXTRA":
-		default:
-			return "", fmt.Errorf("%s synchronous must be OFF, NORMAL, FULL, or EXTRA", call.Callee.String())
-		}
-		pragmas = append(pragmas, "synchronous("+sync+")")
-	}
-	if b, ok := dictBoolField(options, "foreignKeys"); ok && b {
-		pragmas = append(pragmas, "foreign_keys(ON)")
-	}
-	if v, ok := dictField(options, "cacheSizeKb"); ok {
-		n, err := intOption(call, v, "cacheSizeKb")
-		if err != nil {
-			return "", err
-		}
-		pragmas = append(pragmas, fmt.Sprintf("cache_size(-%d)", n))
-	}
-	if v, ok := dictField(options, "mmapSizeMb"); ok {
-		n, err := intOption(call, v, "mmapSizeMb")
-		if err != nil {
-			return "", err
-		}
-		pragmas = append(pragmas, fmt.Sprintf("mmap_size(%d)", int64(n)*1024*1024))
-	}
-	if b, ok := dictBoolField(options, "tempStoreMemory"); ok && b {
-		pragmas = append(pragmas, "temp_store(MEMORY)")
-	}
-	txLock := ""
-	if v, ok := dictStringField(options, "txLock"); ok {
-		txLock = strings.ToLower(v)
-		switch txLock {
-		case "deferred", "immediate", "exclusive":
-		default:
-			return "", fmt.Errorf("%s txLock must be deferred, immediate, or exclusive", call.Callee.String())
-		}
-	}
-	if len(pragmas) == 0 && txLock == "" {
-		return sqliteDSNWithDefaults(dsn), nil
-	}
-	if len(pragmas) == 0 {
-		dsn = sqliteDSNWithDefaults(dsn)
-	}
-	out := dsn
-	if !strings.HasPrefix(out, "file:") {
-		out = "file:" + out
-	}
-	sep := "?"
-	if strings.Contains(out, "?") {
-		sep = "&"
-	}
-	for _, p := range pragmas {
-		out += sep + "_pragma=" + p
-		sep = "&"
-	}
-	if txLock != "" {
-		// How a transaction begins: immediate takes the write lock at BEGIN (waiting on busy_timeout) instead of at the first write.
-		out += sep + "_txlock=" + txLock
+	out, err := dburl.SQLiteDSN(dsn, opts)
+	if err != nil {
+		return "", fmt.Errorf("%s %v", call.Callee.String(), err)
 	}
 	return out, nil
 }
 
-// sqliteIsPrivateMemory reports whether a sqlite DSN names a private in-memory database.
-func sqliteIsPrivateMemory(dsn string) bool {
-	if !strings.Contains(dsn, ":memory:") && !strings.Contains(dsn, "mode=memory") {
-		return false
+type dictDBOptions runtime.Dict
+
+func (d dictDBOptions) Int(name string) (int64, bool, error) {
+	value, ok := dictField(runtime.Dict(d), name)
+	if !ok {
+		return 0, false, nil
 	}
-	return !strings.Contains(dsn, "cache=shared")
+	n, err := rawInt64(value, name)
+	if err != nil {
+		return 0, true, err
+	}
+	if n < 0 || n > int64(^uint(0)>>1) {
+		return 0, true, fmt.Errorf("%s out of range", name)
+	}
+	return n, true, nil
+}
+
+func (d dictDBOptions) Bool(name string) (bool, bool) {
+	return dictBoolField(runtime.Dict(d), name)
+}
+
+func (d dictDBOptions) String(name string) (string, bool) {
+	return dictStringField(runtime.Dict(d), name)
 }
 
 func dbHandleID(value runtime.Value) (int64, error) {
@@ -1106,52 +1028,121 @@ func dbHandleID(value runtime.Value) (int64, error) {
 	return id.Value.Int64(), nil
 }
 
-func dbConnectionSpec(call *ast.CallExpression, args []runtime.Value) (string, string, error) {
+// dbConnectionSpec returns the SQL driver, its DSN and the args whose options dict drives sqlite and pool tuning.
+func dbConnectionSpec(call *ast.CallExpression, args []runtime.Value) (string, string, []runtime.Value, error) {
+	name := call.Callee.String()
 	if len(args) == 1 {
+		if raw, ok := args[0].(runtime.String); ok {
+			spec, err := dburl.Parse(raw.Value)
+			if err != nil {
+				return "", "", nil, dbURLError(name, err)
+			}
+			return dburl.SQLDriverName(spec.Driver), spec.DSN, []runtime.Value{dbURLOptions(spec.Options, runtime.NewDict())}, nil
+		}
 		options, ok := args[0].(runtime.Dict)
 		if !ok {
-			return "", "", fmt.Errorf("%s expects options dict or driver and connection string", call.Callee.String())
+			return "", "", nil, fmt.Errorf("%s expects a database URL, an options dict, or driver and connection string", name)
+		}
+		if raw, ok := dictStringField(options, "url"); ok && dburl.HasScheme(raw) {
+			return dbURLDictSpec(name, raw, options)
 		}
 		driver, ok := dictStringField(options, "driver")
 		if !ok || driver == "" {
-			return "", "", fmt.Errorf("%s options.driver must be a non-empty string", call.Callee.String())
+			return "", "", nil, fmt.Errorf("%s options.driver must be a non-empty string", name)
 		}
 		driverName, err := dbDriverName(driver)
 		if err != nil {
-			return "", "", err
+			return "", "", nil, err
 		}
 		if dsn, ok := firstDictStringField(options, "dsn", "connectionString", "url"); ok {
-			return driverName, dsn, nil
+			return driverName, dsn, args, nil
 		}
 		dsn, err := dbBuildDSN(driver, options)
 		if err != nil {
-			return "", "", fmt.Errorf("%s %v", call.Callee.String(), err)
+			return "", "", nil, fmt.Errorf("%s %v", name, err)
 		}
-		return driverName, dsn, nil
+		return driverName, dsn, args, nil
 	}
 	if len(args) != 2 {
-		return "", "", fmt.Errorf("%s expects options dict or driver and connection string", call.Callee.String())
+		return "", "", nil, fmt.Errorf("%s expects a database URL, an options dict, or driver and connection string", name)
 	}
 	driver, ok := args[0].(runtime.String)
 	if !ok {
-		return "", "", fmt.Errorf("%s driver must be string", call.Callee.String())
+		return "", "", nil, fmt.Errorf("%s driver must be string", name)
 	}
 	dsn, ok := args[1].(runtime.String)
 	if !ok {
-		return "", "", fmt.Errorf("%s connection string must be string", call.Callee.String())
+		return "", "", nil, fmt.Errorf("%s connection string must be string", name)
 	}
 	driverName, err := dbDriverName(driver.Value)
 	if err != nil {
-		return "", "", err
+		return "", "", nil, err
 	}
-	return driverName, dsn.Value, nil
+	return driverName, dsn.Value, args, nil
+}
+
+func dbURLDictSpec(name, raw string, options runtime.Dict) (string, string, []runtime.Value, error) {
+	if _, ok := firstDictStringField(options, "dsn", "connectionString"); ok {
+		return "", "", nil, runtime.ClassifiedError{Class: "ValueError", Message: name + " options.url with a scheme cannot be combined with options.dsn or options.connectionString"}
+	}
+	spec, err := dburl.Parse(raw)
+	if err != nil {
+		return "", "", nil, dbURLError(name, err)
+	}
+	driverName := dburl.SQLDriverName(spec.Driver)
+	if value, ok := dictField(options, "driver"); ok {
+		driver, isString := value.(runtime.String)
+		if !isString || driver.Value == "" {
+			return "", "", nil, fmt.Errorf("%s options.driver must be a non-empty string", name)
+		}
+		named, err := dbDriverName(driver.Value)
+		if err != nil {
+			return "", "", nil, err
+		}
+		if named != driverName {
+			return "", "", nil, runtime.ClassifiedError{Class: "ValueError", Message: fmt.Sprintf("%s options.driver %q does not match the %s database URL", name, driver.Value, spec.Driver)}
+		}
+	}
+	return driverName, spec.DSN, []runtime.Value{dbURLOptions(spec.Options, options)}, nil
+}
+
+// dbURLOptions merges URL query options under the options dict, so a dict key wins.
+func dbURLOptions(urlOptions map[string]any, options runtime.Dict) runtime.Dict {
+	merged := runtime.NewDict()
+	keys := make([]string, 0, len(urlOptions))
+	for key := range urlOptions {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	for _, key := range keys {
+		var value runtime.Value
+		switch v := urlOptions[key].(type) {
+		case int64:
+			value = runtime.NewInt64(v)
+		case bool:
+			value = runtime.Bool{Value: v}
+		case string:
+			value = runtime.String{Value: v}
+		}
+		k := runtime.String{Value: key}
+		merged.PutEntry(dictKey(k), runtime.DictEntry{Key: k, Value: value})
+	}
+	options.ForEachEntry(func(key string, entry runtime.DictEntry) bool {
+		merged.PutEntry(key, entry)
+		return true
+	})
+	return merged
+}
+
+func dbURLError(name string, err error) error {
+	return runtime.ClassifiedError{Class: "ValueError", Message: name + " " + err.Error()}
 }
 
 func dbDriverName(name string) (string, error) {
 	switch name {
 	case "sqlite":
 		return "sqlite", nil
-	case "postgres":
+	case "postgres", "postgresql":
 		return "pgx", nil
 	case "mysql":
 		return "mysql", nil
@@ -1161,6 +1152,9 @@ func dbDriverName(name string) (string, error) {
 }
 
 func dbBuildDSN(driver string, options runtime.Dict) (string, error) {
+	if driver == "postgresql" {
+		driver = "postgres"
+	}
 	switch driver {
 	case "sqlite":
 		if path, ok := firstDictStringField(options, "path", "file", "database", "dbname"); ok && path != "" {

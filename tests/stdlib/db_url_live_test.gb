@@ -1,0 +1,52 @@
+/**
+ * @title Database URLs against live servers
+ * @summary postgres:// and mysql:// URLs, with pool options and driver
+ * parameters in the query, connect to real servers. Gated on GEBLANG_PG_DSN
+ * (a postgres:// URL) and GEBLANG_MYSQL_URL (a mysql:// URL).
+ */
+import test;
+import sys;
+import db;
+
+class DbUrlLiveTest extends test.Test {
+    func env(string name): string {
+        return sys.getenv(name) ?? "";
+    }
+
+    func withQuery(string url, string params): string {
+        if (url.contains("?")) {
+            return url + "&" + params;
+        }
+        return url + "?" + params;
+    }
+
+    @test
+    func postgresUrl(): void {
+        let url = this.env("GEBLANG_PG_DSN");
+        if (!url.startsWith("postgres://") && !url.startsWith("postgresql://")) {
+            this.skip("GEBLANG_PG_DSN is not a postgres:// URL");
+            return;
+        }
+        let conn = db.connect(this.withQuery(url, "maxOpenConns=3&application_name=geblang-url-test"));
+        this.assertEquals("postgres", conn.driver());
+        this.assertEquals(3, conn.stats()["maxOpenConnections"]);
+        this.assertEquals("geblang-url-test", conn.queryOne("select current_setting('application_name') as a")["a"]);
+        let alias = db.Connection({"driver": "postgresql", "url": "postgresql" + url.substring(url.indexOf(":")), "maxOpenConns": 2});
+        this.assertEquals(2, alias.stats()["maxOpenConnections"]);
+        this.assertEquals(1, alias.queryOne("select 1 as n")["n"]);
+    }
+
+    @test
+    func mysqlUrl(): void {
+        let url = this.env("GEBLANG_MYSQL_URL");
+        if (!url.startsWith("mysql://")) {
+            this.skip("GEBLANG_MYSQL_URL unset");
+            return;
+        }
+        let conn = db.connect(this.withQuery(url, "maxOpenConns=4&charset=utf8mb4"));
+        this.assertEquals("mysql", conn.driver());
+        this.assertEquals(4, conn.stats()["maxOpenConnections"]);
+        this.assertEquals(1, conn.queryOne("select 1 as n")["n"]);
+        this.assertEquals("datetime.Instant", "${typeof(conn.queryOne("select now() as t")["t"])}");
+    }
+}
