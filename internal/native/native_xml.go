@@ -87,7 +87,7 @@ func xmlStringifyCtx(ctx ConversionContext, args []runtime.Value) (runtime.Value
 	}
 	value := args[0]
 	if instance, ok := value.(*runtime.Instance); ok && instance != nil && instance.Class != nil {
-		element, err := xmlInstanceElement(ctx, instance, simpleClassName(instance.Class.Name), 0)
+		element, err := xmlInstanceElement(ctx, instance, SimpleTypeName(instance.Class.Name), 0)
 		if err != nil {
 			return nil, err
 		}

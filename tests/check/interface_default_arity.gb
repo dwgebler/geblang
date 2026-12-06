@@ -1,0 +1,14 @@
+/**
+ * @category Tests
+ * @summary geblang check MUST flag an interface default method called with too
+ *          many arguments.
+ */
+interface Labelled {
+    func label(string n): string {
+        return n;
+    }
+}
+
+class Thing implements Labelled {}
+
+Thing().label("a", "b");

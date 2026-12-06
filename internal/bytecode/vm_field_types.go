@@ -130,17 +130,45 @@ func (vm *VM) fieldWriteMismatch(instance *runtime.Instance, name string, value 
 	if vm.matchValueToTypeSpecWith(field.typeParams, bindings, value, field.spec) && vm.bindCollection(value, field.spec, field.typeParams, bindings) {
 		return "", true
 	}
-	return vm.fieldMismatchMessage(value, field.declared, instance.Class.Name, name), false
+	owner := instance.Class.Module
+	if declaring := ancestorAt(instance.Class, field.depth); declaring != nil {
+		owner = declaring.Module
+	}
+	if len(bindings) > 0 {
+		if bound, changed := runtime.SubstituteTypeBindings(vm.castTypeRef(vm.expandTypeAliases(field.declared)), bindings, vm.castTypeRef); changed && bound != nil {
+			return vm.boundFieldMismatchMessage(value, field.declared, bound.String(), bindings, instance.Class.Name, name), false
+		}
+	}
+	return vm.fieldMismatchMessage(value, field.declared, owner, instance.Class.Name, name), false
 }
 
-func (vm *VM) fieldMismatchMessage(value runtime.Value, declared, className, name string) string {
-	declared = vm.expandTypeAliases(declared)
-	suffix := vm.collectionMismatchSuffixStr(value, declared)
+func (vm *VM) boundFieldMismatchMessage(value runtime.Value, declared, bound string, bindings map[string]string, className, name string) string {
+	var suffix string
+	vm.matchCanonical(func() bool {
+		suffix = vm.collectionMismatchSuffixStr(value, bound)
+		return true
+	})
 	got := vm.descriptiveRuntimeTypeName(value)
 	if suffix != "" {
 		got = value.TypeName()
 	}
-	return fmt.Sprintf("cannot assign %s to %s field %s.%s%s", got, declared, className, name, suffix)
+	shown, texts := vm.qualifyBoundMismatch(runtime.BoundTypeDisplay(vm.expandTypeAliases(declared), bound), runtime.CanonicalBindingNames(bindings), value, got, suffix)
+	return fmt.Sprintf("cannot assign %s to %s field %s.%s%s", texts[0], shown, className, name, texts[1])
+}
+
+func (vm *VM) fieldMismatchMessage(value runtime.Value, declared, owner, className, name string) string {
+	declared = vm.expandTypeAliases(declared)
+	resolved := declared
+	if owner != vm.moduleName && vm.moduleLoader != nil {
+		resolved = vm.collectionFieldType(declared, &runtime.Class{Module: owner})
+	}
+	suffix := vm.collectionMismatchSuffixStr(value, resolved)
+	got := vm.descriptiveRuntimeTypeName(value)
+	if suffix != "" {
+		got = value.TypeName()
+	}
+	declared, texts := vm.qualifyMismatch(declared, owner, value, got, suffix)
+	return fmt.Sprintf("cannot assign %s to %s field %s.%s%s", texts[0], declared, className, name, texts[1])
 }
 
 // primitiveFieldMatch accepts the plain primitive matches without the general matcher; false means "check fully".
@@ -272,7 +300,7 @@ func (vm *VM) setClassStatic(instruction Instruction, ip int, class runtime.Byte
 				}
 				value = transformed
 				declared, owner, ownerModule = typ, ownerName, remoteModule
-				write = func() bool { return writer.SetStaticValueForModuleClass(remoteModule, remoteClass, name, value) }
+				write = func() bool { return vm.setModuleStaticValue(writer, remoteModule, remoteClass, name, value) }
 			}
 		}
 	}
@@ -303,7 +331,7 @@ func (vm *VM) setClassStatic(instruction Instruction, ip int, class runtime.Byte
 		}
 		spec := vm.typeSpec(vm.collectionFieldType(declared, &runtime.Class{Module: ownerModule}))
 		if !vm.matchValueToTypeSpec(nil, value, spec) || !vm.bindCollection(value, spec, nil, nil) {
-			return vm.throwTyped(instruction, ip, "TypeError", vm.fieldMismatchMessage(value, declared, owner, name))
+			return vm.throwTyped(instruction, ip, "TypeError", vm.fieldMismatchMessage(value, declared, ownerModule, owner, name))
 		}
 	}
 	write()

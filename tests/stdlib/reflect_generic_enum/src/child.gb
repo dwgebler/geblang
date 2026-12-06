@@ -1,0 +1,4 @@
+module reflect_generic_enum.child;
+import reflect_generic_enum.base as base;
+
+export class Final extends base.Page<string> {}

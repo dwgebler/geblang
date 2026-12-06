@@ -1,0 +1,267 @@
+/**
+ * @title Deep copy semantics
+ * @summary clone.deep and deepCopy() keep error state, const-parameter
+ * copies, bound methods, enum payloads and instance state consistent.
+ */
+import test;
+import clone;
+import async;
+import clone_semantics_donor as donor;
+
+class BaseErr extends RuntimeError {
+    int code;
+    func BaseErr(string m, int code) {
+        parent(m);
+        this.code = code;
+    }
+}
+
+class SubErr extends BaseErr {
+    string detail;
+    func SubErr(string m, int code, string detail) {
+        parent(m, code);
+        this.detail = detail;
+    }
+}
+
+class LocalErr extends donor.DonorErr {
+    func LocalErr(string m) {
+        parent(m, 9);
+    }
+}
+
+func rethrow(any e): void {
+    throw e;
+}
+
+func rethrowConst(const BaseErr e): void {
+    throw e;
+}
+
+func rethrowDonorConst(const donor.DonorErr e): void {
+    throw e;
+}
+
+class ConstThrower {
+    func fire(const BaseErr e): void {
+        throw e;
+    }
+}
+
+class Counter {
+    int v = 0;
+    func Counter() {}
+    func inc(): void {
+        this.v = this.v + 1;
+    }
+}
+
+class SubCounter extends Counter {
+    func SubCounter() {
+        parent();
+    }
+    func twice(): void {
+        this.inc();
+        this.inc();
+    }
+}
+
+class LocalCounter extends donor.DonorCounter {
+    func LocalCounter() {
+        parent();
+    }
+}
+
+class Holder {
+    any cb;
+    Counter c;
+    func Holder() {
+        this.c = Counter();
+        this.cb = this.c.inc;
+    }
+}
+
+enum Slot {
+    Holding(Counter),
+    Vacant
+}
+
+func held(Slot s): Counter {
+    return match (s) {
+        case Slot.Holding(Counter c) => c;
+        default => Counter();
+    };
+}
+
+func radii(donor.Shape s): list<int> {
+    return match (s) {
+        case donor.Shape.Circle(list<int> r) => r;
+        default => [];
+    };
+}
+
+async func copyWhileWriting(Counter shared, int n): int {
+    let total = 0;
+    for (i in 1..n) {
+        shared.v = shared.v + 1;
+        let copy = clone.deep(shared);
+        if (copy instanceof Counter && copy.v >= 1) {
+            total = total + 1;
+        }
+        await async.sleep(0);
+    }
+    return total;
+}
+
+func invoke(any f): void {
+    f();
+}
+
+class CloneSemanticsTest extends test.Test {
+    @test
+    func errorCopyStaysThrowable(): void {
+        let e = clone.deep(BaseErr("boom", 7));
+        this.assertTrue(e instanceof RuntimeError);
+        this.assertEquals("boom", e.message);
+        this.assertEquals(7, e.code);
+        this.assertThrowsOf(func(): void { rethrow(e); }, BaseErr);
+    }
+
+    @test
+    func subclassErrorCopyKeepsOwnAndInheritedFields(): void {
+        let original = SubErr("deep", 3, "ctx");
+        let e = clone.deep(original);
+        this.assertTrue(e instanceof BaseErr);
+        this.assertEquals("deep", e.message);
+        this.assertEquals(3, e.code);
+        this.assertEquals("ctx", e.detail);
+        e.code = 4;
+        this.assertEquals(3, original.code);
+        this.assertThrowsOf(func(): void { rethrow(e); }, SubErr);
+    }
+
+    @test
+    func nestedErrorCopiesStayThrowable(): void {
+        let xs = [BaseErr("in list", 1)].deepCopy();
+        this.assertThrowsOf(func(): void { rethrow(xs[0]); }, BaseErr);
+        let d = {"e": SubErr("in dict", 2, "d")}.deepCopy();
+        this.assertThrowsOf(func(): void { rethrow(d["e"]); }, SubErr);
+    }
+
+    @test
+    func caughtErrorCopyStaysThrowable(): void {
+        try {
+            throw BaseErr("thrown", 5);
+        } catch (BaseErr caught) {
+            let e = clone.deep(caught);
+            this.assertEquals("thrown", e.message);
+            this.assertThrowsOf(func(): void { rethrow(e); }, BaseErr);
+        }
+    }
+
+    @test
+    func crossModuleErrorCopyStaysThrowable(): void {
+        let e = clone.deep(donor.DonorErr("module", 4));
+        this.assertTrue(e instanceof RuntimeError);
+        this.assertEquals(4, e.code);
+        this.assertThrowsOf(func(): void { rethrow(e); }, donor.DonorErr);
+        let l = clone.deep(LocalErr("local"));
+        this.assertEquals("local", l.message);
+        this.assertEquals(9, l.code);
+        this.assertThrowsOf(func(): void { rethrow(l); }, donor.DonorErr);
+    }
+
+    @test
+    func constParameterErrorStaysThrowable(): void {
+        this.assertThrowsOf(func(): void { rethrowConst(BaseErr("c", 1)); }, BaseErr);
+        this.assertThrowsOf(func(): void { rethrowConst(SubErr("s", 2, "d")); }, SubErr);
+        this.assertThrowsOf(func(): void { ConstThrower().fire(SubErr("m", 3, "d")); }, BaseErr);
+        this.assertThrowsOf(func(): void { rethrowDonorConst(LocalErr("x")); }, donor.DonorErr);
+        try {
+            rethrowConst(SubErr("kept", 4, "d"));
+        } catch (SubErr e) {
+            this.assertEquals("kept", e.message);
+            this.assertEquals(4, e.code);
+        }
+    }
+
+    @test
+    func copiedMethodValueBindsToCopiedReceiver(): void {
+        let h = Holder();
+        let copy = clone.deep(h);
+        invoke(copy.cb);
+        this.assertEquals(0, h.c.v);
+        this.assertEquals(1, copy.c.v);
+    }
+
+    @test
+    func copiedMethodValueNeverReachesOriginal(): void {
+        let c = Counter();
+        let lone = clone.deep(c.inc);
+        lone();
+        this.assertEquals(0, c.v);
+        let m = c.inc;
+        let d = {"c": c, "a": m, "b": m}.deepCopy();
+        this.assertTrue(d["a"] is d["b"]);
+        this.assertFalse(d["a"] is m);
+        invoke(d["a"]);
+        this.assertEquals(1, d["c"].v);
+        this.assertEquals(0, c.v);
+    }
+
+    @test
+    func inheritedAndCrossModuleMethodValuesRebind(): void {
+        let s = SubCounter();
+        let xs = [s, s.twice, s.inc].deepCopy();
+        invoke(xs[1]);
+        invoke(xs[2]);
+        this.assertEquals(3, xs[0].v);
+        this.assertEquals(0, s.v);
+        let l = LocalCounter();
+        let ys = clone.deep([l, l.inc]);
+        invoke(ys[1]);
+        this.assertEquals(1, ys[0].v);
+        this.assertEquals(0, l.v);
+        let dc = donor.DonorCounter();
+        let zs = clone.deep([dc, dc.inc]);
+        invoke(zs[1]);
+        this.assertEquals(1, zs[0].v);
+        this.assertEquals(0, dc.v);
+    }
+
+    @test
+    func primitiveMethodValueRebinds(): void {
+        let xs = [1];
+        let d = {"xs": xs, "push": xs.push}.deepCopy();
+        let push = d["push"];
+        push(2);
+        this.assertEquals([1], xs);
+        this.assertEquals([1, 2], d["xs"]);
+    }
+
+    @test
+    func enumPayloadsAreCopied(): void {
+        let c = Counter();
+        let xs = [Slot.Holding(c), c].deepCopy();
+        held(xs[0]).v = 5;
+        this.assertEquals(0, c.v);
+        this.assertEquals(5, xs[1].v);
+        this.assertTrue(clone.deep(Slot.Vacant) == Slot.Vacant);
+        let r = [1];
+        let s = clone.deep(donor.Shape.Circle(r));
+        radii(s).push(2);
+        this.assertEquals([1], r);
+        this.assertEquals([1, 2], radii(s));
+    }
+
+    @test
+    func copiesWhileTasksWriteFields(): void {
+        let shared = Counter();
+        let tasks = [];
+        for (i in 0..3) {
+            tasks.push(copyWhileWriting(shared, 50));
+        }
+        let results = await async.all(tasks);
+        this.assertEquals([50, 50, 50, 50], results);
+    }
+}

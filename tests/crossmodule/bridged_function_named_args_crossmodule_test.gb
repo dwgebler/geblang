@@ -1,0 +1,75 @@
+/**
+ * @title Functions read back from a native across a module boundary
+ * @summary Imported functions, overloads, method values and closures stored
+ * in a native and read back keep named arguments and defaults, as do this
+ * module's functions stored and read back by an imported module; an
+ * imported handler read back and served stays per-request isolated.
+ *
+ * Tagged "integration" (binds local ports).
+ */
+import test;
+import http;
+import store;
+import bridged_function_named_args_donor as donor;
+
+func top(int x, int y = 10): int {
+    return x + y;
+}
+
+func fetchTwice(any handler): list<string> {
+    let s = http.listen("127.0.0.1:0", handler);
+    let base = "http://" + http.serverAddr(s);
+    list<string> out = [http.get(base + "/a").text(), http.get(base + "/b").text()];
+    http.close(s);
+    return out;
+}
+
+class BridgedFunctionNamedArgsCrossModuleTest extends test.Test {
+    @test
+    func importedValuesKeepNamedArguments(): void {
+        let s = store.Store();
+        s.set("add", donor.add);
+        s.set("ov", donor.ov);
+        s.set("bm", donor.Box(3).scale);
+        s.set("sm", donor.Box.make);
+        s.set("clo", donor.counter(5));
+        this.assertEquals(3, s.get("add")(1, y: 2));
+        this.assertEquals("str xy", s.get("ov")("x", b: "y"));
+        this.assertEquals(7, s.get("bm")(plus: 1));
+        this.assertEquals(3, s.get("sm")(5, b: 2));
+        this.assertEquals(15, s.get("clo")(step: 10));
+    }
+
+    @test
+    func valuesStoredByAnotherModuleKeepNamedArguments(): void {
+        let base = 50;
+        donor.keep("top", top);
+        donor.keep("add", donor.add);
+        donor.keep("anon", func(int x, int y = 0): int { return base + x + y; });
+        donor.keepOwn();
+        this.assertEquals(6, donor.callNamed("top"));
+        this.assertEquals(4, donor.fetch("top")(2, y: 2));
+        this.assertEquals(6, donor.callNamed("add"));
+        this.assertEquals(13, donor.fetch("add")(x: 3));
+        this.assertEquals(56, donor.callNamed("anon"));
+        this.assertEquals(52, donor.fetch("anon")(y: 1, x: 1));
+        this.assertEquals(5, donor.callNamed("own"));
+        this.assertEquals(200, donor.fetch("own")(2));
+        this.assertEquals(6, donor.fetch("own")(y: 3, x: 2));
+        string message = "";
+        try {
+            donor.fetch("top")(1, z: 1);
+        } catch (Error e) {
+            message = e.message;
+        }
+        this.assertEquals("top has no parameter z", message);
+    }
+
+    @tag("integration")
+    @test
+    func importedHandlerReadBackStaysIsolated(): void {
+        let s = store.Store();
+        s.set("h", donor.makeHandler("xmod"));
+        this.assertEquals(["xmod=1", "xmod=1"], fetchTwice(s.get("h")));
+    }
+}

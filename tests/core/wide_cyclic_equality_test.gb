@@ -1,0 +1,78 @@
+/**
+ * @title Equality on values that contain themselves many times
+ * @summary == on lists, dicts and instances that hold themselves several
+ * times finishes promptly: two values of the same shape are equal, a
+ * difference anywhere makes them unequal, and assertEquals, contains and
+ * the list set operations agree with ==.
+ */
+import test;
+
+class Node {
+    string name;
+    list<Node> next = [];
+
+    func Node(string name) {
+        this.name = name;
+    }
+}
+
+func selfList(int times): list<any> {
+    list<any> l = [];
+    for (int i in range(0, times)) {
+        l.push(l);
+    }
+    return l;
+}
+
+func selfDict(int times): dict<string, any> {
+    dict<string, any> d = {};
+    for (int i in range(0, times)) {
+        d["k${i}"] = d;
+    }
+    return d;
+}
+
+func ring(string name, int times): Node {
+    Node n = Node(name);
+    for (int i in range(0, times)) {
+        n.next.push(n);
+    }
+    return n;
+}
+
+class WideCyclicEqualityTest extends test.Test {
+    @test
+    func listsHoldingThemselves(): void {
+        list<any> wide = selfList(8);
+        list<any> other = selfList(8);
+        this.assertTrue(wide == other);
+        this.assertEquals(wide, other);
+        other.push(1);
+        this.assertFalse(wide == other);
+        this.assertTrue([wide, 1] == [selfList(8), 1]);
+        this.assertFalse([wide, 1] == [selfList(8), 2]);
+    }
+
+    @test
+    func dictsHoldingThemselves(): void {
+        dict<string, any> d = selfDict(8);
+        this.assertTrue(d == selfDict(8));
+        this.assertFalse(d == selfDict(7));
+    }
+
+    @test
+    func instancesHoldingThemselves(): void {
+        this.assertTrue(ring("a", 8) == ring("a", 8));
+        this.assertFalse(ring("a", 8) == ring("b", 8));
+        this.assertEquals(ring("a", 8), ring("a", 8));
+    }
+
+    @test
+    func searchesAgreeWithEquality(): void {
+        list<any> wide = selfList(8);
+        this.assertTrue([1, wide].contains(selfList(8)));
+        this.assertEquals(1, [1, wide].indexOf(selfList(8)));
+        this.assertEquals(0, [wide].difference([selfList(8)]).length());
+        this.assertEquals(1, [wide].intersection([selfList(8)]).length());
+    }
+}

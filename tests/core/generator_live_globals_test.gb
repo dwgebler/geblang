@@ -1,0 +1,126 @@
+/**
+ * @title Generators read module globals live
+ * @summary Every advance of a generator sees the module globals as they are at that moment, and writes the generator body makes are visible to its caller before the next advance.
+ */
+import test;
+import async;
+
+int x = 0;
+
+func gen(): generator<int> {
+    yield x;
+    yield x;
+    x = 100;
+    yield x;
+}
+
+class Box {
+    func Box() {}
+    func each(): generator<int> {
+        yield x;
+        x = x + 1;
+        yield x;
+    }
+}
+
+class SubBox extends Box {
+    func SubBox() { parent(); }
+    func own(): generator<int> {
+        yield x;
+        yield x;
+    }
+}
+
+interface Walk {
+    func walk(): generator<int> {
+        yield x;
+        yield x;
+    }
+}
+
+class Walker implements Walk {
+    func Walker() {}
+}
+
+func stepTwice(generator<int> g, int between): list<int> {
+    let first = g.next() as int;
+    x = between;
+    return [first, g.next() as int];
+}
+
+class GeneratorLiveGlobalsTest extends test.Test {
+    @test
+    func functionGeneratorSeesEachWrite(): void {
+        let g = gen();
+        x = 5;
+        this.assertEquals(5, g.next());
+        x = 6;
+        this.assertEquals(6, g.next());
+        this.assertEquals(100, g.next());
+        this.assertEquals(100, x);
+    }
+
+    @test
+    func closureGeneratorSeesEachWrite(): void {
+        let lam = func(): generator<int> {
+            yield x;
+            yield x;
+        };
+        let g = lam();
+        x = 7;
+        this.assertEquals([7, 8], stepTwice(g, 8));
+    }
+
+    @test
+    func methodGeneratorsSeeEachWriteOnBaseAndSubclass(): void {
+        x = 9;
+        let b = Box().each();
+        this.assertEquals(9, b.next());
+        this.assertEquals(9, x);
+        this.assertEquals(10, b.next());
+        this.assertEquals(10, x);
+        x = 20;
+        this.assertEquals([20, 21], [v for v in SubBox().each()]);
+        x = 30;
+        this.assertEquals([30, 31], stepTwice(SubBox().own(), 31));
+        x = 40;
+        this.assertEquals([40, 41], stepTwice(Walker().walk(), 41));
+    }
+
+    @test
+    func forLoopSeesWritesBetweenIterations(): void {
+        let seen = [];
+        x = 30;
+        for (int v in gen()) {
+            seen.push(v);
+            x = x + 1;
+        }
+        this.assertEquals([30, 31, 100], seen);
+        this.assertEquals(101, x);
+    }
+
+    @test
+    func generatorConsumedInAsyncTask(): void {
+        let g = gen();
+        x = 20;
+        let got = async.run(() => {
+            let a = g.next() as int;
+            x = 21;
+            return [a, g.next() as int];
+        }).await();
+        this.assertEquals([20, 21], got);
+        this.assertEquals(21, x);
+    }
+
+    @test
+    func generatorConsumedByAnotherGenerator(): void {
+        let outer = func(): generator<int> {
+            let inner = gen();
+            x = 50;
+            yield inner.next() as int;
+            x = 51;
+            yield inner.next() as int;
+        };
+        this.assertEquals([50, 51], [v for v in outer()]);
+    }
+}

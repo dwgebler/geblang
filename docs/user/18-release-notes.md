@@ -33,8 +33,67 @@
 - `sys.unsetenv(name)` removes an environment variable, so `sys.getenv`
   returns `null` and `dotenv.apply` sets it again. Removing a variable that is
   not set is not an error.
+- `redis.connect` takes a `tls` option (the `rediss://` connection style):
+  `true`, or a dict with `verify`, `caCerts`, `caCertsOnly`, `clientCert`,
+  `clientKey` and `serverName`. An unverifiable certificate raises `TlsError`.
+  `timeoutMs` now also bounds the connect and TLS handshake.
+- `net.connectTcp(address, opts)`, `net.dial` and `sockets.dial` accept the
+  same `tls` dict (previously `net.dial` and `sockets.dial` took only
+  `tls: true`), and `net.connectTcp` takes `timeoutMs` as a connect timeout.
+- `web.session.storeFromConfig` with the `redis` driver and an `address`
+  accepts `tls` and `timeoutMs`, passed to `redis.connect`.
+- `async.net.connectTcp(address, opts)` takes the same `tls` and `timeoutMs`
+  options as `net.connectTcp`.
+- The `stomp` / `activemq` messaging driver takes a `tls` option (`true` or
+  the `sockets.dial` TLS dict) to connect to a broker's STOMP-over-TLS port.
+- The `sqs` and `sns` messaging drivers and the `bedrock` LLM provider take a
+  `sessionToken` option for temporary AWS credentials, sent as the signed
+  `X-Amz-Security-Token` header. The `sns` driver also takes an `endpoint`
+  option.
+- `__clone` copy hook: a class may declare `func __clone(): void` or
+  `func __clone(ClassName original): void`, run on every object `clone.deep`
+  and `deepCopy()` copy, once each and children first, after the whole value
+  is copied. The copy is writable inside the hook even when `@immutable`, and
+  throwing refuses the copy. `geblang check` rejects other signatures.
+- `reflect.resolveClass(scope, typeName)` resolves a class name as written in
+  the module that declares a function, method, class or instance: bare,
+  `from`-imported, import-alias-qualified (`t.Task`) or module-qualified
+  (`app.tasks.Task`). It returns `null` for type syntax such as `Page<t.Task>`,
+  primitives, interfaces, enums and unknown names.
+  Like a plain reference, it sees a class only once its declaration has run.
+- `reflect.typeParameters(target)` returns the type-parameter names a class
+  or interface declares, in declared order (`class Pair<V, K>` gives
+  `["V", "K"]`), or `[]`; an instance answers for its class. Constraints are
+  not included.
+- `reflect.parentType(class)` returns the extends clause as written, type
+  arguments included (`repository.CursorPage<Item>`), or `null`; the names in
+  it resolve with `reflect.resolveClass` using the class as scope.
+- `reflect.resolveEnum(scope, typeName)` resolves an enum name with the same
+  scopes and name forms as `reflect.resolveClass`, including the rule for
+  declarations that have not run yet, or returns `null`.
+- `reflect.enumCases(enum)` lists an enum's variants in declared order as
+  `{name, value, fields}` dicts (`value` is the backing value or `null`,
+  `fields` the payload types as written), and `reflect.enumBacking(enum)`
+  returns `"int"`, `"string"` or `null`. Both accept a variant for its enum.
+- `json.parseAs`, `yaml.parseAs`, `toml.parseAs` and `xml.parseAs` fill a
+  field typed as an enum, a list of one or a dict of one from the backing
+  value of a backed enum or the case name of an unbacked one. An unknown
+  value raises an error naming the class, field and enum.
 
 ### Changed
+
+- `frequencies` and `groupBy` (list methods and `collections` functions)
+  return dicts whose keys follow the order each distinct value or key is
+  first seen. Keys were previously sorted by an internal key, so
+  `[10, 2].frequencies()` gave `{10: 1, 2: 1}` only by string order, and
+  mutable instances came out in memory-address order, which could differ
+  between runs.
+
+- `json.stringify`, `json.write`, `yaml.stringify`, `toml.stringify` and
+  `xml.stringify` write an enum variant as its backing value, or its case
+  name when the enum is unbacked, alone or nested in lists, dicts and
+  instances; they previously raised `does not support`. A variant carrying
+  data still raises, now naming the enum and case.
 
 - `json.parse`, `json.tryParse`, `json.parseAs`, `json.validate`,
   `json.validateDetailed`, `dataframe.fromJson`, HTTP request and response
@@ -118,6 +177,47 @@
 
 ### Fixed
 
+- A transaction whose `begin(timeoutMs)` deadline passed and that the program
+  never committed or rolled back no longer fails the program at exit with
+  `sql: transaction has already been committed or rolled back` under
+  `--disable-vm`. Both runtimes now close it silently and exit 0.
+- An untimed connection call (`exec`, `query`, `queryOne`, `begin`,
+  `prepare`, `migrate`, and statement calls) that could only get a connection
+  held by an open transaction of the same task throws `RuntimeError` naming
+  the call and `maxOpenConns`, instead of waiting forever. This covers a
+  private `sqlite::memory:` database, which has one connection. Waits that
+  another task can end by committing still wait, and timed calls still throw
+  `TimeoutError` at their deadline.
+
+- On the VM, a function read back from a `store.Store` (directly, or inside a
+  dict or list stored there) accepts named arguments, as on the evaluator.
+  `s.set("t", top); s.get("t")(1, y: 2)` raised an error naming a `Store`
+  method instead of calling `top`. Defaults, variadics, spreads, parameter
+  types and error messages behave as before the round trip, for top-level,
+  anonymous, nested and imported functions and method values.
+- On the VM, a server handler read back from a `store.Store` and passed to
+  `http.serve`, `http.listen` or `net.serve` runs isolated per request, as on
+  the evaluator, instead of sharing its captured state across requests.
+- On the VM, a named function declared inside another function, passed as a
+  value, is accepted as a callback by `http.serve`, `http.listen` (including
+  its `onError` option), `net.serve`, `sys.onSignal`, `http.stream`,
+  `websocket.upgrade` and `watch.start`, as on the evaluator; these raised
+  "handler must be a function" while an anonymous function worked. This
+  covers one returned from an imported module or a method, decorated or not.
+- On the VM, a reflect error for a class or function passed by name reports
+  it as `class` or `func`, as on the evaluator, instead of `reflectTarget`;
+  for example `reflect.typeBindings(Box)` now ends in `got class`.
+- On the VM, `reflect.isBuiltin` and `reflect.constructors` raise for a
+  function or method, as on the evaluator, instead of returning `false` and
+  `[]`.
+- On `--disable-vm`, a parameter, field or return type written with a
+  multi-part module name (`app.tasks.Task` after `import app.tasks;`) now
+  reports its `class` from `reflect.parameters`, `reflect.fields` and
+  `reflect.returnClass`, as on the VM; it was `null`.
+- The `bedrock` LLM provider signs requests for the host it calls, so an
+  overridden `endpoint` or `controlEndpoint` (a proxy or VPC endpoint) is
+  accepted; it previously signed the regional AWS host and the signature
+  never matched. A path prefix on either endpoint is signed too.
 - A failed database connection no longer quotes the password. A PostgreSQL
   connection string with a `password=` query parameter, opened with
   `db.connect(driver, dsn)`, could be echoed by the driver's error; any
@@ -254,6 +354,329 @@
 - `geblang check` counts an import as used when the file looks it up through
   `reflect.function`, `class`, `interface` or `module` with a computed name and
   spells out a `"module.member"` string for it.
+- A cached run re-checks a file when a module it imports, directly or through
+  other modules, has changed. Before, `geblang run` and `geblang test` could
+  pass a file against a stale check and miss an error that an uncached run
+  reports, such as a call that no longer matches an
+  imported function's parameter types. Caches from older versions are rebuilt
+  on first use.
+- When an import resolves to a reserved built-in while a project file with
+  that module name exists, a missing-member or `from ... import` error names
+  the hidden file, for example `browser has no exported member hi
+  (src/browser.gb is shadowed by the built-in browser module; rename it)`, in
+  `geblang run` on both runtimes, `geblang check` and editor diagnostics.
+  `geblang resolve --explain <name>` lists such a file as `shadowed:`.
+- `clone.deep`, `deepCopy()` and `store.Store` snapshots of a user error-class
+  instance keep its error state: the copy is still an instance of its error
+  ancestors, keeps its message and can be thrown.
+- A `const` parameter holding an error-class instance can be thrown; the
+  frozen copy keeps the error state instead of failing with
+  `throw expects Error`.
+- A method value copied by `clone.deep`, `deepCopy()` or a `store.Store`
+  snapshot is bound to the copy of its receiver on both runtimes. On the VM a
+  copied method value used to keep changing the original object.
+- `clone.deep`, `deepCopy()` and `store.Store` snapshots copy the payload of
+  an enum variant; a list or object carried by a variant was shared with the
+  original.
+- `clone.deep`, `deepCopy()`, `store.Store` snapshots, `freeze.deep` and
+  `freeze.isDeepFrozen` no longer race with async tasks writing the fields of
+  the object they read.
+- A copy made by `clone.deep` or `deepCopy()` of an object whose class has a
+  destructor is destroyed at `del` or program exit like a constructed
+  instance; previously only the original ran its destructor.
+- On the VM, a magic method supplied by an interface default declared in
+  another module now runs for every implementing class: `json.stringify`
+  uses its `__serialize`, operators, casts, subscripts, `__get`/`__set`/
+  `__call`, `__invoke`, `with`, `for ... in` and `clone.deep` find it, and an
+  `__invoke` default makes the instance `callable`. Previously these were
+  missed for a class in a different module from the interface.
+- On the evaluator, a function or closure copied by `clone.deep` or
+  `deepCopy()` shares module variables with the original instead of writing
+  to a private copy of the whole module; captured local variables are still
+  copied. This matches the VM.
+- `clone.deep`, `deepCopy()` and `store.Store` snapshots copy an `ndarray`'s
+  storage; a copy used to share it, so `set` on the copy changed the original.
+  Views copied together with their array stay views of the copy. A
+  `dataframe.Expr` copy no longer shares its literal values.
+- An `ndarray` reached by an isolated server handler is copied on write: the
+  request shares its storage until it first writes the array, then works on a
+  private copy, so a write no longer reaches other requests or the program.
+- A closure stored in a `store.Store` is copied like `clone.deep`: the stored
+  and returned copies no longer share the local variables it captured with the
+  original on the VM.
+- `geblang check` and the compile step check the arguments of calls to
+  interface default methods, on the implementing class, a subclass or a
+  variable typed as the interface, in the same module or across modules;
+  `Thing().label(1)` against `func label(string n)` was accepted until it
+  failed at run time. Calls through an interface-typed variable are also
+  checked against the interface's declared methods.
+- A cast dunder with the wrong declared return type (`func __string(): int`)
+  on an exported class is rejected by `geblang check`, `geblang run` and the
+  evaluator, as it already was on a class that is not exported.
+- An interface declaring several default overloads of one name no longer
+  makes every implementing class fail to load with "inherits multiple
+  defaults ... from Fancy and Fancy". Classes, subclasses and enums inherit
+  the whole set in the same module or across modules, and calls, named
+  arguments and method values select an overload by their arguments. Two
+  unrelated interfaces supplying a default of one name are still rejected.
+- An enum implementing two unrelated interfaces from another module that
+  both supply a default of one name is rejected when it is defined, as a
+  class is; both runtimes used the first default. `geblang check` reports
+  these conflicts for classes and enums when the interfaces are declared in
+  another module.
+- Overloaded methods of an enum declared in another module select by their
+  arguments on the VM, which always called the first overload, and a
+  named-argument call to an overloaded enum method selects by argument type
+  on the evaluator instead of failing with a type error.
+- The multiple-defaults error names the interfaces without their module and
+  the method with its declared spelling on both runtimes.
+- `geblang check` checks calls on enum values: unknown methods and wrong
+  arguments to an enum's own methods and inherited interface defaults are
+  reported, for enums declared in the same module or imported.
+- `geblang check` follows type aliases in `extends` and `implements` clauses
+  and in interface `extends`, in one module or imported, so calls to methods
+  and interface defaults inherited through an alias are checked. They were
+  skipped.
+- `geblang check` checks variadic calls to methods, interface defaults and
+  imported functions: a wrong-typed tail argument, a named variadic argument,
+  or a list spread whose element type cannot fill the tail is reported,
+  including when the method is overloaded. Spreads into a function of the same
+  module are checked too. Variadic overloads were skipped.
+- `geblang check` checks calls through a never-reassigned local holding a
+  method value (`let f = obj.m; f(1);`), including static, inherited,
+  overloaded, interface-default and imported methods.
+- A cast dunder with the wrong declared return type on an enum, or on an
+  interface default or abstract method, is rejected like one on a class.
+- An enum's cast dunders apply: `as string`, `as int`, `as bool`, `as float`,
+  `as decimal` and `as bytes` call the enum's own or inherited `__string`,
+  `__int` and so on, and `__string` renders the variant in interpolation,
+  `io.println` and `io.print`, on both runtimes. They were ignored.
+- On the VM, an isolated server handler now copies bound method values and
+  closures read from a `store.Store` that are held in globals, so they act on
+  the request's copy of their receiver or captured variables instead of
+  carrying state across requests into the program.
+- On the VM, an isolated server handler that calls into an imported module
+  (functions, methods, static methods, interface defaults, closures, nested
+  imports, or tasks it starts) works on a request copy of that module's
+  variables and class statics, made on the request's first access; writes no
+  longer persist across requests or into the program. Imported code that
+  calls back into the entry module uses the request's copy of it too. A module
+  first imported inside a request is loaded for that request only, and loaded
+  again when the program first imports it.
+- On the VM, `reflect.typeParameters` and `reflect.parentType` answer for a
+  class declared in the entry script when another module does the reflecting;
+  they raised `expects class, got class`.
+- On the VM, a generator returned by an imported function, closure or method
+  no longer reads the state of the call that created it when it is first
+  advanced; that state could already belong to another call, which raced
+  when isolated server requests consumed such generators concurrently.
+- On the VM, a generator reads module variables as they are at each advance,
+  as on `--disable-vm`, instead of as they were at its first advance, and its
+  own assignments are visible to the consumer before the next advance. This
+  holds for function, closure and method generators, imported ones, ones
+  consumed inside async tasks or another module, and ones inside isolated
+  server requests, which use the request's copy.
+- Changing a list, dict, set or object in place (`push`, `set`, `sort`,
+  index or field assignment and the rest), or a variable a closure captured,
+  from the program, a task or a generator while an isolated `http.serve`,
+  `http.listen` or `net.serve` handler is running no longer races with a
+  request copying that state; a request could see a half-written container or
+  fail with an index error.
+- On `--disable-vm`, an isolated server handler (`http.serve`, `http.listen`,
+  `net.serve`) now uses the request's copy of program modules everywhere, as
+  the VM does: a closure read back from a `store.Store`, a module first
+  imported inside the request that imports an already-loaded module, and an
+  imported class constructor (including a subclass calling `parent()`) no
+  longer write the program's module variables or see values different from
+  the rest of the request.
+- An `import` or `from ... import` inside a function, method or block binds
+  its name only there. On the VM it no longer replaces a same-named top-level
+  function, class, enum or constant (a `func late()` whose body does
+  `import late;` failed with `"late" is not declared`), and on
+  `--disable-vm` a closure in such a body no longer picks up the same-named
+  top-level function instead of the module. `geblang check` no longer
+  reports a method missing from a class when a body import shadows the class
+  name.
+- On the VM, a field typed with an enum from its own module, such as
+  `list<Colour>`, `dict<Colour, int>`, `Colour[]` or `Box<Colour>`, accepts
+  matching values written from another module; it raised
+  `cannot assign list<Colour> to list<Colour> field`.
+- `xml.parseAs` reads back the dict fields `xml.stringify` writes, empty or
+  not, including dicts of scalars, enums, lists, dicts and classes, and lists
+  of dicts; it failed with `cannot assign string to dict<...> field`. An
+  untyped `any` or `dict` value with child elements reads as a dict.
+- `parseAs` in every format fills a `dict<string, C>` field whose class `C`
+  comes from another module with instances of that class, even when the
+  calling module declares a class with the same name.
+- Enum variants are dict keys and set members by value, including their
+  payloads: `[Role.Admin, Role.Admin] as set` has one member,
+  `set.contains(Role.Admin)` is `true`, and assigning `d[Role.Admin]` twice
+  keeps one key. This applies to set operations, dict lookups, `store.Store`
+  keys and list helpers such as `frequencies`, `difference` and `groupBy`.
+  The same enum reached through an alias or `from` import is one key; a
+  same-named enum from another module stays a separate key.
+- `parseAs` in every format hydrates classes and enums at any depth of a
+  field's declared type, such as `dict<string, list<Leaf>>`,
+  `dict<string, dict<string, Leaf>>`, `list<list<Color>>`, `list<?Leaf>` and
+  generic classes like `Box<Leaf>`; it failed with `cannot assign dict to ...`.
+  Names resolve in the module that declares the field, whether bare,
+  `from`-imported or alias-qualified.
+- Decimal fields round-trip through `yaml.stringify` / `toml.stringify` and
+  `parseAs`: the writers keep a decimal as quoted text so no digits are lost
+  to a float, and `parseAs` in every format reads a string in plain decimal
+  notation as a decimal wherever the declared type has one, at any depth. It
+  failed with `cannot assign string to decimal field`.
+- `toml.parse` and `toml.parseAs` return dict keys in document order; the
+  order varied from run to run. Tables created by dotted keys or `[a.b]`
+  headers take the position of their first key.
+- `toml.parse`, `toml.tryParse` and `toml.parseAs` read arrays of tables
+  (`[[name]]`), such as the ones `toml.stringify` writes for a list of dicts
+  or class instances; they failed with `unsupported native value`.
+- `json.stringify`, `json.write`, `yaml.stringify` and `toml.stringify` write a
+  set as an array, with its elements in a stable order; they raised
+  `does not support set`. `parseAs` in every format reads an array into a
+  `set<T>` field, converting elements to `T` (including enums and classes) at
+  any depth.
+- Lists, dicts, sets and `@immutable` instances used as dict keys or set
+  members no longer collide when their strings contain separator characters:
+  `[["a", "b"], ["a,sb"]] as set` has two members, at any nesting depth.
+  The same holds for `store.Store` keys, `groupBy` keys and dataframe
+  `groupBy` keys.
+- Classes that share a name but are declared in different modules no longer
+  mix: `@immutable` instances of each are separate dict keys and set members,
+  and `==` on the VM and `assertEquals` no longer treat their instances as
+  equal. The same class reached through an alias or `from` import is still one
+  class.
+- `difference`, `intersection`, `frequencies`, `mode`, `differenceBy` and
+  `intersectionBy` on lists match class instances by class and field values,
+  as `==` does; they matched every instance of a class, so
+  `[Box(1)].difference([Box(2)])` was empty. Lists and other values holding
+  same-named enums or classes from different modules no longer match each
+  other.
+- `difference`, `intersection`, `frequencies`, `mode`, `differenceBy` and
+  `intersectionBy` match elements exactly as `==` compares them: a class's
+  `__eq` (declared, inherited or an interface default, from any module) is
+  called, `1`, `1.0` and `1.0 as float` match, `NaN` matches nothing, and
+  cyclic values match when `==` says they are equal.
+- On the VM, a field whose type a module writes with a `from`-imported class
+  (`from shapes import Point;` then `Point origin;`, including renamed
+  imports, `list<Point>`, `dict<string, Point>`, `?Point` and static fields)
+  is checked against that class when code in another module writes the field.
+  It was resolved in the writing module, so a same-named class from that
+  module was accepted and the declared class rejected.
+- Writing a list, dict or set to a collection field declared in another
+  module, including an inherited field, reports the first offending element
+  on both backends, for example `cannot assign list to list<a.Role> field
+  SubBox.roles (element at index 0 is b.Role)`. The VM reported
+  `cannot assign list<b.Role> to list<a.Role> ...` without the element.
+- Storing a list, dict, enum value or `@immutable` instance that contains
+  itself as a dict key or set element raises `ValueError: cannot use a value
+  that contains itself as a dict key or set element` on both backends; it
+  overflowed the stack. Looking one up finds nothing.
+- Module values from `reflect.module` compare with `==` and key dicts and sets
+  by the module they name, on both backends: the same module reached through
+  `import m;`, `import m as alias;` or another module's import is one key.
+  On `--disable-vm` each import form was a separate key, and on both backends
+  `==` was `false` for two import forms of one module.
+- A `TypeError` for a value whose class or enum shares its name with the
+  declared type, but comes from another module, names both types with their
+  modules: `collect expects set<a.Role> return, got set<b.Role>` instead of
+  `expects set<Role> return, got set<Role>`. This covers returns, yields,
+  parameters (including the element named in a collection mismatch), field
+  writes on the class's own and inherited fields and typed variables, with
+  identical text on both backends. A name already written with its module
+  stays as written.
+- Explicit type arguments resolve where they are written. `lib.Box<Q>(q)`
+  binds `T` to the caller's `Q` even when `lib` imports a different class
+  named `Q`; the VM rejected the caller's `Q` and `--disable-vm` accepted any
+  class named `Q`. This covers constructors, generic functions, generic and
+  static generic methods, inherited generic classes, aliases, nested
+  arguments such as `list<Q>`, bindings forwarded through another generic and
+  inferred bindings, on both backends. Types written inside a generic
+  declaration still resolve in its own module, and mismatch messages name
+  both modules when the names collide, for example
+  `Holder expects Q for parameter 'item', got lib.Q`.
+- An inferred type parameter nested inside another generic type matches at
+  any depth. `func wrapList<T>(T x): Holder<list<T>>` called as
+  `wrapList(Q(1))` failed with `expects Holder<list<T>> return, got
+  Holder<list<Q>>` on both backends; returns, parameters, yields, fields,
+  methods, static methods, constructors and generic interfaces such as
+  `Source<list<T>>` are covered, in one module or across modules, and
+  `geblang check` no longer reports `takes expects Holder<T> for argument 2,
+  got Holder<Q>` for an inferred `T`. A different shape, such as a
+  `Holder<set<Q>>` where `Holder<list<T>>` is declared, is still rejected.
+- A list, dict or set stored in a field declared as a class type parameter
+  takes the element types the instance binds on the VM, as it did on
+  `--disable-vm`. After `any h = wrapList<Q>(Q(1))` (returning a
+  `Holder<list<Q>>`), `h.item.push(R(1))` raises `cannot push R to list<Q>`
+  on both backends; the VM accepted it. Nested collections, inherited
+  fields and classes from another module are covered.
+- `v instanceof T` with `T` bound to a class, interface or enum matches by
+  module identity on both backends, like every other `instanceof`: a
+  same-named class from another module no longer matches, while the bound
+  class reached through an alias or `from` import still does. A generic
+  declared in another module reads the binding as the caller wrote it, and
+  composite targets such as `list<T>`, `T[]`, `?T`, `T | int` and
+  `dict<string, T>` follow the same rule; the VM re-read a bound name in the
+  generic's own module, so `lib.isListT<Q>([lib.Q(1)])` was `true`.
+- A `geblang build` binary runs its entry module as the program, as
+  `geblang <file>` does, so types declared there read the same on every path:
+  `reflect.typeBindings`, `typeof`, `dump` and messages such as
+  `cannot cast H to Q` show `Q` where the built binary showed `app.Q`. A file
+  run as the program and the same file imported as a module now have separate
+  `.geblang-cache` entries, so neither can serve the other's compiled code.
+- `==` on a list, dict or instance that holds itself several times, such as a
+  list pushed into itself three times, finishes promptly on both backends; it
+  took time exponential in the nesting and appeared to hang. `assertEquals`,
+  `contains`, `indexOf` and the list set operations are covered too, and
+  comparing ordinary nested values is slightly faster.
+- Printing a list, dict, set or enum value that contains itself shows `[...]`,
+  `{...}` or `set{...}` where it repeats, identically on both backends. Before,
+  a self-reference printed `"<cycle>"` only after 30 levels of nesting, and
+  `dump` and the REPL never finished.
+- `instanceof` against a collection of classes (`list<C>`, `set<C>`,
+  `dict<K, C>`, `C[]`, and nullable, union or nested element types) compares
+  the classes by module identity on both backends. The class matches however
+  it is spelled (module alias, `from` import or type alias) and a same-named
+  class from another module does not. A `list<DQ>` built from
+  `from lib import Q as DQ` failed `instanceof list<lib.Q>`; an untagged
+  `[Q(1)]` of the local `Q` passed `instanceof list<DQ>` on `--disable-vm`
+  while the VM rejected it, and a list of `lib.Q` passed `instanceof list<Q>`
+  on both.
+- A local declared `list<T>`, `dict<K, T>`, `set<T>`, `T[]` or a nested
+  collection of `T` inside generic code takes the type `T` is bound to, on
+  both backends. In `wrap<Q>(q)`, `list<T> xs = [q]` now rejects a later
+  `xs.push(R())` with `cannot push R to list<Q>`, and assigning a list with
+  the wrong elements raises `type error: cannot assign list to list<T>
+  (list<Q>) (element at index 0 is R)`; both were accepted. Functions,
+  methods, static methods, constructors, closures, generators, loop
+  variables and generics from another module are covered.
+- Type errors for a field or a generator yield declared with a type
+  parameter name the bound type after the declared one, on both backends:
+  `cannot assign int to T (Q) field Pair.first` and
+  `gen expects T (Q) yield, got int`, where they read `T field` and
+  `T yield`. A same-named class from another module is shown with its
+  module. Parameter and return messages already named the bound type and are
+  unchanged.
+- Awaiting a cancelled task always raises `CancelledError`, as documented.
+  When the task's body caught the cancellation and returned, the await could
+  return that value instead.
+- The `stomp` / `activemq` messaging driver closes its socket when the
+  broker's reply to CONNECT is not a valid `CONNECTED` frame. The socket was
+  left open, and closing it at program exit could fail the program with a TLS
+  close error.
+- Closing a TLS connection the peer already reset (`net.close`,
+  `sockets.Socket.close`, WebSocket and SSH connections) no longer raises
+  `IOError` "failed to send closeNotify alert": the connection is released.
+  `net.close` also returns normally for a connection already closed through
+  its stream. Other close errors still raise.
+- Handles a program leaves open are closed best effort when it ends, on both
+  runtimes: a close that fails there, such as rolling back a transaction that
+  SQL already ended, no longer fails `--disable-vm` runs or the evaluator lane
+  of `geblang test`. The VM already ignored it.
+- A function registered by one async task and called from another, such as a
+  route handler added while requests are dispatched, no longer races on the
+  VM's call-depth bookkeeping.
 
 ## 1.48.0
 

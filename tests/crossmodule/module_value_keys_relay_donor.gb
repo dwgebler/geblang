@@ -1,0 +1,8 @@
+module module_value_keys_relay_donor;
+
+import reflect;
+import module_value_keys_target_donor as relayed;
+
+export func target(): any {
+    return reflect.module("relayed");
+}

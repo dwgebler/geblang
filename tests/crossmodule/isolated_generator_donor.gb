@@ -1,0 +1,40 @@
+module isolated_generator_donor;
+
+let seen = 0;
+
+export func count(int n): generator<int> {
+    let i = 0;
+    while (i < n) {
+        seen = seen + 1;
+        yield i + seen;
+        i = i + 1;
+    }
+}
+
+export func maker(): callable {
+    return func(int n): generator<int> {
+        let i = 0;
+        while (i < n) {
+            seen = seen + 10;
+            yield seen;
+            i = i + 1;
+        }
+    };
+}
+
+export class Bag {
+    func Bag() {}
+
+    func each(int n): generator<int> {
+        let i = 0;
+        while (i < n) {
+            seen = seen + 100;
+            yield seen;
+            i = i + 1;
+        }
+    }
+}
+
+export func seenCount(): int {
+    return seen;
+}

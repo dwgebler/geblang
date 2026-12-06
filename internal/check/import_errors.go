@@ -15,7 +15,7 @@ import (
 )
 
 // ImportErrors returns the parse and analysis errors of the source modules program imports at top level, transitively; compiled reports a module whose current source already compiled, which is skipped with its imports.
-func ImportErrors(program *ast.Program, opts Options, compiled func(path string) bool) []Diagnostic {
+func ImportErrors(program *ast.Program, opts Options, compiled func(path string, modulePaths []string) bool) []Diagnostic {
 	if opts.Resolver == nil {
 		return nil
 	}
@@ -41,7 +41,8 @@ func ImportErrors(program *ast.Program, opts Options, compiled func(path string)
 				continue
 			}
 			seen[key] = true
-			if compiled != nil && compiled(file) {
+			nested := modules.NewResolver(append([]string{filepath.Dir(file)}, resolver.ModulePaths...))
+			if compiled != nil && compiled(file, nested.ModulePaths) {
 				continue
 			}
 			entry, err := cache.entry(file)
@@ -52,7 +53,6 @@ func ImportErrors(program *ast.Program, opts Options, compiled func(path string)
 				diags = append(diags, ParseDiagnostics(displayPath(key), entry.parseErrors)...)
 				continue
 			}
-			nested := modules.NewResolver(append([]string{filepath.Dir(file)}, resolver.ModulePaths...))
 			diags = append(diags, importedModuleErrors(file, displayPath(key), nested, opts)...)
 			walk(entry.program, nested)
 		}

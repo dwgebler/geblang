@@ -129,8 +129,9 @@ class EnumMethodsTest extends test.Test {
 
     @test
     func unknownMethodErrors(): void {
+        any active = Status.Active;
         this.assertThrows(func(): void {
-            Status.Active.nope();
+            active.nope();
         });
     }
 

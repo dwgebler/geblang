@@ -685,7 +685,7 @@ export func cookieSessionStore(any keys, int ttl = 3600, string cookieName = "ge
 let sessionDriverOptions = {
     "file": ["directory"],
     "memory": ["maxSessions", "sweepIntervalSeconds"],
-    "redis": ["client", "address", "prefix"],
+    "redis": ["client", "address", "prefix", "tls", "timeoutMs"],
     "database": ["connection", "table", "install"],
     "cookie": ["keys", "maxBytes"],
 };
@@ -741,11 +741,19 @@ export func storeFromConfig(dict<string, any> config): SessionStore {
     }
     if (driver == "redis") {
         any client = config["client"] ?? null;
+        dict<string, any> connectOpts = {};
+        for (key in ["tls", "timeoutMs"]) {
+            if (config.contains(key)) {
+                connectOpts[key as string] = config[key as string];
+            }
+        }
         if (client == null) {
             if (!config.contains("address")) {
                 throw ValueError("session config: the redis driver requires 'client' or 'address'");
             }
-            client = redis.connect(configString(config, "address", ""));
+            client = redis.connect(configString(config, "address", ""), connectOpts);
+        } else if (!connectOpts.isEmpty()) {
+            throw ValueError("session config: 'tls' and 'timeoutMs' apply only with 'address', not 'client'");
         }
         return RedisSessionStore(client, configString(config, "prefix", "session:"), ttl, cookieName);
     }

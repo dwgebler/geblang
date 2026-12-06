@@ -2247,7 +2247,7 @@ func (c *Compiler) compileReflectCall(expr *ast.CallExpression, name string) err
 		c.chunk.Constants = append(c.chunk.Constants, runtime.String{Value: "reflect.module"})
 		c.emitAt(OpNativeCall, expr.Token.Line, expr.Token.Column, nameIndex, 1)
 		return nil
-	case "method", "staticMethod", "getField", "setField":
+	case "method", "staticMethod", "getField", "setField", "resolveClass", "typeParameters", "parentType", "resolveEnum", "enumCases", "enumBacking":
 		for _, arg := range expr.Arguments {
 			if err := c.compileExpression(arg.Value); err != nil {
 				return err
@@ -2771,7 +2771,11 @@ func (c *Compiler) nativeModuleWriteError(left ast.Expression) error {
 	}
 	if members, ok := c.nativeSymbols[canonical]; ok && len(members) > 0 {
 		if _, exists := members[selector.Name.Value]; !exists {
-			return fmt.Errorf("line %d:%d: %s has no exported member %s", selector.Name.Token.Line, selector.Name.Token.Column, canonical, selector.Name.Value)
+			note := ""
+			if c.moduleNote != nil {
+				note = c.moduleNote(canonical)
+			}
+			return fmt.Errorf("line %d:%d: %s has no exported member %s%s", selector.Name.Token.Line, selector.Name.Token.Column, canonical, selector.Name.Value, note)
 		}
 	}
 	return fmt.Errorf("line %d:%d: '%s' is a module, not a value; reference its members as '%s.<name>' or alias the import with 'import %s as <name>'", object.Token.Line, object.Token.Column, object.Value, object.Value, object.Value)

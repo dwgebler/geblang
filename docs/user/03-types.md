@@ -373,6 +373,8 @@ of the declared branches; the caller can narrow with `instanceof` /
 suffices.
 
 ```gb
+class NotFoundError extends Error {}
+
 func lookup(string key): User | NotFoundError {
     let row = db.findByKey(key);
     if (row == null) {
@@ -713,6 +715,11 @@ classes), and `reflect.location(SomeClass)` reports the declaring module. When
 two modules declare same-named classes, use `instanceof` (or a class-value
 comparison) rather than `typeof` to distinguish them.
 
+A `TypeError` that rejects a value whose class or enum shares its name with the
+declared type names both with their modules, so the two sides never read the
+same: `collect expects set<a.Role> return, got set<b.Role>`. This applies to
+returns, yields, parameters, field writes and typed variables.
+
 `v instanceof any` is true for every value, including `null`. A nullable
 target `?T` is true when `v` is `null` or when `v instanceof T` is true, for
 every kind of `T`: primitives, classes, interfaces, enums, generic types such as
@@ -877,6 +884,14 @@ xs instanceof list<int | string>;                   # true
 
 `dict<K,V>` exposes the tag as `{"K": "...", "V": "..."}`;
 `set<T>` exposes `{"T": "..."}`.
+
+Class, interface and enum element types compare by module identity, tagged
+or not. After `from shapes import Point as P`, a `list<P>` satisfies
+`instanceof list<shapes.Point>` and `instanceof list<P>`, but not
+`instanceof list<Point>` when the current module declares its own `Point`. An
+untagged list passes when every element is an instance of the named class
+(subclasses included); a tagged list passes when its tag names the same
+class. Nested, nullable and union element types follow the same rule.
 
 Type annotations on parameters using generic collections are enforced at typed
 function/method call boundaries and typed declaration boundaries:
@@ -1317,6 +1332,16 @@ the value's type against T at runtime. T is bound from the explicit
 `<int>` / `<string>` at the call site, and `instanceof T` consults that
 binding inside the body.
 
+When `T` is bound to a class, interface or enum, `instanceof T` is
+module-exact like any other `instanceof`: it matches the declaration the
+binding names (and its subclasses or implementers), however that declaration
+was reached at the call site (directly, through an import alias, a `from`
+import or a type alias), but not a same-named type from another module. A
+generic declared in another module reads the binding as the caller wrote it,
+so `lib.isT<Point>(p)` tests against the caller's `Point` even when `lib`
+declares its own `Point`. The same holds for a bound `T` inside a composite
+target such as `list<T>`, `T[]`, `?T`, `T | int` or `dict<string, T>`.
+
 Declaring the parameter as `T value` instead makes it a constraint: a mismatched
 argument is rejected before the body runs. For example, an `int` binding rejects
 a string with `TypeError`, reporting `expects int for parameter 'value'` rather
@@ -1353,6 +1378,12 @@ reflect.typeBindings(make(42));        # {"A": "int", "B": "int"}
 > type error (T is int; the string argument doesn't satisfy T). When you
 > want a function that accepts any value but tests its type, use `any` on
 > the parameter as `assertIs` does above.
+
+A type argument names the type as the call site sees it. `lib.Box<Point>(p)`
+binds `T` to the caller's `Point`, even when `lib` imports a different class
+called `Point`; types written inside `Box` itself keep resolving in `lib`.
+`reflect.typeBindings` reports a bound class with its module, unless it is
+declared in the program's entry file.
 
 Type bindings flow through call chains. When you call a method on a generic
 class instance, the method sees the concrete binding that was established when
@@ -1560,6 +1591,16 @@ possible from the constructor arguments:
 let empty = Box<int>();   # T cannot be inferred from an empty constructor
 ```
 
+An inferred type parameter can sit at any depth inside another generic type.
+In `func wrapList<T>(T x): Box<list<T>>`, the call `wrapList(p)` returns a
+`Box<list<Point>>` and the return check accepts it; the same holds for
+parameters (`func takes<T>(T x, Box<list<T>> b)`), generator yields, fields,
+methods, static methods and constructors, in the same module or another one.
+An inferred parameter matches whatever the value binds in its place, so only
+the surrounding shape is checked: a `Box<set<Point>>` is still rejected
+where `Box<list<T>>` is declared. An explicit type argument
+(`wrapList<Point>(p)`) checks the full type.
+
 ### Invariance
 
 User-defined generic class types are **invariant** in their type parameters.
@@ -1754,6 +1795,25 @@ row.push("x");         # TypeError: cannot push string to list<int>
 
 Inner collections keep their tags too: a row read back out of `grid` (even
 into an `any`) still rejects a `string` push.
+
+A field declared as a class type parameter tags a collection with the type
+the instance binds. In `class Box<T> { T item; }`, a `Box<list<Point>>` (or
+one built inside generic code as `Box<list<T>>` with `T` bound to `Point`)
+stores its list as a `list<Point>`, so a later `box.item.push(other)` is
+checked against `Point`. This holds for dicts, sets and nested collections,
+for inherited fields and for classes declared in another module.
+
+A local variable declared with a collection type that mentions a type
+parameter (`list<T>`, `dict<string, T>`, `set<T>`, `T[]`, `list<list<T>>`)
+is checked against, and tagged with, the type `T` is bound to when it is
+assigned. Inside `func wrap<T>(T x)` called as `wrap<Point>(p)`, the local
+`list<T> xs = [x]` becomes a `list<Point>`, so a later `xs.push(other)`
+raises `cannot push Other to list<Point>`, and assigning a list holding an
+`Other` raises `type error: cannot assign list to list<T> (list<Point>)
+(element at index 0 is Other)`. This applies in functions, methods, static
+methods, constructors, closures, generators and loop variables, and when
+the generic is declared in another module. A type parameter with no binding
+(one that cannot be inferred) leaves the local unchecked.
 
 `instanceof` honours nullable element types: a `list<?int>` satisfies
 `instanceof list<?int>` but not `instanceof list<int>`, while a `list<int>`

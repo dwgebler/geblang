@@ -104,8 +104,9 @@ class AliasExtendsTest extends test.Test {
 
     @test
     func genericAliasBindsTheParentTypeArguments(): void {
+        any s = "s";
         this.assertThrows(func(): void {
-            E(1).put("s");
+            E(1).put(s);
         });
     }
 }

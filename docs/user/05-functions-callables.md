@@ -242,6 +242,9 @@ deeply nested values reached through it. Use it to document and enforce that a
 function only reads its argument. (For a deep guarantee, pass
 `freeze.deep(x)`.)
 
+The copy keeps everything but writability: a `const` error object can still be
+thrown, and a generic instance keeps its type arguments.
+
 ## Variadic Parameters And Spread
 
 A variadic parameter collects trailing arguments into a list inside
@@ -367,6 +370,18 @@ enum take dict spread like any other Geblang method.
 [0].push(...[3]);                             # [0, 3]
 [0].push(...{"value": 3});                    # error - spread argument must be a list
 "7".padStart(...[3], pad: "0");               # error - named arguments with a spread
+```
+
+`geblang check` checks the variadic tail of a call to a function or method
+it can resolve: each trailing argument, a named variadic argument, and a list
+spread that falls entirely within the tail must fit the element type. A
+spread of `list<any>`, or one that also fills fixed parameters, is checked at
+run time.
+
+```gb
+sum(1, "2");                                  # error - sum expects int for parameter 'values', got string
+let words = ["a"];
+sum(...words);                                # error - the same, reported by check
 ```
 
 ## Pipe Operator

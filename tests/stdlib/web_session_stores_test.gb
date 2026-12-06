@@ -4,12 +4,15 @@
  * expires by TTL, sweeps and evicts the oldest session at its cap.
  * CookieSessionStore encrypts the session into its cookie, rejects tampered,
  * expired and foreign-key cookies, rotates keys and refuses oversized data.
- * storeFromConfig builds every driver and rejects bad options.
+ * storeFromConfig builds every driver and rejects bad options; the redis
+ * driver's address-based connection takes tls and timeoutMs.
  */
 import test;
 import io;
 import db;
 import time;
+import http;
+import redis;
 import web.session as session;
 
 func cookieValue(dict<string, any> response, string name = "geb_sid"): string {
@@ -260,5 +263,33 @@ class SessionStoreContractTest extends test.Test {
         this.assertContains(errorMessage(func(): void { session.storeFromConfig({"driver": "memory", "ttl": "60"}); }), "'ttl' must be an integer");
         this.assertContains(errorMessage(func(): void { session.storeFromConfig({"driver": "memory", "ttl": 0}); }), "ttl");
         this.assertContains(errorMessage(func(): void { session.storeFromConfig({"driver": "database", "connection": db.Connection("sqlite", ":memory:"), "table": "x; drop"}); }), "plain SQL identifier");
+        let fake = session.memorySessionStore();
+        this.assertContains(errorMessage(func(): void { session.storeFromConfig({"driver": "redis", "client": fake, "tls": true}); }), "'tls' and 'timeoutMs' apply only with 'address'");
+        this.assertContains(errorMessage(func(): void { session.storeFromConfig({"driver": "redis", "address": "127.0.0.1:1", "tls": "yes"}); }), "tls must be bool or dict");
+        this.assertContains(errorMessage(func(): void { session.storeFromConfig({"driver": "redis", "address": "127.0.0.1:1", "timeoutMs": -1}); }), "timeoutMs must be a non-negative int");
+    }
+
+    @tag("integration")
+    @test
+    func redisDriverConnectsOverTls(): void {
+        let server = http.listen("127.0.0.1:0", func(dict<string, any> request): dict<string, any> {
+            return {"status": 200, "body": "ok"};
+        }, {"tls": {"selfSigned": true}});
+        defer http.close(server);
+        let store = session.storeFromConfig({
+            "driver": "redis", "address": http.serverAddr(server), "timeoutMs": 2000,
+            "tls": {"caCerts": http.serverCert(server)},
+        }) as session.RedisSessionStore;
+        let client = store.client as redis.Client;
+        this.assertEquals(2000, client.timeoutMs);
+        this.assertTrue((client.command(["PING"]) as string).contains("400"));
+        client.close();
+        string caught = "";
+        try {
+            session.storeFromConfig({"driver": "redis", "address": http.serverAddr(server), "tls": true});
+        } catch (TlsError e) {
+            caught = "TlsError";
+        }
+        this.assertEquals("TlsError", caught);
     }
 }

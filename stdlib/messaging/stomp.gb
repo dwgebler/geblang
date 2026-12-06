@@ -119,7 +119,7 @@ export class StompQueue implements contract.MessageQueue, contract.ManagedMessag
  *
  * Required: host, port, destination (e.g. "/queue/orders").
  * Optional: login, passcode, virtualHost (default "/"),
- *   ackMode (default "client-individual").
+ *   ackMode (default "client-individual"), tls (true or a sockets.dial tls dict).
  */
 export func connect(dict<string, any> opts): StompQueue {
     if (opts.contains("host") == false) {
@@ -139,7 +139,11 @@ export func connect(dict<string, any> opts): StompQueue {
     string vhost = opts.contains("virtualHost") ? (opts["virtualHost"] as string) : "/";
     string ackMode = opts.contains("ackMode") ? (opts["ackMode"] as string) : "client-individual";
 
-    let sock = sockets.dial(host, port, {});
+    dict<string, any> dialOpts = {};
+    if (opts.contains("tls")) {
+        dialOpts["tls"] = opts["tls"];
+    }
+    let sock = sockets.dial(host, port, dialOpts);
     /* STOMP CONNECT frame. STOMP 1.2 mandates accept-version and
      * host headers. */
     string connectFrame = "CONNECT\n" +
@@ -152,18 +156,21 @@ export func connect(dict<string, any> opts): StompQueue {
         connectFrame = connectFrame + "passcode:" + passcode + "\n";
     }
     connectFrame = connectFrame + "\n";
-    sock.write(connectFrame);
-    sock.write(bytes.toString(bytes.fromHex("00")));
-
-    let reply = readFrame(sock);
-    if (reply == null) {
-        sock.close();
-        throw RuntimeError("stomp.connect: broker closed connection before CONNECTED");
-    }
-    let r = reply as dict<string, any>;
-    if ((r["command"] as string) != "CONNECTED") {
-        sock.close();
-        throw RuntimeError("stomp.connect: unexpected reply " + (r["command"] as string));
+    try {
+        sock.write(connectFrame);
+        sock.write(bytes.toString(bytes.fromHex("00")));
+        let reply = readFrame(sock);
+        if (reply == null) {
+            throw RuntimeError("stomp.connect: broker closed connection before CONNECTED");
+        }
+        let r = reply as dict<string, any>;
+        if ((r["command"] as string) != "CONNECTED") {
+            throw RuntimeError("stomp.connect: unexpected reply " + (r["command"] as string));
+        }
+    } catch (Error e) {
+        /* The handshake error is the one worth reporting, not a close failure on a dead peer. */
+        try { sock.close(); } catch { }
+        throw e;
     }
 
     string subId = "sub-1";

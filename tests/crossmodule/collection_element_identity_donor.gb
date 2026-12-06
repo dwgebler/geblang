@@ -1,0 +1,22 @@
+module collection_element_identity_donor;
+
+export class Q {
+    int v;
+
+    func Q(int v) {
+        this.v = v;
+    }
+}
+
+export func isListQ(any v): bool {
+    return v instanceof list<Q>;
+}
+
+export func isListT<T>(any v): bool {
+    return v instanceof list<T>;
+}
+
+export func taggedQs(): list<Q> {
+    list<Q> out = [Q(1)];
+    return out;
+}

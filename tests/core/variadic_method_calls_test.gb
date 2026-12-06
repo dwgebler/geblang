@@ -1,0 +1,67 @@
+/**
+ * @title Variadic method calls
+ * @summary Variadic methods accept tails, spreads and a named variadic
+ *          argument, and reject a tail element of the wrong type at run time
+ *          as `geblang check` does statically.
+ */
+import test;
+
+interface Tagger {
+    func tags(string label, int ...xs): string {
+        return "${label}${xs}";
+    }
+}
+
+class Tally implements Tagger {
+    func add(string label, int ...xs): string {
+        return "${label}${xs}";
+    }
+
+    func pick(int a): string {
+        return "one";
+    }
+
+    func pick(string label, int ...xs): string {
+        return "many";
+    }
+}
+
+class SubTally extends Tally {}
+
+class VariadicMethodCallsTest extends test.Test {
+    @test
+    func tailsSpreadsAndNames(): void {
+        list<any> anys = [1, 2];
+        list<int> ints = [3];
+        list<string> words = ["w"];
+        this.assertEquals("a[]", Tally().add("a"));
+        this.assertEquals("a[1, 2]", Tally().add("a", 1, 2));
+        this.assertEquals("a[1, 2]", Tally().add("a", ...anys));
+        this.assertEquals("a[3]", SubTally().add("a", ...ints));
+        this.assertEquals("w[]", Tally().add(...words));
+        this.assertEquals("a[4]", Tally().add("a", xs: 4));
+        this.assertEquals("t[5]", SubTally().tags("t", 5));
+    }
+
+    @test
+    func overloadsSelectByTail(): void {
+        this.assertEquals("one", Tally().pick(1));
+        this.assertEquals("many", Tally().pick("a", 1, 2));
+    }
+
+    @test
+    func wrongTailElementsAreRejected(): void {
+        any tally = Tally();
+        any word = "x";
+        list<any> words = ["w"];
+        this.assertThrows(func(): void {
+            tally.add("a", 1, word);
+        });
+        this.assertThrows(func(): void {
+            tally.add("a", ...words);
+        });
+        this.assertThrows(func(): void {
+            tally.pick("a", 1, word);
+        });
+    }
+}

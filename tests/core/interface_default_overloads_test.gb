@@ -1,0 +1,107 @@
+/**
+ * @title Overloaded interface default methods
+ * @summary An interface may declare several default overloads of one name;
+ *          implementing classes, subclasses, enums and classes reaching the
+ *          interface twice through two parents all inherit the whole set, and
+ *          each call selects an overload by its arguments.
+ */
+import test;
+
+interface Fancy {
+    func pick(int a): string {
+        return "int ${a}";
+    }
+
+    func pick(string a): string {
+        return "str ${a}";
+    }
+}
+
+interface Left extends Fancy {}
+
+interface Right extends Fancy {}
+
+class Deco implements Fancy {}
+
+class Sub extends Deco {}
+
+class Diamond implements Left, Right {}
+
+class Own implements Fancy {
+    func pick(int a): string {
+        return "own ${a}";
+    }
+}
+
+enum Mode implements Fancy {
+    On;
+}
+
+enum Hue {
+    Red;
+
+    func pick(int a): string {
+        return "hue int ${a}";
+    }
+
+    func pick(string a): string {
+        return "hue str ${a}";
+    }
+}
+
+class InterfaceDefaultOverloadsTest extends test.Test {
+    func noMatch(func f, string message): void {
+        string got = "";
+        try {
+            f();
+        } catch (RuntimeError e) {
+            got = e.message;
+        }
+        this.assertEquals(message, got);
+    }
+
+    @test
+    func classesInheritEveryOverload(): void {
+        Fancy f = Sub();
+        this.assertEquals("int 1", Deco().pick(1));
+        this.assertEquals("str a", Deco().pick("a"));
+        this.assertEquals("int 2", Sub().pick(2));
+        this.assertEquals("str b", Sub().pick(a: "b"));
+        this.assertEquals("str c", f.pick("c"));
+    }
+
+    @test
+    func sameInterfaceThroughTwoParentsIsNotAConflict(): void {
+        this.assertEquals("int 3", Diamond().pick(3));
+        this.assertEquals("str d", Diamond().pick("d"));
+    }
+
+    @test
+    func aClassMethodReplacesTheWholeSet(): void {
+        this.assertEquals("own 4", Own().pick(4));
+    }
+
+    @test
+    func enumsInheritEveryOverload(): void {
+        this.assertEquals("int 5", Mode.On.pick(5));
+        this.assertEquals("str e", Mode.On.pick(a: "e"));
+        this.assertEquals("hue str f", Hue.Red.pick(a: "f"));
+    }
+
+    @test
+    func methodValuesSelectPerCall(): void {
+        func held = Sub().pick;
+        func shade = Mode.On.pick;
+        this.assertEquals("str g", held("g"));
+        this.assertEquals("int 6", shade(6));
+        this.assertEquals("str h", shade("h"));
+    }
+
+    @test
+    func noOverloadMatches(): void {
+        any bad = true;
+        this.noMatch(func(): any { return Sub().pick(bad); }, "no matching overload for Sub.pick");
+        this.noMatch(func(): any { return Mode.On.pick(a: bad); }, "no matching overload for Mode.pick");
+        this.noMatch(func(): any { return Hue.Red.pick(a: bad); }, "no matching overload for Hue.pick");
+    }
+}

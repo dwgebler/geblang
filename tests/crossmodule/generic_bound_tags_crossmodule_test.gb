@@ -1,0 +1,55 @@
+/**
+ * @title Generic fields in another module tag collections with the bound type
+ * @summary A collection stored in a generic field declared in another
+ * module, own or inherited, takes the caller's bound element type, so a
+ * same-named class from the declaring module is rejected afterwards.
+ */
+import test;
+import generic_bound_tags_donor as donor;
+
+class Q {
+    int v;
+
+    func Q(int v) {
+        this.v = v;
+    }
+}
+
+class LocalHolder<T> extends donor.Holder<T> {
+    func LocalHolder(T item) {
+        parent(item);
+    }
+}
+
+class GenericBoundTagsCrossmoduleTest extends test.Test {
+    func message(any action): string {
+        try {
+            action();
+        } catch (TypeError e) {
+            return e.message;
+        }
+        return "accepted";
+    }
+
+    @test
+    func callerBindingTagsDonorCollections(): void {
+        any l = donor.wrapList<Q>(Q(1));
+        any d = donor.wrapDict<Q>(Q(1));
+        any s = donor.wrapSet<Q>(Q(1));
+        any direct = donor.Holder<list<Q>>([Q(1)]);
+        any local = LocalHolder<list<Q>>([Q(1)]);
+        this.assertEquals("cannot push generic_bound_tags_donor.Q to list<Q>", this.message(func(): void { l.item.push(donor.Q(1)); }));
+        this.assertEquals("cannot assign generic_bound_tags_donor.Q to dict<string, Q>", this.message(func(): void { d.item["b"] = donor.Q(1); }));
+        this.assertEquals("cannot add generic_bound_tags_donor.Q to set<Q>", this.message(func(): void { s.item.add(donor.Q(1)); }));
+        this.assertEquals("cannot push generic_bound_tags_donor.Q to list<Q>", this.message(func(): void { direct.item.push(donor.Q(1)); }));
+        this.assertEquals("cannot push generic_bound_tags_donor.Q to list<Q>", this.message(func(): void { local.item.push(donor.Q(1)); }));
+        l.item.push(Q(2));
+        this.assertEquals(2, l.item.length());
+    }
+
+    @test
+    func donorBindingTagsDonorCollections(): void {
+        any l = donor.wrapList<donor.Q>(donor.Q(1));
+        this.assertEquals("cannot push Q to list<generic_bound_tags_donor.Q>", this.message(func(): void { l.item.push(Q(1)); }));
+    }
+}

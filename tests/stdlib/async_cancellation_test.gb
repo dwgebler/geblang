@@ -87,6 +87,28 @@ class AsyncCancellationTest extends test.Test {
     }
 
     @test
+    func awaitersSeeCancelledErrorEvenWhenTheBodyCatchesIt(): void {
+        for (i in 0..<200) {
+            let started = this.signal();
+            let exited = this.signal();
+            let job = async.run(func(): string {
+                defer exited.done();
+                try {
+                    started.done();
+                    await async.sleep(10000);
+                    return "finished";
+                } catch (CancelledError e) {
+                    return "caught";
+                }
+            });
+            started.wait();
+            job.cancel();
+            this.assertThrowsOf(func(): void { await job; }, "CancelledError", "task cancelled");
+            exited.wait();
+        }
+    }
+
+    @test
     func childTasksKeepRunning(): void {
         let events = this.flags();
         let started = this.signal();

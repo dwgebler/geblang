@@ -17,10 +17,10 @@ export func listenTcp(string address): Task<any> {
     });
 }
 
-## Opens a TCP connection asynchronously.
-export func connectTcp(string address): Task<any> {
+## Opens a TCP connection asynchronously. opts as net.connectTcp: tls (true or a TLS dict) and timeoutMs.
+export func connectTcp(string address, dict<string, any> opts = {}): Task<any> {
     return async.run(func(): any {
-        return net.connectTcp(address);
+        return net.connectTcp(address, opts);
     });
 }
 

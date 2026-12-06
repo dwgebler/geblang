@@ -1,0 +1,19 @@
+module same_named_messages_owner_donor;
+
+from same_named_keys_donor import Box, Role;
+
+export class Holder {
+    Box box = Box(1);
+}
+
+export class SubHolder extends Holder {
+}
+
+export func give(any v): Box {
+    return v;
+}
+
+export func giveAll(any v): set<Role> {
+    set<any> s = {v};
+    return s;
+}

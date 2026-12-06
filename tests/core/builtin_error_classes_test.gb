@@ -1,0 +1,23 @@
+/**
+ * @title Built-in error classes
+ * @summary Exactly the documented built-in error classes resolve as built-in;
+ * names such as DatabaseError are not built in and must be declared.
+ */
+import test;
+import reflect;
+
+class BuiltinErrorClassesTest extends test.Test {
+    @test
+    func documentedClassesAreBuiltin(): void {
+        for (name in ["Error", "RuntimeError", "TypeError", "ValueError", "IOError", "ParseError", "MatchError", "ImmutableError", "PermissionError", "AssertionError", "FatalError", "TimeoutError", "TlsError", "CancelledError", "MissingFieldError"]) {
+            this.assertEquals("${name} true", "${name} ${reflect.isBuiltin(reflect.class(name))}");
+        }
+    }
+
+    @test
+    func undeclaredNamesAreNotBuiltin(): void {
+        for (name in ["DatabaseError", "NetworkError", "NotFoundError"]) {
+            this.assertEquals("${name} null", "${name} ${reflect.class(name)}");
+        }
+    }
+}

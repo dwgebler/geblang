@@ -1,0 +1,9 @@
+/**
+ * @category Tests
+ * @summary geblang check MUST flag a call with the wrong argument count
+ *          through a method value of a class from another module.
+ */
+import donors.method_value_donor as donor;
+
+let go = donor.Remote().go;
+go(1);

@@ -1,6 +1,7 @@
 package evaluator
 
 import (
+	"fmt"
 	"strings"
 
 	"geblang/internal/ast"
@@ -78,6 +79,7 @@ func (e *Evaluator) evalEnumNamedMethodCall(variant runtime.EnumVariant, name st
 		e.currentLine = call.Token.Line
 	}
 	var firstErr error
+	overloaded := len(methods) > 1
 	for _, method := range methods {
 		args, _, err := bindEvaluatedFunctionCallArgumentsErr(method, provided)
 		if err != nil {
@@ -86,9 +88,25 @@ func (e *Evaluator) evalEnumNamedMethodCall(variant runtime.EnumVariant, name st
 			}
 			continue
 		}
+		if overloaded && !functionArgumentsMatch(withEnumDefaultBindings(method, variant), args) {
+			continue
+		}
 		return e.applyEnumMethod(method, args, variant)
 	}
+	if overloaded {
+		return nil, fmt.Errorf("no matching overload for %s.%s", variant.Enum.Name, methods[0].Name)
+	}
 	return nil, firstErr
+}
+
+// enumDunder calls the enum's own or inherited method name on variant with no arguments; handled is false when the enum has none.
+func (e *Evaluator) enumDunder(variant runtime.EnumVariant, name string) (runtime.Value, bool, error) {
+	method, ok := e.lookupEnumMethod(variant.Enum, name)
+	if !ok {
+		return nil, false, nil
+	}
+	result, err := e.applyEnumMethod(method, nil, variant)
+	return result, true, err
 }
 
 // enumMethodValue is the value of variant.name; an overloaded name dispatches each call like a direct call.

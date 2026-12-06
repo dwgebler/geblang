@@ -1,0 +1,62 @@
+/**
+ * @title reflect.typeParameters
+ * @summary Lists the declared type-parameter names of a class, interface or
+ * instance's class in declared order, across modules and import aliases.
+ */
+import reflect;
+import test;
+import reflect_generic_enum.types as g;
+import reflect_generic_enum.base as base;
+import reflect_generic_enum.child as child;
+from reflect_generic_enum.types import Pair as Duo;
+
+class Triple<A, B, C> {}
+
+class Sub<Z> extends g.Pair<Z, int> {}
+
+interface Repo<E, I> extends g.Store<E, I> {}
+
+enum Color {
+    Red
+}
+
+class ReflectTypeParametersTest extends test.Test {
+    @test
+    func declaredOrderIsKept(): void {
+        this.assertEquals(["V", "K"], reflect.typeParameters(g.Pair));
+        this.assertEquals(["A", "B", "C"], reflect.typeParameters(Triple));
+    }
+
+    @test
+    func importAliasesAndInstancesAnswerForTheClass(): void {
+        this.assertEquals(["V", "K"], reflect.typeParameters(Duo));
+        this.assertEquals(["V", "K"], reflect.typeParameters(g.Pair<int, string>()));
+        this.assertEquals(["A", "B", "C"], reflect.typeParameters(Triple<int, int, int>()));
+    }
+
+    @test
+    func interfacesReportTheirParameters(): void {
+        this.assertEquals(["T", "ID"], reflect.typeParameters(g.Store));
+        this.assertEquals(["E", "I"], reflect.typeParameters(Repo));
+    }
+
+    @test
+    func subclassesReportOnlyTheirOwnParameters(): void {
+        this.assertEquals(["Z"], reflect.typeParameters(Sub));
+        this.assertEquals(["T"], reflect.typeParameters(base.Page));
+        this.assertEquals([], reflect.typeParameters(base.Listing));
+        this.assertEquals([], reflect.typeParameters(child.Final));
+    }
+
+    @test
+    func nonGenericClassesGiveEmptyList(): void {
+        this.assertEquals([], reflect.typeParameters(g.Plain));
+        this.assertEquals([], reflect.typeParameters(RuntimeError));
+    }
+
+    @test
+    func otherValuesRaise(): void {
+        this.assertThrows(func(): any { return reflect.typeParameters(Color); }, "expects class or interface, got Color");
+        this.assertThrows(func(): any { return reflect.typeParameters(5); }, "got int");
+    }
+}

@@ -106,7 +106,7 @@ func TestNewCStringTerminatesProperly(t *testing.T) {
 	}
 	defer Free(ptr)
 	// Manual peek at the four bytes: 'a', 'b', 'c', 0.
-	got := unsafe.Slice((*byte)(unsafe.Pointer(ptr)), 4)
+	got := unsafe.Slice((*byte)(ForeignPointer(ptr)), 4)
 	want := []byte{'a', 'b', 'c', 0}
 	if !bytes.Equal(got, want) {
 		t.Errorf("layout: got %v, want %v", got, want)

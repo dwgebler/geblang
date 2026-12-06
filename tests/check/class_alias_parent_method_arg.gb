@@ -1,0 +1,16 @@
+/**
+ * @category Tests
+ * @summary geblang check MUST flag a wrong-typed argument to a method
+ *          inherited from a parent named through a type alias.
+ */
+class Box<T> {
+    func put(T v): string {
+        return "put";
+    }
+}
+
+type IntBox = Box<int>;
+
+class Ints extends IntBox {}
+
+Ints().put("s");

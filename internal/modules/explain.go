@@ -91,7 +91,11 @@ func (r *Resolver) walkCandidates(canonical string, visit func(Candidate) bool) 
 		}
 		return nil
 	}
-	for _, root := range r.searchPaths() {
+	return r.walkProjectCandidates(canonical, base, r.searchPaths(), try)
+}
+
+func (r *Resolver) walkProjectCandidates(canonical, base string, searchPaths []string, try func(base, relative, origin, manifest string) bool) error {
+	for _, root := range searchPaths {
 		for _, relative := range []string{base + ".gb", filepath.Join(base, "init.gb")} {
 			if try(root, relative, "search path", "") {
 				return nil
@@ -117,4 +121,72 @@ func (r *Resolver) walkCandidates(canonical string, visit func(Candidate) bool) 
 		}
 	}
 	return nil
+}
+
+// ShadowedSource returns the project source file that would provide canonical were its name not reserved for a built-in, or "".
+func (r *Resolver) ShadowedSource(canonical string) string {
+	if strings.HasPrefix(canonical, ReservedNamespace+".") || !r.IsReservedModuleName(canonical) {
+		return ""
+	}
+	var found string
+	try := func(base, relative, _, _ string) bool {
+		path := filepath.Clean(filepath.Join(base, relative))
+		if info, err := os.Stat(path); err == nil && !info.IsDir() {
+			found = path
+			return true
+		}
+		return false
+	}
+	paths := append([]string(nil), r.ModulePaths...)
+	if env := os.Getenv("GEBLANG_PATH"); env != "" {
+		paths = append(paths, filepath.SplitList(env)...)
+	}
+	if err := r.walkProjectCandidates(canonical, filepath.Join(strings.Split(canonical, ".")...), cleanExistingSearchPaths(paths), try); err != nil {
+		return ""
+	}
+	if found == "" || r.underStdlib(found) {
+		return ""
+	}
+	return found
+}
+
+// ShadowNote is the error suffix naming the file ShadowedSource finds; it probes the filesystem, so call it only on error paths.
+func (r *Resolver) ShadowNote(canonical string) string {
+	path := r.ShadowedSource(canonical)
+	if path == "" {
+		return ""
+	}
+	return fmt.Sprintf(" (%s is shadowed by the built-in %s module; rename it)", displayPath(path), topComponent(canonical))
+}
+
+func (r *Resolver) underStdlib(path string) bool {
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		return false
+	}
+	for _, root := range r.StdlibPaths {
+		rootAbs, err := filepath.Abs(root)
+		if err != nil {
+			continue
+		}
+		if rel, err := filepath.Rel(rootAbs, abs); err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+			return true
+		}
+	}
+	return false
+}
+
+func displayPath(path string) string {
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		return path
+	}
+	wd, err := os.Getwd()
+	if err != nil {
+		return abs
+	}
+	if rel, err := filepath.Rel(wd, abs); err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return rel
+	}
+	return abs
 }

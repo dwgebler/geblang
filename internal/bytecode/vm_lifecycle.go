@@ -45,25 +45,27 @@ func newVMWithCapacities(chunk Chunk, stdout io.Writer, caps vmCapacities) *VM {
 		// Shared-meta path: reuse the memoised functions, class index, and type-assert specs.
 		meta.prepare(chunk)
 		chunk.Functions = meta.preparedFunctions
-		vm := &VM{chunk: chunk, stdout: stdout, globals: make([]runtime.VMValue, globalSize), dirtyGlobals: make([]bool, globalSize), localsStack: make([]runtime.VMValue, 0, localsCap), stack: initialStack, maxCallDepth: DefaultMaxCallDepth, frames: make([]callFrame, 0, caps.frames), defers: initialDefers, classIndex: meta.classIndex, natives: native.NewBuiltinRegistry(), nativeCache: make([]native.Function, len(chunk.Constants)), decoratedFuncs: map[int64]runtime.Value{}, decoratedClasses: map[int64]runtime.Value{}, rawFunctionCalls: map[int64]bool{}, methodReceiverFuncs: map[int64]bool{}, interfaceFallbacks: map[int64]map[string]crossModuleDefault{}, interfaceExtraFields: map[int64][]extraField{}, typeSpecCache: map[string]vmTypeSpec{}, runInlineExitDepth: -1}
+		vm := &VM{chunk: chunk, stdout: stdout, globals: make([]runtime.VMValue, globalSize), dirtyGlobals: make([]bool, globalSize), localsStack: make([]runtime.VMValue, 0, localsCap), stack: initialStack, frames: make([]callFrame, 0, caps.frames), defers: initialDefers, classIndex: meta.classIndex, natives: native.NewBuiltinRegistry(), nativeCache: make([]native.Function, len(chunk.Constants)), decoratedFuncs: map[int64]runtime.Value{}, decoratedClasses: map[int64]runtime.Value{}, rawFunctionCalls: map[int64]bool{}, methodReceiverFuncs: map[int64]bool{}, interfaceFallbacks: map[int64]map[string]crossModuleDefault{}, interfaceExtraFields: map[int64][]extraField{}, typeSpecCache: map[string]vmTypeSpec{}, runInlineExitDepth: -1}
+		vm.maxCallDepth.Store(DefaultMaxCallDepth)
 		vm.typeAssertSpecs = meta.typeAssertSpecs
 		vm.requiresCallSitePolymorphism = meta.requiresCallSitePolymorphism
 		vm.curMod = &ModuleContext{Chunk: chunk, classIndex: meta.classIndex, overloads: meta.overloads}
 		vm.curGlobals = vm.globals
 		vm.instanceInvokerFn = vm.invokeInstanceMethod
 		vm.classDeserializerFn = vm.deserializeIntoClass
-		vm.natives.SetConversionContext(native.ConversionContext{InstanceInvoker: vm.instanceInvokerFn, ClassDeserializer: vm.classDeserializerFn, ClassFields: vm.classFieldsForConversion, StreamWriter: vm.writeJSONBytes})
+		vm.natives.SetConversionContext(native.ConversionContext{InstanceInvoker: vm.instanceInvokerFn, ClassDeserializer: vm.classDeserializerFn, ClassFields: vm.classFieldsForConversion, ResolveType: vm.resolveConversionType, StreamWriter: vm.writeJSONBytes, CopyHooks: vm.copyHooks()})
 		return vm
 	}
 	// Detach Functions so per-VM metadata mutations don't race concurrent VMs sharing the chunk.
 	chunk.Functions = append([]FunctionInfo(nil), chunk.Functions...)
-	vm := &VM{chunk: chunk, stdout: stdout, globals: make([]runtime.VMValue, globalSize), dirtyGlobals: make([]bool, globalSize), localsStack: make([]runtime.VMValue, 0, localsCap), stack: initialStack, maxCallDepth: DefaultMaxCallDepth, frames: make([]callFrame, 0, caps.frames), defers: initialDefers, classIndex: classIndex, natives: native.NewBuiltinRegistry(), nativeCache: make([]native.Function, len(chunk.Constants)), decoratedFuncs: map[int64]runtime.Value{}, decoratedClasses: map[int64]runtime.Value{}, rawFunctionCalls: map[int64]bool{}, methodReceiverFuncs: map[int64]bool{}, interfaceFallbacks: map[int64]map[string]crossModuleDefault{}, interfaceExtraFields: map[int64][]extraField{}, typeSpecCache: map[string]vmTypeSpec{}, runInlineExitDepth: -1}
+	vm := &VM{chunk: chunk, stdout: stdout, globals: make([]runtime.VMValue, globalSize), dirtyGlobals: make([]bool, globalSize), localsStack: make([]runtime.VMValue, 0, localsCap), stack: initialStack, frames: make([]callFrame, 0, caps.frames), defers: initialDefers, classIndex: classIndex, natives: native.NewBuiltinRegistry(), nativeCache: make([]native.Function, len(chunk.Constants)), decoratedFuncs: map[int64]runtime.Value{}, decoratedClasses: map[int64]runtime.Value{}, rawFunctionCalls: map[int64]bool{}, methodReceiverFuncs: map[int64]bool{}, interfaceFallbacks: map[int64]map[string]crossModuleDefault{}, interfaceExtraFields: map[int64][]extraField{}, typeSpecCache: map[string]vmTypeSpec{}, runInlineExitDepth: -1}
+	vm.maxCallDepth.Store(DefaultMaxCallDepth)
 	vm.curMod = &ModuleContext{Chunk: chunk, classIndex: classIndex, overloads: buildOverloadTable(chunk.Classes, chunk.Functions)}
 	vm.curGlobals = vm.globals
 	vm.prepareFunctionTypeMetadata()
 	vm.instanceInvokerFn = vm.invokeInstanceMethod
 	vm.classDeserializerFn = vm.deserializeIntoClass
-	vm.natives.SetConversionContext(native.ConversionContext{InstanceInvoker: vm.instanceInvokerFn, ClassDeserializer: vm.classDeserializerFn, ClassFields: vm.classFieldsForConversion, StreamWriter: vm.writeJSONBytes})
+	vm.natives.SetConversionContext(native.ConversionContext{InstanceInvoker: vm.instanceInvokerFn, ClassDeserializer: vm.classDeserializerFn, ClassFields: vm.classFieldsForConversion, ResolveType: vm.resolveConversionType, StreamWriter: vm.writeJSONBytes, CopyHooks: vm.copyHooks()})
 	return vm
 }
 
@@ -131,18 +133,6 @@ func (vm *VM) deserializeViaInheritedFactory(class runtime.BytecodeClass, value 
 	return nil, false, nil
 }
 
-func vmFieldTypeInfos(classInfo ClassInfo) []native.FieldTypeInfo {
-	infos := make([]native.FieldTypeInfo, len(classInfo.FieldNames))
-	for i, name := range classInfo.FieldNames {
-		t := ""
-		if i < len(classInfo.FieldTypes) {
-			t = classInfo.FieldTypes[i]
-		}
-		infos[i] = native.FieldTypeInfo{Name: name, Type: t}
-	}
-	return infos
-}
-
 // resolveDeserializeClass resolves a field's declared class name to a
 // BytecodeClass for nested parseAs, locally then via the module loader.
 func (vm *VM) resolveDeserializeClass(name string) (runtime.Value, bool) {
@@ -172,17 +162,17 @@ func newLoaderVM(vm *VM, loader ModuleLoader) *VM {
 	// Conversion context set on this VM's own registry after moduleLoader is assigned; serialize/deserialize routes through the loader (a fresh exclusive worker per call) with no process-global, so no partially built VM is ever published.
 	vm.instanceInvokerFn = loaderInstanceInvoker(loader)
 	vm.classDeserializerFn = loaderClassDeserializer(loader)
-	vm.natives.SetConversionContext(native.ConversionContext{InstanceInvoker: vm.instanceInvokerFn, ClassDeserializer: vm.classDeserializerFn, ClassFields: vm.classFieldsForConversion, StreamWriter: vm.writeJSONBytes})
+	vm.natives.SetConversionContext(native.ConversionContext{InstanceInvoker: vm.instanceInvokerFn, ClassDeserializer: vm.classDeserializerFn, ClassFields: vm.classFieldsForConversion, ResolveType: vm.resolveConversionType, StreamWriter: vm.writeJSONBytes, CopyHooks: vm.copyHooks()})
 	return vm
 }
 
-// loaderInstanceInvoker dispatches an instance method (e.g. __serialize) through the loader; the existence check reads the immutable Class.Methods (incl. inherited) so a non-__serialize value never acquires a worker.
+// loaderInstanceInvoker dispatches an instance method (e.g. __serialize) through the loader; the existence check reads only immutable class and chunk metadata so a value without the method never acquires a worker.
 func loaderInstanceInvoker(loader ModuleLoader) native.InstanceInvokerFunc {
 	return func(instance *runtime.Instance, method string, args []runtime.Value) (runtime.Value, bool, error) {
 		if instance == nil || instance.Class == nil {
 			return nil, false, nil
 		}
-		if !classHasMethod(instance.Class, method) {
+		if !classOrDefaultHasMethod(loader, nil, "", instance.Class, method) {
 			return nil, false, nil
 		}
 		result, err := loader.CallModuleMethod(instance.Class.Module, instance.Class.Name, method, instance, args, nil)
@@ -441,8 +431,15 @@ func (vm *VM) MergeDirtyGlobalsFrom(worker *VM) {
 
 func (vm *VM) mergeDirtyGlobalsLocked(worker *VM) {
 	for _, i := range worker.dirtySlots {
-		if i >= len(worker.globals) || i >= len(vm.globals) {
+		if i >= len(worker.globals) {
 			continue
+		}
+		if i >= len(vm.globals) {
+			// A request copy holds only the slots set when it was made.
+			if !vm.requestCopy || ensureSlot(&vm.globals, int64(i), "global") != nil {
+				continue
+			}
+			vm.curGlobals = vm.globals
 		}
 		vm.globals[i] = detachedGlobal(worker.globals[i])
 		vm.globalsStamp = 0
@@ -500,6 +497,90 @@ func (worker *VM) applyWriteBack(targets writeBackTargets) {
 	worker.SetPersistGlobals(true)
 	worker.writeBackChain = targets.chain
 	worker.isolatedGlobals = targets.isolated
+}
+
+// refreshGlobalsFromChain reloads globals from the first write-back target still running its call, else the module's live state.
+func (worker *VM) refreshGlobalsFromChain() {
+	for _, t := range worker.writeBackChain {
+		t.vm.globalsMu.Lock()
+		if t.vm.activation.Load() == t.activation {
+			worker.RefreshGlobalsVM(t.vm.globals, t.vm.stampGlobalsLocked())
+			t.vm.globalsMu.Unlock()
+			return
+		}
+		t.vm.globalsMu.Unlock()
+	}
+	if !worker.isolatedGlobals && worker.moduleLoader != nil && worker.ModuleName() != "" {
+		worker.moduleLoader.RefreshModuleGlobals(worker)
+	}
+}
+
+// lockProgramWrite keeps request copies out around an in-place write made outside an isolated request.
+func (vm *VM) lockProgramWrite() bool {
+	return vm.isolationScope == nil && runtime.ProgramStateGuarded() && runtime.LockProgramWrite()
+}
+
+// generatorGlobalsRoot returns the generator worker whose globals a yield on vm must sync, or nil.
+func (vm *VM) generatorGlobalsRoot(pipe *runtime.GeneratorPipe) *VM {
+	if vm.generatorRoot {
+		return vm
+	}
+	if owner := vm.globalsOwner; owner != nil && owner.generatorRoot && owner.generatorPipe == pipe {
+		return owner
+	}
+	return nil
+}
+
+// loadGeneratorGlobals reloads a generator's module globals as its consumer sees them, else as its creator's chain does.
+func (root *VM) loadGeneratorGlobals(fromConsumer bool) {
+	root.generatorOwner = nil
+	if consumer, ok := root.generatorPipe.Consumer().(*VM); fromConsumer && ok && consumer != root && consumer.isolationScope == root.isolationScope {
+		root.generatorOwner = consumer.GlobalsOwnerFor(root.moduleName)
+	}
+	if owner := root.generatorOwner; owner != nil {
+		root.RefreshGlobalsFrom(owner)
+		return
+	}
+	root.refreshGlobalsFromChain()
+}
+
+// storeGeneratorGlobals writes a generator's global writes to where its last step read them.
+func (root *VM) storeGeneratorGlobals() {
+	if !root.HasDirtyGlobals() {
+		return
+	}
+	if owner := root.generatorOwner; owner != nil {
+		owner.MergeDirtyGlobalsFrom(root)
+	} else {
+		root.writeBackGlobals()
+	}
+	root.clearDirtyGlobals()
+}
+
+// syncGeneratorGlobalsOut hands vm's global writes to its generator root and on to the consumer before a yield.
+func (vm *VM) syncGeneratorGlobalsOut(root *VM) {
+	if vm != root && vm.HasDirtyGlobals() {
+		root.MergeDirtyGlobalsFrom(vm)
+		vm.clearDirtyGlobals()
+	}
+	root.storeGeneratorGlobals()
+}
+
+// syncGeneratorGlobalsIn reloads live module globals when a generator resumes.
+func (vm *VM) syncGeneratorGlobalsIn(root *VM, resumed bool) {
+	root.loadGeneratorGlobals(resumed)
+	if vm != root {
+		vm.RefreshGlobalsFrom(root)
+	}
+}
+
+func (vm *VM) clearDirtyGlobals() {
+	for _, i := range vm.dirtySlots {
+		if i < len(vm.dirtyGlobals) {
+			vm.dirtyGlobals[i] = false
+		}
+	}
+	vm.dirtySlots = vm.dirtySlots[:0]
 }
 
 // writeBackGlobals merges a finished worker's global writes into the first target still running the same activation, else its module record.
@@ -577,6 +658,18 @@ func (vm *VM) RestoreGlobalsVM(globals []runtime.VMValue) {
 func (vm *VM) AdoptGlobalsVM(globals []runtime.VMValue, stamp uint64) {
 	vm.adoptGlobals(globals, stamp)
 	vm.classDeclTracking = false
+}
+
+// RefreshGlobalsVM replaces a running VM's globals with a module's live copy, keeping its class-declaration state.
+func (vm *VM) RefreshGlobalsVM(globals []runtime.VMValue, stamp uint64) {
+	vm.adoptGlobals(globals, stamp)
+}
+
+// RefreshGlobalsFrom is RefreshGlobalsVM reading src's globals under its lock.
+func (vm *VM) RefreshGlobalsFrom(src *VM) {
+	src.globalsMu.Lock()
+	vm.RefreshGlobalsVM(src.globals, src.stampGlobalsLocked())
+	src.globalsMu.Unlock()
 }
 
 // AdoptStampedGlobals is AdoptGlobalsVM for a VM already holding the contents stamp names; false means the caller must copy them.
@@ -775,12 +868,7 @@ func (vm *VM) resetForReuse() {
 	} else {
 		vm.defers = make([][]deferredAction, 1, 64)
 	}
-	for _, i := range vm.dirtySlots {
-		if i < len(vm.dirtyGlobals) {
-			vm.dirtyGlobals[i] = false
-		}
-	}
-	vm.dirtySlots = vm.dirtySlots[:0]
+	vm.clearDirtyGlobals()
 	vm.globalsOwner = nil
 	vm.writeBackChain = nil
 	vm.isolatedGlobals = false
@@ -789,8 +877,7 @@ func (vm *VM) resetForReuse() {
 	vm.pendingExit, vm.pendingExitCode = false, 0
 	vm.exceptionHandlers = vm.exceptionHandlers[:0]
 	vm.constantsExtra = nil
-	vm.staticLocal = nil
-	vm.staticsLocalOnly = false
+	vm.isolationScope = nil
 	vm.runEntryIP = 0
 	vm.runInlineExitDepth = -1
 	vm.traceFrameBaseline = 0
@@ -805,7 +892,9 @@ func (vm *VM) resetForReuse() {
 	vm.forwardOwner = receiverOwner{}
 	vm.generatorExecution = false
 	vm.generatorPipe = nil
-	vm.depthBase = 0
+	vm.generatorRoot = false
+	vm.generatorOwner = nil
+	vm.depthBase.Store(0)
 	vm.openGenerators = nil
 	// nil, not a fresh map: the loader path overwrites these via RestoreInterfaceFallbackState and the wrapper-callVM path only reads them; only class-definition (load) writes them, never a pooled worker.
 	vm.interfaceFallbacks = nil
@@ -980,13 +1069,13 @@ func (vm *VM) SetReentryActive(b bool) { vm.reentryActive = b }
 // IncReentryDepth re-enters a borrowed worker for caller, which carries the innermost decorated-call receiver.
 func (vm *VM) IncReentryDepth(caller *VM) {
 	vm.reentryDepth++
-	vm.reentrySaved = append(vm.reentrySaved, forwardState{this: vm.forwardThis, owner: vm.forwardOwner, depthBase: vm.depthBase})
+	vm.reentrySaved = append(vm.reentrySaved, forwardState{this: vm.forwardThis, owner: vm.forwardOwner, depthBase: int(vm.depthBase.Load())})
 	if caller != nil && caller != vm && caller.forwardThis != nil {
 		vm.forwardThis, vm.forwardOwner = caller.forwardThis, caller.forwardOwner
 	}
 	if caller != nil && caller != vm {
-		vm.depthBase = caller.callDepth() - len(vm.frames)
-		vm.maxCallDepth = caller.maxCallDepth
+		vm.depthBase.Store(int64(caller.callDepth() - len(vm.frames)))
+		vm.maxCallDepth.Store(caller.maxCallDepth.Load())
 	}
 }
 
@@ -996,7 +1085,7 @@ func (vm *VM) DecReentryDepth() int {
 		saved := vm.reentrySaved[n-1]
 		vm.reentrySaved = vm.reentrySaved[:n-1]
 		vm.forwardThis, vm.forwardOwner = saved.this, saved.owner
-		vm.depthBase = saved.depthBase
+		vm.depthBase.Store(int64(saved.depthBase))
 	}
 	return vm.reentryDepth
 }
@@ -1036,5 +1125,5 @@ func (vm *VM) SetMaxCallDepth(limit int) {
 	if limit <= 0 {
 		limit = DefaultMaxCallDepth
 	}
-	vm.maxCallDepth = limit
+	vm.maxCallDepth.Store(int64(limit))
 }

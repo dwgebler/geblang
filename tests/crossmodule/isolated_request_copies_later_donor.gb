@@ -1,0 +1,7 @@
+module isolated_request_copies_later_donor;
+
+import isolated_request_copies_donor as lib;
+
+export func touch(): int {
+    return lib.bump();
+}

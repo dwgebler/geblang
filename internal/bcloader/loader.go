@@ -47,6 +47,9 @@ type moduleRecord struct {
 	globalsStamp   atomic.Uint64
 	decorators     bytecode.FunctionDecoratorState
 	ifaceFallbacks bytecode.InterfaceFallbackState
+	// provisional marks a module first loaded inside an isolated request: the program has not run its body yet.
+	provisional atomic.Bool
+	path        string
 }
 
 // reentrantMutex serializes module loads across goroutines but lets a load's own goroutine re-enter for nested imports.
@@ -140,7 +143,7 @@ func (l *Loader) chunkValue(module string) (*bytecode.Chunk, bool) {
 }
 
 func (l *Loader) ModuleChunk(module string) (*bytecode.Chunk, bool) {
-	return l.chunkValue(module)
+	return l.chunkFor(module)
 }
 
 var _ bytecode.ModuleLoader = (*Loader)(nil)
@@ -177,6 +180,17 @@ func AliasSourcesFresh(chunk bytecode.Chunk, paths []string) bool {
 		}
 		data, err := os.ReadFile(path)
 		if err != nil || sha256.Sum256(data) != src.Hash {
+			return false
+		}
+	}
+	return true
+}
+
+// AnalysisDepsFresh reports whether every module a cached chunk was analysed against still resolves to the same unchanged file.
+func AnalysisDepsFresh(chunk bytecode.Chunk, root []string) bool {
+	for _, dep := range chunk.AnalysisDeps {
+		path, sum, ok := modules.ResolvedSourceHash(append(append([]string(nil), dep.Dirs...), root...), dep.Module)
+		if !ok || path != dep.Path || sum != dep.Hash {
 			return false
 		}
 	}
@@ -279,7 +293,78 @@ func (l *Loader) LoadModuleHeld(canonical string, alias string) (*runtime.Module
 	return l.loadLocked(canonical, alias)
 }
 
+// LoadModuleIn runs an import statement for caller: inside an isolated request a module the program has not loaded is loaded for that request only, and the program's own first import runs the module body again.
+func (l *Loader) LoadModuleIn(canonical string, alias string, caller *bytecode.VM, held bool) (*runtime.Module, error) {
+	scope := scopeOf(caller)
+	if rec, ok := l.recordFor(canonical); ok && !rec.provisional.Load() {
+		return rec.module, nil
+	}
+	if scope != nil {
+		if module, ok := scope.Loaded(canonical); ok {
+			return module, nil
+		}
+	}
+	if held {
+		l.loadLock.reenter()
+	} else {
+		l.loadLock.Lock()
+	}
+	defer l.loadLock.Unlock()
+	rec, ok := l.recordFor(canonical)
+	if !ok {
+		return l.loadIn(canonical, alias, scope)
+	}
+	if !rec.provisional.Load() {
+		return rec.module, nil
+	}
+	if scope != nil {
+		if module, ok := scope.Loaded(canonical); ok {
+			return module, nil
+		}
+	}
+	vm, err := l.runModuleBody(canonical, rec.path, rec.chunk, scope)
+	if err != nil {
+		return nil, err
+	}
+	if scope != nil {
+		scope.AdoptLoaded(canonical, rec.module, vm.GlobalsSnapshotVM())
+		return rec.module, nil
+	}
+	rec.globalsMu.Lock()
+	rec.globalsVM = vm.GlobalsSnapshotVM()
+	rec.globalsStamp.Store(bytecode.NewGlobalsStamp())
+	rec.globalsMu.Unlock()
+	rec.provisional.Store(false)
+	return rec.module, nil
+}
+
+// runModuleBody runs a module's top level and init blocks on a fresh VM, inside scope when given.
+func (l *Loader) runModuleBody(canonical, path string, chunk bytecode.Chunk, scope *bytecode.IsolationScope) (*bytecode.VM, error) {
+	previousPaths := l.modulePaths
+	l.modulePaths = append([]string{filepath.Dir(path)}, l.modulePaths...)
+	vm := bytecode.NewVMWithModuleLoader(chunk, l.stdout, l)
+	vm.SetModuleName(canonical)
+	vm.SetModulePaths(l.modulePaths)
+	vm.SetStatefulNativeCaller(l.stateful)
+	vm.SetIsolationScope(scope)
+	vm.SetHoldsLoadLock(true)
+	err := vm.Run()
+	vm.SetHoldsLoadLock(false)
+	l.modulePaths = previousPaths
+	if err != nil {
+		if thrown := bytecode.ModuleImportError(canonical, err); thrown != nil {
+			return nil, thrown
+		}
+		return nil, fmt.Errorf("evaluate module %s: %w", canonical, err)
+	}
+	return vm, nil
+}
+
 func (l *Loader) loadLocked(canonical string, alias string) (*runtime.Module, error) {
+	return l.loadIn(canonical, alias, nil)
+}
+
+func (l *Loader) loadIn(canonical string, alias string, scope *bytecode.IsolationScope) (*runtime.Module, error) {
 	if rec, ok := l.recordFor(canonical); ok {
 		return rec.module, nil
 	}
@@ -314,21 +399,9 @@ func (l *Loader) loadLocked(canonical string, alias string) (*runtime.Module, er
 	if err != nil {
 		return nil, err
 	}
-	previousPaths := l.modulePaths
-	l.modulePaths = append([]string{filepath.Dir(path)}, l.modulePaths...)
-	vm := bytecode.NewVMWithModuleLoader(chunk, l.stdout, l)
-	vm.SetModuleName(canonical)
-	vm.SetModulePaths(l.modulePaths)
-	vm.SetStatefulNativeCaller(l.stateful)
-	vm.SetHoldsLoadLock(true)
-	err = vm.Run()
-	vm.SetHoldsLoadLock(false)
-	l.modulePaths = previousPaths
+	vm, err := l.runModuleBody(canonical, path, chunk, scope)
 	if err != nil {
-		if thrown := bytecode.ModuleImportError(canonical, err); thrown != nil {
-			return nil, thrown
-		}
-		return nil, fmt.Errorf("evaluate module %s: %w", canonical, err)
+		return nil, err
 	}
 	exports, err := vm.Exports()
 	if err != nil {
@@ -362,8 +435,14 @@ func (l *Loader) loadLocked(canonical string, alias string) (*runtime.Module, er
 		globalsVM:      vm.GlobalsSnapshotVM(),
 		decorators:     vm.FunctionDecoratorState(),
 		ifaceFallbacks: vm.InterfaceFallbackState(),
+		path:           path,
 	}
 	rec.globalsStamp.Store(bytecode.NewGlobalsStamp())
+	if scope != nil {
+		rec.provisional.Store(true)
+		rec.globalsVM = runtime.CloneVMValues(rec.globalsVM)
+		scope.AdoptLoaded(canonical, module, vm.GlobalsSnapshotVM())
+	}
 	l.records.Store(canonical, rec)
 	l.modulesGen.Add(1)
 
@@ -410,17 +489,57 @@ func (l *Loader) ifaceFallbackStateOf(module string, rec *moduleRecord) bytecode
 }
 
 // restoreModuleGlobals loads a worker's globals: the entry chunk reads live from the main VM; a sub-module restores its live module globals (mutations persist via releaseModuleVM's write-back).
-// globalsOwner picks the live VM whose globals a worker for module must share: the nearest same-module VM on the call chain, else the entry VM for its own module.
+// globalsOwner picks the live VM whose globals a worker for module must share: the nearest same-module VM on the call chain, else the caller's isolated request copy, else the entry VM for its own module.
 func (l *Loader) globalsOwner(module string, caller *bytecode.VM) *bytecode.VM {
+	return l.globalsOwnerIn(module, caller, scopeOf(caller))
+}
+
+func (l *Loader) globalsOwnerIn(module string, caller *bytecode.VM, scope *bytecode.IsolationScope) *bytecode.VM {
 	if caller != nil {
 		if owner := caller.GlobalsOwnerFor(module); owner != nil {
 			return owner
 		}
 	}
-	if l.mainVM != nil && (module == "" || l.mainVM.ModuleName() == module) {
+	if scope != nil {
+		return l.requestOwner(scope, module)
+	}
+	if l.isEntry(module) {
 		return l.mainVM
 	}
 	return nil
+}
+
+func scopeOf(caller *bytecode.VM) *bytecode.IsolationScope {
+	if caller == nil {
+		return nil
+	}
+	return caller.IsolationScope()
+}
+
+func (l *Loader) isEntry(module string) bool {
+	return l.mainVM != nil && (module == "" || l.mainVM.ModuleName() == module)
+}
+
+// requestOwner returns the request's copy of module's globals, copying the program's on the request's first access.
+func (l *Loader) requestOwner(scope *bytecode.IsolationScope, module string) *bytecode.VM {
+	if l.isEntry(module) {
+		return scope.Owner(l.mainVM.ModuleName(), l.mainVM.GlobalsSource)
+	}
+	return scope.Owner(module, func(copy func([]runtime.VMValue)) bool {
+		rec, ok := l.recordFor(module)
+		if !ok {
+			return false
+		}
+		rec.globalsMu.RLock()
+		defer rec.globalsMu.RUnlock()
+		copy(rec.globalsVM)
+		return true
+	})
+}
+
+// RequestGlobalsOwner resolves where a program VM's callable, run from caller inside an isolated request, reads and writes module globals.
+func (l *Loader) RequestGlobalsOwner(module string, caller *bytecode.VM) *bytecode.VM {
+	return l.globalsOwner(module, caller)
 }
 
 func (l *Loader) restoreModuleGlobals(vm *bytecode.VM, module string, rec *moduleRecord) {
@@ -553,7 +672,7 @@ func (l *Loader) moduleVM(module string, chunk *bytecode.Chunk, caller *bytecode
 		return host, nil
 	}
 	pool, rec := l.poolFor(module)
-	vm := l.checkoutWorker(pool, rec, module, chunk, caller)
+	vm := l.checkoutWorker(pool, rec, module, chunk, caller, scopeOf(caller))
 	vm.SetTraceCaller(caller)
 	return vm, pool
 }
@@ -575,15 +694,20 @@ func reentryWorker(module string, caller *bytecode.VM) *bytecode.VM {
 
 // hostedModuleVM is moduleVM for a caller that already resolved pool and chunk via hostChunk; a nil pool marks the borrowed re-entry reuse.
 func (l *Loader) hostedModuleVM(pool *vmPool, module string, chunk *bytecode.Chunk, caller *bytecode.VM) (*bytecode.VM, *vmPool) {
+	return l.hostedModuleVMIn(pool, module, chunk, caller, scopeOf(caller))
+}
+
+// hostedModuleVMIn is hostedModuleVM for a call made inside scope, which a callerless call names separately.
+func (l *Loader) hostedModuleVMIn(pool *vmPool, module string, chunk *bytecode.Chunk, caller *bytecode.VM, scope *bytecode.IsolationScope) (*bytecode.VM, *vmPool) {
 	if host := reentryWorker(module, caller); host != nil {
 		return host, nil
 	}
-	vm := l.checkoutWorker(pool, pool.rec.Load(), module, chunk, caller)
+	vm := l.checkoutWorker(pool, pool.rec.Load(), module, chunk, caller, scope)
 	vm.SetTraceCaller(caller)
 	return vm, pool
 }
 
-func (l *Loader) checkoutWorker(pool *vmPool, rec *moduleRecord, module string, chunk *bytecode.Chunk, caller *bytecode.VM) *bytecode.VM {
+func (l *Loader) checkoutWorker(pool *vmPool, rec *moduleRecord, module string, chunk *bytecode.Chunk, caller *bytecode.VM, scope *bytecode.IsolationScope) *bytecode.VM {
 	vm := pool.Get()
 	if vm == nil {
 		vm = bytecode.NewWorkerVMWithModuleLoader(*chunk, l.stdout, l)
@@ -591,15 +715,23 @@ func (l *Loader) checkoutWorker(pool *vmPool, rec *moduleRecord, module string, 
 	vm.SetModuleName(module)
 	vm.SetModulePaths(l.basePaths)
 	vm.SetStatefulNativeCaller(l.stateful)
+	vm.SetIsolationScope(scope)
 	if caller != nil {
 		if native := caller.StatefulNative(); native != nil {
 			vm.SetStatefulNativeCaller(native)
 		}
 	}
 	var decorators bytecode.FunctionDecoratorState
-	if owner := l.globalsOwner(module, caller); owner != nil && owner != vm {
+	if owner := l.globalsOwnerIn(module, caller, scope); owner != nil && owner != vm {
 		vm.AdoptGlobalsFrom(owner)
-		decorators = owner.LiveFunctionDecoratorState()
+		switch {
+		case !owner.RequestCopy():
+			decorators = owner.LiveFunctionDecoratorState()
+		case rec != nil:
+			decorators = rec.decorators
+		case l.isEntry(module):
+			decorators = l.mainVM.LiveFunctionDecoratorState()
+		}
 	} else {
 		l.restoreModuleGlobals(vm, module, rec)
 		if rec != nil {
@@ -662,14 +794,14 @@ type workerLease struct {
 
 // LeaseModuleWorker checks out a worker for module that caller keeps across calls; only a loaded, non-entry module with no VM for it on caller's chain qualifies.
 func (l *Loader) LeaseModuleWorker(module string, caller *bytecode.VM) (*bytecode.VM, bytecode.ModuleLeaseHost, bool) {
-	if module == "" || caller == nil || (l.mainVM != nil && l.mainVM.ModuleName() == module) || caller.GlobalsOwnerFor(module) != nil {
+	if module == "" || caller == nil || (l.mainVM != nil && l.mainVM.ModuleName() == module) || caller.IsolationScope() != nil || caller.GlobalsOwnerFor(module) != nil {
 		return nil, nil, false
 	}
 	pool, rec := l.poolFor(module)
 	if rec == nil || len(rec.chunk.Functions) == 0 {
 		return nil, nil, false
 	}
-	vm := l.checkoutWorker(pool, rec, module, &rec.chunk, caller)
+	vm := l.checkoutWorker(pool, rec, module, &rec.chunk, caller, nil)
 	vm.SetStatefulNativeCaller(l.stateful)
 	vm.SetReentryActive(false)
 	vm.SetReentryHost(nil)
@@ -880,6 +1012,19 @@ func (l *Loader) CallModuleOverloaded(module string, indices []int64, displayNam
 	vm, pool := l.moduleVM(module, chunk, caller)
 	vm.AdoptLiteralArgs(caller)
 	result, err := vm.CallOverloadedFast(indices, displayName, args, caller, caller.CallTypeArguments())
+	l.adoptDestructibles(pool, vm, caller)
+	l.releaseModuleVM(pool, vm, err)
+	return caller.OwnBridgedValue(result), err
+}
+
+func (l *Loader) CallModuleReceiverOverloaded(module string, indices []int64, label, name string, receiver runtime.Value, args []runtime.Value, names []string, caller *bytecode.VM) (runtime.Value, error) {
+	host, chunk, ok := l.hostChunk(module)
+	if !ok {
+		return nil, fmt.Errorf("module %s is not loaded", module)
+	}
+	vm, pool := l.hostedModuleVM(host, module, chunk, caller)
+	vm.AdoptLiteralArgs(caller)
+	result, err := vm.CallReceiverOverloaded(indices, label, name, receiver, args, names, caller)
 	l.adoptDestructibles(pool, vm, caller)
 	l.releaseModuleVM(pool, vm, err)
 	return caller.OwnBridgedValue(result), err
@@ -1185,11 +1330,16 @@ func (l *Loader) ModuleClassDescendsFrom(module, className, targetSimpleName str
 }
 
 func (l *Loader) StaticValueForModuleClass(module, className, name string) (runtime.Value, bool) {
+	return l.StaticValueForModuleClassIn(module, className, name, nil)
+}
+
+// StaticValueForModuleClassIn reads a module class static as code inside scope sees it.
+func (l *Loader) StaticValueForModuleClassIn(module, className, name string, scope *bytecode.IsolationScope) (runtime.Value, bool) {
 	chunk, idx, _, _, ok := l.staticSlot(module, className, name)
 	if !ok {
 		return nil, false
 	}
-	return chunk.StaticValueAt(idx), true
+	return chunk.StaticValueIn(idx, scope), true
 }
 
 // StaticSlotForModuleClass reports a module class static's declared type and owning class, for checked writes.
@@ -1200,9 +1350,14 @@ func (l *Loader) StaticSlotForModuleClass(module, className, name string) (strin
 
 // SetStaticValueForModuleClass writes a module class static where the module's own code reads it.
 func (l *Loader) SetStaticValueForModuleClass(module, className, name string, value runtime.Value) bool {
+	return l.SetStaticValueForModuleClassIn(module, className, name, value, nil)
+}
+
+// SetStaticValueForModuleClassIn writes a module class static for code inside scope.
+func (l *Loader) SetStaticValueForModuleClassIn(module, className, name string, value runtime.Value, scope *bytecode.IsolationScope) bool {
 	chunk, idx, _, _, ok := l.staticSlot(module, className, name)
 	if ok {
-		chunk.WriteStaticValue(idx, value)
+		chunk.WriteStaticValueIn(idx, value, scope)
 	}
 	return ok
 }
@@ -1590,7 +1745,11 @@ func (l *Loader) callModuleMethod(module string, className string, methodName st
 		}
 		return nil, fmt.Errorf("module %s is not loaded", module)
 	}
-	vm, pool := l.hostedModuleVM(host, module, chunk, caller)
+	scope := scopeOf(caller)
+	if scope == nil {
+		scope = scopeOf(invoker)
+	}
+	vm, pool := l.hostedModuleVMIn(host, module, chunk, caller, scope)
 	vm.AdoptLiteralArgs(caller)
 	if invoker != nil && pool != nil {
 		vm.SetProfileParent(invoker)
@@ -1843,6 +2002,19 @@ func (l *Loader) PersistModuleGlobals(vm *bytecode.VM) {
 	}
 	if rec, ok := l.recordFor(module); ok {
 		persistModuleGlobals(vm, rec)
+	}
+}
+
+func (l *Loader) RefreshModuleGlobals(vm *bytecode.VM) {
+	module := vm.ModuleName()
+	if l.isEntry(module) {
+		vm.RefreshGlobalsFrom(l.mainVM)
+		return
+	}
+	if rec, ok := l.recordFor(module); ok {
+		rec.globalsMu.RLock()
+		vm.RefreshGlobalsVM(rec.globalsVM, rec.globalsStamp.Load())
+		rec.globalsMu.RUnlock()
 	}
 }
 

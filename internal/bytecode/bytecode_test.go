@@ -332,6 +332,10 @@ func (l fakeModuleLoader) CallParentInModule(module string, className string, me
 	return runtime.Null{}, fmt.Errorf("unexpected cross-module parent call %s.%s", className, methodName)
 }
 
+func (l fakeModuleLoader) CallModuleReceiverOverloaded(module string, indices []int64, label, name string, receiver runtime.Value, args []runtime.Value, names []string, caller *bytecode.VM) (runtime.Value, error) {
+	return runtime.Null{}, fmt.Errorf("unexpected cross-module receiver overload call %s.%s", label, name)
+}
+
 func (l fakeModuleLoader) CallModuleOverloadedSpread(module string, indices []int64, name string, args []runtime.Value, names []string, fromSpread []bool, caller *bytecode.VM) (runtime.Value, error) {
 	return runtime.Null{}, fmt.Errorf("unexpected cross-module overloaded spread call %s", name)
 }
@@ -357,6 +361,8 @@ func (l fakeModuleLoader) RuntimeClassFor(module string, className string) (*run
 }
 
 func (l fakeModuleLoader) PersistModuleGlobals(vm *bytecode.VM) {}
+
+func (l fakeModuleLoader) RefreshModuleGlobals(vm *bytecode.VM) {}
 
 func (l fakeModuleLoader) FindFunctionByName(name string) (runtime.Value, bool) {
 	return nil, false

@@ -1,0 +1,5 @@
+module nested_hydration_leaf;
+
+export class Part {
+    int v = 0;
+}

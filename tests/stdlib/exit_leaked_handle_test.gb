@@ -1,0 +1,22 @@
+/**
+ * @title Leaked handles close best-effort at exit
+ * @summary Handles a program never closed are closed when it ends. A close
+ * that fails there, such as rolling back a transaction already ended by SQL,
+ * is ignored: the file still passes on both runtimes.
+ */
+import test;
+import db;
+
+let conn = db.connect("sqlite::memory:");
+conn.exec("create table t (id int)");
+let leaked = conn.begin();
+leaked.exec("insert into t values (1)");
+leaked.exec("rollback");
+
+class ExitLeakedHandleTest extends test.Test {
+    @test
+    func leakedTransactionIsStillUsableBeforeExit(): void {
+        # The open transaction holds the in-memory database's only connection, so query through it.
+        this.assertEquals(0, leaked.queryOne("select count(*) as n from t")["n"]);
+    }
+}

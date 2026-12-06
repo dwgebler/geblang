@@ -56,6 +56,25 @@ func classNameOf(typ string) string {
 	return t
 }
 
+// IsPlainClassName reports whether name is a bare or dot-qualified identifier with no type syntax.
+func IsPlainClassName(name string) bool {
+	if name == "" {
+		return false
+	}
+	for _, segment := range strings.Split(name, ".") {
+		if segment == "" {
+			return false
+		}
+		for i, r := range segment {
+			letter := r == '_' || (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z')
+			if !letter && (i == 0 || r < '0' || r > '9') {
+				return false
+			}
+		}
+	}
+	return true
+}
+
 // InheritedFields returns the ancestors' fields that class and nearer ancestors do not redeclare, nearest first.
 func InheritedFields(class *Class) []Field {
 	if class == nil {

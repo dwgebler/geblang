@@ -395,6 +395,9 @@ func dfCellsEqual(c *runtime.DFColumn, a, b int) bool {
 	}
 }
 
+// dfKeyEscaper keeps a string holding the separator or null marker from aliasing another row's key.
+var dfKeyEscaper = strings.NewReplacer("\\", "\\\\", "\x1f", "\\u", "\x00", "\\0")
+
 // dfGroupKey builds a composite hash key for the key columns at row i.
 func dfGroupKey(cols []*runtime.DFColumn, i int) string {
 	var sb strings.Builder
@@ -408,7 +411,7 @@ func dfGroupKey(cols []*runtime.DFColumn, i int) string {
 			case runtime.DFInt64:
 				sb.WriteString(strconv.FormatInt(c.I64[i], 10))
 			case runtime.DFString:
-				sb.WriteString(c.Str[i])
+				sb.WriteString(dfKeyEscaper.Replace(c.Str[i]))
 			default:
 				sb.WriteString(strconv.FormatBool(c.Bool[i]))
 			}

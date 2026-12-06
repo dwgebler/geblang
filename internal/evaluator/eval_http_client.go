@@ -757,7 +757,7 @@ func (h *wsHandle) close() error {
 			close(h.done)
 		}
 	})
-	return h.conn.Close()
+	return closeResource(h.conn)
 }
 
 func (h *wsHandle) startPings(interval time.Duration) {

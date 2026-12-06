@@ -5,6 +5,7 @@ import crypt;
 import datetime;
 import encoding;
 import http;
+import url;
 import json;
 import messaging.sqs as sqs;
 
@@ -21,6 +22,8 @@ export class SnsTopic implements contract.MessageTopic, contract.ManagedMessageT
     string topicArn;
     string accessKey;
     string secretKey;
+    string sessionToken = "";
+    string endpoint = "";
     ?sqs.SqsQueue subQueue;
 
     func publish(any payload): void {
@@ -58,8 +61,8 @@ export class SnsTopic implements contract.MessageTopic, contract.ManagedMessageT
     }
 
     func request(string method, string params): http.Response {
-        let endpoint = "https://sns." + this.region + ".amazonaws.com/";
-        string host = "sns." + this.region + ".amazonaws.com";
+        string endpoint = this.endpoint.isEmpty() ? ("https://sns." + this.region + ".amazonaws.com/") : this.endpoint;
+        string host = hostFromUrl(endpoint);
         let now = datetime.nowUnix();
         string amzDate = datetime.format(now, "20060102T150405Z");
         string dateStamp = amzDate.substring(0, 8);
@@ -70,12 +73,15 @@ export class SnsTopic implements contract.MessageTopic, contract.ManagedMessageT
             "x-amz-content-sha256": payloadHash,
             "x-amz-date":           amzDate,
         };
-        let canonical = canonicalRequest(method, "/", "", headers, payloadHash);
+        if (!this.sessionToken.isEmpty()) {
+            headers["x-amz-security-token"] = this.sessionToken;
+        }
+        let canonical = canonicalRequest(method, pathFromUrl(endpoint), "", headers, payloadHash);
         let scope = dateStamp + "/" + this.region + "/sns/aws4_request";
         let stringToSign = "AWS4-HMAC-SHA256\n" + amzDate + "\n" + scope + "\n" + crypt.sha256(canonical);
         let key = signingKey(this.secretKey, dateStamp, this.region, "sns");
         let signature = crypt.hmacSha256(key, stringToSign);
-        string signedHeaders = "content-type;host;x-amz-content-sha256;x-amz-date";
+        string signedHeaders = joinSlice(sortedKeys(headers), ";");
         string authHeader = "AWS4-HMAC-SHA256 Credential="
             + this.accessKey
             + "/"
@@ -84,16 +90,20 @@ export class SnsTopic implements contract.MessageTopic, contract.ManagedMessageT
             + signedHeaders
             + ",Signature="
             + signature;
+        dict<string, string> sent = {
+            "Content-Type":         "application/x-www-form-urlencoded",
+            "Host":                 host,
+            "X-Amz-Content-Sha256": payloadHash,
+            "X-Amz-Date":           amzDate,
+            "Authorization":        authHeader,
+        };
+        if (!this.sessionToken.isEmpty()) {
+            sent["X-Amz-Security-Token"] = this.sessionToken;
+        }
         return http.requestWithOptions({
             "method":  method,
             "url":     endpoint,
-            "headers": {
-                "Content-Type":         "application/x-www-form-urlencoded",
-                "Host":                 host,
-                "X-Amz-Content-Sha256": payloadHash,
-                "X-Amz-Date":           amzDate,
-                "Authorization":        authHeader,
-            },
+            "headers": sent,
             "body": params,
         });
     }
@@ -104,7 +114,8 @@ export class SnsTopic implements contract.MessageTopic, contract.ManagedMessageT
  *
  * Required: `region`, `topicArn`, `accessKey`, `secretKey`.
  * Optional: `queueUrl` (an SQS queue subscribed to the topic out
- * of band; subscribe() polls it).
+ * of band; subscribe() polls it), `sessionToken` (temporary
+ * credentials), `endpoint` (default https://sns.<region>.amazonaws.com/).
  */
 export func connect(dict<string, any> opts): SnsTopic {
     if (!opts.contains("region")) {
@@ -124,12 +135,15 @@ export func connect(dict<string, any> opts): SnsTopic {
     t.topicArn = opts["topicArn"] as string;
     t.accessKey = opts["accessKey"] as string;
     t.secretKey = opts["secretKey"] as string;
+    t.sessionToken = (opts["sessionToken"] ?? "") as string;
+    t.endpoint = (opts["endpoint"] ?? "") as string;
     if (opts.contains("queueUrl")) {
         t.subQueue = sqs.connect({
-            "region":    t.region,
-            "queueUrl":  opts["queueUrl"],
-            "accessKey": t.accessKey,
-            "secretKey": t.secretKey,
+            "region":       t.region,
+            "queueUrl":     opts["queueUrl"],
+            "accessKey":    t.accessKey,
+            "secretKey":    t.secretKey,
+            "sessionToken": t.sessionToken,
         });
     }
     return t;
@@ -137,6 +151,17 @@ export func connect(dict<string, any> opts): SnsTopic {
 
 /* --- internal helpers (kept local to avoid a hard dependency on
  *     stdlib.messaging.sqs internals) --- */
+
+func hostFromUrl(string endpoint): string {
+    let parts = url.parse(endpoint);
+    let port = parts["port"] as string;
+    return port.isEmpty() ? (parts["host"] as string) : ((parts["host"] as string) + ":" + port);
+}
+
+func pathFromUrl(string endpoint): string {
+    let path = url.parse(endpoint)["path"] as string;
+    return path.isEmpty() ? "/" : path;
+}
 
 func payloadToString(any payload): string {
     if (payload instanceof string) {

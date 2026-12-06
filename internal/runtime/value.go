@@ -273,11 +273,8 @@ type List struct {
 
 func (v *List) TypeName() string { return "list" }
 func (v *List) Inspect() string {
-	parts := make([]string, 0, len(v.Elements))
-	for _, el := range v.Elements {
-		parts = append(parts, inspectInsideContainer(el, 0))
-	}
-	return "[" + strings.Join(parts, ", ") + "]"
+	var w inspectWalk
+	return w.list(v)
 }
 
 // One pointer lets interface values hold dictionaries without a separate box.
@@ -669,15 +666,8 @@ func (v Dict) sortedLegacyKeys() []string {
 
 func (v Dict) TypeName() string { return "dict" }
 func (v Dict) Inspect() string {
-	keys := v.OrderedKeys()
-	parts := make([]string, 0, len(keys))
-	for _, k := range keys {
-		entry, _ := v.GetEntry(k)
-		kStr := inspectInsideContainer(entry.Key, 0)
-		vStr := inspectInsideContainer(entry.Value, 0)
-		parts = append(parts, kStr+": "+vStr)
-	}
-	return "{" + strings.Join(parts, ", ") + "}"
+	var w inspectWalk
+	return w.dict(v)
 }
 
 type DictEntry struct {
@@ -695,48 +685,8 @@ type Set struct {
 
 func (v Set) TypeName() string { return "set" }
 func (v Set) Inspect() string {
-	parts := make([]string, 0, len(v.Elements))
-	for _, entry := range v.Elements {
-		parts = append(parts, inspectInsideContainer(entry.Value, 0))
-	}
-	sort.Strings(parts)
-	return "set{" + strings.Join(parts, ", ") + "}"
-}
-
-const maxInspectDepth = 30
-
-func inspectInsideContainer(v Value, depth int) string {
-	if depth > maxInspectDepth {
-		return `"<cycle>"`
-	}
-	switch x := v.(type) {
-	case String:
-		return jsonQuoteString(x.Value)
-	case *List:
-		parts := make([]string, 0, len(x.Elements))
-		for _, el := range x.Elements {
-			parts = append(parts, inspectInsideContainer(el, depth+1))
-		}
-		return "[" + strings.Join(parts, ", ") + "]"
-	case Dict:
-		keys := x.OrderedKeys()
-		parts := make([]string, 0, len(keys))
-		for _, k := range keys {
-			entry, _ := x.GetEntry(k)
-			kStr := inspectInsideContainer(entry.Key, depth+1)
-			vStr := inspectInsideContainer(entry.Value, depth+1)
-			parts = append(parts, kStr+": "+vStr)
-		}
-		return "{" + strings.Join(parts, ", ") + "}"
-	case Set:
-		parts := make([]string, 0, len(x.Elements))
-		for _, entry := range x.Elements {
-			parts = append(parts, inspectInsideContainer(entry.Value, depth+1))
-		}
-		sort.Strings(parts)
-		return "set{" + strings.Join(parts, ", ") + "}"
-	}
-	return v.Inspect()
+	var w inspectWalk
+	return w.set(v)
 }
 
 func jsonQuoteString(s string) string {
@@ -879,6 +829,7 @@ type Generator struct {
 	elements []Value
 	index    int
 	next     func() (Value, bool, error)
+	nextFor  func(consumer any) (Value, bool, error)
 	close    func() error
 	closed   bool
 	// prefetch backs done(): it peeks one item ahead; Next consumes it first.
@@ -901,6 +852,11 @@ func NewClosableGenerator(next func() (Value, bool, error), close func() error) 
 func (v *Generator) TypeName() string { return "generator" }
 func (v *Generator) Inspect() string  { return "<generator>" }
 func (v *Generator) Next() (Value, bool, error) {
+	return v.NextFor(nil)
+}
+
+// NextFor is Next with the runtime advancing it named, so a generator body can read that caller's view of shared state.
+func (v *Generator) NextFor(consumer any) (Value, bool, error) {
 	if v == nil {
 		return nil, false, nil
 	}
@@ -917,6 +873,9 @@ func (v *Generator) Next() (Value, bool, error) {
 		return nil, false, nil
 	}
 	v.mu.Unlock()
+	if v.nextFor != nil {
+		return v.nextFor(consumer)
+	}
 	if v.next != nil {
 		return v.next()
 	}
@@ -933,13 +892,18 @@ func (v *Generator) Next() (Value, bool, error) {
 // PeekDone reports exhaustion by prefetching one item; Next consumes
 // the prefetched item first, so done() never loses a value.
 func (v *Generator) PeekDone() (bool, error) {
+	return v.PeekDoneFor(nil)
+}
+
+// PeekDoneFor is PeekDone with the advancing runtime named, as for NextFor.
+func (v *Generator) PeekDoneFor(consumer any) (bool, error) {
 	v.mu.Lock()
 	if v.hasPrefetch {
 		v.mu.Unlock()
 		return false, nil
 	}
 	v.mu.Unlock()
-	value, ok, err := v.Next()
+	value, ok, err := v.NextFor(consumer)
 	if err != nil {
 		return false, err
 	}
@@ -1070,6 +1034,16 @@ type Function struct {
 	NativeFrom func(caller any, this *Instance, args []Value) (Value, error)
 	// MethodTarget lets the home module's VM enter a bound method value's method directly; anything rewriting the callables must clear it.
 	MethodTarget *BoundMethodTarget
+	// Rebinding lets a deep copy rebuild this value around a copy of its receiver or bridged closure; anything rewriting the callables must clear it.
+	Rebinding *MethodRebinding
+}
+
+// MethodRebinding is the value a callable is bound to (a method receiver or a bridged closure) and how to rebuild it around a copy.
+type MethodRebinding struct {
+	Receiver Value
+	Rebind   func(receiver Value) (Function, bool)
+	// Bridged marks a native-boundary wrapper whose Receiver is the VM closure it stands for.
+	Bridged bool
 }
 
 // BoundMethodTarget is the method and receiver a bytecode bound method value calls.
@@ -1190,16 +1164,20 @@ type DecoratorTarget struct {
 	Callable   Value
 }
 
+// TypeName reports the kind of the reflected value, as the evaluator names the value itself.
 func (v DecoratorTarget) TypeName() string {
-	if v.reflectsCallable() {
-		return "func"
+	if v.Target == "class" {
+		return "class"
 	}
-	return "reflectTarget"
+	return "func"
 }
 
 func (v DecoratorTarget) Inspect() string {
 	if v.reflectsCallable() {
 		return functionDisplay(v.Function.Name)
+	}
+	if v.Target == "class" && v.Class != nil {
+		return "<class " + v.Class.Name + ">"
 	}
 	return "<reflect " + v.Target + ">"
 }
@@ -1381,6 +1359,17 @@ type EnumVariantDefRuntime struct {
 	Name         string
 	FieldCount   int
 	BackingValue Value
+	// FieldTypes holds the payload types as written.
+	FieldTypes []string
+}
+
+// EnumPayloadTypes renders a variant's payload types as written.
+func EnumPayloadTypes(types []*ast.TypeRef) []string {
+	out := make([]string, len(types))
+	for i, t := range types {
+		out[i] = t.String()
+	}
+	return out
 }
 
 type EnumDef struct {
@@ -1444,14 +1433,8 @@ type EnumVariant struct {
 
 func (v EnumVariant) TypeName() string { return v.Enum.Name }
 func (v EnumVariant) Inspect() string {
-	if len(v.Fields) == 0 {
-		return v.Enum.Name + "." + v.Variant
-	}
-	parts := make([]string, 0, len(v.Fields))
-	for _, f := range v.Fields {
-		parts = append(parts, f.Inspect())
-	}
-	return v.Enum.Name + "." + v.Variant + "(" + strings.Join(parts, ", ") + ")"
+	var w inspectWalk
+	return w.variant(v)
 }
 
 // EnumBuiltinMemberNames lists the members every enum (or, with variant, every variant) carries besides its methods.
@@ -1618,10 +1601,11 @@ func (v *Task) Cancel() {
 			cancelledRunning.Add(1)
 		}
 		v.mu.Unlock()
+		// Resolve before signalling, or a body that catches the cancel can complete the task with its own value first.
+		v.Complete(Null{}, ErrTaskCancelled)
 		close(v.cancel)
 		announceCancel()
 	})
-	v.Complete(Null{}, ErrTaskCancelled)
 }
 
 func (v *Task) setRunning(on bool) {
@@ -1840,7 +1824,9 @@ type Class struct {
 	// is ["string", "int"]. Empty when the parent is non-generic or
 	// declared without type args.
 	ParentArguments []string
-	Implements      []*Interface
+	// ParentType is the extends clause as written, type arguments included.
+	ParentType string
+	Implements []*Interface
 	// ImplementsArguments parallels Implements with each clause's type arguments.
 	ImplementsArguments [][]string
 	Decorators          []ast.Decorator
@@ -1912,6 +1898,17 @@ func (v *Class) StaticValuesSnapshot() map[string]Value {
 
 func (v *Class) TypeName() string { return "class" }
 func (v *Class) Inspect() string  { return "<class " + v.Name + ">" }
+
+// ParentTypeText is the extends clause as written, or a built-in class's parent name.
+func (v *Class) ParentTypeText() (string, bool) {
+	if v.ParentType != "" {
+		return v.ParentType, true
+	}
+	if !v.Declared && v.Parent != nil {
+		return v.Parent.Name, true
+	}
+	return "", false
+}
 
 // DeclaringModule prefers the evaluator's DefinitionModule, falling back to the VM's Module.
 func (v *Class) DeclaringModule() string {

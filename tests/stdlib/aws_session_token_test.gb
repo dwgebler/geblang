@@ -1,0 +1,99 @@
+/**
+ * @title AWS session tokens for SQS, SNS and Bedrock
+ * @summary `sessionToken` sends the X-Amz-Security-Token header and adds it
+ * to the SigV4 SignedHeaders; without it neither appears. The mock records
+ * each request's token and SignedHeaders on disk, since http.listen handlers
+ * cannot share state with the test body.
+ */
+import test;
+import http;
+import io;
+import path;
+import llm;
+import messaging;
+import messaging.sns as sns;
+import messaging.sqs as sqs;
+
+func startMock(): dict<string, any> {
+    let dir = io.tempDir("awstoken_");
+    let server = http.listen("127.0.0.1:0", func(dict<string, any> req): dict<string, any> {
+        let headers = req["headers"] as dict<string, any>;
+        string auth = (headers["Authorization"] ?? "") as string;
+        let at = auth.indexOf("SignedHeaders=");
+        string signed = at < 0 ? "" : auth.substring(at + 14, auth.indexOf(",Signature="));
+        string name = (req["path"] as string).replace("/", "_");
+        io.writeText(path.join(dir, name), ((headers["X-Amz-Security-Token"] ?? "") as string) + "|" + signed);
+        return {"status": 200, "headers": {"Content-Type": "application/json"}, "body": "{\"modelSummaries\": []}"};
+    });
+    return {"server": server, "base": "http://" + http.serverAddr(server), "dir": dir};
+}
+
+func seen(dict<string, any> mock, string requestPath): string {
+    return io.readText(path.join(mock["dir"] as string, requestPath.replace("/", "_")));
+}
+
+func creds(?string token): dict<string, any> {
+    dict<string, any> out = {"region": "us-east-1", "accessKey": "AKIDEXAMPLE", "secretKey": "secret-key"};
+    if (token != null) {
+        out["sessionToken"] = token;
+    }
+    return out;
+}
+
+let SIGNED_WITH_TOKEN = "content-type;host;x-amz-content-sha256;x-amz-date;x-amz-security-token";
+
+class AwsSessionTokenTest extends test.Test {
+    @test
+    func sqsSendsAndSignsToken(): void {
+        let mock = startMock();
+        defer http.shutdown(mock["server"]);
+        defer io.remove(mock["dir"] as string);
+        let q = messaging.connect({"driver": "sqs", "queueUrl": (mock["base"] as string) + "/123/orders", ...creds("tok-1")});
+        q.publish("hello");
+        this.assertEquals("tok-1|" + SIGNED_WITH_TOKEN, seen(mock, "/123/orders"));
+    }
+
+    @test
+    func sqsWithoutTokenOmitsHeader(): void {
+        let mock = startMock();
+        defer http.shutdown(mock["server"]);
+        defer io.remove(mock["dir"] as string);
+        let q = messaging.connect({"driver": "sqs", "queueUrl": (mock["base"] as string) + "/123/orders", ...creds(null)});
+        q.publish("hello");
+        this.assertEquals("|content-type;host;x-amz-content-sha256;x-amz-date", seen(mock, "/123/orders"));
+    }
+
+    @test
+    func snsSendsTokenOnTopicAndPairedQueue(): void {
+        let mock = startMock();
+        defer http.shutdown(mock["server"]);
+        defer io.remove(mock["dir"] as string);
+        let base = mock["base"] as string;
+        let topic = messaging.topic({
+            "driver": "sns",
+            "topicArn": "arn:aws:sns:us-east-1:123:events",
+            "endpoint": base + "/sns",
+            "queueUrl": base + "/123/sub",
+            ...creds("tok-2")
+        });
+        topic.publish({"id": 1});
+        this.assertEquals("tok-2|" + SIGNED_WITH_TOKEN, seen(mock, "/sns"));
+        let paired = (topic as sns.SnsTopic).subQueue as sqs.SqsQueue;
+        this.assertNull(paired.receive(0));
+        this.assertEquals("tok-2|" + SIGNED_WITH_TOKEN, seen(mock, "/123/sub"));
+        topic.close();
+    }
+
+    @test
+    func bedrockSendsTokenOnRuntimeAndControlPlane(): void {
+        let mock = startMock();
+        defer http.shutdown(mock["server"]);
+        defer io.remove(mock["dir"] as string);
+        let base = mock["base"] as string;
+        let client = llm.client({"provider": "bedrock", "endpoint": base, "controlEndpoint": base, ...creds("tok-3")});
+        client.invoke("amazon.titan-text", {"inputText": "hi"});
+        this.assertEquals("tok-3|" + SIGNED_WITH_TOKEN, seen(mock, "/model/amazon.titan-text/invoke"));
+        this.assertEquals(0, client.models().length());
+        this.assertEquals("tok-3|host;x-amz-content-sha256;x-amz-date;x-amz-security-token", seen(mock, "/foundation-models"));
+    }
+}

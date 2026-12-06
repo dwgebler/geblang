@@ -3,7 +3,6 @@ package evaluator
 import (
 	"geblang/internal/ast"
 	"geblang/internal/runtime"
-	"geblang/internal/typealias"
 )
 
 func collectionWriteMatches(collection runtime.Value, argument int, value runtime.Value) bool {
@@ -31,7 +30,7 @@ func (e *Evaluator) collectionBoundary(value runtime.Value, ref *ast.TypeRef, en
 		return runtime.CollectionBoundary{}, false
 	}
 	if runtime.TypeRefUsesTypeParameter(ref, params) {
-		ref = e.resolveTypeRef(typealias.Expand(ref, env.GetTypeBinding), env)
+		ref = e.resolveTypeRef(substituteEnvBindings(ref, env), env)
 		if runtime.TypeRefUsesTypeParameter(ref, params) {
 			return runtime.CollectionBoundary{}, false
 		}

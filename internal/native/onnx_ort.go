@@ -6,6 +6,8 @@ import (
 	"sync"
 	"unsafe"
 
+	"geblang/internal/ffi"
+
 	"github.com/ebitengine/purego"
 )
 
@@ -52,7 +54,7 @@ var (
 )
 
 func ortReadPtr(base uintptr, index int) uintptr {
-	return *(*uintptr)(unsafe.Pointer(base + uintptr(index)*unsafe.Sizeof(uintptr(0))))
+	return *(*uintptr)(unsafe.Add(ffi.ForeignPointer(base), uintptr(index)*unsafe.Sizeof(uintptr(0))))
 }
 
 func getORT(libPath string) (*ortAPI, error) {
@@ -134,11 +136,12 @@ func ortCString(p uintptr) string {
 	if p == 0 {
 		return ""
 	}
+	base := ffi.ForeignPointer(p)
 	n := 0
-	for *(*byte)(unsafe.Pointer(p + uintptr(n))) != 0 {
+	for *(*byte)(unsafe.Add(base, n)) != 0 {
 		n++
 	}
-	return string(unsafe.Slice((*byte)(unsafe.Pointer(p)), n))
+	return string(unsafe.Slice((*byte)(base), n))
 }
 
 // ONNXSession is a loaded model. Not safe for concurrent Run on one instance.
@@ -305,7 +308,7 @@ func (s *ONNXSession) Run(inputs map[string]ONNXInput, outputNames []string) (ma
 			return nil, err
 		}
 		floats := make([]float32, count)
-		copy(floats, unsafe.Slice((*float32)(unsafe.Pointer(dataPtr)), count))
+		copy(floats, unsafe.Slice((*float32)(ffi.ForeignPointer(dataPtr)), count))
 		out[n] = ONNXOutput{data: floats, shape: shape}
 	}
 	return out, nil

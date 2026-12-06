@@ -1,0 +1,13 @@
+module isolated_module_globals_late_donor;
+
+let n = 0;
+export let loads = 0;
+
+init {
+    loads = loads + 1;
+}
+
+export func bump(): int {
+    n = n + 1;
+    return n;
+}

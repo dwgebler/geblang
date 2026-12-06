@@ -13,6 +13,9 @@ import (
 
 func (vm *VM) collectionTypeRef(name string) *ast.TypeRef {
 	key := typeAliasKey{mod: vm.curMod, name: name}
+	if vm.canonicalNames {
+		key.mod = canonicalScopeKey
+	}
 	if ref, ok := vm.collectionTypeRefs[key]; ok {
 		return ref
 	}
@@ -30,6 +33,9 @@ func (vm *VM) collectionTypeRef(name string) *ast.TypeRef {
 	return ref
 }
 
+// canonicalScopeKey keys caches filled while names are read canonically.
+var canonicalScopeKey = &ModuleContext{}
+
 func (vm *VM) collectionFieldType(name string, class *runtime.Class) string {
 	name = vm.canonicalTypeQualifiers(name, class.Module)
 	if class.Module == vm.moduleName || vm.moduleLoader == nil {
@@ -44,14 +50,35 @@ func (vm *VM) collectionFieldType(name string, class *runtime.Class) string {
 		if runtime.IsBuiltinTypeName(leaf) || params[strings.ToLower(leaf)] || strings.Contains(leaf, ".") {
 			return "", false
 		}
+		if chunk, ok := vm.moduleLoader.ModuleChunk(class.Module); ok {
+			if target, imported := chunk.FromImports[leaf]; imported {
+				return target, true
+			}
+		}
 		if _, ok := vm.moduleLoader.RuntimeClassFor(class.Module, leaf); ok {
 			return runtime.QualifiedTypeName(class.Module, leaf), true
 		}
 		if _, ok := vm.moduleLoader.LookupModuleInterface(class.Module, leaf); ok {
 			return runtime.QualifiedTypeName(class.Module, leaf), true
 		}
+		if vm.moduleDeclaresEnum(class.Module, leaf) {
+			return runtime.QualifiedTypeName(class.Module, leaf), true
+		}
 		return "", false
 	}).String()
+}
+
+func (vm *VM) moduleDeclaresEnum(module, name string) bool {
+	chunk, ok := vm.moduleLoader.ModuleChunk(module)
+	if !ok {
+		return false
+	}
+	for _, constant := range chunk.Constants {
+		if enum, ok := constant.(*runtime.EnumDef); ok && strings.EqualFold(enum.Name, name) && (enum.Module == "" || enum.Module == module) {
+			return true
+		}
+	}
+	return false
 }
 
 func (vm *VM) resolveCollectionNominals(ref *ast.TypeRef) {
@@ -74,6 +101,9 @@ func (vm *VM) resolveCollectionNominals(ref *ast.TypeRef) {
 	module, bare, qualified := splitQualifiedClassName(name)
 	if !qualified {
 		bare = name
+		if vm.canonicalNames && vm.moduleName != "" {
+			return
+		}
 	}
 	if !qualified || module == vm.moduleName {
 		if index, ok := vm.curMod.classIndex[strings.ToLower(bare)]; ok {
@@ -108,35 +138,73 @@ func (vm *VM) resolveCollectionNominals(ref *ast.TypeRef) {
 }
 
 func (vm *VM) bindCollection(value runtime.Value, spec vmTypeSpec, params map[string]bool, bindings map[string]string) bool {
-	if !specHasCollection(spec) {
+	if !specHasCollection(spec) && !bindsCollection(spec, params, bindings) {
 		return true
 	}
 	ref := vm.collectionTypeRef(spec.raw)
 	if len(bindings) > 0 && runtime.TypeRefUsesTypeParameter(ref, params) {
-		ref = typealias.Expand(ref, func(name string) (string, bool) { bound, ok := bindings[name]; return bound, ok })
-		ref = vm.collectionTypeRef(ref.String())
+		bound, ok := vm.boundCollectionText(spec.raw, params, bindings)
+		if !ok {
+			return true
+		}
+		return vm.matchCanonical(func() bool {
+			return vm.checkCollection(value, vm.collectionTypeRef(bound), params)
+		})
 	}
 	if runtime.TypeRefUsesTypeParameter(ref, params) {
 		return true
 	}
+	return vm.checkCollection(value, ref, params)
+}
+
+func (vm *VM) checkCollection(value runtime.Value, ref *ast.TypeRef, params map[string]bool) bool {
 	matched, handled := runtime.CheckCollectionType(value, ref, func(value runtime.Value, typ *ast.TypeRef) bool {
 		return vm.matchValueToTypeSpec(params, value, vm.typeRefSpec(typ))
 	})
 	return !handled || matched
 }
 
+// boundCollectionText spells a declared collection type with its bindings substituted, every name module-canonical.
+func (vm *VM) boundCollectionText(raw string, params map[string]bool, bindings map[string]string) (string, bool) {
+	canonical := vm.castTypeRef(vm.canonicalTypeName(vm.expandTypeAliases(raw)))
+	bound, _ := runtime.SubstituteTypeBindings(canonical, bindings, vm.castTypeRef)
+	if bound == nil || runtime.TypeRefUsesTypeParameter(bound, params) {
+		return "", false
+	}
+	return bound.String(), true
+}
+
 func (vm *VM) bindVMCollection(value runtime.VMValue, spec vmTypeSpec, params map[string]bool, bindings map[string]string) bool {
 	if !specHasCollection(spec) {
 		return true
 	}
-	boundary, ok := vm.collectionBoundary(value.ToValue(), spec, params, bindings)
+	boundary, canonical, ok := vm.collectionBoundary(value.ToValue(), spec, params, bindings)
 	if !ok {
 		return true
 	}
-	matched, handled := runtime.CheckCollectionType(boundary.Value, boundary.Type, func(value runtime.Value, ref *ast.TypeRef) bool {
-		return vm.matchValueToTypeSpec(nil, value, vm.typeRefSpec(ref))
-	})
-	return !handled || matched
+	check := func() bool {
+		matched, handled := runtime.CheckCollectionType(boundary.Value, boundary.Type, func(value runtime.Value, ref *ast.TypeRef) bool {
+			return vm.matchValueToTypeSpec(nil, value, vm.typeRefSpec(ref))
+		})
+		return !handled || matched
+	}
+	if canonical {
+		return vm.matchCanonical(check)
+	}
+	return check()
+}
+
+// bindsCollection reports a bare type parameter bound to a collection type, whose value takes the bound element types.
+func bindsCollection(spec vmTypeSpec, params map[string]bool, bindings map[string]string) bool {
+	if len(spec.args) > 0 || !params[spec.baseLower] {
+		return false
+	}
+	for name, bound := range bindings {
+		if strings.EqualFold(name, spec.base) {
+			return strings.ContainsAny(bound, "<[")
+		}
+	}
+	return false
 }
 
 func specHasCollection(spec vmTypeSpec) bool {
@@ -153,24 +221,41 @@ func specHasCollection(spec vmTypeSpec) bool {
 	return false
 }
 
-func (vm *VM) collectionBoundary(value runtime.Value, spec vmTypeSpec, params map[string]bool, bindings map[string]string) (runtime.CollectionBoundary, bool) {
+// collectionBoundary reports canonical when the boundary's type was spelled from bindings and must be matched canonically.
+func (vm *VM) collectionBoundary(value runtime.Value, spec vmTypeSpec, params map[string]bool, bindings map[string]string) (runtime.CollectionBoundary, bool, bool) {
 	if !specHasCollection(spec) || runtime.HasCollectionType(value) {
-		return runtime.CollectionBoundary{}, false
+		return runtime.CollectionBoundary{}, false, false
 	}
-	ref := vm.collectionTypeRef(spec.raw)
-	if specMentionsTypeParam(spec, params) {
-		ref = typealias.Expand(ref, func(name string) (string, bool) { value, ok := bindings[name]; return value, ok })
-		ref = vm.collectionTypeRef(ref.String())
-		if runtime.TypeRefUsesTypeParameter(ref, params) {
-			return runtime.CollectionBoundary{}, false
-		}
-		if matched, handled := runtime.MatchCollectionType(value, ref, func(value runtime.Value, typ *ast.TypeRef) bool {
+	if !specMentionsTypeParam(spec, params) {
+		return runtime.CollectionBoundary{Value: value, Type: vm.collectionTypeRef(spec.raw)}, false, true
+	}
+	bound, ok := vm.boundCollectionText(spec.raw, params, bindings)
+	if !ok {
+		return runtime.CollectionBoundary{}, false, false
+	}
+	var ref *ast.TypeRef
+	matched := vm.matchCanonical(func() bool {
+		ref = vm.collectionTypeRef(bound)
+		matched, handled := runtime.MatchCollectionType(value, ref, func(value runtime.Value, typ *ast.TypeRef) bool {
 			return vm.matchValueToTypeSpec(nil, value, vm.typeRefSpec(typ))
-		}); handled && !matched {
-			return runtime.CollectionBoundary{}, false
-		}
+		})
+		return !handled || matched
+	})
+	if !matched {
+		return runtime.CollectionBoundary{}, false, false
 	}
-	return runtime.CollectionBoundary{Value: value, Type: ref}, true
+	return runtime.CollectionBoundary{Value: value, Type: ref}, true, true
+}
+
+// canonicalCollectionRef spells a declared collection type module-canonically, to share a check with bound boundaries.
+func (vm *VM) canonicalCollectionRef(raw string) *ast.TypeRef {
+	text := vm.canonicalTypeName(vm.expandTypeAliases(raw))
+	var ref *ast.TypeRef
+	vm.matchCanonical(func() bool {
+		ref = vm.collectionTypeRef(text)
+		return true
+	})
+	return ref
 }
 
 func (vm *VM) bindCollectionParameters(instruction Instruction) error {
@@ -184,6 +269,9 @@ func (vm *VM) bindCollectionParameters(instruction Instruction) error {
 	function := &vm.curMod.Chunk.Functions[index]
 	frame := &vm.frames[len(vm.frames)-1]
 	var boundaries []runtime.CollectionBoundary
+	var raws []string
+	var canonicals []bool
+	anyCanonical := false
 	for i, spec := range function.paramTypeSpecs {
 		if function.Variadic && i == len(function.ParamSlots)-1 && spec.raw != "" {
 			spec = vm.typeSpec("list<" + spec.raw + ">")
@@ -195,13 +283,33 @@ func (vm *VM) bindCollectionParameters(instruction Instruction) error {
 		if err != nil {
 			return err
 		}
-		if boundary, ok := vm.collectionBoundary(value, spec, function.matchTypeParams, frame.typeBindings); ok {
+		if boundary, canonical, ok := vm.collectionBoundary(value, spec, function.matchTypeParams, frame.typeBindings); ok {
 			boundaries = append(boundaries, boundary)
+			raws = append(raws, spec.raw)
+			canonicals = append(canonicals, canonical)
+			anyCanonical = anyCanonical || canonical
 		}
 	}
-	if matched, _ := runtime.CheckCollectionBoundaries(boundaries, func(value runtime.Value, typ *ast.TypeRef) bool {
-		return vm.matchValueToTypeSpec(nil, value, vm.typeRefSpec(typ))
-	}); !matched {
+	if anyCanonical {
+		for i := range boundaries {
+			if !canonicals[i] {
+				boundaries[i].Type = vm.canonicalCollectionRef(raws[i])
+			}
+		}
+	}
+	check := func() bool {
+		matched, _ := runtime.CheckCollectionBoundaries(boundaries, func(value runtime.Value, typ *ast.TypeRef) bool {
+			return vm.matchValueToTypeSpec(nil, value, vm.typeRefSpec(typ))
+		})
+		return matched
+	}
+	matched := false
+	if anyCanonical {
+		matched = vm.matchCanonical(check)
+	} else {
+		matched = check()
+	}
+	if !matched {
 		return fmt.Errorf("incompatible collection arguments")
 	}
 	return nil
@@ -233,7 +341,7 @@ func (vm *VM) bindClassStaticCollections(instruction Instruction, class *ClassIn
 			}
 		}
 		if !vm.bindCollection(value, spec, params, nil) {
-			return vm.typedFault(instruction, "TypeError", vm.fieldMismatchMessage(value, spec.raw, class.Name, name))
+			return vm.typedFault(instruction, "TypeError", vm.fieldMismatchMessage(value, spec.raw, vm.moduleName, class.Name, name))
 		}
 		vm.writeStaticValue(index, value)
 	}

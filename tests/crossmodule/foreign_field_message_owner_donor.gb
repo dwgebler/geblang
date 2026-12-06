@@ -1,0 +1,11 @@
+module foreign_field_message_owner_donor;
+
+from same_named_keys_donor import Box;
+
+export class Bin {
+    list<Box> boxes = [];
+    dict<string, Box> named = {};
+
+    func Bin() {
+    }
+}

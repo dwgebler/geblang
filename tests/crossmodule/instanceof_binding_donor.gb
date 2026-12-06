@@ -1,0 +1,59 @@
+module instanceof_binding_donor;
+
+export interface Shape {
+    func area(): int;
+}
+
+export class Q implements Shape {
+    int v;
+
+    func Q(int v) {
+        this.v = v;
+    }
+
+    func area(): int {
+        return this.v;
+    }
+}
+
+export enum Color {
+    Red,
+    Green
+}
+
+export func isT<T>(any v): bool {
+    return v instanceof T;
+}
+
+export func isNullableT<T>(any v): bool {
+    return v instanceof ?T;
+}
+
+export func isTOrInt<T>(any v): bool {
+    return v instanceof T | int;
+}
+
+export func isListT<T>(any v): bool {
+    return v instanceof list<T>;
+}
+
+export func isArrayT<T>(any v): bool {
+    return v instanceof T[];
+}
+
+export func isDictT<T>(any v): bool {
+    return v instanceof dict<string, T>;
+}
+
+export class Checker<T> {
+    func accepts(any v): bool {
+        return v instanceof T;
+    }
+
+    func acceptsList(any v): bool {
+        any check = func(): bool {
+            return v instanceof list<T>;
+        };
+        return check();
+    }
+}

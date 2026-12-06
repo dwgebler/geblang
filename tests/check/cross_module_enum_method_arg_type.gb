@@ -1,0 +1,8 @@
+/**
+ * @category Tests
+ * @summary geblang check MUST flag a wrong-typed argument to a method of an
+ *          enum declared in another module.
+ */
+import donors.enum_method_donor as donor;
+
+donor.Shade.Dark.typed("x");

@@ -1,0 +1,189 @@
+/**
+ * @title XML dict and list round trips
+ * @summary Every field shape xml.stringify writes reads back through
+ * xml.parseAs into a typed class: dicts of scalars, enums, lists, dicts and
+ * classes, empty and single-element lists, nulls, inherited and cross-module
+ * classes, and constructor-based classes.
+ */
+import test;
+import json;
+import yaml;
+import xml;
+import xml_dict_roundtrip_donor as donor;
+
+enum Color { Red, Green }
+
+enum Level: int {
+    Low = 1,
+    High = 2
+}
+
+class Leaf {
+    string label = "";
+}
+
+class Holder {
+    dict<string, string> empty = {};
+    dict<string, string> strs = {};
+    dict<string, int> ints = {};
+    dict<string, float> floats = {};
+    dict<string, bool> flags = {};
+    dict<string, decimal> amounts = {};
+    dict<string, dict<string, int>> nested = {};
+    dict<string, donor.Leaf> leaves = {};
+    dict<string, Color> colors = {};
+    dict<string, Level> levels = {};
+    dict<string, list<int>> lists = {};
+    dict<string, any> loose = {};
+    dict untyped = {};
+    list<int> none = [];
+    list<int> one = [];
+    list<string> many = [];
+    list<dict<string, int>> rows = [];
+    list<Level> ranks = [];
+    ?dict<string, int> maybe = null;
+    ?donor.Leaf absent = null;
+    ?int count = null;
+}
+
+class Sub extends donor.Base {
+    dict<string, int> extra = {};
+}
+
+class Built {
+    string name;
+    dict<string, int> scores;
+    list<int> ids;
+
+    func Built(string name, dict<string, int> scores, list<int> ids) {
+        this.name = name;
+        this.scores = scores;
+        this.ids = ids;
+    }
+}
+
+func leaf(string name, int n): donor.Leaf {
+    let l = donor.Leaf();
+    l.name = name;
+    l.n = n;
+    return l;
+}
+
+func filled(): Holder {
+    let h = Holder();
+    h.strs = {"k": "v", "j": "w"};
+    h.ints = {"a": 1, "b": -2};
+    h.floats = {"f": 1.5 as float};
+    h.flags = {"t": true, "f": false};
+    h.amounts = {"x": 1.25};
+    h.nested = {"a": {"x": 1}, "b": {}};
+    h.leaves = {"p": leaf("p", 1)};
+    h.colors = {"c": Color.Green};
+    h.levels = {"l": Level.High};
+    h.lists = {"two": [1, 2], "single": [3]};
+    h.loose = {"s": "x", "d": {"k": "v"}};
+    h.untyped = {"u": "y"};
+    h.one = [7];
+    h.many = ["a", "b"];
+    h.rows = [{"a": 1}, {"b": 2}];
+    h.ranks = [Level.Low];
+    h.maybe = {"m": 5};
+    return h;
+}
+
+class XmlDictRoundTripTest extends test.Test {
+    @test
+    func emptyDictFieldReadsBack(): void {
+        let h = xml.parseAs(xml.stringify(Holder()), Holder) as Holder;
+        this.assertEquals(0, h.empty.length());
+        this.assertEquals(0, h.ints.length());
+        this.assertEquals(0, h.none.length());
+        this.assertNull(h.maybe);
+        this.assertNull(h.absent);
+        this.assertNull(h.count);
+    }
+
+    @test
+    func dictValuesConvertToDeclaredTypes(): void {
+        let h = xml.parseAs(xml.stringify(filled()), Holder) as Holder;
+        this.assertEquals({"k": "v", "j": "w"}, h.strs);
+        this.assertEquals({"a": 1, "b": -2}, h.ints);
+        this.assertEquals(1.5 as float, h.floats["f"]);
+        this.assertEquals({"t": true, "f": false}, h.flags);
+        this.assertEquals(1.25, h.amounts["x"]);
+        this.assertEquals({"a": {"x": 1}, "b": {}}, h.nested);
+        this.assertEquals({"two": [1, 2], "single": [3]}, h.lists);
+        this.assertEquals({"s": "x", "d": {"k": "v"}}, h.loose);
+        this.assertEquals({"u": "y"}, h.untyped);
+        this.assertEquals({"m": 5}, h.maybe);
+    }
+
+    @test
+    func dictOfClassesAndEnums(): void {
+        let h = xml.parseAs(xml.stringify(filled()), Holder) as Holder;
+        this.assertTrue(h.leaves["p"] instanceof donor.Leaf);
+        this.assertEquals(1, h.leaves["p"].n);
+        this.assertEquals(Color.Green, h.colors["c"]);
+        this.assertEquals(Level.High, h.levels["l"]);
+        this.assertEquals([Level.Low], h.ranks);
+    }
+
+    @test
+    func listsKeepTheirShape(): void {
+        let h = xml.parseAs(xml.stringify(filled()), Holder) as Holder;
+        this.assertEquals([7], h.one);
+        this.assertEquals(["a", "b"], h.many);
+        this.assertEquals([{"a": 1}, {"b": 2}], h.rows);
+    }
+
+    @test
+    func roundTripMatchesJson(): void {
+        let h = filled();
+        let text = xml.stringify(h);
+        let back = xml.parseAs(text, Holder);
+        this.assertEquals(text, xml.stringify(back));
+        this.assertEquals(json.stringify(h), json.stringify(back));
+    }
+
+    @test
+    func inheritedCrossModuleDictOfClasses(): void {
+        let s = Sub();
+        s.id = "s1";
+        s.owned = {"o": leaf("o", 4)};
+        s.extra = {"z": 9};
+        let text = xml.stringify(s);
+        for (back in [xml.parseAs(text, Sub), donor.parse(text, Sub)]) {
+            let typed = back as Sub;
+            this.assertEquals("s1", typed.id);
+            this.assertTrue(typed.owned["o"] instanceof donor.Leaf);
+            this.assertEquals(4, typed.owned["o"].n);
+            this.assertEquals({"z": 9}, typed.extra);
+        }
+    }
+
+    @test
+    func dictValueClassResolvesInDeclaringModule(): void {
+        let h = Holder();
+        h.leaves = {"q": leaf("q", 2)};
+        let fromJson = json.parseAs(json.stringify(h), Holder) as Holder;
+        let fromYaml = yaml.parseAs(yaml.stringify(h), Holder) as Holder;
+        this.assertTrue(fromJson.leaves["q"] instanceof donor.Leaf);
+        this.assertTrue(fromYaml.leaves["q"] instanceof donor.Leaf);
+        this.assertEquals(2, fromYaml.leaves["q"].n);
+    }
+
+    @test
+    func constructorBasedClass(): void {
+        let b = xml.parseAs(xml.stringify(Built("c", {"a": 1}, [5])), Built) as Built;
+        this.assertEquals("c", b.name);
+        this.assertEquals({"a": 1}, b.scores);
+        this.assertEquals([5], b.ids);
+    }
+
+    @test
+    func badDictValueNamesTheField(): void {
+        this.assertThrows(func(): void {
+            xml.parseAs("<Holder><ints><a>x</a></ints></Holder>", Holder);
+        }, "field ints expects int");
+    }
+}

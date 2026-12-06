@@ -1,0 +1,124 @@
+/**
+ * @title reflect.resolveClass
+ * @summary Resolves a class name as written in the module that declares a
+ * function, method, class or instance: bare, from-imported, alias-qualified
+ * and fully module-qualified names; null for type expressions, primitives,
+ * interfaces, enums and unknown names.
+ */
+import reflect;
+import test;
+import reflect_resolve_class.donor as donor;
+import reflect_resolve_class.child as child;
+import reflect_resolve_class.tasks;
+
+class LocalModel {}
+
+func localHandler(): void {}
+
+class ReflectResolveClassTest extends test.Test {
+    @test
+    func aliasQualifiedNameResolvesInDeclaringModule(): void {
+        let cls = reflect.resolveClass(donor.listTasks, "t.Task");
+        this.assertEquals("Task", reflect.className(cls));
+        this.assertTrue(cls == tasks.Task);
+    }
+
+    @test
+    func aliasIsNotVisibleFromCaller(): void {
+        this.assertNull(reflect.resolveClass(localHandler, "t.Task"));
+        this.assertNull(reflect.class("t.Task"));
+    }
+
+    @test
+    func fromImportedNamesAndAliasesResolve(): void {
+        this.assertTrue(reflect.resolveClass(donor.listTasks, "CursorPage") == tasks.CursorPage);
+        this.assertTrue(reflect.resolveClass(donor.listTasks, "Job") == tasks.Task);
+        this.assertNull(reflect.resolveClass(donor.listTasks, "Task"));
+    }
+
+    @test
+    func fullyQualifiedNameResolvesFromAnyScope(): void {
+        let name = "reflect_resolve_class.tasks.Task";
+        this.assertTrue(reflect.resolveClass(donor.listTasks, name) == tasks.Task);
+        this.assertTrue(reflect.resolveClass(localHandler, name) == tasks.Task);
+        this.assertEquals(
+            "Draft",
+            reflect.className(
+                reflect.resolveClass(localHandler, "reflect_resolve_class.tasks.Draft")
+            )
+        );
+    }
+
+    @test
+    func sameModuleNamesResolve(): void {
+        this.assertTrue(reflect.resolveClass(localHandler, "LocalModel") == LocalModel);
+        this.assertTrue(reflect.resolveClass(LocalModel, "tasks.Task") == tasks.Task);
+        this.assertTrue(reflect.resolveClass(donor.TaskHandler, "TaskHandler") == donor.TaskHandler);
+    }
+
+    @test
+    func methodsAndClassesUseTheirDeclaringModule(): void {
+        this.assertTrue(reflect.resolveClass(donor.TaskHandler, "t.Task") == tasks.Task);
+        this.assertTrue(
+            reflect.resolveClass(reflect.method(donor.TaskHandler, "show"), "Job") == tasks.Task
+        );
+        this.assertTrue(reflect.resolveClass(donor.TaskHandler.build, "t.Task") == tasks.Task);
+        this.assertTrue(reflect.resolveClass(donor.TaskHandler().show, "t.Task") == tasks.Task);
+    }
+
+    @test
+    func inheritedMethodResolvesInParentModule(): void {
+        let inherited = reflect.method(child.AuditedHandler, "show");
+        this.assertTrue(reflect.resolveClass(inherited, "t.Task") == tasks.Task);
+        this.assertNull(reflect.resolveClass(inherited, "models.Task"));
+        let own = reflect.method(child.AuditedHandler, "audit");
+        this.assertTrue(reflect.resolveClass(own, "models.Task") == tasks.Task);
+        this.assertNull(reflect.resolveClass(own, "t.Task"));
+    }
+
+    @test
+    func instanceResolvesInItsClassModule(): void {
+        let handler = child.AuditedHandler();
+        this.assertTrue(reflect.resolveClass(handler, "models.Task") == tasks.Task);
+        this.assertTrue(reflect.resolveClass(handler, "AuditedHandler") == child.AuditedHandler);
+    }
+
+    @test
+    func typeExpressionsReturnNull(): void {
+        this.assertNull(reflect.resolveClass(donor.listTasks, "CursorPage<t.Task>"));
+        this.assertNull(reflect.resolveClass(donor.listTasks, "?t.Task"));
+        this.assertNull(reflect.resolveClass(donor.listTasks, "list<t.Task>"));
+        this.assertNull(reflect.resolveClass(donor.listTasks, "t.Task[]"));
+        this.assertNull(reflect.resolveClass(donor.listTasks, ""));
+    }
+
+    @test
+    func nonClassNamesReturnNull(): void {
+        this.assertNull(reflect.resolveClass(donor.listTasks, "int"));
+        this.assertNull(reflect.resolveClass(donor.listTasks, "Missing"));
+        this.assertNull(reflect.resolveClass(donor.listTasks, "t.Missing"));
+        this.assertNull(reflect.resolveClass(donor.listTasks, "t.Named"));
+        this.assertNull(reflect.resolveClass(donor.listTasks, "t.Status"));
+    }
+
+    @test
+    func returnTypeArgumentsResolveThroughTheHandler(): void {
+        let returnType = reflect.returnType(donor.listTasks) as string;
+        this.assertEquals("CursorPage<t.Task>", returnType);
+        let open = returnType.indexOf("<");
+        let base = returnType.substring(0, open);
+        let arg = returnType.substring(open + 1, returnType.length() - 1);
+        this.assertTrue(reflect.resolveClass(donor.listTasks, base) == tasks.CursorPage);
+        this.assertTrue(reflect.resolveClass(donor.listTasks, arg) == tasks.Task);
+    }
+
+    @test
+    func invalidArgumentsRaise(): void {
+        this.assertThrows(func(): void {
+            reflect.resolveClass(5, "Task");
+        });
+        this.assertThrows(func(): void {
+            reflect.resolveClass(localHandler, 5);
+        });
+    }
+}

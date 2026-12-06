@@ -487,11 +487,15 @@ throw MyError("boom");
 ```
 
 Catches dispatch by class hierarchy (subclasses match parent
-catches). Built-in classes include `Error`, `RuntimeError`,
-`ValueError`, `TypeError`, `IOError`, `NetworkError`,
-`DatabaseError`, `NotFoundError`, `TimeoutError`, `TlsError`,
-`PermissionError`, `AssertionError` (`TimeoutError`/`TlsError` are `IOError`
-subclasses; `PermissionError` guards capability-gated ops). `errors.wrap(inner,
+catches). The built-in classes are `Error`, `RuntimeError`, `TypeError`,
+`ValueError`, `IOError`, `ParseError`, `MatchError`, `ImmutableError`,
+`PermissionError`, `AssertionError`, `FatalError`, `TimeoutError`, `TlsError`,
+`CancelledError` and `MissingFieldError` (`TimeoutError`/`TlsError` are
+`IOError` subclasses, `CancelledError` a `RuntimeError` subclass,
+`MissingFieldError` a `ValueError` subclass; `FatalError` is not an `Error`
+and is never caught; `PermissionError` guards capability-gated ops). Database
+and network failures raise `RuntimeError` or `IOError`; declare your own
+classes for finer catches. `errors.wrap(inner,
 msg)`, `errors.is(e, cls)`, `errors.stackTrace(e)`, `errors.frames(e)` are the
 stdlib helpers.
 

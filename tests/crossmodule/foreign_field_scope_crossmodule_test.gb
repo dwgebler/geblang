@@ -1,0 +1,71 @@
+/**
+ * @title Field types resolve where the class is declared
+ * @summary A field type a module writes with a from-imported, renamed or
+ * alias-qualified class keeps meaning that class when another module writes
+ * the field, so a same-named class from elsewhere is rejected and the right
+ * class is accepted.
+ */
+import test;
+import same_named_keys_donor as home;
+import same_named_keys_twin_donor as twin;
+import foreign_field_scope_owner_donor as owner;
+
+class Wide extends owner.Shelf {
+    func Wide() {
+        parent();
+    }
+}
+
+func twinBox(): any {
+    return twin.Box(1);
+}
+
+class ForeignFieldScopeCrossmoduleTest extends test.Test {
+    func rejects(any action): bool {
+        try {
+            action();
+        } catch (TypeError e) {
+            return true;
+        }
+        return false;
+    }
+
+    @test
+    func sameNamedClassIsRejected(): void {
+        this.assertTrue(this.rejects(func(): void { let s = owner.Shelf(); s.box = twinBox(); }));
+        this.assertTrue(this.rejects(func(): void { let s = owner.Shelf(); s.crate = twinBox(); }));
+        this.assertTrue(this.rejects(func(): void { let s = owner.Shelf(); s.aliased = twinBox(); }));
+        this.assertTrue(this.rejects(func(): void { let s = owner.Shelf(); list<any> xs = [twinBox()]; s.boxes = xs; }));
+        this.assertTrue(this.rejects(func(): void { let s = owner.Shelf(); dict<string, any> d = {"a": twinBox()}; s.named = d; }));
+        this.assertTrue(this.rejects(func(): void { let s = owner.Shelf(); s.maybe = twinBox(); }));
+        this.assertTrue(this.rejects(func(): void { owner.Shelf.shared = twinBox(); }));
+        this.assertTrue(this.rejects(func(): void { let w = Wide(); w.box = twinBox(); }));
+        this.assertTrue(this.rejects(func(): void { owner.Shelf().take(twinBox()); }));
+        this.assertTrue(this.rejects(func(): void { owner.Shelf().give(twinBox()); }));
+    }
+
+    @test
+    func declaredClassIsAccepted(): void {
+        let s = owner.Shelf();
+        s.box = home.Box(2);
+        s.crate = home.Box(3);
+        s.maybe = home.Box(4);
+        s.boxes = [home.Box(5)];
+        let w = Wide();
+        w.box = home.Box(6);
+        this.assertEquals(home.Box(2), s.box);
+        this.assertEquals(home.Box(3), s.crate);
+        this.assertEquals(1, s.boxes.length());
+        this.assertEquals(home.Box(6), w.box);
+        this.assertEquals("cannot assign same_named_keys_twin_donor.Box to same_named_keys_donor.Box field Shelf.box", this.message(func(): void { let t = owner.Shelf(); t.box = twinBox(); }));
+    }
+
+    func message(any action): string {
+        try {
+            action();
+        } catch (TypeError e) {
+            return e.message;
+        }
+        return "";
+    }
+}

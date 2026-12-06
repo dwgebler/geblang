@@ -24,7 +24,7 @@ func TestImportErrorsReportsImportedAnalysisErrors(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	errorsOf := func(src string, compiled func(string) bool) []string {
+	errorsOf := func(src string, compiled func(string, []string) bool) []string {
 		p := parser.New(lexer.New(src))
 		program := p.ParseProgram()
 		var out []string
@@ -39,7 +39,7 @@ func TestImportErrorsReportsImportedAnalysisErrors(t *testing.T) {
 	if got := errorsOf("import warn;\n", nil); len(got) != 0 {
 		t.Fatalf("a warning-only module reported %q", got)
 	}
-	skipSem := func(path string) bool { return filepath.Base(path) == "sem.gb" }
+	skipSem := func(path string, _ []string) bool { return filepath.Base(path) == "sem.gb" }
 	if got := errorsOf("import sem;\n", skipSem); len(got) != 0 {
 		t.Fatalf("a compiled module reported %q", got)
 	}

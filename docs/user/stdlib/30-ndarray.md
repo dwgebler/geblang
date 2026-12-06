@@ -44,7 +44,9 @@ produce `float64`.
 `slice([[start, stop], ...])`, `t()` (transpose), and `reshape(shape)`
 on a contiguous array return views that share its storage. Writing through a
 view changes the original array. Use `copy()` for independent storage;
-`toList()` converts to nested lists.
+`toList()` converts to nested lists. `clone.deep`, `deepCopy()` and
+`store.Store` snapshots also copy the storage; views copied together with
+their array stay views of the copy.
 
 ```gb
 let row = a.slice([[1, 2]]);   # second row, as a view

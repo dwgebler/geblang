@@ -12,18 +12,8 @@ import path;
 import bytes;
 import messaging;
 
-/* Mock both SNS and SQS endpoints on the same listener. SNS POSTs
- * to `/` with sigv4 form params; SQS POSTs to a queue path. The
- * handler dispatches by inspecting the path + body. The default
- * SNS endpoint points at the real AWS host, so this test overrides
- * by passing a non-AWS opts.endpoint that the implementation
- * deliberately does NOT support yet; instead we drive publish()
- * via the SQS-paired form below.
- *
- * The cleaner pattern for the publish() test would be to make the
- * endpoint overridable. For now we exercise the signing path via
- * unit-level checks on the SnsTopic class shape.
- */
+/* Mock SQS endpoint for the paired subscription queue; SNS publish
+ * through opts.endpoint is covered by aws_session_token_test.gb. */
 func startMockSqs(): dict<string, any> {
     let dir = io.tempDir("snsmock_");
     let server = http.listen("127.0.0.1:0", func(dict<string, any> req): dict<string, any> {

@@ -1,0 +1,72 @@
+/**
+ * @title Everything a request reaches uses its copy of a module
+ * @summary Inside an isolated request, a closure read back from a store, a
+ * module first imported by the request, and imported constructors (including
+ * a subclass calling parent()) all act on the request's copy of the module
+ * they were declared in, never on the program's.
+ *
+ * Tagged "integration" (binds a local port).
+ */
+import test;
+import http;
+import isolated_request_copies_donor as lib;
+
+class Local extends lib.Base {
+    func Local() {
+        parent();
+    }
+}
+
+func storedHandler(dict<string, any> req): dict<string, any> {
+    let a = lib.stored()();
+    let b = lib.bump();
+    return {"status": 200, "body": "${a} ${b} ${lib.get()}", "headers": {}};
+}
+
+func lateHandler(dict<string, any> req): dict<string, any> {
+    import isolated_request_copies_later_donor as later;
+    let a = lib.bump();
+    let b = later.touch();
+    let c = lib.bump();
+    return {"status": 200, "body": "${a} ${b} ${c}", "headers": {}};
+}
+
+func constructHandler(dict<string, any> req): dict<string, any> {
+    let a = lib.bump();
+    let base = lib.Base();
+    let counter = lib.Counter();
+    let local = Local();
+    return {"status": 200, "body": "${a} ${base.at} ${counter.at} ${counter.seen} ${local.at} ${lib.get()}", "headers": {}};
+}
+
+func twice(callable handler): list<string> {
+    let server = http.listen("127.0.0.1:0", handler);
+    let base = "http://" + http.serverAddr(server);
+    let out = [http.get(base + "/").text(), http.get(base + "/").text()];
+    http.close(server);
+    return out;
+}
+
+class IsolatedRequestCopiesCrossModuleTest extends test.Test {
+    @tag("integration")
+    @test
+    func storedClosureUsesTheRequestCopy(): void {
+        lib.keep();
+        this.assertEquals(["1 2 2", "1 2 2"], twice(storedHandler));
+        this.assertEquals(0, lib.get());
+    }
+
+    @tag("integration")
+    @test
+    func moduleLoadedInTheRequestSharesItsCopy(): void {
+        this.assertEquals(["1 2 3", "1 2 3"], twice(lateHandler));
+        this.assertEquals(0, lib.get());
+    }
+
+    @tag("integration")
+    @test
+    func importedConstructorsUseTheRequestCopy(): void {
+        this.assertEquals(["1 2 3 4 5 5", "1 2 3 4 5 5"], twice(constructHandler));
+        this.assertEquals(0, lib.get());
+    }
+}

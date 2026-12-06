@@ -119,6 +119,8 @@ func yamlNodeFor(ctx ConversionContext, value runtime.Value) (*yamllib.Node, err
 			return yamlNodeFor(ctx, serialized)
 		}
 		return yamlNodeFor(ctx, publicFieldsDict(v))
+	case runtime.Set:
+		return yamlNodeFor(ctx, setAsList(v))
 	}
 	scalar, err := ValueToYAMLCtx(ctx, value)
 	if err != nil {

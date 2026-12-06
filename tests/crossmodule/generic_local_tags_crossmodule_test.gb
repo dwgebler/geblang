@@ -1,0 +1,50 @@
+/**
+ * @title Typed locals in an imported generic take the caller's binding
+ * @summary A `list<T>` (or nested collection of `T`) local declared inside
+ * a generic function or class from another module is tagged with the type
+ * the caller binds, compared by module identity, so a same-named class from
+ * another module is rejected.
+ */
+import test;
+import generic_local_tags_donor as donor;
+
+class Q {
+    func Q() {
+    }
+}
+
+func raw(any v): any {
+    return v;
+}
+
+func pushValue(any xs, any v): string {
+    try {
+        xs.push(v);
+    } catch (TypeError e) {
+        return e.message;
+    }
+    return "accepted";
+}
+
+class GenericLocalTagsCrossmoduleTest extends test.Test {
+    @test
+    func donorFunctionTagsWithCallerBinding(): void {
+        this.assertEquals("cannot push generic_local_tags_donor.Q to list<Q>", pushValue(donor.wrap<Q>(Q()), donor.Q()));
+        this.assertEquals("accepted", pushValue(donor.wrap<Q>(Q()), Q()));
+        this.assertEquals("cannot push Q to list<generic_local_tags_donor.Q>", pushValue(donor.wrap<donor.Q>(donor.Q()), Q()));
+        this.assertEquals("cannot push Q to list<generic_local_tags_donor.Q>", pushValue(donor.wrap(donor.Q()), Q()));
+    }
+
+    @test
+    func donorFunctionRejectsMismatchedInitialValue(): void {
+        this.assertThrowsOf(func(): void { donor.declared<Q>(raw([donor.Q()])); }, "TypeError", "type error: cannot assign list to list<T> (list<Q>) (element at index 0 is generic_local_tags_donor.Q)");
+    }
+
+    @test
+    func donorClassTagsWithInstanceBinding(): void {
+        any holder = donor.Holder<Q>(Q());
+        this.assertEquals("cannot push generic_local_tags_donor.Q to list<Q>", pushValue(holder.items(), donor.Q()));
+        any s = holder.keyed();
+        this.assertThrowsOf(func(): void { s.add(donor.Q()); }, "TypeError", "cannot add generic_local_tags_donor.Q to set<Q>");
+    }
+}

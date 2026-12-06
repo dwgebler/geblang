@@ -16,6 +16,29 @@ func sortedSetKeys(s runtime.Set) []string {
 	return keys
 }
 
+// setAsList orders a set's elements by their printed form, as the set prints, since identity-keyed members have no stable key order.
+func setAsList(s runtime.Set) *runtime.List {
+	type member struct {
+		text, key string
+		value     runtime.Value
+	}
+	members := make([]member, 0, len(s.Elements))
+	for key, entry := range s.Elements {
+		members = append(members, member{text: entry.Value.Inspect(), key: key, value: entry.Value})
+	}
+	sort.Slice(members, func(i, j int) bool {
+		if members[i].text != members[j].text {
+			return members[i].text < members[j].text
+		}
+		return members[i].key < members[j].key
+	})
+	elements := make([]runtime.Value, len(members))
+	for i, m := range members {
+		elements[i] = m.value
+	}
+	return &runtime.List{Elements: elements}
+}
+
 func setArg(label string, args []runtime.Value) (runtime.Set, error) {
 	if len(args) != 1 {
 		return runtime.Set{}, fmt.Errorf("%s expects one argument", label)
@@ -91,7 +114,11 @@ func setExtraMethod(s runtime.Set, name string, args []runtime.Value, call CallF
 				return nil, true, err
 			}
 			if name == "map" {
-				elements[DictKey(result)] = runtime.SetEntry{Value: result}
+				key, err := DictKeyChecked(result)
+				if err != nil {
+					return nil, true, err
+				}
+				elements[key] = runtime.SetEntry{Value: result}
 				continue
 			}
 			keep, err := PredicateResult(label, result)
@@ -148,7 +175,11 @@ func dictExtraMethod(d runtime.Dict, name string, args []runtime.Value, call Cal
 		out := runtime.NewDictHint(d.Len())
 		var dupErr error
 		d.ForEachEntry(func(_ string, entry runtime.DictEntry) bool {
-			key := DictKey(entry.Value)
+			key, err := DictKeyChecked(entry.Value)
+			if err != nil {
+				dupErr = err
+				return false
+			}
 			if _, exists := out.GetEntry(key); exists {
 				dupErr = runtime.ClassifiedError{Class: "ValueError", Message: fmt.Sprintf("dict.invert: duplicate value %s", entry.Value.Inspect())}
 				return false

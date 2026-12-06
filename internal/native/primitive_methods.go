@@ -71,6 +71,17 @@ var PrimitiveMethods = map[string][]string{
 	"bool": {"not", "toString"},
 }
 
+// IsInPlaceMethod reports whether a list, dict or set method changes its receiver.
+func IsInPlaceMethod(name string) bool {
+	switch name {
+	case "add", "append", "clear", "delete", "extend", "fill", "insert", "pop", "prepend", "push",
+		"remove", "removeAt", "reverse", "set", "shift", "sort", "sortBy", "takeAt", "takeFirst",
+		"takeLast", "unshift":
+		return true
+	}
+	return false
+}
+
 // PrimitiveFields are the read-only fields a primitive exposes without a call.
 var PrimitiveFields = map[string][]string{
 	"range": {"start", "end", "step"},

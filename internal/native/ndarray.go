@@ -204,6 +204,7 @@ func NDArrayMethod(receiver *runtime.NDArray, name string, args []runtime.Value)
 			if !ok {
 				return nil, fmt.Errorf("ndarray.set value must be an int for an int64 array")
 			}
+			receiver.PrepareWrite()
 			receiver.I64[off] = iv
 			return receiver, nil
 		}
@@ -211,6 +212,7 @@ func NDArrayMethod(receiver *runtime.NDArray, name string, args []runtime.Value)
 		if !ok {
 			return nil, fmt.Errorf("ndarray.set value must be numeric")
 		}
+		receiver.PrepareWrite()
 		receiver.F64[off] = fv
 		return receiver, nil
 	case "reshape":
@@ -225,7 +227,7 @@ func NDArrayMethod(receiver *runtime.NDArray, name string, args []runtime.Value)
 		if !base.IsContiguous() {
 			base = ndMaterialize(base)
 		}
-		return &runtime.NDArray{F64: base.F64, I64: base.I64, Dtype: base.Dtype, Shape: shape, Strides: runtime.RowMajorStrides(shape), Offset: base.Offset}, nil
+		return base.View(shape, runtime.RowMajorStrides(shape), base.Offset), nil
 	case "t":
 		if len(args) != 0 {
 			return nil, fmt.Errorf("ndarray.t expects no arguments")
@@ -236,7 +238,7 @@ func NDArrayMethod(receiver *runtime.NDArray, name string, args []runtime.Value)
 			shape[i] = receiver.Shape[len(receiver.Shape)-1-i]
 			strides[i] = receiver.Strides[len(receiver.Strides)-1-i]
 		}
-		return &runtime.NDArray{F64: receiver.F64, I64: receiver.I64, Dtype: receiver.Dtype, Shape: shape, Strides: strides, Offset: receiver.Offset}, nil
+		return receiver.View(shape, strides, receiver.Offset), nil
 	case "slice":
 		return ndSlice(receiver, args)
 	case "copy":
@@ -494,7 +496,7 @@ func ndSlice(a *runtime.NDArray, args []runtime.Value) (runtime.Value, error) {
 		offset += int(start) * a.Strides[axis]
 		shape[axis] = int(stop - start)
 	}
-	return &runtime.NDArray{F64: a.F64, I64: a.I64, Dtype: a.Dtype, Shape: shape, Strides: append([]int(nil), a.Strides...), Offset: offset}, nil
+	return a.View(shape, append([]int(nil), a.Strides...), offset), nil
 }
 
 func ndToList(a *runtime.NDArray, axis, offset int) runtime.Value {

@@ -2,16 +2,16 @@ package runtime
 
 import "strings"
 
-// tagIdentitySep joins an element tag's written type to its declaring module; type names never contain it.
+// tagIdentitySep joins an element tag's written type to its module-qualified declaration, which an alias spelling hides; type names never contain it.
 const tagIdentitySep = "@"
 
-func IdentityTag(written, module string) string {
-	return written + tagIdentitySep + module
+func IdentityTag(written, canonical string) string {
+	return written + tagIdentitySep + canonical
 }
 
-func SplitIdentityTag(tag string) (written, module string, ok bool) {
-	written, module, ok = strings.Cut(tag, tagIdentitySep)
-	return written, module, ok
+func SplitIdentityTag(tag string) (written, canonical string, ok bool) {
+	written, canonical, ok = strings.Cut(tag, tagIdentitySep)
+	return written, canonical, ok
 }
 
 func ElementTagDisplay(tag string) string {
@@ -117,10 +117,11 @@ func ElementValueName(value Value, tag string) string {
 
 func sameNamedTag(value Value, tag string) (string, string, bool) {
 	nullable := strings.HasPrefix(tag, "?")
-	written, module, ok := SplitIdentityTag(strings.TrimPrefix(tag, "?"))
+	written, canonical, ok := SplitIdentityTag(strings.TrimPrefix(tag, "?"))
 	if !ok {
 		return "", "", false
 	}
+	module, _ := SplitCanonicalTypeName(canonical)
 	declared, got, same := QualifySameNamedTypes(written, module, value)
 	if same && nullable {
 		declared = "?" + declared

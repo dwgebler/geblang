@@ -1,0 +1,23 @@
+module enum_cast_dunders_donor;
+
+export interface Named {
+    func __string(): string {
+        return "named";
+    }
+}
+
+export enum Remote {
+    A;
+
+    func __string(): string {
+        return "remote";
+    }
+
+    func __int(): int {
+        return 9;
+    }
+}
+
+export enum ViaDefault implements Named {
+    B;
+}

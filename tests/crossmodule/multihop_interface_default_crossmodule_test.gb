@@ -35,8 +35,9 @@ class MultihopInterfaceDefaultCrossmoduleTest extends test.Test {
         this.assertEquals("typed 1", Child().typed(1));
         this.assertEquals("typed 2", GrandChild().typed(2));
         this.assertEquals("typed 3", FromRemote().typed(3));
-        this.rejects(func(): any { return Child().typed("x"); }, "MidDoer.typed expects int for parameter 'v', got string");
-        this.rejects(func(): any { return FromRemote().typed("x"); }, "Remote.typed expects int for parameter 'v', got string");
+        any x = "x";
+        this.rejects(func(): any { return Child().typed(x); }, "MidDoer.typed expects int for parameter 'v', got string");
+        this.rejects(func(): any { return FromRemote().typed(x); }, "Remote.typed expects int for parameter 'v', got string");
     }
 
     @test
@@ -52,7 +53,8 @@ class MultihopInterfaceDefaultCrossmoduleTest extends test.Test {
             this.assertEquals("typed 1", m(1));
         }
         let typed = ViaSub().typed;
-        this.rejects(func(): any { return typed("bad"); }, "ViaSub.typed expects int for parameter 'v', got string");
+        any bad = "bad";
+        this.rejects(func(): any { return typed(bad); }, "ViaSub.typed expects int for parameter 'v', got string");
         let named = Child().named;
         this.assertEquals("named 1 7", named(b: 7, a: 1));
         this.assertEquals(["typed 1", "typed 2"], [1, 2].map(Child().typed));

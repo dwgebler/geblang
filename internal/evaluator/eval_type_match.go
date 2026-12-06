@@ -425,8 +425,7 @@ func elementTagName(ref *ast.TypeRef) string {
 	}
 	tag := ref.Name
 	if ref.CanonicalName != "" && ref.Operator == "" && len(ref.Arguments) == 0 {
-		module, _ := runtime.SplitCanonicalTypeName(ref.CanonicalName)
-		tag = runtime.IdentityTag(ref.Name, module)
+		tag = runtime.IdentityTag(ref.Name, ref.CanonicalName)
 	}
 	if ref.Nullable {
 		return "?" + tag
@@ -442,10 +441,11 @@ func valueSatisfiesElementTag(value runtime.Value, tag string) bool {
 		}
 		tag = tag[1:]
 	}
-	if written, module, ok := runtime.SplitIdentityTag(tag); ok {
+	if written, canonical, ok := runtime.SplitIdentityTag(tag); ok {
 		switch value.(type) {
 		case *runtime.Instance, runtime.EnumVariant, runtime.Error:
-			return runtime.ValueIsNominalType(value, module, simpleTypeName(written))
+			module, name := runtime.SplitCanonicalTypeName(canonical)
+			return runtime.ValueIsNominalType(value, module, name)
 		}
 		tag = written
 	}
@@ -798,7 +798,10 @@ func castValue(value runtime.Value, target string) (runtime.Value, error) {
 		if v, ok := value.(*runtime.List); ok {
 			elements := make(map[string]runtime.SetEntry, len(v.Elements))
 			for _, elem := range v.Elements {
-				k := dictKey(elem)
+				k, err := native.DictKeyChecked(elem)
+				if err != nil {
+					return nil, err
+				}
 				if _, seen := elements[k]; seen {
 					continue
 				}
@@ -858,13 +861,11 @@ func matchValueToTypeRefWith(typeParams map[string]bool, inherited map[string]st
 			// Substitute the concrete type and re-check via the
 			// existing path.
 			substituted := &ast.TypeRef{Token: typ.Token, Name: bound, Nullable: typ.Nullable}
-			if strings.ContainsAny(bound, "<>|&?[") {
-				if parsed, ok := parsedBoundTypeRef(bound); ok {
-					copied := *parsed
-					substituted = &copied
-					if typ.Nullable {
-						substituted = copied.NullableForm()
-					}
+			if parsed := boundTypeRefOrNil(bound); parsed != nil {
+				copied := *parsed
+				substituted = &copied
+				if typ.Nullable {
+					substituted = copied.NullableForm()
 				}
 			}
 			return runtime.MatchesCheckedCast(value, substituted, func(value runtime.Value, typ *ast.TypeRef) bool { return matchValueToTypeRef(typeParams, value, typ) })
@@ -878,9 +879,40 @@ func matchValueToTypeRefWith(typeParams map[string]bool, inherited map[string]st
 	return matchValueToTypeRef(typeParams, value, typ)
 }
 
+// substituteEnvBindings replaces ref's bound type-parameter names with their canonical bindings.
+func substituteEnvBindings(ref *ast.TypeRef, env *runtime.Environment) *ast.TypeRef {
+	bindings := map[string]string{}
+	collectEnvBindings(ref, env, bindings)
+	out, _ := runtime.SubstituteTypeBindings(ref, bindings, boundTypeRefOrNil)
+	return out
+}
+
+func collectEnvBindings(ref *ast.TypeRef, env *runtime.Environment, bindings map[string]string) {
+	if ref == nil {
+		return
+	}
+	if bound, ok := env.GetTypeBinding(ref.Name); ok && bound != "" {
+		bindings[ref.Name] = bound
+	}
+	collectEnvBindings(ref.Left, env, bindings)
+	collectEnvBindings(ref.Right, env, bindings)
+	for _, arg := range ref.Arguments {
+		collectEnvBindings(arg, env, bindings)
+	}
+}
+
+var canonicalBoundRefs sync.Map
+
+// boundTypeRefOrNil parses a stored binding, which names its types module-canonically wherever it is checked.
 func boundTypeRefOrNil(bound string) *ast.TypeRef {
+	if cached, ok := canonicalBoundRefs.Load(bound); ok {
+		ref, _ := cached.(*ast.TypeRef)
+		return ref
+	}
 	parsed, _ := parsedBoundTypeRef(bound)
-	return parsed
+	ref := runtime.CanonicalBindingRef(parsed)
+	canonicalBoundRefs.Store(bound, ref)
+	return ref
 }
 
 func returnTypeChecked(fn runtime.Function) bool {
@@ -1067,11 +1099,18 @@ func instanceMatchesTypeArgs(typeParams map[string]bool, instance *runtime.Insta
 		if !ok || bound == "" || isOwnTypeParameter(declaring.TypeParameters, bound) {
 			continue
 		}
-		if !typealias.EquivalentNames(bound, typealias.Qualified(arg).String()) {
+		if !typeArgMatchesBinding(typeParams, bound, arg) {
 			return false
 		}
 	}
 	return true
+}
+
+func typeArgMatchesBinding(typeParams map[string]bool, bound string, arg *ast.TypeRef) bool {
+	if runtime.TypeRefUsesTypeParameter(arg, typeParams) {
+		return runtime.BindingMatchesTypeArgPattern(bound, arg, typeParams, typealias.EquivalentNames)
+	}
+	return typealias.EquivalentNames(bound, typealias.Qualified(arg).String())
 }
 
 // interfaceTypeArgsMatch checks typ's arguments against those the instance's or enum's implements clauses bind; an unbound one accepts anything.
@@ -1091,7 +1130,7 @@ func interfaceTypeArgsMatch(typeParams map[string]bool, instance runtime.Value, 
 		if arg == nil || (arg.Operator == "" && arg.Name == "") || arg.Name == "any" || typeParams[strings.ToLower(arg.Name)] || bound[i] == "" {
 			continue
 		}
-		if !typealias.EquivalentNames(bound[i], typealias.Qualified(arg).String()) {
+		if !typeArgMatchesBinding(typeParams, bound[i], arg) {
 			return false
 		}
 	}

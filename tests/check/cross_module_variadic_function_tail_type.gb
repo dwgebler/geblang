@@ -1,0 +1,8 @@
+/**
+ * @category Tests
+ * @summary geblang check MUST flag a wrong-typed argument in the variadic tail
+ *          of a function imported from another module.
+ */
+import donors.variadic_donor as donor;
+
+donor.join(",", "a", 2);

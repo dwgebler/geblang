@@ -1,0 +1,11 @@
+/**
+ * @category Tests
+ * @summary geblang check MUST flag a spread whose element type cannot fill a
+ *          function's variadic tail.
+ */
+func total(string label, int ...xs): int {
+    return xs.length();
+}
+
+list<string> words = ["a"];
+total("a", ...words);

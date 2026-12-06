@@ -1,0 +1,92 @@
+/**
+ * @title Bedrock SigV4 signs the host it calls
+ * @summary With `endpoint` / `controlEndpoint` overridden, the runtime and
+ * control-plane requests sign the overriding host (and any endpoint path
+ * prefix), so the signature verifies against the request as received. The
+ * mock recomputes the signature and records whether it matched.
+ */
+import test;
+import http;
+import io;
+import path;
+import crypt;
+import llm;
+
+func headerValue(dict<string, any> headers, string name): string {
+    for (key, value in headers) {
+        if ((key as string).lower() == name) {
+            return value as string;
+        }
+    }
+    return "";
+}
+
+# Recomputes the SigV4 signature from the request as the server received it.
+func signatureValid(dict<string, any> req, string secret): bool {
+    let headers = req["headers"] as dict<string, any>;
+    string auth = headerValue(headers, "authorization");
+    let credStart = auth.indexOf("Credential=") + 11;
+    string credential = auth.substring(credStart, auth.indexOf(",SignedHeaders="));
+    string signedList = auth.substring(auth.indexOf("SignedHeaders=") + 14, auth.indexOf(",Signature="));
+    string signature = auth.substring(auth.indexOf("Signature=") + 10, auth.length());
+    string scope = credential.substring(credential.indexOf("/") + 1, credential.length());
+    let scopeParts = scope.split("/");
+    string canonicalHeaders = "";
+    for (name in signedList.split(";")) {
+        string value = name == "host" ? (req["host"] as string) : headerValue(headers, name as string);
+        canonicalHeaders = canonicalHeaders + (name as string) + ":" + value + "\n";
+    }
+    string canonical = (req["method"] as string) + "\n" + (req["path"] as string) + "\n\n" + canonicalHeaders + "\n"
+        + signedList + "\n" + crypt.sha256(req["body"] as string);
+    string toSign = "AWS4-HMAC-SHA256\n" + headerValue(headers, "x-amz-date") + "\n" + scope + "\n" + crypt.sha256(canonical);
+    let key = crypt.hmacSha256Bytes("AWS4" + secret, scopeParts[0] as string);
+    for (let i = 1; i < scopeParts.length(); i = i + 1) {
+        key = crypt.hmacSha256Bytes(key, scopeParts[i] as string);
+    }
+    return crypt.hmacSha256(key, toSign) == signature;
+}
+
+func startMock(): dict<string, any> {
+    let dir = io.tempDir("bedrocksig_");
+    let server = http.listen("127.0.0.1:0", func(dict<string, any> req): dict<string, any> {
+        string name = (req["path"] as string).replace("/", "_");
+        io.writeText(path.join(dir, name), signatureValid(req, "secret-key") ? "valid" : "invalid");
+        return {"status": 200, "headers": {"Content-Type": "application/json"}, "body": "{\"modelSummaries\": []}"};
+    });
+    return {"server": server, "base": "http://" + http.serverAddr(server), "dir": dir};
+}
+
+func result(dict<string, any> mock, string requestPath): string {
+    return io.readText(path.join(mock["dir"] as string, requestPath.replace("/", "_")));
+}
+
+class BedrockSigningTest extends test.Test {
+    @test
+    func overriddenEndpointsSignTheCalledHost(): void {
+        let mock = startMock();
+        defer http.shutdown(mock["server"]);
+        defer io.remove(mock["dir"] as string);
+        let base = mock["base"] as string;
+        let client = llm.client({
+            "provider": "bedrock", "region": "us-east-1", "accessKey": "AKIDEXAMPLE", "secretKey": "secret-key",
+            "endpoint": base, "controlEndpoint": base + "/control/",
+        });
+        client.invoke("amazon.titan-text", {"inputText": "hi"});
+        this.assertEquals("valid", result(mock, "/model/amazon.titan-text/invoke"));
+        this.assertEquals(0, client.models().length());
+        this.assertEquals("valid", result(mock, "/control/foundation-models"));
+    }
+
+    @test
+    func sessionTokenRequestsAlsoVerify(): void {
+        let mock = startMock();
+        defer http.shutdown(mock["server"]);
+        defer io.remove(mock["dir"] as string);
+        let client = llm.client({
+            "provider": "bedrock", "region": "eu-west-1", "accessKey": "AKIDEXAMPLE", "secretKey": "secret-key",
+            "sessionToken": "tok", "endpoint": mock["base"] as string,
+        });
+        client.invoke("amazon.titan-text", {"inputText": "hi"});
+        this.assertEquals("valid", result(mock, "/model/amazon.titan-text/invoke"));
+    }
+}

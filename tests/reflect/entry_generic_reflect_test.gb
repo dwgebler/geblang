@@ -1,0 +1,43 @@
+/**
+ * @title Generic reflection on entry-script classes from other modules
+ * @summary reflect.typeParameters and reflect.parentType answer for classes
+ * declared in the entry script when another module, or a module that module
+ * calls, does the reflecting.
+ */
+import test;
+import entry_generic_reflect_inspector as inspector;
+from entry_generic_reflect_inspector import parentType as fromParentType;
+
+class Note {}
+
+class Box<T> {
+    ?T value = null;
+}
+
+class NoteBox extends Box<Note> {}
+
+interface Store<K, V> {}
+
+class EntryGenericReflectTest extends test.Test {
+    @test
+    func importedModuleReadsTypeParameters(): void {
+        this.assertEquals(["T"], inspector.typeParameters(Box));
+        this.assertEquals([], inspector.typeParameters(Note));
+        this.assertEquals([], inspector.typeParameters(NoteBox()));
+        this.assertEquals(["K", "V"], inspector.typeParameters(Store));
+    }
+
+    @test
+    func importedModuleReadsParentType(): void {
+        this.assertEquals("Box<Note>", inspector.parentType(NoteBox));
+        this.assertEquals("Box<Note>", inspector.parentType(NoteBox()));
+        this.assertNull(inspector.parentType(Box));
+        this.assertEquals("Box<Note>", fromParentType(NoteBox));
+    }
+
+    @test
+    func secondHopModuleReadsTheSame(): void {
+        this.assertEquals([["T"], null], inspector.relayed(Box));
+        this.assertEquals([[], "Box<Note>"], inspector.relayed(NoteBox));
+    }
+}

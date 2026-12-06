@@ -1,0 +1,89 @@
+/**
+ * @title Interface default method call arguments
+ * @summary Calls to interface default methods bind arguments like class
+ *          methods: on the implementing class, a subclass, an interface-typed
+ *          variable, with optional, named and variadic arguments and with
+ *          generic interfaces. geblang check rejects wrong argument types at
+ *          these calls (see tests/check/interface_default_*.gb).
+ */
+import test;
+
+interface Labelled {
+    func label(string n): string {
+        return "label " + n;
+    }
+}
+
+interface Fancy extends Labelled {
+    func fancy(int width, string fill = "*", string ...rest): string {
+        return "${width}${fill}${rest.length()}";
+    }
+}
+
+interface Holder<T> {
+    func put(T v): string {
+        return "put ${v}";
+    }
+}
+
+class Thing implements Labelled {}
+
+class Sub extends Thing {}
+
+class Deco implements Fancy {}
+
+class IntHolder implements Holder<int> {}
+
+class Box<T> implements Holder<T> {}
+
+class Override implements Labelled {
+    func label(int n): string {
+        return "override ${n}";
+    }
+}
+
+class InterfaceDefaultCallArgsTest extends test.Test {
+    func rejects(func f, string message): void {
+        try {
+            f();
+            this.fail("expected a TypeError");
+        } catch (TypeError e) {
+            this.assertEquals(message, e.message);
+        }
+    }
+
+    @test
+    func defaultsTakeTheirDeclaredArguments(): void {
+        Labelled l = Sub();
+        this.assertEquals("label a", Thing().label("a"));
+        this.assertEquals("label b", Sub().label("b"));
+        this.assertEquals("label c", l.label("c"));
+        this.assertEquals("label d", Deco().label("d"));
+        this.assertEquals("override 1", Override().label(1));
+    }
+
+    @test
+    func optionalNamedAndVariadicArguments(): void {
+        Fancy f = Deco();
+        this.assertEquals("1*0", Deco().fancy(1));
+        this.assertEquals("2-2", Deco().fancy(2, "-", "x", "y"));
+        this.assertEquals("3+0", f.fancy(width: 3, fill: "+"));
+    }
+
+    @test
+    func genericInterfacesBindTheirArguments(): void {
+        Holder<int> h = IntHolder();
+        this.assertEquals("put 1", IntHolder().put(1));
+        this.assertEquals("put 2", Box<int>().put(2));
+        this.assertEquals("put 3", h.put(3));
+    }
+
+    @test
+    func wrongArgumentsStillFailAtRunTime(): void {
+        any one = 1;
+        any word = "w";
+        this.rejects(func(): any { return Thing().label(one); }, "Thing.label expects string for parameter 'n', got int");
+        this.rejects(func(): any { return IntHolder().put(word); }, "IntHolder.put expects int for parameter 'v', got string");
+        this.rejects(func(): any { return Deco().fancy(word); }, "Deco.fancy expects int for parameter 'width', got string");
+    }
+}

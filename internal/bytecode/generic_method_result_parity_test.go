@@ -63,7 +63,7 @@ func TestParityGenericMethodResultsKeepReceiverBindings(t *testing.T) {
 	want := "a\n1\na\npq\n11\n" +
 		"Basket.add expects grdonor.Product for parameter 'item', got string\n" +
 		"Basket.add expects grdonor.Product for parameter 'item', got string\n" +
-		"cannot assign string to T field Box.value\n" +
+		"cannot assign string to T (int) field Box.value\n" +
 		"8\n"
 	if ev != want || vm != want {
 		t.Fatalf("evaluator %q\nvm %q\nwant %q", ev, vm, want)

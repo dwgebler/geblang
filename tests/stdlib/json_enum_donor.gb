@@ -1,0 +1,25 @@
+module json_enum_donor;
+import json;
+
+export enum Tone: string {
+    Light = "light",
+    Dark = "dark"
+}
+
+export enum Size {
+    Small,
+    Large
+}
+
+export class Swatch {
+    Tone tone = Tone.Light;
+    list<Size> sizes = [];
+}
+
+export func parse(string text, any target): any {
+    return json.parseAs(text, target);
+}
+
+export func encode(any value): string {
+    return json.stringify(value);
+}

@@ -1,0 +1,90 @@
+/**
+ * @title An import inside a body binds only in that body
+ * @summary A module imported inside a function, method or block is visible
+ * only there, so it neither hides nor overwrites a same-named top-level
+ * function, class, enum or constant, and closures in the body still see it.
+ */
+import test;
+import local_import_clash_user_donor as user;
+
+func late(int x): int {
+    import local_import_clash_donor as late;
+    return late.bump() + x;
+}
+
+class Shape {
+    func Shape() {}
+
+    func area(): int {
+        import local_import_clash_donor as Shape;
+        return Shape.bump();
+    }
+
+    func name(): string {
+        from local_import_clash_donor import bump;
+        return "shape ${bump()}";
+    }
+}
+
+enum Kind {
+    A,
+    B
+}
+
+const bump = 100;
+
+func useKind(): int {
+    import local_import_clash_donor as Kind;
+    from local_import_clash_donor import bump;
+    return Kind.bump() + bump();
+}
+
+func viaClosure(): int {
+    import local_import_clash_donor as late;
+    let f = () => late.bump();
+    return f();
+}
+
+class LocalImportClashCrossModuleTest extends test.Test {
+    @test
+    func functionNamedLikeItsLocalImport(): void {
+        this.assertEquals(8, late(1));
+        this.assertEquals(9, late(2));
+    }
+
+    @test
+    func methodImportsDoNotShadowTheirClass(): void {
+        this.assertEquals(7, Shape().area());
+        this.assertEquals("shape 7", Shape().name());
+    }
+
+    @test
+    func enumAndConstantKeepTheirTopLevelBinding(): void {
+        this.assertEquals(14, useKind());
+        this.assertEquals("Kind.A", "${Kind.A}");
+        this.assertEquals(100, bump);
+    }
+
+    @test
+    func closureSeesTheBodyImportAfterTheClashingFunctionRan(): void {
+        this.assertEquals(8, late(1));
+        this.assertEquals(7, viaClosure());
+    }
+
+    @test
+    func clashInsideAnImportedModule(): void {
+        this.assertEquals(9, user.local_import_clash_donor(2));
+        this.assertEquals(15, user.Holder().value());
+    }
+
+    @test
+    func blockImportStaysInItsBlock(): void {
+        int got = 0;
+        if (true) {
+            import local_import_clash_donor as blockLate;
+            got = blockLate.bump();
+        }
+        this.assertEquals(7, got);
+        this.assertEquals(8, late(1));
+    }
+}

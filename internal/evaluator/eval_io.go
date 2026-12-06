@@ -10,7 +10,6 @@ import (
 	"geblang/internal/native"
 	"geblang/internal/runtime"
 	"io"
-	"net"
 	"os"
 	"path/filepath"
 	"sort"
@@ -74,12 +73,7 @@ func closeIOStreamHandle(handle *ioStreamHandle) error {
 		handle.restore = nil
 	}
 	if handle.closer != nil {
-		if err := handle.closer.Close(); err != nil &&
-			!errors.Is(err, os.ErrClosed) &&
-			!errors.Is(err, net.ErrClosed) &&
-			!strings.Contains(err.Error(), "use of closed network connection") {
-			return err
-		}
+		return closeResource(handle.closer)
 	}
 	return nil
 }

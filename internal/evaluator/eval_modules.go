@@ -81,8 +81,11 @@ func (e *Evaluator) evalImportStatement(stmt *ast.ImportStatement, env *runtime.
 	}
 	canonical := strings.Join(stmt.Path, ".")
 	if imported, ok := e.importNames[alias]; ok && imported == canonical {
-		if _, exists := env.Get(alias); exists {
-			return signal{}, nil
+		// A visible same-named function or class must not satisfy the import.
+		if existing, exists := env.Get(alias); exists {
+			if bound, isModule := existing.(*runtime.Module); isModule && (bound.Canonical == canonical || bound.Canonical == "") {
+				return signal{}, nil
+			}
 		}
 	}
 	module, err := e.resolveImportedModule(canonical, alias)
@@ -135,7 +138,7 @@ func (e *Evaluator) evalFromImportStatement(stmt *ast.FromImportStatement, env *
 				local := item.Local()
 				value, ok := e.resolveBuiltinExport(moduleClasses, functions, canonical, name)
 				if !ok {
-					return signal{}, fmt.Errorf("from %s import %s: %s is not exported", canonical, name, name)
+					return signal{}, fmt.Errorf("from %s import %s: %s is not exported%s", canonical, name, name, e.shadowNote(canonical))
 				}
 				if err := env.DefineImported(local, value, canonical+"."+name); err != nil {
 					return signal{}, err
@@ -169,7 +172,7 @@ func (e *Evaluator) evalFromImportStatement(stmt *ast.FromImportStatement, env *
 					continue
 				}
 			}
-			return signal{}, fmt.Errorf("from %s import %s: %s is not exported", canonical, name, name)
+			return signal{}, fmt.Errorf("from %s import %s: %s is not exported%s", canonical, name, name, e.shadowNote(canonical))
 		}
 		if _, isVar := module.Vars[name]; isVar && module.Env != nil {
 			value = &runtime.ImportedVar{Module: canonical, Name: name, Slot: -1, Env: module.Env, Initial: value}
@@ -328,6 +331,10 @@ func (e *Evaluator) loadUserModule(canonical, alias string) (*runtime.Module, er
 	if module, ok := e.modules[canonical]; ok {
 		return module, nil
 	}
+	if module, ok := e.isolation.programModule(canonical); ok {
+		e.modules[canonical] = module
+		return module, nil
+	}
 	path, err := e.resolveModulePath(canonical)
 	if err != nil {
 		return nil, err
@@ -411,6 +418,7 @@ func (e *Evaluator) parseAnalyzedModule(canonical string, path string) (*ast.Pro
 	analyzer.SetClassRelations(semantic.SourceClassRelations(program, canonical, e.sourceTypeProgram))
 	analyzer.SetTypeAliasLookup(typealias.ScopedLookup(program, canonical, e.sourceTypeAliasTargets().Target))
 	analyzer.SetModuleMemberResolver(e.moduleMemberExists)
+	analyzer.SetModuleNote(e.shadowNote)
 	if diagnostics := analyzer.Analyze(program); len(diagnostics) > 0 {
 		errorMessages := make([]string, 0, len(diagnostics))
 		for _, diagnostic := range diagnostics {
@@ -459,6 +467,10 @@ func (e *Evaluator) moduleMemberExists(canonical, name string) (exists, known bo
 		return exists, true
 	}
 	return false, known
+}
+
+func (e *Evaluator) shadowNote(canonical string) string {
+	return modules.NewResolver(e.modulePaths).ShadowNote(canonical)
 }
 
 func (e *Evaluator) resolveModulePath(canonical string) (string, error) {

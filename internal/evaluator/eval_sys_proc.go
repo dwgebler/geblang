@@ -385,7 +385,7 @@ func runProcessSpec(spec processSpec) (runtime.Value, error) {
 	entries := map[string]runtime.DictEntry{}
 	put := func(key string, value runtime.Value) {
 		keyValue := runtime.String{Value: key}
-		entries[dictKey(keyValue)] = runtime.DictEntry{Key: keyValue, Value: value}
+		entries[native.DictKey(keyValue)] = runtime.DictEntry{Key: keyValue, Value: value}
 	}
 	put("code", runtime.NewInt64(exitCode))
 	put("stdout", runtime.String{Value: stdout.String()})

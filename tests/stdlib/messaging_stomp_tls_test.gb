@@ -1,0 +1,88 @@
+/**
+ * @title messaging.stomp TLS connections
+ * @summary The stomp driver's `tls` option dials the broker over TLS. A
+ * self-signed HTTPS listener stands in for the broker: a completed handshake
+ * gets the CONNECT frame through and the driver then rejects the HTTP reply
+ * as a STOMP protocol error, while an unverifiable certificate fails earlier
+ * with TlsError.
+ */
+import test;
+import http;
+import net;
+import async;
+import messaging;
+
+func startTlsServer(): any {
+    return http.listen("127.0.0.1:0", func(dict<string, any> req): dict<string, any> {
+        return {"status": 200, "body": "ok"};
+    }, {"tls": {"selfSigned": true}});
+}
+
+func stompOpts(string addr, any tlsOption): dict<string, any> {
+    let parts = net.splitHostPort(addr);
+    return {
+        "driver":      "stomp",
+        "host":        parts["host"],
+        "port":        (parts["port"] as string).toInt(),
+        "destination": "/queue/orders",
+        "tls":         tlsOption
+    };
+}
+
+# Returns the error class name and message from a failed connect.
+func connectError(dict<string, any> opts): list<string> {
+    try {
+        messaging.connect(opts);
+    } catch (TlsError e) {
+        return ["TlsError", e.message];
+    } catch (Error e) {
+        return ["Error", e.message];
+    }
+    return ["none", ""];
+}
+
+class MessagingStompTlsTest extends test.Test {
+    @tag("integration")
+    @test
+    func trustedCaReachesTheBroker(): void {
+        let server = startTlsServer();
+        defer http.close(server);
+        let got = connectError(stompOpts(http.serverAddr(server), {"caCerts": http.serverCert(server)}));
+        this.assertEquals("Error", got[0]);
+        this.assertTrue(got[1].contains("stomp"));
+    }
+
+    @tag("integration")
+    @test
+    func verifyFalseReachesTheBroker(): void {
+        let server = startTlsServer();
+        defer http.close(server);
+        let got = connectError(stompOpts(http.serverAddr(server), {"verify": false}));
+        this.assertEquals("Error", got[0]);
+        this.assertTrue(got[1].contains("stomp"));
+    }
+
+    @tag("integration")
+    @test
+    func untrustedCertificateRaisesTlsError(): void {
+        let server = startTlsServer();
+        defer http.close(server);
+        let got = connectError(stompOpts(http.serverAddr(server), true));
+        this.assertEquals("TlsError", got[0]);
+    }
+
+    @tag("integration")
+    @test
+    func plainBrokerRejectsTlsClient(): void {
+        let listener = net.listenTcp("127.0.0.1:0");
+        let addr = net.localAddr(listener) as string;
+        let _ = async.run(func(): void {
+            let conn = net.accept(listener);
+            try { net.write(conn, "CONNECTED\n\n"); } catch { }
+            try { net.close(conn); } catch { }
+            net.closeListener(listener);
+        });
+        let got = connectError(stompOpts(addr, {"verify": false}));
+        this.assertEquals("TlsError", got[0]);
+    }
+}

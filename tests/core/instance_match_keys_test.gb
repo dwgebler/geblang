@@ -1,0 +1,78 @@
+/**
+ * @title Instances in list set operations
+ * @summary difference, intersection, frequencies, mode and the *By variants
+ * match instances by class and field values, as == does, and frozen
+ * instances key dicts and sets by class and field values.
+ */
+import test;
+
+class Box {
+    int v;
+
+    func Box(int v) {
+        this.v = v;
+    }
+}
+
+class Crate {
+    int v;
+
+    func Crate(int v) {
+        this.v = v;
+    }
+}
+
+@immutable
+class Point {
+    int x;
+
+    func Point(int x) {
+        this.x = x;
+    }
+}
+
+@immutable
+class Point3 extends Point {
+    func Point3(int x) {
+        parent(x);
+    }
+}
+
+class InstanceMatchKeysTest extends test.Test {
+    @test
+    func differenceMatchesByFields(): void {
+        this.assertEquals(1, [Box(1)].difference([Box(2)]).length());
+        this.assertEquals(0, [Box(1)].difference([Box(1)]).length());
+        this.assertEquals(1, [Box(1)].difference([Crate(1)]).length());
+        this.assertEquals(1, [Box(1), Box(2)].intersection([Box(2)]).length());
+    }
+
+    @test
+    func countsSeparateFieldValues(): void {
+        let boxes = [Box(1), Box(2), Box(2), Crate(2)];
+        this.assertEquals(3, boxes.frequencies().length());
+        this.assertEquals([1, 2, 1], boxes.frequencies().values());
+        let top = boxes.mode();
+        this.assertTrue(top instanceof Box);
+        this.assertEquals(Box(2), top);
+    }
+
+    @test
+    func byVariantsUseTheSameKeys(): void {
+        let id = func(any v): any { return v; };
+        this.assertEquals(1, [Box(1)].differenceBy([Box(2)], id).length());
+        this.assertEquals(1, [Box(1)].intersectionBy([Box(1)], id).length());
+        this.assertEquals(0, [Box(1)].intersectionBy([Crate(1)], id).length());
+    }
+
+    @test
+    func frozenSubclassKeysApart(): void {
+        let points = [Point(1), Point3(1), Point(1)] as set;
+        this.assertEquals(2, points.length());
+        this.assertFalse(Point(1) == Point3(1));
+        dict<any, int> d = {};
+        d[Point(1)] = 1;
+        d[Point3(1)] = 2;
+        this.assertEquals(1, d[Point(1)]);
+    }
+}

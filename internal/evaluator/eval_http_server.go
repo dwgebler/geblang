@@ -145,6 +145,10 @@ func (e *Evaluator) httpServe(call *ast.CallExpression, args []runtime.Value) (r
 		return nil, err
 	}
 	listener = withConnLimit(withIPBlocklist(listener, blocklist), maxConns)
+	if !share {
+		runtime.BeginIsolation()
+		defer runtime.EndIsolation()
+	}
 	if tlsCfg != nil {
 		server.TLSConfig = tlsCfg
 		err = server.ServeTLS(listener, "", "")
@@ -230,7 +234,13 @@ func (e *Evaluator) httpListen(call *ast.CallExpression, args []runtime.Value) (
 	id := e.newHandleIDFor(e.callOwner(call))
 	ensureMap(&e.httpServers)[id] = handle
 	e.httpServerMu.Unlock()
+	if !share {
+		runtime.BeginIsolation()
+	}
 	go func() {
+		if !share {
+			defer runtime.EndIsolation()
+		}
 		var err error
 		if tlsCfg != nil {
 			server.TLSConfig = tlsCfg
@@ -574,6 +584,10 @@ func (e *Evaluator) httpHandler(handler runtime.Function, pool *concurrent.Pool,
 
 func (e *Evaluator) callHTTPHandler(handler runtime.Function, request *http.Request, body []byte, tp *trustedProxies, shareHandler bool) (runtime.Value, error) {
 	// Per-request isolation: a child evaluator isolates eval-side dispatch state; an eval handler is also deep-cloned (shareHandler opts out; a VM handler is a trampoline that isolates itself).
+	if !shareHandler {
+		runtime.BeginIsolation()
+		defer runtime.EndIsolation()
+	}
 	child := e.childForCallback()
 	defer child.Cleanup()
 	if child.debug != nil {
@@ -581,13 +595,67 @@ func (e *Evaluator) callHTTPHandler(handler runtime.Function, request *http.Requ
 	}
 	callbackHandler := handler
 	if handler.Native == nil && !shareHandler {
-		callbackHandler = runtime.CloneFunction(handler)
+		callbackHandler = e.isolateHandler(child, handler)
 	}
 	requestArg, err := child.httpRequestArgument(callbackHandler, request, body, tp)
 	if err != nil {
 		return nil, err
 	}
 	return child.applyFunction(callbackHandler, []runtime.Value{requestArg})
+}
+
+// requestIsolation is one isolated request's view of program state: program modules and functions declared in them are copied on first use, all through one cloner.
+type requestIsolation struct {
+	cloner  *runtime.RequestCloner
+	modules map[string]*runtime.Module
+	roots   map[*runtime.Environment]bool
+}
+
+// isolateHandler places child inside a new isolated request and returns its copy of handler.
+func (e *Evaluator) isolateHandler(child *Evaluator, handler runtime.Function) runtime.Function {
+	child.isolation = e.newRequestIsolation(handler)
+	return child.isolation.cloner.CloneFunction(handler)
+}
+
+func (e *Evaluator) newRequestIsolation(handler runtime.Function) *requestIsolation {
+	iso := &requestIsolation{cloner: runtime.NewRequestCloner(), modules: map[string]*runtime.Module{}, roots: map[*runtime.Environment]bool{}}
+	for ev := e; ev != nil; ev = ev.parent {
+		for name, module := range ev.modules {
+			if _, seen := iso.modules[name]; seen {
+				continue
+			}
+			iso.modules[name] = module
+			if module.Env != nil {
+				iso.roots[module.Env] = true
+			}
+		}
+	}
+	for _, env := range []*runtime.Environment{e.entryEnv, runtime.RootEnvironment(handler.Env)} {
+		if env != nil {
+			iso.roots[env] = true
+		}
+	}
+	return iso
+}
+
+// programModule returns the request's copy of a module the program had loaded when the request started.
+func (iso *requestIsolation) programModule(canonical string) (*runtime.Module, bool) {
+	if iso == nil {
+		return nil, false
+	}
+	module, ok := iso.modules[canonical]
+	if !ok {
+		return nil, false
+	}
+	return iso.cloner.CloneModule(module), true
+}
+
+// adopt rebinds a function declared in program state, such as a closure read from a store, to the request's copies.
+func (iso *requestIsolation) adopt(fn runtime.Function) runtime.Function {
+	if fn.Env == nil || !iso.roots[runtime.RootEnvironment(fn.Env)] {
+		return fn
+	}
+	return iso.cloner.CloneFunction(fn)
 }
 
 func (e *Evaluator) callbackEvaluator(handler runtime.Function) (*Evaluator, runtime.Function) {
@@ -606,7 +674,7 @@ func httpRequestDict(request *http.Request, body []byte, tp *trustedProxies) run
 	scheme, host, clientIP := resolveRequestMeta(request, tp)
 	put := func(key string, value runtime.Value) {
 		kv := runtime.String{Value: key}
-		entries[dictKey(kv)] = runtime.DictEntry{Key: kv, Value: value}
+		entries[native.DictKey(kv)] = runtime.DictEntry{Key: kv, Value: value}
 	}
 	put("scheme", runtime.String{Value: scheme})
 	put("host", runtime.String{Value: host})
@@ -636,7 +704,7 @@ func httpRequestEntries(request *http.Request, body []byte) map[string]runtime.D
 	entries := map[string]runtime.DictEntry{}
 	put := func(key string, value runtime.Value) {
 		keyValue := runtime.String{Value: key}
-		entries[dictKey(keyValue)] = runtime.DictEntry{Key: keyValue, Value: value}
+		entries[native.DictKey(keyValue)] = runtime.DictEntry{Key: keyValue, Value: value}
 	}
 	put("method", runtime.String{Value: request.Method})
 	put("path", runtime.String{Value: cleanRequestPath(request.URL.Path)})
@@ -1509,15 +1577,15 @@ func (e *Evaluator) writeHTTPResponseValue(w http.ResponseWriter, response runti
 	if text, ok := response.(runtime.String); ok {
 		body = text
 	} else if dict, ok := response.(runtime.Dict); ok {
-		if value, ok := dict.GetEntry(dictKey(runtime.String{Value: "status"})); ok {
+		if value, ok := dict.GetEntry(native.DictKey(runtime.String{Value: "status"})); ok {
 			if n, ok := toInt64(value.Value); ok {
 				status = int(n)
 			}
 		}
-		if value, ok := dict.GetEntry(dictKey(runtime.String{Value: "headers"})); ok {
+		if value, ok := dict.GetEntry(native.DictKey(runtime.String{Value: "headers"})); ok {
 			writeHTTPHeaders(w.Header(), value.Value)
 		}
-		if value, ok := dict.GetEntry(dictKey(runtime.String{Value: "body"})); ok {
+		if value, ok := dict.GetEntry(native.DictKey(runtime.String{Value: "body"})); ok {
 			body = value.Value
 		}
 	} else if _, ok := response.(runtime.Null); !ok {

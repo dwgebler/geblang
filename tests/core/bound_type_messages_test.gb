@@ -1,0 +1,73 @@
+/**
+ * @title Type errors name the bound type
+ * @summary A failing write to a field declared with a type parameter, and a
+ * failing yield from a generator declared `generator<T>`, show the declared
+ * type followed by its binding: `cannot assign int to T (Point) field
+ * Box.item`, `gen expects T (Point) yield, got int`.
+ */
+import test;
+
+class Point {
+    func Point() {
+    }
+}
+
+class Box<T> {
+    T item;
+    dict<string, T> named = {};
+
+    func Box(T item) {
+        this.item = item;
+    }
+
+    func each(any v): generator<T> {
+        yield v;
+    }
+
+    func other<U>(any v): generator<U> {
+        yield v;
+    }
+}
+
+class PointBox extends Box<Point> {
+    func PointBox() {
+        parent(Point());
+    }
+}
+
+func gen<T>(any v): generator<T> {
+    yield v;
+}
+
+func message(any action): string {
+    try {
+        action();
+    } catch (TypeError e) {
+        return e.message;
+    }
+    return "accepted";
+}
+
+func drain(any g): void {
+    for (v in g) {
+    }
+}
+
+class BoundTypeMessagesTest extends test.Test {
+    @test
+    func fieldWritesShowTheBinding(): void {
+        any box = Box<Point>(Point());
+        this.assertEquals("cannot assign int to T (Point) field Box.item", message(func(): void { box.item = 1; }));
+        this.assertEquals("cannot assign dict to dict<string, T> (dict<string, Point>) field Box.named (value for key a is int)", message(func(): void { box.named = {"a": 1}; }));
+        any sub = PointBox();
+        this.assertEquals("cannot assign int to T (Point) field PointBox.item", message(func(): void { sub.item = 1; }));
+    }
+
+    @test
+    func yieldsShowTheBinding(): void {
+        this.assertEquals("gen expects T (Point) yield, got int", message(func(): void { drain(gen<Point>(1)); }));
+        this.assertEquals("Box.each expects T (Point) yield, got int", message(func(): void { drain(Box<Point>(Point()).each(1)); }));
+        this.assertEquals("Box.other expects U (Point) yield, got int", message(func(): void { drain(Box<int>(1).other<Point>(1)); }));
+        this.assertEquals("gen expects T (?Point) yield, got int", message(func(): void { drain(gen<?Point>(1)); }));
+    }
+}

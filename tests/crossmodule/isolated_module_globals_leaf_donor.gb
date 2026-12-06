@@ -1,0 +1,12 @@
+module isolated_module_globals_leaf_donor;
+
+let n = 0;
+
+export func bump(): int {
+    n = n + 1;
+    return n;
+}
+
+export func get(): int {
+    return n;
+}

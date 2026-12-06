@@ -239,7 +239,10 @@ specific type is needed.
 These format-specific defaults are intentional. Casting an already parsed
 YAML/TOML float to `decimal` cannot recover decimal digits lost to floating-point
 rounding. For exact decimal input, store the value as text and convert that
-text explicitly, or use JSON's decimal parsing.
+text explicitly, or use JSON's decimal parsing. `yaml.stringify` and
+`toml.stringify` already write decimals as text, and `parseAs` converts that
+text back for a `decimal` field (see
+[Class instances](#class-instances-stringify-and-parseas)).
 
 <!-- doctest:run -->
 ```gb
@@ -292,6 +295,14 @@ Import `toml`:
 
 TOML is typically configuration-sized and does not expose a streaming reader.
 
+`toml.parse` and `toml.parseAs` build dicts in document order (1.49.0): keys
+keep the order they appear in, a table created implicitly by a dotted key or a
+`[a.b]` header takes the position of its first key, and the tables of an array
+of tables (`[[name]]`) use the order their keys first appear. Parsing the same
+text always gives the same order. A list of dicts or of class instances,
+which `toml.stringify` writes as an array of tables, parses back as a list of
+dicts, or of instances with `parseAs`.
+
 ```gb
 import toml;
 import io;
@@ -324,13 +335,21 @@ and `stringify` accepts one back.
   `TypeError` naming the field. An empty element fills a nullable non-string
   field with `null`.
 - A child element fills a class-typed field, recursively. Repeated child
-  elements fill a `list<T>`, `set<T>` or `T[]` field, in document order.
+  elements fill a `list<T>`, `set<T>` or `T[]` field, in document order, so a
+  single element still fills a one-item list.
+- A `dict<string, V>` field takes one entry per child element of its element,
+  keyed by the child's name in document order; each value converts to `V`,
+  and a repeated child name fills a list-typed `V`. An empty element is an
+  empty dict. An `any` or untyped `dict` value with child elements reads as a
+  dict, and repeated elements as a list.
 - Inherited fields are filled like the class's own.
 
 `xml.stringify(instance)` writes the reverse shape: `<ClassName>` with one
 child element per public field, sorted by name, repeating the element for
-list items and omitting `null` fields. A class with `__serialize()` writes
-the returned value instead.
+list items and omitting `null` fields. A dict is written as an element with
+one child per entry. An empty list writes no element, so the field keeps its
+default on the way back. A class with `__serialize()` writes the returned
+value instead.
 
 ```gb
 import io;
@@ -425,12 +444,60 @@ io.println(o.shipTo.postcode);   # EC1
 io.println(o.stops[0].postcode); # W1
 ```
 
+The declared type is followed to any depth (1.49.0): classes and enums inside
+lists of lists, dicts of lists, dicts of dicts, nullable positions such as
+`list<?Leaf>`, and generic classes such as `Box<Leaf>` all come back typed.
+Every name in the type resolves in the module that declares the field, so a
+bare, `from`-imported or alias-qualified (`parts.Part`) class from another
+module works as it does in the declaration.
+
+<!-- doctest:run -->
+```gb
+import io;
+import json;
+import reflect;
+
+enum Color {
+    Red,
+    Green
+}
+
+class Leaf {
+    string name = "";
+}
+
+class Box<T> {
+    ?T item = null;
+}
+
+class Grid {
+    dict<string, list<Leaf>> rows = {};
+    list<list<Color>> colors = [];
+    Box<Leaf> box = Box<Leaf>();
+}
+
+let text = "{\"rows\":{\"a\":[{\"name\":\"x\"}]},\"colors\":[[\"Green\"]],\"box\":{\"item\":{\"name\":\"b\"}}}";
+let g = json.parseAs(text, Grid);
+io.println("${reflect.className(g.rows["a"][0])} ${g.colors} ${reflect.className(g.box.item)}");
+```
+
+```text
+Leaf [[Color.Green]] Leaf
+```
+
 Fields typed `any` keep their raw parsed value, and a class with
 `__deserialize` controls its own nested handling. JSON, YAML, and TOML do
 not distinguish float from decimal, so a parsed number converts to the
 numeric type of its field or constructor parameter: `10` fills a `decimal`
 or `float`, `1.5` fills a `float`, `3.0` fills an `int`, and elements of
-`list<float>` or `dict<string, decimal>` convert the same way. Any other
+`list<float>` or `dict<string, decimal>` convert the same way.
+
+`yaml.stringify` and `toml.stringify` write a decimal as a quoted string,
+such as `total: "19.99"`, because both formats parse an unquoted number as a
+float, which would lose digits. `parseAs` in every format reads a string in
+plain decimal notation (`"19.99"`, `"-0.5"`, `"1e2"`) as a decimal wherever
+the declared type has one, at any depth (1.49.0), so decimal fields round-trip
+exactly. Untyped `yaml.parse` and `toml.parse` keep the string. Any other
 mismatch (a string where an `int` or an object is declared, or `2.5` for an
 `int`) throws `TypeError` naming the field, such as
 `cannot assign string to int field Plain.age`.
@@ -482,6 +549,106 @@ User.name is required ["name"]
 The same conventions apply to `yaml.parseAs`, `toml.parseAs`, and
 `xml.parseAs`, except that the required-field check and the duplicate-key
 rule are specific to `json.parseAs`. See chapter 6's *Serialisation* section for details.
+
+### Enums (1.49.0)
+
+`json.stringify` writes an enum variant as its backing value (an `int` or
+`string`) when the enum is backed, and as its case name string when it is not.
+This applies wherever the variant appears: on its own, inside lists and dicts,
+in an instance's fields, or in the value a `__serialize` method returns.
+`yaml.stringify`, `toml.stringify`, `xml.stringify`, `json.write` and the
+pretty-printed and `sortKeys` forms write variants the same way. A variant
+that carries data, such as `Shape.Circle(3)`, has no scalar form, so encoding
+it throws an error naming the enum and case, such as
+`json.stringify cannot encode Shape.Circle: a variant carrying data has no serialized form`.
+
+`parseAs` turns the value back into the variant for a field declared as an
+enum, a `list` of one, or a `dict` with enum values, including enums imported
+from other modules. A backed enum takes its backing value (an `int`-backed enum
+also takes the number written as text, as XML gives it), and an unbacked enum
+takes the exact case name. Any other value throws an error naming the class,
+field and enum, such as `deserialize Order: field "status": Status has no case for "lost"`.
+`json.parse` without a target class is unchanged: the values stay plain
+strings and numbers.
+
+<!-- doctest:run -->
+```gb
+import io;
+import json;
+
+enum Status: string {
+    Open = "open",
+    Shipped = "shipped"
+}
+
+enum Priority {
+    Low,
+    High
+}
+
+class Order {
+    Status status = Status.Open;
+    list<Priority> flags = [];
+}
+
+let order = Order();
+order.status = Status.Shipped;
+order.flags = [Priority.High];
+let text = json.stringify(order);
+io.println(text);
+let back = json.parseAs(text, Order);
+io.println("${back.status} ${back.flags}");
+try {
+    json.parseAs("{\"status\": \"lost\"}", Order);
+} catch (Error e) {
+    io.println(e.message);
+}
+```
+
+```text
+{"flags":["High"],"status":"shipped"}
+Status.Shipped [Priority.High]
+deserialize Order: field "status": Status has no case for "lost"
+```
+
+### Sets (1.49.0)
+
+`json.stringify`, `json.write`, `yaml.stringify` and `toml.stringify` write a
+set as an array, and `xml.stringify` as one repeated element per member, like a
+list. A set has no order of its own, so its elements are written in a stable
+order that does not change between runs. `parseAs` in every format reads an
+array into a field typed `set<T>`, converting each element to `T` (numbers,
+decimals, enums and classes) and dropping duplicates; this works at any depth,
+such as `dict<string, set<int>>` or `?set<string>`.
+
+<!-- doctest:run -->
+```gb
+import io;
+import json;
+
+enum Role {
+    Admin,
+    Dev
+}
+
+class Account {
+    set<Role> roles = [] as set;
+    set<int> ids = [] as set;
+}
+
+let a = Account();
+a.roles = [Role.Dev] as set;
+a.ids = [2, 1] as set;
+let text = json.stringify(a);
+io.println(text);
+let back = json.parseAs("{\"roles\": [\"Admin\"], \"ids\": [3, 3, 4]}", Account);
+io.println("${back.roles} ${back.ids} ${typeof(back.ids)}");
+```
+
+```text
+{"ids":[1,2],"roles":["Dev"]}
+set{Role.Admin} set{3, 4} set
+```
 
 ## CSV
 

@@ -1,0 +1,98 @@
+/**
+ * @title List set operations match as == does
+ * @summary difference, intersection, frequencies, mode and the *By variants
+ * call a class's __eq, compare numbers by value, and treat NaN and cyclic
+ * values exactly as == does.
+ */
+import test;
+
+class Money {
+    int cents;
+    string note;
+
+    func Money(int cents, string note) {
+        this.cents = cents;
+        this.note = note;
+    }
+
+    func __eq(any other): bool {
+        return other instanceof Money && other.cents == this.cents;
+    }
+}
+
+class Euro extends Money {
+    func Euro(int cents) {
+        parent(cents, "eur");
+    }
+}
+
+interface Keyed {
+    func id(): int;
+
+    func __eq(any other): bool {
+        return other instanceof Keyed && other.id() == this.id();
+    }
+}
+
+class Row implements Keyed {
+    int rid;
+    string label;
+
+    func Row(int rid, string label) {
+        this.rid = rid;
+        this.label = label;
+    }
+
+    func id(): int {
+        return this.rid;
+    }
+}
+
+class Node {
+    ?Node next = null;
+    int v;
+
+    func Node(int v) {
+        this.v = v;
+    }
+}
+
+class ListMatchEqualityTest extends test.Test {
+    @test
+    func ownInheritedAndDefaultEq(): void {
+        this.assertEquals(0, [Money(1, "a")].difference([Money(1, "b")]).length());
+        this.assertEquals(1, [Money(1, "a")].intersection([Money(1, "b")]).length());
+        this.assertEquals(0, [Euro(2)].difference([Euro(2)]).length());
+        this.assertEquals(0, [Row(1, "x")].difference([Row(1, "y")]).length());
+        this.assertEquals(1, [Row(1, "x")].difference([Row(2, "x")]).length());
+    }
+
+    @test
+    func groupingUsesEq(): void {
+        let notes = [Money(1, "x"), Money(1, "y"), Money(2, "z"), Money(2, "w"), Money(2, "v")];
+        this.assertEquals(2, notes.frequencies().length());
+        this.assertEquals("z", notes.mode().note);
+        let id = func(any v): any { return v; };
+        this.assertEquals(0, [Money(5, "a")].differenceBy([Money(5, "b")], id).length());
+        this.assertEquals(1, [Row(3, "a")].intersectionBy([Row(3, "b")], id).length());
+        this.assertEquals(0, [[Money(1, "x")]].difference([[Money(1, "q")]]).length());
+    }
+
+    @test
+    func numbersNanAndCycles(): void {
+        let f = 1.0 as float;
+        let n = (0.0 as float) / (0.0 as float);
+        this.assertEquals(0, [1].difference([1.0]).length());
+        this.assertEquals(0, [1].difference([f]).length());
+        this.assertEquals(1, [n].difference([n]).length());
+        this.assertEquals(1, ["1"].difference([1]).length());
+        this.assertEquals(1, [1, 1.0, f].frequencies().length());
+        let a = Node(1);
+        let b = Node(1);
+        a.next = b;
+        b.next = a;
+        this.assertTrue(a == b);
+        this.assertEquals(0, [a].difference([b]).length());
+        this.assertEquals(1, [a, b].frequencies().length());
+    }
+}

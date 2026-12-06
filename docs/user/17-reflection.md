@@ -132,6 +132,45 @@ reports `{}`, and calling its methods does not change that: only type
 arguments, typed declarations and parameters, constructor arguments and
 subclass extends clauses bind a class's type parameters.
 
+`reflect.typeParameters(target)` (1.49.0) returns the type-parameter names a
+class or interface declares, in declared order, or `[]` when it declares none.
+An instance answers for its class. Only the names are reported: a constraint
+such as `<T implements Printable>` is not part of the result. A subclass
+reports its own parameters, not its parent's:
+
+```gb
+class Pair<V, K> {}
+
+class Named<T> extends Pair<T, string> {}
+
+io.println(reflect.typeParameters(Pair));               # ["V", "K"]
+io.println(reflect.typeParameters(Pair<int, bool>()));  # ["V", "K"]
+io.println(reflect.typeParameters(Named));              # ["T"]
+```
+
+Any other value, such as an enum or a function, raises.
+
+`reflect.parentType(class)` (1.49.0) returns the class's extends clause as it
+was written, type arguments included, or `null` when the class has no
+parent. An instance answers for its class, and a built-in error class reports
+its parent's name. The text keeps the import alias or `from`-import name the
+declaring module used, so pass the base name to `reflect.resolveClass` with
+the class as scope to get the parent class, and take the type arguments apart
+the same way:
+
+```gb
+import app.paging as p;
+
+class TaskPage extends p.CursorPage<Task> {}
+
+io.println(reflect.parentType(TaskPage));   # p.CursorPage<Task>
+io.println(reflect.resolveClass(TaskPage, "p.CursorPage") == p.CursorPage);   # true
+io.println(reflect.resolveClass(TaskPage, "Task") == Task);                   # true
+```
+
+Interfaces are not accepted; `reflect.interfaceParents` lists an interface's
+parents by name.
+
 ## Looking things up by name or value
 
 `reflect.class`, `reflect.interface`, `reflect.function`, and `reflect.module` each accept either a
@@ -219,7 +258,9 @@ A class name string is resolved as follows:
 - An import alias belongs to the module that wrote it. A framework that reads
   a type such as `geo.Widget` from your code cannot look it up by that string;
   it should use the resolved `class` that `reflect.parameters`,
-  `reflect.fields`, `reflect.constructors` and `reflect.returnClass` report.
+  `reflect.fields`, `reflect.constructors` and `reflect.returnClass` report,
+  or `reflect.resolveClass(scope, name)` to resolve the name in the declaring
+  module of `scope`.
 
 `reflect.interface(name)` resolves an interface exactly as `reflect.class`
 resolves a class: locals and parameters, the calling module's declarations and
@@ -671,6 +712,16 @@ the module that imported it.
 `reflect.returnClass(function)` returns `{class, elementClass, valueClass}` for the
 declared return type, resolved the same way.
 
+`reflect.resolveClass(scope, typeName)` resolves one class name the same way,
+in the module that declares `scope` (a function, method, class or instance).
+Use it for names taken out of a type string, such as the `t.Task` argument of
+`CursorPage<t.Task>`; it returns `null` for anything that is not a plain class
+name. See the [reflect module reference](stdlib/18-reflect-test.md#resolving-type-names-1490).
+`reflect.resolveEnum(scope, typeName)` (1.49.0) does the same for an enum
+name, such as a parameter typed with an enum imported under an alias. Like a
+plain reference, both see a class or enum only once its declaration has run,
+and return `null` for one declared further down the file before that point.
+
 The same shape is produced for class fields (`reflect.fields`), constructors
 (`reflect.constructors`), and methods, so framework code can walk parameters
 uniformly.
@@ -686,6 +737,33 @@ with the same name in different modules are all listed.
 ```gb
 let all = reflect.classes();
 io.println(all instanceof list);   # true
+```
+
+### Enum declarations
+
+`reflect.enumCases(enum)` (1.49.0) lists an enum's variants in declared order.
+Each entry is a dict with `name`, `value` (the backing value of a backed enum,
+otherwise `null`) and `fields` (the payload types as written, `[]` for a
+variant without a payload). `reflect.enumBacking(enum)` returns the backing
+type, `"int"` or `"string"`, or `null` for an enum that is not backed. Both
+accept a variant in place of its enum, and raise for any other value:
+
+```gb
+enum Status: int {
+    Active = 1,
+    Closed = 2
+}
+
+enum Shape {
+    Circle(float),
+    Dot
+}
+
+io.println(reflect.enumCases(Status));
+# [{"fields": [], "name": "Active", "value": 1}, {"fields": [], "name": "Closed", "value": 2}]
+io.println(reflect.enumCases(Shape)[0]);   # {"fields": ["float"], "name": "Circle", "value": null}
+io.println(reflect.enumBacking(Status));   # int
+io.println(reflect.enumBacking(Shape.Dot)); # null
 ```
 
 ## Instances and fields
@@ -822,6 +900,10 @@ Field docblocks are surfaced separately, through the `doc` key of each
 `reflect.location`, and friends accept the resulting module value, and its
 exports can be called through it (`reflect.module("mymod").add(1, 2)`), with
 named and spread arguments, as through the import name.
+
+Module values compare with `==` and key dicts and sets by the module they name:
+the values for `import mymod;`, `import mymod as m;` and a module that another
+module imported are equal and are one dict key.
 
 `reflect.exports(module)` lists, sorted, the names a user module exports:
 functions, classes, enums, interfaces and `let` values. Type aliases are not

@@ -1,0 +1,12 @@
+/**
+ * @category Tests
+ * @summary geblang check MUST flag a wrong-typed argument to an interface
+ *          default reached through an imported type alias.
+ */
+import donors.interface_alias_donor as donor;
+
+interface Fixed extends donor.IntTitled {}
+
+class ViaAlias implements Fixed {}
+
+ViaAlias().take("s");

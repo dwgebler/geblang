@@ -88,6 +88,9 @@ func (e *Evaluator) evalMethodCall(receiver runtime.Value, name string, args []r
 		}
 		return nil, native.UnknownMethodError(variant.Enum.Name, name)
 	}
+	if runtime.ProgramStateGuarded() && isContainerValue(receiver) && native.IsInPlaceMethod(name) && !inPlaceRunsUserCode(receiver, name) && e.lockProgramWrite() {
+		defer runtime.UnlockProgramWrite(true)
+	}
 	if name == "toIntOrNull" || name == "toDecimalOrNull" || name == "toFloatOrNull" {
 		if text, ok := receiver.(runtime.String); ok {
 			return native.StringNumberOrNull(text.Value, name, args)
@@ -137,7 +140,7 @@ func (e *Evaluator) evalMethodCall(receiver runtime.Value, name string, args []r
 			if len(args) != 0 {
 				return nil, fmt.Errorf("dict.deepCopy expects no arguments")
 			}
-			return runtime.CloneValue(value), nil
+			return native.DeepCopy(e.natives.ConversionContext(), value)
 		case "keys":
 			if len(args) != 0 {
 				return nil, fmt.Errorf("dict.keys expects no arguments")
@@ -247,7 +250,11 @@ func (e *Evaluator) evalMethodCall(receiver runtime.Value, name string, args []r
 			if err := checkDictWriteTags(value, args[0], args[1]); err != nil {
 				return nil, err
 			}
-			value.PutEntry(dictKey(args[0]), runtime.DictEntry{Key: args[0], Value: args[1]})
+			k, err := native.DictKeyChecked(args[0])
+			if err != nil {
+				return nil, err
+			}
+			value.PutEntry(k, runtime.DictEntry{Key: args[0], Value: args[1]})
 			return runtime.Null{}, nil
 		case "length":
 			if len(args) != 0 {
@@ -272,7 +279,7 @@ func (e *Evaluator) evalMethodCall(receiver runtime.Value, name string, args []r
 			if value.Frozen {
 				return nil, thrownError{value: runtime.Error{Class: "ImmutableError", Message: "cannot modify frozen dict"}}
 			}
-			value.DelEntry(dictKey(args[0]))
+			value.DelEntry(native.DictKey(args[0]))
 			return runtime.Null{}, nil
 		case "clear":
 			if len(args) != 0 {
@@ -294,17 +301,17 @@ func (e *Evaluator) evalMethodCall(receiver runtime.Value, name string, args []r
 				return nil, fmt.Errorf("collections.bfs expects (graph, start)")
 			}
 			start := args[0]
-			seen := map[string]bool{dictKey(start): true}
+			seen := map[string]bool{native.DictKey(start): true}
 			queue := []runtime.Value{start}
 			visited := []runtime.Value{}
 			for len(queue) > 0 {
 				node := queue[0]
 				queue = queue[1:]
 				visited = append(visited, node)
-				if entry, ok := value.GetEntry(dictKey(node)); ok {
+				if entry, ok := value.GetEntry(native.DictKey(node)); ok {
 					if neighbors, ok := entry.Value.(*runtime.List); ok {
 						for _, nb := range neighbors.Elements {
-							k := dictKey(nb)
+							k := native.DictKey(nb)
 							if !seen[k] {
 								seen[k] = true
 								queue = append(queue, nb)
@@ -325,17 +332,17 @@ func (e *Evaluator) evalMethodCall(receiver runtime.Value, name string, args []r
 			for len(stack) > 0 {
 				node := stack[len(stack)-1]
 				stack = stack[:len(stack)-1]
-				k := dictKey(node)
+				k := native.DictKey(node)
 				if seen[k] {
 					continue
 				}
 				seen[k] = true
 				visited = append(visited, node)
-				if entry, ok := value.GetEntry(dictKey(node)); ok {
+				if entry, ok := value.GetEntry(native.DictKey(node)); ok {
 					if neighbors, ok := entry.Value.(*runtime.List); ok {
 						for i := len(neighbors.Elements) - 1; i >= 0; i-- {
 							nb := neighbors.Elements[i]
-							if !seen[dictKey(nb)] {
+							if !seen[native.DictKey(nb)] {
 								stack = append(stack, nb)
 							}
 						}
@@ -350,14 +357,14 @@ func (e *Evaluator) evalMethodCall(receiver runtime.Value, name string, args []r
 			allNodes := map[string]runtime.Value{}
 			inDegree := map[string]int{}
 			value.ForEachEntry(func(_ string, entry runtime.DictEntry) bool {
-				k := dictKey(entry.Key)
+				k := native.DictKey(entry.Key)
 				allNodes[k] = entry.Key
 				if _, ok := inDegree[k]; !ok {
 					inDegree[k] = 0
 				}
 				if neighbors, ok := entry.Value.(*runtime.List); ok {
 					for _, nb := range neighbors.Elements {
-						nbKey := dictKey(nb)
+						nbKey := native.DictKey(nb)
 						if _, exists := allNodes[nbKey]; !exists {
 							allNodes[nbKey] = nb
 						}
@@ -383,10 +390,10 @@ func (e *Evaluator) evalMethodCall(receiver runtime.Value, name string, args []r
 				node := queue[0]
 				queue = queue[1:]
 				result = append(result, node)
-				if entry, ok := value.GetEntry(dictKey(node)); ok {
+				if entry, ok := value.GetEntry(native.DictKey(node)); ok {
 					if neighbors, ok := entry.Value.(*runtime.List); ok {
 						for _, nb := range neighbors.Elements {
-							nbKey := dictKey(nb)
+							nbKey := native.DictKey(nb)
 							inDegree[nbKey]--
 							if inDegree[nbKey] == 0 {
 								queue = append(queue, nb)
@@ -404,22 +411,22 @@ func (e *Evaluator) evalMethodCall(receiver runtime.Value, name string, args []r
 				return nil, fmt.Errorf("collections.shortestPath expects (graph, start, end)")
 			}
 			start, end := args[0], args[1]
-			endKey := dictKey(end)
+			endKey := native.DictKey(end)
 			parent := map[string]runtime.Value{}
-			seen := map[string]bool{dictKey(start): true}
+			seen := map[string]bool{native.DictKey(start): true}
 			queue := []runtime.Value{start}
 			found := false
 			for len(queue) > 0 && !found {
 				node := queue[0]
 				queue = queue[1:]
-				if dictKey(node) == endKey {
+				if native.DictKey(node) == endKey {
 					found = true
 					break
 				}
-				if entry, ok := value.GetEntry(dictKey(node)); ok {
+				if entry, ok := value.GetEntry(native.DictKey(node)); ok {
 					if neighbors, ok := entry.Value.(*runtime.List); ok {
 						for _, nb := range neighbors.Elements {
-							k := dictKey(nb)
+							k := native.DictKey(nb)
 							if !seen[k] {
 								seen[k] = true
 								parent[k] = node
@@ -434,8 +441,8 @@ func (e *Evaluator) evalMethodCall(receiver runtime.Value, name string, args []r
 			}
 			path := []runtime.Value{end}
 			cur := end
-			for dictKey(cur) != dictKey(start) {
-				p, ok := parent[dictKey(cur)]
+			for native.DictKey(cur) != native.DictKey(start) {
+				p, ok := parent[native.DictKey(cur)]
 				if !ok {
 					return runtime.Null{}, nil
 				}
@@ -467,7 +474,7 @@ func (e *Evaluator) evalMethodCall(receiver runtime.Value, name string, args []r
 			if len(args) != 0 {
 				return nil, fmt.Errorf("set.deepCopy expects no arguments")
 			}
-			return runtime.CloneValue(value), nil
+			return native.DeepCopy(e.natives.ConversionContext(), value)
 		case "length":
 			if len(args) != 0 {
 				return nil, fmt.Errorf("set.length expects no arguments")
@@ -482,7 +489,7 @@ func (e *Evaluator) evalMethodCall(receiver runtime.Value, name string, args []r
 			if len(args) != 1 {
 				return nil, fmt.Errorf("set.contains expects one argument")
 			}
-			_, ok := value.Elements[dictKey(args[0])]
+			_, ok := value.Elements[native.DictKey(args[0])]
 			return runtime.Bool{Value: ok}, nil
 		case "add":
 			if len(args) != 1 {
@@ -494,7 +501,11 @@ func (e *Evaluator) evalMethodCall(receiver runtime.Value, name string, args []r
 			if len(runtime.CollectionElementTypes(value)) > 0 && !collectionWriteMatches(value, 0, args[0]) {
 				return nil, thrownError{value: runtime.Error{Class: "TypeError", Message: fmt.Sprintf("cannot add %s to set<%s>", runtime.ElementValueName(args[0], runtime.CollectionElementTypes(value)[0]), runtime.ElementTagFor(args[0], runtime.CollectionElementTypes(value)[0]))}}
 			}
-			value.Elements[dictKey(args[0])] = runtime.SetEntry{Value: args[0]}
+			k, err := native.DictKeyChecked(args[0])
+			if err != nil {
+				return nil, err
+			}
+			value.Elements[k] = runtime.SetEntry{Value: args[0]}
 			return value, nil
 		case "remove":
 			if len(args) != 1 {
@@ -503,7 +514,7 @@ func (e *Evaluator) evalMethodCall(receiver runtime.Value, name string, args []r
 			if value.Frozen {
 				return nil, thrownError{value: runtime.Error{Class: "ImmutableError", Message: "cannot modify frozen set"}}
 			}
-			delete(value.Elements, dictKey(args[0]))
+			delete(value.Elements, native.DictKey(args[0]))
 			return value, nil
 		case "toList":
 			if len(args) != 0 {
@@ -567,7 +578,7 @@ func (e *Evaluator) evalMethodCall(receiver runtime.Value, name string, args []r
 			if len(args) != 0 {
 				return nil, fmt.Errorf("list.deepCopy expects no arguments")
 			}
-			return runtime.CloneValue(value), nil
+			return native.DeepCopy(e.natives.ConversionContext(), value)
 		case "length":
 			if len(args) != 0 {
 				return nil, fmt.Errorf("list.length expects no arguments")
@@ -1051,9 +1062,14 @@ func (e *Evaluator) evalMethodCall(receiver runtime.Value, name string, args []r
 				if value.Frozen {
 					return nil, thrownError{value: runtime.Error{Class: "ImmutableError", Message: "cannot modify frozen list"}}
 				}
-				if sortErr := e.sortElements(value.Elements, args); sortErr != nil {
+				// Sorted apart because comparisons may run user code, which must not run under the program-state lock.
+				sorted := append([]runtime.Value(nil), value.Elements...)
+				if sortErr := e.sortElements(sorted, args); sortErr != nil {
 					return nil, sortErr
 				}
+				locked := e.lockProgramWrite()
+				copy(value.Elements, sorted)
+				runtime.UnlockProgramWrite(locked)
 				return value, nil
 			}
 			newElements := make([]runtime.Value, len(value.Elements))
@@ -1107,7 +1123,9 @@ func (e *Evaluator) evalMethodCall(receiver runtime.Value, name string, args []r
 					return nil, err
 				}
 				if eq {
+					locked := e.lockProgramWrite()
 					value.Elements = append(value.Elements[:i], value.Elements[i+1:]...)
+					runtime.UnlockProgramWrite(locked)
 					break
 				}
 			}
@@ -1170,21 +1188,9 @@ func (e *Evaluator) evalMethodCall(receiver runtime.Value, name string, args []r
 			if len(args) != 1 {
 				return nil, fmt.Errorf("list.groupBy expects one argument (function)")
 			}
-			entries := map[string]runtime.DictEntry{}
-			for _, el := range value.Elements {
-				key, err := e.callValue(args[0], []runtime.Value{el})
-				if err != nil {
-					return nil, err
-				}
-				dk := native.DictKey(key)
-				existing, ok := entries[dk]
-				if !ok {
-					existing = runtime.DictEntry{Key: key, Value: &runtime.List{}}
-				}
-				existing.Value = &runtime.List{Elements: append(existing.Value.(*runtime.List).Elements, el)}
-				entries[dk] = existing
-			}
-			return runtime.DictFromEntries(entries, nil), nil
+			return native.GroupBy(value.Elements, func(el runtime.Value) (runtime.Value, error) {
+				return e.callValue(args[0], []runtime.Value{el})
+			})
 		case "chunk":
 			if len(args) != 1 {
 				return nil, fmt.Errorf("list.chunk expects one argument (size)")
@@ -1621,9 +1627,11 @@ func (e *Evaluator) evalMethodCall(receiver runtime.Value, name string, args []r
 			if sortErr != nil {
 				return nil, sortErr
 			}
+			locked := e.lockProgramWrite()
 			for i, p := range pairs {
 				value.Elements[i] = p.el
 			}
+			runtime.UnlockProgramWrite(locked)
 			return value, nil
 		case "topBy":
 			if len(args) != 2 {
@@ -1799,147 +1807,60 @@ func (e *Evaluator) evalMethodCall(receiver runtime.Value, name string, args []r
 			if len(args) != 0 {
 				return nil, fmt.Errorf("list.frequencies expects no arguments")
 			}
-			type countEntry struct {
-				value runtime.Value
-				count int
+			counts, err := e.listMatcher().Frequencies(value.Elements)
+			if err != nil {
+				return nil, err
 			}
-			seen := map[string]int{}
-			var counts []countEntry
-			for _, el := range value.Elements {
-				k := native.MatchKey(el)
-				if idx, ok := seen[k]; ok {
-					counts[idx].count++
-				} else {
-					seen[k] = len(counts)
-					counts = append(counts, countEntry{el, 1})
-				}
-			}
-			entries := map[string]runtime.DictEntry{}
-			for _, c := range counts {
-				entries[native.DictKey(c.value)] = runtime.DictEntry{Key: c.value, Value: runtime.NewInt64(int64(c.count))}
-			}
-			return runtime.DictFromEntries(entries, nil), nil
+			return counts, nil
 		case "mode":
 			if len(args) != 0 {
 				return nil, fmt.Errorf("list.mode expects no arguments")
 			}
-			if len(value.Elements) == 0 {
-				return runtime.Null{}, nil
+			mode, err := e.listMatcher().Mode(value.Elements)
+			if err != nil {
+				return nil, err
 			}
-			type countEntry struct {
-				value runtime.Value
-				count int
-			}
-			seen := map[string]int{}
-			var counts []countEntry
-			for _, el := range value.Elements {
-				k := native.MatchKey(el)
-				if idx, ok := seen[k]; ok {
-					counts[idx].count++
-				} else {
-					seen[k] = len(counts)
-					counts = append(counts, countEntry{el, 1})
-				}
-			}
-			best := counts[0]
-			for _, c := range counts[1:] {
-				if c.count > best.count {
-					best = c
-				}
-			}
-			return best.value, nil
-		case "difference":
+			return mode, nil
+		case "difference", "intersection":
 			if len(args) != 1 {
-				return nil, fmt.Errorf("list.difference expects one argument (list)")
+				return nil, fmt.Errorf("list.%s expects one argument (list)", name)
 			}
 			other, ok := args[0].(*runtime.List)
 			if !ok {
-				return nil, fmt.Errorf("list.difference: second argument must be a list")
+				return nil, fmt.Errorf("list.%s: second argument must be a list", name)
 			}
-			exclude := map[string]bool{}
-			for _, el := range other.Elements {
-				exclude[native.MatchKey(el)] = true
-			}
-			var result []runtime.Value
-			for _, el := range value.Elements {
-				if !exclude[native.MatchKey(el)] {
-					result = append(result, el)
-				}
+			result, err := e.listMatcher().Filter(value.Elements, value.Elements, other.Elements, name == "intersection")
+			if err != nil {
+				return nil, err
 			}
 			return &runtime.List{Elements: result}, nil
-		case "intersection":
-			if len(args) != 1 {
-				return nil, fmt.Errorf("list.intersection expects one argument (list)")
-			}
-			other, ok := args[0].(*runtime.List)
-			if !ok {
-				return nil, fmt.Errorf("list.intersection: second argument must be a list")
-			}
-			include := map[string]bool{}
-			for _, el := range other.Elements {
-				include[native.MatchKey(el)] = true
-			}
-			var result []runtime.Value
-			for _, el := range value.Elements {
-				if include[native.MatchKey(el)] {
-					result = append(result, el)
-				}
-			}
-			return &runtime.List{Elements: result}, nil
-		case "differenceBy":
+		case "differenceBy", "intersectionBy":
 			if len(args) != 2 {
-				return nil, fmt.Errorf("list.differenceBy expects two arguments (list, function)")
+				return nil, fmt.Errorf("list.%s expects two arguments (list, function)", name)
 			}
 			other, ok := args[0].(*runtime.List)
 			if !ok {
-				return nil, fmt.Errorf("list.differenceBy: second argument must be a list")
+				return nil, fmt.Errorf("list.%s: second argument must be a list", name)
 			}
-			fn := args[1]
-			exclude := map[string]bool{}
-			for _, el := range other.Elements {
-				key, err := e.callValue(fn, []runtime.Value{el})
+			otherKeys := make([]runtime.Value, len(other.Elements))
+			for i, el := range other.Elements {
+				key, err := e.callValue(args[1], []runtime.Value{el})
 				if err != nil {
 					return nil, err
 				}
-				exclude[native.MatchKey(key)] = true
+				otherKeys[i] = key
 			}
-			var result []runtime.Value
-			for _, el := range value.Elements {
-				key, err := e.callValue(fn, []runtime.Value{el})
+			keys := make([]runtime.Value, len(value.Elements))
+			for i, el := range value.Elements {
+				key, err := e.callValue(args[1], []runtime.Value{el})
 				if err != nil {
 					return nil, err
 				}
-				if !exclude[native.MatchKey(key)] {
-					result = append(result, el)
-				}
+				keys[i] = key
 			}
-			return &runtime.List{Elements: result}, nil
-		case "intersectionBy":
-			if len(args) != 2 {
-				return nil, fmt.Errorf("list.intersectionBy expects two arguments (list, function)")
-			}
-			other, ok := args[0].(*runtime.List)
-			if !ok {
-				return nil, fmt.Errorf("list.intersectionBy: second argument must be a list")
-			}
-			fn := args[1]
-			include := map[string]bool{}
-			for _, el := range other.Elements {
-				key, err := e.callValue(fn, []runtime.Value{el})
-				if err != nil {
-					return nil, err
-				}
-				include[native.MatchKey(key)] = true
-			}
-			var result []runtime.Value
-			for _, el := range value.Elements {
-				key, err := e.callValue(fn, []runtime.Value{el})
-				if err != nil {
-					return nil, err
-				}
-				if include[native.MatchKey(key)] {
-					result = append(result, el)
-				}
+			result, err := e.listMatcher().Filter(value.Elements, keys, otherKeys, name == "intersectionBy")
+			if err != nil {
+				return nil, err
 			}
 			return &runtime.List{Elements: result}, nil
 		case "zipWith":
@@ -2758,4 +2679,23 @@ func (e *Evaluator) evalMethodCall(receiver runtime.Value, name string, args []r
 		return castValue(receiver, "string")
 	}
 	return nil, native.UnknownMethodError(receiver.TypeName(), name)
+}
+
+// lockProgramWrite keeps request copies out around an in-place write made outside an isolated request.
+func (e *Evaluator) lockProgramWrite() bool {
+	return e.isolation == nil && runtime.ProgramStateGuarded() && runtime.LockProgramWrite()
+}
+
+func isContainerValue(value runtime.Value) bool {
+	switch value.(type) {
+	case *runtime.List, runtime.Dict, runtime.Set:
+		return true
+	}
+	return false
+}
+
+// inPlaceRunsUserCode names the list mutators whose comparisons can call user code; they lock only around their final write.
+func inPlaceRunsUserCode(receiver runtime.Value, name string) bool {
+	_, isList := receiver.(*runtime.List)
+	return isList && (name == "sort" || name == "sortBy" || name == "remove")
 }

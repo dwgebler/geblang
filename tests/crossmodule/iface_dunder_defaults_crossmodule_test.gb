@@ -1,0 +1,139 @@
+/**
+ * @title Dunders inherited as interface defaults from another module
+ * @summary Operators, casts, subscripts, magic accessors, invocation, context
+ * managers, iteration, serialization and the copy hook all dispatch to a
+ * default declared on an interface in another module, for a local class, a
+ * subclass, a class from a third module and a local subclass of that class.
+ */
+import test;
+import json;
+import clone;
+import iface_dunder_contract_donor as contract;
+import iface_dunder_impl_donor as impl;
+
+class Local implements contract.Hooked {
+    list<string> log = [];
+    func Local() {}
+}
+
+class SubLocal extends Local {
+    func SubLocal() { parent(); }
+}
+
+class SubImpl extends impl.Impl {
+    func SubImpl() { parent(); }
+}
+
+class LocalIter implements contract.Iter {
+    func LocalIter() {}
+}
+
+class SubImplIter extends impl.ImplIter {
+    func SubImplIter() { parent(); }
+}
+
+class LocalStep implements contract.Stepper {
+    int n = 0;
+    func LocalStep() {}
+}
+
+class LocalStamped implements contract.Stamped {
+    string tag = "orig";
+    func LocalStamped() {}
+}
+
+class SubImplStamped extends impl.ImplStamped {
+    func SubImplStamped() { parent(); }
+}
+
+func takesCallable(callable c): any {
+    return c(7);
+}
+
+func collect(any source): list<any> {
+    list<any> out = [];
+    for (x in source) {
+        out.push(x);
+    }
+    return out;
+}
+
+class IfaceDunderDefaultsTest extends test.Test {
+    func hooked(): list<any> {
+        return [Local(), SubLocal(), impl.Impl(), impl.ImplSub(), SubImpl()];
+    }
+
+    @test
+    func operatorsAndCasts(): void {
+        for (t in this.hooked()) {
+            this.assertEquals("hooked", "${t}");
+            this.assertEquals("hooked", t as string);
+            this.assertTrue(t == 5);
+            this.assertFalse(t == 6);
+            this.assertTrue(t < 1);
+            this.assertEquals("add 1", t + 1);
+            this.assertEquals("pow 2", t ** 2);
+            this.assertEquals("and 3", t & 3);
+            this.assertEquals("shl 4", t << 4);
+            this.assertEquals("bitnot", ~t);
+            this.assertEquals("neg", -t);
+            this.assertTrue(!t);
+            this.assertFalse(t as bool);
+            this.assertEquals(42, t as int);
+            this.assertEquals(1.5f, t as float);
+        }
+    }
+
+    @test
+    func subscriptsAccessorsAndCalls(): void {
+        for (t in this.hooked()) {
+            this.assertEquals("idx k", t["k"]);
+            t["k"] = 1;
+            this.assertTrue("k" in t);
+            this.assertFalse("z" in t);
+            this.assertEquals("get missing", t.missing);
+            t.missing = 1;
+            this.assertEquals("call nothing 2", t.nothing(1, 2));
+            with (t) {
+                t.log.push("body");
+            }
+            this.assertEquals(["setIndex k", "set missing", "enter", "body", "exit"], t.log);
+        }
+    }
+
+    @test
+    func invocation(): void {
+        for (t in this.hooked()) {
+            this.assertEquals("invoked 3", t(3));
+            this.assertTrue(t instanceof callable);
+            this.assertEquals("invoked 7", takesCallable(t));
+            this.assertEquals(["invoked 1", "invoked 2"], [1, 2].map(t));
+        }
+    }
+
+    @test
+    func serialization(): void {
+        for (t in this.hooked()) {
+            this.assertEquals("{\"via\":\"default\"}", json.stringify(t));
+            this.assertEquals("{\"via\":\"default\"}", impl.encode(t));
+        }
+    }
+
+    @test
+    func iteration(): void {
+        for (source in [LocalIter(), impl.ImplIter(), SubImplIter()]) {
+            this.assertEquals([1, 2], collect(source));
+        }
+        this.assertEquals([1, 2], collect(LocalStep()));
+        this.assertEquals([1, 2], collect(impl.ImplStep()));
+    }
+
+    @test
+    func copyHook(): void {
+        for (source in [LocalStamped(), impl.ImplStamped(), SubImplStamped()]) {
+            any copy = clone.deep(source);
+            this.assertEquals("cloned", copy.tag);
+            this.assertEquals("orig", source.tag);
+        }
+    }
+}

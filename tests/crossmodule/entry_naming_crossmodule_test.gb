@@ -1,0 +1,43 @@
+/**
+ * @title Types declared in the program being run read without a module
+ * @summary A class or enum declared in the file being run or tested is
+ * spelled without a module prefix in type bindings, type names and
+ * messages, including when another module reports it; a class from an
+ * imported module keeps its module.
+ */
+import test;
+import entry_naming_donor as donor;
+
+class Q {
+    int v;
+
+    func Q(int v) {
+        this.v = v;
+    }
+}
+
+enum Color {
+    Red,
+    Green
+}
+
+class EntryNamingCrossmoduleTest extends test.Test {
+    func message(any action): string {
+        try {
+            action();
+        } catch (TypeError e) {
+            return e.message;
+        }
+        return "accepted";
+    }
+
+    @test
+    func entryTypesHaveNoModulePrefix(): void {
+        this.assertEquals("{\"T\": \"Q\"}", donor.bindings(donor.Pair<Q>(Q(1))));
+        this.assertEquals("{\"T\": \"list<Color>\"}", donor.bindings(donor.Pair<list<Color>>([Color.Red])));
+        this.assertEquals("Q", donor.typeName(Q(1)));
+        this.assertEquals("{\"T\": \"entry_naming_donor.Pair<Q>\"}", donor.bindings(donor.Pair<donor.Pair<Q>>(donor.Pair<Q>(Q(1)))));
+        any p = donor.Pair<Q>(Q(1));
+        this.assertEquals("cannot assign int to T (Q) field Pair.first", this.message(func(): void { p.first = 5; }));
+    }
+}

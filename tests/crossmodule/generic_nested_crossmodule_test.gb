@@ -1,0 +1,56 @@
+/**
+ * @title Nested generic types match inferred type parameters across modules
+ * @summary Generic functions, methods, static methods, constructors and
+ * generators declared in another module accept and return values whose
+ * type parameter is nested inside another generic type, with the
+ * parameter inferred at the call site.
+ */
+import test;
+import generic_nested_donor as donor;
+from generic_nested_donor import Q, Holder;
+
+class LocalBox<T> extends donor.Box<T> {
+    func LocalBox(T seed, Holder<list<T>> held) {
+        parent(seed, held);
+    }
+}
+
+class GenericNestedCrossmoduleTest extends test.Test {
+    func message(any action): string {
+        try {
+            action();
+        } catch (TypeError e) {
+            return e.message;
+        }
+        return "accepted";
+    }
+
+    @test
+    func inferredNestedAcrossModules(): void {
+        this.assertEquals(1, donor.wrapList(Q(1)).item.length());
+        this.assertEquals(1, donor.deep(Q(1))[0].item["a"].length());
+        this.assertEquals(1, donor.takes(Q(1), Holder<list<Q>>([Q(2)])));
+        this.assertEquals(1, donor.fromSource(Q(1), donor.QSource()));
+        this.assertEquals(1, Holder<int>(1).wrap(Q(1)).item.length());
+        this.assertEquals(1, Holder.swrap(Q(1)).item.length());
+        int count = 0;
+        for (any held in donor.gen(Q(1))) {
+            count = count + held.item.length();
+        }
+        this.assertEquals(1, count);
+    }
+
+    @test
+    func nestedFieldsAcrossModules(): void {
+        any box = donor.Box(Q(1), Holder<list<Q>>([Q(2)]));
+        this.assertEquals(1, box.wrap(Q(3)).item.length());
+        any local = LocalBox(Q(1), Holder<list<Q>>([Q(2)]));
+        this.assertEquals(1, local.wrap(Q(3)).item.length());
+    }
+
+    @test
+    func explicitMismatchStillRejects(): void {
+        any wrong = Holder<list<int>>([1]);
+        this.assertEquals("takes expects Holder<list<generic_nested_donor.Q>> for parameter 'held', got Holder<list<int>>", this.message(func(): void { donor.takes<Q>(Q(1), wrong); }));
+    }
+}

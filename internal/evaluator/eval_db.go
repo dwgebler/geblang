@@ -90,6 +90,9 @@ func (e *Evaluator) dbExec(call *ast.CallExpression, args []runtime.Value) (runt
 	if err != nil {
 		return nil, err
 	}
+	if err := e.dbPoolCheck(call, db); err != nil {
+		return nil, err
+	}
 	result, err := db.Exec(query, sqlArgs...)
 	if err != nil {
 		return nil, err
@@ -116,6 +119,9 @@ func (e *Evaluator) dbExecStandard(call *ast.CallExpression, args []runtime.Valu
 	}
 	query, sqlArgs, err := dbStandardQueryAndArgs(call, driver, args[1:])
 	if err != nil {
+		return nil, err
+	}
+	if err := e.dbPoolCheck(call, db); err != nil {
 		return nil, err
 	}
 	result, err := db.Exec(query, sqlArgs...)
@@ -146,6 +152,9 @@ func (e *Evaluator) dbQuery(call *ast.CallExpression, args []runtime.Value) (run
 	if err != nil {
 		return nil, err
 	}
+	if err := e.dbPoolCheck(call, db); err != nil {
+		return nil, err
+	}
 	rows, err := db.Query(query, sqlArgs...)
 	if err != nil {
 		return nil, err
@@ -167,6 +176,9 @@ func (e *Evaluator) dbQueryRows(call *ast.CallExpression, args []runtime.Value) 
 	}
 	query, sqlArgs, err := dbStandardQueryAndArgs(call, driver, args[1:])
 	if err != nil {
+		return nil, err
+	}
+	if err := e.dbPoolCheck(call, db); err != nil {
 		return nil, err
 	}
 	rows, err := db.Query(query, sqlArgs...)
@@ -224,6 +236,11 @@ func (e *Evaluator) dbBegin(call *ast.CallExpression, args []runtime.Value) (run
 			}
 		}
 	}
+	if cancel == nil {
+		if err := e.dbPoolCheck(call, db); err != nil {
+			return nil, err
+		}
+	}
 	tx, err := db.BeginTx(ctx, options)
 	if err != nil {
 		if cancel != nil {
@@ -231,10 +248,11 @@ func (e *Evaluator) dbBegin(call *ast.CallExpression, args []runtime.Value) (run
 		}
 		return nil, err
 	}
+	owner := e.dbTxOwnerOf(call)
 	e.dbMu.Lock()
 	defer e.dbMu.Unlock()
 	hid := e.newHandleIDFor(e.callOwner(call))
-	ensureMap(&e.txs)[hid] = &dbTxHandle{tx: tx, driver: driver, cancel: cancel, ctx: ctx}
+	ensureMap(&e.txs)[hid] = &dbTxHandle{tx: tx, driver: driver, cancel: cancel, ctx: ctx, db: db, owner: owner}
 	return runtime.NewInt64(hid), nil
 }
 
@@ -380,6 +398,9 @@ func (e *Evaluator) dbPrepare(call *ast.CallExpression, args []runtime.Value) (r
 	if err != nil {
 		return nil, err
 	}
+	if err := e.dbPoolCheck(call, db); err != nil {
+		return nil, err
+	}
 	stmt, err := db.Prepare(preparedQuery)
 	if err != nil {
 		return nil, err
@@ -387,7 +408,7 @@ func (e *Evaluator) dbPrepare(call *ast.CallExpression, args []runtime.Value) (r
 	e.dbMu.Lock()
 	defer e.dbMu.Unlock()
 	hid := e.newHandleIDFor(e.callOwner(call))
-	ensureMap(&e.stmts)[hid] = &dbStmtHandle{stmt: stmt, driver: driver, paramNames: paramNames}
+	ensureMap(&e.stmts)[hid] = &dbStmtHandle{db: db, stmt: stmt, driver: driver, paramNames: paramNames}
 	return runtime.NewInt64(hid), nil
 }
 
@@ -401,6 +422,9 @@ func (e *Evaluator) dbStmtExec(call *ast.CallExpression, args []runtime.Value) (
 	}
 	sqlArgs, err := dbArgs(stmt.driver, args[1:])
 	if err != nil {
+		return nil, err
+	}
+	if err := e.dbPoolCheck(call, stmt.db); err != nil {
 		return nil, err
 	}
 	result, err := stmt.stmt.Exec(sqlArgs...)
@@ -427,6 +451,9 @@ func (e *Evaluator) dbStmtExecStandard(call *ast.CallExpression, args []runtime.
 	if err != nil {
 		return nil, err
 	}
+	if err := e.dbPoolCheck(call, stmt.db); err != nil {
+		return nil, err
+	}
 	result, err := stmt.stmt.Exec(sqlArgs...)
 	if err != nil {
 		return nil, err
@@ -451,6 +478,9 @@ func (e *Evaluator) dbStmtQuery(call *ast.CallExpression, args []runtime.Value) 
 	if err != nil {
 		return nil, err
 	}
+	if err := e.dbPoolCheck(call, stmt.db); err != nil {
+		return nil, err
+	}
 	rows, err := stmt.stmt.Query(sqlArgs...)
 	if err != nil {
 		return nil, err
@@ -468,6 +498,9 @@ func (e *Evaluator) dbStmtQueryRows(call *ast.CallExpression, args []runtime.Val
 	}
 	sqlArgs, err := dbPreparedArgs(stmt.driver, args[1:], stmt.paramNames)
 	if err != nil {
+		return nil, err
+	}
+	if err := e.dbPoolCheck(call, stmt.db); err != nil {
 		return nil, err
 	}
 	rows, err := stmt.stmt.Query(sqlArgs...)
@@ -611,6 +644,9 @@ func (e *Evaluator) dbOptimize(call *ast.CallExpression, args []runtime.Value) (
 	if err != nil {
 		return nil, err
 	}
+	if err := e.dbPoolCheck(call, db); err != nil {
+		return nil, err
+	}
 	if _, err := db.Exec("PRAGMA optimize"); err != nil {
 		return nil, err
 	}
@@ -660,6 +696,9 @@ func (e *Evaluator) dbMigrate(call *ast.CallExpression, args []runtime.Value) (r
 	migrations, ok := args[1].(*runtime.List)
 	if !ok {
 		return nil, fmt.Errorf("%s migrations must be list<dict>", call.Callee.String())
+	}
+	if err := e.dbPoolCheck(call, db); err != nil {
+		return nil, err
 	}
 	tx, err := db.Begin()
 	if err != nil {
@@ -1125,7 +1164,7 @@ func dbURLOptions(urlOptions map[string]any, options runtime.Dict) runtime.Dict 
 			value = runtime.String{Value: v}
 		}
 		k := runtime.String{Value: key}
-		merged.PutEntry(dictKey(k), runtime.DictEntry{Key: k, Value: value})
+		merged.PutEntry(native.DictKey(k), runtime.DictEntry{Key: k, Value: value})
 	}
 	options.ForEachEntry(func(key string, entry runtime.DictEntry) bool {
 		merged.PutEntry(key, entry)

@@ -902,6 +902,10 @@ func (g *fuzzGen) globalWritesBlock() (decls string, calls []string) {
 		"let gws = GwBox().steps; for (v in gws()) { io.println(v); } io.println(gw);",
 		"async.await(async.run(func(): int { return GwBox().hit(); })); io.println(gw);",
 		"io.println(\"${[1, 2].map(func(int x): int { gw = gw + x; return x; })}\"); io.println(gw);",
+		// The VM once froze a generator's view of globals at its first advance.
+		"let gwi = GwBox().steps(); gw = gw + 10; io.println(gwi.next()); gw = gw + 100; io.println(gwi.next()); io.println(gw);",
+		"for (v in GwBox().steps()) { gw = gw * 2; io.println(v); } io.println(gw);",
+		"let gwt = GwBox().steps(); io.println(async.await(async.run(func(): int { let a = gwt.next() as int; gw = gw + 5; return a + (gwt.next() as int); }))); io.println(gw);",
 	}
 	g.rng.Shuffle(len(forms), func(i, j int) { forms[i], forms[j] = forms[j], forms[i] })
 	calls = append(calls, forms[:3+g.rng.Intn(len(forms)-2)]...)
@@ -1030,6 +1034,54 @@ func (g *fuzzGen) enumInterfaceBlock() (decls string, calls []string) {
 	return d.String(), calls
 }
 
+// cloneBlock: clone.deep / deepCopy over instances, error instances, enum payloads, aliases and bound method values, then mutating the copy and the original independently.
+func (g *fuzzGen) cloneBlock() (decls string, calls []string) {
+	var d strings.Builder
+	d.WriteString("import clone;\nimport ndarray as cnNd;\n")
+	d.WriteString("class CnBox {\n  int v;\n  list<int> xs;\n  any cb;\n  func CnBox(int v) { this.v = v; this.xs = [v]; this.cb = this.bump; }\n  func bump(): void { this.v = this.v + 1; this.xs.push(this.v); }\n}\n")
+	d.WriteString("class CnErr extends RuntimeError {\n  int code;\n  func CnErr(string m, int c) { parent(m); this.code = c; }\n}\n")
+	d.WriteString("enum CnSlot {\n  Held(any),\n  Empty\n}\n")
+	d.WriteString("func cnHeld(CnSlot s): any {\n  return match (s) {\n    case CnSlot.Held(any x) => x;\n    default => null;\n  };\n}\n")
+	d.WriteString("func cnCall(any f): void { f(); }\n")
+	d.WriteString("int cnG = 0;\nfunc cnMake(): any {\n  list<int> m = [];\n  return func(): list<int> { cnG = cnG + 1; m.push(cnG); return m; };\n}\n")
+	calls = append(calls, "let cnA = CnBox("+g.intLit()+");")
+	roots := []string{
+		"clone.deep(cnA)",
+		"[cnA, cnA].deepCopy()[" + strconv.Itoa(g.rng.Intn(2)) + "]",
+		"{\"a\": cnA}.deepCopy()[\"a\"]",
+		"cnHeld(clone.deep(CnSlot.Held(cnA)))",
+	}
+	calls = append(calls, "let cnB = "+roots[g.rng.Intn(len(roots))]+";")
+	ops := []string{
+		"cnCall(cnB.cb);",
+		"cnB.bump();",
+		"cnCall(cnA.cb);",
+		"cnB.xs.push(" + g.intLit() + ");",
+		"cnA.v = " + g.intLit() + ";",
+	}
+	for n := 1 + g.rng.Intn(4); n > 0; n-- {
+		calls = append(calls, ops[g.rng.Intn(len(ops))])
+	}
+	closureRoots := []string{"clone.deep(cnF)", "[cnF, cnF].deepCopy()[" + strconv.Itoa(g.rng.Intn(2)) + "]", "{\"f\": cnF}.deepCopy()[\"f\"]"}
+	calls = append(calls, "let cnF = cnMake();", "cnCall(cnF);", "let cnC = "+closureRoots[g.rng.Intn(len(closureRoots))]+";")
+	for n := g.rng.Intn(3); n > 0; n-- {
+		calls = append(calls, []string{"cnCall(cnF);", "cnCall(cnC);"}[g.rng.Intn(2)])
+	}
+	calls = append(calls,
+		"io.println(\"${cnF()} ${cnC()} ${cnG}\");",
+		"let cnN = cnNd.array([1.0, "+g.intLit()+".0]);",
+		"let cnM = clone.deep([cnN, cnN.slice([[1, 2]])]);",
+		"let cnV = cnM[1];",
+		"cnV.set([0], "+g.intLit()+".0);",
+		"let cnW = cnM[0];",
+		"io.println(\"${cnN.toList()} ${cnW.toList()}\");",
+		"io.println(\"${cnA.v} ${cnA.xs} ${cnB.v} ${cnB.xs}\");",
+		"let cnE = clone.deep(CnErr("+g.stringLit()+", "+g.intLit()+"));",
+		"try { throw cnE; } catch (CnErr e) { io.println(\"${e.message} ${e.code} ${e instanceof RuntimeError}\"); }",
+	)
+	return d.String(), calls
+}
+
 func (g *fuzzGen) program() string {
 	var b strings.Builder
 	b.WriteString("import io;\nimport async;\n")
@@ -1037,7 +1089,7 @@ func (g *fuzzGen) program() string {
 	// declarations cannot collide; the rest of the budget is scalar
 	// expressions and fault statements.
 	var sectionCalls []string
-	switch g.rng.Intn(21) {
+	switch g.rng.Intn(22) {
 	case 0:
 		decls, calls := g.classBlock()
 		b.WriteString(decls)
@@ -1120,6 +1172,10 @@ func (g *fuzzGen) program() string {
 		sectionCalls = calls
 	case 20:
 		decls, calls := g.compoundTargetBlock()
+		b.WriteString(decls)
+		sectionCalls = calls
+	case 21:
+		decls, calls := g.cloneBlock()
 		b.WriteString(decls)
 		sectionCalls = calls
 	}

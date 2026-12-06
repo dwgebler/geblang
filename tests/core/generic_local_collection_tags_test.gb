@@ -1,0 +1,160 @@
+/**
+ * @title Typed locals in generic code take the bound element type
+ * @summary A local declared `list<T>`, `dict<K, T>`, `set<T>`, `T[]` or a
+ * nested collection of `T` inside generic code is checked against, and
+ * tagged with, the type `T` is bound to, so a later write of another type
+ * fails. This holds in functions, methods, static methods, constructors,
+ * closures, generators and loop variables.
+ */
+import test;
+import reflect;
+
+class Q {
+    func Q() {
+    }
+}
+
+class R {
+    func R() {
+    }
+}
+
+func other(): any {
+    return R();
+}
+
+func raw(any v): any {
+    return v;
+}
+
+func pushOther(any xs): string {
+    try {
+        xs.push(other());
+    } catch (TypeError e) {
+        return e.message;
+    }
+    return "accepted";
+}
+
+func localList<T>(T x): any {
+    list<T> xs = [x];
+    return xs;
+}
+
+func reassigned<T>(T x): any {
+    list<T> xs = [];
+    xs = [x];
+    return xs;
+}
+
+func array<T>(T x): any {
+    T[] xs = [x];
+    return xs;
+}
+
+func nested<T>(T x): any {
+    list<list<T>> grid = [[x]];
+    return grid[0];
+}
+
+func dictOf<T>(T x): any {
+    dict<string, T> d = {"a": x};
+    return d;
+}
+
+func setOf<T>(T x): any {
+    set<T> s = {x};
+    return s;
+}
+
+func declared<T>(any v): any {
+    list<T> xs = v;
+    return xs;
+}
+
+func viaClosure<T>(T x): any {
+    any make = func(): any {
+        list<T> xs = [x];
+        return xs;
+    };
+    return make();
+}
+
+func produce<T>(T x): generator<any> {
+    list<T> xs = [x];
+    yield xs;
+}
+
+func lastRow<T>(list<list<T>> rows): any {
+    any last = null;
+    for (list<T> row in rows) {
+        last = row;
+    }
+    return last;
+}
+
+class Box<T> {
+    any held;
+
+    func Box(T x) {
+        list<T> xs = [x];
+        this.held = xs;
+    }
+
+    func wrap(T x): any {
+        list<T> xs = [x];
+        return xs;
+    }
+
+    func wrapOther<U>(U u): any {
+        dict<string, list<U>> d = {"a": [u]};
+        return d["a"];
+    }
+
+    static func make<S>(S x): any {
+        list<S> xs = [x];
+        return xs;
+    }
+}
+
+class GenericLocalCollectionTagsTest extends test.Test {
+    @test
+    func functionLocalsTakeTheBinding(): void {
+        this.assertEquals("cannot push R to list<Q>", pushOther(localList<Q>(Q())));
+        this.assertEquals("cannot push R to list<Q>", pushOther(localList(Q())));
+        this.assertEquals("cannot push R to list<Q>", pushOther(reassigned<Q>(Q())));
+        this.assertEquals("cannot push R to list<Q>", pushOther(array<Q>(Q())));
+        this.assertEquals("cannot push R to list<Q>", pushOther(nested<Q>(Q())));
+        this.assertEquals("{\"T\": \"Q\"}", "${reflect.typeBindings(localList<Q>(Q()))}");
+        this.assertEquals("accepted", pushOther(declared<any>(raw([Q()]))));
+    }
+
+    @test
+    func dictsAndSetsTakeTheBinding(): void {
+        any d = dictOf<Q>(Q());
+        this.assertThrowsOf(func(): void { d["b"] = other(); }, "TypeError", "cannot assign R to dict<string, Q>");
+        any s = setOf<Q>(Q());
+        this.assertThrowsOf(func(): void { s.add(other()); }, "TypeError", "cannot add R to set<Q>");
+    }
+
+    @test
+    func mismatchedInitialValueIsRejected(): void {
+        this.assertThrowsOf(func(): void { declared<Q>(raw([R()])); }, "TypeError", "type error: cannot assign list to list<T> (list<Q>) (element at index 0 is R)");
+        this.assertEquals("cannot push R to list<Q>", pushOther(declared<Q>(raw([Q()]))));
+    }
+
+    @test
+    func everyCallContextTakesTheBinding(): void {
+        this.assertEquals("cannot push R to list<Q>", pushOther(viaClosure<Q>(Q())));
+        for (v in produce<Q>(Q())) {
+            this.assertEquals("cannot push R to list<Q>", pushOther(v));
+        }
+        this.assertEquals("cannot push R to list<Q>", pushOther(lastRow<Q>(raw([[Q()]]))));
+        this.assertEquals("cannot push R to list<Q>", pushOther(Box<Q>(Q()).held));
+        this.assertEquals("cannot push R to list<Q>", pushOther(Box(Q()).held));
+        this.assertEquals("cannot push R to list<Q>", pushOther(Box<Q>(Q()).wrap(Q())));
+        this.assertEquals("cannot push R to list<Q>", pushOther(Box<Q>(Q()).wrapOther<Q>(Q())));
+        this.assertEquals("cannot push R to list<Q>", pushOther(Box.make<Q>(Q())));
+        this.assertEquals("cannot push R to list<Q>", pushOther(Box.make(Q())));
+    }
+}

@@ -55,23 +55,15 @@ func TestCrossModuleTypeErrorParityBothBackends(t *testing.T) {
 	}
 }
 
-// TestCrossModuleAnalysisSkippedOnCacheHit proves the cross-module analysis is
-// gated on the bytecode cache: a clean main is compiled+cached on the cold run,
-// then an imported module is rewritten to drop a member main references only in
-// uncalled code. Because main's source is unchanged the .gbc hits, so analysis
-// is skipped and the now-stale reference is NOT reported. A control run with a
-// cleared cache re-analyzes and does report it, confirming the skip is real.
-func TestCrossModuleAnalysisSkippedOnCacheHit(t *testing.T) {
+// TestCrossModuleAnalysisRerunsWhenImportChanges: a warm cache must not hide an error an uncached run reports after an imported module changes.
+func TestCrossModuleAnalysisRerunsWhenImportChanges(t *testing.T) {
 	bin := buildGeblangBinary(t, false)
 	dir := t.TempDir()
 	modPath := filepath.Join(dir, "mod.gb")
 	mainPath := filepath.Join(dir, "main.gb")
-	// greet() is referenced only inside the uncalled function, so the cold
-	// run's analysis passes and runtime never touches the reference.
 	os.WriteFile(modPath, []byte("export func greet(): string { return \"hi\"; }\n"), 0644)
 	os.WriteFile(mainPath, []byte("import mod;\nimport io;\nfunc unused(): string { return mod.greet(); }\nio.println(\"ok\");\n"), 0644)
 
-	// The bytecode cache lives in .geblang-cache under the working directory.
 	cacheDir := filepath.Join(dir, ".geblang-cache")
 	run := func() (string, error) {
 		cmd := exec.Command(bin, "main.gb")
@@ -83,28 +75,17 @@ func TestCrossModuleAnalysisSkippedOnCacheHit(t *testing.T) {
 	if out, err := run(); err != nil {
 		t.Fatalf("cold run failed: %v\n%s", err, out)
 	}
-	// Drop greet so the reference in main becomes stale.
 	os.WriteFile(modPath, []byte("export func other(): string { return \"x\"; }\n"), 0644)
 
-	hitOut, hitErr := run()
-	if strings.Contains(hitOut, "has no export") {
-		t.Fatalf("cache hit should skip analysis, but reported a stale-export error:\n%s", hitOut)
-	}
-	if hitErr != nil {
-		t.Fatalf("cache-hit run should still execute (greet uncalled): %v\n%s", hitErr, hitOut)
-	}
-	if !strings.Contains(hitOut, "ok") {
-		t.Fatalf("cache-hit run did not reach execution: %s", hitOut)
+	warmOut, warmErr := run()
+	if warmErr == nil || !strings.Contains(warmOut, "has no export") {
+		t.Fatalf("warm run after the import changed did not report the stale reference: %v\n%s", warmErr, warmOut)
 	}
 
-	// Control: clear the cache so analysis runs and catches the stale reference.
 	os.RemoveAll(cacheDir)
 	coldOut, coldErr := run()
-	if coldErr == nil {
-		t.Fatalf("control run with cleared cache should fail analysis, got success:\n%s", coldOut)
-	}
-	if !strings.Contains(coldOut, "has no export") {
-		t.Fatalf("control run did not report the stale-export error:\n%s", coldOut)
+	if coldErr == nil || coldOut != warmOut {
+		t.Fatalf("uncached run disagrees with the warm run:\nwarm: %s\ncold: %s", warmOut, coldOut)
 	}
 }
 

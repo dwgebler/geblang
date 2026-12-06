@@ -1,0 +1,49 @@
+/**
+ * @title Dict defaults keep insertion order
+ * @summary Dicts used as parameter defaults, field defaults and static values
+ * keep the order their keys were inserted in, and every call or instance gets
+ * its own copy.
+ */
+import test;
+
+func built(): any {
+    dict<any, any> d = {};
+    d["z"] = 1;
+    d["a"] = 2;
+    return d;
+}
+
+class Holder {
+    static dict<string, int> table = {"z": 1, "a": 2, "m": 3};
+    static dict<string, int> fromCall = built();
+    dict<string, int> own = {"z": 1, "a": 2, "m": 3};
+}
+
+func keysOf(dict<string, int> opts = {"z": 1, "a": 2}): list<string> {
+    return opts.keys();
+}
+
+func emptyThenFilled(dict<string, int> opts = {}): list<string> {
+    opts["z"] = 1;
+    opts["a"] = 2;
+    return opts.keys();
+}
+
+class DictDefaultOrderTest extends test.Test {
+    @test
+    func defaultsKeepOrder(): void {
+        this.assertEquals(["z", "a", "m"], Holder.table.keys());
+        this.assertEquals(["z", "a"], Holder.fromCall.keys());
+        this.assertEquals(["z", "a", "m"], Holder().own.keys());
+        this.assertEquals(["z", "a"], keysOf());
+    }
+
+    @test
+    func eachCallGetsItsOwnDefault(): void {
+        this.assertEquals(["z", "a"], emptyThenFilled());
+        this.assertEquals(["z", "a"], emptyThenFilled());
+        let first = Holder();
+        first.own["b"] = 4;
+        this.assertEquals(["z", "a", "m"], Holder().own.keys());
+    }
+}

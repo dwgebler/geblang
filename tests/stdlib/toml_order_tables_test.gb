@@ -1,0 +1,99 @@
+/**
+ * @title TOML keeps document key order and reads arrays of tables
+ * @summary toml.parse and toml.parseAs build dicts in the order keys appear in
+ * the document, including implicit parent tables, inline tables and arrays of
+ * tables, so output is the same on every run. Lists of dicts and of class
+ * instances that toml.stringify writes as arrays of tables parse back.
+ */
+import test;
+import toml;
+import reflect;
+import nested_hydration_donor as donor;
+import nested_hydration_leaf as parts;
+
+enum Color {
+    Red,
+    Green
+}
+
+class Leaf {
+    string name = "";
+    int n = 0;
+}
+
+class Shelf {
+    list<Leaf> items = [];
+    list<list<Leaf>> rows = [];
+    dict<string, list<Leaf>> byKey = {};
+    list<dict<string, int>> maps = [];
+    list<Color> colors = [];
+    list<parts.Part> partsList = [];
+    donor.Crate<Leaf> crate = donor.Crate<Leaf>();
+}
+
+func leaf(string name, int n): Leaf {
+    let l = Leaf();
+    l.name = name;
+    l.n = n;
+    return l;
+}
+
+class TomlOrderTablesTest extends test.Test {
+    @test
+    func parseKeepsDocumentOrder(): void {
+        let text = "zeta = 1\nalpha = 2\nmid = 3\n[table]\nz = 1\ny = 2\nx = 3\n";
+        this.assertEquals(
+            "{\"zeta\": 1, \"alpha\": 2, \"mid\": 3, \"table\": {\"z\": 1, \"y\": 2, \"x\": 3}}",
+            "${toml.parse(text)}"
+        );
+    }
+
+    @test
+    func implicitTablesTakeTheirFirstPosition(): void {
+        let text = "z.y.x = 1\nz.a = 2\nb = 3\n[q.w]\nk = 1\n[c]\nm = 1\n";
+        this.assertEquals(
+            "{\"z\": {\"y\": {\"x\": 1}, \"a\": 2}, \"b\": 3, \"q\": {\"w\": {\"k\": 1}}, \"c\": {\"m\": 1}}",
+            "${toml.parse(text)}"
+        );
+    }
+
+    @test
+    func inlineTablesAndArraysOfTablesKeepOrder(): void {
+        let text = "p = {z = 1, a = 2, m = 3}\n[[arr]]\nz = 1\na = 2\n[[arr]]\nz = 3\n";
+        this.assertEquals(
+            "{\"p\": {\"z\": 1, \"a\": 2, \"m\": 3}, \"arr\": [{\"z\": 1, \"a\": 2}, {\"z\": 3}]}",
+            "${toml.parse(text)}"
+        );
+    }
+
+    @test
+    func listsOfDictsRoundTrip(): void {
+        let text = toml.stringify({"rows": [{"k": 1, "b": 2}, {"k": 3}], "name": "x"});
+        this.assertEquals(
+            "{\"name\": \"x\", \"rows\": [{\"k\": 1, \"b\": 2}, {\"k\": 3}]}",
+            "${toml.parse(text)}"
+        );
+        this.assertTrue(toml.tryParse(text)["ok"]);
+    }
+
+    @test
+    func listsOfInstancesRoundTripThroughParseAs(): void {
+        let s = Shelf();
+        s.items = [leaf("a", 1), leaf("b", 2)];
+        s.rows = [[leaf("c", 3)], [leaf("d", 4), leaf("e", 5)]];
+        s.byKey = {"k": [leaf("f", 6)]};
+        s.maps = [{"z": 1, "b": 2}];
+        s.colors = [Color.Green];
+        let p = parts.Part();
+        p.v = 9;
+        s.partsList = [p];
+        s.crate.item = leaf("g", 7);
+        let back = toml.parseAs(toml.stringify(s), Shelf);
+        this.assertEquals(
+            "Leaf 2 Leaf 5 Leaf {\"z\": 1, \"b\": 2} [Color.Green] Part 9 Leaf 7",
+            "${reflect.className(back.items[1])} ${back.items[1].n} ${reflect.className(back.rows[1][1])} ${back.rows[1][1].n} "
+                + "${reflect.className(back.byKey["k"][0])} ${back.maps[0]} ${back.colors} "
+                + "${reflect.className(back.partsList[0])} ${back.partsList[0].v} ${reflect.className(back.crate.item)} ${back.crate.item.n}"
+        );
+    }
+}

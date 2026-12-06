@@ -131,10 +131,11 @@ func classTypeBindings(params []string, typeArgs []string) map[string]string {
 	return bindings
 }
 
-func (vm *VM) boundFieldTypeInfos(class runtime.BytecodeClass, typeArgs []string) []native.FieldTypeInfo {
-	infos := vm.resolvedFieldTypeInfos(class)
-	if len(typeArgs) == 0 || class.Index < 0 || int(class.Index) >= len(vm.chunk.Classes) {
-		return infos
+func (vm *VM) boundFieldTypeInfos(class runtime.BytecodeClass, typeArgs []string) []native.ClassFieldInfo {
+	var target runtime.Value = class
+	if len(typeArgs) > 0 {
+		target = runtime.BoundClass{Class: class, TypeArgs: typeArgs}
 	}
-	return native.BindFieldTypes(infos, classTypeBindings(vm.chunk.Classes[class.Index].TypeParameters, typeArgs), parsedBindingRef)
+	fields, _ := vm.classFieldsForConversion(target)
+	return fields
 }

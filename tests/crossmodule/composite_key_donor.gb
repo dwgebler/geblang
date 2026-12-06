@@ -1,0 +1,24 @@
+module composite_key_donor;
+
+@immutable
+export class Pair {
+    string x;
+    string y;
+
+    func Pair(string x, string y) {
+        this.x = x;
+        this.y = y;
+    }
+}
+
+export func keyed(): dict<any, int> {
+    return {["a", "b"]: 1, ["a,sb"]: 2};
+}
+
+export func pairs(): set<Pair> {
+    return {Pair("a,y=sb", "c"), Pair("a", "b,y=sc")};
+}
+
+export func has(set<any> values, any value): bool {
+    return values.contains(value);
+}

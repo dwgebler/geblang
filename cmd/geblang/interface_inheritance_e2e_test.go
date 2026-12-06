@@ -57,11 +57,12 @@ func attempt(func f): string {
     try { return "${f()}"; } catch (Error e) { return e.message; }
 }
 export func main(): void {
-    io.println([attempt(func(): any { return Bound().take("s"); }), attempt(func(): any { return Bound().hold(Item()); })]);
-    io.println([attempt(func(): any { return ViaAlias().take("s"); }), Raw().take("s")]);
+    any s = "s";
+    io.println([attempt(func(): any { return Bound().take(s); }), attempt(func(): any { return Bound().hold(Item()); })]);
+    io.println([attempt(func(): any { return ViaAlias().take(s); }), Raw().take("s")]);
     io.println([Tag(1).tag, attempt(func(): any { return Tag("x"); }), reflect.fields(Tag).map(func(any f): string { return f["name"]; })]);
     let typed = Child().typed;
-    io.println([Child().typed(1), typed(2), attempt(func(): any { return typed("x"); })]);
+    io.println([Child().typed(1), typed(2), attempt(func(): any { return typed(s); })]);
     io.println(iidonor.FMid().root());
 }
 `

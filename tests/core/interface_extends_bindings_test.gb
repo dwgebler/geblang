@@ -79,33 +79,39 @@ class InterfaceExtendsBindingsTest extends test.Test {
     @test
     func boundThroughOneExtends(): void {
         this.assertEquals("took", IntT().take(1));
-        this.rejects(func(): any { return IntT().take(Item()); }, "IntT.take expects int for parameter 'v', got Item");
+        any item = Item();
+        any s = "s";
+        this.rejects(func(): any { return IntT().take(item); }, "IntT.take expects int for parameter 'v', got Item");
         this.rejects(func(): any { return IntT().hold(Item()); }, "cannot cast Item to int");
         this.assertTrue(IntT().accepts(1));
         this.assertFalse(IntT().accepts("x"));
-        this.rejects(func(): any { return DeepH().take("s"); }, "DeepH.take expects int for parameter 'v', got string");
+        this.rejects(func(): any { return DeepH().take(s); }, "DeepH.take expects int for parameter 'v', got string");
     }
 
     @test
     func boundThroughDeeperChains(): void {
         this.rejects(func(): any { return Deeper().hold(Item()); }, "cannot cast Item to int");
-        this.rejects(func(): any { return Generic<int>().take("s"); }, "Generic.take expects int for parameter 'v', got string");
-        this.rejects(func(): any { return Sub().take("s"); }, "Generic.take expects int for parameter 'v', got string");
+        any s = "s";
+        this.rejects(func(): any { return Generic<int>().take(s); }, "Generic.take expects int for parameter 'v', got string");
+        this.rejects(func(): any { return Sub().take(s); }, "Generic.take expects int for parameter 'v', got string");
         this.assertEquals("took", Generic().take("s"));
     }
 
     @test
     func boundThroughMultipleParents(): void {
-        this.rejects(func(): any { return TwoParents().take("s"); }, "TwoParents.take expects int for parameter 'v', got string");
-        this.rejects(func(): any { return TwoParents().named(1); }, "TwoParents.named expects string for parameter 'v', got int");
-        this.rejects(func(): any { return Swapped().take(1); }, "Swapped.take expects string for parameter 'v', got int");
+        any s = "s";
+        any one = 1;
+        this.rejects(func(): any { return TwoParents().take(s); }, "TwoParents.take expects int for parameter 'v', got string");
+        this.rejects(func(): any { return TwoParents().named(one); }, "TwoParents.named expects string for parameter 'v', got int");
+        this.rejects(func(): any { return Swapped().take(one); }, "Swapped.take expects string for parameter 'v', got int");
         this.assertEquals("named", Swapped().named(1));
     }
 
     @test
     func boundThroughAliases(): void {
-        this.rejects(func(): any { return AliasParent().take("s"); }, "AliasParent.take expects int for parameter 'v', got string");
-        this.rejects(func(): any { return FixedParent().take("s"); }, "FixedParent.take expects int for parameter 'v', got string");
+        any s = "s";
+        this.rejects(func(): any { return AliasParent().take(s); }, "AliasParent.take expects int for parameter 'v', got string");
+        this.rejects(func(): any { return FixedParent().take(s); }, "FixedParent.take expects int for parameter 'v', got string");
         this.assertEquals("took", FixedParent().take(2));
     }
 

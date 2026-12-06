@@ -1,0 +1,12 @@
+/**
+ * @category Tests
+ * @summary geblang check MUST flag an enum cast dunder with the wrong
+ *          declared return type.
+ */
+enum Mode {
+    On;
+
+    func __string(): int {
+        return 1;
+    }
+}

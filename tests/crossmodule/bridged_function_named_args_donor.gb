@@ -1,0 +1,70 @@
+module bridged_function_named_args_donor;
+
+import http;
+import store;
+
+let shared = store.Store();
+
+export func add(int x, int y = 10): int {
+    return x + y;
+}
+
+export func ov(int a): string {
+    return "int ${a}";
+}
+
+export func ov(string a, string b = "z"): string {
+    return "str ${a}${b}";
+}
+
+export class Box {
+    int n;
+
+    func Box(int n) {
+        this.n = n;
+    }
+
+    func scale(int k = 2, int plus = 0): int {
+        return this.n * k + plus;
+    }
+
+    static func make(int a, int b = 1): int {
+        return a - b;
+    }
+}
+
+export func counter(int start): callable {
+    let c = start;
+    return func(int step = 1): int {
+        c = c + step;
+        return c;
+    };
+}
+
+export func makeHandler(string prefix): any {
+    int n = 0;
+    return func(Request q): Response {
+        n++;
+        return http.response("${prefix}=${n}");
+    };
+}
+
+func own(int x, int y = 100): int {
+    return x * y;
+}
+
+export func keep(string key, callable f): void {
+    shared.set(key, f);
+}
+
+export func keepOwn(): void {
+    shared.set("own", own);
+}
+
+export func callNamed(string key): any {
+    return shared.get(key)(1, y: 5);
+}
+
+export func fetch(string key): callable {
+    return shared.get(key);
+}

@@ -82,7 +82,7 @@ func (vm *VM) overloadSetStaticValue(value runtime.Value, classIndex int64, name
 }
 
 func withOverloadSetDispatch(fn runtime.Function, bridged bool, call func(*VM, []runtime.Value, []string) (runtime.Value, error), typed func(*VM, []runtime.Value, []string, []string) (runtime.Value, error)) runtime.Function {
-	fn.MethodTarget = nil
+	fn.MethodTarget, fn.Rebinding = nil, nil
 	fn.Native = func(_ *runtime.Instance, args []runtime.Value) (runtime.Value, error) {
 		return call(nil, args, nil)
 	}

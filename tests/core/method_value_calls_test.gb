@@ -1,0 +1,69 @@
+/**
+ * @title Calls through method values
+ * @summary A local holding a method value dispatches like the method:
+ *          overloads, inherited and interface-default methods, variadic tails
+ *          and named arguments. `geblang check` checks calls through a
+ *          never-reassigned local the same way; the run time rejects what it
+ *          reports.
+ */
+import test;
+
+interface Greeter {
+    func greet(string who): string {
+        return "hi ${who}";
+    }
+}
+
+class Calc implements Greeter {
+    func pick(int n): string {
+        return "int";
+    }
+
+    func pick(string s): string {
+        return "string";
+    }
+
+    func sum(int ...xs): int {
+        int total = 0;
+        for (x in xs) {
+            total += x;
+        }
+        return total;
+    }
+
+    static func twice(int n): int {
+        return n * 2;
+    }
+}
+
+class SubCalc extends Calc {}
+
+class MethodValueCallsTest extends test.Test {
+    @test
+    func valuesDispatchLikeTheMethod(): void {
+        let pick = SubCalc().pick;
+        let sum = Calc().sum;
+        let greet = SubCalc().greet;
+        let twice = Calc.twice;
+        this.assertEquals("int", pick(1));
+        this.assertEquals("string", pick("a"));
+        this.assertEquals(6, sum(1, 2, 3));
+        this.assertEquals(3, sum(xs: 3));
+        this.assertEquals("hi ann", greet(who: "ann"));
+        this.assertEquals(8, twice(4));
+    }
+
+    @test
+    func wrongArgumentsAreRejectedAtRunTime(): void {
+        let pick = Calc().pick;
+        let sum = Calc().sum;
+        any flag = true;
+        any word = "x";
+        this.assertThrows(func(): void {
+            pick(flag);
+        });
+        this.assertThrows(func(): void {
+            sum(1, word);
+        });
+    }
+}

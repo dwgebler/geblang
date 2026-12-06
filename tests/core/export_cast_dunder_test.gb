@@ -1,0 +1,24 @@
+/**
+ * @title Cast dunders on exported classes
+ * @summary An exported class's cast dunders are validated like any class's
+ *          (see tests/check/export_cast_dunder_return.gb) and drive casts.
+ */
+import test;
+
+export class Money {
+    func __string(): string {
+        return "5 EUR";
+    }
+
+    func __int(): int {
+        return 5;
+    }
+}
+
+class ExportCastDunderTest extends test.Test {
+    @test
+    func exportedCastDundersDriveCasts(): void {
+        this.assertEquals("5 EUR", Money() as string);
+        this.assertEquals(5, Money() as int);
+    }
+}

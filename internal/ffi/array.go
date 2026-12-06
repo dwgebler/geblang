@@ -19,7 +19,7 @@ func WriteArray(ptr uintptr, t Type, values []any) error {
 		return fmt.Errorf("ffi.writeArray: %w", err)
 	}
 	for i, v := range values {
-		addr := unsafe.Pointer(ptr + uintptr(i*sz))
+		addr := unsafe.Add(ForeignPointer(ptr), i*sz)
 		if err := writePrimitive(addr, t, v); err != nil {
 			return fmt.Errorf("ffi.writeArray: element %d: %w", i, err)
 		}
@@ -43,7 +43,7 @@ func ReadArray(ptr uintptr, t Type, length int) ([]any, error) {
 	}
 	out := make([]any, length)
 	for i := 0; i < length; i++ {
-		addr := unsafe.Pointer(ptr + uintptr(i*sz))
+		addr := unsafe.Add(ForeignPointer(ptr), i*sz)
 		v, err := readPrimitive(addr, t)
 		if err != nil {
 			return nil, fmt.Errorf("ffi.readArray: element %d: %w", i, err)
@@ -68,7 +68,7 @@ func BytesView(ptr uintptr, length int) ([]byte, error) {
 	if ptr == 0 {
 		return nil, fmt.Errorf("ffi.bytesView: NULL pointer with length %d", length)
 	}
-	return unsafe.Slice((*byte)(unsafe.Pointer(ptr)), length), nil
+	return unsafe.Slice((*byte)(ForeignPointer(ptr)), length), nil
 }
 
 // Float64FromBits exists so test code can compare exact bit

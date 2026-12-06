@@ -16,7 +16,7 @@ import (
 
 const (
 	Magic   = "GEBBC"
-	Version = uint16(151)
+	Version = uint16(155)
 )
 
 // Spread-call per-argument metadata: a named arg carries its name constant index, others use these sentinels.
@@ -492,6 +492,8 @@ type Chunk struct {
 	// ExportedTypeAliases and AliasSources let a cached module load without parsing its source.
 	ExportedTypeAliases map[string]string
 	AliasSources        []AliasSource
+	// AnalysisDeps pins the modules the cross-module analysis read, so a cached chunk is re-analysed when one changes.
+	AnalysisDeps []AnalysisDep
 	// DeclaredModule is the source's `module X;` name, which reflection reports for an entry chunk running as module "".
 	DeclaredModule string
 	operandPool    []int64 // contiguous backing store for all Instruction.Operands slices
@@ -500,6 +502,14 @@ type Chunk struct {
 // AliasSource pins one module consulted for type aliases; Path is empty when the module did not resolve.
 type AliasSource struct {
 	Module string
+	Path   string
+	Hash   [32]byte
+}
+
+// AnalysisDep pins Module's resolution to Path, searched with Dirs ahead of the importer's root paths.
+type AnalysisDep struct {
+	Module string
+	Dirs   []string
 	Path   string
 	Hash   [32]byte
 }
@@ -662,6 +672,8 @@ type ClassInfo struct {
 	// WrittenParent and WrittenImplements keep the source spelling of cross-module extends/implements targets for error messages.
 	WrittenParent     string
 	WrittenImplements []string
+	// ParentType is the extends clause as written, type arguments included.
+	ParentType string
 	// ImplementsArguments parallels Implements with each clause's type arguments.
 	ImplementsArguments [][]string
 	// OwnFieldCount is how many leading FieldNames the class body declares; the rest come from interfaces.
@@ -676,11 +688,12 @@ type InterfaceInfo struct {
 	// ParentArguments parallels Parents with each extends clause's type arguments.
 	ParentArguments [][]string
 	Methods         []runtime.FunctionMetadata
-	Defaults        map[string]int64
-	Fields          []string
-	FieldTypes      []string
-	DefLine         int64
-	DefColumn       int64
+	// Defaults holds each default method's overload indices, in declaration order.
+	Defaults   map[string][]int64
+	Fields     []string
+	FieldTypes []string
+	DefLine    int64
+	DefColumn  int64
 }
 
 type ExportInfo struct {
@@ -1001,6 +1014,8 @@ func Encode(chunk Chunk) ([]byte, error) {
 		out = binary.BigEndian.AppendUint64(out, uint64(class.DeclMarker))
 		out = binary.BigEndian.AppendUint16(out, uint16(len(class.WrittenParent)))
 		out = append(out, []byte(class.WrittenParent)...)
+		out = binary.BigEndian.AppendUint16(out, uint16(len(class.ParentType)))
+		out = append(out, []byte(class.ParentType)...)
 		out = binary.BigEndian.AppendUint16(out, uint16(len(class.WrittenImplements)))
 		for _, name := range class.WrittenImplements {
 			out = binary.BigEndian.AppendUint16(out, uint16(len(name)))
@@ -1048,16 +1063,21 @@ func Encode(chunk Chunk) ([]byte, error) {
 				return nil, err
 			}
 		}
-		out = binary.BigEndian.AppendUint16(out, uint16(len(iface.Defaults)))
 		defaultNames := make([]string, 0, len(iface.Defaults))
-		for name := range iface.Defaults {
+		defaultCount := 0
+		for name, indices := range iface.Defaults {
 			defaultNames = append(defaultNames, name)
+			defaultCount += len(indices)
 		}
 		sort.Strings(defaultNames)
+		// One record per overload; a repeated name appends to that name's overloads.
+		out = binary.BigEndian.AppendUint16(out, uint16(defaultCount))
 		for _, name := range defaultNames {
-			out = binary.BigEndian.AppendUint16(out, uint16(len(name)))
-			out = append(out, []byte(name)...)
-			out = binary.BigEndian.AppendUint64(out, uint64(iface.Defaults[name]))
+			for _, index := range iface.Defaults[name] {
+				out = binary.BigEndian.AppendUint16(out, uint16(len(name)))
+				out = append(out, []byte(name)...)
+				out = binary.BigEndian.AppendUint64(out, uint64(index))
+			}
 		}
 		out = binary.BigEndian.AppendUint16(out, uint16(len(iface.Fields)))
 		for i, name := range iface.Fields {
@@ -1111,6 +1131,16 @@ func Encode(chunk Chunk) ([]byte, error) {
 		out = appendString(out, src.Module)
 		out = appendString(out, src.Path)
 		out = append(out, src.Hash[:]...)
+	}
+	out = binary.BigEndian.AppendUint32(out, uint32(len(chunk.AnalysisDeps)))
+	for _, dep := range chunk.AnalysisDeps {
+		out = appendString(out, dep.Module)
+		out = binary.BigEndian.AppendUint32(out, uint32(len(dep.Dirs)))
+		for _, dir := range dep.Dirs {
+			out = appendString(out, dir)
+		}
+		out = appendString(out, dep.Path)
+		out = append(out, dep.Hash[:]...)
 	}
 	out = appendString(out, chunk.DeclaredModule)
 	return out, nil
@@ -1370,6 +1400,7 @@ func Decode(data []byte) (Chunk, error) {
 		class.DefColumn = int64(reader.u64())
 		class.DeclMarker = int64(reader.u64())
 		class.WrittenParent = string(reader.read(int(reader.u16())))
+		class.ParentType = string(reader.read(int(reader.u16())))
 		if writtenCount := int(reader.u16()); writtenCount > 0 {
 			class.WrittenImplements = make([]string, 0, writtenCount)
 			for j := 0; j < writtenCount; j++ {
@@ -1418,10 +1449,10 @@ func Decode(data []byte) (Chunk, error) {
 		}
 		defaultCount := int(reader.u16())
 		if defaultCount > 0 {
-			iface.Defaults = make(map[string]int64, defaultCount)
+			iface.Defaults = make(map[string][]int64, defaultCount)
 			for j := 0; j < defaultCount; j++ {
 				name := string(reader.read(int(reader.u16())))
-				iface.Defaults[name] = int64(reader.u64())
+				iface.Defaults[name] = append(iface.Defaults[name], int64(reader.u64()))
 			}
 		}
 		fieldCount := int(reader.u16())
@@ -1472,6 +1503,17 @@ func Decode(data []byte) (Chunk, error) {
 		src := AliasSource{Module: reader.string(), Path: reader.string()}
 		copy(src.Hash[:], reader.read(32))
 		chunk.AliasSources = append(chunk.AliasSources, src)
+	}
+	depCount := int(reader.u32())
+	for i := 0; i < depCount && reader.err == nil; i++ {
+		dep := AnalysisDep{Module: reader.string()}
+		dirCount := int(reader.u32())
+		for j := 0; j < dirCount && reader.err == nil; j++ {
+			dep.Dirs = append(dep.Dirs, reader.string())
+		}
+		dep.Path = reader.string()
+		copy(dep.Hash[:], reader.read(32))
+		chunk.AnalysisDeps = append(chunk.AnalysisDeps, dep)
 	}
 	chunk.DeclaredModule = reader.string()
 	if reader.err != nil {
@@ -1565,6 +1607,7 @@ func appendConstant(out []byte, value runtime.Value) ([]byte, error) {
 		for _, v := range value.Variants {
 			out = appendString(out, v.Name)
 			out = binary.BigEndian.AppendUint16(out, uint16(v.FieldCount))
+			out = appendStringList(out, v.FieldTypes)
 			if v.BackingValue == nil {
 				out = append(out, 0)
 			} else {
@@ -1980,11 +2023,12 @@ func (r *byteReader) constant() runtime.Value {
 		for i := 0; i < count; i++ {
 			variantName := r.string()
 			fieldCount := int(r.u16())
+			fieldTypes := r.stringList()
 			var backingValue runtime.Value
 			if r.u8() != 0 {
 				backingValue = r.metadataValue()
 			}
-			enum.Variants = append(enum.Variants, runtime.EnumVariantDefRuntime{Name: variantName, FieldCount: fieldCount, BackingValue: backingValue})
+			enum.Variants = append(enum.Variants, runtime.EnumVariantDefRuntime{Name: variantName, FieldCount: fieldCount, BackingValue: backingValue, FieldTypes: fieldTypes})
 		}
 		implementsCount := int(r.u16())
 		for i := 0; i < implementsCount; i++ {

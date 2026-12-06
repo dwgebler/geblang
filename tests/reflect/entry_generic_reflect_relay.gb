@@ -1,0 +1,10 @@
+module entry_generic_reflect_relay;
+import reflect;
+
+export func typeParameters(any target): list<string> {
+    return reflect.typeParameters(target);
+}
+
+export func parentType(any target): ?string {
+    return reflect.parentType(target);
+}

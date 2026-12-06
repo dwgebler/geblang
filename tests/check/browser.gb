@@ -1,0 +1,10 @@
+/**
+ * @category Tests
+ * @summary geblang check MUST reject a module named after a reserved built-in;
+ *          shadowed_builtin_member.gb imports it and gets the built-in instead.
+ */
+module browser;
+
+export func hi(): string {
+    return "hi";
+}

@@ -1,0 +1,16 @@
+/**
+ * @category Tests
+ * @summary geblang check MUST flag a wrong-typed argument to an interface
+ *          default reached through a local type alias.
+ */
+interface Holder<T> {
+    func take(T v): string {
+        return "took";
+    }
+}
+
+type IntHolder = Holder<int>;
+
+class Direct implements IntHolder {}
+
+Direct().take("s");

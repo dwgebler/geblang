@@ -1,0 +1,9 @@
+module interface_default_args_class_donor;
+
+import interface_default_args_iface_donor as ifaces;
+
+export class Thing implements ifaces.Labelled {}
+
+export class IntHolder implements ifaces.Holder<int> {}
+
+export class Box<T> implements ifaces.Holder<T> {}

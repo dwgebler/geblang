@@ -12,6 +12,10 @@ type nominalID struct {
 }
 
 func (vm *VM) nominalIdentity(written string) (string, string, bool) {
+	if vm.canonicalNames {
+		id := canonicalNominalID(written)
+		return id.module, id.name, id.ok
+	}
 	if id, cached := vm.nominalIDs[written]; cached {
 		return id.module, id.name, id.ok
 	}
@@ -50,6 +54,25 @@ func (vm *VM) resolveNominalIdentity(name string) nominalID {
 		return nominalID{module: vm.moduleName, name: name, ok: true}
 	}
 	return nominalID{}
+}
+
+// canonicalNominalID reads a binding's spelling as absolute: a bare name is the entry module's.
+func canonicalNominalID(name string) nominalID {
+	if name == "" || runtime.IsBuiltinTypeName(name) || strings.ContainsAny(name, "<>|&?") {
+		return nominalID{}
+	}
+	module, bare := runtime.SplitCanonicalTypeName(name)
+	return nominalID{module: module, name: bare, ok: true}
+}
+
+// matchCanonical runs match with every type name read as a canonical binding spelling rather than in this module's scope.
+func (vm *VM) matchCanonical(match func() bool) bool {
+	if vm.canonicalNames {
+		return match()
+	}
+	vm.canonicalNames = true
+	defer func() { vm.canonicalNames = false }()
+	return match()
 }
 
 // A non-type export, such as a factory function used as a type, has no identity.
@@ -95,6 +118,9 @@ func (vm *VM) declaresNominalType(name string) bool {
 
 func (vm *VM) identityElementTags(spec vmTypeSpec, n int) []string {
 	key := spec.raw
+	if vm.canonicalNames {
+		key = "\x00" + key
+	}
 	if cached, ok := vm.identityTags[key]; ok && len(cached) == n {
 		return cached
 	}
@@ -105,7 +131,7 @@ func (vm *VM) identityElementTags(spec vmTypeSpec, n int) []string {
 		if arg.kind != vmTypeOther || len(arg.args) > 0 {
 			continue
 		}
-		module, _, ok := vm.nominalIdentity(arg.base)
+		module, bare, ok := vm.nominalIdentity(arg.base)
 		if !ok {
 			continue
 		}
@@ -113,7 +139,7 @@ func (vm *VM) identityElementTags(spec vmTypeSpec, n int) []string {
 			out = append([]string(nil), tags...)
 		}
 		written := strings.TrimPrefix(tags[i], "?")
-		out[i] = runtime.IdentityTag(written, module)
+		out[i] = runtime.IdentityTag(written, runtime.QualifiedTypeName(module, bare))
 		if strings.HasPrefix(tags[i], "?") {
 			out[i] = "?" + out[i]
 		}
@@ -144,11 +170,11 @@ func (vm *VM) bindEnum(enum *runtime.EnumDef) {
 	enum.BindInterfaces(ifaces)
 }
 
-func (vm *VM) disambiguateParamTypes(written, declared, gotName, suffix string, arg runtime.Value) (string, string) {
+func (vm *VM) disambiguateParamTypes(written, declared, gotName, suffix string, arg runtime.Value, bound map[string]bool) (string, string) {
 	if suffix != "" {
 		return declared, gotName
 	}
-	module, _, ok := vm.nominalIdentity(written)
+	module, ok := vm.boundOrScopeIdentity(written, bound)
 	if !ok {
 		return declared, gotName
 	}
@@ -156,4 +182,61 @@ func (vm *VM) disambiguateParamTypes(written, declared, gotName, suffix string, 
 		return d, g
 	}
 	return declared, gotName
+}
+
+// qualifyMismatch module-qualifies a type name that declared, as written in module, and the rejected value declare apart.
+func (vm *VM) qualifyMismatch(declared, module string, value runtime.Value, got ...string) (string, []string) {
+	return runtime.QualifyAmbiguousTypeNames(declared, func(written string) (string, bool) {
+		if module != vm.moduleName && vm.moduleLoader != nil {
+			return vm.foreignNominalIdentity(module, written)
+		}
+		resolved, _, ok := vm.nominalIdentity(written)
+		return resolved, ok
+	}, value, got)
+}
+
+// qualifyBoundMismatch is qualifyMismatch for a declared type with bindings substituted in; bound names its canonical binding spellings.
+func (vm *VM) qualifyBoundMismatch(declared string, bound map[string]bool, value runtime.Value, got ...string) (string, []string) {
+	return runtime.QualifyAmbiguousTypeNames(declared, func(written string) (string, bool) {
+		return vm.boundOrScopeIdentity(written, bound)
+	}, value, got)
+}
+
+func (vm *VM) boundOrScopeIdentity(written string, bound map[string]bool) (string, bool) {
+	if bound[written] {
+		id := canonicalNominalID(written)
+		return id.module, id.ok
+	}
+	module, _, ok := vm.nominalIdentity(written)
+	return module, ok
+}
+
+// foreignNominalIdentity resolves a type name as module's own source writes it.
+func (vm *VM) foreignNominalIdentity(module, name string) (string, bool) {
+	chunk, ok := vm.moduleLoader.ModuleChunk(module)
+	if !ok {
+		return "", false
+	}
+	if dot := strings.LastIndexByte(name, '.'); dot > 0 {
+		prefix := name[:dot]
+		if canonical, ok := chunk.ModuleAliases[prefix]; ok {
+			prefix = canonical
+		}
+		id := vm.exportedNominal(prefix, name[dot+1:])
+		return id.module, id.ok
+	}
+	if target, ok := chunk.FromImports[name]; ok {
+		id := vm.exportedNominal(runtime.SplitCanonicalTypeName(target))
+		return id.module, id.ok
+	}
+	for i := range chunk.Classes {
+		if strings.EqualFold(chunk.Classes[i].Name, name) {
+			return module, true
+		}
+	}
+	if vm.moduleDeclaresEnum(module, name) {
+		return module, true
+	}
+	id := vm.exportedNominal(module, name)
+	return id.module, id.ok
 }

@@ -1,0 +1,41 @@
+/**
+ * @title Named nested functions returned across a module boundary
+ * @summary A capturing named nested function returned from an imported
+ * module's function or method, plain or decorated, is accepted as a server
+ * handler and keeps named arguments after a store round trip, on both
+ * backends.
+ *
+ * Tagged "integration" (binds local ports).
+ */
+import test;
+import http;
+import store;
+import named_nested_handler_donor as donor;
+
+func serveTwice(any h): list<string> {
+    let s = http.listen("127.0.0.1:0", h, {"shareHandler": true});
+    let base = "http://" + http.serverAddr(s);
+    list<string> out = [http.get(base + "/").text(), http.get(base + "/").text()];
+    http.close(s);
+    return out;
+}
+
+class NamedNestedHandlerCrossModuleTest extends test.Test {
+    @tag("integration")
+    @test
+    func importedHandlersServe(): void {
+        this.assertEquals(["cross 1", "cross 2"], serveTwice(donor.make("cross")));
+        this.assertEquals(["dec", "dec"], serveTwice(donor.makeDecorated()));
+        this.assertEquals(["method", "method"], serveTwice(donor.Factory().make()));
+    }
+
+    @test
+    func importedValueKeepsNamedArguments(): void {
+        let s = store.Store();
+        s.set("f", donor.makeAdder(5));
+        any back = s.get("f");
+        this.assertEquals(8, back(1, y: 2));
+        this.assertEquals(9, back(x: 1, y: 3));
+        this.assertEquals([6, 7], [1, 2].map(back));
+    }
+}

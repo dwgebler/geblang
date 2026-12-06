@@ -1,5 +1,7 @@
 # Text, Regex, Markdown, And Templates
 
+<!-- docsite:nav-after 08-collections.md -->
+
 ## String Methods
 
 Strings are immutable values. Every method returns a new string or a derived

@@ -1,0 +1,44 @@
+module named_nested_handler_donor;
+
+import http;
+
+export func logged(callable fn): callable {
+    return func(Request q): Response {
+        return fn(q);
+    };
+}
+
+export func make(string prefix): any {
+    int n = 0;
+    func handler(Request q): Response {
+        n++;
+        return http.response("${prefix} ${n}");
+    }
+    return handler;
+}
+
+export func makeDecorated(): any {
+    string tag = "dec";
+    @logged
+    func handler(Request q): Response {
+        return http.response(tag);
+    }
+    return handler;
+}
+
+export func makeAdder(int k): any {
+    func add(int x, int y = 0): int {
+        return x + k + y;
+    }
+    return add;
+}
+
+export class Factory {
+    func make(): any {
+        string tag = "method";
+        func handler(Request q): Response {
+            return http.response(tag);
+        }
+        return handler;
+    }
+}

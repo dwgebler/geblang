@@ -32,7 +32,7 @@ try {
     say(e.message);
 }
 `)
-	want := "[3, \"func\", \"Response\", \"Request\"]\n[{0: [2], 1: [1, 3]}, {4: [4]}]\n[8, 3, 3]\n[{false: [1], true: [2]}, false, true]\nround has no parameter nope\n"
+	want := "[3, \"func\", \"Response\", \"Request\"]\n[{1: [1, 3], 0: [2]}, {4: [4]}]\n[8, 3, 3]\n[{false: [1], true: [2]}, false, true]\nround has no parameter nope\n"
 	if ev != want || vm != want {
 		t.Fatalf("native member values:\nevaluator: %q\nvm: %q\nwant: %q", ev, vm, want)
 	}

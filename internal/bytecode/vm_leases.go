@@ -88,7 +88,7 @@ const (
 
 // idleLease returns this VM's idle lease for module when args need no bridge and no VM for module is on the call chain; nil means the pooled path must run.
 func (vm *VM) idleLease(module string, args []runtime.VMValue) *moduleLease {
-	if !vm.inDispatchLoop || module == "" || module == vm.moduleName || runtime.MethodPatchesActive() {
+	if !vm.inDispatchLoop || module == "" || module == vm.moduleName || vm.isolationScope != nil || runtime.MethodPatchesActive() {
 		return nil
 	}
 	for i := range args {
@@ -218,17 +218,12 @@ func (vm *VM) runLeasedFunction(function *FunctionInfo, caller *VM, base, from i
 
 // leaseIdle reports that a leased worker's call left no per-run state behind, so the next call may reuse it as is.
 func (vm *VM) leaseIdle() bool {
-	return len(vm.stack) == 0 && len(vm.frames) == 0 && vm.pendingThrow == nil && vm.globalsOwner == nil && vm.writeBackChain == nil && vm.constantsExtra == nil && vm.staticLocal == nil && !vm.staticsLocalOnly && vm.reentryDepth == 0
+	return len(vm.stack) == 0 && len(vm.frames) == 0 && vm.pendingThrow == nil && vm.globalsOwner == nil && vm.writeBackChain == nil && vm.constantsExtra == nil && vm.isolationScope == nil && vm.reentryDepth == 0
 }
 
 // finishLeasedCall ends a leased worker's call once its global writes are persisted, keeping its globals for the next call.
 func (vm *VM) finishLeasedCall() {
-	for _, i := range vm.dirtySlots {
-		if i < len(vm.dirtyGlobals) {
-			vm.dirtyGlobals[i] = false
-		}
-	}
-	vm.dirtySlots = vm.dirtySlots[:0]
+	vm.clearDirtyGlobals()
 	// Only a captured write-back target reads the activation, and capturing marks the bridge active.
 	if vm.bridgeActive.Load() {
 		vm.EndActivation()
@@ -685,8 +680,9 @@ func (vm *VM) leaseMethodTarget(site *leaseSite, class *runtime.Class, name stri
 	if isBuiltinTestMethod(name) && vm.hasTestAncestor(classInfo) {
 		return
 	}
-	if fn, ok := vm.lookupInterfaceFallback(class.Name, lowered); ok {
-		if fn.Module != vm.moduleName {
+	if fn, overloads, ok := vm.lookupInterfaceFallbackOverloads(class.Name, lowered); ok {
+		// An overloaded default is selected on the generic path.
+		if fn.Module != vm.moduleName && len(overloads) <= 1 {
 			site.module, site.defaultFn, site.label = fn.Module, fn.Index, fn.ReceiverClass
 		}
 		return

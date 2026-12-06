@@ -62,7 +62,7 @@ func ReadBytes(ptr uintptr, n int) ([]byte, error) {
 	if ptr == 0 {
 		return nil, fmt.Errorf("ffi.ReadBytes: NULL pointer")
 	}
-	src := unsafe.Slice((*byte)(unsafe.Pointer(ptr)), n)
+	src := unsafe.Slice((*byte)(ForeignPointer(ptr)), n)
 	out := make([]byte, n)
 	copy(out, src)
 	return out, nil
@@ -77,7 +77,7 @@ func WriteBytes(ptr uintptr, data []byte) error {
 	if ptr == 0 {
 		return fmt.Errorf("ffi.WriteBytes: NULL pointer")
 	}
-	dst := unsafe.Slice((*byte)(unsafe.Pointer(ptr)), len(data))
+	dst := unsafe.Slice((*byte)(ForeignPointer(ptr)), len(data))
 	copy(dst, data)
 	return nil
 }
@@ -93,7 +93,7 @@ func ReadCString(ptr uintptr) (string, error) {
 	// callers. Cap at 1 MiB so a missing terminator does not loop
 	// forever; 1 MiB is well above any realistic C-string return.
 	const maxLen = 1 << 20
-	base := unsafe.Pointer(ptr)
+	base := ForeignPointer(ptr)
 	for i := 0; i < maxLen; i++ {
 		b := *(*byte)(unsafe.Add(base, i))
 		if b == 0 {
@@ -122,7 +122,7 @@ func NewCString(s string) (uintptr, error) {
 		}
 	}
 	// Null-terminate.
-	*(*byte)(unsafe.Pointer(ptr + uintptr(len(s)))) = 0
+	*(*byte)(unsafe.Add(ForeignPointer(ptr), len(s))) = 0
 	return ptr, nil
 }
 
@@ -135,7 +135,7 @@ func CaptureErrno() {
 	if err != nil {
 		return
 	}
-	atomic.StoreInt64(&lastErrno, int64(*(*int32)(unsafe.Pointer(loc))))
+	atomic.StoreInt64(&lastErrno, int64(*(*int32)(ForeignPointer(loc))))
 }
 
 // Errno returns the errno captured from the most recent FFI call.

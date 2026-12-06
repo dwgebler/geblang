@@ -72,7 +72,7 @@ run("concreteTag", func(): any { int[] w = raw([1]); return reflect.typeBindings
 
 const genericDeclWant = `wrapExplicit: [5]
 wrapInferred: ["a"]
-tagsUnbound: {}
+tagsUnbound: {"T": "int"}
 nestedStmt: 1
 closureDecl: 2
 closureRetUnbound: [1]

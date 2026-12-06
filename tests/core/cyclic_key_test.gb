@@ -1,0 +1,80 @@
+/**
+ * @title Values that contain themselves cannot be keys
+ * @summary Storing a list, dict, enum payload or frozen instance that
+ * contains itself as a dict key or set element raises a ValueError; looking
+ * one up finds nothing.
+ */
+import test;
+
+enum Wrap {
+    Of(any)
+}
+
+@immutable
+class Frozen {
+    list<any> items;
+
+    func Frozen(list<any> items) {
+        this.items = items;
+    }
+}
+
+func looped(): list<any> {
+    list<any> l = [1];
+    l.push(l);
+    return l;
+}
+
+class CyclicKeyTest extends test.Test {
+    func rejects(any action): bool {
+        try {
+            action();
+        } catch (ValueError e) {
+            return e.message == "cannot use a value that contains itself as a dict key or set element";
+        }
+        return false;
+    }
+
+    @test
+    func storesRaise(): void {
+        let l = looped();
+        this.assertTrue(this.rejects(func(): void { dict<any, int> m = {}; m[l] = 1; }));
+        this.assertTrue(this.rejects(func(): void { dict<any, int> m = {l: 1}; }));
+        this.assertTrue(this.rejects(func(): void { set<any> s = {l}; }));
+        this.assertTrue(this.rejects(func(): void { set<any> s = {}; s.add(l); }));
+        this.assertTrue(this.rejects(func(): void { dict<any, int> m = {}; m.set(l, 1); }));
+        this.assertTrue(this.rejects(func(): void { list<any> src = [l]; let s = src as set<any>; }));
+        this.assertTrue(this.rejects(func(): void { list<any> src = [l]; let s = {x for x in src}; }));
+        this.assertTrue(this.rejects(func(): void { list<any> src = [l]; let f = src.frequencies(); }));
+        this.assertTrue(this.rejects(func(): void { list<any> src = [1]; let g = src.groupBy(func(any x): any { return l; }); }));
+    }
+
+    @test
+    func nestedCyclesRaise(): void {
+        dict<string, any> d = {"a": 1};
+        d["self"] = d;
+        list<any> holder = [];
+        let w = Wrap.Of(holder);
+        holder.push(w);
+        list<any> inner = [];
+        let fz = Frozen(inner);
+        inner.push(fz);
+        this.assertTrue(this.rejects(func(): void { set<any> s = {d}; }));
+        this.assertTrue(this.rejects(func(): void { set<any> s = {w}; }));
+        this.assertTrue(this.rejects(func(): void { set<any> s = {fz}; }));
+    }
+
+    @test
+    func lookupsMiss(): void {
+        let l = looped();
+        dict<any, int> m = {"x": 1};
+        set<any> s = {1};
+        this.assertNull(m.get(l));
+        this.assertFalse(m.contains(l));
+        this.assertFalse(l in s);
+        list<any> shared = [1, 2];
+        dict<any, int> grid = {};
+        grid[[shared, shared]] = 1;
+        this.assertTrue(grid.contains([[1, 2], [1, 2]]));
+    }
+}

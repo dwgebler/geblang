@@ -7,6 +7,7 @@ import (
 	"geblang/internal/native"
 	"geblang/internal/runtime"
 	"geblang/internal/typealias"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -330,31 +331,17 @@ func mergeInterfaceMembers(stmt *ast.ClassStatement, ifaces []*runtime.Interface
 			}
 		}
 	}
-	defaultOwner := map[string]*runtime.Interface{}
-	defaultMethod := map[string]*ast.FunctionStatement{}
-	var defaultOrder []string
+	defaults := defaultSet{}
 	fieldSource := map[string]string{}
 	fieldDecl := map[string]*ast.DeclarationStatement{}
 	for _, iface := range ifaces {
 		for _, inherited := range inheritedInterfaceDefaults(iface) {
-			def := inherited.method
-			key := strings.ToLower(def.Name.Value)
-			if declaredMethods[key] {
+			if declaredMethods[strings.ToLower(inherited.method.Name.Value)] {
 				continue
 			}
-			if prev, seen := defaultMethod[key]; seen && prev != def {
-				if interfaceExtends(defaultOwner[key], inherited.owner) {
-					continue
-				}
-				if !interfaceExtends(inherited.owner, defaultOwner[key]) {
-					return nil, fmt.Errorf("class %s inherits multiple defaults for %s from %s and %s; class must override", stmt.Name.Value, def.Name.Value, defaultOwner[key].Name, inherited.owner.Name)
-				}
+			if _, conflict := defaults.add(inherited); conflict != nil {
+				return nil, fmt.Errorf("class %s inherits multiple defaults for %s from %s and %s; class must override", stmt.Name.Value, inherited.method.Name.Value, conflict.Name, inherited.owner.Name)
 			}
-			if _, seen := defaultMethod[key]; !seen {
-				defaultOrder = append(defaultOrder, key)
-			}
-			defaultOwner[key] = inherited.owner
-			defaultMethod[key] = def
 		}
 	}
 	var fieldOrder []*ast.DeclarationStatement
@@ -397,11 +384,59 @@ func mergeInterfaceMembers(stmt *ast.ClassStatement, ifaces []*runtime.Interface
 	for _, field := range fieldOrder {
 		members = append(members, field)
 	}
-	for _, key := range defaultOrder {
-		members = append(members, defaultMethod[key])
+	for _, key := range defaults.order {
+		for _, def := range defaults.methods[key] {
+			members = append(members, def)
+		}
 	}
 	return members, nil
 }
+
+// defaultSet holds, per lowercased method name, the overloads one interface supplies.
+type defaultSet struct {
+	order   []string
+	owner   map[string]*runtime.Interface
+	methods map[string][]*ast.FunctionStatement
+}
+
+// add records inherited, keeping the most derived interface's overloads per name; conflict is the owner of an unrelated set.
+func (d *defaultSet) add(inherited interfaceDefault) (changed defaultChange, conflict *runtime.Interface) {
+	if d.owner == nil {
+		d.owner = map[string]*runtime.Interface{}
+		d.methods = map[string][]*ast.FunctionStatement{}
+	}
+	key := strings.ToLower(inherited.method.Name.Value)
+	prev, seen := d.owner[key]
+	if !seen {
+		d.order = append(d.order, key)
+	} else if prev != inherited.owner {
+		if interfaceExtends(prev, inherited.owner) {
+			return defaultUnchanged, nil
+		}
+		if !interfaceExtends(inherited.owner, prev) {
+			return defaultUnchanged, prev
+		}
+		d.methods[key] = nil
+		changed = defaultReplaced
+	}
+	d.owner[key] = inherited.owner
+	if slices.Contains(d.methods[key], inherited.method) {
+		return changed, nil
+	}
+	d.methods[key] = append(d.methods[key], inherited.method)
+	if changed == defaultUnchanged {
+		changed = defaultAdded
+	}
+	return changed, nil
+}
+
+type defaultChange int
+
+const (
+	defaultUnchanged defaultChange = iota
+	defaultAdded
+	defaultReplaced
+)
 
 func (e *Evaluator) buildInterface(stmt *ast.InterfaceStatement, env *runtime.Environment) (*runtime.Interface, error) {
 	iface := &runtime.Interface{Env: env, Name: stmt.Name.Value, Doc: stmt.Doc, Module: e.currentModule, TypeParameters: typeParameterNames(stmt.Generics), Methods: e.resolveFunctionSignatures(stmt.Methods, env), Defaults: stmt.Defaults, Fields: stmt.Fields}
@@ -518,6 +553,7 @@ func (e *Evaluator) buildEnum(stmt *ast.EnumStatement, env *runtime.Environment)
 			Name:         v.Name.Value,
 			FieldCount:   len(v.FieldTypes),
 			BackingValue: backingValue,
+			FieldTypes:   runtime.EnumPayloadTypes(v.FieldTypes),
 		})
 	}
 	if len(stmt.Methods) > 0 {
@@ -542,7 +578,7 @@ func (e *Evaluator) buildEnum(stmt *ast.EnumStatement, env *runtime.Environment)
 		}
 	}
 	var enumIfaces []*runtime.Interface
-	defaultOwners := map[string]*runtime.Interface{}
+	defaults := &defaultSet{}
 	for _, ifaceRef := range stmt.Implements {
 		ifaceValue, ok, err := e.resolveLinkedType(ifaceRef, env)
 		if err != nil {
@@ -561,7 +597,7 @@ func (e *Evaluator) buildEnum(stmt *ast.EnumStatement, env *runtime.Environment)
 		if enum.Methods == nil {
 			enum.Methods = map[string][]runtime.Function{}
 		}
-		if err := e.foldInterfaceDefaultsIntoEnum(enum, iface, env, defaultOwners); err != nil {
+		if err := e.foldInterfaceDefaultsIntoEnum(enum, iface, env, defaults); err != nil {
 			return nil, err
 		}
 		if err := validateEnumInterfaceImplementation(enum, iface); err != nil {
@@ -606,14 +642,23 @@ func enumBackingValue(expr ast.Expression) (runtime.Value, error) {
 
 // foldInterfaceDefaultsIntoEnum compiles an interface's default method bodies
 // into the enum's method table for any method the enum leaves unimplemented.
-func (e *Evaluator) foldInterfaceDefaultsIntoEnum(enum *runtime.EnumDef, iface *runtime.Interface, env *runtime.Environment, owners map[string]*runtime.Interface) error {
+func (e *Evaluator) foldInterfaceDefaultsIntoEnum(enum *runtime.EnumDef, iface *runtime.Interface, env *runtime.Environment, defaults *defaultSet) error {
 	for _, inherited := range inheritedInterfaceDefaults(iface) {
 		def, owner := inherited.method, inherited.owner
 		key := strings.ToLower(def.Name.Value)
-		if len(enum.Methods[key]) > 0 && (owners[key] == nil || !interfaceExtends(owner, owners[key])) {
+		if _, folded := defaults.owner[key]; !folded && len(enum.Methods[key]) > 0 {
 			continue
 		}
-		owners[key] = owner
+		change, conflict := defaults.add(inherited)
+		if conflict != nil {
+			return fmt.Errorf("enum %s inherits multiple defaults for %s from %s and %s; enum must override", enum.Name, def.Name.Value, conflict.Name, owner.Name)
+		}
+		if change == defaultUnchanged {
+			continue
+		}
+		if change == defaultReplaced {
+			enum.Methods[key] = nil
+		}
 		if err := checkEnumMethodCollision(enum, def.Name.Value); err != nil {
 			return err
 		}
@@ -630,7 +675,7 @@ func (e *Evaluator) foldInterfaceDefaultsIntoEnum(enum *runtime.EnumDef, iface *
 			fn.DefinitionPath = owner.DefinitionPath
 		}
 		fn.OwnerEnum = enum.Name
-		enum.Methods[key] = []runtime.Function{fn}
+		enum.Methods[key] = append(enum.Methods[key], fn)
 	}
 	return nil
 }
@@ -774,6 +819,7 @@ func (e *Evaluator) buildClass(stmt *ast.ClassStatement, env *runtime.Environmen
 		Declared:             true,
 	}
 	if stmt.Extends != nil {
+		class.ParentType = stmt.Extends.String()
 		if isBuiltinErrorClass(stmt.Extends.Name) {
 			class.Parent, _ = runtime.BuiltinErrorClass(stmt.Extends.Name)
 			e.errorClassParents[class.Name] = stmt.Extends.Name
@@ -1316,6 +1362,9 @@ func (e *Evaluator) instantiateClassFromCall(class *runtime.Class, call *ast.Cal
 				if a != nil && a.Operator == "" && a.Name != "" {
 					if bound, ok := env.GetTypeBinding(a.Name); ok && bound != "" {
 						resolved[i] = &ast.TypeRef{Token: a.Token, Name: bound, Nullable: a.Nullable}
+						if ref := boundTypeRefOrNil(bound); ref != nil {
+							resolved[i] = typealias.ApplyReferenceModifiers(cloneTypeRef(ref), &ast.TypeRef{Nullable: a.Nullable})
+						}
 					}
 				}
 			}
@@ -1347,7 +1396,7 @@ func (e *Evaluator) instantiateClassFromCall(class *runtime.Class, call *ast.Cal
 		if bound, ok := env.GetTypeBinding(name); ok && bound != "" && !arg.Nullable && !arg.ListAlias && len(arg.Arguments) == 0 {
 			return bound, true
 		}
-		resolved := typealias.Qualified(typealias.Expand(e.resolveTypeRef(arg, env), env.GetTypeBinding))
+		resolved := typealias.Qualified(substituteEnvBindings(e.resolveTypeRef(arg, env), env))
 		return resolved.String(), len(arg.Arguments) > 0 || arg.ListAlias || !e.typeParamInScope(name)
 	}
 	if len(call.TypeArguments) > 0 && len(class.TypeParameters) > 0 {
@@ -2082,6 +2131,10 @@ func (e *Evaluator) resolveTypeRef(ref *ast.TypeRef, env *runtime.Environment) *
 				out.CanonicalName = result.Name
 			}
 		}
+	}
+	if ref.CanonicalName != "" && out.CanonicalName != ref.CanonicalName {
+		// A canonical binding names its type absolutely, not as this scope spells it.
+		out.CanonicalName, out.Supertypes = ref.CanonicalName, nil
 	}
 	if out.CanonicalName == "" {
 		if scope := e.typeNameScopes[e.currentModule]; scope != nil {

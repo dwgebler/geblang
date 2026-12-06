@@ -1,0 +1,45 @@
+/**
+ * @title reflect error messages name the argument's kind
+ * @summary A class or function passed where reflect expects something else
+ * is reported as class or func, never as an internal value name.
+ */
+import reflect;
+import test;
+
+class Box<T> {
+    func m(): void {}
+}
+
+func plain(): void {}
+
+class ReflectErrorKindsTest extends test.Test {
+    @test
+    func typeBindingsOfClassReportsClass(): void {
+        this.assertThrows(func(): any { return reflect.typeBindings(Box); }, "got class");
+    }
+
+    @test
+    func typeBindingsOfFunctionReportsFunc(): void {
+        this.assertThrows(func(): any { return reflect.typeBindings(plain); }, "got func");
+    }
+
+    @test
+    func functionReflectionOfClassReportsClass(): void {
+        this.assertThrows(func(): any { return reflect.parameters(Box); }, "got class");
+        this.assertThrows(func(): any { return reflect.returnType(Box); }, "got class");
+        this.assertThrows(func(): any { return reflect.returnClass(Box); }, "got class");
+    }
+
+    @test
+    func classOnlyCallsRejectFunctions(): void {
+        this.assertThrows(func(): any { return reflect.isBuiltin(plain); }, "expects class, got func");
+        this.assertThrows(func(): any { return reflect.constructors(plain); }, "expects class or instance, got func");
+        this.assertThrows(func(): any { return reflect.isBuiltin(reflect.method(Box, "m")); }, "got func");
+        this.assertFalse(reflect.isBuiltin(Box));
+    }
+
+    @test
+    func boundInstanceStillReportsBindings(): void {
+        this.assertEquals({"T": "int"}, reflect.typeBindings(Box<int>()));
+    }
+}

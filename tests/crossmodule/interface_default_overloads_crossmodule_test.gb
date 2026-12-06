@@ -1,0 +1,71 @@
+/**
+ * @title Overloaded interface defaults across modules
+ * @summary Default overloads declared in another module reach local classes,
+ *          subclasses, enums, classes reaching the interface through two
+ *          parents and the declaring module's own classes and enums, with
+ *          each call selecting an overload by its arguments.
+ */
+import test;
+import interface_default_overloads_donor as defs;
+
+interface Local extends defs.Fancy {}
+
+class Deco implements defs.Fancy {}
+
+class Sub extends Deco {}
+
+class Diamond implements defs.Left, defs.Right {}
+
+class ViaLocal implements Local {}
+
+class DonorSub extends defs.Donor {}
+
+class Box<T> implements defs.Holder<T> {}
+
+enum Tone implements defs.Fancy {
+    Warm;
+}
+
+class InterfaceDefaultOverloadsCrossmoduleTest extends test.Test {
+    @test
+    func localClassesInheritEveryOverload(): void {
+        defs.Fancy f = Sub();
+        this.assertEquals("int 1", Deco().pick(1));
+        this.assertEquals("str a", Sub().pick("a"));
+        this.assertEquals("int 2", Diamond().pick(2));
+        this.assertEquals("str b", Diamond().pick("b"));
+        this.assertEquals("str c", ViaLocal().pick(a: "c"));
+        this.assertEquals("str d", f.pick("d"));
+        this.assertEquals("put 3 x4", Box<int>().put(3, n: 4));
+    }
+
+    @test
+    func donorTypesKeepTheirOverloads(): void {
+        this.assertEquals("str e", defs.Donor().pick("e"));
+        this.assertEquals("str f", DonorSub().pick("f"));
+        this.assertEquals("str g", defs.Shade.Dark.pick("g"));
+        this.assertEquals("hue str h", defs.Hue.Red.pick(a: "h"));
+    }
+
+    @test
+    func enumsAndMethodValuesSelectPerCall(): void {
+        func held = Sub().pick;
+        func shade = Tone.Warm.pick;
+        this.assertEquals("int 5", Tone.Warm.pick(5));
+        this.assertEquals("str i", Tone.Warm.pick(a: "i"));
+        this.assertEquals("str j", held("j"));
+        this.assertEquals("int 6", shade(6));
+    }
+
+    @test
+    func noOverloadMatches(): void {
+        any bad = true;
+        string got = "";
+        try {
+            Tone.Warm.pick(bad);
+        } catch (RuntimeError e) {
+            got = e.message;
+        }
+        this.assertEquals("no matching overload for Tone.pick", got);
+    }
+}

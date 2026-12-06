@@ -85,11 +85,12 @@ class AliasExtendsCrossModuleTest extends test.Test {
         this.assertEquals(4, IntLocal(4).get());
         this.assertEquals(2, facade.IntCell(2).get());
         this.assertEquals("Box", reflect.parent(IntLocal));
+        any s = "s";
         this.assertThrows(func(): void {
-            IntLocal(1).put("s");
+            IntLocal(1).put(s);
         });
         this.assertThrows(func(): void {
-            facade.IntCell(1).put("s");
+            facade.IntCell(1).put(s);
         });
     }
 }

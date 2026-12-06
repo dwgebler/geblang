@@ -29,8 +29,8 @@ class MethodValueErrorsTest extends test.Test {
 
     @test
     func ownAndInheritedMethodValues(): void {
-        let add = Counter().add;
-        let inherited = SubCounter().add;
+        any add = Counter().add;
+        any inherited = SubCounter().add;
         this.assertEquals("Counter.add expects at most 2 arguments, got 3", this.messageOf(func(): void { add(1, 2, 3); }));
         this.assertEquals("Counter.add missing argument a", this.messageOf(func(): void { add(); }));
         this.assertEquals("Counter.add has no parameter zz", this.messageOf(func(): void { add(a: 1, zz: 2); }));
@@ -39,7 +39,7 @@ class MethodValueErrorsTest extends test.Test {
 
     @test
     func importedMethodValues(): void {
-        let go = donor.Remote().go;
+        any go = donor.Remote().go;
         this.assertEquals("Remote.go expects at most 2 arguments, got 3", this.messageOf(func(): void { go(1, 2, 3); }));
         this.assertEquals("Remote.go missing argument b", this.messageOf(func(): void { go(1); }));
     }

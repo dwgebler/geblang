@@ -1,0 +1,20 @@
+module cyclic_print_donor;
+
+export class Node {
+    string name;
+    list<any> next = [];
+
+    func Node(string name) {
+        this.name = name;
+    }
+}
+
+export func looped(): list<any> {
+    list<any> l = [1];
+    l.push(l);
+    return l;
+}
+
+export func render(any value): string {
+    return "${value}";
+}

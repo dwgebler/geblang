@@ -235,7 +235,7 @@ try {
 } catch (TypeError e) {
     io.println("caught: " + e.message);
 }
-`, "a caught: cannot assign int to T field Box.value\nb: generic\ncaught: Box expects string for parameter 'value', got bool\n")
+`, "a caught: cannot assign int to T (string) field Box.value\nb: generic\ncaught: Box expects string for parameter 'value', got bool\n")
 }
 
 func TestParityGenericInstanceofBindings(t *testing.T) {

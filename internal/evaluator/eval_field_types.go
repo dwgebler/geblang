@@ -6,7 +6,6 @@ import (
 
 	"geblang/internal/ast"
 	"geblang/internal/runtime"
-	"geblang/internal/typealias"
 )
 
 // literalFieldValue types an integer literal by its target field, as declarations do.
@@ -114,22 +113,24 @@ func checkFieldWrite(instance *runtime.Instance, name string, value runtime.Valu
 		bindings = runtime.DeclaringClassBindings(instance, check.declaring)
 	}
 	if matchValueToTypeRefWith(check.params, bindings, value, declared) {
-		bound := typealias.Expand(declared, func(name string) (string, bool) { value, ok := bindings[name]; return value, ok })
+		bound, _ := runtime.SubstituteTypeBindings(declared, bindings, boundTypeRefOrNil)
 		if !runtime.TypeRefUsesTypeParameter(bound, check.params) {
 			tagCollectionWithTypeRef(value, bound)
 		}
 		return nil
 	}
-	return fieldMismatchError(value, declared, instance.Class.Name, name)
+	return fieldMismatchError(value, declared, bindings, instance.Class.Name, name)
 }
 
-func fieldMismatchError(value runtime.Value, declared *ast.TypeRef, className, name string) error {
-	suffix := collectionMismatchSuffix(value, declared)
+func fieldMismatchError(value runtime.Value, declared *ast.TypeRef, bindings map[string]string, className, name string) error {
+	shown, display := boundMismatchType(declared, bindings)
+	suffix := collectionMismatchSuffix(value, shown)
 	got := descriptiveTypeName(value)
 	if suffix != "" {
 		got = value.TypeName()
 	}
-	return runtime.ClassifiedError{Class: "TypeError", Message: fmt.Sprintf("cannot assign %s to %s field %s.%s%s", got, declared.String(), className, name, suffix)}
+	declaredName, texts := qualifyMismatch(shown, display, value, got, suffix)
+	return runtime.ClassifiedError{Class: "TypeError", Message: fmt.Sprintf("cannot assign %s to %s field %s.%s%s", texts[0], declaredName, className, name, texts[1])}
 }
 
 // checkStaticWrite enforces a typed static field's declared type.
@@ -142,7 +143,16 @@ func checkStaticWrite(class *runtime.Class, name string, value runtime.Value) er
 		tagCollectionWithTypeRef(value, declared)
 		return nil
 	}
-	return fieldMismatchError(value, declared, class.Name, name)
+	return fieldMismatchError(value, declared, nil, class.Name, name)
+}
+
+// boundMismatchType substitutes bindings into a declared type for a mismatch message, spelled `T (Q)` when they change it.
+func boundMismatchType(declared *ast.TypeRef, bindings map[string]string) (*ast.TypeRef, string) {
+	bound, changed := runtime.SubstituteTypeBindings(declared, bindings, boundTypeRefOrNil)
+	if !changed || bound == nil {
+		return declared, declared.String()
+	}
+	return bound, runtime.BoundTypeDisplay(declared.String(), bound.String())
 }
 
 // literalStaticValue types an integer literal by its target static field.

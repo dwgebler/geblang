@@ -1,0 +1,16 @@
+module xml_dict_roundtrip_donor;
+import xml;
+
+export class Leaf {
+    string name = "";
+    int n = 0;
+}
+
+export class Base {
+    string id = "";
+    dict<string, Leaf> owned = {};
+}
+
+export func parse(string text, any target): any {
+    return xml.parseAs(text, target);
+}

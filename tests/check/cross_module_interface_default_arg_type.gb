@@ -1,0 +1,9 @@
+/**
+ * @category Tests
+ * @summary geblang check MUST flag a wrong-typed argument to an interface default
+ *          when the interface, the implementing class and the call each
+ *          live in a different module.
+ */
+import donors.interface_default_class_donor as things;
+
+things.Thing().label(1);

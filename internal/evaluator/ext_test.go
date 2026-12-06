@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"geblang/internal/ast"
+	"geblang/internal/native"
 	"geblang/internal/runtime"
 )
 
@@ -234,7 +235,7 @@ func TestExtMarshalRejectsUnsupportedValues(t *testing.T) {
 	}
 
 	dict := runtime.DictFromEntries(map[string]runtime.DictEntry{
-		dictKey(runtime.NewInt64(1)): {Key: runtime.NewInt64(1), Value: runtime.String{Value: "one"}},
+		native.DictKey(runtime.NewInt64(1)): {Key: runtime.NewInt64(1), Value: runtime.String{Value: "one"}},
 	}, nil)
 	_, err = extMarshalValue(dict, &slots)
 	if err == nil || !strings.Contains(err.Error(), "dict keys must be strings") {

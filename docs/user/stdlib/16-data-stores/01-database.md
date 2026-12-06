@@ -631,9 +631,30 @@ cursor that runs another query per row holds the cursor's connection and
 borrows a second for each inner query. A query made through the pool while
 the same task has a transaction open also uses a second connection, and it does
 not see the transaction's uncommitted writes. With `maxOpenConns` set to 1 an
-untimed inner query in either pattern waits forever, because the only
+untimed inner query in the cursor pattern waits forever, because the only
 connection is held by the outer operation. Read the outer result with `all()`
-first, or run the inner queries on the transaction.
+first.
+
+An untimed call through the pool that could only get a connection from a
+transaction its own task holds throws `RuntimeError` instead of waiting. That is the case
+when every connection the pool may open (`maxOpenConns`, and always 1 for a
+private `:memory:` SQLite database) is held by an open transaction the calling
+task began, and none of those transactions has a deadline:
+
+```gb
+let conn = db.connect("sqlite::memory:");
+let tx = conn.begin();
+conn.queryOne("select 1");  # RuntimeError: db.Connection.queryOne would wait forever: ...
+tx.queryOne("select 1");    # works: the query runs on the transaction
+```
+
+A call that another task can unblock, by committing or rolling back its own
+transaction, still waits for it, and a timed call (`execWithTimeout`,
+`queryWithTimeout`, `begin(timeoutMs)`) still waits until its deadline and
+throws `TimeoutError`. The check looks only at the calling task's own
+transactions: a task that queries through the pool while the task awaiting it
+(with `await` or `async.all`) holds the only connection still waits forever.
+Pass the transaction to the child task, or commit before awaiting it.
 
 ### Defaults
 

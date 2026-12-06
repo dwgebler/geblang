@@ -151,6 +151,7 @@ func CrossModuleAnalysis(file string, program *ast.Program, opts Options) []Diag
 			}
 			graph := buildClassGraph(program, opts, cache)
 			analyzer.SetClassSurfaceResolver(graph.surface)
+			analyzer.SetEnumTypeResolver(graph.isEnum)
 			analyzer.SetClassMethodSignatureResolver(graph.methodSignatures)
 			analyzer.SetStaticMethodSignatureResolver(graph.staticMethodSignatures)
 			analyzer.SetClassFieldTypeResolver(graph.fieldType)
@@ -165,6 +166,7 @@ func CrossModuleAnalysis(file string, program *ast.Program, opts Options) []Diag
 				_, exists := exports[name]
 				return exists, true
 			})
+			analyzer.SetModuleNote(shadowNoteFunc(opts))
 		}
 	}
 	for _, sd := range analyzer.Analyze(program) {
@@ -190,6 +192,7 @@ func CrossModuleAnalysis(file string, program *ast.Program, opts Options) []Diag
 			diags = append(diags, checkInstanceofTypes(file, program, opts)...)
 			diags = append(diags, checkCrossModuleLinkKinds(file, program, opts)...)
 			diags = append(diags, checkCrossModuleInterfaceFields(file, program, opts)...)
+			diags = append(diags, checkCrossModuleInterfaceDefaults(file, program, opts)...)
 			diags = append(diags, checkQualifiedDecorators(file, program, opts)...)
 		}
 	}
@@ -239,7 +242,7 @@ func Source(file, source string, opts Options) (*ast.Program, []Diagnostic) {
 		}
 	}
 	diags = append(diags, CrossModuleAnalysis(file, analysisProgram, opts)...)
-	if _, compileErr := bytecode.CompileWithOptions(analysisProgram, []byte(source), file, bytecode.CompileOptions{NativeSymbols: opts.NativeSymbols, TypeAliasLookup: TypeAliasLookup(analysisProgram, opts.Resolver, opts.ModuleCache)}); compileErr != nil {
+	if _, compileErr := bytecode.CompileWithOptions(analysisProgram, []byte(source), file, bytecode.CompileOptions{NativeSymbols: opts.NativeSymbols, TypeAliasLookup: TypeAliasLookup(analysisProgram, opts.Resolver, opts.ModuleCache), ModuleNote: shadowNoteFunc(opts)}); compileErr != nil {
 		if d, ok := compileDiagnostic(file, compileErr); ok && !restatesDiagnostic(diags, d, source) {
 			diags = append(diags, d)
 		}

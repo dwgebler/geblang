@@ -2,6 +2,7 @@ package bytecode
 
 import (
 	"fmt"
+	"geblang/internal/modules"
 	"geblang/internal/native"
 	"geblang/internal/parser"
 	"geblang/internal/runtime"
@@ -332,6 +333,81 @@ func (vm *VM) reflectNativeCall(fn string, args []runtime.Value) (runtime.Value,
 		putBytecodeDict(entries, "elementClass", vm.resolveScopedClass(elementName, metadata.Module))
 		putBytecodeDict(entries, "valueClass", vm.resolveScopedClass(runtime.DictValueClassName(metadata.ReturnType), metadata.Module))
 		return runtime.DictFromEntries(entries, nil), nil
+	case "resolveClass", "resolveEnum":
+		if len(args) != 2 {
+			return nil, fmt.Errorf("reflect.%s expects scope and type name", fn)
+		}
+		name, ok := args[1].(runtime.String)
+		if !ok {
+			return nil, fmt.Errorf("reflect.%s type name must be string, got %s", fn, args[1].TypeName())
+		}
+		var module string
+		if class, isClass := args[0].(runtime.BytecodeClass); isClass {
+			module = class.Module
+		} else if _, isBuiltin := args[0].(*runtime.Class); isBuiltin {
+			return runtime.Null{}, nil
+		} else if native, isNative := args[0].(runtime.Function); isNative && native.Metadata == nil {
+			return runtime.Null{}, nil
+		} else if metadata, isFn := vm.reflectFunctionMetadataValue(args[0]); isFn {
+			module = metadata.Module
+		} else {
+			return nil, fmt.Errorf("reflect.%s expects function, method, class or instance, got %s", fn, args[0].TypeName())
+		}
+		if !runtime.IsPlainClassName(name.Value) {
+			return runtime.Null{}, nil
+		}
+		if fn == "resolveEnum" {
+			return vm.resolveScopedEnum(name.Value, module), nil
+		}
+		resolved := vm.resolveScopedClass(name.Value, module)
+		if class, ok := resolved.(runtime.BytecodeClass); ok && !vm.classDeclarationRan(class) {
+			return runtime.Null{}, nil
+		}
+		return resolved, nil
+	case "enumCases", "enumBacking":
+		enum, err := native.ReflectEnumTarget(fn, args)
+		if err != nil {
+			return nil, err
+		}
+		if fn == "enumCases" {
+			return native.ReflectEnumCases(enum), nil
+		}
+		return native.ReflectEnumBacking(enum), nil
+	case "typeParameters":
+		if len(args) != 1 {
+			return nil, fmt.Errorf("reflect.typeParameters expects class or interface")
+		}
+		switch v := args[0].(type) {
+		case *runtime.Class:
+			return bytecodeStringList(v.TypeParameters), nil
+		case *runtime.Interface:
+			if info, ok := vm.reflectInterfaceInfo(v); ok {
+				return bytecodeStringList(info.TypeParameters), nil
+			}
+			return bytecodeStringList(v.TypeParameters), nil
+		}
+		if info, ok := vm.reflectClassInfo(args[0]); ok {
+			return bytecodeStringList(info.TypeParameters), nil
+		}
+		return nil, fmt.Errorf("reflect.typeParameters expects class or interface, got %s", args[0].TypeName())
+	case "parentType":
+		if len(args) != 1 {
+			return nil, fmt.Errorf("reflect.parentType expects class")
+		}
+		if class, ok := args[0].(*runtime.Class); ok {
+			if text, ok := class.ParentTypeText(); ok {
+				return runtime.String{Value: text}, nil
+			}
+			return runtime.Null{}, nil
+		}
+		info, ok := vm.reflectClassInfo(args[0])
+		if !ok {
+			return nil, fmt.Errorf("reflect.parentType expects class, got %s", args[0].TypeName())
+		}
+		if info.ParentType == "" {
+			return runtime.Null{}, nil
+		}
+		return runtime.String{Value: info.ParentType}, nil
 	case "returnType":
 		if len(args) != 1 {
 			return nil, fmt.Errorf("reflect.returnType expects value")
@@ -394,13 +470,15 @@ func (vm *VM) reflectNativeCall(fn string, args []runtime.Value) (runtime.Value,
 		if !ok {
 			return nil, fmt.Errorf("reflect.setField field name must be string")
 		}
-		if instance.Fields == nil {
-			instance.Fields = map[string]runtime.Value{}
-		}
 		if msg, ok := vm.fieldWriteMismatch(instance, name.Value, args[2]); !ok {
 			return nil, runtime.ClassifiedError{Class: "TypeError", Message: msg}
 		}
+		locked := vm.lockProgramWrite()
+		if instance.Fields == nil {
+			instance.Fields = map[string]runtime.Value{}
+		}
 		instance.Fields[name.Value] = args[2]
+		runtime.UnlockProgramWrite(locked)
 		return instance, nil
 	case "fields", "methods", "staticMethods", "parent", "interfaces", "className":
 		if fn == "fields" {
@@ -2532,6 +2610,9 @@ func (vm *VM) reflectConstructors(arg runtime.Value) (runtime.Value, error) {
 	case runtime.BytecodeClass:
 		classIndex = value.Index
 	case runtime.DecoratorTarget:
+		if value.Target != "class" {
+			return nil, fmt.Errorf("reflect.constructors expects class or instance, got %s", arg.TypeName())
+		}
 		if value.Class != nil {
 			if idx, ok := vm.classIndex[strings.ToLower(value.Class.Name)]; ok {
 				classIndex = int64(idx)
@@ -2783,6 +2864,57 @@ func (vm *VM) resolveScopedClass(name, module string) runtime.Value {
 	return runtime.Null{}
 }
 
+func (vm *VM) resolveScopedEnum(name, module string) runtime.Value {
+	if dot := strings.LastIndexByte(name, '.'); dot > 0 {
+		prefix, member := name[:dot], name[dot+1:]
+		if canonical, ok := vm.importScopeFor(module).moduleAliases[prefix]; ok {
+			prefix = canonical
+		}
+		if enum, ok := vm.enumInModule(prefix, member); ok {
+			return enum
+		}
+		if members, ok := vm.statefulNative.(nativeMemberValuer); ok {
+			if value, found := members.NativeMemberValue(prefix, member); found {
+				if enum, isEnum := value.(*runtime.EnumDef); isEnum {
+					return enum
+				}
+			}
+		}
+		return runtime.Null{}
+	}
+	if enum, ok := vm.enumInModule(module, name); ok {
+		return enum
+	}
+	if target, ok := vm.importScopeFor(module).fromImports[name]; ok {
+		if dot := strings.LastIndexByte(target, '.'); dot > 0 {
+			if enum, ok := vm.enumInModule(target[:dot], target[dot+1:]); ok {
+				return enum
+			}
+		}
+	}
+	return runtime.Null{}
+}
+
+// enumInModule finds an enum declared in module, exported or not, once its declaration has run.
+func (vm *VM) enumInModule(module, name string) (*runtime.EnumDef, bool) {
+	var constants []runtime.Value
+	if module == vm.moduleName {
+		constants = vm.chunk.Constants
+	} else if vm.moduleLoader != nil {
+		chunk, ok := vm.moduleLoader.ModuleChunk(module)
+		if !ok || chunk == nil {
+			return nil, false
+		}
+		constants = chunk.Constants
+	}
+	for _, constant := range constants {
+		if enum, ok := constant.(*runtime.EnumDef); ok && enum.Name == name && enum.InterfacesBound() {
+			return enum, true
+		}
+	}
+	return nil, false
+}
+
 type importScope struct {
 	moduleAliases map[string]string
 	fromImports   map[string]string
@@ -2800,6 +2932,39 @@ func (vm *VM) importScopeFor(module string) importScope {
 		scope.fromImports = source.FromImportsFor(module)
 	}
 	return scope
+}
+
+// classDeclarationRan reports whether a class of the running module has been declared yet, as a plain reference requires.
+func (vm *VM) classDeclarationRan(class runtime.BytecodeClass) bool {
+	if class.Module != vm.moduleName {
+		return true
+	}
+	index, ok := vm.classIndex[strings.ToLower(class.Name)]
+	if !ok {
+		return true
+	}
+	return vm.classDeclaredError(int64(index)) == nil
+}
+
+// reflectClassInfo finds a user class value's declaration in its home chunk.
+func (vm *VM) reflectClassInfo(value runtime.Value) (*ClassInfo, bool) {
+	switch value.(type) {
+	case runtime.BytecodeClass, runtime.DecoratorTarget, *runtime.Instance:
+	default:
+		return nil, false
+	}
+	class, ok := vm.concreteClassValue(value)
+	if !ok {
+		return nil, false
+	}
+	if class.Module == vm.moduleName {
+		if index, found := vm.classIndex[strings.ToLower(class.Name)]; found && vm.chunk.Classes[index].Name == class.Name {
+			return &vm.chunk.Classes[index], true
+		}
+		return nil, false
+	}
+	info, _, found := vm.foreignClassInfo(class.Module, class.Name)
+	return info, found
 }
 
 func (vm *VM) classValueInModule(module, name string) (runtime.Value, bool) {
@@ -2963,10 +3128,22 @@ func (vm *VM) withOverloadParameterClasses(result runtime.Value, module string) 
 }
 
 func (vm *VM) classFieldsForConversion(classValue runtime.Value) ([]native.ClassFieldInfo, error) {
+	var typeArgs []string
+	if bound, isBound := classValue.(runtime.BoundClass); isBound {
+		classValue, typeArgs = bound.Class, bound.TypeArgs
+	}
 	class, ok := vm.concreteClassValue(classValue)
 	if !ok {
 		return nil, fmt.Errorf("deserialize: expected class, got %s", classValue.TypeName())
 	}
+	fields, err := vm.unboundClassFields(class)
+	if err != nil || len(typeArgs) == 0 {
+		return fields, err
+	}
+	return native.BindFieldTypes(fields, classTypeBindings(vm.classTypeParameters(class), typeArgs), parsedBindingRef), nil
+}
+
+func (vm *VM) unboundClassFields(class runtime.BytecodeClass) ([]native.ClassFieldInfo, error) {
 	key := class.Module + "." + class.Name
 	if cached, hit := vm.classFieldsCache[key]; hit {
 		return cached, nil
@@ -2985,10 +3162,9 @@ func (vm *VM) classFieldsForConversion(classValue runtime.Value) ([]native.Class
 			name, _ := dict.EntryValue(native.DictKey(runtime.String{Value: "name"})).(runtime.String)
 			typ, _ := dict.EntryValue(native.DictKey(runtime.String{Value: "type"})).(runtime.String)
 			out = append(out, native.ClassFieldInfo{
-				Name:         name.Value,
-				Type:         typ.Value,
-				Class:        nonNullValue(dict.EntryValue(native.DictKey(runtime.String{Value: "class"}))),
-				ElementClass: nonNullValue(dict.EntryValue(native.DictKey(runtime.String{Value: "elementClass"}))),
+				Name:      name.Value,
+				Type:      typ.Value,
+				Declaring: nonNullValue(dict.EntryValue(native.DictKey(runtime.String{Value: "declaringClass"}))),
 			})
 		}
 	}
@@ -2999,17 +3175,90 @@ func (vm *VM) classFieldsForConversion(classValue runtime.Value) ([]native.Class
 	return out, nil
 }
 
-func (vm *VM) resolvedFieldTypeInfos(class runtime.BytecodeClass) []native.FieldTypeInfo {
-	fields, _ := vm.classFieldsForConversion(class)
-	infos := make([]native.FieldTypeInfo, len(fields))
-	for i, field := range fields {
-		resolved := field.Class
-		if resolved == nil {
-			resolved = field.ElementClass
+// classTypeParameters reads a class's type parameters from its declaring chunk, which may belong to another module.
+func (vm *VM) classTypeParameters(class runtime.BytecodeClass) []string {
+	chunk := &vm.chunk
+	if class.Module != vm.moduleName {
+		if vm.moduleLoader == nil {
+			return nil
 		}
-		infos[i] = native.FieldTypeInfo{Name: field.Name, Type: field.Type, Class: resolved}
+		foreign, ok := vm.moduleLoader.ModuleChunk(class.Module)
+		if !ok {
+			return nil
+		}
+		chunk = foreign
 	}
-	return infos
+	if class.Index < 0 || int(class.Index) >= len(chunk.Classes) || chunk.Classes[class.Index].Name != class.Name {
+		return nil
+	}
+	return chunk.Classes[class.Index].TypeParameters
+}
+
+type conversionType struct {
+	class runtime.Value
+	enum  *runtime.EnumDef
+}
+
+// resolveConversionType resolves a field type name in its declaring class's module, memoised per class since chunks are immutable once loaded.
+func (vm *VM) resolveConversionType(declaring runtime.Value, name string) (runtime.Value, *runtime.EnumDef) {
+	class, scoped := declaring.(runtime.BytecodeClass)
+	key := "\x00" + name
+	if scoped {
+		key = class.Module + "\x00" + class.Name + key
+	}
+	if found, hit := vm.conversionTypes[key]; hit {
+		return found.class, found.enum
+	}
+	found, enum := vm.lookupConversionType(declaring, name)
+	if vm.conversionTypes == nil {
+		vm.conversionTypes = map[string]conversionType{}
+	}
+	vm.conversionTypes[key] = conversionType{class: found, enum: enum}
+	return found, enum
+}
+
+// lookupConversionType falls back to any loaded class of the simple name for type arguments bound in another module.
+func (vm *VM) lookupConversionType(declaring runtime.Value, name string) (runtime.Value, *runtime.EnumDef) {
+	base, args := native.SplitGenericTypeName(name)
+	var found runtime.Value
+	class, scoped := declaring.(runtime.BytecodeClass)
+	if scoped {
+		found = nonNullValue(vm.resolveScopedClass(base, class.Module))
+		if found == nil && len(args) == 0 {
+			if enum := vm.rowMapEnum(base, class); enum != nil {
+				return nil, enum
+			}
+		}
+	}
+	if found == nil {
+		found, _ = vm.resolveDeserializeClass(native.SimpleTypeName(base))
+	}
+	if found == nil || len(args) == 0 {
+		return found, nil
+	}
+	if scoped {
+		for i, arg := range args {
+			args[i] = native.QualifyTypeNames(arg, func(name string) string { return vm.bindingTypeName(name, class) })
+		}
+	}
+	return runtime.BoundClass{Class: found, TypeArgs: args}, nil
+}
+
+// bindingTypeName spells a type name as a type argument written in the declaring class's module binds it: alias qualifiers become canonical modules and module-level names gain their module.
+func (vm *VM) bindingTypeName(name string, declaring runtime.BytecodeClass) string {
+	if strings.Contains(name, ".") {
+		return vm.canonicalTypeQualifiers(name, declaring.Module)
+	}
+	module := ""
+	if class, ok := nonNullValue(vm.resolveScopedClass(name, declaring.Module)).(runtime.BytecodeClass); ok {
+		module = class.Module
+	} else if enum := vm.rowMapEnum(name, declaring); enum != nil {
+		module = enum.Module
+	}
+	if module == "" {
+		return name
+	}
+	return module + "." + name
 }
 
 func nonNullValue(v runtime.Value) runtime.Value {
@@ -3168,8 +3417,12 @@ func reflectIsBuiltinValue(value runtime.Value) (runtime.Value, error) {
 	switch class := value.(type) {
 	case *runtime.Class:
 		return runtime.Bool{Value: runtime.IsBuiltinClass(class)}, nil
-	case runtime.BytecodeClass, runtime.DecoratorTarget:
+	case runtime.BytecodeClass:
 		return runtime.Bool{Value: false}, nil
+	case runtime.DecoratorTarget:
+		if class.Target == "class" {
+			return runtime.Bool{Value: false}, nil
+		}
 	}
 	return nil, fmt.Errorf("reflect.isBuiltin expects class, got %s", value.TypeName())
 }
@@ -3186,6 +3439,10 @@ func firstOverloadDecorators(decorators []runtime.DecoratorMetadata) []runtime.D
 }
 
 // moduleLabel names a module value for diagnostics; a native module value carries only its canonical name.
+func (vm *VM) shadowNote(canonical string) string {
+	return modules.NewResolver(vm.modulePaths).ShadowNote(canonical)
+}
+
 func moduleLabel(module *runtime.Module) string {
 	if module.Name != "" {
 		return module.Name

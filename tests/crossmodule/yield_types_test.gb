@@ -28,7 +28,7 @@ class YieldTypesTest extends test.Test {
     func importedAndInheritedMethodsCheckYields(): void {
         this.assertEquals([1, 2], drain(yield_types.Source<int>([1, 2]).each()));
         this.assertEquals([3], drain(Local<int>([3]).each()));
-        this.assertThrowsOf(func(): void { drain(yield_types.Source<string>(["x"]).wrong()); }, "TypeError", "Source.wrong expects T yield, got int");
-        this.assertThrowsOf(func(): void { drain(Local<string>(["x"]).wrong()); }, "TypeError", "Source.wrong expects T yield, got int");
+        this.assertThrowsOf(func(): void { drain(yield_types.Source<string>(["x"]).wrong()); }, "TypeError", "Source.wrong expects T (string) yield, got int");
+        this.assertThrowsOf(func(): void { drain(Local<string>(["x"]).wrong()); }, "TypeError", "Source.wrong expects T (string) yield, got int");
     }
 }

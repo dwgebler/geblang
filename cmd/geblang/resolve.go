@@ -57,6 +57,9 @@ func resolveCommand(args []string, stdout, stderr io.Writer) int {
 				fmt.Fprintln(stdout, "  manifest:", candidate.Manifest)
 			}
 		}
+		if shadowed := resolver.ShadowedSource(flags.Arg(0)); shadowed != "" {
+			fmt.Fprintf(stdout, "shadowed: %s (project file hidden by the reserved built-in)\n", shadowed)
+		}
 	}
 	if resolveErr != nil {
 		fmt.Fprintln(stderr, "resolve:", resolveErr)

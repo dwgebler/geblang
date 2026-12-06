@@ -1,0 +1,74 @@
+/**
+ * @title Type errors name same-named types by module
+ * @summary When a rejected value's type shares its name with the declared
+ * type but comes from another module, the TypeError message qualifies both
+ * names with their modules.
+ */
+import test;
+import same_named_keys_twin_donor as twin;
+import same_named_messages_owner_donor as owner;
+from same_named_keys_donor import Box, Role;
+
+func twinRole(): any {
+    return twin.Role.Admin;
+}
+
+func twinBox(): any {
+    return twin.Box(1);
+}
+
+func collect(): set<Role> {
+    set<any> s = {twinRole()};
+    return s;
+}
+
+func one(): Role {
+    return twinRole();
+}
+
+func takesList(list<Role> roles): int {
+    return roles.length();
+}
+
+func roles(): generator<Role> {
+    yield twinRole();
+}
+
+class Slot {
+    Role role = Role.Admin;
+    list<Box> boxes = [];
+}
+
+class SameNamedMessagesCrossmoduleTest extends test.Test {
+    func message(any action): string {
+        try {
+            action();
+        } catch (TypeError e) {
+            return e.message;
+        }
+        return "";
+    }
+
+    @test
+    func returnsAndYields(): void {
+        this.assertEquals("collect expects set<same_named_keys_donor.Role> return, got set<same_named_keys_twin_donor.Role>", this.message(func(): void { collect(); }));
+        this.assertEquals("one expects same_named_keys_donor.Role return, got same_named_keys_twin_donor.Role", this.message(func(): void { one(); }));
+        this.assertEquals("roles expects same_named_keys_donor.Role yield, got same_named_keys_twin_donor.Role", this.message(func(): void { for (r in roles()) {} }));
+        this.assertEquals("give expects same_named_keys_donor.Box return, got same_named_keys_twin_donor.Box", this.message(func(): void { owner.give(twin.Box(1)); }));
+        this.assertEquals("giveAll expects set<same_named_keys_donor.Role> return, got set<same_named_keys_twin_donor.Role>", this.message(func(): void { owner.giveAll(twin.Role.User); }));
+    }
+
+    @test
+    func parametersAndLocals(): void {
+        this.assertEquals("takesList expects list<same_named_keys_donor.Role> for parameter 'roles', got list (element at index 0 is same_named_keys_twin_donor.Role)", this.message(func(): void { list<any> xs = [twinRole()]; takesList(xs); }));
+        this.assertEquals("type error: cannot assign same_named_keys_twin_donor.Box to same_named_keys_donor.Box", this.message(func(): void { Box b = twinBox(); }));
+        this.assertEquals("type error: cannot assign list to list<same_named_keys_donor.Box> (element at index 0 is same_named_keys_twin_donor.Box)", this.message(func(): void { list<Box> bs = [twinBox()]; }));
+    }
+
+    @test
+    func fieldWrites(): void {
+        this.assertEquals("cannot assign same_named_keys_twin_donor.Role to same_named_keys_donor.Role field Slot.role", this.message(func(): void { let s = Slot(); s.role = twinRole(); }));
+        this.assertEquals("cannot assign same_named_keys_twin_donor.Box to same_named_keys_donor.Box field Holder.box", this.message(func(): void { let h = owner.Holder(); h.box = twinBox(); }));
+        this.assertEquals("cannot assign same_named_keys_twin_donor.Box to same_named_keys_donor.Box field SubHolder.box", this.message(func(): void { let h = owner.SubHolder(); h.box = twinBox(); }));
+    }
+}

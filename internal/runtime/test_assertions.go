@@ -191,20 +191,18 @@ func assertEqual(expected Value, actual Value, format string) (Value, bool, erro
 // by the evaluator and VM for plain data.
 func ValuesEqual(left Value, right Value) bool {
 	var guard EqualityGuard
-	return valuesEqualIn(left, right, &guard)
+	return valuesEqualIn(left, right, &guard, 0)
 }
 
-func valuesEqualIn(left Value, right Value, guard *EqualityGuard) bool {
+func valuesEqualIn(left Value, right Value, guard *EqualityGuard, depth int) bool {
 	if SameReference(left, right) {
 		return true
 	}
 	switch left.(type) {
 	case *List, Dict, Set, *Instance:
-		key, seen := guard.Enter(left, right)
-		if seen {
+		if guard.Seen(left, right, depth) {
 			return true
 		}
-		defer guard.Leave(key)
 	}
 	switch leftValue := left.(type) {
 	case *List:
@@ -213,7 +211,7 @@ func valuesEqualIn(left Value, right Value, guard *EqualityGuard) bool {
 			return false
 		}
 		for i, element := range leftValue.Elements {
-			if !valuesEqualIn(element, rightValue.Elements[i], guard) {
+			if !valuesEqualIn(element, rightValue.Elements[i], guard, depth+1) {
 				return false
 			}
 		}
@@ -226,7 +224,7 @@ func valuesEqualIn(left Value, right Value, guard *EqualityGuard) bool {
 		for _, key := range leftValue.EntryKeys() {
 			entry, _ := leftValue.GetEntry(key)
 			other, ok := rightValue.GetEntry(key)
-			if !ok || !valuesEqualIn(entry.Key, other.Key, guard) || !valuesEqualIn(entry.Value, other.Value, guard) {
+			if !ok || !valuesEqualIn(entry.Key, other.Key, guard, depth+1) || !valuesEqualIn(entry.Value, other.Value, guard, depth+1) {
 				return false
 			}
 		}
@@ -238,30 +236,30 @@ func valuesEqualIn(left Value, right Value, guard *EqualityGuard) bool {
 		}
 		for key, entry := range leftValue.Elements {
 			other, ok := rightValue.Elements[key]
-			if !ok || !valuesEqualIn(entry.Value, other.Value, guard) {
+			if !ok || !valuesEqualIn(entry.Value, other.Value, guard, depth+1) {
 				return false
 			}
 		}
 		return true
 	case EnumVariant:
 		rightValue, ok := right.(EnumVariant)
-		if !ok || leftValue.Enum != rightValue.Enum || leftValue.Variant != rightValue.Variant || len(leftValue.Fields) != len(rightValue.Fields) {
+		if !ok || !SameEnumDef(leftValue.Enum, rightValue.Enum) || leftValue.Variant != rightValue.Variant || len(leftValue.Fields) != len(rightValue.Fields) {
 			return false
 		}
 		for i, field := range leftValue.Fields {
-			if !valuesEqualIn(field, rightValue.Fields[i], guard) {
+			if !valuesEqualIn(field, rightValue.Fields[i], guard, depth+1) {
 				return false
 			}
 		}
 		return true
 	case *Instance:
 		rightValue, ok := right.(*Instance)
-		if !ok || !strings.EqualFold(leftValue.Class.Name, rightValue.Class.Name) || len(leftValue.Fields) != len(rightValue.Fields) {
+		if !ok || !SameClassDecl(leftValue.Class, rightValue.Class) || len(leftValue.Fields) != len(rightValue.Fields) {
 			return false
 		}
 		for name, value := range leftValue.Fields {
 			other, ok := rightValue.Fields[name]
-			if !ok || !valuesEqualIn(value, other, guard) {
+			if !ok || !valuesEqualIn(value, other, guard, depth+1) {
 				return false
 			}
 		}

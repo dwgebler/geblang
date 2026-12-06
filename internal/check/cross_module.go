@@ -1,6 +1,7 @@
 package check
 
 import (
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"os"
@@ -28,6 +29,7 @@ type moduleCacheEntry struct {
 	program     *ast.Program
 	exports     map[string]struct{}
 	parseErrors []string
+	hash        [32]byte
 }
 
 // NewModuleCache returns an empty cache ready to use.
@@ -66,7 +68,7 @@ func (c *ModuleCache) entry(path string) (moduleCacheEntry, error) {
 	}
 	p := parser.New(lexer.New(string(source)))
 	program := p.ParseProgram()
-	entry := moduleCacheEntry{mtime: info.ModTime(), program: program, exports: semantic.ModuleExports(program), parseErrors: p.Errors()}
+	entry := moduleCacheEntry{mtime: info.ModTime(), program: program, exports: semantic.ModuleExports(program), parseErrors: p.Errors(), hash: sha256.Sum256(source)}
 	c.mu.Lock()
 	c.entries[path] = entry
 	c.mu.Unlock()
@@ -136,7 +138,7 @@ func checkFromImportSymbols(program *ast.Program, opts Options, cache *ModuleCac
 				Column:   item.Name.Token.Column,
 				Severity: SeverityError,
 				Rule:     "import",
-				Message:  fmt.Sprintf("%s has no exported member %s", canonical, item.Name.Value),
+				Message:  fmt.Sprintf("%s has no exported member %s", canonical, item.Name.Value) + shadowNote(canonical, opts),
 			})
 		}
 	}
@@ -173,6 +175,17 @@ func resolveExportSet(canonical string, native bool, opts Options, cache *Module
 		return nativeExports, true
 	}
 	return nil, false
+}
+
+func shadowNote(canonical string, opts Options) string {
+	if opts.Resolver == nil {
+		return ""
+	}
+	return opts.Resolver.ShadowNote(canonical)
+}
+
+func shadowNoteFunc(opts Options) func(string) string {
+	return func(canonical string) string { return shadowNote(canonical, opts) }
 }
 
 func diagsWithFile(diags []Diagnostic, file string) []Diagnostic {
@@ -254,7 +267,7 @@ func (c *crossModuleCollector) visit(expr ast.Expression) {
 		Column:   sel.Name.Token.Column,
 		Severity: SeverityError,
 		Rule:     "import",
-		Message:  fmt.Sprintf("%s has no exported member %s", alias.canonical, name),
+		Message:  fmt.Sprintf("%s has no exported member %s", alias.canonical, name) + shadowNote(alias.canonical, c.opts),
 	})
 }
 

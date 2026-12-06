@@ -1,0 +1,9 @@
+/**
+ * @category Tests
+ * @summary A member missing from a reserved built-in MUST be reported, naming
+ *          the project file (browser.gb) that the built-in shadows.
+ */
+import browser;
+import io;
+
+io.println(browser.hi());

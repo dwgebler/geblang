@@ -7,7 +7,6 @@ import (
 	"database/sql"
 	"encoding/base64"
 	"encoding/csv"
-	"encoding/hex"
 	"encoding/json"
 	"encoding/xml"
 	"errors"
@@ -22,7 +21,6 @@ import (
 	"os/exec"
 	"slices"
 	"sort"
-	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -164,18 +162,22 @@ type Evaluator struct {
 	debugSuppressed       int // > 0: callDebugHook/startDebugThread are no-ops
 	debugEvalCancel       <-chan struct{}
 	parent                *Evaluator
-	AssertionsDisabled    bool
-	vmDispatcher          MethodDispatcher
-	builtinTypesMu        sync.Mutex
-	builtinTypesReady     atomic.Bool
-	messaging             *messagingState
-	rowMapCache           *sync.Map
-	httpStreamRespClass   *runtime.Class
-	onnxClass             *runtime.Class
-	browserClassCache     *runtime.Class
-	pageClassCache        *runtime.Class
-	contextClassCache     *runtime.Class
-	ffi                   *ffiState
+	// isolation is the isolated server request this evaluator runs inside, nil outside one.
+	isolation *requestIsolation
+	// entryEnv is the entry program's top-level scope.
+	entryEnv            *runtime.Environment
+	AssertionsDisabled  bool
+	vmDispatcher        MethodDispatcher
+	builtinTypesMu      sync.Mutex
+	builtinTypesReady   atomic.Bool
+	messaging           *messagingState
+	rowMapCache         *sync.Map
+	httpStreamRespClass *runtime.Class
+	onnxClass           *runtime.Class
+	browserClassCache   *runtime.Class
+	pageClassCache      *runtime.Class
+	contextClassCache   *runtime.Class
+	ffi                 *ffiState
 	*handleStore
 	scope   *Evaluator
 	ownedMu sync.Mutex
@@ -239,6 +241,7 @@ type dbRowsHandle struct {
 }
 
 type dbStmtHandle struct {
+	db         *sql.DB
 	stmt       *sql.Stmt
 	driver     string
 	paramNames []string
@@ -249,6 +252,8 @@ type dbTxHandle struct {
 	cancel context.CancelFunc
 	tx     *sql.Tx
 	driver string
+	db     *sql.DB
+	owner  dbTxOwner
 }
 
 type processHandle struct {
@@ -537,7 +542,7 @@ func newEvaluatorShell(stdout io.Writer, args []string, modulePaths []string) *E
 	e := &Evaluator{stdout: stdout, stderr: os.Stderr, modulePaths: append([]string(nil), modulePaths...), modules: map[string]*runtime.Module{}, loading: map[string]bool{}, maxCallDepth: DefaultMaxCallDepth, args: append([]string(nil), args...), ffi: newFFIState(), natives: native.NewBuiltinRegistry(), errorClassParents: map[string]string{}, globalClasses: map[string]*runtime.Class{}, moduleClasses: map[string]*runtime.Class{}, classModulesByName: map[string][]string{}, exportedFunctions: map[string]map[string]runtime.Value{}, decoratedClassIdents: map[string]string{}}
 	e.processStdout, e.processStderr = e.stdout, e.stderr
 	e.scope = e
-	e.natives.SetConversionContext(native.ConversionContext{InstanceInvoker: e.isolatedInstanceInvoker, ClassDeserializer: e.isolatedClassDeserializer, ClassFields: e.classFieldsForConversion, StreamWriter: e.writeJSONBytes})
+	e.natives.SetConversionContext(native.ConversionContext{InstanceInvoker: e.isolatedInstanceInvoker, ClassDeserializer: e.isolatedClassDeserializer, ClassFields: e.classFieldsForConversion, ResolveType: e.resolveConversionType, StreamWriter: e.writeJSONBytes, CopyHooks: e.copyHooks()})
 	return e
 }
 
@@ -577,6 +582,13 @@ func (e *Evaluator) isolatedClassDeserializer(classValue runtime.Value, value ru
 // falls back to positional constructor calls with dict keys
 // matched against constructor parameter names.
 func (e *Evaluator) classFieldsForConversion(classValue runtime.Value) ([]native.ClassFieldInfo, error) {
+	var bindings map[string]string
+	if bound, isBound := classValue.(runtime.BoundClass); isBound {
+		classValue = bound.Class
+		if class, ok := classValue.(*runtime.Class); ok {
+			bindings = boundTypeBindings(class, bound.TypeArgs)
+		}
+	}
 	class, ok := classValue.(*runtime.Class)
 	if !ok {
 		return nil, fmt.Errorf("deserialize: expected class, got %s", classValue.TypeName())
@@ -589,30 +601,65 @@ func (e *Evaluator) classFieldsForConversion(classValue runtime.Value) ([]native
 				continue
 			}
 			seen[field.Name] = true
-			typ := typeRefToString(field.Type)
-			className, elementName := runtime.ParameterClassNames(typ)
-			out = append(out, native.ClassFieldInfo{
-				Name:         field.Name,
-				Type:         typ,
-				Class:        nonNullValue(e.resolveScopedClass(className, c.Env)),
-				ElementClass: nonNullValue(e.resolveScopedClass(elementName, c.Env)),
-			})
+			out = append(out, native.ClassFieldInfo{Name: field.Name, Type: typeRefToString(field.Type), Declaring: c})
 		}
 	}
-	return out, nil
+	return native.BindFieldTypes(out, bindings, parseBoundTypeRefOrNil), nil
 }
 
-func (e *Evaluator) resolvedFieldTypeInfos(class *runtime.Class) []native.FieldTypeInfo {
-	fields, _ := e.classFieldsForConversion(class)
-	infos := make([]native.FieldTypeInfo, len(fields))
-	for i, field := range fields {
-		resolved := field.Class
-		if resolved == nil {
-			resolved = field.ElementClass
+// resolveConversionType resolves a field type name in its declaring class's module, falling back to any loaded class of that simple name for type arguments bound elsewhere.
+func (e *Evaluator) resolveConversionType(declaring runtime.Value, name string) (runtime.Value, *runtime.EnumDef) {
+	base, args := native.SplitGenericTypeName(name)
+	var found runtime.Value
+	class, scoped := declaring.(*runtime.Class)
+	scoped = scoped && class.Env != nil
+	if scoped {
+		found = nonNullValue(e.resolveScopedClass(base, class.Env))
+		if found == nil && len(args) == 0 {
+			if enum := e.rowMapEnum(base, class); enum != nil {
+				return nil, enum
+			}
 		}
-		infos[i] = native.FieldTypeInfo{Name: field.Name, Type: field.Type, Class: resolved}
 	}
-	return infos
+	if found == nil {
+		found, _ = e.resolveDeserializeClass(native.SimpleTypeName(base))
+	}
+	if found == nil || len(args) == 0 {
+		return found, nil
+	}
+	if scoped {
+		for i, arg := range args {
+			args[i] = native.QualifyTypeNames(arg, func(name string) string { return e.bindingTypeName(name, class.Env) })
+		}
+	}
+	return runtime.BoundClass{Class: found, TypeArgs: args}, nil
+}
+
+// bindingTypeName spells a type name as a type argument written in scope binds it: alias qualifiers become canonical modules and module-level names gain their module.
+func (e *Evaluator) bindingTypeName(name string, scope *runtime.Environment) string {
+	if prefix, member, qualified := cutLastDot(name); qualified {
+		if value, ok := scope.Get(prefix); ok {
+			if module, isModule := value.(*runtime.Module); isModule && module.Canonical != "" {
+				return module.Canonical + "." + member
+			}
+		}
+		return name
+	}
+	value, ok := scope.Get(name)
+	if !ok {
+		return name
+	}
+	module := ""
+	switch v := value.(type) {
+	case *runtime.Class:
+		module = v.DefinitionModule
+	case *runtime.EnumDef:
+		module = v.Module
+	}
+	if module == "" {
+		return name
+	}
+	return module + "." + name
 }
 
 func nonNullValue(v runtime.Value) runtime.Value {
@@ -633,6 +680,7 @@ func (e *Evaluator) resolveDeserializeClass(name string) (runtime.Value, bool) {
 }
 
 func (e *Evaluator) deserializeIntoClass(classValue runtime.Value, value runtime.Value) (runtime.Value, error) {
+	target := classValue
 	var bindings map[string]string
 	if bound, isBound := classValue.(runtime.BoundClass); isBound {
 		classValue = bound.Class
@@ -652,8 +700,11 @@ func (e *Evaluator) deserializeIntoClass(classValue runtime.Value, value runtime
 		return nil, fmt.Errorf("deserialize %s: expected dict, got %s", class.Name, value.TypeName())
 	}
 	fields := append(append([]runtime.Field(nil), class.Fields...), runtime.InheritedFields(class)...)
-	fieldInfos := native.BindFieldTypes(e.resolvedFieldTypeInfos(class), bindings, parseBoundTypeRefOrNil)
-	hydrated, herr := native.HydrateNestedClassFields(fieldInfos, dict, e.resolveDeserializeClass, e.deserializeIntoClass)
+	fieldInfos, err := e.classFieldsForConversion(target)
+	if err != nil {
+		return nil, err
+	}
+	hydrated, herr := native.HydrateNestedClassFields(class.Name, fieldInfos, dict, e.resolveConversionType, e.deserializeIntoClass)
 	if herr != nil {
 		return nil, herr
 	}
@@ -751,6 +802,16 @@ func (e *Evaluator) invokeInstanceMethod(instance *runtime.Instance, method stri
 func (e *Evaluator) displayString(value runtime.Value) (string, error) {
 	if text, ok := native.DateTimeText(value); ok {
 		return text, nil
+	}
+	if variant, ok := value.(runtime.EnumVariant); ok {
+		if result, handled, err := e.enumDunder(variant, "__string"); err != nil {
+			return "", err
+		} else if handled {
+			if err := checkCastDunderReturn("string", result); err != nil {
+				return "", thrownError{value: e.withTrace(runtime.Error{Class: "TypeError", Message: err.Error()})}
+			}
+			return result.(runtime.String).Value, nil
+		}
 	}
 	instance, ok := value.(*runtime.Instance)
 	if !ok {
@@ -895,6 +956,8 @@ func (e *Evaluator) childForCallback() *Evaluator {
 	child.debug = e.debug
 	child.debugPath = e.debugPath
 	child.entryModule = e.entryModule
+	child.entryEnv = e.entryEnv
+	child.isolation = e.isolation
 	child.threadID = e.threadID // goroutine spawns override this with a fresh id
 	child.debugSuppressed = e.debugSuppressed
 	child.debugEvalCancel = e.debugEvalCancel
@@ -930,10 +993,8 @@ func (e *Evaluator) lookupCookieJar(id int64) (http.CookieJar, bool) {
 func (e *Evaluator) Eval(program *ast.Program) (result Result, err error) {
 	defer func() {
 		sweepCode, sweepClass, sweepExited := e.sweepDestructors(true)
-		cleanupErr := e.Cleanup()
-		if err == nil && cleanupErr != nil {
-			err = cleanupErr
-		}
+		// Closing handles the program leaked is best effort; it never changes the result.
+		_ = e.Cleanup()
 		if sweepExited && err == nil && result.ExitCode == 0 {
 			result = Result{ExitCode: sweepCode, Exited: true, ExitDestructor: sweepClass}
 		}
@@ -956,6 +1017,7 @@ func (e *Evaluator) Eval(program *ast.Program) (result Result, err error) {
 		return Result{}, err
 	}
 	e.entryModule = program.SourceModule()
+	e.entryEnv = env
 	e.pushDeferFrame()
 	sig, err := e.evalTopLevelStatements(program.Statements, env)
 	if err != nil {
@@ -1121,7 +1183,10 @@ func (e *Evaluator) Cleanup() error {
 		if tx.cancel != nil {
 			tx.cancel()
 		}
-		record(tx.tx.Rollback())
+		// database/sql already rolled back a transaction whose deadline passed.
+		if err := tx.tx.Rollback(); !errors.Is(err, sql.ErrTxDone) {
+			record(err)
+		}
 	}
 	for _, db := range dbs {
 		record(db.Close())
@@ -1415,7 +1480,7 @@ func (e *Evaluator) evalStatement(stmt ast.Statement, env *runtime.Environment) 
 				return signal{}, err
 			}
 			value = evaluated
-			checked, err := e.checkTypedVariable(expectedType, value)
+			checked, err := e.checkTypedVariable(expectedType, value, env)
 			if err != nil {
 				return signal{}, err
 			}
@@ -1811,7 +1876,11 @@ func (e *Evaluator) evalExpressionWithExpectedType(expr ast.Expression, env *run
 			if err != nil {
 				return nil, err
 			}
-			d.PutEntry(dictKey(key), runtime.DictEntry{Key: key, Value: value})
+			k, err := native.DictKeyChecked(key)
+			if err != nil {
+				return nil, err
+			}
+			d.PutEntry(k, runtime.DictEntry{Key: key, Value: value})
 		}
 		return d, nil
 	case *ast.SetLiteral:
@@ -1829,7 +1898,11 @@ func (e *Evaluator) evalExpressionWithExpectedType(expr ast.Expression, env *run
 					}
 				case *runtime.List:
 					for _, v := range s.Elements {
-						elements[dictKey(v)] = runtime.SetEntry{Value: v}
+						k, err := native.DictKeyChecked(v)
+						if err != nil {
+							return nil, err
+						}
+						elements[k] = runtime.SetEntry{Value: v}
 					}
 				default:
 					e.faultLine = spread.Token.Line
@@ -1841,7 +1914,11 @@ func (e *Evaluator) evalExpressionWithExpectedType(expr ast.Expression, env *run
 			if err != nil {
 				return nil, err
 			}
-			elements[dictKey(value)] = runtime.SetEntry{Value: value}
+			k, err := native.DictKeyChecked(value)
+			if err != nil {
+				return nil, err
+			}
+			elements[k] = runtime.SetEntry{Value: value}
 		}
 		return runtime.NewSet(elements), nil
 	case *ast.RangeExpression:
@@ -1998,7 +2075,7 @@ func (e *Evaluator) evalExpressionWithExpectedType(expr ast.Expression, env *run
 			if _, err := evalTyped(declared); err != nil {
 				return nil, e.fault(expr.Token.Line, err)
 			}
-			checked, err := e.checkTypedVariable(declared, value)
+			checked, err := e.checkTypedVariable(declared, value, env)
 			if err != nil {
 				return nil, e.fault(expr.Token.Line, err)
 			}
@@ -2102,6 +2179,19 @@ func (e *Evaluator) evalExpressionWithExpectedType(expr ast.Expression, env *run
 		if e.valueMatchesType(value, baseTarget) {
 			return finish(value)
 		}
+		if variant, ok := value.(runtime.EnumVariant); ok {
+			if dunder := castDunderName(target.Name); dunder != "" {
+				if result, handled, err := e.enumDunder(variant, dunder); err != nil {
+					return nil, e.fault(expr.Token.Line, err)
+				} else if handled {
+					if err := checkCastDunderReturn(target.Name, result); err != nil {
+						e.stampLine(expr.Token.Line)
+						return nil, thrownError{value: e.withTrace(runtime.Error{Class: "TypeError", Message: err.Error()})}
+					}
+					return finish(result)
+				}
+			}
+		}
 		if instance, ok := value.(*runtime.Instance); ok {
 			if dunder := castDunderName(target.Name); dunder != "" {
 				if result, handled, err := e.invokeInstanceMethod(instance, dunder, nil); err != nil {
@@ -2179,7 +2269,11 @@ func (e *Evaluator) evalExpressionWithExpectedType(expr ast.Expression, env *run
 			if err != nil {
 				return err
 			}
-			elements[dictKey(v)] = runtime.SetEntry{Value: v}
+			k, err := native.DictKeyChecked(v)
+			if err != nil {
+				return err
+			}
+			elements[k] = runtime.SetEntry{Value: v}
 			return nil
 		}); err != nil {
 			return nil, err
@@ -2196,7 +2290,11 @@ func (e *Evaluator) evalExpressionWithExpectedType(expr ast.Expression, env *run
 			if err != nil {
 				return err
 			}
-			out.PutEntry(dictKey(key), runtime.DictEntry{Key: key, Value: val})
+			k, err := native.DictKeyChecked(key)
+			if err != nil {
+				return err
+			}
+			out.PutEntry(k, runtime.DictEntry{Key: key, Value: val})
 			return nil
 		}); err != nil {
 			return nil, err
@@ -3073,7 +3171,7 @@ func (e *Evaluator) evalForInIteration(stmt *ast.ForStatement, loopEnv *runtime.
 
 func (e *Evaluator) assignLoopVar(stmt *ast.ForStatement, loopEnv *runtime.Environment, name string, value runtime.Value) error {
 	if stmt.VarType != nil {
-		checked, err := e.checkTypedVariable(loopEnv.DeclaredType(name), value)
+		checked, err := e.checkTypedVariable(loopEnv.DeclaredType(name), value, loopEnv)
 		if err != nil {
 			return err
 		}
@@ -3342,7 +3440,7 @@ func (e *Evaluator) evalDestructuringValue(names []*ast.Identifier, keys []strin
 		if err != nil {
 			return nil, err
 		}
-		d.PutEntry(dictKey(key), runtime.DictEntry{Key: key, Value: v})
+		d.PutEntry(native.DictKey(key), runtime.DictEntry{Key: key, Value: v})
 	}
 	return d, nil
 }
@@ -3355,7 +3453,7 @@ func (e *Evaluator) bindDestructuredName(env *runtime.Environment, name string, 
 }
 
 func (e *Evaluator) assignDestructuredName(env *runtime.Environment, name string, value runtime.Value) error {
-	checked, err := e.checkTypedVariable(env.DeclaredType(name), value)
+	checked, err := e.checkTypedVariable(env.DeclaredType(name), value, env)
 	if err != nil {
 		return err
 	}
@@ -3621,7 +3719,7 @@ func (e *Evaluator) evalCallWithExpectedType(call *ast.CallExpression, env *runt
 		copied := *call
 		copied.TypeArguments = make([]*ast.TypeRef, len(call.TypeArguments))
 		for i, arg := range call.TypeArguments {
-			copied.TypeArguments[i] = typealias.Qualified(typealias.Expand(e.resolveTypeRef(arg, env), env.GetTypeBinding))
+			copied.TypeArguments[i] = typealias.Qualified(substituteEnvBindings(e.resolveTypeRef(arg, env), env))
 		}
 		call = &copied
 	}
@@ -3979,7 +4077,7 @@ func (e *Evaluator) callModuleExport(module, name string, call *ast.CallExpressi
 func (e *Evaluator) callModuleValueExport(module string, userModule *runtime.Module, name string, call *ast.CallExpression, env *runtime.Environment, expected *ast.TypeRef) (runtime.Value, error) {
 	value, exportOK := userModule.Export(name)
 	if !exportOK {
-		return nil, fmt.Errorf("module %s has no export %s", module, name)
+		return nil, fmt.Errorf("module %s has no export %s%s", module, name, e.shadowNote(userModule.Canonical))
 	}
 	if fn, ok := value.(runtime.Function); ok && (fn.Bound == nil || len(fn.Bound.Overloads) <= 1) {
 		args, err := e.evalFunctionCallArguments(fn, call, env)
@@ -4038,32 +4136,7 @@ func (e *Evaluator) evalSelectorExpression(expr *ast.SelectorExpression, env *ru
 		if value, ok := instance.GetField(expr.Name.Value); ok {
 			return value, nil
 		}
-		if method, ok := lookupMethod(instance.Class, expr.Name.Value); ok {
-			owner := instance.Class
-			for owner != nil {
-				if len(owner.Methods[strings.ToLower(expr.Name.Value)]) > 0 {
-					break
-				}
-				owner = owner.Parent
-			}
-			if method.Native != nil && owner != nil && native.IsNativeModule(owner.Module) {
-				bound := boundReflectMethodFunction(instance.Class.Name+"."+expr.Name.Value, []runtime.Function{method}, instance, e)
-				bound.Identity = runtime.NewFunctionIdentity()
-				return bound, nil
-			}
-			if overloads := lookupMethodOverloads(instance.Class, expr.Name.Value); len(overloads) > 1 {
-				return e.overloadSetMethodValue(instance.Class.Name+"."+expr.Name.Value, overloads, instance), nil
-			}
-			bound := method
-			bound.TypeBindings = functionCheckBindings(method, instance)
-			bound.Env = bindMethodEnv(method, instance)
-			// this is captured on bound.Env; don't also forward the caller's this when this value is invoked inside another method.
-			bound.ForwardThis = false
-			if method.ReceiverBound {
-				bound.DecoratedReceiver = instance
-			}
-			bound.ReceiverBound = true
-			bound.Identity = runtime.NewFunctionIdentity()
+		if bound, ok := e.instanceMethodValue(instance, expr.Name.Value); ok {
 			return bound, nil
 		}
 		if instance.Err != nil && native.IsErrorMethod(expr.Name.Value) {
@@ -4103,7 +4176,7 @@ func (e *Evaluator) evalSelectorExpression(expr *ast.SelectorExpression, env *ru
 		if value, ok := e.NativeMemberValue(canonical, expr.Name.Value); ok {
 			return value, nil
 		}
-		return nil, fmt.Errorf("module %s has no export %s", module.Name, expr.Name.Value)
+		return nil, fmt.Errorf("module %s has no export %s%s", module.Name, expr.Name.Value, e.shadowNote(canonical))
 	}
 	if typeVal, ok := object.(runtime.Type); ok {
 		// Builtin type statics as first-class values (no import):
@@ -4201,7 +4274,52 @@ func (e *Evaluator) primitiveMethodValue(receiver runtime.Value, name string) ru
 		Native: func(_ *runtime.Instance, args []runtime.Value) (runtime.Value, error) {
 			return e.evalMethodCall(receiver, name, args)
 		},
+		Rebinding: &runtime.MethodRebinding{Receiver: receiver, Rebind: func(copy runtime.Value) (runtime.Function, bool) {
+			return e.primitiveMethodValue(copy, name), true
+		}},
 	}
+}
+
+// instanceMethodValue is the bound value `instance.name` evaluates to when name is a method.
+func (e *Evaluator) instanceMethodValue(instance *runtime.Instance, name string) (runtime.Function, bool) {
+	method, ok := lookupMethod(instance.Class, name)
+	if !ok {
+		return runtime.Function{}, false
+	}
+	owner := instance.Class
+	for owner != nil {
+		if len(owner.Methods[strings.ToLower(name)]) > 0 {
+			break
+		}
+		owner = owner.Parent
+	}
+	var bound runtime.Function
+	switch overloads := lookupMethodOverloads(instance.Class, name); {
+	case method.Native != nil && owner != nil && native.IsNativeModule(owner.Module):
+		bound = boundReflectMethodFunction(instance.Class.Name+"."+name, []runtime.Function{method}, instance, e)
+		bound.Identity = runtime.NewFunctionIdentity()
+	case len(overloads) > 1:
+		bound = e.overloadSetMethodValue(instance.Class.Name+"."+name, overloads, instance)
+	default:
+		bound = method
+		bound.TypeBindings = functionCheckBindings(method, instance)
+		bound.Env = bindMethodEnv(method, instance)
+		// this is captured on bound.Env; don't also forward the caller's this when this value is invoked inside another method.
+		bound.ForwardThis = false
+		if method.ReceiverBound {
+			bound.DecoratedReceiver = instance
+		}
+		bound.ReceiverBound = true
+		bound.Identity = runtime.NewFunctionIdentity()
+	}
+	bound.Rebinding = &runtime.MethodRebinding{Receiver: instance, Rebind: func(copy runtime.Value) (runtime.Function, bool) {
+		receiver, ok := copy.(*runtime.Instance)
+		if !ok {
+			return runtime.Function{}, false
+		}
+		return e.instanceMethodValue(receiver, name)
+	}}
+	return bound, true
 }
 
 func randomBytes(n int) []byte {
@@ -4311,14 +4429,14 @@ func bytesFromStringOrBytes(call *ast.CallExpression, value runtime.Value, name 
 
 func putDict(entries map[string]runtime.DictEntry, key string, value runtime.Value) {
 	keyValue := runtime.String{Value: key}
-	entries[dictKey(keyValue)] = runtime.DictEntry{Key: keyValue, Value: value}
+	entries[native.DictKey(keyValue)] = runtime.DictEntry{Key: keyValue, Value: value}
 }
 
 // putDictV mutates a Dict through its accessor, so it works for both
 // literal map-state dicts and inline-store dicts.
 func putDictV(d runtime.Dict, key string, value runtime.Value) {
 	keyValue := runtime.String{Value: key}
-	d.PutEntry(dictKey(keyValue), runtime.DictEntry{Key: keyValue, Value: value})
+	d.PutEntry(native.DictKey(keyValue), runtime.DictEntry{Key: keyValue, Value: value})
 }
 
 func fieldsFromDict(d runtime.Dict) map[string]runtime.Value {
@@ -4469,7 +4587,7 @@ func jsonToValue(value any) (runtime.Value, error) {
 				return nil, err
 			}
 			keyValue := runtime.String{Value: key}
-			entries[dictKey(keyValue)] = runtime.DictEntry{Key: keyValue, Value: converted}
+			entries[native.DictKey(keyValue)] = runtime.DictEntry{Key: keyValue, Value: converted}
 		}
 		return runtime.DictFromEntries(entries, nil), nil
 	default:
@@ -4596,7 +4714,7 @@ func nativeToValue(value any) (runtime.Value, error) {
 				return nil, err
 			}
 			keyValue := runtime.String{Value: key}
-			entries[dictKey(keyValue)] = runtime.DictEntry{Key: keyValue, Value: converted}
+			entries[native.DictKey(keyValue)] = runtime.DictEntry{Key: keyValue, Value: converted}
 		}
 		return runtime.DictFromEntries(entries, nil), nil
 	case map[any]any:
@@ -4611,7 +4729,7 @@ func nativeToValue(value any) (runtime.Value, error) {
 				return nil, err
 			}
 			keyValue := runtime.String{Value: keyText}
-			entries[dictKey(keyValue)] = runtime.DictEntry{Key: keyValue, Value: converted}
+			entries[native.DictKey(keyValue)] = runtime.DictEntry{Key: keyValue, Value: converted}
 		}
 		return runtime.DictFromEntries(entries, nil), nil
 	case map[string]map[string]any:
@@ -4622,7 +4740,7 @@ func nativeToValue(value any) (runtime.Value, error) {
 				return nil, err
 			}
 			keyValue := runtime.String{Value: key}
-			entries[dictKey(keyValue)] = runtime.DictEntry{Key: keyValue, Value: converted}
+			entries[native.DictKey(keyValue)] = runtime.DictEntry{Key: keyValue, Value: converted}
 		}
 		return runtime.DictFromEntries(entries, nil), nil
 	default:
@@ -4782,7 +4900,7 @@ func (e *Evaluator) evalMethodCallExpression(receiver runtime.Value, name string
 		if function, ok := e.builtins[canonical][name]; ok {
 			return e.callNativeModuleFunction(function, call, env, canonical, name)
 		}
-		return nil, fmt.Errorf("module %s has no export %s", module.Name, name)
+		return nil, fmt.Errorf("module %s has no export %s%s", module.Name, name, e.shadowNote(canonical))
 	}
 	if class, ok := receiver.(*runtime.Class); ok {
 		methods := lookupStaticMethodOverloads(class, name)
@@ -5271,7 +5389,9 @@ func (e *Evaluator) assignIndex(expr *ast.IndexExpression, evalValue func() (run
 		if len(runtime.CollectionElementTypes(value)) > 0 && !collectionWriteMatches(value, 0, newValue) {
 			return thrownError{value: runtime.Error{Class: "TypeError", Message: fmt.Sprintf("cannot assign %s to list<%s>", runtime.ElementValueName(newValue, runtime.CollectionElementTypes(value)[0]), runtime.ElementTagFor(newValue, runtime.CollectionElementTypes(value)[0]))}}
 		}
+		locked := e.lockProgramWrite()
 		value.Elements[i] = newValue
+		runtime.UnlockProgramWrite(locked)
 		return nil
 	case runtime.Dict:
 		if value.Frozen {
@@ -5280,7 +5400,13 @@ func (e *Evaluator) assignIndex(expr *ast.IndexExpression, evalValue func() (run
 		if err := checkDictWriteTags(value, index, newValue); err != nil {
 			return err
 		}
-		value.PutEntry(dictKey(index), runtime.DictEntry{Key: index, Value: newValue})
+		k, err := native.DictKeyChecked(index)
+		if err != nil {
+			return err
+		}
+		locked := e.lockProgramWrite()
+		value.PutEntry(k, runtime.DictEntry{Key: index, Value: newValue})
+		runtime.UnlockProgramWrite(locked)
 		return nil
 	case *runtime.Instance:
 		if method, ok := lookupMethodFor(value.Class, "__setIndex", []runtime.Value{index, newValue}); ok {
@@ -5324,7 +5450,9 @@ func (e *Evaluator) assignSelector(expr *ast.SelectorExpression, evalValue func(
 			if err := checkFieldWrite(instance, expr.Name.Value, newValue); err != nil {
 				return nil, err
 			}
+			locked := e.lockProgramWrite()
 			instance.SetField(expr.Name.Value, newValue)
+			runtime.UnlockProgramWrite(locked)
 			return newValue, nil
 		}
 		if method, ok := lookupMethod(instance.Class, "__set"); ok {
@@ -5465,11 +5593,14 @@ func (e *Evaluator) evalRangeLike(call *ast.CallExpression, env *runtime.Environ
 // flow through this path gain a fresh tag; already-tagged ones are
 // rebound to the new annotation.
 // checkTypedVariable validates a value bound to a typed variable, tagging declared collections.
-func (e *Evaluator) checkTypedVariable(expected *ast.TypeRef, value runtime.Value) (runtime.Value, error) {
+func (e *Evaluator) checkTypedVariable(expected *ast.TypeRef, value runtime.Value, env *runtime.Environment) (runtime.Value, error) {
 	if expected == nil {
 		return value, nil
 	}
 	typeParams := e.declarationTypeParams()
+	if bound := e.boundDeclaredCollection(expected, env, typeParams); bound != nil {
+		return e.checkBoundTypedVariable(expected, bound, value)
+	}
 	if !isCollectionTypeRef(expected) && expected.Operator == "" {
 		if expected.Operator == "" && expected.Name == "any" {
 			return value, nil
@@ -5477,7 +5608,8 @@ func (e *Evaluator) checkTypedVariable(expected *ast.TypeRef, value runtime.Valu
 		if runtime.TypeRefUsesTypeParameter(expected, typeParams) || matchValueToTypeRef(typeParams, value, expected) {
 			return value, nil
 		}
-		return nil, runtime.ClassifiedError{Class: "TypeError", Message: fmt.Sprintf("type error: cannot assign %s to %s", descriptiveTypeName(value), expected.String())}
+		declared, got := qualifyMismatch(expected, expected.String(), value, descriptiveTypeName(value))
+		return nil, runtime.ClassifiedError{Class: "TypeError", Message: fmt.Sprintf("type error: cannot assign %s to %s", got[0], declared)}
 	}
 	if !runtime.TypeRefUsesTypeParameter(expected, typeParams) {
 		if matched, handled := runtime.CheckCollectionType(value, expected, func(value runtime.Value, ref *ast.TypeRef) bool {
@@ -5492,12 +5624,42 @@ func (e *Evaluator) checkTypedVariable(expected *ast.TypeRef, value runtime.Valu
 		if suffix != "" {
 			gotName = value.TypeName()
 		}
-		return nil, runtime.ClassifiedError{Class: "TypeError", Message: fmt.Sprintf("type error: cannot assign %s to %s%s", gotName, expected.String(), suffix)}
+		declared, got := qualifyMismatch(expected, expected.String(), value, gotName, suffix)
+		return nil, runtime.ClassifiedError{Class: "TypeError", Message: fmt.Sprintf("type error: cannot assign %s to %s%s", got[0], declared, got[1])}
 	}
 	if runtime.TypeRefUsesTypeParameter(expected, typeParams) {
 		return value, nil
 	}
 	return tagCollectionWithTypeRef(value, expected), nil
+}
+
+// boundDeclaredCollection spells a declared collection type mentioning type parameters with the bindings in scope.
+func (e *Evaluator) boundDeclaredCollection(expected *ast.TypeRef, env *runtime.Environment, typeParams map[string]bool) *ast.TypeRef {
+	if env == nil || !isCollectionTypeRef(expected) || !runtime.TypeRefUsesTypeParameter(expected, typeParams) {
+		return nil
+	}
+	bound := e.resolveTypeRef(substituteEnvBindings(expected, env), env)
+	if runtime.TypeRefUsesTypeParameter(bound, typeParams) || !isCollectionTypeRef(bound) {
+		return nil
+	}
+	return bound
+}
+
+// checkBoundTypedVariable checks and tags a collection against its declared type with the type parameters bound.
+func (e *Evaluator) checkBoundTypedVariable(expected, bound *ast.TypeRef, value runtime.Value) (runtime.Value, error) {
+	matched, handled := runtime.CheckCollectionType(value, bound, func(value runtime.Value, ref *ast.TypeRef) bool {
+		return matchValueToTypeRef(nil, value, ref)
+	})
+	if !handled || matched {
+		return value, nil
+	}
+	suffix := collectionMismatchSuffix(value, bound)
+	gotName := descriptiveTypeName(value)
+	if suffix != "" {
+		gotName = value.TypeName()
+	}
+	declared, got := qualifyMismatch(bound, runtime.BoundTypeDisplay(expected.String(), typealias.Qualified(bound).String()), value, gotName, suffix)
+	return nil, runtime.ClassifiedError{Class: "TypeError", Message: fmt.Sprintf("type error: cannot assign %s to %s%s", got[0], declared, got[1])}
 }
 
 // parameterDeclaredType is nil for variadic parameters, whose binding holds the packed list.
@@ -6305,6 +6467,11 @@ func parameterMismatchError(fn runtime.Function, param ast.Parameter, arg runtim
 			}
 		}
 	}
+	if expected != nil {
+		var got []string
+		paramTypeName, got = qualifyMismatch(expected, paramTypeName, arg, gotName, suffix)
+		gotName, suffix = got[0], got[1]
+	}
 	return runtime.ClassifiedError{Class: "TypeError", Message: fmt.Sprintf("%s expects %s for parameter '%s', got %s%s", name, paramTypeName, param.Name.Value, gotName, suffix)}
 }
 
@@ -6618,6 +6785,9 @@ func (e *Evaluator) applyEnumMethod(fn runtime.Function, args []runtime.Value, r
 }
 
 func (e *Evaluator) applyFunctionWithThisSync(fn runtime.Function, args []runtime.Value, this *runtime.Instance) (runtime.Value, error) {
+	if e.isolation != nil {
+		fn = e.isolation.adopt(fn)
+	}
 	if fn.OwnerClass != nil && runtime.MethodPatchesActive() {
 		if replacement, receiver, ok := e.methodPatchFor(fn, this); ok {
 			return e.callValue(replacement, append([]runtime.Value{receiver}, args...))
@@ -6856,7 +7026,8 @@ func (e *Evaluator) applyFunctionWithThisSync(fn runtime.Function, args []runtim
 			name = owner + "." + fn.Name
 		}
 		expected, _ := runtime.SubstituteTypeBindings(fn.ReturnType, functionCheckBindings(fn, this), boundTypeRefOrNil)
-		return nil, thrownError{value: e.withTrace(runtime.Error{Class: "TypeError", Message: fmt.Sprintf("%s expects %s return, got %s", name, expected.String(), descriptiveTypeName(result))})}
+		declared, got := qualifyMismatch(expected, expected.String(), result, descriptiveTypeName(result))
+		return nil, thrownError{value: e.withTrace(runtime.Error{Class: "TypeError", Message: fmt.Sprintf("%s expects %s return, got %s", name, declared, got[0])})}
 	}
 	if fn.ReturnType != nil && (isCollectionTypeRef(fn.ReturnType) || fn.ReturnType.Operator != "") {
 		e.bindCollection(result, fn.ReturnType, callEnv, functionTypeParameterSetOrNil(fn))
@@ -7056,7 +7227,9 @@ func (e *Evaluator) appendYield(value runtime.Value) (bool, error) {
 	index := len(e.yieldFrames) - 1
 	frame := e.yieldFrames[index]
 	if c := frame.check; c != nil && !matchValueToTypeRefWith(c.typeParams, c.bindings, value, c.elem) {
-		return false, runtime.ClassifiedError{Class: "TypeError", Message: fmt.Sprintf("%s expects %s yield, got %s", c.name, c.elem.String(), descriptiveTypeName(value))}
+		shown, display := boundMismatchType(c.elem, c.bindings)
+		declared, got := qualifyMismatch(shown, display, value, descriptiveTypeName(value))
+		return false, runtime.ClassifiedError{Class: "TypeError", Message: fmt.Sprintf("%s expects %s yield, got %s", c.name, declared, got[0])}
 	}
 	if c := frame.check; c != nil && len(e.callStack) > 0 {
 		e.bindCollection(value, c.elem, e.callStack[len(e.callStack)-1].env, c.typeParams)
@@ -7458,7 +7631,7 @@ func (e *Evaluator) evalContains(needle, container runtime.Value) (runtime.Value
 		_, ok := native.LookupDictEntry(c, needle)
 		return runtime.Bool{Value: ok}, nil
 	case runtime.Set:
-		_, ok := c.Elements[dictKey(needle)]
+		_, ok := c.Elements[native.DictKey(needle)]
 		return runtime.Bool{Value: ok}, nil
 	case runtime.String:
 		s, ok := needle.(runtime.String)
@@ -7611,21 +7784,21 @@ func operatorMethodName(operator string) (string, bool) {
 
 func (e *Evaluator) valuesEqual(left runtime.Value, right runtime.Value) (bool, error) {
 	var guard runtime.EqualityGuard
-	return e.valuesEqualIn(left, right, &guard)
+	return e.valuesEqualIn(left, right, &guard, 0)
 }
 
-func (e *Evaluator) valuesEqualIn(left runtime.Value, right runtime.Value, guard *runtime.EqualityGuard) (bool, error) {
+func (e *Evaluator) valuesEqualIn(left runtime.Value, right runtime.Value, guard *runtime.EqualityGuard, depth int) (bool, error) {
 	// Equality with null never consults __eq: a user dunder typed for its own class must not receive null.
 	if leftNull, rightNull := runtime.IsNull(left), runtime.IsNull(right); leftNull || rightNull {
 		return leftNull && rightNull, nil
 	}
 	if ev, ok := left.(runtime.EnumVariant); ok {
 		rv, ok := right.(runtime.EnumVariant)
-		if !ok || ev.Enum != rv.Enum || ev.Variant != rv.Variant || len(ev.Fields) != len(rv.Fields) {
+		if !ok || !runtime.SameEnumDef(ev.Enum, rv.Enum) || ev.Variant != rv.Variant || len(ev.Fields) != len(rv.Fields) {
 			return false, nil
 		}
 		for i, f := range ev.Fields {
-			eq, err := e.valuesEqualIn(f, rv.Fields[i], guard)
+			eq, err := e.valuesEqualIn(f, rv.Fields[i], guard, depth+1)
 			if !eq || err != nil {
 				return eq, err
 			}
@@ -7648,14 +7821,12 @@ func (e *Evaluator) valuesEqualIn(left runtime.Value, right runtime.Value, guard
 			return true, nil
 		}
 		other, ok := right.(*runtime.Instance)
-		if !ok || other.Class != instance.Class {
+		if !ok || !runtime.SameClassDecl(other.Class, instance.Class) {
 			return false, nil
 		}
-		key, seen := guard.Enter(instance, other)
-		if seen {
+		if guard.Seen(instance, other, depth) {
 			return true, nil
 		}
-		defer guard.Leave(key)
 		if len(instance.Fields) != len(other.Fields) {
 			return false, nil
 		}
@@ -7664,7 +7835,7 @@ func (e *Evaluator) valuesEqualIn(left runtime.Value, right runtime.Value, guard
 			if !ok {
 				return false, nil
 			}
-			equal, err := e.valuesEqualIn(leftField, rightField, guard)
+			equal, err := e.valuesEqualIn(leftField, rightField, guard, depth+1)
 			if err != nil {
 				return false, err
 			}
@@ -7680,11 +7851,9 @@ func (e *Evaluator) valuesEqualIn(left runtime.Value, right runtime.Value, guard
 	}
 	switch left.(type) {
 	case *runtime.List, runtime.Dict, runtime.Set:
-		key, seen := guard.Enter(left, right)
-		if seen {
+		if guard.Seen(left, right, depth) {
 			return true, nil
 		}
-		defer guard.Leave(key)
 	}
 	switch leftValue := left.(type) {
 	case *runtime.List:
@@ -7693,7 +7862,7 @@ func (e *Evaluator) valuesEqualIn(left runtime.Value, right runtime.Value, guard
 			return false, nil
 		}
 		for i, element := range leftValue.Elements {
-			equal, err := e.valuesEqualIn(element, rightValue.Elements[i], guard)
+			equal, err := e.valuesEqualIn(element, rightValue.Elements[i], guard, depth+1)
 			if err != nil || !equal {
 				return equal, err
 			}
@@ -7712,12 +7881,12 @@ func (e *Evaluator) valuesEqualIn(left runtime.Value, right runtime.Value, guard
 				equal = false
 				return false
 			}
-			keyEq, err := e.valuesEqualIn(entry.Key, other.Key, guard)
+			keyEq, err := e.valuesEqualIn(entry.Key, other.Key, guard, depth+1)
 			if err != nil {
 				iterErr, equal = err, false
 				return false
 			}
-			valEq, err := e.valuesEqualIn(entry.Value, other.Value, guard)
+			valEq, err := e.valuesEqualIn(entry.Value, other.Value, guard, depth+1)
 			if err != nil {
 				iterErr, equal = err, false
 				return false
@@ -7739,7 +7908,7 @@ func (e *Evaluator) valuesEqualIn(left runtime.Value, right runtime.Value, guard
 			if !ok {
 				return false, nil
 			}
-			equal, err := e.valuesEqualIn(entry.Value, other.Value, guard)
+			equal, err := e.valuesEqualIn(entry.Value, other.Value, guard, depth+1)
 			if err != nil || !equal {
 				return equal, err
 			}
@@ -8260,83 +8429,6 @@ func isComparison(operator string) bool {
 	return operator == "<" || operator == "<=" || operator == ">" || operator == ">="
 }
 
-func dictKey(value runtime.Value) string {
-	switch value := value.(type) {
-	case runtime.Null:
-		return "n"
-	case runtime.Bool:
-		if value.Value {
-			return "b1"
-		}
-		return "b0"
-	case runtime.SmallInt:
-		return "i" + strconv.FormatInt(value.Value, 10)
-	case runtime.Int:
-		return "i" + value.Value.String()
-	case runtime.Decimal:
-		return "d" + value.Value.RatString()
-	case runtime.Float:
-		floatValue := value.Value
-		if floatValue == 0 {
-			floatValue = 0
-		}
-		return "f" + strconv.FormatFloat(floatValue, 'g', -1, 64)
-	case runtime.String:
-		// Single-byte type prefix; matches native.DictKey so dicts
-		// look up identically whether built by VM or evaluator.
-		return "s" + value.Value
-	case runtime.Bytes:
-		return "y" + hex.EncodeToString(value.Value)
-	case *runtime.List:
-		parts := make([]string, 0, len(value.Elements))
-		for _, element := range value.Elements {
-			parts = append(parts, dictKey(element))
-		}
-		return "L[" + strings.Join(parts, ",") + "]"
-	case runtime.Set:
-		parts := make([]string, 0, len(value.Elements))
-		for key := range value.Elements {
-			parts = append(parts, key)
-		}
-		sort.Strings(parts)
-		return "S{" + strings.Join(parts, ",") + "}"
-	case runtime.Dict:
-		type kv struct{ k, v string }
-		pairs := make([]kv, 0, value.Len())
-		value.ForEachEntry(func(k string, entry runtime.DictEntry) bool {
-			pairs = append(pairs, kv{k, dictKey(entry.Value)})
-			return true
-		})
-		sort.Slice(pairs, func(i, j int) bool { return pairs[i].k < pairs[j].k })
-		parts := make([]string, len(pairs))
-		for i, p := range pairs {
-			parts[i] = p.k + "=" + p.v
-		}
-		return "D{" + strings.Join(parts, ",") + "}"
-	case runtime.Range:
-		return "r" + value.Start.String() + ":" + value.End.String() + ":" + value.Step.String() + ":" + strconv.FormatBool(value.Exclusive)
-	case runtime.BytecodeClass:
-		return fmt.Sprintf("bytecode-class:%s:%s:%d", value.Module, value.Name, value.Index)
-	case runtime.NativeObject:
-		return fmt.Sprintf("native:%s:%d", value.Kind, value.ID)
-	case runtime.Error:
-		return "error:" + strconv.Quote(value.Class) + ":" + strconv.Quote(value.Message)
-	case runtime.Type:
-		return "type:" + strconv.Quote(value.Name)
-	case *runtime.Module:
-		return fmt.Sprintf("module:%p", value)
-	case *runtime.Class:
-		return fmt.Sprintf("class:%p", value)
-	case *runtime.Interface:
-		return fmt.Sprintf("interface:%p", value)
-	case *runtime.Instance, runtime.BoundClass, runtime.BytecodeFunction, runtime.BytecodeClosure, runtime.Function, runtime.OverloadedFunction, runtime.DecoratorTarget:
-		// Delegate so a frozen instance, bound class or function keys identically to the VM.
-		return native.DictKey(value)
-	default:
-		return fmt.Sprintf("%T:%p", value, &value)
-	}
-}
-
 func cloneSetEntries(elements map[string]runtime.SetEntry) map[string]runtime.SetEntry {
 	out := make(map[string]runtime.SetEntry, len(elements))
 	for key, entry := range elements {
@@ -8447,60 +8539,181 @@ func (e *Evaluator) instanceofTarget(left runtime.Value, typeName string, env *r
 	if result, decided := instanceofDecided(left, &typeName); decided {
 		return result, nil
 	}
-	fromTypeParam := false
-	if bound, ok := env.GetTypeBinding(typeName); ok {
-		typeName = bound
-		fromTypeParam = true
-	} else if base, args, isGeneric := splitGenericTypeName(typeName); isGeneric {
-		// Resolve type-param names in the argument list so `x instanceof Box<T>` works in a generic frame.
-		resolvedAny := false
-		if ref, ok := parsedBoundTypeRef(base); ok {
-			if canonical := e.resolveTypeRef(ref, env).CanonicalName; canonical != "" && !strings.EqualFold(simpleTypeName(canonical), simpleTypeName(base)) {
-				base, resolvedAny = canonical, true
-			}
+	if bound, ok := env.GetTypeBinding(typeName); ok && bound != "" {
+		if matched, handled := runtime.InstanceofBinding(left, bound); handled {
+			return runtime.Bool{Value: matched}, nil
 		}
-		for i, a := range args {
-			if b, ok2 := env.GetTypeBinding(strings.TrimSpace(a)); ok2 {
-				args[i] = b
-				resolvedAny = true
-			}
-		}
-		for i, arg := range args {
-			if ref, ok := parsedBoundTypeRef(arg); ok {
-				qualified := typealias.Qualified(e.resolveTypeRef(ref, env)).String()
-				resolvedAny = resolvedAny || qualified != arg
-				args[i] = qualified
-			}
-		}
-		if resolvedAny {
-			typeName = base + "<" + strings.Join(args, ",") + ">"
-		}
+		return runtime.Bool{Value: e.instanceofCanonical(left, bound)}, nil
 	}
-	if !fromTypeParam && strings.ContainsAny(typeName, "<|&[") {
+	if strings.ContainsAny(typeName, "<|&[") {
 		if ref, ok := parsedBoundTypeRef(typeName); ok {
-			typeName = typealias.Expand(ref, env.GetTypeBinding).String()
+			bindings := map[string]string{}
+			collectEnvBindings(ref, env, bindings)
+			if len(bindings) > 0 {
+				canonical := typealias.Qualified(e.resolveTypeRef(substituteEnvBindings(ref, env), env)).String()
+				return runtime.Bool{Value: e.instanceofCanonical(left, canonical)}, nil
+			}
+		}
+		if matched, handled := e.nominalCollectionInstanceof(left, typeName, env); handled {
+			return runtime.Bool{Value: matched}, nil
+		}
+		if base, args, isGeneric := splitGenericTypeName(typeName); isGeneric {
+			resolvedAny := false
+			if ref, ok := parsedBoundTypeRef(base); ok {
+				if canonical := e.resolveTypeRef(ref, env).CanonicalName; canonical != "" && !strings.EqualFold(simpleTypeName(canonical), simpleTypeName(base)) {
+					base, resolvedAny = canonical, true
+				}
+			}
+			for i, arg := range args {
+				if ref, ok := parsedBoundTypeRef(arg); ok {
+					qualified := typealias.Qualified(e.resolveTypeRef(ref, env)).String()
+					resolvedAny = resolvedAny || qualified != arg
+					args[i] = qualified
+				}
+			}
+			if resolvedAny {
+				typeName = base + "<" + strings.Join(args, ",") + ">"
+			}
 		}
 	}
-	if !fromTypeParam {
-		if unbound, ok := e.unboundClassTypeParamTarget(typeName, env); ok {
-			switch unbound {
-			case "any":
-				return runtime.Bool{Value: !runtime.IsNull(left)}, nil
-			case "?any":
-				return runtime.Bool{Value: true}, nil
-			}
-			typeName = unbound
+	if unbound, ok := e.unboundClassTypeParamTarget(typeName, env); ok {
+		switch unbound {
+		case "any":
+			return runtime.Bool{Value: !runtime.IsNull(left)}, nil
+		case "?any":
+			return runtime.Bool{Value: true}, nil
 		}
+		typeName = unbound
 	}
 	if result, decided := instanceofDecided(left, &typeName); decided {
 		return result, nil
 	}
 	typeName = runtime.ExpandListAliasTypeName(typeName)
-	// `instanceof T` (bound type param) stays name-based to match the VM, which resolves T on the legacy path.
-	if !fromTypeParam {
-		if result, handled := e.instanceofExact(left, typeName, env); handled {
-			return runtime.Bool{Value: result}, nil
-		}
+	if result, handled := e.instanceofExact(left, typeName, env); handled {
+		return runtime.Bool{Value: result}, nil
 	}
 	return runtime.Bool{Value: e.valueMatchesType(left, typeName)}, nil
+}
+
+// nominalCollectionInstanceof decides a target holding a collection of class elements by module identity, arm by arm through a union or intersection.
+func (e *Evaluator) nominalCollectionInstanceof(value runtime.Value, typeName string, env *runtime.Environment) (bool, bool) {
+	ref, ok := parsedBoundTypeRef(typeName)
+	if !ok {
+		return false, false
+	}
+	if ref.Operator != "" && !ref.Nullable {
+		arms, union := splitTopLevelUnion(typeName)
+		if !union {
+			if arms, ok = runtime.SplitTopLevelIntersection(typeName); !ok {
+				return false, false
+			}
+		}
+		if !slices.ContainsFunc(arms, func(arm string) bool {
+			armRef, ok := parsedBoundTypeRef(arm)
+			return ok && runtime.NominalCollectionTarget(armRef)
+		}) {
+			return false, false
+		}
+		for _, arm := range arms {
+			result, err := e.instanceofTarget(value, arm, env)
+			if err != nil {
+				return false, false
+			}
+			if matched, _ := result.(runtime.Bool); matched.Value == union {
+				return union, true
+			}
+		}
+		return !union, true
+	}
+	if !runtime.NominalCollectionTarget(ref) {
+		return false, false
+	}
+	pinned, ok := runtime.PinNominalLeaves(ref, func(name string) (string, bool) {
+		canonical := e.resolveTypeRef(&ast.TypeRef{Name: name}, env).CanonicalName
+		return canonical, canonical != ""
+	})
+	if !ok {
+		return false, false
+	}
+	return runtime.CollectionInstanceof(value, pinned), true
+}
+
+// instanceofCanonical decides instanceof against a target spelled with bound type arguments, reading each class name module-canonically as the VM does.
+func (e *Evaluator) instanceofCanonical(value runtime.Value, target string) bool {
+	target, result, decided := runtime.InstanceofNullable(value, target)
+	if decided {
+		return result
+	}
+	target = runtime.ExpandListAliasTypeName(target)
+	if arms, ok := splitTopLevelUnion(target); ok {
+		for _, arm := range arms {
+			if e.instanceofCanonical(value, arm) {
+				return true
+			}
+		}
+		return false
+	}
+	if members, ok := runtime.SplitTopLevelIntersection(target); ok {
+		for _, member := range members {
+			if !e.instanceofCanonical(value, member) {
+				return false
+			}
+		}
+		return true
+	}
+	if matched, handled := runtime.InstanceofBinding(value, target); handled {
+		return matched
+	}
+	if ref, ok := parsedBoundTypeRef(target); ok && runtime.NominalCollectionTarget(ref) {
+		return runtime.CollectionInstanceof(value, runtime.CanonicalBindingRef(ref))
+	}
+	base, args, isGeneric := splitGenericTypeName(target)
+	if !isGeneric || len(runtime.CollectionElementTypes(value)) >= len(args) || !slices.ContainsFunc(args, canonicalNominalArg) {
+		return e.valueMatchesType(value, target)
+	}
+	element := func(v runtime.Value, want string) bool {
+		if canonicalNominalArg(want) {
+			return e.instanceofCanonical(v, want)
+		}
+		return valueMatchesTarget(v, want)
+	}
+	switch v := value.(type) {
+	case *runtime.List:
+		if base != "list" || len(args) != 1 {
+			return false
+		}
+		for _, elem := range v.Elements {
+			if !element(elem, args[0]) {
+				return false
+			}
+		}
+		return true
+	case runtime.Set:
+		if base != "set" || len(args) != 1 {
+			return false
+		}
+		for _, entry := range v.Elements {
+			if !element(entry.Value, args[0]) {
+				return false
+			}
+		}
+		return true
+	case runtime.Dict:
+		if base != "dict" || len(args) != 2 {
+			return false
+		}
+		matched := true
+		v.ForEachEntry(func(_ string, entry runtime.DictEntry) bool {
+			matched = element(entry.Key, args[0]) && element(entry.Value, args[1])
+			return matched
+		})
+		return matched
+	}
+	return e.valueMatchesType(value, target)
+}
+
+// canonicalNominalArg reports a type argument naming a class, or a parameterized type, which instanceofCanonical decides itself.
+func canonicalNominalArg(arg string) bool {
+	arg = strings.TrimPrefix(strings.TrimSpace(arg), "?")
+	return strings.Contains(arg, "<") || (arg != "" && !runtime.IsBuiltinTypeName(arg) && !strings.ContainsAny(arg, "|&["))
 }

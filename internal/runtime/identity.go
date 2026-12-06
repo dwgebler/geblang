@@ -197,7 +197,7 @@ func enumVariantsIdentical(l, r EnumVariant) bool {
 	if l.Variant != r.Variant || len(l.Fields) != len(r.Fields) || l.Enum == nil || r.Enum == nil {
 		return false
 	}
-	if l.Enum != r.Enum && (l.Enum.Name != r.Enum.Name || l.Enum.Module != r.Enum.Module) {
+	if !SameEnumDef(l.Enum, r.Enum) {
 		return false
 	}
 	for i := range l.Fields {

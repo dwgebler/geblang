@@ -422,6 +422,14 @@ func (vm *VM) OverloadSignatures(className, name string, static bool) []string {
 			keys = append(keys, key)
 		}
 	}
+	if fn, overloads, found := vm.lookupInterfaceFallbackOverloads(className, strings.ToLower(name)); found && len(keys) == 0 && !static && vm.moduleLoader != nil {
+		for _, index := range overloads {
+			if info, err := vm.moduleLoader.ModuleFunctionInfo(fn.Module, index); err == nil {
+				keys = append(keys, overloadSignatureKey([]FunctionInfo{info}, 0))
+			}
+		}
+		return keys
+	}
 	if module, parent, boundary := vm.crossModuleBoundary(classInfo); boundary {
 		if lister, ok := vm.moduleLoader.(overloadSignatureLister); ok {
 			for _, key := range lister.MethodOverloadSignatures(module, parent, name, static) {

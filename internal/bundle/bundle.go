@@ -38,9 +38,7 @@ type Manifest struct {
 	Name       string `json:"name,omitempty"`
 	AppVersion string `json:"appVersion,omitempty"`
 	// EntryMainArgs: entry main takes args, so the launcher calls main(sys.args()).
-	EntryMainArgs bool `json:"entryMainArgs,omitempty"`
-	// EntryMainLine is main's declaration line, where the launcher places its call so traces point at it.
-	EntryMainLine int            `json:"entryMainLine,omitempty"`
+	EntryMainArgs bool           `json:"entryMainArgs,omitempty"`
 	Modules       []ModuleRecord `json:"modules"`
 	Resources     []string       `json:"resources,omitempty"`
 	Permissions   *Permissions   `json:"permissions,omitempty"`
@@ -208,15 +206,21 @@ func (b *Bundle) ExtractTo(dir string, cachePathFor func(sourcePath string, sour
 	if cachePathFor == nil {
 		return b.ExtractToSeeding(dir, nil)
 	}
-	return b.ExtractToSeeding(dir, func(_, sourcePath string, source, bytecode []byte) {
+	return b.ExtractToSeeding(dir, func(_, sourcePath string, source, bytecode []byte, entry bool) {
+		if entry {
+			return
+		}
 		cachePath := cachePathFor(sourcePath, source)
 		_ = os.MkdirAll(filepath.Dir(cachePath), 0o755)
 		_ = os.WriteFile(cachePath, bytecode, 0o644)
 	})
 }
 
-// ExtractToSeeding extracts like ExtractTo and hands seed each module's final source path, source and precompiled bytecode, plus the staging dir that becomes dir; it is not called when dir already exists.
-func (b *Bundle) ExtractToSeeding(dir string, seed func(stageDir, sourcePath string, source, bytecode []byte)) error {
+// EntryChunkSuffix names the entry module's chunk compiled as the program being run, beside its chunk compiled as an imported module.
+const EntryChunkSuffix = ".entry.gbc"
+
+// ExtractToSeeding extracts like ExtractTo and hands seed each module's final source path, source and precompiled bytecode, plus the staging dir that becomes dir; entry marks an EntryChunkSuffix chunk. It is not called when dir already exists.
+func (b *Bundle) ExtractToSeeding(dir string, seed func(stageDir, sourcePath string, source, bytecode []byte, entry bool)) error {
 	if _, err := os.Stat(dir); err == nil {
 		return nil // already extracted
 	}
@@ -271,12 +275,16 @@ func (b *Bundle) ExtractToSeeding(dir string, seed func(stageDir, sourcePath str
 
 	// Cache keys use the final dir path (where the source resolves at runtime), not the temp dir.
 	for gbcZipPath, bytecodeData := range bytecodeBytesMap {
+		entry := strings.HasSuffix(gbcZipPath, EntryChunkSuffix)
 		gbZipPath := strings.TrimSuffix(gbcZipPath, ".gbc") + ".gb"
+		if entry {
+			gbZipPath = strings.TrimSuffix(gbcZipPath, EntryChunkSuffix) + ".gb"
+		}
 		srcBytes, ok := sourceBytesMap[gbZipPath]
 		if !ok {
 			continue
 		}
-		seed(tmpDir, filepath.Join(dir, filepath.FromSlash(gbZipPath)), srcBytes, bytecodeData)
+		seed(tmpDir, filepath.Join(dir, filepath.FromSlash(gbZipPath)), srcBytes, bytecodeData, entry)
 	}
 
 	if err := os.Rename(tmpDir, dir); err != nil {

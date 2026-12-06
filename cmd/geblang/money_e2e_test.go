@@ -42,7 +42,7 @@ export func main(): int {
  io.println(count(n:2));
  io.println(count(n:3));
  let gather=Counter().gather;
- try { gather(rest:[3,4]); } catch (TypeError e) { io.println("invalid variadic"); }
+ any pair=[3,4]; try { gather(rest:pair); } catch (TypeError e) { io.println("invalid variadic"); }
  let bag=Bag();
  let collect=bag.collect;
  io.println(collect(values:3));

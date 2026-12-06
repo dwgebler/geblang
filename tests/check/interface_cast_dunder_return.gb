@@ -1,0 +1,10 @@
+/**
+ * @category Tests
+ * @summary geblang check MUST flag an interface cast dunder, default or
+ *          abstract, with the wrong declared return type.
+ */
+interface Named {
+    func __string(): int {
+        return 1;
+    }
+}

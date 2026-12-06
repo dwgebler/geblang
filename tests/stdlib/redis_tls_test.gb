@@ -1,0 +1,101 @@
+/**
+ * @title redis TLS connections
+ * @summary `redis.connect(address, {tls: ...})` dials over TLS. A self-signed
+ * HTTPS listener stands in for the server: once the handshake succeeds the
+ * client's PING reaches it encrypted and its plain-text 400 reply comes back,
+ * which proves the TLS channel without a Redis-speaking TLS server.
+ */
+import test;
+import http;
+import net;
+import async;
+import redis;
+
+func startTlsServer(): any {
+    return http.listen("127.0.0.1:0", func(dict<string, any> req): dict<string, any> {
+        return {"status": 200, "body": "ok"};
+    }, {"tls": {"selfSigned": true}});
+}
+
+class RedisTlsTest extends test.Test {
+    @tag("integration")
+    @test
+    func trustedCaCompletesHandshake(): void {
+        let server = startTlsServer();
+        defer http.close(server);
+        let c = redis.connect(http.serverAddr(server), {"tls": {"caCerts": http.serverCert(server)}});
+        let reply = c.command(["PING"]) as string;
+        c.close();
+        this.assertTrue(reply.contains("400"));
+    }
+
+    @tag("integration")
+    @test
+    func verifyFalseSkipsVerification(): void {
+        let server = startTlsServer();
+        defer http.close(server);
+        let c = redis.connect(http.serverAddr(server), {"tls": {"verify": false}});
+        let reply = c.command(["PING"]) as string;
+        c.close();
+        this.assertTrue(reply.contains("400"));
+    }
+
+    @tag("integration")
+    @test
+    func untrustedCertificateRaisesTlsError(): void {
+        let server = startTlsServer();
+        defer http.close(server);
+        string caught = "";
+        try {
+            redis.connect(http.serverAddr(server), {"tls": true});
+        } catch (TlsError e) {
+            caught = "TlsError";
+        }
+        this.assertEquals("TlsError", caught);
+    }
+
+    @tag("integration")
+    @test
+    func wrongServerNameRaisesTlsError(): void {
+        let server = startTlsServer();
+        defer http.close(server);
+        string caught = "";
+        try {
+            redis.connect(http.serverAddr(server), {"tls": {"caCerts": http.serverCert(server), "serverName": "redis.example.com"}});
+        } catch (TlsError e) {
+            caught = "TlsError";
+        }
+        this.assertEquals("TlsError", caught);
+    }
+
+    @tag("integration")
+    @test
+    func plainServerRejectsTlsClient(): void {
+        let listener = net.listenTcp("127.0.0.1:0");
+        let addr = net.localAddr(listener) as string;
+        let _ = async.run(func(): void {
+            let conn = net.accept(listener);
+            try { net.write(conn, "+PONG\r\n"); } catch { }
+            try { net.close(conn); } catch { }
+            net.closeListener(listener);
+        });
+        string caught = "";
+        try {
+            redis.connect(addr, {"tls": {"verify": false}});
+        } catch (TlsError e) {
+            caught = "TlsError";
+        }
+        this.assertEquals("TlsError", caught);
+    }
+
+    @test
+    func tlsOptionMustBeBoolOrDict(): void {
+        string message = "";
+        try {
+            redis.connect("127.0.0.1:1", {"tls": "yes"});
+        } catch (Error e) {
+            message = e.message;
+        }
+        this.assertTrue(message.contains("tls must be bool or dict"));
+    }
+}

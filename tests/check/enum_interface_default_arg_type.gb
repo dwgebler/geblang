@@ -1,0 +1,16 @@
+/**
+ * @category Tests
+ * @summary geblang check MUST flag a wrong-typed argument to an interface
+ *          default an enum inherits.
+ */
+interface Doer {
+    func typed(int v): string {
+        return "typed ${v}";
+    }
+}
+
+enum Mode implements Doer {
+    On;
+}
+
+Mode.On.typed("x");

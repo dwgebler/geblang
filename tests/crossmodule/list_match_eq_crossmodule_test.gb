@@ -1,0 +1,43 @@
+/**
+ * @title List set operations call __eq across modules
+ * @summary An imported class's __eq, inherited by a local subclass or
+ * supplied by an imported interface default, decides list matching.
+ */
+import test;
+import list_match_eq_donor as d;
+from list_match_eq_donor import Money, Keyed;
+
+class Pound extends Money {
+    func Pound(int cents) {
+        parent(cents, "gbp");
+    }
+}
+
+class Ticket implements Keyed {
+    int tid;
+
+    func Ticket(int tid) {
+        this.tid = tid;
+    }
+
+    func id(): int {
+        return this.tid;
+    }
+}
+
+class ListMatchEqCrossmoduleTest extends test.Test {
+    @test
+    func importedEqDecides(): void {
+        this.assertEquals(0, [d.Money(1, "a")].difference([Money(1, "b")]).length());
+        this.assertEquals(0, d.remaining([Money(2, "a")], [Money(2, "b")]).length());
+        this.assertEquals(0, [Pound(4)].difference([Pound(4)]).length());
+        this.assertEquals(2, [Pound(4), Pound(4), Pound(5)].frequencies().length());
+    }
+
+    @test
+    func importedInterfaceDefaultDecides(): void {
+        this.assertEquals(0, [Ticket(1)].difference([Ticket(1)]).length());
+        this.assertEquals(1, [d.Row(1, "x")].intersection([d.Row(1, "y")]).length());
+        this.assertEquals(1, [Ticket(1)].intersection([d.Row(1, "y")]).length());
+    }
+}

@@ -15,7 +15,7 @@ io.println(["1", 1, 1].frequencies());
 io.println(["1", "1", 1].mode());
 io.println([1, 2, 2, 3].difference([2]));
 `)
-	want := "[\"1\", \"x\"]\n[]\n[\"true\", \"null\"]\n[\"1.5\"]\n[]\n{1: 2, \"1\": 1}\n1\n[1, 3]\n"
+	want := "[\"1\", \"x\"]\n[]\n[\"true\", \"null\"]\n[\"1.5\"]\n[]\n{\"1\": 1, 1: 2}\n1\n[1, 3]\n"
 	if ev != want || vm != want {
 		t.Fatalf("evaluator %q, vm %q, want %q", ev, vm, want)
 	}

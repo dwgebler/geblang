@@ -1,0 +1,50 @@
+/**
+ * @title Type error names stay bare when unambiguous
+ * @summary TypeError messages write class and enum names as declared and
+ * add a module qualifier only when two modules declare the same name.
+ */
+import test;
+
+enum Color {
+    Red,
+    Green
+}
+
+class Crate {
+    int v;
+
+    func Crate(int v) {
+        this.v = v;
+    }
+}
+
+class Shelf {
+    Color color = Color.Red;
+}
+
+func anyValue(any v): any {
+    return v;
+}
+
+func colorOf(any v): Color {
+    return v;
+}
+
+class TypeErrorNamesTest extends test.Test {
+    func message(any action): string {
+        try {
+            action();
+        } catch (TypeError e) {
+            return e.message;
+        }
+        return "";
+    }
+
+    @test
+    func localNamesStayBare(): void {
+        this.assertEquals("colorOf expects Color return, got Crate", this.message(func(): void { colorOf(Crate(1)); }));
+        this.assertEquals("type error: cannot assign Color to Crate", this.message(func(): void { Crate c = anyValue(Color.Red); }));
+        this.assertEquals("type error: cannot assign list to list<Crate> (element at index 0 is Color)", this.message(func(): void { list<Crate> cs = [anyValue(Color.Green)]; }));
+        this.assertEquals("cannot assign Crate to Color field Shelf.color", this.message(func(): void { let s = Shelf(); s.color = anyValue(Crate(2)); }));
+    }
+}

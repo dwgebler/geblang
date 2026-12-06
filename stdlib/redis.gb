@@ -192,7 +192,11 @@ export class Client {
 
     func Client(string address, dict<string, any> opts = {}) {
         this.timeoutMs = timeoutOption(opts);
-        this.conn = net.connectTcp(address);
+        dict<string, any> dialOpts = {"timeoutMs": this.timeoutMs};
+        if (opts.contains("tls")) {
+            dialOpts["tls"] = opts["tls"];
+        }
+        this.conn = net.connectTcp(address, dialOpts);
         this.subscription = null;
         this.closed = false;
         let conn = this.conn;
@@ -615,7 +619,7 @@ export class Subscription {
     }
 }
 
-## Connects to a Redis server address and returns a Client. opts: timeoutMs (per-command I/O deadline, default 5000, 0 = none).
+## Connects to a Redis server address and returns a Client. opts: timeoutMs (connect and per-command I/O deadline, default 5000, 0 = none); tls (true, or a dict of verify, caCerts, caCertsOnly, clientCert, clientKey, serverName).
 export func connect(string address, dict<string, any> opts = {}): Client {
     return Client(address, opts);
 }

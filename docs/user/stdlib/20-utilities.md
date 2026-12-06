@@ -195,6 +195,41 @@ io.println(original.v);   # 1   (independent)
 graphs (self-referential lists and object cycles are handled). It works
 identically on the evaluator and the VM.
 
+An enum variant's payload values are copied too, so a list or object carried by
+`Shape.Circle(xs)` is independent in the copy.
+
+A class can finish its copies with a `__clone` hook, which runs on every
+copied object once the whole value is copied, children first; throwing from it
+refuses the copy. A copy of an object whose class has a destructor is destroyed
+like a constructed one. See
+[Copy Hook](../06-classes-interfaces.md#copy-hook-__clone).
+
+A copy of an instance of an error class is still an error of that class: it
+keeps its message and fields, matches `instanceof` and `catch` for its
+ancestors, and can be thrown.
+
+A method value in the copied graph, such as a field holding `counter.inc` or a
+dict entry holding `xs.push`, is bound to the copy of its receiver. Its receiver
+is part of what it reaches, so it is copied with the rest of the graph: when the
+receiver is also in the graph the method value and the copied object share the
+one copy, and a lone `clone.deep(counter.inc)` gets a private copy of `counter`:
+calling the copied value advances that private counter, never `counter` itself.
+A copied method value never changes the original. Two references to the same
+method value stay one value in the copy (`is` holds between them). `store.Store`
+snapshots bind method values the same way.
+
+A copied function or closure gets its own copy of the local variables it
+captured, while module variables stay shared: they belong to the module, not to
+the function value. Closures that captured the same variable still share one
+copy of it, so `clone.deep([f, g])` keeps them in step with each other but
+separate from the originals. Functions from imported modules behave the same.
+
+An `ndarray` is copied with its own storage, so `set` on the copy never reaches
+the original. Arrays that are views of one array and are copied together stay
+views of one copied array. A `dataframe.Expr` is copied together with its
+literal values. Data frames, series and other values that cannot be changed in
+place are shared, which is indistinguishable from a copy.
+
 A copied instance keeps the immutability of the original. The copy of an
 instance of an `@immutable` class (or a subclass of one, or an instance frozen
 with `freeze.shallow` / `freeze.deep`) is frozen too, and a set-once

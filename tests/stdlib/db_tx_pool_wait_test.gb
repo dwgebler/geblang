@@ -1,0 +1,104 @@
+/**
+ * @title Pool calls while a transaction holds every connection
+ * @summary A query or exec through the connection fails with RuntimeError,
+ * instead of waiting forever, when every connection the pool may open is held
+ * by the calling task's own open transactions. Waits that another task or a
+ * deadline can end still wait.
+ */
+import test;
+import io;
+import path;
+import db;
+import async;
+import time;
+
+class DbTxPoolWaitTest extends test.Test {
+    func failure(func body): string {
+        try {
+            body();
+        } catch (RuntimeError e) {
+            return e.message;
+        }
+        return "no error";
+    }
+
+    func stuck(string label): string {
+        return label + " would wait forever: the pool's only connection is held by an open transaction of this task (maxOpenConns 1); run it through the transaction, or commit or roll back first";
+    }
+
+    @test
+    func connectionCallsFailFast(): void {
+        let conn = db.connect("sqlite::memory:");
+        defer conn.close();
+        conn.exec("create table t (id integer)");
+        let tx = conn.begin();
+        tx.exec("insert into t values (1)");
+        this.assertEquals(this.stuck("db.Connection.exec"), this.failure(func(): void { conn.exec("insert into t values (2)"); }));
+        this.assertEquals(this.stuck("db.Connection.query"), this.failure(func(): void { conn.query("select id from t").all(); }));
+        this.assertEquals(this.stuck("db.Connection.queryOne"), this.failure(func(): void { conn.queryOne("select id from t"); }));
+        this.assertEquals(this.stuck("db.Connection.query"), this.failure(func(): void {
+            for (row in conn.query("select id from t")) {
+                this.fail("unexpected row");
+            }
+        }));
+        this.assertEquals(this.stuck("db.Connection.begin"), this.failure(func(): void { conn.begin(); }));
+        this.assertEquals(this.stuck("db.Connection.prepare"), this.failure(func(): void { conn.prepare("select id from t"); }));
+        this.assertThrowsOf(func(): void { conn.execWithTimeout(50, "insert into t values (3)"); }, "TimeoutError");
+        this.assertEquals({"n": 1}, tx.queryOne("select count(*) as n from t"));
+        tx.commit();
+        this.assertEquals({"n": 1}, conn.queryOne("select count(*) as n from t"));
+    }
+
+    @test
+    func aTasksOwnTransactionFailsFast(): void {
+        let conn = db.connect("sqlite::memory:");
+        defer conn.close();
+        let message = async.await(async.run(func(): string {
+            let mine = conn.begin();
+            let text = this.failure(func(): void { conn.queryOne("select 1 as one"); });
+            mine.rollback();
+            return text;
+        }));
+        this.assertEquals(this.stuck("db.Connection.queryOne"), message);
+    }
+
+    @test
+    func concurrentTasksStillWait(): void {
+        let conn = db.connect("sqlite::memory:");
+        defer conn.close();
+        conn.exec("create table t (id integer)");
+        let tx = conn.begin();
+        let waiter = async.run(func(): any { return conn.queryOne("select count(*) as n from t"); });
+        time.sleep(30);
+        tx.exec("insert into t values (1)");
+        tx.commit();
+        this.assertEquals({"n": 1}, async.await(waiter));
+        let holder = async.run(func(): string {
+            let inner = conn.begin();
+            time.sleep(60);
+            inner.commit();
+            return "committed";
+        });
+        time.sleep(20);
+        this.assertEquals({"one": 1}, conn.queryOne("select 1 as one"));
+        this.assertEquals("committed", async.await(holder));
+    }
+
+    @test
+    func fileBackedPoolsCountEveryHeldConnection(): void {
+        let dir = io.tempDir("geb-db-pool-wait-");
+        defer io.remove(dir);
+        let conn = db.connect({"driver": "sqlite", "path": path.join(dir, "pool.db"), "maxOpenConns": 1});
+        defer conn.close();
+        let tx = conn.begin();
+        this.assertEquals(this.stuck("db.Connection.exec"), this.failure(func(): void { conn.exec("create table t (id integer)"); }));
+        tx.rollback();
+        conn.configure({"maxOpenConns": 2});
+        let a = conn.begin();
+        this.assertEquals({"one": 1}, conn.queryOne("select 1 as one"));
+        let b = conn.begin();
+        this.assertEquals("db.Connection.queryOne would wait forever: all 2 pool connections are held by open transactions of this task (maxOpenConns 2); run it through the transaction, or commit or roll back first", this.failure(func(): void { conn.queryOne("select 1 as one"); }));
+        a.rollback();
+        b.rollback();
+    }
+}

@@ -849,6 +849,8 @@ var magicMethods = []struct {
 	// Serialisation.
 	{"__serialize", "json/yaml/toml.stringify override (returns plain value)"},
 	{"__deserialize", "json/yaml/toml.parse factory (static method)"},
+	// Copying.
+	{"__clone", "post-copy hook on each object clone.deep / deepCopy() copies: __clone(): void or __clone(ClassName original): void"},
 	// Type coercion.
 	{"__string", "implicit-string conversion (str / interpolation / `+`)"},
 	{"__int", "implicit-int conversion (cast-as / arithmetic)"},

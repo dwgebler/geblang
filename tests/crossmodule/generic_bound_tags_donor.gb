@@ -1,0 +1,35 @@
+module generic_bound_tags_donor;
+
+export class Q {
+    int v;
+
+    func Q(int v) {
+        this.v = v;
+    }
+}
+
+export class Holder<T> {
+    T item;
+
+    func Holder(T item) {
+        this.item = item;
+    }
+}
+
+export class SubHolder<T> extends Holder<T> {
+    func SubHolder(T item) {
+        parent(item);
+    }
+}
+
+export func wrapList<T>(T x): Holder<list<T>> {
+    return Holder<list<T>>([x]);
+}
+
+export func wrapDict<T>(T x): Holder<dict<string, T>> {
+    return Holder<dict<string, T>>({"a": x});
+}
+
+export func wrapSet<T>(T x): SubHolder<set<T>> {
+    return SubHolder<set<T>>({x});
+}

@@ -1,0 +1,69 @@
+module generic_nested_donor;
+
+export class Q {
+    int v;
+
+    func Q(int v) {
+        this.v = v;
+    }
+}
+
+export interface Source<T> {
+    func get(): T;
+}
+
+export class QSource implements Source<list<Q>> {
+    func get(): list<Q> {
+        return [Q(1)];
+    }
+}
+
+export class Holder<T> {
+    T item;
+
+    func Holder(T item) {
+        this.item = item;
+    }
+
+    func wrap<U>(U x): Holder<list<U>> {
+        return Holder<list<U>>([x]);
+    }
+
+    static func swrap<U>(U x): Holder<list<U>> {
+        return Holder<list<U>>([x]);
+    }
+}
+
+export class Box<T> {
+    T seed;
+    Holder<list<T>> held;
+
+    func Box(T seed, Holder<list<T>> held) {
+        this.seed = seed;
+        this.held = held;
+    }
+
+    func wrap(T x): Holder<list<T>> {
+        return Holder<list<T>>([x]);
+    }
+}
+
+export func wrapList<T>(T x): Holder<list<T>> {
+    return Holder<list<T>>([x]);
+}
+
+export func deep<T>(T x): list<Holder<dict<string, list<T>>>> {
+    return [Holder<dict<string, list<T>>>({"a": [x]})];
+}
+
+export func takes<T>(T x, Holder<list<T>> held): int {
+    return held.item.length();
+}
+
+export func fromSource<T>(T x, Source<list<T>> source): int {
+    return source.get().length();
+}
+
+export func gen<T>(T x): generator<Holder<list<T>>> {
+    yield Holder<list<T>>([x]);
+}

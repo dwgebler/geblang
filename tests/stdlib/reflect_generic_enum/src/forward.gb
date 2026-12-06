@@ -1,0 +1,18 @@
+module reflect_generic_enum.forward;
+import reflect;
+
+export func probe(): void {}
+
+let earlyClass = reflect.resolveClass(probe, "Later");
+let earlyQualified = reflect.resolveClass(probe, "reflect_generic_enum.forward.Later");
+let earlyEnum = reflect.resolveEnum(probe, "LateEnum");
+
+export func early(): list<any> {
+    return [earlyClass, earlyQualified, earlyEnum];
+}
+
+export class Later {}
+
+export enum LateEnum {
+    A
+}

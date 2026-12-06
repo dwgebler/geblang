@@ -573,7 +573,7 @@ io.println(sessions.load({"headers": {"Cookie": cookie}})["user"]);   # ada
 |--------|---------|
 | `file` | `directory` (required) |
 | `memory` | `maxSessions` (10000), `sweepIntervalSeconds` (60) |
-| `redis` | `client` (a client object) or `address` (connects with `redis.connect`), `prefix` (`"session:"`) |
+| `redis` | `client` (a client object) or `address` (connects with `redis.connect`), `prefix` (`"session:"`); with `address`, `tls` and `timeoutMs` are passed to `redis.connect` |
 | `database` | `connection` (a `db.Connection`, required), `table` (`"sessions"`), `install` (`false`; `true` creates the table) |
 | `cookie` | `keys` (required), `maxBytes` (4096) |
 

@@ -32,7 +32,7 @@ class ReflectedMethodErrorsTest extends test.Test {
     @test
     func boundMatchesTheMethodValue(): void {
         any bad = "no";
-        let value = Base().m;
+        any value = Base().m;
         let bound = reflect.method(Base(), "m");
         this.assertEquals(messageOf(() => value(1, bad)), messageOf(() => bound(1, bad)));
         this.assertEquals("Base.m expects int for parameter 'y', got string", messageOf(() => bound(1, bad)));

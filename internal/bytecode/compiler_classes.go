@@ -6,6 +6,7 @@ import (
 	"geblang/internal/native"
 	"geblang/internal/runtime"
 	"geblang/internal/token"
+	"slices"
 	"sort"
 	"strings"
 )
@@ -232,6 +233,7 @@ func (c *Compiler) compileClassStatement(stmt *ast.ClassStatement) error {
 	class.MethodDecorators = map[string][]runtime.DecoratorMetadata{}
 	class.StaticDecorators = map[string][]runtime.DecoratorMetadata{}
 	if stmt.Extends != nil {
+		class.ParentType = stmt.Extends.String()
 		extends := c.nominalTypeRef(stmt.Extends)
 		parentIndex, ok := c.classes[strings.ToLower(extends.Name)]
 		if ok {
@@ -525,9 +527,7 @@ func (c *Compiler) interfaceMembers(stmt *ast.ClassStatement) ([]ast.Statement, 
 			}
 		}
 	}
-	defaultOwner := map[string]*ast.InterfaceStatement{}
-	defaultMethod := map[string]*ast.FunctionStatement{}
-	var defaultOrder []string
+	defaults := astDefaultSet{}
 	fieldSource := map[string]string{}
 	fieldDecl := map[string]*ast.DeclarationStatement{}
 	for _, ifaceRef := range stmt.Implements {
@@ -536,24 +536,12 @@ func (c *Compiler) interfaceMembers(stmt *ast.ClassStatement) ([]ast.Statement, 
 			continue
 		}
 		for _, inherited := range c.inheritedInterfaceDefaults(iface, nil) {
-			def := inherited.method
-			key := strings.ToLower(def.Name.Value)
-			if declaredMethods[key] {
+			if declaredMethods[strings.ToLower(inherited.method.Name.Value)] {
 				continue
 			}
-			if prev, seen := defaultMethod[key]; seen && prev != def {
-				if c.interfaceASTExtends(defaultOwner[key], inherited.owner, nil) {
-					continue
-				}
-				if !c.interfaceASTExtends(inherited.owner, defaultOwner[key], nil) {
-					return nil, c.withStatementLocation(stmt, fmt.Errorf("class %s inherits multiple defaults for %s from %s and %s; class must override", stmt.Name.Value, def.Name.Value, defaultOwner[key].Name.Value, inherited.owner.Name.Value))
-				}
+			if conflict := c.addInheritedDefault(&defaults, inherited); conflict != nil {
+				return nil, c.withStatementLocation(stmt, fmt.Errorf("class %s inherits multiple defaults for %s from %s and %s; class must override", stmt.Name.Value, inherited.method.Name.Value, conflict.Name.Value, inherited.owner.Name.Value))
 			}
-			if _, seen := defaultMethod[key]; !seen {
-				defaultOrder = append(defaultOrder, key)
-			}
-			defaultOwner[key] = inherited.owner
-			defaultMethod[key] = def
 		}
 	}
 	members := append([]ast.Statement(nil), stmt.Members...)
@@ -596,11 +584,46 @@ func (c *Compiler) interfaceMembers(stmt *ast.ClassStatement) ([]ast.Statement, 
 			}
 		}
 	}
-	for _, key := range defaultOrder {
-		c.injectedDefaults[defaultMethod[key]] = defaultOwner[key]
-		members = append(members, defaultMethod[key])
+	for _, key := range defaults.order {
+		for _, def := range defaults.methods[key] {
+			c.injectedDefaults[def] = defaults.owner[key]
+			members = append(members, def)
+		}
 	}
 	return members, nil
+}
+
+// astDefaultSet holds, per lowercased method name, the overloads one interface supplies.
+type astDefaultSet struct {
+	order   []string
+	owner   map[string]*ast.InterfaceStatement
+	methods map[string][]*ast.FunctionStatement
+}
+
+// addInheritedDefault records inherited, keeping the most derived interface's overloads per name; it returns the owner of a conflicting unrelated set.
+func (c *Compiler) addInheritedDefault(set *astDefaultSet, inherited astInterfaceDefault) *ast.InterfaceStatement {
+	if set.owner == nil {
+		set.owner = map[string]*ast.InterfaceStatement{}
+		set.methods = map[string][]*ast.FunctionStatement{}
+	}
+	key := strings.ToLower(inherited.method.Name.Value)
+	prev, seen := set.owner[key]
+	if !seen {
+		set.order = append(set.order, key)
+	} else if prev != inherited.owner {
+		if c.interfaceASTExtends(prev, inherited.owner, nil) {
+			return nil
+		}
+		if !c.interfaceASTExtends(inherited.owner, prev, nil) {
+			return prev
+		}
+		set.methods[key] = nil
+	}
+	set.owner[key] = inherited.owner
+	if !slices.Contains(set.methods[key], inherited.method) {
+		set.methods[key] = append(set.methods[key], inherited.method)
+	}
+	return nil
 }
 
 type astInterfaceDefault struct {
@@ -702,13 +725,14 @@ func (c *Compiler) compileInterfaceStatement(stmt *ast.InterfaceStatement) error
 		iface.FieldTypes = append(iface.FieldTypes, typeStr)
 	}
 	if len(stmt.Defaults) > 0 {
-		iface.Defaults = make(map[string]int64, len(stmt.Defaults))
+		iface.Defaults = make(map[string][]int64, len(stmt.Defaults))
 		for _, def := range stmt.Defaults {
 			fnIndex, err := c.compileInterfaceDefault(stmt, def)
 			if err != nil {
 				return err
 			}
-			iface.Defaults[strings.ToLower(def.Name.Value)] = fnIndex
+			key := strings.ToLower(def.Name.Value)
+			iface.Defaults[key] = append(iface.Defaults[key], fnIndex)
 		}
 	}
 	c.chunk.Interfaces[index] = iface
@@ -1011,42 +1035,27 @@ func (c *Compiler) injectEnumInterfaceMethods(stmt *ast.EnumStatement) error {
 	for _, m := range stmt.Methods {
 		declared[strings.ToLower(m.Name.Value)] = true
 	}
-	defaultSource := map[string]*ast.InterfaceStatement{}
-	defaultSlot := map[string]int{}
-	var defaults []*ast.FunctionStatement
+	defaults := astDefaultSet{}
 	for _, ifaceRef := range stmt.Implements {
 		iface, ok := c.interfaceAST[strings.ToLower(c.nominalTypeRef(ifaceRef).Name)]
 		if !ok {
 			continue
 		}
 		for _, inherited := range c.inheritedInterfaceDefaults(iface, nil) {
-			def := inherited.method
-			key := strings.ToLower(def.Name.Value)
-			prev, seen := defaultSource[key]
-			if !seen && declared[key] {
+			if declared[strings.ToLower(inherited.method.Name.Value)] {
 				continue
 			}
-			if seen {
-				if prev == inherited.owner || c.interfaceASTExtends(prev, inherited.owner, nil) {
-					continue
-				}
-				if !c.interfaceASTExtends(inherited.owner, prev, nil) {
-					return c.withStatementLocation(stmt, fmt.Errorf("enum %s inherits multiple defaults for %s from %s and %s; enum must override", stmt.Name.Value, def.Name.Value, prev.Name.Value, inherited.owner.Name.Value))
-				}
-				defaultSource[key] = inherited.owner
-				defaults[defaultSlot[key]] = def
-				continue
+			if conflict := c.addInheritedDefault(&defaults, inherited); conflict != nil {
+				return c.withStatementLocation(stmt, fmt.Errorf("enum %s inherits multiple defaults for %s from %s and %s; enum must override", stmt.Name.Value, inherited.method.Name.Value, conflict.Name.Value, inherited.owner.Name.Value))
 			}
-			defaultSource[key] = inherited.owner
-			defaultSlot[key] = len(defaults)
-			defaults = append(defaults, def)
-			declared[key] = true
 		}
 	}
-	for _, def := range defaults {
-		c.injectedDefaults[def] = defaultSource[strings.ToLower(def.Name.Value)]
+	for _, key := range defaults.order {
+		for _, def := range defaults.methods[key] {
+			c.injectedDefaults[def] = defaults.owner[key]
+			stmt.Methods = append(stmt.Methods, def)
+		}
 	}
-	stmt.Methods = append(stmt.Methods, defaults...)
 	return nil
 }
 
@@ -1109,6 +1118,7 @@ func (c *Compiler) declareEnum(stmt *ast.EnumStatement) int64 {
 			Name:         v.Name.Value,
 			FieldCount:   len(v.FieldTypes),
 			BackingValue: backingValue,
+			FieldTypes:   runtime.EnumPayloadTypes(v.FieldTypes),
 		})
 	}
 	index := int64(len(c.chunk.Constants))

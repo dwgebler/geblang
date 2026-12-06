@@ -30,12 +30,15 @@ type InstanceInvokerFunc func(instance *runtime.Instance, method string, args []
 // to turn a parsed value into a class instance.
 type ClassDeserializerFunc func(class runtime.Value, value runtime.Value) (runtime.Value, error)
 
+// ClassFieldInfo is a field's declared type and the class that declares it, whose module scopes the type's names.
 type ClassFieldInfo struct {
-	Name         string
-	Type         string
-	Class        runtime.Value
-	ElementClass runtime.Value
+	Name      string
+	Type      string
+	Declaring runtime.Value
 }
+
+// TypeResolver resolves a type name as written in the declaring class's module to a class or an enum.
+type TypeResolver func(declaring runtime.Value, name string) (runtime.Value, *runtime.EnumDef)
 
 type ClassFieldsFunc func(class runtime.Value) ([]ClassFieldInfo, error)
 
@@ -44,7 +47,9 @@ type ConversionContext struct {
 	InstanceInvoker   InstanceInvokerFunc
 	ClassDeserializer ClassDeserializerFunc
 	ClassFields       ClassFieldsFunc
+	ResolveType       TypeResolver
 	StreamWriter      func(runtime.Value, []byte) (int, error)
+	CopyHooks         *runtime.CopyHooks
 	// SortKeys writes dict keys in sorted order instead of insertion order.
 	SortKeys   bool
 	jsonStream *jsonStreamState
@@ -146,6 +151,8 @@ const (
 	dictKeyPrefixDict    = "D"
 	dictKeyPrefixRange   = "r"
 	dictKeyPrefixFrozen  = "O"
+	dictKeyPrefixEnum    = "E"
+	dictKeyPrefixCycle   = "^"
 )
 
 // LookupDictEntry keeps transient string keys out of the heap.
@@ -157,6 +164,83 @@ func LookupDictEntry(dict runtime.Dict, key runtime.Value) (runtime.DictEntry, b
 }
 
 func DictKey(value runtime.Value) string {
+	key, _ := guardedDictKey(value)
+	return key
+}
+
+// CyclicKeyMessage is the error both backends raise when a value that contains itself is stored as a key.
+const CyclicKeyMessage = "cannot use a value that contains itself as a dict key or set element"
+
+// DictKeyChecked is DictKey for stores: a value that contains itself has no key.
+func DictKeyChecked(value runtime.Value) (string, error) {
+	key, cyclic := guardedDictKey(value)
+	if cyclic {
+		return "", runtime.ClassifiedError{Class: "ValueError", Message: CyclicKeyMessage}
+	}
+	return key, nil
+}
+
+func guardedDictKey(value runtime.Value) (string, bool) {
+	switch value.(type) {
+	case *runtime.List, runtime.Dict, runtime.EnumVariant, *runtime.Instance:
+		var k cycleKeyer
+		key := k.key(value)
+		return key, k.cyclic
+	}
+	return valueKey(value, DictKey), false
+}
+
+// cycleKeyer keys like DictKey, cutting a value that contains itself so keying always terminates.
+type cycleKeyer struct {
+	path   containerPath
+	cyclic bool
+}
+
+func (k *cycleKeyer) key(value runtime.Value) string {
+	switch value.(type) {
+	case *runtime.List, runtime.Dict, runtime.EnumVariant, *runtime.Instance:
+	default:
+		return valueKey(value, k.key)
+	}
+	cyclic, pushed := k.path.enter(value)
+	if cyclic {
+		k.cyclic = true
+		return dictKeyPrefixCycle
+	}
+	if pushed {
+		defer k.path.leave()
+	}
+	return valueKey(value, k.key)
+}
+
+type containerPath struct {
+	ids []unsafe.Pointer
+	buf [8]unsafe.Pointer
+}
+
+func (p *containerPath) enter(value runtime.Value) (cyclic, pushed bool) {
+	id, ok := runtime.ContainerIdentity(value)
+	if !ok || id == nil {
+		return false, false
+	}
+	for _, held := range p.ids {
+		if held == id {
+			return true, false
+		}
+	}
+	if p.ids == nil {
+		p.ids = p.buf[:0]
+	}
+	p.ids = append(p.ids, id)
+	return false, true
+}
+
+func (p *containerPath) leave() {
+	p.ids = p.ids[:len(p.ids)-1]
+}
+
+// valueKey keys scalars directly and composites through nested, which differs only for mutable instances.
+func valueKey(value runtime.Value, nested func(runtime.Value) string) string {
 	switch value := value.(type) {
 	case runtime.Null:
 		return dictKeyPrefixNull
@@ -189,31 +273,54 @@ func DictKey(value runtime.Value) string {
 	case runtime.Bytes:
 		return dictKeyPrefixBytes + hex.EncodeToString(value.Value)
 	case *runtime.List:
-		parts := make([]string, 0, len(value.Elements))
-		for _, element := range value.Elements {
-			parts = append(parts, DictKey(element))
+		var b strings.Builder
+		b.WriteString(dictKeyPrefixList + "[")
+		for i, element := range value.Elements {
+			if i > 0 {
+				b.WriteByte(',')
+			}
+			writeKeyPart(&b, nested(element))
 		}
-		return dictKeyPrefixList + "[" + strings.Join(parts, ",") + "]"
+		b.WriteByte(']')
+		return b.String()
 	case runtime.Set:
 		parts := make([]string, 0, len(value.Elements))
 		for key := range value.Elements {
 			parts = append(parts, key)
 		}
 		sort.Strings(parts)
-		return dictKeyPrefixSet + "{" + strings.Join(parts, ",") + "}"
+		var b strings.Builder
+		b.WriteString(dictKeyPrefixSet + "{")
+		for i, part := range parts {
+			if i > 0 {
+				b.WriteByte(',')
+			}
+			writeKeyPart(&b, part)
+		}
+		b.WriteByte('}')
+		return b.String()
 	case runtime.Dict:
 		type kv struct{ k, v string }
 		pairs := make([]kv, 0, value.Len())
 		value.ForEachEntry(func(k string, entry runtime.DictEntry) bool {
-			pairs = append(pairs, kv{k, DictKey(entry.Value)})
+			pairs = append(pairs, kv{k, nested(entry.Value)})
 			return true
 		})
 		sort.Slice(pairs, func(i, j int) bool { return pairs[i].k < pairs[j].k })
-		parts := make([]string, len(pairs))
+		var b strings.Builder
+		b.WriteString(dictKeyPrefixDict + "{")
 		for i, p := range pairs {
-			parts[i] = p.k + "=" + p.v
+			if i > 0 {
+				b.WriteByte(',')
+			}
+			writeKeyPart(&b, p.k)
+			b.WriteByte('=')
+			writeKeyPart(&b, p.v)
 		}
-		return dictKeyPrefixDict + "{" + strings.Join(parts, ",") + "}"
+		b.WriteByte('}')
+		return b.String()
+	case runtime.EnumVariant:
+		return enumVariantKey(value, nested)
 	case runtime.Range:
 		return dictKeyPrefixRange + value.Start.String() + ":" + value.End.String() + ":" + value.Step.String() + ":" + strconv.FormatBool(value.Exclusive)
 	case runtime.BytecodeFunction, runtime.BytecodeClosure, runtime.Function, runtime.OverloadedFunction, runtime.DecoratorTarget:
@@ -237,31 +344,76 @@ func DictKey(value runtime.Value) string {
 	case *runtime.Class:
 		return fmt.Sprintf("class:%p", value)
 	case runtime.BoundClass:
-		return "bound-class:" + DictKey(value.Class) + "<" + strings.Join(value.TypeArgs, ",") + ">"
+		var b strings.Builder
+		b.WriteString("bound-class:")
+		writeKeyPart(&b, DictKey(value.Class))
+		b.WriteByte('<')
+		for i, arg := range value.TypeArgs {
+			if i > 0 {
+				b.WriteByte(',')
+			}
+			writeKeyPart(&b, arg)
+		}
+		b.WriteByte('>')
+		return b.String()
 	case *runtime.Interface:
 		return fmt.Sprintf("interface:%p", value)
 	case *runtime.Instance:
 		// Frozen instances key by value (fields can't change); mutable ones by identity.
 		if value.Frozen {
-			names := make([]string, 0, len(value.Fields))
-			for name := range value.Fields {
-				names = append(names, name)
-			}
-			sort.Strings(names)
-			parts := make([]string, len(names))
-			for i, name := range names {
-				parts[i] = name + "=" + DictKey(value.Fields[name])
-			}
-			className := ""
-			if value.Class != nil {
-				className = value.Class.Name
-			}
-			return dictKeyPrefixFrozen + className + "{" + strings.Join(parts, ",") + "}"
+			return instanceFieldsKey(value, nested)
 		}
 		return fmt.Sprintf("instance:%p", value)
 	default:
 		return fmt.Sprintf("%T:%p", value, &value)
 	}
+}
+
+func enumVariantKey(v runtime.EnumVariant, nested func(runtime.Value) string) string {
+	var b strings.Builder
+	b.WriteString(dictKeyPrefixEnum)
+	b.WriteString(runtime.EnumIdentityKey(v.Enum))
+	b.WriteByte('.')
+	b.WriteString(v.Variant)
+	b.WriteByte('(')
+	for i, field := range v.Fields {
+		if i > 0 {
+			b.WriteByte(',')
+		}
+		writeKeyPart(&b, nested(field))
+	}
+	b.WriteByte(')')
+	return b.String()
+}
+
+// instanceFieldsKey keys an instance by its declaring class and field values.
+func instanceFieldsKey(value *runtime.Instance, nested func(runtime.Value) string) string {
+	names := make([]string, 0, len(value.Fields))
+	for name := range value.Fields {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	var b strings.Builder
+	b.WriteString(dictKeyPrefixFrozen)
+	writeKeyPart(&b, runtime.ClassIdentityKey(value.Class))
+	b.WriteByte('{')
+	for i, name := range names {
+		if i > 0 {
+			b.WriteByte(',')
+		}
+		writeKeyPart(&b, name)
+		b.WriteByte('=')
+		writeKeyPart(&b, nested(value.Fields[name]))
+	}
+	b.WriteByte('}')
+	return b.String()
+}
+
+// writeKeyPart length-prefixes a nested key so separators inside it cannot alias another composite.
+func writeKeyPart(b *strings.Builder, key string) {
+	b.WriteString(strconv.Itoa(len(key)))
+	b.WriteByte(':')
+	b.WriteString(key)
 }
 
 // NativeToValue converts a plain Go value (from JSON/TOML/YAML unmarshal) to a runtime.Value.
@@ -589,8 +741,16 @@ func encodeJSONValueInto(ctx ConversionContext, buf *bytes.Buffer, value runtime
 		return nil
 	case *runtime.Instance:
 		return encodeJSONInstance(ctx, buf, v)
+	case runtime.Set:
+		return encodeJSONValueInto(ctx, buf, setAsList(v))
 	case runtime.DateTimeInstant:
 		return encodeJSONString(buf, instantTime(v).Format(time.RFC3339Nano))
+	case runtime.EnumVariant:
+		data, err := EnumVariantData("json.stringify", v)
+		if err != nil {
+			return err
+		}
+		return encodeJSONValueInto(ctx, buf, data)
 	default:
 		return fmt.Errorf("json.stringify does not support %s", v.TypeName())
 	}
@@ -745,6 +905,20 @@ func jsonStringIsSafe(s string) bool {
 	return true
 }
 
+// EnumVariantData is a variant's serialized form: its backing value, or its case name when the enum is unbacked.
+func EnumVariantData(op string, variant runtime.EnumVariant) (runtime.Value, error) {
+	if variant.Enum == nil {
+		return nil, fmt.Errorf("%s does not support an enum variant without its enum", op)
+	}
+	if len(variant.Fields) > 0 {
+		return nil, fmt.Errorf("%s cannot encode %s.%s: a variant carrying data has no serialized form", op, variant.Enum.Name, variant.Variant)
+	}
+	if backing, ok := runtime.EnumVariantBackingValue(variant); ok {
+		return backing, nil
+	}
+	return runtime.String{Value: variant.Variant}, nil
+}
+
 // ValueToJSON converts a runtime.Value to a plain Go value suitable for JSON encoding.
 func ValueToJSON(value runtime.Value) (any, error) {
 	return ValueToJSONCtx(ConversionContext{}, value)
@@ -805,8 +979,16 @@ func ValueToJSONCtx(ctx ConversionContext, value runtime.Value) (any, error) {
 		return items, nil
 	case *runtime.Instance:
 		return instanceToSerializable(ctx, value, func(x runtime.Value) (any, error) { return ValueToJSONCtx(ctx, x) })
+	case runtime.Set:
+		return ValueToJSONCtx(ctx, setAsList(value))
 	case runtime.DateTimeInstant:
 		return instantTime(value).Format(time.RFC3339Nano), nil
+	case runtime.EnumVariant:
+		data, err := EnumVariantData("json.stringify", value)
+		if err != nil {
+			return nil, err
+		}
+		return ValueToJSONCtx(ctx, data)
 	default:
 		return nil, fmt.Errorf("json.stringify does not support %s", value.TypeName())
 	}
@@ -922,8 +1104,16 @@ func ValueToTOMLCtx(ctx ConversionContext, value runtime.Value) (any, error) {
 		return items, nil
 	case *runtime.Instance:
 		return instanceToSerializable(ctx, value, func(x runtime.Value) (any, error) { return ValueToTOMLCtx(ctx, x) })
+	case runtime.Set:
+		return ValueToTOMLCtx(ctx, setAsList(value))
 	case runtime.DateTimeInstant:
 		return instantTime(value).Format(time.RFC3339Nano), nil
+	case runtime.EnumVariant:
+		data, err := EnumVariantData("toml.stringify", value)
+		if err != nil {
+			return nil, err
+		}
+		return ValueToTOMLCtx(ctx, data)
 	default:
 		return nil, fmt.Errorf("toml.stringify does not support %s", value.TypeName())
 	}
@@ -983,8 +1173,16 @@ func ValueToYAMLCtx(ctx ConversionContext, value runtime.Value) (any, error) {
 		return items, nil
 	case *runtime.Instance:
 		return instanceToSerializable(ctx, value, func(x runtime.Value) (any, error) { return ValueToYAMLCtx(ctx, x) })
+	case runtime.Set:
+		return ValueToYAMLCtx(ctx, setAsList(value))
 	case runtime.DateTimeInstant:
 		return instantTime(value).Format(time.RFC3339Nano), nil
+	case runtime.EnumVariant:
+		data, err := EnumVariantData("yaml.stringify", value)
+		if err != nil {
+			return nil, err
+		}
+		return ValueToYAMLCtx(ctx, data)
 	default:
 		return nil, fmt.Errorf("yaml.stringify does not support %s", value.TypeName())
 	}
@@ -998,16 +1196,87 @@ func ParseJSONText(text string) (runtime.Value, *ParseError) {
 // ParseTOMLText parses a TOML string into a runtime.Value.
 func ParseTOMLText(text string) (runtime.Value, *ParseError) {
 	var decoded map[string]any
-	if err := tomllib.Unmarshal([]byte(text), &decoded); err != nil {
+	meta, err := tomllib.Decode(text, &decoded)
+	if err != nil {
 		parseErr := tomlParseError(err, text)
 		return nil, &parseErr
 	}
-	value, err := NativeToValue(decoded)
+	// Dotted keys and [a.b] headers create parent tables the key list never names, so every prefix is recorded.
+	order := map[string][]string{}
+	recorded := map[string]bool{}
+	for _, key := range meta.Keys() {
+		for i := range key {
+			parent := strings.Join(key[:i], "\x00")
+			if id := parent + "\x01" + key[i]; !recorded[id] {
+				recorded[id] = true
+				order[parent] = append(order[parent], key[i])
+			}
+		}
+	}
+	value, err := tomlToValue(decoded, "", order)
 	if err != nil {
 		parseErr := NewParseError(err.Error(), text, -1)
 		return nil, &parseErr
 	}
 	return value, nil
+}
+
+// tomlToValue builds dicts in document key order; the decoder's Go maps have none.
+func tomlToValue(value any, path string, order map[string][]string) (runtime.Value, error) {
+	switch v := value.(type) {
+	case map[string]any:
+		keys := make([]string, 0, len(v))
+		seen := make(map[string]bool, len(v))
+		for _, key := range order[path] {
+			if _, ok := v[key]; ok {
+				seen[key] = true
+				keys = append(keys, key)
+			}
+		}
+		var rest []string
+		for key := range v {
+			if !seen[key] {
+				rest = append(rest, key)
+			}
+		}
+		sort.Strings(rest)
+		keys = append(keys, rest...)
+		d := runtime.NewDictHint(len(keys))
+		for _, key := range keys {
+			child := key
+			if path != "" {
+				child = path + "\x00" + key
+			}
+			converted, err := tomlToValue(v[key], child, order)
+			if err != nil {
+				return nil, err
+			}
+			keyValue := runtime.String{Value: key}
+			d.PutEntry(DictKey(keyValue), runtime.DictEntry{Key: keyValue, Value: converted})
+		}
+		return d, nil
+	case []map[string]any:
+		elements := make([]runtime.Value, len(v))
+		for i, item := range v {
+			converted, err := tomlToValue(item, path, order)
+			if err != nil {
+				return nil, err
+			}
+			elements[i] = converted
+		}
+		return &runtime.List{Elements: elements}, nil
+	case []any:
+		elements := make([]runtime.Value, len(v))
+		for i, item := range v {
+			converted, err := tomlToValue(item, path, order)
+			if err != nil {
+				return nil, err
+			}
+			elements[i] = converted
+		}
+		return &runtime.List{Elements: elements}, nil
+	}
+	return NativeToValue(value)
 }
 
 func tomlParseError(err error, text string) ParseError {

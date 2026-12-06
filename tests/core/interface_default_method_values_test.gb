@@ -37,8 +37,9 @@ class InterfaceDefaultMethodValuesTest extends test.Test {
     @test
     func boundValuesCheckArguments(): void {
         let hi = Student().hi;
+        any three = 3;
         try {
-            hi(3);
+            hi(three);
             this.fail("expected a TypeError");
         } catch (TypeError e) {
             this.assertEquals("Person.hi expects string for parameter 'who', got int", e.message);

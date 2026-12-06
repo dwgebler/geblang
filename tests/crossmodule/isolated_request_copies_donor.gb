@@ -1,0 +1,45 @@
+module isolated_request_copies_donor;
+
+import store;
+
+let n = 0;
+let kept = store.Store();
+
+export func bump(): int {
+    n = n + 1;
+    return n;
+}
+
+export func get(): int {
+    return n;
+}
+
+export func keep(): void {
+    kept.set("f", func(): int {
+        n = n + 1;
+        return n;
+    });
+}
+
+export func stored(): callable {
+    return kept.get("f");
+}
+
+export class Base {
+    int at = 0;
+
+    func Base() {
+        n = n + 1;
+        this.at = n;
+    }
+}
+
+export class Counter extends Base {
+    int seen = 0;
+
+    func Counter() {
+        parent();
+        n = n + 1;
+        this.seen = n;
+    }
+}

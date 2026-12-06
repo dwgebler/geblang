@@ -34,3 +34,11 @@ func ReifiedTypeName(value Value) string {
 	}
 	return value.TypeName()
 }
+
+// BoundTypeDisplay spells a declared type that mentions type parameters as written, followed by its bound form: `T (Q)`.
+func BoundTypeDisplay(declared, bound string) string {
+	if bound == "" || strings.EqualFold(declared, bound) {
+		return declared
+	}
+	return declared + " (" + bound + ")"
+}

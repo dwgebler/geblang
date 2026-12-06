@@ -1,0 +1,33 @@
+module reflect_generic_enum.types;
+
+export class Pair<V, K> {}
+
+export class Plain {}
+
+export class Item {}
+
+export class CursorPage<T> {}
+
+export interface Store<T, ID> {
+    func get(ID id): ?T;
+}
+
+export enum Level: int {
+    Low = 1,
+    High = 2
+}
+
+export enum Tag: string {
+    Hot = "hot",
+    Cold = "cold"
+}
+
+export enum Shape {
+    Circle(float),
+    Rect(float, list<Item>),
+    Dot
+}
+
+enum Secret {
+    Hidden
+}

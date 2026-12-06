@@ -20,6 +20,7 @@ export class SqsQueue implements contract.MessageQueue, contract.ManagedMessageQ
     string region;
     string accessKey;
     string secretKey;
+    string sessionToken = "";
 
     func publish(any payload): void {
         string body = payloadToString(payload);
@@ -107,30 +108,37 @@ export class SqsQueue implements contract.MessageQueue, contract.ManagedMessageQ
         string amzDate = datetime.format(now, "20060102T150405Z");
         string dateStamp = amzDate.substring(0, 8);
         string payloadHash = crypt.sha256(params);
-        let headers = {
+        dict<string, string> headers = {
             "content-type":         "application/x-www-form-urlencoded",
             "host":                 host,
             "x-amz-content-sha256": payloadHash,
             "x-amz-date":           amzDate
         };
+        if (!this.sessionToken.isEmpty()) {
+            headers["x-amz-security-token"] = this.sessionToken;
+        }
         let canonical = canonicalRequest(method, path, "", headers, payloadHash);
         let scope = dateStamp + "/" + this.region + "/sqs/aws4_request";
         let stringToSign = "AWS4-HMAC-SHA256\n" + amzDate + "\n" + scope + "\n" + crypt.sha256(canonical);
         let key = signingKey(this.secretKey, dateStamp, this.region, "sqs");
         let signature = crypt.hmacSha256(key, stringToSign);
-        string signedHeaders = "content-type;host;x-amz-content-sha256;x-amz-date";
+        string signedHeaders = joinSlice(sortedKeys(headers), ";");
         string authHeader = "AWS4-HMAC-SHA256 Credential=" + this.accessKey + "/" + scope +
             ",SignedHeaders=" + signedHeaders + ",Signature=" + signature;
+        dict<string, string> sent = {
+            "Content-Type":         "application/x-www-form-urlencoded",
+            "Host":                 host,
+            "X-Amz-Content-Sha256": payloadHash,
+            "X-Amz-Date":           amzDate,
+            "Authorization":        authHeader
+        };
+        if (!this.sessionToken.isEmpty()) {
+            sent["X-Amz-Security-Token"] = this.sessionToken;
+        }
         return http.requestWithOptions({
             "method":  method,
             "url":     this.queueUrl,
-            "headers": {
-                "Content-Type":         "application/x-www-form-urlencoded",
-                "Host":                 host,
-                "X-Amz-Content-Sha256": payloadHash,
-                "X-Amz-Date":           amzDate,
-                "Authorization":        authHeader
-            },
+            "headers": sent,
             "body": params,
             "timeoutMs": timeoutMs
         });
@@ -139,7 +147,8 @@ export class SqsQueue implements contract.MessageQueue, contract.ManagedMessageQ
 
 /**
  * Build an SqsQueue from a messaging.connect options dict. Required
- * keys: `region`, `queueUrl`, `accessKey`, `secretKey`.
+ * keys: `region`, `queueUrl`, `accessKey`, `secretKey`. Optional:
+ * `sessionToken` (temporary credentials).
  */
 export func connect(dict<string, any> opts): SqsQueue {
     if (opts.contains("region") == false) {
@@ -159,6 +168,7 @@ export func connect(dict<string, any> opts): SqsQueue {
     q.region = opts["region"] as string;
     q.accessKey = opts["accessKey"] as string;
     q.secretKey = opts["secretKey"] as string;
+    q.sessionToken = (opts["sessionToken"] ?? "") as string;
     return q;
 }
 

@@ -1,0 +1,25 @@
+module clone_hook_donor;
+
+export interface Stamped {
+    func __clone(): void {
+        this.stamp = this.stamp + 1;
+    }
+}
+
+export class Doc implements Stamped {
+    string title;
+    int stamp = 0;
+    func Doc(string title) {
+        this.title = title;
+    }
+}
+
+export class Versioned {
+    int version = 1;
+    list<string> history = [];
+    func Versioned() {}
+    func __clone(Versioned original): void {
+        this.version = original.version + 1;
+        this.history.push("copied from v${original.version}");
+    }
+}

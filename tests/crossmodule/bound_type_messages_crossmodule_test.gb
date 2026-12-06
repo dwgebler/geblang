@@ -1,0 +1,46 @@
+/**
+ * @title Type errors name the bound type across modules
+ * @summary A failing write to a generic field or a failing yield from a
+ * generic generator declared in another module shows the declared type
+ * followed by the caller's binding, `T (Q)`, qualifying a same-named class
+ * from the other module.
+ */
+import test;
+import bound_type_messages_donor as donor;
+
+class Q {
+    func Q() {
+    }
+}
+
+func message(any action): string {
+    try {
+        action();
+    } catch (TypeError e) {
+        return e.message;
+    }
+    return "accepted";
+}
+
+func drain(any g): void {
+    for (v in g) {
+    }
+}
+
+class BoundTypeMessagesCrossmoduleTest extends test.Test {
+    @test
+    func fieldMessagesShowTheBinding(): void {
+        any p = donor.Pair<Q>(Q());
+        this.assertEquals("cannot assign int to T (Q) field Pair.first", message(func(): void { p.first = 5; }));
+        this.assertEquals("cannot assign bound_type_messages_donor.Q to T (Q) field Pair.first", message(func(): void { p.first = donor.Q(); }));
+        this.assertEquals("cannot assign list to list<T> (list<Q>) field Pair.items (element at index 0 is int)", message(func(): void { p.items = [1]; }));
+        any own = donor.Pair<donor.Q>(donor.Q());
+        this.assertEquals("cannot assign Q to T (bound_type_messages_donor.Q) field Pair.first", message(func(): void { own.first = Q(); }));
+    }
+
+    @test
+    func yieldMessagesShowTheBinding(): void {
+        this.assertEquals("Pair.wrong expects T (Q) yield, got int", message(func(): void { drain(donor.Pair<Q>(Q()).wrong(1)); }));
+        this.assertEquals("produce expects T (Q) yield, got bound_type_messages_donor.Q", message(func(): void { drain(donor.produce<Q>(donor.Q())); }));
+    }
+}

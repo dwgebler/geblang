@@ -1,0 +1,102 @@
+/**
+ * @title Imported generators read module globals live
+ * @summary A generator from an imported function, closure, method or subclass sees its module's globals as they are at each advance, wherever it is consumed, and an isolated request's generators use that request's copy.
+ *
+ * The request test is tagged "integration" (binds a local port).
+ */
+import test;
+import http;
+import async;
+import generator_live_globals_donor as live;
+
+int hits = 0;
+
+class LocalWatcher extends live.Watcher {
+    func LocalWatcher() { parent(); }
+}
+
+func step(generator<int> g, int level): list<int> {
+    let first = g.next() as int;
+    live.setLevel(level);
+    return [first, g.next() as int];
+}
+
+func counter(): generator<int> {
+    yield hits;
+    hits = hits + 100;
+    yield hits;
+}
+
+func handler(dict<string, any> req): dict<string, any> {
+    let g = counter();
+    hits = hits + 1;
+    let a = g.next() as int;
+    hits = hits + 10;
+    let b = g.next() as int;
+    let w = live.watch(2);
+    live.setLevel(live.getLevel() + 5);
+    let c = w.next() as int;
+    live.setLevel(live.getLevel() + 5);
+    let d = w.next() as int;
+    return {"status": 200, "body": "${a} ${b} ${hits} ${c} ${d} ${live.getLevel()}", "headers": {}};
+}
+
+class GeneratorLiveGlobalsCrossModuleTest extends test.Test {
+    @test
+    func importedGeneratorsSeeEachWrite(): void {
+        live.setLevel(2);
+        let w = live.watch(2);
+        this.assertEquals(2, w.next());
+        live.setLevel(3);
+        this.assertEquals(1003, w.next());
+        this.assertEquals(1003, live.getLevel());
+        live.setLevel(4);
+        this.assertEquals([4, 5], step(live.maker()(2), 5));
+        live.setLevel(6);
+        this.assertEquals([6, 7], step(live.Watcher().each(2), 7));
+        live.setLevel(8);
+        this.assertEquals([8, 9], step(LocalWatcher().each(2), 9));
+    }
+
+    @test
+    func generatorConsumedInsideItsOwnModule(): void {
+        live.setLevel(10);
+        this.assertEquals([10, 11, 12], live.consume(live.Watcher().each(3)));
+        this.assertEquals([13, 1014], live.consume(live.watch(2)));
+        this.assertEquals(2015, live.getLevel());
+    }
+
+    @test
+    func importedGeneratorConsumedInAsyncTask(): void {
+        let w = live.watch(2);
+        let got = async.run(() => {
+            live.setLevel(50);
+            let a = w.next() as int;
+            live.setLevel(60);
+            return [a, w.next() as int, live.getLevel()];
+        }).await();
+        this.assertEquals([50, 1060, 1060], got);
+        this.assertEquals(1060, live.getLevel());
+    }
+
+    @tag("integration")
+    @test
+    func isolatedRequestGeneratorsUseTheRequestCopy(): void {
+        live.setLevel(1);
+        hits = 1;
+        let server = http.listen("127.0.0.1:0", handler);
+        let base = "http://" + http.serverAddr(server);
+        let first = http.get(base + "/").text();
+        let concurrent = async.all([
+            async.run(() => http.get(base + "/").text()),
+            async.run(() => http.get(base + "/").text()),
+            async.run(() => http.get(base + "/").text()),
+            async.run(() => http.get(base + "/").text()),
+        ]).await();
+        http.close(server);
+        this.assertEquals("2 112 112 6 1011 1011", first);
+        this.assertEquals([first, first, first, first], concurrent);
+        this.assertEquals(1, hits);
+        this.assertEquals(1, live.getLevel());
+    }
+}

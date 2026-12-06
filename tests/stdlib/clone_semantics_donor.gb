@@ -1,0 +1,22 @@
+module clone_semantics_donor;
+
+export class DonorErr extends RuntimeError {
+    int code;
+    func DonorErr(string m, int code) {
+        parent(m);
+        this.code = code;
+    }
+}
+
+export class DonorCounter {
+    int v = 0;
+    func DonorCounter() {}
+    func inc(): void {
+        this.v = this.v + 1;
+    }
+}
+
+export enum Shape {
+    Circle(list<int>),
+    Empty
+}

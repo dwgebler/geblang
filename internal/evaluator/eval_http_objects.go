@@ -24,7 +24,7 @@ func receivedHeadersDict(header http.Header) runtime.Dict {
 		default:
 			value = runtime.String{Value: strings.Join(values, ",")}
 		}
-		entries[dictKey(key)] = runtime.DictEntry{Key: key, Value: value}
+		entries[native.DictKey(key)] = runtime.DictEntry{Key: key, Value: value}
 	}
 	return runtime.DictFromEntries(entries, nil)
 }
@@ -33,7 +33,7 @@ func rawHeaderValuesDict(header http.Header) runtime.Dict {
 	entries := map[string]runtime.DictEntry{}
 	for name, values := range header {
 		key := runtime.String{Value: http.CanonicalHeaderKey(name)}
-		entries[dictKey(key)] = runtime.DictEntry{Key: key, Value: stringListValue(values)}
+		entries[native.DictKey(key)] = runtime.DictEntry{Key: key, Value: stringListValue(values)}
 	}
 	return runtime.DictFromEntries(entries, nil)
 }
@@ -183,7 +183,7 @@ func httpHeadersToSpelledDict(headers runtime.HTTPHeaders, spellings map[string]
 			}
 			value = &runtime.List{Elements: elements}
 		}
-		entries[dictKey(keyValue)] = runtime.DictEntry{Key: keyValue, Value: value}
+		entries[native.DictKey(keyValue)] = runtime.DictEntry{Key: keyValue, Value: value}
 	}
 	return runtime.DictFromEntries(entries, nil)
 }

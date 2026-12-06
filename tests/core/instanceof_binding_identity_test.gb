@@ -1,0 +1,118 @@
+/**
+ * @title instanceof T checks the bound declaration
+ * @summary `v instanceof T` with `T` bound to a class, interface or enum
+ * matches that declaration, its subclasses and implementers, through an
+ * alias too, in generic functions, methods, static methods, closures,
+ * generators and interface defaults, and inside `list<T>`, `T[]`, `?T`
+ * and `T | int` targets.
+ */
+import test;
+
+interface Shape {
+    func area(): int;
+}
+
+class Q implements Shape {
+    int v;
+
+    func Q(int v) {
+        this.v = v;
+    }
+
+    func area(): int {
+        return this.v;
+    }
+}
+
+class SubQ extends Q {
+    func SubQ(int v) {
+        parent(v);
+    }
+}
+
+class R {
+    func R() {
+    }
+}
+
+enum Color {
+    Red,
+    Green
+}
+
+type QAlias = Q;
+
+interface Checks<T> {
+    func plain(any v): bool {
+        return v instanceof T;
+    }
+}
+
+class Box<T> implements Checks<T> {
+    func accepts(any v): bool {
+        return v instanceof T;
+    }
+
+    func viaClosure(any v): bool {
+        any check = func(): bool {
+            return v instanceof list<T>;
+        };
+        return check();
+    }
+
+    static func staticAccepts<U>(any v): bool {
+        return v instanceof U;
+    }
+}
+
+func isT<T>(any v): bool {
+    return v instanceof T;
+}
+
+func shapes<T>(any v): list<bool> {
+    return [v instanceof ?T, v instanceof T | int, v instanceof list<T>, v instanceof T[]];
+}
+
+func yields<T>(any v): generator<bool> {
+    yield v instanceof T;
+}
+
+class InstanceofBindingIdentityTest extends test.Test {
+    @test
+    func boundClassesInterfacesAndEnums(): void {
+        this.assertTrue(isT<Q>(Q(1)));
+        this.assertTrue(isT<Q>(SubQ(1)));
+        this.assertTrue(isT<QAlias>(SubQ(1)));
+        this.assertFalse(isT<SubQ>(Q(1)));
+        this.assertFalse(isT<Q>(R()));
+        this.assertTrue(isT<Shape>(SubQ(1)));
+        this.assertFalse(isT<Shape>(R()));
+        this.assertTrue(isT<Color>(Color.Green));
+        this.assertFalse(isT<Color>(Q(1)));
+        this.assertFalse(isT<Q>(null));
+    }
+
+    @test
+    func everyDispatchContext(): void {
+        this.assertTrue(Box<Q>().accepts(SubQ(1)));
+        this.assertFalse(Box<Q>().accepts(R()));
+        this.assertTrue(Box<Q>().plain(Q(1)));
+        this.assertFalse(Box<Q>().plain(R()));
+        this.assertTrue(Box<Q>().viaClosure([Q(1)]));
+        this.assertFalse(Box<Q>().viaClosure([R()]));
+        this.assertTrue(Box.staticAccepts<Q>(Q(1)));
+        this.assertFalse(Box.staticAccepts<Q>(R()));
+        for (bool matched in yields<Q>(Q(1))) {
+            this.assertTrue(matched);
+        }
+    }
+
+    @test
+    func compositeTargets(): void {
+        this.assertEquals([true, true, false, false], shapes<Q>(Q(1)));
+        this.assertEquals([true, false, false, false], shapes<Q>(null));
+        this.assertEquals([false, true, false, false], shapes<Q>(3));
+        this.assertEquals([false, false, true, true], shapes<Q>([Q(1), SubQ(2)]));
+        this.assertEquals([false, false, false, false], shapes<Q>([R()]));
+    }
+}

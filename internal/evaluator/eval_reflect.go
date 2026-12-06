@@ -592,15 +592,15 @@ func (e *Evaluator) resolveScopedClass(name string, scope *runtime.Environment) 
 	if name == "" || scope == nil {
 		return runtime.Null{}
 	}
-	if prefix, member, qualified := strings.Cut(name, "."); qualified {
-		canonical := prefix
-		if moduleValue, ok := scope.Get(prefix); ok {
+	if dot := strings.LastIndexByte(name, '.'); dot > 0 {
+		canonical, member := name[:dot], name[dot+1:]
+		if moduleValue, ok := scope.Get(canonical); ok {
 			if module, ok := moduleValue.(*runtime.Module); ok {
-				if class, ok := e.classInModule(module.Canonical, member); ok {
-					return class
-				}
 				canonical = module.Canonical
 			}
+		}
+		if class, ok := e.classInModule(canonical, member); ok {
+			return class
 		}
 		if value, ok := e.NativeMemberValue(canonical, member); ok {
 			if class, isClass := value.(*runtime.Class); isClass {
@@ -673,6 +673,31 @@ func (e *Evaluator) reflectReturnClass(call *ast.CallExpression, args []runtime.
 	putDict(entries, "elementClass", e.resolveScopedClass(elementName, scope))
 	putDict(entries, "valueClass", e.resolveScopedClass(runtime.DictValueClassName(fn.ReturnType), scope))
 	return runtime.DictFromEntries(entries, nil), nil
+}
+
+func (e *Evaluator) reflectResolveClass(call *ast.CallExpression, args []runtime.Value) (runtime.Value, error) {
+	if len(args) != 2 {
+		return nil, fmt.Errorf("%s expects scope and type name", call.Callee.String())
+	}
+	name, ok := args[1].(runtime.String)
+	if !ok {
+		return nil, fmt.Errorf("%s type name must be string, got %s", call.Callee.String(), args[1].TypeName())
+	}
+	var scope *runtime.Environment
+	if class, isClass := args[0].(*runtime.Class); isClass {
+		if runtime.IsBuiltinClass(class) {
+			return runtime.Null{}, nil
+		}
+		scope = class.Env
+	} else if _, isFn := e.reflectFunctionMetadataValue(args[0]); isFn {
+		scope = reflectDeclaringEnv(args[0])
+	} else {
+		return nil, fmt.Errorf("%s expects function, method, class or instance, got %s", call.Callee.String(), args[0].TypeName())
+	}
+	if !runtime.IsPlainClassName(name.Value) {
+		return runtime.Null{}, nil
+	}
+	return e.resolveScopedClass(name.Value, scope), nil
 }
 
 func (e *Evaluator) reflectReturnType(call *ast.CallExpression, args []runtime.Value) (runtime.Value, error) {
@@ -1023,7 +1048,7 @@ func reflectGetField(call *ast.CallExpression, args []runtime.Value) (runtime.Va
 // field becomes part of the instance's field map. This matches the
 // permissive shape that framework code (Gebweb's @Assert /
 // @ApiResource PATCH) needs.
-func reflectSetField(call *ast.CallExpression, args []runtime.Value) (runtime.Value, error) {
+func (e *Evaluator) reflectSetField(call *ast.CallExpression, args []runtime.Value) (runtime.Value, error) {
 	if len(args) != 3 {
 		return nil, fmt.Errorf("%s expects (instance, fieldName, value)", call.Callee.String())
 	}
@@ -1035,13 +1060,15 @@ func reflectSetField(call *ast.CallExpression, args []runtime.Value) (runtime.Va
 	if !ok {
 		return nil, fmt.Errorf("%s field name must be string", call.Callee.String())
 	}
-	if instance.Fields == nil {
-		instance.Fields = map[string]runtime.Value{}
-	}
 	if err := checkFieldWrite(instance, name.Value, args[2]); err != nil {
 		return nil, err
 	}
+	locked := e.lockProgramWrite()
+	if instance.Fields == nil {
+		instance.Fields = map[string]runtime.Value{}
+	}
 	instance.Fields[name.Value] = args[2]
+	runtime.UnlockProgramWrite(locked)
 	return instance, nil
 }
 
@@ -1142,6 +1169,112 @@ func (e *Evaluator) reflectConstructors(call *ast.CallExpression, args []runtime
 		}
 	}
 	return nil, fmt.Errorf("%s expects class or instance, got %s", call.Callee.String(), args[0].TypeName())
+}
+
+func reflectTypeParameters(call *ast.CallExpression, args []runtime.Value) (runtime.Value, error) {
+	if len(args) != 1 {
+		return nil, fmt.Errorf("%s expects class or interface", call.Callee.String())
+	}
+	switch v := args[0].(type) {
+	case *runtime.Class:
+		return stringList(v.TypeParameters), nil
+	case *runtime.Interface:
+		return stringList(v.TypeParameters), nil
+	}
+	return nil, fmt.Errorf("%s expects class or interface, got %s", call.Callee.String(), args[0].TypeName())
+}
+
+func reflectParentType(call *ast.CallExpression, args []runtime.Value) (runtime.Value, error) {
+	if len(args) != 1 {
+		return nil, fmt.Errorf("%s expects class", call.Callee.String())
+	}
+	class, ok := args[0].(*runtime.Class)
+	if !ok {
+		return nil, fmt.Errorf("%s expects class, got %s", call.Callee.String(), args[0].TypeName())
+	}
+	if text, ok := class.ParentTypeText(); ok {
+		return runtime.String{Value: text}, nil
+	}
+	return runtime.Null{}, nil
+}
+
+func reflectEnumCases(_ *ast.CallExpression, args []runtime.Value) (runtime.Value, error) {
+	enum, err := native.ReflectEnumTarget("enumCases", args)
+	if err != nil {
+		return nil, err
+	}
+	return native.ReflectEnumCases(enum), nil
+}
+
+func reflectEnumBacking(_ *ast.CallExpression, args []runtime.Value) (runtime.Value, error) {
+	enum, err := native.ReflectEnumTarget("enumBacking", args)
+	if err != nil {
+		return nil, err
+	}
+	return native.ReflectEnumBacking(enum), nil
+}
+
+func (e *Evaluator) reflectResolveEnum(call *ast.CallExpression, args []runtime.Value) (runtime.Value, error) {
+	if len(args) != 2 {
+		return nil, fmt.Errorf("%s expects scope and type name", call.Callee.String())
+	}
+	name, ok := args[1].(runtime.String)
+	if !ok {
+		return nil, fmt.Errorf("%s type name must be string, got %s", call.Callee.String(), args[1].TypeName())
+	}
+	var scope *runtime.Environment
+	if class, isClass := args[0].(*runtime.Class); isClass {
+		if runtime.IsBuiltinClass(class) {
+			return runtime.Null{}, nil
+		}
+		scope = class.Env
+	} else if _, isFn := e.reflectFunctionMetadataValue(args[0]); isFn {
+		scope = reflectDeclaringEnv(args[0])
+	} else {
+		return nil, fmt.Errorf("%s expects function, method, class or instance, got %s", call.Callee.String(), args[0].TypeName())
+	}
+	if !runtime.IsPlainClassName(name.Value) || scope == nil {
+		return runtime.Null{}, nil
+	}
+	if dot := strings.LastIndexByte(name.Value, '.'); dot > 0 {
+		canonical, member := name.Value[:dot], name.Value[dot+1:]
+		if moduleValue, ok := scope.Get(canonical); ok {
+			if module, ok := moduleValue.(*runtime.Module); ok {
+				canonical = module.Canonical
+			}
+		}
+		if enum, ok := e.enumInModule(canonical, member); ok {
+			return enum, nil
+		}
+		if value, ok := e.NativeMemberValue(canonical, member); ok {
+			if enum, isEnum := value.(*runtime.EnumDef); isEnum {
+				return enum, nil
+			}
+		}
+		return runtime.Null{}, nil
+	}
+	if value, ok := scope.Get(name.Value); ok {
+		if enum, isEnum := value.(*runtime.EnumDef); isEnum {
+			return enum, nil
+		}
+	}
+	return runtime.Null{}, nil
+}
+
+// enumInModule finds an enum declared in module, exported or not.
+func (e *Evaluator) enumInModule(module, name string) (*runtime.EnumDef, bool) {
+	for cur := e; cur != nil; cur = cur.parent {
+		loaded, ok := cur.modules[module]
+		if !ok || loaded.Env == nil {
+			continue
+		}
+		if value, found := loaded.Env.Get(name); found {
+			if enum, isEnum := value.(*runtime.EnumDef); isEnum && enum.Module == module && enum.Name == name {
+				return enum, true
+			}
+		}
+	}
+	return nil, false
 }
 
 func reflectTypeBindings(call *ast.CallExpression, args []runtime.Value) (runtime.Value, error) {
@@ -2025,7 +2158,7 @@ func (e *Evaluator) decoratorArgValue(decoratorName string, expr ast.Expression,
 			if err != nil {
 				return nil, err
 			}
-			entries[dictKey(key)] = runtime.DictEntry{Key: key, Value: value}
+			entries[native.DictKey(key)] = runtime.DictEntry{Key: key, Value: value}
 		}
 		return runtime.DictFromEntries(entries, nil), nil
 	case *ast.SetLiteral:
@@ -2038,7 +2171,7 @@ func (e *Evaluator) decoratorArgValue(decoratorName string, expr ast.Expression,
 			if err != nil {
 				return nil, err
 			}
-			entries[dictKey(value)] = runtime.SetEntry{Value: value}
+			entries[native.DictKey(value)] = runtime.SetEntry{Value: value}
 		}
 		return runtime.NewSet(entries), nil
 	default:

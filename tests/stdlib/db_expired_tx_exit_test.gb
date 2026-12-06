@@ -1,0 +1,48 @@
+/**
+ * @title An expired transaction left open at program end
+ * @summary A transaction whose deadline passed and that the program never
+ * commits or rolls back is closed silently at exit, with exit code 0, on both
+ * runtimes. Each case runs as a child program from the repository root where
+ * make builds ./geblang.
+ */
+import io;
+import sys;
+import test;
+
+const BINARY = "./geblang";
+
+func runChild(string body, bool evaluator): dict<string, any> {
+    let dir = io.tempDir("dbexpiredtx-*");
+    io.writeText(dir + "/main.gb", body);
+    let args = evaluator ? ["run", "--disable-vm", dir + "/main.gb"] : ["run", dir + "/main.gb"];
+    let r = sys.run(BINARY, args);
+    io.remove(dir);
+    return r;
+}
+
+class DbExpiredTxExitTest extends test.Test {
+    func check(string body, string stdout): void {
+        this.assertTrue(io.exists(BINARY));
+        for (evaluator in [false, true]) {
+            let r = runChild(body, evaluator);
+            this.assertEquals(0, r["code"] as int);
+            this.assertEquals(stdout, r["stdout"] as string);
+            this.assertEquals("", r["stderr"] as string);
+        }
+    }
+
+    @test
+    func expiredTransactionLeftOpen(): void {
+        this.check("import io;\nimport db;\nimport time;\nlet conn = db.connect(\"sqlite::memory:\");\nlet tx = conn.begin(20);\ntime.sleep(60);\nio.println(conn.queryOne(\"select 1 as one\"));\n", "{\"one\": 1}\n");
+    }
+
+    @test
+    func expiredTransactionInFunctionLeftOpen(): void {
+        this.check("import io;\nimport db;\nimport time;\nfunc work(db.Connection conn): void {\n    let tx = conn.begin(20);\n    tx.exec(\"create table t (id integer)\");\n    time.sleep(60);\n}\nlet conn = db.connect(\"sqlite::memory:\");\nwork(conn);\nio.println(\"done\");\n", "done\n");
+    }
+
+    @test
+    func liveTransactionLeftOpen(): void {
+        this.check("import io;\nimport db;\nlet conn = db.connect(\"sqlite::memory:\");\nlet tx = conn.begin(60000);\ntx.exec(\"create table t (id integer)\");\nio.println(\"done\");\n", "done\n");
+    }
+}

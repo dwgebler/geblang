@@ -1,0 +1,78 @@
+/**
+ * @title Enum-typed collection fields across modules
+ * @summary Fields typed with an enum from the declaring module accept
+ *          matching values written from another module.
+ */
+import test;
+import enum_element_fields_donor;
+import enum_element_fields_donor as d;
+import enum_element_fields_relay_donor as relay;
+
+list<d.Colour> picked = [d.Colour.Blue];
+
+class EnumElementFieldsCrossmoduleTest extends test.Test {
+    @test
+    func aliasedCollectionFields(): void {
+        let p = d.Palette();
+        p.colours = [d.Colour.Blue];
+        p.uniq = {d.Colour.Blue};
+        p.byName = {"b": d.Colour.Blue};
+        p.counts = {d.Colour.Blue: 2};
+        p.arr = [d.Colour.Red];
+        p.maybe = [d.Colour.Blue];
+        p.holes = [d.Colour.Blue, null];
+        p.either = [d.Colour.Red];
+        this.assertEquals("[Colour.Blue] set{Colour.Blue} {\"b\": Colour.Blue}", "${p.colours} ${p.uniq} ${p.byName}");
+        this.assertEquals("{Colour.Blue: 2} [Colour.Red] [Colour.Blue]", "${p.counts} ${p.arr} ${p.maybe}");
+        this.assertEquals("[Colour.Blue, null] [Colour.Red]", "${p.holes} ${p.either}");
+    }
+
+    @test
+    func plainImportNestedAndGenericFields(): void {
+        let p = enum_element_fields_donor.Palette();
+        p.nested = [[enum_element_fields_donor.Colour.Blue]];
+        p.groups = {"g": [enum_element_fields_donor.Colour.Red]};
+        p.names = [enum_element_fields_donor.Point()];
+        p.box = enum_element_fields_donor.Box<enum_element_fields_donor.Colour>();
+        p.box.item = enum_element_fields_donor.Colour.Blue;
+        p.boxes = [enum_element_fields_donor.Box<enum_element_fields_donor.Colour>()];
+        p.secrets = enum_element_fields_donor.secrets();
+        this.assertEquals("[[Colour.Blue]] {\"g\": [Colour.Red]} point", "${p.nested} ${p.groups} ${p.names[0].name()}");
+        this.assertEquals("Colour.Blue 1 [Secret.B]", "${p.box.item} ${p.boxes.length()} ${p.secrets}");
+    }
+
+    @test
+    func typedLocalsGlobalsStaticsAndMethods(): void {
+        dict<d.Colour, int> local = {d.Colour.Red: 3};
+        let p = d.Palette();
+        p.colours = picked;
+        p.counts = local;
+        p.colours.push(d.Colour.Red);
+        d.Palette.shared = picked;
+        this.assertEquals("[Colour.Blue, Colour.Red] {Colour.Red: 3}", "${p.colours} ${p.counts}");
+        this.assertEquals("[Colour.Blue, Colour.Red]", "${d.Palette.shared}");
+        this.assertEquals("[Colour.Red]", "${p.setAll([d.Colour.Red])}");
+    }
+
+    @test
+    func inheritedFieldsAndRelayWrites(): void {
+        let s = d.Sub();
+        s.extra = [d.Colour.Blue];
+        s.colours = [d.Colour.Red];
+        let m = relay.Mid();
+        m.own = [d.Colour.Blue];
+        m.groups = {"x": [d.Colour.Blue]};
+        this.assertEquals("[Colour.Blue] [Colour.Red] [Colour.Blue] {\"x\": [Colour.Blue]}", "${s.extra} ${s.colours} ${m.own} ${m.groups}");
+        let want = "[Colour.Red, Colour.Blue] {Colour.Red: 1} {\"g\": [Colour.Red]}";
+        this.assertEquals(want, relay.fill(d.Palette()));
+        this.assertEquals(want, relay.fill(m));
+    }
+
+    @test
+    func wrongElementsStillRejected(): void {
+        let p = d.Palette();
+        this.assertThrows(func(): void { p.colours = ["x"]; }, "element at index 0 is string");
+        this.assertThrows(func(): void { p.counts = {"x": 1}; }, "dict<Colour, int> field Palette.counts");
+        this.assertThrows(func(): void { p.colours.push("x"); }, "cannot push string to list<Colour>");
+    }
+}

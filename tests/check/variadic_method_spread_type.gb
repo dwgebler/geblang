@@ -1,0 +1,13 @@
+/**
+ * @category Tests
+ * @summary geblang check MUST flag a spread whose element type cannot fill a
+ *          method's variadic tail.
+ */
+class Tally {
+    func add(string label, int ...xs): int {
+        return xs.length();
+    }
+}
+
+list<string> words = ["a"];
+Tally().add("a", ...words);

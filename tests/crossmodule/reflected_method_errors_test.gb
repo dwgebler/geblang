@@ -26,7 +26,7 @@ class ReflectedMethodErrorsCrossmoduleTest extends test.Test {
     func importedClassMethods(): void {
         any bad = "no";
         let bound = reflect.method(Remote(), "m");
-        let value = Remote().m;
+        any value = Remote().m;
         this.assertEquals(messageOf(() => value(1)), messageOf(() => bound(1)));
         this.assertEquals("Remote.m missing argument y", messageOf(() => bound(1)));
         this.assertEquals("Remote.m expects int for parameter 'y', got string", messageOf(() => bound(1, bad)));

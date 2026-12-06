@@ -1,0 +1,15 @@
+module enum_method_donor;
+
+export interface Doer {
+    func typed(int v): string {
+        return "typed ${v}";
+    }
+}
+
+export enum Shade implements Doer {
+    Dark;
+
+    func tint(string s): string {
+        return s;
+    }
+}

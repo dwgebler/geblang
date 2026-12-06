@@ -755,6 +755,11 @@ parse error or `module NAME:` otherwise, followed by the same `file:line:col`
 lines. The same applies to a module that fails when the program's own compiled
 form is reused from the cache.
 
+A name imported inside a function, method or block is bound only there, like
+a local variable. Inside that body it hides a same-named top-level function,
+class, enum or constant; outside it the top-level declaration is unchanged,
+so `func late()` may itself do `import late;`.
+
 ### Script files
 
 Files **without** a `module` declaration are scripts. They keep their full
@@ -1044,7 +1049,18 @@ your own modules (e.g. `myapp.*`) and you will never collide.
 A stray local file that does declare a reserved name is never selected by
 imports: `import math;` next to an offending local `math.gb` still binds the
 built-in `math` on both runtimes, and running the offending file itself
-reports the reserved-name error.
+reports the reserved-name error. When code uses a member the built-in lacks,
+the error names the hidden file:
+
+```text
+line 3:20: browser has no exported member hi (src/browser.gb is shadowed by the built-in browser module; rename it)
+```
+
+To see whether a name is reserved, run `geblang resolve <name>`: a reserved
+name prints `builtin: <name>` or a path inside the stdlib, and
+`geblang resolve --explain <name>` lists any project file it hides as
+`shadowed:`. The [standard library reference](stdlib/00-index.md) lists every
+built-in module.
 
 The `geblang` namespace is also reserved. `import geblang.X` resolves explicitly
 and unambiguously to the built-in module `X` (whether native or stdlib):

@@ -1,0 +1,124 @@
+/**
+ * @title Explicit type arguments resolve where they are written
+ * @summary A type argument written at a call or construction site names
+ * the caller's type, even when the generic's own module imports a
+ * different type of the same name; types written inside the generic
+ * declaration keep resolving in its declaring module.
+ */
+import test;
+import reflect;
+import generic_args_home_donor as home;
+import generic_args_owner_donor as owner;
+import generic_args_relay_donor as relay;
+
+class Q {
+    int v;
+
+    func Q(int v) {
+        this.v = v;
+    }
+}
+
+type QAlias = Q;
+
+class LocalHolder extends owner.Holder<Q> {
+    func LocalHolder(Q q) {
+        parent(q);
+    }
+}
+
+class GenericArgsScopeCrossmoduleTest extends test.Test {
+    func message(any action): string {
+        try {
+            action();
+        } catch (TypeError e) {
+            return e.message;
+        }
+        return "accepted";
+    }
+
+    @test
+    func constructorTakesCallerType(): void {
+        any h = owner.Holder<Q>(Q(1));
+        this.assertEquals("{\"T\": \"Q\"}", "${reflect.typeBindings(h)}");
+        this.assertEquals("Holder expects Q for parameter 'item', got generic_args_home_donor.Q",
+            this.message(func(): void { owner.Holder<Q>(home.Q(1)); }));
+        this.assertEquals("{\"T\": \"generic_args_home_donor.Q\"}", "${reflect.typeBindings(owner.Holder<home.Q>(home.Q(1)))}");
+    }
+
+    @test
+    func functionsAndMethodsTakeCallerType(): void {
+        this.assertEquals(2, owner.ident<Q>(Q(2)).v);
+        this.assertEquals("ident expects Q for parameter 'x', got generic_args_home_donor.Q",
+            this.message(func(): void { owner.ident<Q>(home.Q(2)); }));
+        any h = owner.Holder<Q>(Q(1));
+        h.put(Q(3));
+        this.assertEquals(3, h.item.v);
+        this.assertEquals("Holder.put expects Q for parameter 'x', got generic_args_home_donor.Q",
+            this.message(func(): void { h.put(home.Q(3)); }));
+        this.assertEquals(4, h.echo<Q>(Q(4)).v);
+        this.assertEquals("Holder.echo expects Q for parameter 'x', got generic_args_home_donor.Q",
+            this.message(func(): void { h.echo<Q>(home.Q(4)); }));
+        this.assertEquals("{\"T\": \"Q\"}", "${reflect.typeBindings(owner.Holder.make<Q>(Q(5)))}");
+        this.assertEquals("Holder.make expects Q for parameter 'x', got generic_args_home_donor.Q",
+            this.message(func(): void { owner.Holder.make<Q>(home.Q(5)); }));
+        this.assertEquals("firstOf expects Q return, got generic_args_home_donor.Q",
+            this.message(func(): void { owner.firstOf<Q>([home.Q(6)]); }));
+    }
+
+    @test
+    func forwardedAndInferredBindingsKeepTheCallerType(): void {
+        this.assertEquals("{\"T\": \"Q\"}", "${reflect.typeBindings(owner.box<Q>(Q(1)))}");
+        this.assertEquals("{\"T\": \"Q\"}", "${reflect.typeBindings(owner.box(Q(1)))}");
+        this.assertEquals("{\"T\": \"Q\"}", "${reflect.typeBindings(owner.Holder(Q(1)))}");
+        this.assertEquals("{\"T\": \"generic_args_home_donor.Q\"}", "${reflect.typeBindings(owner.ownQ())}");
+        owner.Holder<Q> annotated = owner.Holder(Q(1));
+        this.assertEquals("{\"T\": \"Q\"}", "${reflect.typeBindings(annotated)}");
+    }
+
+    @test
+    func nestedAndAliasedArguments(): void {
+        this.assertEquals("{\"T\": \"Q\"}", "${reflect.typeBindings(owner.Holder<QAlias>(Q(1)))}");
+        this.assertEquals("Holder expects Q for parameter 'item', got generic_args_home_donor.Q",
+            this.message(func(): void { owner.Holder<QAlias>(home.Q(1)); }));
+        this.assertEquals("{\"T\": \"list<Q>\"}", "${reflect.typeBindings(owner.Holder<list<Q>>([Q(1)]))}");
+        list<any> foreign = [home.Q(1)];
+        this.assertEquals("Holder expects list<Q> for parameter 'item', got list (element at index 0 is generic_args_home_donor.Q)",
+            this.message(func(): void { owner.Holder<list<Q>>(foreign); }));
+        any many = owner.Many<Q>();
+        many.addAll([Q(1)]);
+        this.assertEquals(1, many.items.length());
+        this.assertEquals("Many.addAll expects list<Q> for parameter 'xs', got list (element at index 0 is generic_args_home_donor.Q)",
+            this.message(func(): void { many.addAll(foreign); }));
+        this.assertEquals("cannot push generic_args_home_donor.Q to list<Q>",
+            this.messageAny(func(): void { many.items.push(home.Q(1)); }));
+    }
+
+    @test
+    func inheritedGenericClasses(): void {
+        this.assertEquals("{\"T\": \"Q\"}", "${reflect.typeBindings(owner.Sub<Q>(Q(1)))}");
+        this.assertEquals("Sub expects Q for parameter 'item', got generic_args_home_donor.Q",
+            this.message(func(): void { owner.Sub<Q>(home.Q(1)); }));
+        any local = LocalHolder(Q(1));
+        this.assertEquals("{\"T\": \"Q\"}", "${reflect.typeBindings(local)}");
+        this.assertEquals("Holder.put expects Q for parameter 'x', got generic_args_home_donor.Q",
+            this.message(func(): void { local.put(home.Q(1)); }));
+    }
+
+    @test
+    func thirdModuleCallerUsesItsOwnType(): void {
+        this.assertEquals("{\"T\": \"generic_args_relay_donor.Q\"}", relay.ownBindings());
+        this.assertEquals("ident expects generic_args_relay_donor.Q for parameter 'x', got generic_args_home_donor.Q", relay.rejectsHomeQ());
+        this.assertEquals("Holder expects generic_args_relay_donor.Q for parameter 'item', got Q",
+            this.message(func(): void { owner.Holder<relay.Q>(Q(1)); }));
+    }
+
+    func messageAny(any action): string {
+        try {
+            action();
+        } catch (Error e) {
+            return e.message;
+        }
+        return "accepted";
+    }
+}

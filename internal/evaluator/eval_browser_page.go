@@ -653,7 +653,7 @@ func (e *Evaluator) pageClass() *runtime.Class {
 					}
 				}
 				key := runtime.String{Value: "body"}
-				d.PutEntry(dictKey(key), runtime.DictEntry{Key: key, Value: body})
+				d.PutEntry(native.DictKey(key), runtime.DictEntry{Key: key, Value: body})
 			}
 			return d, nil
 		})
@@ -1045,7 +1045,7 @@ func (e *Evaluator) pageClass() *runtime.Class {
 		for _, k := range []string{"deviceScaleFactor", "mobile"} {
 			if v, ok := dictField(o, k); ok {
 				key := runtime.String{Value: k}
-				merged.PutEntry(dictKey(key), runtime.DictEntry{Key: key, Value: v})
+				merged.PutEntry(native.DictKey(key), runtime.DictEntry{Key: key, Value: v})
 			}
 		}
 		vp, err := parseViewport(merged, name)

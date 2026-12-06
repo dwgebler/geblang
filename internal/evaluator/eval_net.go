@@ -10,30 +10,19 @@ import (
 	"geblang/internal/runtime"
 	"io"
 	"net"
-	"os"
 	"strconv"
-	"strings"
 	"time"
 )
 
 func closeNetHandle(handle *netHandle) error {
-	close := func(closer io.Closer) error {
-		if err := closer.Close(); err != nil &&
-			!errors.Is(err, os.ErrClosed) &&
-			!errors.Is(err, net.ErrClosed) &&
-			!strings.Contains(err.Error(), "use of closed network connection") {
-			return err
-		}
-		return nil
-	}
 	if handle.listener != nil {
-		return close(handle.listener)
+		return closeResource(handle.listener)
 	}
 	if handle.conn != nil {
-		return close(handle.conn)
+		return closeResource(handle.conn)
 	}
 	if handle.packet != nil {
-		return close(handle.packet)
+		return closeResource(handle.packet)
 	}
 	return nil
 }
@@ -103,15 +92,86 @@ func (e *Evaluator) netListenTCP(call *ast.CallExpression, args []runtime.Value)
 }
 
 func (e *Evaluator) netConnectTCP(call *ast.CallExpression, args []runtime.Value) (runtime.Value, error) {
-	addr, err := singleStringValue(call, args)
+	if len(args) < 1 || len(args) > 2 {
+		return nil, fmt.Errorf("%s expects (address, opts?)", call.Callee.String())
+	}
+	addr, ok := args[0].(runtime.String)
+	if !ok {
+		return nil, fmt.Errorf("%s address must be string", call.Callee.String())
+	}
+	host, _, err := net.SplitHostPort(addr.Value)
 	if err != nil {
 		return nil, err
 	}
-	conn, err := net.Dial("tcp", addr)
+	var opts runtime.Value
+	if len(args) == 2 {
+		opts = args[1]
+	}
+	conn, err := dialTCPWithOptions(call.Callee.String(), host, addr.Value, opts)
 	if err != nil {
 		return nil, err
 	}
 	return e.registerNetHandle(e.callOwner(call), &netHandle{conn: conn}), nil
+}
+
+// dialTCPWithOptions dials addr honouring the "tls" (bool or client TLS dict) and "timeoutMs" options.
+func dialTCPWithOptions(label, host, addr string, optsVal runtime.Value) (net.Conn, error) {
+	dialer := &net.Dialer{}
+	var tlsCfg *tls.Config
+	if optsVal != nil {
+		opts, ok := optsVal.(runtime.Dict)
+		if !ok {
+			return nil, fmt.Errorf("%s options must be a dict", label)
+		}
+		if v, found := dictField(opts, "tls"); found {
+			cfg, err := netClientTLSConfig(v, host, label)
+			if err != nil {
+				return nil, err
+			}
+			tlsCfg = cfg
+		}
+		if v, found := dictField(opts, "timeoutMs"); found {
+			n, ok := native.AsInt64(v)
+			if !ok || n < 0 {
+				return nil, fmt.Errorf("%s options.timeoutMs must be a non-negative int", label)
+			}
+			dialer.Timeout = time.Duration(n) * time.Millisecond
+		}
+	}
+	if tlsCfg != nil {
+		return (&tls.Dialer{NetDialer: dialer, Config: tlsCfg}).Dial("tcp", addr)
+	}
+	return dialer.Dial("tcp", addr)
+}
+
+// netClientTLSConfig returns nil for tls:false, so the dial stays plain TCP.
+func netClientTLSConfig(v runtime.Value, host, label string) (*tls.Config, error) {
+	switch x := v.(type) {
+	case runtime.Bool:
+		if !x.Value {
+			return nil, nil
+		}
+		return &tls.Config{ServerName: host}, nil
+	case runtime.Dict:
+		cfg, err := buildHTTPClientTLSConfig(x, label)
+		if err != nil {
+			return nil, err
+		}
+		if cfg == nil {
+			cfg = &tls.Config{}
+		}
+		cfg.ServerName = host
+		if name, ok := dictField(x, "serverName"); ok {
+			s, ok := name.(runtime.String)
+			if !ok {
+				return nil, fmt.Errorf("%s tls.serverName must be string", label)
+			}
+			cfg.ServerName = s.Value
+		}
+		return cfg, nil
+	default:
+		return nil, fmt.Errorf("%s options.tls must be bool or dict", label)
+	}
 }
 
 func (e *Evaluator) netAccept(call *ast.CallExpression, args []runtime.Value) (runtime.Value, error) {
@@ -227,16 +287,7 @@ func (e *Evaluator) netClose(call *ast.CallExpression, args []runtime.Value) (ru
 	if !ok {
 		return nil, fmt.Errorf("unknown net handle %d", id)
 	}
-	if handle.listener != nil {
-		return runtime.Null{}, handle.listener.Close()
-	}
-	if handle.conn != nil {
-		return runtime.Null{}, handle.conn.Close()
-	}
-	if handle.packet != nil {
-		return runtime.Null{}, handle.packet.Close()
-	}
-	return runtime.Null{}, nil
+	return runtime.Null{}, closeNetHandle(handle)
 }
 
 func (e *Evaluator) netLocalAddr(call *ast.CallExpression, args []runtime.Value) (runtime.Value, error) {
@@ -385,8 +436,8 @@ func (e *Evaluator) netHandle(value runtime.Value) (*netHandle, error) {
 // for read / write / readLine / lines / close.
 //
 // Args: (host: string, port: int, opts: dict<string, any> = {})
-// Recognised opts: "tls" (bool) for TLS dial, "timeoutMs" (int) for
-// connect timeout.
+// Recognised opts: "tls" (bool or client TLS dict) and "timeoutMs" (int)
+// for connect timeout.
 func (e *Evaluator) netDial(call *ast.CallExpression, args []runtime.Value) (runtime.Value, error) {
 	if len(args) < 2 || len(args) > 3 {
 		return nil, fmt.Errorf("%s expects (host, port, opts?)", call.Callee.String())
@@ -399,41 +450,12 @@ func (e *Evaluator) netDial(call *ast.CallExpression, args []runtime.Value) (run
 	if !ok {
 		return nil, fmt.Errorf("%s port must be int", call.Callee.String())
 	}
-	useTLS := false
-	var timeoutMs int64
+	var opts runtime.Value
 	if len(args) == 3 {
-		opts, ok := args[2].(runtime.Dict)
-		if !ok {
-			return nil, fmt.Errorf("%s options must be a dict", call.Callee.String())
-		}
-		if v, found := dictField(opts, "tls"); found {
-			b, ok := v.(runtime.Bool)
-			if !ok {
-				return nil, fmt.Errorf("%s options.tls must be bool", call.Callee.String())
-			}
-			useTLS = b.Value
-		}
-		if v, found := dictField(opts, "timeoutMs"); found {
-			n, ok := native.AsInt64(v)
-			if !ok {
-				return nil, fmt.Errorf("%s options.timeoutMs must be int", call.Callee.String())
-			}
-			timeoutMs = n
-		}
+		opts = args[2]
 	}
 	addr := net.JoinHostPort(host.Value, strconv.FormatInt(port, 10))
-	var conn net.Conn
-	var err error
-	dialer := &net.Dialer{}
-	if timeoutMs > 0 {
-		dialer.Timeout = time.Duration(timeoutMs) * time.Millisecond
-	}
-	if useTLS {
-		tlsDialer := &tls.Dialer{NetDialer: dialer, Config: &tls.Config{ServerName: host.Value}}
-		conn, err = tlsDialer.Dial("tcp", addr)
-	} else {
-		conn, err = dialer.Dial("tcp", addr)
-	}
+	conn, err := dialTCPWithOptions(call.Callee.String(), host.Value, addr, opts)
 	if err != nil {
 		return nil, err
 	}
@@ -501,8 +523,14 @@ func (e *Evaluator) netServe(call *ast.CallExpression, args []runtime.Value) (ru
 	ensureMap(&e.netServers)[id] = server
 	e.netServerMu.Unlock()
 	server.wg.Add(1)
+	if !share {
+		runtime.BeginIsolation()
+	}
 	go func() {
 		defer server.wg.Done()
+		if !share {
+			defer runtime.EndIsolation()
+		}
 		acceptLoop(listener, func(accepted net.Conn) {
 			handlerConn := withIdleTimeout(accepted, idleTimeout)
 			if pool != nil && !pool.IsUnbounded() {
@@ -512,8 +540,14 @@ func (e *Evaluator) netServe(call *ast.CallExpression, args []runtime.Value) (ru
 				}
 			}
 			server.wg.Add(1)
+			if !share {
+				runtime.BeginIsolation()
+			}
 			go func() {
 				defer server.wg.Done()
+				if !share {
+					defer runtime.EndIsolation()
+				}
 				if pool != nil && !pool.IsUnbounded() {
 					defer pool.Release()
 				}
@@ -533,7 +567,7 @@ func (e *Evaluator) netServe(call *ast.CallExpression, args []runtime.Value) (ru
 				// Per-connection isolation unless shareHandler: clone the handler so concurrent connections don't share/race its captured state (parity with the bytecode VM).
 				callbackHandler := handler
 				if handler.Native == nil && !share {
-					callbackHandler = runtime.CloneFunction(handler)
+					callbackHandler = e.isolateHandler(child, handler)
 				}
 				if _, err := child.applyFunction(callbackHandler, []runtime.Value{socketDict}); err != nil {
 					headline, _ := serveErrorParts(err)

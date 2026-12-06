@@ -1,0 +1,51 @@
+module generator_live_globals_donor;
+
+let level = 0;
+
+export func setLevel(int n): void {
+    level = n;
+}
+
+export func getLevel(): int {
+    return level;
+}
+
+export func watch(int n): generator<int> {
+    let i = 0;
+    while (i < n) {
+        yield level;
+        level = level + 1000;
+        i = i + 1;
+    }
+}
+
+export func maker(): callable {
+    return func(int n): generator<int> {
+        let i = 0;
+        while (i < n) {
+            yield level;
+            i = i + 1;
+        }
+    };
+}
+
+export class Watcher {
+    func Watcher() {}
+
+    func each(int n): generator<int> {
+        let i = 0;
+        while (i < n) {
+            yield level;
+            i = i + 1;
+        }
+    }
+}
+
+export func consume(any g): list<int> {
+    let out = [];
+    for (int v in g) {
+        out.push(v);
+        level = level + 1;
+    }
+    return out;
+}

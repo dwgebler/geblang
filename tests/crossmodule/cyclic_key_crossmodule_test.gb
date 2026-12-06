@@ -1,0 +1,34 @@
+/**
+ * @title Self-containing keys raise across modules
+ * @summary A value that contains itself raises the same ValueError whether
+ * it is built in another module and stored here, or built here and stored
+ * by another module.
+ */
+import test;
+import cyclic_key_donor as donor;
+
+class CyclicKeyCrossmoduleTest extends test.Test {
+    func message(any action): string {
+        try {
+            action();
+        } catch (ValueError e) {
+            return e.message;
+        }
+        return "";
+    }
+
+    @test
+    func foreignValueStoredHere(): void {
+        this.assertEquals("cannot use a value that contains itself as a dict key or set element",
+            this.message(func(): void { set<any> s = {donor.looped()}; }));
+    }
+
+    @test
+    func localValueStoredThere(): void {
+        list<any> l = [1];
+        l.push(l);
+        this.assertEquals("cannot use a value that contains itself as a dict key or set element",
+            this.message(func(): void { donor.indexed(l); }));
+        this.assertEquals(1, donor.indexed([1, 2]));
+    }
+}

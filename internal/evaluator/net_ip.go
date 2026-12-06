@@ -6,6 +6,7 @@ import (
 	"net/netip"
 
 	"geblang/internal/ast"
+	"geblang/internal/native"
 	"geblang/internal/runtime"
 )
 
@@ -220,15 +221,15 @@ func countValue(count *big.Int) runtime.Value {
 
 func putStringEntry(d *runtime.Dict, key, value string) {
 	k := runtime.String{Value: key}
-	d.PutEntry(dictKey(k), runtime.DictEntry{Key: k, Value: runtime.String{Value: value}})
+	d.PutEntry(native.DictKey(k), runtime.DictEntry{Key: k, Value: runtime.String{Value: value}})
 }
 
 func putIntEntry(d *runtime.Dict, key string, value int64) {
 	k := runtime.String{Value: key}
-	d.PutEntry(dictKey(k), runtime.DictEntry{Key: k, Value: runtime.SmallInt{Value: value}})
+	d.PutEntry(native.DictKey(k), runtime.DictEntry{Key: k, Value: runtime.SmallInt{Value: value}})
 }
 
 func putValueEntry(d *runtime.Dict, key string, value runtime.Value) {
 	k := runtime.String{Value: key}
-	d.PutEntry(dictKey(k), runtime.DictEntry{Key: k, Value: value})
+	d.PutEntry(native.DictKey(k), runtime.DictEntry{Key: k, Value: value})
 }

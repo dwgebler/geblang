@@ -1,0 +1,86 @@
+/**
+ * @title Explicit type arguments bind the written type
+ * @summary Explicit type arguments on constructors, functions, generic
+ * methods and static generic methods bind the type the call site names,
+ * including aliases and nested arguments forwarded through another
+ * generic, and reject a different class with the expected message.
+ */
+import test;
+import reflect;
+
+class Q {
+    int v;
+
+    func Q(int v) {
+        this.v = v;
+    }
+}
+
+class R {
+    int v;
+
+    func R(int v) {
+        this.v = v;
+    }
+}
+
+type QAlias = Q;
+
+class Holder<T> {
+    T item;
+
+    func Holder(T item) {
+        this.item = item;
+    }
+
+    func echo<U>(U x): U {
+        return x;
+    }
+
+    static func make<U>(U x): Holder<U> {
+        return Holder<U>(x);
+    }
+}
+
+func ident<T>(T x): T {
+    return x;
+}
+
+func wrapList<T>(T x): Holder<list<T>> {
+    return Holder<list<T>>([x]);
+}
+
+class GenericArgsScopeTest extends test.Test {
+    func message(any action): string {
+        try {
+            action();
+        } catch (TypeError e) {
+            return e.message;
+        }
+        return "accepted";
+    }
+
+    @test
+    func explicitArgumentsBindTheWrittenType(): void {
+        this.assertEquals("{\"T\": \"Q\"}", "${reflect.typeBindings(Holder<QAlias>(Q(1)))}");
+        this.assertEquals("{\"T\": \"Q\"}", "${reflect.typeBindings(Holder.make<Q>(Q(1)))}");
+        this.assertEquals(2, Holder<Q>(Q(1)).echo<Q>(Q(2)).v);
+        this.assertEquals(3, ident<Q>(Q(3)).v);
+    }
+
+    @test
+    func forwardedNestedArguments(): void {
+        any wrapped = wrapList<Q>(Q(1));
+        this.assertEquals("{\"T\": \"list<Q>\"}", "${reflect.typeBindings(wrapped)}");
+        this.assertEquals(1, wrapped.item.length());
+    }
+
+    @test
+    func mismatchesNameBothTypes(): void {
+        any r = R(1);
+        this.assertEquals("Holder expects Q for parameter 'item', got R", this.message(func(): void { Holder<QAlias>(r); }));
+        this.assertEquals("ident expects Q for parameter 'x', got R", this.message(func(): void { ident<Q>(r); }));
+        this.assertEquals("Holder.echo expects Q for parameter 'x', got R", this.message(func(): void { Holder<Q>(Q(1)).echo<Q>(r); }));
+        this.assertEquals("Holder.make expects Q for parameter 'x', got R", this.message(func(): void { Holder.make<Q>(r); }));
+    }
+}

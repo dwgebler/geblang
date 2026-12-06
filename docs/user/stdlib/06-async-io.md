@@ -89,7 +89,7 @@ let users = await ahttp.parseJson(response);
 |-----------|----------------|
 | `lookupHost(string host): Task<any>` | List of IP address strings. |
 | `listenTcp(string address): Task<any>` | TCP listener handle. |
-| `connectTcp(string address): Task<any>` | TCP connection handle. |
+| `connectTcp(string address, dict<string, any> opts = {}): Task<any>` | TCP connection handle. `opts` are those of `net.connectTcp`: `tls` (`true` or a TLS dict) and `timeoutMs`; a failed handshake rejects the task with `TlsError`. |
 | `accept(any listener): Task<any>` | Accepted TCP connection handle. |
 | `read(any conn, int size): Task<any>` | Up to `size` bytes as `bytes`. |
 | `write(any conn, any data): Task<any>` | Number of bytes written; accepts a string or bytes. |

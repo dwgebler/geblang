@@ -116,7 +116,7 @@ while (n < 1 && x instanceof modb.Config) { io.println("while-modb"); n = n + 1;
 `, "true\nif-not-moda\nwhile-modb\n")
 }
 
-// `instanceof T` with T bound to a class stays name-based (unchanged mechanism), parity-consistent.
+// `instanceof T` with T bound to a class matches that class by module identity, parity-consistent.
 func TestParityInstanceofGenericTypeParam(t *testing.T) {
 	runMultiModuleParity(t, map[string]string{"moda": instanceofDonor(), "modb": instanceofDonor()},
 		`import io;

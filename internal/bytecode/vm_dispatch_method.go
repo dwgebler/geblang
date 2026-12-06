@@ -343,6 +343,9 @@ func (vm *VM) receiverParamNames(instruction Instruction, receiver runtime.Value
 
 // callDeferredValueMethod dispatches a deferred method call on a non-instance receiver (list/dict HOFs, native objects, string search, primitive methods), mirroring the non-instance tail of methodCall.
 func (vm *VM) callDeferredValueMethod(instruction Instruction, receiver runtime.Value, name string, args []runtime.Value) (runtime.Value, error) {
+	if result, handled, err := vm.deepCopyMethod(receiver, name, args); handled {
+		return result, err
+	}
 	if list, ok := receiver.(*runtime.List); ok {
 		if result, handled, err := vm.listHigherOrderMethod(instruction, list, name, args); handled {
 			return result, err
@@ -619,7 +622,7 @@ func (vm *VM) dispatchMethodCall(instruction Instruction, ip int, callTypeArgs [
 	}
 	// A no-argument call on a string/list/dict/set/bytes needs no argument slice at all.
 	if nameValue.Value == "__invoke" {
-		if recv := len(vm.stack) - 1 - argc; recv >= 0 && notInvokable(vm.stack[recv].ToValue()) {
+		if recv := len(vm.stack) - 1 - argc; recv >= 0 && vm.notInvokable(vm.stack[recv].ToValue()) {
 			vm.truncateStack(recv)
 			return vm.notCallableError(instruction, ip)
 		}
@@ -850,7 +853,7 @@ func (vm *VM) dispatchMethodCall(instruction Instruction, ip int, callTypeArgs [
 				}
 				return vm.callLocalMagic(instruction, ip, classInfo, instance, hookArgs)
 			}
-			if vm.inheritsAcrossModules(classInfo) && vm.hasForeignMagic(instance, "__call") {
+			if vm.hasInterfaceDefault(classInfo, "__call") || vm.inheritsAcrossModules(classInfo) && vm.hasForeignMagic(instance, "__call") {
 				hookArgs, herr := vm.magicHookArgs(vm.moduleName, classInfo.Name, instance.Class.Name, nameValue.Value, "__call", false, args, nil)
 				if herr != nil {
 					return vm.propagateModuleError(instruction, ip, herr)
@@ -937,7 +940,7 @@ func (vm *VM) dispatchMethodCall(instruction Instruction, ip int, callTypeArgs [
 		}
 	}
 	if gen, ok := receiver.(*runtime.Generator); ok {
-		result, err := native.GeneratorMethod(gen, nameValue.Value, args)
+		result, err := native.GeneratorMethodFor(gen, nameValue.Value, args, vm)
 		if err != nil {
 			return 0, vm.raiseIteratorFault(instruction, err)
 		}
@@ -1110,7 +1113,7 @@ func (vm *VM) dispatchMethodCall(instruction Instruction, ip int, callTypeArgs [
 					return 0, vm.callPropagate(instruction, err)
 				}
 			}
-			return 0, vm.runtimeError(instruction, "module %s has no export %s", moduleLabel(module), nameValue.Value)
+			return 0, vm.runtimeError(instruction, "module %s has no export %s%s", moduleLabel(module), nameValue.Value, vm.shadowNote(module.Canonical))
 		}
 		if function, ok := value.(runtime.BytecodeFunction); ok {
 			function = vm.bindCallTypeArgs(function, callTypeArgs)
@@ -1174,7 +1177,7 @@ func (vm *VM) dispatchMethodCall(instruction Instruction, ip int, callTypeArgs [
 			vm.push(result)
 			return ip, nil
 		}
-		if runtime.IsCallableValue(value) {
+		if vm.isCallableValue(value) {
 			result, err := vm.callCallable(value, args)
 			if err != nil {
 				return vm.propagateModuleError(instruction, ip, err)
@@ -1370,6 +1373,14 @@ func (vm *VM) dispatchMethodCall(instruction Instruction, ip int, callTypeArgs [
 			if vm.moduleLoader == nil {
 				return 0, vm.runtimeError(instruction, "bytecode module loader is not configured")
 			}
+			if len(indices) > 1 {
+				result, err := vm.callEnumMethod(variant, enumMethod{module: variant.Enum.Module, indices: indices}, nameValue.Value, args, nil, vm)
+				if err != nil {
+					return vm.propagateModuleError(instruction, ip, err)
+				}
+				vm.push(result)
+				return ip, nil
+			}
 			fn := runtime.BytecodeFunction{Module: variant.Enum.Module, Index: indices[0]}
 			if info, ierr := vm.moduleLoader.ModuleFunctionInfo(fn.Module, fn.Index); ierr == nil && info.Async && !vm.syncMode {
 				fn.Async = true
@@ -1543,6 +1554,13 @@ func (vm *VM) primitiveMethodCall(instruction Instruction, ip int, receiver runt
 }
 
 func (vm *VM) dispatchPrimitiveMethod(instruction Instruction, ip int, receiver runtime.Value, nameValue runtime.String, args []runtime.Value) (int, error) {
+	if result, handled, err := vm.deepCopyMethod(receiver, nameValue.Value, args); handled {
+		if err != nil {
+			return vm.propagateCallbackError(instruction, ip, err)
+		}
+		vm.push(result)
+		return ip, nil
+	}
 	switch r := receiver.(type) {
 	case *runtime.List:
 		result, handled, err := vm.listHigherOrderMethod(instruction, r, nameValue.Value, args)
@@ -1591,7 +1609,9 @@ func (vm *VM) dispatchPrimitiveMethod(instruction Instruction, ip int, receiver 
 			return ip, nil
 		}
 	}
+	locked := runtime.ProgramStateGuarded() && isContainerValue(receiver) && native.IsInPlaceMethod(nameValue.Value) && vm.lockProgramWrite()
 	value, err := primitiveMethod(receiver, nameValue.Value, args)
+	runtime.UnlockProgramWrite(locked)
 	if err != nil {
 		if typed, ok := asVMTypedError(err); ok {
 			return vm.throwTyped(instruction, ip, typed.class, typed.message)
@@ -1806,7 +1826,7 @@ func (vm *VM) dispatchNamedCall(instruction Instruction, ip int, receiver runtim
 	vm.typeArgHandoff = callTypeArgs
 	defer func() { vm.typeArgHandoff = previousTypeArgs }()
 	receiver = vm.bindCallableTypeArgs(receiver, callTypeArgs)
-	if methodName == "__invoke" && notInvokable(receiver) {
+	if methodName == "__invoke" && vm.notInvokable(receiver) {
 		return vm.notCallableError(instruction, ip)
 	}
 	if bound, ok := receiver.(runtime.BoundClass); ok {
@@ -1933,7 +1953,7 @@ func (vm *VM) dispatchNamedCall(instruction Instruction, ip int, receiver runtim
 	if module, ok := receiver.(*runtime.Module); ok {
 		value, found := module.Exports[methodName]
 		if !found {
-			return 0, vm.runtimeError(instruction, "module %s has no export %s", moduleLabel(module), methodName)
+			return 0, vm.runtimeError(instruction, "module %s has no export %s%s", moduleLabel(module), methodName, vm.shadowNote(module.Canonical))
 		}
 		if function, ok := value.(runtime.BytecodeFunction); ok {
 			if vm.moduleLoader == nil {
@@ -1964,7 +1984,7 @@ func (vm *VM) dispatchNamedCall(instruction Instruction, ip int, receiver runtim
 			}
 			return vm.dispatchCrossModuleNamedConstruct(instruction, ip, class, args, names, callTypeArgs)
 		}
-		if runtime.IsCallableValue(value) {
+		if vm.isCallableValue(value) {
 			return vm.dispatchNamedCall(instruction, ip, value, "__invoke", args, names)
 		}
 		return 0, vm.runtimeError(instruction, "%s", runtime.NamedArgsUnsupported)
@@ -2125,7 +2145,7 @@ func (vm *VM) dispatchNamedCall(instruction Instruction, ip int, receiver runtim
 			vm.push(value)
 			return ip, nil
 		}
-		if native.HasNames(names) && len(vm.OverloadSignatures(classInfo.Name, "__call", false)) > 0 {
+		if native.HasNames(names) && (len(vm.OverloadSignatures(classInfo.Name, "__call", false)) > 0 || vm.hasInterfaceDefault(classInfo, "__call") || vm.hasForeignMagic(instance, "__call")) {
 			hookArgs, herr := vm.magicHookArgs(vm.moduleName, classInfo.Name, instance.Class.Name, methodName, "__call", false, args, names)
 			if herr != nil {
 				return vm.propagateModuleError(instruction, ip, herr)
@@ -2204,4 +2224,12 @@ func (vm *VM) callBuiltinParentMethod(classInfo *ClassInfo, instance *runtime.In
 
 func isBuiltinTestMethod(name string) bool {
 	return strings.EqualFold(name, "assertThrows") || strings.EqualFold(name, "assertThrowsOf") || runtime.IsTestAssertionName(name)
+}
+
+func isContainerValue(value runtime.Value) bool {
+	switch value.(type) {
+	case *runtime.List, runtime.Dict, runtime.Set:
+		return true
+	}
+	return false
 }

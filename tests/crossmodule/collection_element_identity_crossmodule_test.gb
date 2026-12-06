@@ -1,0 +1,124 @@
+/**
+ * @title Collection element checks compare classes by module identity
+ * @summary `instanceof list<C>` (and `set`, `dict`, `C[]`, nullable, union
+ * and nested element types) accepts the class `C` names wherever it is
+ * declared, reached through a module alias, a from-import alias or a type
+ * alias, and rejects a same-named class from another module. Tagged and
+ * untagged collections agree, inside generic code and across modules.
+ */
+import test;
+import collection_element_identity_donor as donor;
+from collection_element_identity_donor import Q as DQ;
+
+class Q {
+    int v;
+
+    func Q(int v) {
+        this.v = v;
+    }
+}
+
+class SubDQ extends DQ {
+    func SubDQ(int v) {
+        parent(v);
+    }
+}
+
+type DA = donor.Q;
+
+func isListT<T>(any v): bool {
+    return v instanceof list<T>;
+}
+
+func raw(any v): any {
+    return v;
+}
+
+class CollectionElementIdentityCrossmoduleTest extends test.Test {
+    @test
+    func taggedListMatchesEveryAliasOfItsClass(): void {
+        list<DQ> tagged = [DQ(1)];
+        this.assertTrue(tagged instanceof list<DQ>);
+        this.assertTrue(tagged instanceof list<donor.Q>);
+        this.assertTrue(tagged instanceof list<DA>);
+        this.assertTrue(tagged instanceof DQ[]);
+        this.assertFalse(tagged instanceof list<Q>);
+        list<Q> local = [Q(1)];
+        this.assertTrue(local instanceof list<Q>);
+        this.assertFalse(local instanceof list<DQ>);
+        this.assertFalse(local instanceof list<DA>);
+    }
+
+    @test
+    func untaggedListWalksElementsByIdentity(): void {
+        any localQs = raw([Q(1)]);
+        any donorQs = raw([DQ(1)]);
+        this.assertTrue(localQs instanceof list<Q>);
+        this.assertFalse(localQs instanceof list<DQ>);
+        this.assertFalse(localQs instanceof list<donor.Q>);
+        this.assertTrue(donorQs instanceof list<DQ>);
+        this.assertTrue(donorQs instanceof list<DA>);
+        this.assertFalse(donorQs instanceof list<Q>);
+        this.assertTrue(raw([SubDQ(1)]) instanceof list<DQ>);
+    }
+
+    @test
+    func setsDictsArraysAndNullablesUseIdentity(): void {
+        set<DQ> s = {DQ(1)};
+        dict<string, DQ> d = {"a": DQ(1)};
+        list<?DQ> maybe = [DQ(1), null];
+        this.assertTrue(s instanceof set<donor.Q>);
+        this.assertFalse(s instanceof set<Q>);
+        this.assertTrue(d instanceof dict<string, DA>);
+        this.assertFalse(d instanceof dict<string, Q>);
+        this.assertTrue(maybe instanceof list<?DQ>);
+        this.assertFalse(maybe instanceof list<?Q>);
+        this.assertFalse(maybe instanceof list<DQ>);
+        this.assertTrue(raw({DQ(1)}) instanceof set<DQ>);
+        this.assertFalse(raw({DQ(1)}) instanceof set<Q>);
+        this.assertTrue(raw({"a": DQ(1)}) instanceof dict<string, DQ>);
+        this.assertFalse(raw({"a": DQ(1)}) instanceof dict<string, Q>);
+        this.assertTrue(raw([DQ(1), null]) instanceof list<?DA>);
+        this.assertFalse(raw([DQ(1), null]) instanceof list<?Q>);
+        this.assertFalse(raw([Q(1)]) instanceof DQ[]);
+    }
+
+    @test
+    func unionsAndNestingUseIdentity(): void {
+        list<list<DQ>> nested = [[DQ(1)]];
+        this.assertTrue(nested instanceof list<list<donor.Q>>);
+        this.assertFalse(nested instanceof list<list<Q>>);
+        this.assertTrue(raw([[DQ(1)]]) instanceof list<list<DQ>>);
+        this.assertFalse(raw([[DQ(1)]]) instanceof list<list<Q>>);
+        this.assertTrue(raw([[DQ(1)], [Q(1)]]) instanceof list<list<Q | DQ>>);
+        this.assertFalse(raw([Q(1)]) instanceof list<DQ> | int);
+        this.assertTrue(raw([Q(1)]) instanceof list<DQ> | list<Q>);
+        this.assertTrue(raw({"a": DQ(1)}) instanceof list<Q> | dict<string, DQ>);
+    }
+
+    @test
+    func genericAndDonorChecksUseIdentity(): void {
+        this.assertTrue(isListT<DQ>(raw([DQ(1)])));
+        this.assertFalse(isListT<Q>(raw([DQ(1)])));
+        this.assertTrue(isListT<Q>(raw([Q(1)])));
+        this.assertFalse(isListT<DQ>(raw([Q(1)])));
+        this.assertTrue(donor.isListT<Q>(raw([Q(1)])));
+        this.assertFalse(donor.isListT<DQ>(raw([Q(1)])));
+        this.assertTrue(donor.isListQ(raw([DQ(1)])));
+        this.assertFalse(donor.isListQ(raw([Q(1)])));
+        this.assertTrue(donor.isListQ(donor.taggedQs()));
+        this.assertTrue(donor.taggedQs() instanceof list<DQ>);
+        this.assertFalse(donor.taggedQs() instanceof list<Q>);
+    }
+
+    @test
+    func matchArmsUseIdentity(): void {
+        any localQs = raw([Q(1)]);
+        let picked = match (localQs) {
+            case list<DQ> a => "donor";
+            case list<Q> b => "local";
+            default => "none";
+        };
+        this.assertEquals("local", picked);
+    }
+}

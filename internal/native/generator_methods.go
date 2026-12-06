@@ -11,12 +11,17 @@ var GeneratorMethods = []string{"next", "done", "close"}
 
 // GeneratorMethod is the manual-stepping dispatcher shared by both backends.
 func GeneratorMethod(g *runtime.Generator, name string, args []runtime.Value) (runtime.Value, error) {
+	return GeneratorMethodFor(g, name, args, nil)
+}
+
+// GeneratorMethodFor is GeneratorMethod with the advancing runtime named (see runtime.Generator.NextFor).
+func GeneratorMethodFor(g *runtime.Generator, name string, args []runtime.Value, consumer any) (runtime.Value, error) {
 	if len(args) != 0 {
 		return nil, fmt.Errorf("generator.%s expects no arguments", name)
 	}
 	switch name {
 	case "next":
-		value, ok, err := g.Next()
+		value, ok, err := g.NextFor(consumer)
 		if err != nil {
 			return nil, err
 		}
@@ -25,7 +30,7 @@ func GeneratorMethod(g *runtime.Generator, name string, args []runtime.Value) (r
 		}
 		return value, nil
 	case "done":
-		done, err := g.PeekDone()
+		done, err := g.PeekDoneFor(consumer)
 		if err != nil {
 			return nil, err
 		}

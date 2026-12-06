@@ -38,8 +38,8 @@ class GenericDeclarationsTest extends test.Test {
     }
 
     @test
-    func typeParameterDeclarationsAreUntagged(): void {
-        this.assertEquals({}, bindings<int>(1));
+    func typeParameterDeclarationsAreTaggedWithBinding(): void {
+        this.assertEquals({"T": "int"}, bindings<int>(1));
     }
 
     @test

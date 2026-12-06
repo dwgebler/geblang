@@ -1,0 +1,19 @@
+module entry_naming_donor;
+
+import reflect;
+
+export class Pair<T> {
+    T first;
+
+    func Pair(T first) {
+        this.first = first;
+    }
+}
+
+export func bindings(any v): string {
+    return "${reflect.typeBindings(v)}";
+}
+
+export func typeName(any v): string {
+    return "${typeof(v)}";
+}

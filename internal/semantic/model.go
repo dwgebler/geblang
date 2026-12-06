@@ -14,8 +14,10 @@ type ClassDecl struct {
 	Parent          string // declared parent class name, or ""
 	ParentArguments []*ast.TypeRef
 	Implements      []string // implemented interface names
-	Methods         map[string]bool
-	Fields          map[string]bool
+	// ImplementsArguments holds each implemented interface's type arguments, parallel to Implements.
+	ImplementsArguments [][]*ast.TypeRef
+	Methods             map[string]bool
+	Fields              map[string]bool
 	// HasCall marks a `__call` or `__callStatic` method (dynamic dispatch):
 	// callers must not flag unknown methods on such a class.
 	HasCall bool
@@ -84,18 +86,24 @@ type MethodSignature struct {
 // both abstract signatures and default-implementation names; an
 // instance responds to all of them.
 type InterfaceDecl struct {
-	Name       string
-	Parents    []string
-	Methods    map[string]bool
-	Fields     map[string]bool
-	FieldTypes map[string]*ast.TypeRef
-	TypeParams []string
+	Name            string
+	Parents         []string
+	ParentArguments [][]*ast.TypeRef
+	Methods         map[string]bool
+	Fields          map[string]bool
+	FieldTypes      map[string]*ast.TypeRef
+	TypeParams      []string
+	// AbstractSigs and DefaultSigs hold the overloads per lowercased method name.
+	AbstractSigs map[string][]MethodSignature
+	DefaultSigs  map[string][]MethodSignature
 }
 
 // ModuleModel is the class/interface surface of one parsed module.
 type ModuleModel struct {
 	Classes    map[string]ClassDecl
 	Interfaces map[string]InterfaceDecl
+	// Enums shapes each enum as a parentless class: its methods, implemented interfaces and built-in variant accessors as fields.
+	Enums map[string]ClassDecl
 }
 
 // ModuleCallSignatures returns the signatures a call to `name` in another module must match: the overloads of an undecorated top-level function, or an undecorated class's constructors (one empty signature when a class with no parent declares none). ok is false when the name is not such a declaration, so callers stay silent.
@@ -162,6 +170,7 @@ func ExtractModel(program *ast.Program) ModuleModel {
 	model := ModuleModel{
 		Classes:    map[string]ClassDecl{},
 		Interfaces: map[string]InterfaceDecl{},
+		Enums:      map[string]ClassDecl{},
 	}
 	if program == nil {
 		return model
@@ -196,6 +205,7 @@ func ExtractModel(program *ast.Program) ModuleModel {
 			}
 			for _, iface := range s.Implements {
 				decl.Implements = append(decl.Implements, iface.Name)
+				decl.ImplementsArguments = append(decl.ImplementsArguments, iface.Arguments)
 			}
 			for _, member := range s.Members {
 				switch m := member.(type) {
@@ -230,11 +240,35 @@ func ExtractModel(program *ast.Program) ModuleModel {
 				}
 			}
 			model.Classes[s.Name.Value] = decl
+		case *ast.EnumStatement:
+			if s.Name == nil {
+				return
+			}
+			decl := ClassDecl{Name: s.Name.Value, Methods: map[string]bool{}, Fields: map[string]bool{"variant": true, "fields": true}, MethodSigs: map[string][]MethodSignature{}, Statics: map[string]bool{}, Instance: map[string]bool{}}
+			if s.BackingType != nil {
+				decl.Fields["value"] = true
+			}
+			for _, iface := range s.Implements {
+				decl.Implements = append(decl.Implements, iface.Name)
+				decl.ImplementsArguments = append(decl.ImplementsArguments, iface.Arguments)
+			}
+			for _, m := range s.Methods {
+				if m.Name == nil {
+					continue
+				}
+				name := strings.ToLower(m.Name.Value)
+				decl.Methods[name] = true
+				decl.Instance[name] = true
+				sig := methodSignatureFromFunc(m)
+				sig.Decorated = len(m.Decorators) > 0
+				decl.MethodSigs[name] = append(decl.MethodSigs[name], sig)
+			}
+			model.Enums[s.Name.Value] = decl
 		case *ast.InterfaceStatement:
 			if s.Name == nil {
 				return
 			}
-			decl := InterfaceDecl{Name: s.Name.Value, Methods: map[string]bool{}, Fields: map[string]bool{}, FieldTypes: map[string]*ast.TypeRef{}}
+			decl := InterfaceDecl{Name: s.Name.Value, Methods: map[string]bool{}, Fields: map[string]bool{}, FieldTypes: map[string]*ast.TypeRef{}, AbstractSigs: map[string][]MethodSignature{}, DefaultSigs: map[string][]MethodSignature{}}
 			for _, g := range s.Generics {
 				if g != nil && g.Name != nil {
 					decl.TypeParams = append(decl.TypeParams, g.Name.Value)
@@ -242,15 +276,24 @@ func ExtractModel(program *ast.Program) ModuleModel {
 			}
 			for _, parent := range s.Parents {
 				decl.Parents = append(decl.Parents, parent.Name)
+				decl.ParentArguments = append(decl.ParentArguments, parent.Arguments)
 			}
 			for _, method := range s.Methods {
 				if method.Name != nil {
-					decl.Methods[strings.ToLower(method.Name.Value)] = true
+					name := strings.ToLower(method.Name.Value)
+					decl.Methods[name] = true
+					// No result type: an implementer may be async or a generator.
+					sig := methodSignatureFromFunc(&ast.FunctionStatement{Generics: method.Generics, Parameters: method.Parameters})
+					decl.AbstractSigs[name] = append(decl.AbstractSigs[name], sig)
 				}
 			}
 			for _, def := range s.Defaults {
 				if def.Name != nil {
-					decl.Methods[strings.ToLower(def.Name.Value)] = true
+					name := strings.ToLower(def.Name.Value)
+					decl.Methods[name] = true
+					sig := methodSignatureFromFunc(def)
+					sig.Static, sig.Decorated = def.Static, len(def.Decorators) > 0
+					decl.DefaultSigs[name] = append(decl.DefaultSigs[name], sig)
 				}
 			}
 			for _, field := range s.Fields {

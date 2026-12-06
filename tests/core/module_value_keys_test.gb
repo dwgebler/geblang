@@ -1,0 +1,29 @@
+/**
+ * @title Module values as keys
+ * @summary A module value from reflect.module keys dicts and sets by the
+ * module it names, so every import form of one module is the same key.
+ */
+import test;
+import reflect;
+import json;
+import json as j;
+import yaml as y;
+
+class ModuleValueKeysTest extends test.Test {
+    @test
+    func importFormsShareKeys(): void {
+        let direct = reflect.module("json");
+        let aliased = reflect.module("j");
+        let other = reflect.module("y");
+        dict<any, int> keyed = {};
+        keyed[direct] = 1;
+        keyed[aliased] = 2;
+        keyed[other] = 3;
+        this.assertEquals(2, keyed.length());
+        this.assertEquals(2, keyed[direct]);
+        this.assertEquals(2, ([direct, aliased, other] as set).length());
+        this.assertTrue(direct == aliased);
+        this.assertFalse(direct == other);
+        this.assertEquals(1, [direct, aliased].frequencies().length());
+    }
+}

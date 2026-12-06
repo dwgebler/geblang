@@ -1,0 +1,11 @@
+module interface_alias_donor;
+
+export interface Holder<T> {
+    func take(T v): string {
+        return "took";
+    }
+}
+
+export interface Titled<A> extends Holder<A> {}
+
+export type IntTitled = Titled<int>;

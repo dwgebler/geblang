@@ -32,8 +32,7 @@ func (c *Compiler) compileStatement(stmt ast.Statement) error {
 			// `alias.Class` references (e.g. `extends mymod.Foo`) into
 			// their canonical `module.Class` form for cross-module
 			// parent-class dispatch.
-			c.moduleAliases[alias] = canonical
-			c.sourceModuleAliases[alias] = true
+			c.setModuleAlias(alias, canonical, true)
 			if c.chunk.ModuleAliases == nil {
 				c.chunk.ModuleAliases = map[string]string{}
 			}
@@ -42,7 +41,7 @@ func (c *Compiler) compileStatement(stmt ast.Statement) error {
 			c.chunk.Constants = append(c.chunk.Constants, runtime.String{Value: canonical})
 			aliasIndex := int64(len(c.chunk.Constants))
 			c.chunk.Constants = append(c.chunk.Constants, runtime.String{Value: alias})
-			c.emitAt(OpImportModule, stmt.Token.Line, stmt.Token.Column, canonicalIndex, aliasIndex, c.globalSlot(alias))
+			c.emitAt(OpImportModule, stmt.Token.Line, stmt.Token.Column, canonicalIndex, aliasIndex, c.importSlot(alias, stmt.Token.Line, stmt.Token.Column))
 			return nil
 		}
 		// Native (bytecode-callable) imports: register the alias-to-canonical
@@ -50,7 +49,7 @@ func (c *Compiler) compileStatement(stmt ast.Statement) error {
 		// `canonical.fn(...)` by the same module-recognition path that
 		// handles unaliased calls. The unaliased form maps a name to
 		// itself, which is a harmless no-op in canonicalModule().
-		c.moduleAliases[stmt.ModuleName()] = strings.Join(stmt.Path, ".")
+		c.setModuleAlias(stmt.ModuleName(), strings.Join(stmt.Path, "."), false)
 		if c.chunk.ModuleAliases == nil {
 			c.chunk.ModuleAliases = map[string]string{}
 		}
@@ -75,7 +74,7 @@ func (c *Compiler) compileStatement(stmt ast.Statement) error {
 			}
 			nameIdx := int64(len(c.chunk.Constants))
 			c.chunk.Constants = append(c.chunk.Constants, runtime.String{Value: item.Name.Value})
-			operands = append(operands, nameIdx, int64(c.globalSlot(item.Local())))
+			operands = append(operands, nameIdx, c.importSlot(item.Local(), item.Name.Token.Line, item.Name.Token.Column))
 			if !native {
 				if c.chunk.FromImports == nil {
 					c.chunk.FromImports = map[string]string{}

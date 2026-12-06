@@ -1,0 +1,16 @@
+/**
+ * @category Tests
+ * @summary geblang check MUST flag an argument of the wrong type passed to an
+ *          interface default method inherited by a subclass.
+ */
+interface Labelled {
+    func label(string n): string {
+        return n;
+    }
+}
+
+class Thing implements Labelled {}
+
+class Sub extends Thing {}
+
+Sub().label(1);

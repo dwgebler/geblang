@@ -1,0 +1,66 @@
+/**
+ * @title reflect.parentType
+ * @summary Returns a class's extends clause as written, type arguments
+ * included, resolvable with reflect.resolveClass in the declaring module.
+ */
+import reflect;
+import test;
+import reflect_generic_enum.types as g;
+import reflect_generic_enum.base as base;
+import reflect_generic_enum.child as child;
+
+class Local<A> {}
+
+class Sub<Z> extends g.Pair<Z, int> {}
+
+class Plain extends Local {}
+
+class AppError extends RuntimeError {}
+
+interface Named {}
+
+class ReflectParentTypeTest extends test.Test {
+    @test
+    func typeArgumentsAreKeptAsWritten(): void {
+        this.assertEquals("g.CursorPage<T>", reflect.parentType(base.Page));
+        this.assertEquals("g.CursorPage<g.Item>", reflect.parentType(base.Listing));
+        this.assertEquals("g.Pair<Z, int>", reflect.parentType(Sub));
+    }
+
+    @test
+    func nestedTypeArgumentsAreKept(): void {
+        this.assertEquals("Duo<list<g.Item>, dict<string, ?g.Item>>", reflect.parentType(base.Nested));
+    }
+
+    @test
+    func subclassAcrossModulesAndInstances(): void {
+        this.assertEquals("base.Page<string>", reflect.parentType(child.Final));
+        this.assertEquals("base.Page<string>", reflect.parentType(child.Final()));
+    }
+
+    @test
+    func plainAndBuiltinParents(): void {
+        this.assertEquals("Local", reflect.parentType(Plain));
+        this.assertEquals("RuntimeError", reflect.parentType(AppError));
+        this.assertEquals("Error", reflect.parentType(RuntimeError));
+    }
+
+    @test
+    func noParentIsNull(): void {
+        this.assertNull(reflect.parentType(Local));
+        this.assertNull(reflect.parentType(g.Item));
+        this.assertNull(reflect.parentType(Error));
+    }
+
+    @test
+    func baseNameResolvesInDeclaringModule(): void {
+        this.assertTrue(reflect.resolveClass(base.Listing, "g.CursorPage") == g.CursorPage);
+        this.assertTrue(reflect.resolveClass(base.Nested, "Duo") == g.Pair);
+        this.assertTrue(reflect.resolveClass(child.Final, "base.Page") == base.Page);
+    }
+
+    @test
+    func nonClassesRaise(): void {
+        this.assertThrows(func(): any { return reflect.parentType(Named); }, "expects class, got interface");
+    }
+}

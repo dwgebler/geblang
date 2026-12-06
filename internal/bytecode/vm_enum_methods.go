@@ -20,27 +20,30 @@ func (vm *VM) resolveEnumMethod(enum *runtime.EnumDef, lower string) (enumMethod
 	if indices := enum.MethodIndices[lower]; len(indices) > 0 {
 		return enumMethod{module: enum.Module, indices: indices}, true
 	}
-	if fn, ok := vm.enumInterfaceDefault(enum, lower); ok {
-		return enumMethod{module: fn.Module, indices: []int64{fn.Index}, label: enum.Name}, true
+	for _, chosen := range vm.enumRemoteDefaults(enum) {
+		if chosen.method == lower {
+			indices := chosen.def.overloads
+			if len(indices) == 0 {
+				indices = []int64{chosen.def.index}
+			}
+			return enumMethod{module: chosen.def.module, indices: indices, label: enum.Name}, true
+		}
 	}
 	return enumMethod{}, false
 }
 
-// enumInterfaceDefault finds the default an enum inherits from an interface declared in another module.
-func (vm *VM) enumInterfaceDefault(enum *runtime.EnumDef, lower string) (runtime.BytecodeFunction, bool) {
-	for _, chosen := range vm.enumRemoteDefaults(enum) {
-		if chosen.method == lower {
-			return runtime.BytecodeFunction{Module: chosen.def.module, Index: chosen.def.index, ReceiverClass: enum.Name}, true
-		}
-	}
-	return runtime.BytecodeFunction{}, false
-}
-
 // enumRemoteDefaults is the winning cross-module default per method an enum adopts and does not declare, in first-seen order.
 func (vm *VM) enumRemoteDefaults(enum *runtime.EnumDef) []remoteInterfaceDefault {
+	out, _ := vm.checkedEnumRemoteDefaults(enum)
+	return out
+}
+
+// checkedEnumRemoteDefaults is enumRemoteDefaults reporting two unrelated interfaces that both supply a default.
+func (vm *VM) checkedEnumRemoteDefaults(enum *runtime.EnumDef) ([]remoteInterfaceDefault, error) {
 	if vm.moduleLoader == nil {
-		return nil
+		return nil, nil
 	}
+	var conflict error
 	var order []string
 	chosen := map[string]remoteInterfaceDefault{}
 	for _, ref := range enum.Implements {
@@ -64,8 +67,12 @@ func (vm *VM) enumRemoteDefaults(enum *runtime.EnumDef) []remoteInterfaceDefault
 			if !seen {
 				order = append(order, candidate.method)
 				chosen[candidate.method] = candidate
-			} else if previous.def != candidate.def && vm.remoteInterfaceExtends(candidate.owner, previous.owner, map[string]bool{}) {
-				chosen[candidate.method] = candidate
+			} else if previous.owner != candidate.owner {
+				if vm.remoteInterfaceExtends(candidate.owner, previous.owner, map[string]bool{}) {
+					chosen[candidate.method] = candidate
+				} else if conflict == nil && !vm.remoteInterfaceExtends(previous.owner, candidate.owner, map[string]bool{}) {
+					conflict = fmt.Errorf("enum %s inherits multiple defaults for %s from %s and %s; enum must override", enum.Name, vm.defaultMethodName(candidate.def, candidate.method), bareTypeName(previous.owner), bareTypeName(candidate.owner))
+				}
 			}
 		}
 	}
@@ -73,7 +80,17 @@ func (vm *VM) enumRemoteDefaults(enum *runtime.EnumDef) []remoteInterfaceDefault
 	for _, method := range order {
 		out = append(out, chosen[method])
 	}
-	return out
+	return out, conflict
+}
+
+// enumDunder calls the enum's own or inherited method name on variant with no arguments; handled is false when the enum has none.
+func (vm *VM) enumDunder(variant runtime.EnumVariant, name string) (runtime.Value, bool, error) {
+	method, ok := vm.resolveEnumMethod(variant.Enum, strings.ToLower(name))
+	if !ok {
+		return nil, false, nil
+	}
+	result, err := vm.callEnumMethod(variant, method, name, nil, nil, vm)
+	return result, true, err
 }
 
 // callDecoratedEnumMethod runs a home-chunk enum method's decorator wrapper with variant as the forwarded receiver; handled is false when the method is undecorated.
@@ -112,17 +129,17 @@ func (vm *VM) callEnumMethod(variant runtime.EnumVariant, method enumMethod, nam
 		if err != nil {
 			return nil, err
 		}
-		if result, handled, err := vm.callDecoratedEnumMethod(index, variant, ordered); handled {
-			return result, err
-		}
-		callArgs := append([]runtime.Value{variant}, ordered...)
-		if task, ok := vm.startAsyncMethod(index, callArgs); ok {
-			return task, nil
-		}
-		return vm.CallFunctionRaw(index, callArgs)
+		return vm.callLocalEnumMethod(index, variant, ordered)
 	}
 	if vm.moduleLoader == nil {
 		return nil, fmt.Errorf("bytecode module loader is not configured")
+	}
+	if len(method.indices) > 1 {
+		label := method.label
+		if label == "" {
+			label = variant.Enum.Name
+		}
+		return vm.moduleLoader.CallModuleReceiverOverloaded(method.module, method.indices, label, name, variant, args, names, caller)
 	}
 	fn := runtime.BytecodeFunction{Module: method.module, Index: method.indices[0], ReceiverClass: method.label}
 	ordered := args
@@ -139,6 +156,55 @@ func (vm *VM) callEnumMethod(variant runtime.EnumVariant, method enumMethod, nam
 		return vm.startAsyncCallable(fn, callArgs), nil
 	}
 	return vm.moduleLoader.CallModuleFunction(fn, callArgs, caller)
+}
+
+func (vm *VM) callLocalEnumMethod(index int64, variant runtime.EnumVariant, args []runtime.Value) (runtime.Value, error) {
+	if result, handled, err := vm.callDecoratedEnumMethod(index, variant, args); handled {
+		return result, err
+	}
+	callArgs := append([]runtime.Value{variant}, args...)
+	if task, ok := vm.startAsyncMethod(index, callArgs); ok {
+		return task, nil
+	}
+	return vm.CallFunctionRaw(index, callArgs)
+}
+
+// CallReceiverOverloaded selects the overload of indices, each taking a leading receiver, that accepts args, and calls it on receiver with frames and errors naming label.
+func (vm *VM) CallReceiverOverloaded(indices []int64, label, name string, receiver runtime.Value, args []runtime.Value, names []string, caller *VM) (runtime.Value, error) {
+	overload := overloadName{class: label, method: name, kind: overloadReceiver}
+	var bindings map[string]string
+	instance, isInstance := receiver.(*runtime.Instance)
+	if isInstance {
+		bindings = instance.TypeBindings
+		overload = receiverOverload(instance, name)
+	}
+	var index int64
+	var err error
+	ordered := args
+	if hasNamedArgument(names) {
+		vm.takeNamedLiterals(indices, 1, args, names, bindings)
+		index, ordered, err = vm.selectRuntimeNamedFunction(Instruction{}, overload, indices, args, names, 1)
+	} else {
+		literals := vm.pendingLiteralArgs
+		vm.pendingLiteralArgs = nil
+		index, err = vm.selectRuntimeFunctionLiterals(Instruction{}, overload, indices, args, 1, literals, bindings)
+	}
+	if err != nil {
+		return nil, err
+	}
+	restore := vm.LabelFunction(index, label)
+	defer restore()
+	if isInstance {
+		var typeArgs []string
+		if caller != nil {
+			typeArgs = caller.CallTypeArguments()
+		}
+		return vm.CallBoundMethodValue(instance, index, ordered, nil, typeArgs)
+	}
+	if variant, ok := receiver.(runtime.EnumVariant); ok {
+		return vm.callLocalEnumMethod(index, variant, ordered)
+	}
+	return nil, fmt.Errorf("unsupported receiver for %s.%s", label, name)
 }
 
 func (vm *VM) selectEnumOverload(name string, indices []int64, args []runtime.Value, names []string) (int64, []runtime.Value, error) {

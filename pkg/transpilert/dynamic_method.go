@@ -1079,11 +1079,19 @@ func dynDictKey(v any) string {
 		return "y" + BytesToHex(x)
 	case AnyList:
 		items := x.AnyItems()
-		parts := make([]string, len(items))
+		var b strings.Builder
+		b.WriteString("L[")
 		for i, el := range items {
-			parts[i] = dynDictKey(el)
+			if i > 0 {
+				b.WriteByte(',')
+			}
+			key := dynDictKey(el)
+			b.WriteString(strconv.Itoa(len(key)))
+			b.WriteByte(':')
+			b.WriteString(key)
 		}
-		return "L[" + strings.Join(parts, ",") + "]"
+		b.WriteByte(']')
+		return b.String()
 	case float64:
 		if x == 0 {
 			x = 0

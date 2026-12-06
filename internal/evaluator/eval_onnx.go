@@ -116,7 +116,7 @@ func (e *Evaluator) onnxSessionClass() *runtime.Class {
 			}
 			nd := &runtime.NDArray{F64: f64, Dtype: runtime.NDFloat64, Shape: shape, Strides: runtime.RowMajorStrides(shape)}
 			key := runtime.String{Value: name}
-			entries[dictKey(key)] = runtime.DictEntry{Key: key, Value: nd}
+			entries[native.DictKey(key)] = runtime.DictEntry{Key: key, Value: nd}
 		}
 		return runtime.DictFromEntries(entries, nil), nil
 	}}}

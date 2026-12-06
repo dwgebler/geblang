@@ -115,9 +115,11 @@ resolved, so a `Cash balance;` field with `type Cash = decimal;` accepts a
 decimal. A value of the wrong type
 throws `TypeError` (`cannot assign string to int field User.age`), and `null`
 is only accepted by a nullable field (`?string`). A field of generic type `T`
-is checked against the instance's bound type (`Box<int>` accepts only `int`); a
-collection field such as `list<T>` is checked as a list, without checking its
-elements against the binding.
+is checked against the instance's bound type (`Box<int>` accepts only `int`),
+and so are the elements of a collection field such as `list<T>`. The message
+shows the declared type followed by the binding:
+`cannot assign string to T (int) field Box.value`, or
+`cannot assign list to list<T> (list<int>) field Box.items (element at index 0 is string)`.
 Fields that have not been assigned yet still start as `null`. When the value's
 type is known before the program runs (`account.balance = "lots"` on an `int`
 field), `geblang check` and the compiler report the error up front; values typed
@@ -353,6 +355,12 @@ Printer.print`, the same error as a direct call. A method with a single
 declaration is unaffected: its value still reports that method's own argument
 errors (`Printer.only expects int for parameter 'n', got string` for a
 single `func only(int n)`).
+
+`geblang check` reports those errors ahead of time for a call through a local
+that holds a method value, when the local is declared with `let`, `const` or
+`func` and never reassigned (`let show = p.print; show(true);`). A value
+passed as an argument, stored in a field or collection, or held in an `any`
+local is checked only when called.
 
 Each read of an instance method value creates a new value (`p.print is
 p.print` is `false`, while a stored value is identical to itself); reads of the
@@ -622,6 +630,9 @@ that module and its importers can then write `extends Shape` or
 `extends facade.Shape`. The subclass extends the aliased class itself. The same
 holds for interface aliases in `implements` and interface `extends` clauses;
 see [Type Aliases](03-types.md#type-aliases).
+`geblang check` follows the alias as well: calls to methods inherited through
+an aliased parent or interface, including the type arguments the alias binds,
+are checked like calls through the declaration itself.
 
 The kind must match: `extends` must name a class and `implements` an
 interface, whether written directly, through an import or through an alias.
@@ -804,7 +815,9 @@ See the `freeze` module documentation for `freeze.shallow`, `freeze.deep`,
 A deep copy keeps an instance's immutability: `clone.deep(p)` of an
 `@immutable` instance (and a `deepCopy()` or `store.Store` snapshot that holds
 one) is frozen as well, and set-once fields stay locked in the copy. See
-[clone](stdlib/20-utilities.md#clone---deep-copies).
+[clone](stdlib/20-utilities.md#clone---deep-copies). A
+[`__clone` hook](#copy-hook-__clone) may still assign them while it finishes
+the copy.
 
 ### Set-once fields
 
@@ -902,7 +915,8 @@ io.println(prices.contains(Money(100)));  # true
 ```
 
 Only frozen instances key by value; a mutable instance keys by identity (so it
-cannot change out from under a dict). `@dataclass` operates on the class's own
+cannot change out from under a dict). The key includes the declaring class, so
+a same-named class from another module is a different key. `@dataclass` operates on the class's own
 declared fields and is intended for flat value classes; a data class that
 extends another class must declare its own constructor.
 
@@ -1128,6 +1142,55 @@ parent class, as it does for a parent in the same module. An enum's own methods
 and the defaults it inherits are reported under the enum the same way
 (`Mode.typed`).
 
+A default can supply any magic method: an operator, cast, subscript,
+`__get`/`__set`/`__call`, `__invoke` (the instance is then `callable`),
+`__enter`/`__exit`, `__iter` or `__next`/`__done`, `__serialize` or
+`__clone`. The runtime finds it wherever the interface is declared, for the
+implementing class, its subclasses, and classes that inherit it through an
+imported parent.
+
+`geblang check` and the compile step check the arguments of a call to a
+default as they do for any method: arity, argument types, named and optional
+arguments, with a generic interface's type parameters bound through the
+implements clause. This applies on the implementing class, on a subclass, and
+through a variable typed as the interface, where a call is checked against the
+methods and defaults the interface and its parents declare.
+
+An interface may declare several default overloads of one name. A class or
+enum implementing it inherits the whole set, and each call, named-argument
+call or method value selects an overload by its arguments, as for a class's
+own overloads. A class or enum method of that name replaces every inherited
+overload, and a sub-interface default of that name replaces all of its
+parent's:
+
+<!-- doctest:run -->
+```gb
+import io;
+
+interface Fancy {
+    func pick(int a): string {
+        return "int ${a}";
+    }
+    func pick(string a): string {
+        return "str ${a}";
+    }
+}
+
+class Deco implements Fancy {}
+
+enum Mode implements Fancy {
+    On
+}
+
+io.println(Deco().pick(1));
+io.println(Mode.On.pick(a: "x"));
+```
+
+```text
+int 1
+str x
+```
+
 A default runs in the scope of the module that declares the interface, not
 the module of the implementing class: it reads and writes that module's
 globals and calls its functions, classes and imports, on both runtimes.
@@ -1183,9 +1246,11 @@ field the class declares itself replaces the interface's.
 ### Multi-interface defaults: the diamond
 
 When `class C implements A, B` and **both** `A` and `B` provide a
-default body for the same method signature, `C` must override the
+default body for a method of the same name, `C` must override the
 method explicitly. Inheriting one of the two defaults silently
-would be ambiguous, so the compiler rejects the class:
+would be ambiguous, so the class is rejected (an enum the same way),
+and `geblang check` reports it, including when the interfaces are
+declared in another module:
 
 ```gb
 interface A {
@@ -1215,8 +1280,9 @@ signature without a body, `C` inherits the default unambiguously.
 Defaults inherited from parent interfaces follow the same rule: if
 `Left` and `Right` both extend `Named` and each adds its own default
 `side()`, a class implementing both must override `side()`. A default
-both reach from the shared `Named` is not a conflict, and when one
-interface extends the other, the more specific default wins.
+both reach from the shared `Named` is not a conflict, nor are the
+overloads one interface declares, and when one interface extends the
+other, the more specific default wins.
 
 ## Decorators
 
@@ -2063,6 +2129,12 @@ level: two containers are equal when their instance elements are equal field by
 field (or by `__eq` when the class defines one), not by object identity. So
 `[Money(500)] == [Money(500)]` is `true`.
 
+Field-by-field equality requires the same class declaration: an instance of a
+class `Money` from one module never equals an instance of a different class
+that is also named `Money` but declared in another module, even with equal
+fields. The same class reached through an alias or a `from` import is one
+class.
+
 Values that contain themselves compare without looping forever: an object is
 always equal to itself, and two cyclic structures are equal when they have the
 same shape and field values. A class that defines `__eq` is still asked, even
@@ -2154,10 +2226,115 @@ defines it is rendered through `__string` by string interpolation
 `as string` cast. A class without `__string` falls back to the default
 inspection form (`<ClassName>`).
 
+An enum honours the same cast dunders, declared on the enum or inherited
+from an interface default: `Mode.On as int` calls `__int`, and `__string`
+renders the variant in casts, interpolation, `io.println` and `io.print`.
+An enum without one keeps the default (`Mode.On`, or a cast error).
+Operator and comparison dunders (`__eq`, `__lt`, `__add`, ...) do not
+apply to enums: variants keep their built-in equality and are not ordered.
+Cast dunders on enums and interfaces must declare the matching return type
+like those on classes.
+
 ```gb
 let m = Money(550);
 io.println(m);           # $550
 io.println("paid ${m}"); # paid $550
+```
+
+## Copy Hook (`__clone`)
+
+`clone.deep(v)` and `deepCopy()` on a list, dict or set copy every object they
+reach. A class can finish its copies by declaring `__clone`, in one of two
+forms:
+
+- `func __clone(): void`
+- `func __clone(ClassName original): void`, which also receives the object the
+  copy was made from
+
+The hook runs on the copy: `this` is the new object, and its fields already
+hold deep copies. Use it to reset identity, renumber, reopen a resource or
+refuse the copy.
+
+<!-- doctest:run -->
+```gb
+import io;
+import clone;
+
+class Ticket {
+    int id;
+    list<string> notes = [];
+    static int next = 1;
+
+    func Ticket() {
+        this.id = Ticket.next;
+        Ticket.next = Ticket.next + 1;
+    }
+
+    func __clone(Ticket original): void {
+        this.id = Ticket.next;
+        Ticket.next = Ticket.next + 1;
+        this.notes.push("copied from #${original.id}");
+    }
+}
+
+let t = Ticket();
+let copy = clone.deep(t);
+io.println("${t.id} ${copy.id} ${copy.notes} ${t.notes}");
+```
+
+```text
+1 2 ["copied from #1"] []
+```
+
+The rules:
+
+- The hook runs once for every copied object, after the whole value has been
+  copied. An object reached twice (an alias or a cycle) is copied once and
+  finished once.
+- Objects are finished children first: an object's hook runs after the hooks
+  of the objects it holds. Lists are walked in order, dict entries in insertion
+  order, set elements and instance fields in name order. An object that the
+  copy only reaches through a closure is finished last.
+- The hook is an ordinary method. A subclass inherits its parent's hook, and an
+  interface default `__clone` counts too. Overriding replaces the parent's hook;
+  call `parent.__clone()` (passing `original` if the parent takes it) to run it
+  as well.
+- Inside the hook the copy is writable even when its class is `@immutable` or
+  a field is set-once, as in a constructor. Once the hook returns the copy is
+  frozen and its set-once fields are locked again.
+- Throwing from `__clone` refuses the copy: the exception propagates out of
+  `clone.deep` or `deepCopy()` and the copy is discarded. Hooks that already
+  ran are not undone.
+- A hook may call `clone.deep` itself. That copy is separate, with its own
+  hooks.
+- Only `clone.deep` and `deepCopy()` run hooks. A `const` parameter, a
+  `store.Store` snapshot and the per-request copies a server makes do not.
+
+`geblang check` reports a `__clone` that is static, returns something other
+than `void`, takes another parameter, or is declared in both forms in one class.
+
+A copy of an object whose class has a destructor is destroyed like a
+constructed one, so both the original and the copy run the destructor. A class
+that owns a resource such as a file or a connection should reopen it in
+`__clone`, or throw to refuse the copy; otherwise both destructors close the
+same handle.
+
+```gb
+class Connection {
+    int handle;
+
+    func Connection(string url) {
+        this.handle = open(url);
+    }
+
+    func __clone(): void {
+        throw RuntimeError("Connection cannot be copied");
+    }
+
+    func ~Connection() {
+        close(this.handle);
+    }
+}
 ```
 
 ## Destructors
@@ -2192,6 +2369,16 @@ let f = FileHandle("data.txt");
 /* ... use f ... */
 /* At program exit (or when `del f;` runs), ~FileHandle fires. */
 ```
+
+After the exit sweep, the runtime closes the native handles the program left
+open, such as files, sockets, database transactions and connections. This is
+best effort on both runtimes: a close that fails there is ignored and never
+changes the program's output or exit status. Close a handle yourself when its
+close result matters.
+
+A copy made by `clone.deep` or `deepCopy()` is destroyed the same way as a
+constructed instance; see [Copy Hook](#copy-hook-__clone) for classes that own
+a resource.
 
 At the program-exit sweep, destructors fire in reverse-creation order (LIFO)
 so younger instances - which may depend on older ones - clean up first.
@@ -2497,6 +2684,24 @@ let result = Result.Ok("saved");
 
 Enums support equality, `instanceof`, and match destructuring.
 
+A variant is a dict key or set member by value: equal variants are the same
+key, so sets deduplicate them and dict lookups find them whichever expression
+produced the variant. A variant with a payload keys by its payload too, so
+`Result.Ok("a")` and `Result.Ok("b")` are different keys. Equality and keys
+follow the enum's declaration: the same enum reached through an alias or a
+`from` import is the same key, while a same-named enum declared in another
+module is a different one.
+
+```gb
+let colors = {Color.Red, Color.Red, Color.Blue};
+io.println(colors.length());            # 2
+
+dict<Color, int> votes = {};
+votes[Color.Red] = 1;
+votes[Color.Red] = 2;
+io.println(votes.length());             # 1
+```
+
 Enums are a good fit for closed sets and tagged results:
 
 ```gb
@@ -2548,6 +2753,11 @@ Code.NotFound.value;   # 404
 Code.from(200);        # Code.Ok
 ```
 
+`json.stringify` and the other data-format writers encode a backed variant as
+its backing value and an unbacked one as its case name, and `parseAs` reads
+those values back into enum-typed fields (1.49.0). A variant carrying data
+cannot be encoded. See the *Enums* part of the data formats chapter.
+
 ### Enum methods
 
 An enum may declare instance methods, callable on any variant. The body is the
@@ -2586,6 +2796,11 @@ override. A method may call sibling methods on `this`. Methods sit beside the
 existing data access: associated values and a backed scalar are read first, so a
 method never shadows them. A method named like a built-in variant accessor
 (`variant`, `fields`, and `value` on backed enums) is a compile error.
+
+`geblang check` checks calls on enum values like calls on class instances:
+a method the enum neither declares nor inherits from an interface default is
+reported, and arguments are checked against the method's or default's
+parameters, for enums declared in the same module or imported.
 
 Enum methods take named arguments like class methods
 (`s.resize(size: 3)`), and `reflect.method(variant, "name")` returns the method

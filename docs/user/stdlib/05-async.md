@@ -478,9 +478,11 @@ built for concurrency.
 `store.Store` is that primitive: a thread-safe key-value store. Every operation
 is serialised internally, and values are deep-copied in and out, so a stored
 value is an isolated snapshot that a caller cannot mutate behind the store's
-back. Copies keep their frozen state. A deeply frozen value (`freeze.deep`)
-can never change, so it is stored and returned by reference instead of being
-copied, which makes sharing a large read-only structure cheap.
+back. Values are copied the same way as `clone.deep`: a stored function or
+closure gets its own copy of the local variables it captured, while module
+variables stay shared. Copies keep their frozen state. A deeply frozen value
+(`freeze.deep`) can never change, so it is stored and returned by reference
+instead of being copied, which makes sharing a large read-only structure cheap.
 
 Fragment: provide `makePool()` for your application. Its result is evaluated
 before `getOrSet`; the store chooses which already-created value to retain,

@@ -24,7 +24,7 @@ func Show(v any) string {
 
 // render formats v the Geblang way. nested controls string quoting: top-level
 // strings print bare, strings inside a container print JSON-quoted, matching
-// the interpreter's inspectInsideContainer.
+// the interpreter's container Inspect.
 func render(v any, nested bool) string {
 	if v == nil {
 		return "null"
@@ -158,7 +158,7 @@ func renderReflect(rv reflect.Value, nested bool) string {
 
 // instanceString renders a class instance: __string() at top level (matching
 // the interpreter's dunder dispatch), else the bare <ClassName> form. Nested
-// instances never invoke __string, matching inspectInsideContainer.
+// instances never invoke __string, matching the interpreter's container Inspect.
 func instanceString(rv reflect.Value, nested bool) (string, bool) {
 	elem := rv.Type().Elem()
 	if elem.Kind() != reflect.Struct {

@@ -1,0 +1,77 @@
+/**
+ * @title Collection element checks read classes by identity
+ * @summary `instanceof` against a collection of classes accepts the class
+ * through a type alias, in tagged and untagged lists, sets, dicts, `C[]`,
+ * nullable, union and nested element types, and inside generic code.
+ */
+import test;
+
+class Point {
+    int x;
+
+    func Point(int x) {
+        this.x = x;
+    }
+}
+
+class Point3 extends Point {
+    func Point3(int x) {
+        parent(x);
+    }
+}
+
+class Other {
+    func Other() {
+    }
+}
+
+type P = Point;
+
+func raw(any v): any {
+    return v;
+}
+
+func isListT<T>(any v): bool {
+    return v instanceof list<T>;
+}
+
+class CollectionElementIdentityTest extends test.Test {
+    @test
+    func taggedCollectionsMatchTheirClassThroughAnAlias(): void {
+        list<P> tagged = [Point(1)];
+        this.assertTrue(tagged instanceof list<Point>);
+        this.assertTrue(tagged instanceof Point[]);
+        this.assertFalse(tagged instanceof list<Other>);
+        set<Point> s = {Point(1)};
+        this.assertTrue(s instanceof set<P>);
+        dict<string, ?Point> d = {"a": null};
+        this.assertTrue(d instanceof dict<string, ?P>);
+        this.assertFalse(d instanceof dict<string, P>);
+        list<list<Point>> grid = [[Point(1)]];
+        this.assertTrue(grid instanceof list<list<P>>);
+        this.assertFalse(grid instanceof list<list<Other>>);
+        list<Point3> subs = [Point3(1)];
+        this.assertFalse(subs instanceof list<Point>);
+    }
+
+    @test
+    func untaggedCollectionsWalkTheirElements(): void {
+        this.assertTrue(raw([Point(1), Point3(2)]) instanceof list<P>);
+        this.assertFalse(raw([Point(1), Other()]) instanceof list<P>);
+        this.assertTrue(raw([Point(1), Other()]) instanceof list<P | Other>);
+        this.assertTrue(raw([[Point(1)], [null]]) instanceof list<list<?P>>);
+        this.assertFalse(raw([[Point(1)], [null]]) instanceof list<list<P>>);
+        this.assertTrue(raw({"a": Point(1)}) instanceof dict<string, P>);
+        this.assertTrue(raw({Point(1)}) instanceof set<P> | int);
+        this.assertFalse(raw({Other()}) instanceof set<P> | int);
+    }
+
+    @test
+    func genericCodeComparesTheBoundClass(): void {
+        this.assertTrue(isListT<P>(raw([Point(1)])));
+        this.assertFalse(isListT<Other>(raw([Point(1)])));
+        list<Point> tagged = [Point(1)];
+        this.assertTrue(isListT<P>(tagged));
+        this.assertFalse(isListT<Other>(tagged));
+    }
+}

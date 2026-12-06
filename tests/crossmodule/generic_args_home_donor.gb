@@ -1,0 +1,9 @@
+module generic_args_home_donor;
+
+export class Q {
+    int v;
+
+    func Q(int v) {
+        this.v = v;
+    }
+}

@@ -62,10 +62,10 @@ func (e *Evaluator) collectionsContains(call *ast.CallExpression, args []runtime
 		}
 		return runtime.Bool{Value: false}, nil
 	case runtime.Dict:
-		_, ok := value.GetEntry(dictKey(args[1]))
+		_, ok := value.GetEntry(native.DictKey(args[1]))
 		return runtime.Bool{Value: ok}, nil
 	case runtime.Set:
-		_, ok := value.Elements[dictKey(args[1])]
+		_, ok := value.Elements[native.DictKey(args[1])]
 		return runtime.Bool{Value: ok}, nil
 	case runtime.String:
 		needle, ok := args[1].(runtime.String)
@@ -404,20 +404,18 @@ func (e *Evaluator) collectionsGraphMethod(name string, extraArgs int) builtinFu
 
 func valuesEqualSimple(left runtime.Value, right runtime.Value) bool {
 	var guard runtime.EqualityGuard
-	return valuesEqualSimpleIn(left, right, &guard)
+	return valuesEqualSimpleIn(left, right, &guard, 0)
 }
 
-func valuesEqualSimpleIn(left runtime.Value, right runtime.Value, guard *runtime.EqualityGuard) bool {
+func valuesEqualSimpleIn(left runtime.Value, right runtime.Value, guard *runtime.EqualityGuard, depth int) bool {
 	if runtime.SameReference(left, right) {
 		return true
 	}
 	switch left.(type) {
 	case *runtime.List, runtime.Dict, runtime.Set, *runtime.Instance:
-		key, seen := guard.Enter(left, right)
-		if seen {
+		if guard.Seen(left, right, depth) {
 			return true
 		}
-		defer guard.Leave(key)
 	}
 	switch leftValue := left.(type) {
 	case *runtime.List:
@@ -426,7 +424,7 @@ func valuesEqualSimpleIn(left runtime.Value, right runtime.Value, guard *runtime
 			return false
 		}
 		for i, element := range leftValue.Elements {
-			if !valuesEqualSimpleIn(element, rightValue.Elements[i], guard) {
+			if !valuesEqualSimpleIn(element, rightValue.Elements[i], guard, depth+1) {
 				return false
 			}
 		}
@@ -439,7 +437,7 @@ func valuesEqualSimpleIn(left runtime.Value, right runtime.Value, guard *runtime
 		equal := true
 		leftValue.ForEachEntry(func(key string, entry runtime.DictEntry) bool {
 			other, ok := rightValue.GetEntry(key)
-			if !ok || !valuesEqualSimpleIn(entry.Key, other.Key, guard) || !valuesEqualSimpleIn(entry.Value, other.Value, guard) {
+			if !ok || !valuesEqualSimpleIn(entry.Key, other.Key, guard, depth+1) || !valuesEqualSimpleIn(entry.Value, other.Value, guard, depth+1) {
 				equal = false
 				return false
 			}
@@ -453,7 +451,7 @@ func valuesEqualSimpleIn(left runtime.Value, right runtime.Value, guard *runtime
 		}
 		for key, entry := range leftValue.Elements {
 			other, ok := rightValue.Elements[key]
-			if !ok || !valuesEqualSimpleIn(entry.Value, other.Value, guard) {
+			if !ok || !valuesEqualSimpleIn(entry.Value, other.Value, guard, depth+1) {
 				return false
 			}
 		}

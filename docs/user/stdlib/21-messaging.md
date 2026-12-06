@@ -241,6 +241,17 @@ Optional:
 | `passcode` | `""` | Broker password. |
 | `virtualHost` | `"/"` | STOMP `host` header. |
 | `ackMode` | `"client-individual"` | STOMP subscription ack mode. |
+| `tls` | none | `true`, or a TLS dict (`verify`, `caCerts`, `caCertsOnly`, `clientCert`, `clientKey`, `serverName`) as for `sockets.dial`. Connects to the broker's STOMP-over-TLS port (`stomp+ssl`). |
+
+```gb
+let q = messaging.connect({
+    "driver":      "stomp",
+    "host":        "broker.internal",
+    "port":        61614,
+    "destination": "/queue/orders",
+    "tls":         true,
+});
+```
 
 The driver opens one TCP connection, sends `CONNECT`, expects
 `CONNECTED`, then sends one `SUBSCRIBE` against the destination.
@@ -316,6 +327,12 @@ Required options:
 | `accessKey` | IAM access key ID. Read from env in production. |
 | `secretKey` | IAM secret access key. Read from env in production. |
 
+Optional:
+
+| Key | Notes |
+|-----|-------|
+| `sessionToken` | Session token for temporary credentials (STS, an assumed role, `AWS_SESSION_TOKEN`). Sent as the signed `X-Amz-Security-Token` header. |
+
 The implementation is in `stdlib/messaging/sqs.gb` and can be
 inspected as a reference for adding new backends.
 
@@ -357,6 +374,8 @@ Required options:
 | `accessKey` | IAM access key ID with `sns:Publish` (and `sqs:ReceiveMessage` on the subscription queue if subscribing). |
 | `secretKey` | IAM secret access key. |
 | `queueUrl` | Optional. SQS queue subscribed to the topic. Required to call `subscribe()`; omit if you only publish. |
+| `sessionToken` | Optional. Session token for temporary credentials, sent as the signed `X-Amz-Security-Token` header on SNS and paired SQS requests. |
+| `endpoint` | Optional. SNS endpoint URL, for a VPC endpoint or a local emulator (default `https://sns.<region>.amazonaws.com/`). |
 
 Publish-only setups can skip `queueUrl`; calling `subscribe()`
 without one throws with a clear error. The implementation is in

@@ -347,8 +347,8 @@ func yamlParseError(err error) native.ParseError {
 
 func yamlEvent(kind string, value runtime.Value) runtime.Value {
 	return runtime.DictFromEntries(map[string]runtime.DictEntry{
-		dictKey(runtime.String{Value: "type"}):  {Key: runtime.String{Value: "type"}, Value: runtime.String{Value: kind}},
-		dictKey(runtime.String{Value: "value"}): {Key: runtime.String{Value: "value"}, Value: value},
+		native.DictKey(runtime.String{Value: "type"}):  {Key: runtime.String{Value: "type"}, Value: runtime.String{Value: kind}},
+		native.DictKey(runtime.String{Value: "value"}): {Key: runtime.String{Value: "value"}, Value: value},
 	}, nil)
 }
 
@@ -499,8 +499,8 @@ func csvParseError(err error) native.ParseError {
 
 func csvEvent(kind string, value runtime.Value) runtime.Value {
 	return runtime.DictFromEntries(map[string]runtime.DictEntry{
-		dictKey(runtime.String{Value: "type"}):  {Key: runtime.String{Value: "type"}, Value: runtime.String{Value: kind}},
-		dictKey(runtime.String{Value: "value"}): {Key: runtime.String{Value: "value"}, Value: value},
+		native.DictKey(runtime.String{Value: "type"}):  {Key: runtime.String{Value: "type"}, Value: runtime.String{Value: kind}},
+		native.DictKey(runtime.String{Value: "value"}): {Key: runtime.String{Value: "value"}, Value: value},
 	}, nil)
 }
 
@@ -769,18 +769,18 @@ func xmlStartElementValue(element xml.StartElement) runtime.Value {
 	attrs := map[string]runtime.DictEntry{}
 	for _, attr := range element.Attr {
 		key := runtime.String{Value: attr.Name.Local}
-		attrs[dictKey(key)] = runtime.DictEntry{Key: key, Value: runtime.String{Value: attr.Value}}
+		attrs[native.DictKey(key)] = runtime.DictEntry{Key: key, Value: runtime.String{Value: attr.Value}}
 	}
 	return runtime.DictFromEntries(map[string]runtime.DictEntry{
-		dictKey(runtime.String{Value: "name"}):       {Key: runtime.String{Value: "name"}, Value: runtime.String{Value: element.Name.Local}},
-		dictKey(runtime.String{Value: "attributes"}): {Key: runtime.String{Value: "attributes"}, Value: runtime.DictFromEntries(attrs, nil)},
+		native.DictKey(runtime.String{Value: "name"}):       {Key: runtime.String{Value: "name"}, Value: runtime.String{Value: element.Name.Local}},
+		native.DictKey(runtime.String{Value: "attributes"}): {Key: runtime.String{Value: "attributes"}, Value: runtime.DictFromEntries(attrs, nil)},
 	}, nil)
 }
 
 func xmlEvent(kind string, value runtime.Value) runtime.Value {
 	return runtime.DictFromEntries(map[string]runtime.DictEntry{
-		dictKey(runtime.String{Value: "type"}):  {Key: runtime.String{Value: "type"}, Value: runtime.String{Value: kind}},
-		dictKey(runtime.String{Value: "value"}): {Key: runtime.String{Value: "value"}, Value: value},
+		native.DictKey(runtime.String{Value: "type"}):  {Key: runtime.String{Value: "type"}, Value: runtime.String{Value: kind}},
+		native.DictKey(runtime.String{Value: "value"}): {Key: runtime.String{Value: "value"}, Value: value},
 	}, nil)
 }
 
@@ -988,7 +988,7 @@ func markJSONValueComplete(reader *jsonStreamReader) {
 
 func jsonEvent(kind string, value runtime.Value) runtime.Value {
 	return runtime.DictFromEntries(map[string]runtime.DictEntry{
-		dictKey(runtime.String{Value: "type"}):  {Key: runtime.String{Value: "type"}, Value: runtime.String{Value: kind}},
-		dictKey(runtime.String{Value: "value"}): {Key: runtime.String{Value: "value"}, Value: value},
+		native.DictKey(runtime.String{Value: "type"}):  {Key: runtime.String{Value: "type"}, Value: runtime.String{Value: kind}},
+		native.DictKey(runtime.String{Value: "value"}): {Key: runtime.String{Value: "value"}, Value: value},
 	}, nil)
 }

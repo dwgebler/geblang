@@ -1,0 +1,70 @@
+/**
+ * @title Enum variant hashing across modules
+ * @summary An imported enum's variants key dicts and sets by value however
+ * the enum is reached, while a same-named enum from another module stays a
+ * distinct key.
+ */
+import test;
+import store;
+import enum_value_hashing_donor;
+import enum_value_hashing_donor as d;
+import enum_value_hashing_twin_donor as twin;
+from enum_value_hashing_donor import Role, Shape;
+
+async func collect(): set<any> {
+    return {Role.Admin, d.admin(), twin.Role.Admin};
+}
+
+class EnumValueHashingCrossmoduleTest extends test.Test {
+    @test
+    func taskResultsKeepKeys(): void {
+        let got = await collect();
+        this.assertEquals(2, got.length());
+        this.assertTrue(got.contains(d.Role.Admin));
+        this.assertTrue(got.contains(twin.Role.Admin));
+    }
+
+    @test
+    func importsAndAliasesShareKeys(): void {
+        let roles = [Role.Admin, d.Role.Admin, enum_value_hashing_donor.Role.Admin, d.admin()] as set;
+        this.assertEquals(1, roles.length());
+        this.assertTrue(roles.contains(d.Role.Admin));
+        this.assertTrue(d.has(roles, Role.Admin));
+        this.assertEquals(2, d.roles().length());
+        this.assertTrue(d.roles().contains(Role.User));
+        let counts = d.counts();
+        counts[Role.Admin] = 5;
+        this.assertEquals(2, counts.length());
+        this.assertEquals(5, counts[d.admin()]);
+    }
+
+    @test
+    func payloadKeysCrossTheBoundary(): void {
+        dict<Shape, string> names = {Shape.Circle(1): "one"};
+        names[d.Shape.Circle(1)] = "uno";
+        this.assertEquals(1, names.length());
+        this.assertEquals("uno", d.lookup(names, Shape.Circle(1)));
+        this.assertNull(d.lookup(names, Shape.Rect(1, 1)));
+    }
+
+    @test
+    func sameNamedEnumsDoNotCollide(): void {
+        let mixed = {Role.Admin, twin.Role.Admin, d.Role.Admin};
+        this.assertEquals(2, mixed.length());
+        this.assertFalse(Role.Admin == twin.Role.Admin);
+        this.assertFalse(d.has({Role.User}, Role.Admin));
+        this.assertEquals(1, [Role.Admin].difference([twin.Role.Admin]).length());
+        this.assertEquals(2, [Role.Admin, twin.Role.Admin].frequencies().length());
+    }
+
+    @test
+    func storeKeysByVariant(): void {
+        let s = store.Store();
+        s.set(Role.Admin, "a");
+        s.set(d.admin(), "b");
+        s.set(twin.Role.Admin, "t");
+        this.assertEquals(2, s.len());
+        this.assertEquals("b", s.get(Role.Admin));
+        this.assertEquals("t", s.get(twin.Role.Admin));
+    }
+}

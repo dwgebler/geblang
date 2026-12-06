@@ -1,0 +1,17 @@
+module reflect_resolve_class.donor;
+import reflect_resolve_class.tasks as t;
+from reflect_resolve_class.tasks import CursorPage, Task as Job;
+
+export func listTasks(int limit): CursorPage<t.Task> {
+    return CursorPage<t.Task>();
+}
+
+export class TaskHandler {
+    func show(t.Task task): Job {
+        return task;
+    }
+
+    static func build(): Job {
+        return Job();
+    }
+}

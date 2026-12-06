@@ -1,0 +1,108 @@
+/**
+ * @title instanceof T matches the bound type by module identity
+ * @summary `v instanceof T` with `T` bound to a class, interface or enum
+ * matches that declaration and its subtypes, reached through any import
+ * form or alias, but not a same-named type from another module. The rule
+ * holds inside generic functions, generic classes, closures and `list<T>`,
+ * `T[]`, `?T`, `T | int` and `dict<string, T>` targets, wherever the
+ * generic is declared.
+ */
+import test;
+import instanceof_binding_donor as donor;
+from instanceof_binding_donor import Q as DQ;
+
+class Q {
+    int v;
+
+    func Q(int v) {
+        this.v = v;
+    }
+}
+
+class SubDQ extends donor.Q {
+    func SubDQ(int v) {
+        parent(v);
+    }
+}
+
+class LocalShape implements donor.Shape {
+    func LocalShape() {
+    }
+
+    func area(): int {
+        return 1;
+    }
+}
+
+enum Color {
+    Red,
+    Green
+}
+
+type QAlias = Q;
+
+func isT<T>(any v): bool {
+    return v instanceof T;
+}
+
+func isListT<T>(any v): bool {
+    return v instanceof list<T>;
+}
+
+class InstanceofBindingCrossmoduleTest extends test.Test {
+    @test
+    func localGenericUsesModuleIdentity(): void {
+        this.assertTrue(isT<Q>(Q(1)));
+        this.assertTrue(isT<QAlias>(Q(1)));
+        this.assertFalse(isT<Q>(donor.Q(1)));
+        this.assertTrue(isT<DQ>(donor.Q(1)));
+        this.assertTrue(isT<donor.Q>(SubDQ(1)));
+        this.assertFalse(isT<DQ>(Q(1)));
+        this.assertTrue(isT<donor.Shape>(donor.Q(1)));
+        this.assertTrue(isT<donor.Shape>(LocalShape()));
+        this.assertTrue(isT<Color>(Color.Red));
+        this.assertFalse(isT<Color>(donor.Color.Red));
+        this.assertTrue(isListT<Q>([Q(1)]));
+        this.assertFalse(isListT<Q>([donor.Q(1)]));
+    }
+
+    @test
+    func donorGenericReadsCallerBinding(): void {
+        this.assertTrue(donor.isT<Q>(Q(1)));
+        this.assertFalse(donor.isT<Q>(donor.Q(1)));
+        this.assertTrue(donor.isT<DQ>(donor.Q(1)));
+        this.assertFalse(donor.isT<DQ>(Q(1)));
+        this.assertTrue(donor.isT<donor.Color>(donor.Color.Red));
+        this.assertFalse(donor.isT<donor.Color>(Color.Red));
+        this.assertTrue(donor.isNullableT<Q>(null));
+        this.assertFalse(donor.isNullableT<Q>(donor.Q(1)));
+        this.assertTrue(donor.isTOrInt<Q>(3));
+        this.assertTrue(donor.isTOrInt<Q>(Q(1)));
+        this.assertFalse(donor.isTOrInt<Q>(donor.Q(1)));
+    }
+
+    @test
+    func donorCompositeTargetsReadCallerBinding(): void {
+        this.assertTrue(donor.isListT<Q>([Q(1)]));
+        this.assertFalse(donor.isListT<Q>([donor.Q(1)]));
+        this.assertTrue(donor.isListT<DQ>([donor.Q(1)]));
+        this.assertTrue(donor.isArrayT<Q>([Q(1)]));
+        this.assertFalse(donor.isArrayT<Q>([donor.Q(1)]));
+        this.assertTrue(donor.isDictT<Q>({"a": Q(1)}));
+        this.assertFalse(donor.isDictT<Q>({"a": donor.Q(1)}));
+        this.assertTrue(donor.isListT<list<Q>>([[Q(1)]]));
+        this.assertFalse(donor.isListT<list<Q>>([[donor.Q(1)]]));
+    }
+
+    @test
+    func donorGenericClassReadsCallerBinding(): void {
+        any checker = donor.Checker<Q>();
+        this.assertTrue(checker.accepts(Q(1)));
+        this.assertFalse(checker.accepts(donor.Q(1)));
+        this.assertTrue(checker.acceptsList([Q(1)]));
+        this.assertFalse(checker.acceptsList([donor.Q(1)]));
+        any own = donor.Checker<DQ>();
+        this.assertTrue(own.accepts(donor.Q(1)));
+        this.assertFalse(own.accepts(Q(1)));
+    }
+}

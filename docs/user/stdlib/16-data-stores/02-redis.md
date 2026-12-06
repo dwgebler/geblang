@@ -18,10 +18,10 @@ io.println(client.get("name"));
 ## Connecting
 
 `redis.connect(address, opts = {})` returns a `redis.Client`. The address is a
-TCP `host:port` string. `opts.timeoutMs` bounds each command: the deadline is
-armed afresh before every command's write and covers reading its reply, so a
-connection can sit idle for any length of time between commands. The default is
-`5000`; `0` disables the deadline.
+TCP `host:port` string. `opts.timeoutMs` bounds the connect (including any TLS
+handshake) and each command: the deadline is armed afresh before every command's
+write and covers reading its reply, so a connection can sit idle for any length
+of time between commands. The default is `5000`; `0` disables the deadline.
 
 A command that exceeds the deadline raises `TimeoutError` and closes the
 connection, because the unread part of the reply would otherwise corrupt the
@@ -31,6 +31,29 @@ than once.
 
 ```gb
 let client = redis.connect("127.0.0.1:6379", {"timeoutMs": 2000});
+```
+
+### TLS
+
+`opts.tls` connects over TLS (the `rediss://` scheme other tools use). `true`
+verifies the server against the system trust store and the host in `address`.
+A dict customises the handshake with the same keys as the HTTP client's `tls`
+option, plus `serverName`:
+
+| Key | Type | Description |
+|-----|------|-------------|
+| `verify` | `bool` | `false` skips certificate verification (testing only) |
+| `caCerts` | `string` / `bytes` | PEM CA certificates to trust, added to the system pool |
+| `caCertsOnly` | `bool` | Trust only `caCerts`, not the system pool |
+| `clientCert`, `clientKey` | `string` / `bytes` | PEM client certificate and key for mutual TLS |
+| `serverName` | `string` | Name to verify the certificate against (and send as SNI) when it differs from the dialled host, such as connecting by IP |
+
+A certificate the client cannot verify raises `TlsError` from `connect`.
+
+```gb
+let client = redis.connect("redis.internal:6380", {
+    "tls": {"caCerts": io.readText("/etc/ssl/redis-ca.pem")},
+});
 ```
 
 ```gb

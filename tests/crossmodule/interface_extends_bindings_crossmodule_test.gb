@@ -42,22 +42,26 @@ class InterfaceExtendsBindingsCrossmoduleTest extends test.Test {
 
     @test
     func boundThroughImportedChains(): void {
-        this.rejects(func(): any { return Direct().take(Item()); }, "Direct.take expects int for parameter 'v', got Item");
+        any item = Item();
+        any s = "s";
+        this.rejects(func(): any { return Direct().take(item); }, "Direct.take expects int for parameter 'v', got Item");
         this.rejects(func(): any { return FromImport().hold(Item()); }, "cannot cast Item to int");
-        this.rejects(func(): any { return LocalDeep().take("s"); }, "LocalDeep.take expects int for parameter 'v', got string");
-        this.rejects(func(): any { return donor.DonorTitled().take("s"); }, "DonorTitled.take expects int for parameter 'v', got string");
+        this.rejects(func(): any { return LocalDeep().take(s); }, "LocalDeep.take expects int for parameter 'v', got string");
+        this.rejects(func(): any { return donor.DonorTitled().take(s); }, "DonorTitled.take expects int for parameter 'v', got string");
     }
 
     @test
     func boundThroughImportedMultipleParents(): void {
-        this.rejects(func(): any { return Swapped().take(1); }, "Swapped.take expects string for parameter 'v', got int");
+        any one = 1;
+        this.rejects(func(): any { return Swapped().take(one); }, "Swapped.take expects string for parameter 'v', got int");
         this.assertEquals("named", Swapped().named(1));
     }
 
     @test
     func boundThroughImportedAliases(): void {
-        this.rejects(func(): any { return ViaAlias().take("s"); }, "ViaAlias.take expects int for parameter 'v', got string");
-        this.rejects(func(): any { return ViaAliasParent().take("s"); }, "ViaAliasParent.take expects int for parameter 'v', got string");
+        any s = "s";
+        this.rejects(func(): any { return ViaAlias().take(s); }, "ViaAlias.take expects int for parameter 'v', got string");
+        this.rejects(func(): any { return ViaAliasParent().take(s); }, "ViaAliasParent.take expects int for parameter 'v', got string");
         this.assertTrue(ViaAliasParent() instanceof donor.Holder);
     }
 

@@ -1,0 +1,5 @@
+module variadic_donor;
+
+export func join(string sep, string ...parts): string {
+    return parts.join(sep);
+}

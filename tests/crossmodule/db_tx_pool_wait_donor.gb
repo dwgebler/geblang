@@ -1,0 +1,11 @@
+module db_tx_pool_wait_donor;
+
+import db;
+
+export func count(db.Connection conn): any {
+    return conn.queryOne("select count(*) as n from t");
+}
+
+export func openTx(db.Connection conn): db.Transaction {
+    return conn.begin();
+}

@@ -1,0 +1,134 @@
+/**
+ * @title Sets serialize as arrays and parse back into set fields
+ * @summary json, yaml, toml and xml writers encode a set as an array (a
+ * list, or repeated elements in XML) with its elements in a stable order, and
+ * parseAs reads an array into a `set<T>` field, converting each element by T:
+ * numbers, decimals, enums and classes, at any depth.
+ */
+import test;
+import json;
+import yaml;
+import toml;
+import xml;
+import reflect;
+import nested_hydration_leaf as parts;
+
+enum Color {
+    Red,
+    Green
+}
+
+class Leaf {
+    string name = "";
+}
+
+class Tags {
+    set<int> ids = [] as set;
+    set<string> names = [] as set;
+    set<Color> colors = [] as set;
+    set<decimal> amounts = [] as set;
+    dict<string, set<int>> byKey = {};
+    set<Leaf> leaves = [] as set;
+    set<parts.Part> partSet = [] as set;
+}
+
+class Holder {
+    ?set<int> maybe = null;
+    list<set<string>> groups = [];
+}
+
+class Sink {
+    string text = "";
+
+    func __write(string chunk): int {
+        this.text = this.text + chunk;
+        return chunk.length();
+    }
+}
+
+func sample(): Tags {
+    let t = Tags();
+    t.ids = [3, 1, 2] as set;
+    t.names = ["b", "a"] as set;
+    t.colors = [Color.Green, Color.Red] as set;
+    t.amounts = [1.5, 2.25] as set;
+    t.byKey = {"k": [9, 8] as set};
+    let l = Leaf();
+    l.name = "x";
+    t.leaves = [l] as set;
+    let p = parts.Part();
+    p.v = 4;
+    t.partSet = [p] as set;
+    return t;
+}
+
+func describe(Tags t): string {
+    return "${typeof(t.ids)} ${t.ids} ${t.names} ${t.colors} ${t.amounts} ${t.byKey} " + "${reflect.className(t.leaves.toList()[0])} ${t.partSet.toList()[0].v} ${t.ids.contains(2)} ${typeof(t.amounts.toList()[0])}";
+}
+
+const WANT = "set set{1, 2, 3} set{\"a\", \"b\"} set{Color.Green, Color.Red} set{1.5, 2.25} {\"k\": set{8, 9}} Leaf 4 true decimal";
+
+class SetSerializationTest extends test.Test {
+    @test
+    func jsonWritesSetsAsArrays(): void {
+        this.assertEquals("[1,2,3]", json.stringify([3, 1, 2] as set));
+        this.assertEquals(
+            "{\"s\":[\"a\",\"z\"]}",
+            json.stringify({"s": ["z", "a"] as set}, {"sortKeys": true})
+        );
+        this.assertEquals("[\n 1,\n 2\n]", json.stringify([2, 1] as set, {"indent": 1}));
+        let sink = Sink();
+        json.write({"s": [2, 1] as set}, sink);
+        this.assertEquals("{\"s\":[1,2]}", sink.text);
+    }
+
+    @test
+    func yamlTomlAndXmlWriteSetsAsSequences(): void {
+        this.assertEquals("s:\n    - 1\n    - 2", yaml.stringify({"s": [2, 1] as set}));
+        this.assertEquals("s = [1, 2]", toml.stringify({"s": [2, 1] as set}));
+        let x = xml.stringify(sample());
+        this.assertTrue(x.contains("<ids>1</ids><ids>2</ids><ids>3</ids>"));
+    }
+
+    @test
+    func jsonParseAsFillsSetFields(): void {
+        this.assertEquals(WANT, describe(json.parseAs(json.stringify(sample()), Tags)));
+    }
+
+    @test
+    func yamlParseAsFillsSetFields(): void {
+        this.assertEquals(WANT, describe(yaml.parseAs(yaml.stringify(sample()), Tags)));
+    }
+
+    @test
+    func tomlParseAsFillsSetFields(): void {
+        this.assertEquals(WANT, describe(toml.parseAs(toml.stringify(sample()), Tags)));
+    }
+
+    @test
+    func xmlParseAsFillsSetFields(): void {
+        this.assertEquals(WANT, describe(xml.parseAs(xml.stringify(sample()), Tags)));
+    }
+
+    @test
+    func nullableAndNestedSets(): void {
+        let h = json.parseAs("{\"maybe\": null, \"groups\": [[\"a\", \"a\", \"b\"], []]}", Holder);
+        this.assertEquals("null [set{\"a\", \"b\"}, set{}]", "${h.maybe} ${h.groups}");
+        let filled = json.parseAs("{\"maybe\": [2, 2, 1]}", Holder);
+        this.assertEquals("set{1, 2}", "${filled.maybe}");
+    }
+
+    @test
+    func invalidEnumInSetNamesTheField(): void {
+        let message = "";
+        try {
+            json.parseAs("{\"colors\": [\"Blue\"]}", Tags);
+        } catch (Error e) {
+            message = e.message;
+        }
+        this.assertEquals(
+            "deserialize Tags: field \"colors\": Color has no case for \"Blue\"",
+            message
+        );
+    }
+}

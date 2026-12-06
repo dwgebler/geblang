@@ -1,0 +1,13 @@
+/**
+ * @category Tests
+ * @summary geblang check MUST flag a wrong-typed argument in a call through a
+ *          local holding a method value.
+ */
+class Counter {
+    func add(int n): int {
+        return n;
+    }
+}
+
+let add = Counter().add;
+add("x");

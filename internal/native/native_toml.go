@@ -158,6 +158,8 @@ func tomlOrderedValue(ctx ConversionContext, value runtime.Value) (any, error) {
 			return tomlOrderedValue(ctx, serialized)
 		}
 		return tomlOrderedValue(ctx, publicFieldsDict(v))
+	case runtime.Set:
+		return tomlOrderedValue(ctx, setAsList(v))
 	}
 	return ValueToTOMLCtx(ctx, value)
 }

@@ -47,7 +47,8 @@ class BoundParentValueTest extends test.Test {
         this.assertEquals([1], empty);
         let gather = value.gather;
         this.assertEquals("y:[3]", gather(rest: 3, head: "y"));
-        this.assertThrowsOf(func(): void { gather(rest: [3, 4], head: "y"); }, "TypeError");
+        any pair = [3, 4];
+        this.assertThrowsOf(func(): void { gather(rest: pair, head: "y"); }, "TypeError");
         this.assertEquals("a:[4, 5]", gather("a", ...[4, 5]));
     }
 }

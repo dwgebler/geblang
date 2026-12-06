@@ -1,0 +1,14 @@
+/**
+ * @category Tests
+ * @summary geblang check MUST flag an argument that does not match the type
+ *          argument bound by `implements Holder<int>`.
+ */
+interface Holder<T> {
+    func put(T v): string {
+        return "put";
+    }
+}
+
+class IntHolder implements Holder<int> {}
+
+IntHolder().put("x");

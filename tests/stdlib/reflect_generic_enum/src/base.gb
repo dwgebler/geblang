@@ -1,0 +1,13 @@
+module reflect_generic_enum.base;
+import reflect_generic_enum.types as g;
+from reflect_generic_enum.types import Pair as Duo, Level, Shape as Form;
+
+export class Page<T> extends g.CursorPage<T> {}
+
+export class Listing extends g.CursorPage<g.Item> {}
+
+export class Nested extends Duo<list<g.Item>, dict<string, ?g.Item>> {}
+
+export func handler(Level level): Form {
+    return Form.Dot;
+}

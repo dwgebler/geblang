@@ -1,0 +1,6 @@
+module enum_value_hashing_twin_donor;
+
+export enum Role {
+    Admin,
+    User
+}

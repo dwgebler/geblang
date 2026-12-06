@@ -1,0 +1,149 @@
+/**
+ * @title Named nested functions as callback values
+ * @summary A named function declared inside another function, capturing its
+ * variables and returned or stored as a value, is accepted by every native
+ * that takes a callback (servers, signal handlers, response streams, tasks)
+ * and keeps named arguments, defaults and its type, on both backends.
+ *
+ * Tagged "integration" (binds local ports).
+ */
+import test;
+import http;
+import net;
+import sys;
+import store;
+import websocket;
+import async;
+
+func makeHandler(string prefix): any {
+    int n = 0;
+    func handler(Request q): Response {
+        n++;
+        return http.response("${prefix}${q.path}:${n}");
+    }
+    return handler;
+}
+
+func makeAdder(int k): any {
+    func add(int x, int y = 0): int {
+        return x + k + y;
+    }
+    return add;
+}
+
+func makeThunk(): any {
+    string v = "thunk";
+    func t(): string {
+        return v;
+    }
+    return t;
+}
+
+func takes(callable f, int x): any {
+    return f(x);
+}
+
+class Factory {
+    func make(): any {
+        int base = 10;
+        func m(int x): int {
+            return x + base;
+        }
+        return m;
+    }
+}
+
+func stepper(): any {
+    int c = 0;
+    func step(int x): int {
+        c++;
+        return x * c;
+    }
+    yield step;
+}
+
+async func mapInTask(): int {
+    int z = 100;
+    func g(int x): int {
+        return x + z;
+    }
+    return [1, 2].map(g).reduce(func(int a, int b): int { return a + b; }, 0);
+}
+
+class NamedNestedCallableNativesTest extends test.Test {
+    @tag("integration")
+    @test
+    func httpListenAcceptsIsolatedAndShared(): void {
+        let iso = http.listen("127.0.0.1:0", makeHandler("iso"));
+        let isoBase = "http://" + http.serverAddr(iso);
+        this.assertEquals("iso/a:1", http.get(isoBase + "/a").text());
+        this.assertEquals("iso/b:1", http.get(isoBase + "/b").text());
+        http.close(iso);
+        any stored = makeHandler("shared");
+        let shared = http.listen("127.0.0.1:0", stored, {"shareHandler": true});
+        let sharedBase = "http://" + http.serverAddr(shared);
+        this.assertEquals("shared/a:1", http.get(sharedBase + "/a").text());
+        this.assertEquals("shared/b:2", http.get(sharedBase + "/b").text());
+        http.close(shared);
+    }
+
+    @tag("integration")
+    @test
+    func netServeAcceptsNamedNestedHandler(): void {
+        string greet = "hi";
+        func onConn(dict<string, any> sock): void {
+            net.write(sock["handle"], greet);
+        }
+        let ns = net.serve("127.0.0.1", 0, onConn);
+        let c = net.connectTcp(ns["localAddr"] as string);
+        net.setDeadline(c, 2000);
+        this.assertEquals(2, net.read(c, 2).length());
+        net.close(c);
+        net.closeListener(ns["handle"]);
+    }
+
+    @test
+    func signalHandlerAndResponseCallbacks(): void {
+        let state = store.Store();
+        state.set("sig", "none");
+        string tag = "got";
+        func onSig(string name): void {
+            state.set("sig", "${tag} ${name}");
+        }
+        sys.onSignal("SIGUSR1", onSig);
+        sys.raise("SIGUSR1");
+        for (int i = 0; i < 100 && state.get("sig") == "none"; i++) {
+            await async.sleep(10);
+        }
+        sys.clearSignal("SIGUSR1");
+        this.assertEquals("got SIGUSR1", state.get("sig"));
+        this.assertEquals("dict", typeof(http.stream(makeThunk())));
+        this.assertEquals("dict", typeof(websocket.upgrade(makeThunk())));
+        this.assertEquals("thunk", await async.run(makeThunk()));
+    }
+
+    @test
+    func valueKeepsNamedArgumentsAndType(): void {
+        any add = makeAdder(5);
+        let s = store.Store();
+        s.set("f", add);
+        any back = s.get("f");
+        this.assertEquals(8, back(1, y: 2));
+        this.assertEquals(9, back(x: 1, y: 3));
+        this.assertEquals([6, 7], [1, 2].map(add));
+        this.assertEquals("func", typeof(back));
+        this.assertTrue(back instanceof callable);
+        this.assertEquals(8, takes(back, 3));
+    }
+
+    @test
+    func methodsGeneratorsAndTasks(): void {
+        this.assertEquals(11, Factory().make()(1));
+        list<int> seen = [];
+        for (any st in stepper()) {
+            seen.push(st(3));
+        }
+        this.assertEquals([3], seen);
+        this.assertEquals(203, await mapInTask());
+    }
+}

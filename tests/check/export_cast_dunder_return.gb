@@ -1,0 +1,12 @@
+/**
+ * @category Tests
+ * @summary geblang check MUST flag a cast dunder with the wrong return type
+ *          on an exported class.
+ */
+module export_cast_dunder_return;
+
+export class Money {
+    func __string(): int {
+        return 1;
+    }
+}

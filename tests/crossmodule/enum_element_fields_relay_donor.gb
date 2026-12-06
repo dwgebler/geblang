@@ -1,0 +1,15 @@
+module enum_element_fields_relay_donor;
+
+import enum_element_fields_donor;
+
+export class Mid extends enum_element_fields_donor.Palette {
+    list<enum_element_fields_donor.Colour> own = [];
+}
+
+export func fill(enum_element_fields_donor.Palette p): string {
+    p.colours = [enum_element_fields_donor.Colour.Red];
+    p.counts = {enum_element_fields_donor.Colour.Red: 1};
+    p.groups = {"g": [enum_element_fields_donor.Colour.Red]};
+    p.colours.push(enum_element_fields_donor.Colour.Blue);
+    return "${p.colours} ${p.counts} ${p.groups}";
+}

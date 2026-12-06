@@ -1,0 +1,40 @@
+module iface_dunder_contract_donor;
+
+export interface Hooked {
+    func __serialize(): any { return {"via": "default"}; }
+    func __string(): string { return "hooked"; }
+    func __eq(any other): bool { return other == 5; }
+    func __lt(any other): bool { return true; }
+    func __add(any other): any { return "add ${other}"; }
+    func __pow(any other): any { return "pow ${other}"; }
+    func __bitand(any other): any { return "and ${other}"; }
+    func __lshift(any other): any { return "shl ${other}"; }
+    func __bitnot(): any { return "bitnot"; }
+    func __neg(): any { return "neg"; }
+    func __not(): bool { return true; }
+    func __index(any k): any { return "idx ${k}"; }
+    func __setIndex(any k, any v): void { this.log.push("setIndex ${k}"); }
+    func __contains(any k): bool { return k == "k"; }
+    func __invoke(any x): any { return "invoked ${x}"; }
+    func __get(string name): any { return "get ${name}"; }
+    func __set(string name, any value): void { this.log.push("set ${name}"); }
+    func __call(string name, list<any> args): any { return "call ${name} ${args.length()}"; }
+    func __enter(): any { this.log.push("enter"); return this; }
+    func __exit(): void { this.log.push("exit"); }
+    func __bool(): bool { return false; }
+    func __int(): int { return 42; }
+    func __float(): float { return 1.5f; }
+}
+
+export interface Iter {
+    func __iter(): any { return [1, 2]; }
+}
+
+export interface Stepper {
+    func __next(): any { this.n = this.n + 1; return this.n; }
+    func __done(): bool { return this.n >= 2; }
+}
+
+export interface Stamped {
+    func __clone(): void { this.tag = "cloned"; }
+}

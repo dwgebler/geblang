@@ -50,6 +50,9 @@ func xmlElementFields(ctx ConversionContext, class runtime.Value, element runtim
 	if err != nil {
 		return runtime.Dict{}, err
 	}
+	// The backends list fields in different orders; name order keeps errors and output identical.
+	fields = append([]ClassFieldInfo(nil), fields...)
+	sort.SliceStable(fields, func(i, j int) bool { return fields[i].Name < fields[j].Name })
 	attrs, children, _ := xmlElementParts(element)
 	byName := map[string][]runtime.Dict{}
 	for _, child := range children {
@@ -84,19 +87,83 @@ func xmlElementFields(ctx ConversionContext, class runtime.Value, element runtim
 }
 
 func xmlFieldFromElements(ctx ConversionContext, field ClassFieldInfo, elements []runtime.Dict, depth int) (runtime.Value, error) {
-	declared := strings.TrimPrefix(strings.TrimSpace(field.Type), "?")
-	if element, ok := xmlListElementType(declared); ok {
-		items := make([]runtime.Value, 0, len(elements))
-		for _, e := range elements {
-			item, err := xmlSingleValue(ctx, element, field.ElementClass, e, field.Name, depth)
-			if err != nil {
-				return nil, err
-			}
-			items = append(items, item)
-		}
-		return &runtime.List{Elements: items}, nil
+	return xmlTypedValue(ctx, field.Type, field.Declaring, elements, field.Name, depth)
+}
+
+// xmlClassAt resolves the class a declared type names in the declaring class's module; a generic class comes back bound to its type arguments.
+func xmlClassAt(ctx ConversionContext, base string, declaring runtime.Value) runtime.Value {
+	name, _ := SplitGenericTypeName(base)
+	if ctx.ResolveType == nil || name == "" || builtinTypeNames[name] || strings.ContainsAny(name, "|[") {
+		return nil
 	}
-	return xmlSingleValue(ctx, field.Type, field.Class, elements[len(elements)-1], field.Name, depth)
+	class, _ := ctx.ResolveType(declaring, base)
+	return class
+}
+
+// xmlTypedValue reads the elements xml.stringify wrote for one value of the declared type, resolving class names in the declaring class's module.
+func xmlTypedValue(ctx ConversionContext, declared string, declaring runtime.Value, elements []runtime.Dict, field string, depth int) (runtime.Value, error) {
+	if depth > maxXMLClassDepth {
+		return nil, fmt.Errorf("xml.parseAs: nesting exceeds %d levels", maxXMLClassDepth)
+	}
+	nullable := strings.HasPrefix(strings.TrimSpace(declared), "?")
+	base := stripOptionalType(declared)
+	if inner, ok := xmlListElementType(base); ok {
+		return xmlTypedList(ctx, inner, declaring, elements, field, depth)
+	}
+	untyped := base == "" || base == "any"
+	if untyped && len(elements) > 1 {
+		return xmlTypedList(ctx, base, declaring, elements, field, depth)
+	}
+	element := elements[len(elements)-1]
+	_, children, text := xmlElementParts(element)
+	if base == "dict" || (untyped && len(children) > 0) {
+		return xmlTypedDict(ctx, "any", declaring, children, field, depth+1)
+	}
+	if args, ok := genericArgs(base, "dict"); ok && len(args) == 2 {
+		return xmlTypedDict(ctx, strings.TrimSpace(args[1]), declaring, children, field, depth+1)
+	}
+	if class := xmlClassAt(ctx, base, declaring); class != nil {
+		if nullable && len(children) == 0 && text == "" {
+			return runtime.Null{}, nil
+		}
+		return xmlElementFields(ctx, class, element, depth+1)
+	}
+	return xmlScalar(text, declared, field)
+}
+
+func xmlTypedList(ctx ConversionContext, element string, declaring runtime.Value, elements []runtime.Dict, field string, depth int) (runtime.Value, error) {
+	items := make([]runtime.Value, 0, len(elements))
+	for _, e := range elements {
+		item, err := xmlTypedValue(ctx, element, declaring, []runtime.Dict{e}, field, depth)
+		if err != nil {
+			return nil, err
+		}
+		items = append(items, item)
+	}
+	return &runtime.List{Elements: items}, nil
+}
+
+// xmlTypedDict keys entries by child element name in document order; a repeated name is one list-valued entry.
+func xmlTypedDict(ctx ConversionContext, valueType string, declaring runtime.Value, children []runtime.Dict, field string, depth int) (runtime.Value, error) {
+	var order []string
+	groups := map[string][]runtime.Dict{}
+	for _, child := range children {
+		name := xmlElementName(child)
+		if _, seen := groups[name]; !seen {
+			order = append(order, name)
+		}
+		groups[name] = append(groups[name], child)
+	}
+	out := runtime.NewDictHint(len(order))
+	for _, name := range order {
+		value, err := xmlTypedValue(ctx, valueType, declaring, groups[name], field, depth)
+		if err != nil {
+			return nil, err
+		}
+		key := runtime.String{Value: name}
+		out.PutEntry(DictKey(key), runtime.DictEntry{Key: key, Value: value})
+	}
+	return out, nil
 }
 
 func xmlListElementType(declared string) (string, bool) {
@@ -109,18 +176,6 @@ func xmlListElementType(declared string) (string, bool) {
 		}
 	}
 	return "", false
-}
-
-func xmlSingleValue(ctx ConversionContext, declared string, class runtime.Value, element runtime.Dict, field string, depth int) (runtime.Value, error) {
-	_, children, text := xmlElementParts(element)
-	nullable := strings.HasPrefix(strings.TrimSpace(declared), "?")
-	if class != nil {
-		if nullable && len(children) == 0 && text == "" {
-			return runtime.Null{}, nil
-		}
-		return xmlElementFields(ctx, class, element, depth+1)
-	}
-	return xmlScalar(text, declared, field)
 }
 
 func xmlScalar(text string, declared string, field string) (runtime.Value, error) {
@@ -212,14 +267,7 @@ func xmlFieldElements(ctx ConversionContext, name string, value runtime.Value, d
 	case *runtime.List:
 		items = v.Elements
 	case runtime.Set:
-		keys := make([]string, 0, len(v.Elements))
-		for k := range v.Elements {
-			keys = append(keys, k)
-		}
-		sort.Strings(keys)
-		for _, k := range keys {
-			items = append(items, v.Elements[k].Value)
-		}
+		items = setAsList(v).Elements
 	default:
 		element, err := xmlValueElement(ctx, name, value, depth)
 		if err != nil {
@@ -263,6 +311,12 @@ func xmlValueElement(ctx ConversionContext, name string, value runtime.Value, de
 		return xmlElementDict(name, value.Inspect(), nil), nil
 	case runtime.Null:
 		return xmlElementDict(name, "", nil), nil
+	case runtime.EnumVariant:
+		data, err := EnumVariantData("xml.stringify", v)
+		if err != nil {
+			return runtime.Dict{}, err
+		}
+		return xmlValueElement(ctx, name, data, depth)
 	}
 	return runtime.Dict{}, fmt.Errorf("xml.stringify does not support %s", value.TypeName())
 }

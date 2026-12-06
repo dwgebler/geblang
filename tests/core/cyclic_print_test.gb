@@ -1,0 +1,79 @@
+/**
+ * @title Printing values that contain themselves
+ * @summary A list, dict or set met again inside itself prints as [...],
+ * {...} or set{...}; dump prints list[...], dict{...} or Class{...}. A
+ * value that appears twice without containing itself prints in full.
+ */
+import test;
+
+enum Wrap {
+    Of(any)
+}
+
+class Node {
+    string name;
+    list<any> next = [];
+
+    func Node(string name) {
+        this.name = name;
+    }
+}
+
+class Shown {
+    list<any> items = [];
+
+    func Shown() {}
+
+    func __string(): string {
+        return "Shown(${this.items})";
+    }
+}
+
+class CyclicPrintTest extends test.Test {
+    @test
+    func listsAndDicts(): void {
+        list<any> l = [1, "a"];
+        l.push(l);
+        l.push(l);
+        this.assertEquals("[1, \"a\", [...], [...]]", "${l}");
+        this.assertEquals("[1, \"a\", [...], [...]]", l as string);
+        dict<string, any> d = {"x": 1};
+        d["self"] = d;
+        d["list"] = [d];
+        this.assertEquals("{\"x\": 1, \"self\": {...}, \"list\": [{...}]}", "${d}");
+    }
+
+    @test
+    func enumPayloads(): void {
+        list<any> inner = [];
+        any w = Wrap.Of(inner);
+        inner.push(w);
+        this.assertEquals("Wrap.Of([Wrap.Of([...])])", "${w}");
+    }
+
+    @test
+    func stringDunderInACycle(): void {
+        Shown s = Shown();
+        s.items.push(s);
+        s.items.push(s.items);
+        this.assertEquals("Shown([<Shown>, [...]])", "${s}");
+    }
+
+    @test
+    func dumpMarks(): void {
+        Node n = Node("n");
+        n.next.push(n);
+        n.next.push(n.next);
+        this.assertEquals("Node{name: string(\"n\"), next: list[Node{...}, list[...]]}", dump(n));
+        dict<string, any> d = {};
+        d["me"] = d;
+        this.assertEquals("dict{string(\"me\"): dict{...}}", dump(d));
+    }
+
+    @test
+    func sharedValuesPrintInFull(): void {
+        list<any> shared = [1];
+        this.assertEquals("[[1], [1]]", "${[shared, shared]}");
+        this.assertEquals("list[list[int(1)], list[int(1)]]", dump([shared, shared]));
+    }
+}

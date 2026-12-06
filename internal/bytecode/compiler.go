@@ -86,8 +86,11 @@ type Compiler struct {
 	sourceModuleAliases map[string]bool
 	// fromImports: from-import local/alias name -> fully-qualified class name.
 	fromImports map[string]string
+	// aliasUndo restores module aliases a block-scoped import shadowed when its scope closes.
+	aliasUndo []aliasUndo
 	// nativeSymbols sources the compile-time dir(<moduleAlias>) member list.
 	nativeSymbols   map[string]map[string]struct{}
+	moduleNote      func(string) string
 	typeAliasLookup typealias.Lookup
 	// AssertionsDisabled elides assert(...) call sites at compile time
 	// (no code emitted; arguments are not evaluated). Set via the
@@ -177,6 +180,8 @@ type CompileOptions struct {
 	NativeSymbols map[string]map[string]struct{}
 	// TypeAliasLookup expands imported exported type aliases for static checks only.
 	TypeAliasLookup typealias.Lookup
+	// ModuleNote returns the suffix for a missing-member error on canonical.
+	ModuleNote func(canonical string) string
 }
 
 func Compile(program *ast.Program, source []byte, compilerVersion string) (Chunk, error) {
@@ -203,6 +208,7 @@ func CompileWithOptions(program *ast.Program, source []byte, compilerVersion str
 	c := &Compiler{
 		program:         program,
 		nativeSymbols:   opts.NativeSymbols,
+		moduleNote:      opts.ModuleNote,
 		typeAliasLookup: opts.TypeAliasLookup,
 		chunk: Chunk{
 			SourceHash:     SourceHash(source),
@@ -736,7 +742,54 @@ func (c *Compiler) pushScope() {
 }
 
 func (c *Compiler) popScope() {
+	depth := len(c.scopes)
+	for len(c.aliasUndo) > 0 && c.aliasUndo[len(c.aliasUndo)-1].depth == depth {
+		u := c.aliasUndo[len(c.aliasUndo)-1]
+		c.aliasUndo = c.aliasUndo[:len(c.aliasUndo)-1]
+		if u.had {
+			c.moduleAliases[u.name] = u.canonical
+		} else {
+			delete(c.moduleAliases, u.name)
+		}
+		if u.source {
+			c.sourceModuleAliases[u.name] = true
+		} else {
+			delete(c.sourceModuleAliases, u.name)
+		}
+	}
 	c.scopes = c.scopes[:len(c.scopes)-1]
+}
+
+type aliasUndo struct {
+	depth     int
+	name      string
+	canonical string
+	had       bool
+	source    bool
+}
+
+// setModuleAlias records an import alias; inside a block or body it lasts until that scope closes, as the evaluator's import binding does.
+func (c *Compiler) setModuleAlias(name, canonical string, source bool) {
+	if !c.inGlobalScope() {
+		prev, had := c.moduleAliases[name]
+		c.aliasUndo = append(c.aliasUndo, aliasUndo{depth: len(c.scopes), name: name, canonical: prev, had: had, source: c.sourceModuleAliases[name]})
+	}
+	c.moduleAliases[name] = canonical
+	if source {
+		c.sourceModuleAliases[name] = true
+	} else if !c.inGlobalScope() {
+		delete(c.sourceModuleAliases, name)
+	}
+}
+
+// importSlot gives a body or block import its own slot, bound in the current scope, so it cannot clobber a top-level name.
+func (c *Compiler) importSlot(name string, line, column int) int64 {
+	if c.inGlobalScope() {
+		return c.globalSlot(name)
+	}
+	slot := c.globalSlot(fmt.Sprintf("%s@import:%d:%d", name, line, column))
+	c.scopes[len(c.scopes)-1][name] = binding{kind: "global", slot: slot}
+	return slot
 }
 
 func (c *Compiler) inGlobalScope() bool {

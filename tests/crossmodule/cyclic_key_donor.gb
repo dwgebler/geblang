@@ -1,0 +1,13 @@
+module cyclic_key_donor;
+
+export func looped(): list<any> {
+    list<any> l = [1];
+    l.push(l);
+    return l;
+}
+
+export func indexed(any key): int {
+    dict<any, int> m = {};
+    m[key] = 1;
+    return m.length();
+}

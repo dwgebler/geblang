@@ -1,0 +1,47 @@
+/**
+ * @title ndarrays in per-request handler isolation
+ * @summary An isolated http handler shares a global ndarray's storage until the
+ * request first writes it; then the request gets a private copy that its views,
+ * made before or during the request, all see. Other requests and the program
+ * keep the original values.
+ *
+ * Tagged "integration" (binds a local port).
+ */
+import test;
+import http;
+import async;
+import ndarray as nd;
+
+let grid = nd.array([[1.0, 2.0], [3.0, 4.0]]);
+let lower = grid.slice([[1, 2]]);
+
+func handler(dict<string, any> req): dict<string, any> {
+    if ((req["path"] as string) == "/write") {
+        lower.set([0, 0], 30.0);
+        let late = grid.t();
+        late.set([1, 0], 20.0);
+        return {"status": 200, "body": "${grid.toList()} ${late.toList()}", "headers": {}};
+    }
+    return {"status": 200, "body": "${grid.toList()}", "headers": {}};
+}
+
+class NdarrayRequestIsolationTest extends test.Test {
+    @tag("integration")
+    @test
+    func writesStayInTheirRequest(): void {
+        let server = http.listen("127.0.0.1:0", handler);
+        let base = "http://" + http.serverAddr(server);
+        let written = http.get(base + "/write").text();
+        let read = http.get(base + "/read").text();
+        let concurrent = async.all([
+            async.run(() => http.get(base + "/write").text()),
+            async.run(() => http.get(base + "/write").text())
+        ]).await();
+        http.close(server);
+        this.assertEquals("[[1, 20], [30, 4]] [[1, 30], [20, 4]]", written);
+        this.assertEquals("[[1, 2], [3, 4]]", read);
+        this.assertEquals([written, written], concurrent);
+        this.assertEquals([[1.0, 2.0], [3.0, 4.0]], grid.toList());
+        this.assertEquals([[3.0, 4.0]], lower.toList());
+    }
+}

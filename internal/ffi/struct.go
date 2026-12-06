@@ -64,7 +64,7 @@ func (s *StructLayout) Get(ptr uintptr, name string) (any, error) {
 	if !ok {
 		return nil, fmt.Errorf("ffi.Struct.get: unknown field %q", name)
 	}
-	addr := unsafe.Pointer(ptr + uintptr(offset))
+	addr := unsafe.Add(ForeignPointer(ptr), offset)
 	return readPrimitive(addr, t)
 }
 
@@ -76,7 +76,7 @@ func (s *StructLayout) Set(ptr uintptr, name string, value any) error {
 	if !ok {
 		return fmt.Errorf("ffi.Struct.set: unknown field %q", name)
 	}
-	addr := unsafe.Pointer(ptr + uintptr(offset))
+	addr := unsafe.Add(ForeignPointer(ptr), offset)
 	return writePrimitive(addr, t, value)
 }
 

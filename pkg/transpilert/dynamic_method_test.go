@@ -206,3 +206,11 @@ func dget(r any, k string) any {
 	v, _ := r.(*OrderedDict[string, any]).Get(k)
 	return v
 }
+
+func TestDynDictKeyListSeparatorsDoNotAlias(t *testing.T) {
+	a := dynDictKey(NewList([]any{"a", "b"}))
+	b := dynDictKey(NewList([]any{"a,sb"}))
+	if a == b {
+		t.Fatalf("list keys aliased: %q", a)
+	}
+}

@@ -1,0 +1,7 @@
+module interface_default_iface_donor;
+
+export interface Labelled {
+    func label(string n): string {
+        return n;
+    }
+}

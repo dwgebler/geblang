@@ -1,0 +1,59 @@
+/**
+ * @title Same-named types from different modules as keys
+ * @summary Classes and enums that share a name but come from different
+ * modules stay distinct dict keys, set members, list-operation matches and
+ * == operands; the same class reached through an alias or from-import is one.
+ */
+import test;
+import same_named_keys_donor;
+import same_named_keys_donor as d;
+import same_named_keys_twin_donor as twin;
+from same_named_keys_donor import Point, Box;
+
+@immutable
+class Local extends Point {
+    func Local(int x) {
+        parent(x);
+    }
+}
+
+class SameNamedKeysCrossmoduleTest extends test.Test {
+    @test
+    func frozenInstancesKeyByModule(): void {
+        this.assertEquals(2, ([d.Point(1), twin.Point(1)] as set).length());
+        this.assertEquals(1, ([d.Point(1), Point(1), same_named_keys_donor.Point(1), d.point(1)] as set).length());
+        this.assertEquals(2, ([Local(1), Point(1)] as set).length());
+        dict<any, string> names = {};
+        names[d.Point(1)] = "home";
+        names[twin.Point(1)] = "twin";
+        names[Point(1)] = "again";
+        this.assertEquals(2, names.length());
+        this.assertEquals("again", names[d.point(1)]);
+        this.assertFalse(d.has({twin.Point(1)}, Point(1)));
+        this.assertTrue(d.has({Point(1)}, d.point(1)));
+    }
+
+    @test
+    func equalityRespectsModule(): void {
+        this.assertFalse(d.Box(1) == twin.Box(1));
+        this.assertTrue(d.Box(1) == Box(1));
+        this.assertFalse(d.Oops("x") == twin.Oops("x"));
+        this.assertNotEquals(d.Box(1), twin.Box(1));
+        this.assertEquals(d.Box(1), Box(1));
+    }
+
+    @test
+    func listOperationsRespectModule(): void {
+        this.assertEquals(1, [d.Box(1)].difference([twin.Box(1)]).length());
+        this.assertEquals(0, [d.Box(1)].difference([Box(1)]).length());
+        this.assertEquals(0, [d.Point(1)].intersection([twin.Point(1)]).length());
+        this.assertEquals(1, d.remaining([Point(1)], [twin.Point(1)]).length());
+        this.assertEquals(1, [[d.Role.Admin]].difference([[twin.Role.Admin]]).length());
+        this.assertEquals(0, [[d.Role.Admin]].difference([[d.Role.Admin]]).length());
+        this.assertEquals([2, 1], [d.Box(1), twin.Box(1), Box(1)].frequencies().values());
+        this.assertEquals(1, [d.Oops("x")].difference([twin.Oops("x")]).length());
+        let id = func(any v): any { return v; };
+        this.assertEquals(1, [d.Box(1)].differenceBy([twin.Box(1)], id).length());
+        this.assertEquals(1, [d.Box(1)].intersectionBy([Box(1)], id).length());
+    }
+}

@@ -546,6 +546,11 @@ for (w in words(["a", 1])) {   # prints a, then raises
 }
 ```
 
+When the element type mentions a type parameter, the message shows the
+declared type followed by its binding: a `func each<T>(list raw):
+generator<T>` called as `each<string>([1])` raises
+`each expects T (string) yield, got int`.
+
 A bare `return;` ends a generator early; `finally` blocks and `with` cleanup
 still run. A generator cannot return a value, because the consumer never
 sees it, so `geblang check` rejects `return value;` inside one:
@@ -652,6 +657,25 @@ against `T`; a generator or user-defined iterable is not walked.
 
 Generators are lazy. Breaking out of a `for-in` loop closes the producer so
 unbounded streams do not continue running.
+
+A generator body reads module variables as they are when each value is
+requested, like an ordinary function call, and an assignment it makes is
+visible to the consumer as soon as the value it yields next arrives:
+
+```gb
+int limit = 1;
+
+func window(): generator<int> {
+    yield limit;
+    yield limit;
+}
+
+let w = window();
+limit = 5;
+io.println(w.next());   # 5
+limit = 6;
+io.println(w.next());   # 6
+```
 
 ```gb
 func lines(list<string> paths): generator<string> {

@@ -1,0 +1,14 @@
+/**
+ * @category Tests
+ * @summary geblang check MUST flag a wrong-typed argument to an enum's own
+ *          method.
+ */
+enum Mode {
+    On;
+
+    func label(string s): string {
+        return s;
+    }
+}
+
+Mode.On.label(1);

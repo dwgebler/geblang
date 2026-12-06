@@ -42,7 +42,7 @@ show(make(["s"]));
 		"[\"a:string\", \"1:int\"]\n" +
 		"[\"null:null\", \"2:int\"]\n" +
 		"maybe expects ?int yield, got string\n" +
-		"Holder.wrong expects T yield, got int\n" +
+		"Holder.wrong expects T (string) yield, got int\n" +
 		"[\"5:int\"]\n" +
 		"<closure> expects int yield, got string\n"
 	if ev != want || vm != want {

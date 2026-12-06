@@ -71,7 +71,7 @@ Provider-specific options:
 |----------|----------|----------|
 | `openai` | `apiKey` | `endpoint` (default `https://api.openai.com`), `organization` |
 | `anthropic` | `apiKey` | `endpoint` (default `https://api.anthropic.com`), `apiVersion` (default `2023-06-01`) |
-| `bedrock` | `region`, `accessKey`, `secretKey` | `endpoint` (default regional Bedrock Runtime host) |
+| `bedrock` | `region`, `accessKey`, `secretKey` | `sessionToken` (temporary credentials, sent as the signed `X-Amz-Security-Token` header), `endpoint` (default regional Bedrock Runtime host) |
 
 Every provider also accepts `timeoutMs`, the deadline for one non-streaming
 call (default `600000`, ten minutes, since long generations can take

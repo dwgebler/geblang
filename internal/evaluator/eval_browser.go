@@ -240,7 +240,7 @@ func orderedDict(pairs ...any) runtime.Dict {
 	d := runtime.NewDict()
 	for i := 0; i+1 < len(pairs); i += 2 {
 		key := runtime.String{Value: pairs[i].(string)}
-		d.PutEntry(dictKey(key), runtime.DictEntry{Key: key, Value: pairs[i+1].(runtime.Value)})
+		d.PutEntry(native.DictKey(key), runtime.DictEntry{Key: key, Value: pairs[i+1].(runtime.Value)})
 	}
 	return d
 }
@@ -254,7 +254,7 @@ func stringMapDict(m map[string]string) runtime.Dict {
 	d := runtime.NewDict()
 	for _, k := range keys {
 		key := runtime.String{Value: k}
-		d.PutEntry(dictKey(key), runtime.DictEntry{Key: key, Value: runtime.String{Value: m[k]}})
+		d.PutEntry(native.DictKey(key), runtime.DictEntry{Key: key, Value: runtime.String{Value: m[k]}})
 	}
 	return d
 }

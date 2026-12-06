@@ -1,0 +1,23 @@
+module bound_type_messages_donor;
+
+export class Q {
+    func Q() {
+    }
+}
+
+export class Pair<T> {
+    T first;
+    list<T> items = [];
+
+    func Pair(T first) {
+        this.first = first;
+    }
+
+    func wrong(any v): generator<T> {
+        yield v;
+    }
+}
+
+export func produce<T>(any v): generator<T> {
+    yield v;
+}

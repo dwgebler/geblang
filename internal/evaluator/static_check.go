@@ -19,6 +19,7 @@ func (e *Evaluator) staticCheck(program *ast.Program) error {
 	opts := bytecode.CompileOptions{
 		NativeSymbols:   CachedNativeModuleSymbols(),
 		TypeAliasLookup: typealias.ScopedLookup(program, "", e.sourceTypeAliasTargets().Target),
+		ModuleNote:      e.shadowNote,
 	}
 	_, err := bytecode.CompileWithOptions(program, nil, "", opts)
 	return staticError(err)

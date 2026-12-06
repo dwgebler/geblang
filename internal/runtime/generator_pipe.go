@@ -19,6 +19,7 @@ type GeneratorPipe struct {
 	closeErr error
 	mapErr   func(error) error
 	parked   atomic.Bool
+	consumer any
 }
 
 type generatorPipeItem struct {
@@ -66,12 +67,14 @@ func (p *GeneratorPipe) Finish(err error) {
 // Generator wraps the pipe; start launches the body goroutine on the first step and mapErr converts a body error for the consumer.
 func (p *GeneratorPipe) Generator(start func(), mapErr func(error) error) *Generator {
 	p.mapErr = mapErr
-	return NewClosableGenerator(func() (Value, bool, error) {
+	gen := NewClosableGenerator(nil, p.close)
+	gen.nextFor = func(consumer any) (Value, bool, error) {
 		p.mu.Lock()
 		defer p.mu.Unlock()
 		if p.ended {
 			return nil, false, p.endErr
 		}
+		p.consumer = consumer
 		if !p.started {
 			p.started = true
 			start()
@@ -93,7 +96,13 @@ func (p *GeneratorPipe) Generator(start func(), mapErr func(error) error) *Gener
 		}
 		p.parked.Store(true)
 		return item.value, true, nil
-	}, p.close)
+	}
+	return gen
+}
+
+// Consumer names the runtime driving the current step; only the body may read it, between a resume and its next yield.
+func (p *GeneratorPipe) Consumer() any {
+	return p.consumer
 }
 
 // close runs a parked body's pending cleanup to completion, returning the error or exit that cleanup raised.

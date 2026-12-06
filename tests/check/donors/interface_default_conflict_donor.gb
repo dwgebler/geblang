@@ -1,0 +1,13 @@
+module interface_default_conflict_donor;
+
+export interface Left {
+    func pick(int a): string {
+        return "left";
+    }
+}
+
+export interface Right {
+    func pick(int a): string {
+        return "right";
+    }
+}

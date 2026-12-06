@@ -1,0 +1,234 @@
+/**
+ * @title Enums in JSON and the other data formats
+ * @summary Writers encode a backed variant as its backing value and an
+ * unbacked one as its case name; parseAs reads those values back into
+ * enum-typed fields, across modules and inherited fields alike.
+ */
+import test;
+import json;
+import yaml;
+import toml;
+import xml;
+import json_enum_donor as donor;
+from json_enum_donor import Size;
+
+enum Color {
+    Red,
+    Green
+}
+
+enum Code: int {
+    Ok = 200,
+    Missing = 404
+}
+
+enum Status: string {
+    Active = "active",
+    Closed = "closed"
+}
+
+enum Shape {
+    Circle(int),
+    Dot
+}
+
+class Item {
+    Color color = Color.Green;
+    Code code = Code.Ok;
+    Status status = Status.Active;
+    list<Color> tags = [];
+    dict<string, Status> byName = {};
+    ?Color maybe = null;
+}
+
+class Flat {
+    Color color = Color.Green;
+    Code code = Code.Ok;
+    list<Status> statuses = [];
+}
+
+func flat(Color color, list<Status> statuses): Flat {
+    let out = Flat();
+    out.color = color;
+    out.statuses = statuses;
+    return out;
+}
+
+class Built {
+    Code code;
+    Color color;
+
+    func Built(Code code, Color color) {
+        this.code = code;
+        this.color = color;
+    }
+}
+
+class Wrap {
+    Item item = Item();
+    list<Item> items = [];
+}
+
+class Custom {
+    func __serialize(): any {
+        return {"c": Color.Red, "s": Shape.Dot};
+    }
+}
+
+class Shade extends donor.Swatch {
+    donor.Tone other = donor.Tone.Dark;
+    Size size = Size.Small;
+    Color local = Color.Red;
+}
+
+class JsonEnumTest extends test.Test {
+    @test
+    func variantsEncodeAsBackingValueOrName(): void {
+        this.assertEquals("\"Red\"", json.stringify(Color.Red));
+        this.assertEquals("200", json.stringify(Code.Ok));
+        this.assertEquals("\"active\"", json.stringify(Status.Active));
+        this.assertEquals("\"Dot\"", json.stringify(Shape.Dot));
+        this.assertEquals(
+            "[\"Red\",404,{\"s\":\"closed\"}]",
+            json.stringify([Color.Red, Code.Missing, {"s": Status.Closed}])
+        );
+        this.assertEquals("{\"c\":\"Red\",\"s\":\"Dot\"}", json.stringify(Custom()));
+    }
+
+    @test
+    func instanceFieldsEncodeInEveryWriter(): void {
+        let item = Item();
+        item.tags = [Color.Red];
+        item.byName = {"a": Status.Closed};
+        this.assertEquals(
+            "{\"byName\":{\"a\":\"closed\"},\"code\":200,\"color\":\"Green\",\"maybe\":null,\"status\":\"active\",\"tags\":[\"Red\"]}",
+            json.stringify(item)
+        );
+        this.assertEquals(
+            "{\n  \"color\": \"Red\"\n}",
+            json.stringify({"color": Color.Red}, {"indent": 2})
+        );
+        this.assertEquals(
+            "code: 404\ncolor: Red",
+            yaml.stringify({"code": Code.Missing, "color": Color.Red})
+        );
+        this.assertEquals(
+            "code = 404\nstatus = \"closed\"",
+            toml.stringify({"code": Code.Missing, "status": Status.Closed})
+        );
+        this.assertEquals(
+            "<Flat><code>200</code><color>Green</color><statuses>closed</statuses></Flat>",
+            xml.stringify(flat(Color.Green, [Status.Closed]))
+        );
+    }
+
+    @test
+    func variantsWithDataRaise(): void {
+        this.assertThrows(
+            func(): any { return json.stringify([Shape.Circle(3)]); },
+            "json.stringify cannot encode Shape.Circle: a variant carrying data has no serialized form"
+        );
+        this.assertThrows(
+            func(): any { return yaml.stringify({"s": Shape.Circle(1)}); },
+            "yaml.stringify cannot encode Shape.Circle"
+        );
+    }
+
+    @test
+    func parseAsFillsEnumFields(): void {
+        let item = json.parseAs(
+            "{\"color\":\"Red\",\"code\":404,\"status\":\"closed\",\"tags\":[\"Green\",\"Red\"],\"byName\":{\"x\":\"active\"},\"maybe\":\"Green\"}",
+            Item
+        );
+        this.assertEquals(Color.Red, item.color);
+        this.assertEquals(Code.Missing, item.code);
+        this.assertEquals(Status.Closed, item.status);
+        this.assertEquals([Color.Green, Color.Red], item.tags);
+        this.assertEquals({"x": Status.Active}, item.byName);
+        this.assertEquals(Color.Green, item.maybe);
+        let built = json.parseAs("{\"code\":200,\"color\":\"Green\"}", Built);
+        this.assertEquals(Code.Ok, built.code);
+        this.assertEquals(Color.Green, built.color);
+        let wrap = json.parseAs("{\"item\":{\"color\":\"Red\"},\"items\":[{\"code\":404}]}", Wrap);
+        this.assertEquals(Color.Red, wrap.item.color);
+        this.assertEquals(Code.Missing, wrap.items[0].code);
+    }
+
+    @test
+    func roundTripsThroughEveryFormat(): void {
+        let item = Item();
+        item.color = Color.Red;
+        item.tags = [Color.Green];
+        this.assertEquals(Color.Red, json.parseAs(json.stringify(item), Item).color);
+        this.assertEquals([Color.Green], yaml.parseAs(yaml.stringify(item), Item).tags);
+        let fromToml = toml.parseAs("color = \"Green\"\ncode = 404\nstatus = \"closed\"\n", Item);
+        this.assertEquals(Code.Missing, fromToml.code);
+        this.assertEquals(Status.Closed, fromToml.status);
+        let fromXml = xml.parseAs(
+            xml.stringify(flat(Color.Red, [Status.Closed, Status.Active])),
+            Flat
+        );
+        this.assertEquals(Color.Red, fromXml.color);
+        this.assertEquals(Code.Ok, fromXml.code);
+        this.assertEquals([Status.Closed, Status.Active], fromXml.statuses);
+    }
+
+    @test
+    func unknownValuesRaise(): void {
+        this.assertThrows(
+            func(): any { return json.parseAs("{\"color\":\"Purple\"}", Item); },
+            "deserialize Item: field \"color\": Color has no case for \"Purple\""
+        );
+        this.assertThrows(
+            func(): any { return json.parseAs("{\"code\":500}", Item); },
+            "Code has no case for 500"
+        );
+        this.assertThrows(
+            func(): any { return json.parseAs("{\"status\":\"ACTIVE\"}", Item); },
+            "Status has no case for \"ACTIVE\""
+        );
+        this.assertThrows(
+            func(): any { return json.parseAs("{\"color\":3}", Item); },
+            "Color expects a case name string, got 3"
+        );
+        this.assertThrows(
+            func(): any { return json.parseAs("{\"code\":\"x\"}", Item); },
+            "Code expects an int backing value, got \"x\""
+        );
+        this.assertThrows(
+            func(): any { return json.parseAs("{\"tags\":[\"Red\",\"Blue\"]}", Item); },
+            "field \"tags\": Color has no case for \"Blue\""
+        );
+    }
+
+    @test
+    func untypedParseIsUnchanged(): void {
+        this.assertEquals(
+            {"color": "Red", "code": 200},
+            json.parse("{\"color\":\"Red\",\"code\":200}")
+        );
+    }
+
+    @test
+    func enumsFromOtherModulesAndInheritedFields(): void {
+        let text = "{\"tone\":\"dark\",\"sizes\":[\"Large\"],\"other\":\"light\",\"size\":\"Large\",\"local\":\"Green\"}";
+        for (shade in [json.parseAs(text, Shade), donor.parse(text, Shade)]) {
+            this.assertEquals(donor.Tone.Dark, shade.tone);
+            this.assertEquals([Size.Large], shade.sizes);
+            this.assertEquals(donor.Tone.Light, shade.other);
+            this.assertEquals(Size.Large, shade.size);
+            this.assertEquals(Color.Green, shade.local);
+        }
+        let swatch = donor.parse("{\"tone\":\"dark\",\"sizes\":[\"Small\"]}", donor.Swatch);
+        this.assertEquals(donor.Tone.Dark, swatch.tone);
+        this.assertEquals(
+            "{\"local\":\"Red\",\"other\":\"dark\",\"size\":\"Small\",\"sizes\":[],\"tone\":\"light\"}",
+            donor.encode(Shade())
+        );
+        this.assertEquals("[\"Green\",\"dark\"]", donor.encode([Color.Green, donor.Tone.Dark]));
+        this.assertThrows(
+            func(): any { return donor.parse("{\"local\":\"Blue\"}", Shade); },
+            "deserialize Shade: field \"local\": Color has no case for \"Blue\""
+        );
+    }
+}

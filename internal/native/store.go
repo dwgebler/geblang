@@ -62,7 +62,10 @@ func registerStore(r *Registry) {
 		if err != nil {
 			return nil, err
 		}
-		ks := DictKey(args[1])
+		ks, err := DictKeyChecked(args[1])
+		if err != nil {
+			return nil, err
+		}
 		s.mu.Lock()
 		s.data[ks] = newStoreEntry(args[1], args[2])
 		s.mu.Unlock()
@@ -180,7 +183,10 @@ func registerStore(r *Registry) {
 		if !ok {
 			return nil, fmt.Errorf("store.incr: by must be int")
 		}
-		ks := DictKey(args[1])
+		ks, err := DictKeyChecked(args[1])
+		if err != nil {
+			return nil, err
+		}
 		s.mu.Lock()
 		defer s.mu.Unlock()
 		var base int64
@@ -203,7 +209,10 @@ func registerStore(r *Registry) {
 		if err != nil {
 			return nil, err
 		}
-		ks := DictKey(args[1])
+		ks, err := DictKeyChecked(args[1])
+		if err != nil {
+			return nil, err
+		}
 		s.mu.Lock()
 		defer s.mu.Unlock()
 		if entry, ok := s.data[ks]; ok {
@@ -222,7 +231,10 @@ func registerStore(r *Registry) {
 		if err != nil {
 			return nil, err
 		}
-		ks := DictKey(args[1])
+		ks, err := DictKeyChecked(args[1])
+		if err != nil {
+			return nil, err
+		}
 		s.mu.Lock()
 		defer s.mu.Unlock()
 		var current runtime.Value = runtime.Null{}

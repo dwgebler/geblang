@@ -740,6 +740,41 @@ mutations. Set `shareHandler: true` in the opts dict to share one handler
 across all invocations instead - this is how a framework keeps a single
 application graph (one router, one pool, one config):
 
+An `ndarray` in the isolated copy shares its storage with the original until
+the request first writes it with `set` (directly or through a view); the request
+then gets a private copy that all its views of that array use, so a large array
+that requests only read costs nothing to isolate.
+
+Function values are copied with the state they act on. A bound method value
+(`let tick = counter.tick;`) held in a global, or inside an object, list or
+dict, calls the method on the request's copy of `counter`, and a closure read
+back from a `store.Store` uses the request's copy of the variables it captured.
+Two references to the same method value still share one copy of its receiver.
+The handler module's variables that those functions use are the request's
+copies too.
+
+Imported modules are isolated the same way. The first time a request touches a
+module (calling one of its functions, methods, static methods or interface
+defaults, calling a closure created there, or reading one of its variables or
+class statics), the request gets a private copy of that module's variables and
+class statics, taken from the program's state at that moment. Everything in
+the same request, including tasks it starts, shares that copy; writes never
+reach the program or another request, and a module the request never touches
+costs nothing. A module first imported inside a request is loaded for that
+request only: its top-level code and `init` blocks run for each request that
+imports it, and again when the program itself first imports it. Its own
+imports of modules the program already loaded use the request's copies.
+Constructors of imported classes, including a subclass calling `parent()`,
+and closures read back from a `store.Store` also act on the request's copy of
+the module they were declared in.
+
+The program can keep changing its own lists, dicts, sets and objects in place
+(`push`, `set`, index and field assignment, `sort` and the rest), and the
+variables its closures capture, while isolated requests run, from the top
+level, a task or a generator: a request's copy is never taken halfway through
+such a change, so it always sees a whole list, dict, object or value. A change
+already in progress at the instant a server starts is not covered.
+
 ```geblang
 http.serve(":8080", handler, {"shareHandler": true});
 http.listen(":8080", handler, {"shareHandler": true});
@@ -1041,7 +1076,12 @@ Import `net` for DNS, TCP, and UDP:
   `joinHostPort(host, port)` takes the port as an int (0-65535) or a string and
   brackets IPv6 hosts: `net.joinHostPort("::1", 8080)` is `"[::1]:8080"`
 - TCP: `listenTcp`, `connectTcp`, `accept`, `read`, `write`, `close`,
-  `localAddr`, `remoteAddr`, `setDeadline`, `clearDeadline`
+  `localAddr`, `remoteAddr`, `setDeadline`, `clearDeadline`.
+  `connectTcp(address, opts = {})` and `dial(host, port, opts = {})` take
+  `timeoutMs` (connect timeout) and `tls`: `true`, or a dict of `verify`,
+  `caCerts`, `caCertsOnly`, `clientCert`, `clientKey` (as the HTTP client's
+  `tls` option) and `serverName`. `close` treats a handle that is already
+  closed, or a TLS connection the peer already reset, as a clean close
 - UDP: `listenUdp`, `dialUdp`, `readFrom`, `writeTo`
 
 For task-returning socket calls, import `async.net`.

@@ -1,0 +1,30 @@
+module wide_cyclic_equality_donor;
+
+export class Node {
+    string name;
+    list<Node> next = [];
+
+    func Node(string name) {
+        this.name = name;
+    }
+}
+
+export func ring(string name, int times): Node {
+    Node n = Node(name);
+    for (int i in range(0, times)) {
+        n.next.push(n);
+    }
+    return n;
+}
+
+export func selfList(int times): list<any> {
+    list<any> l = [];
+    for (int i in range(0, times)) {
+        l.push(l);
+    }
+    return l;
+}
+
+export func same(any a, any b): bool {
+    return a == b;
+}

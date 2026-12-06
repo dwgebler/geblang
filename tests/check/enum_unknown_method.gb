@@ -1,0 +1,10 @@
+/**
+ * @category Tests
+ * @summary geblang check MUST flag a call to a method an enum does not have.
+ */
+enum Mode {
+    On, Off;
+}
+
+Mode m = Mode.Off;
+m.nope();

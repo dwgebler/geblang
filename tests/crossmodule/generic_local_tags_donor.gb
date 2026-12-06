@@ -1,0 +1,34 @@
+module generic_local_tags_donor;
+
+export class Q {
+    func Q() {
+    }
+}
+
+export func wrap<T>(T x): any {
+    list<T> xs = [x];
+    return xs;
+}
+
+export func declared<T>(any v): any {
+    list<T> xs = v;
+    return xs;
+}
+
+export class Holder<T> {
+    T first;
+
+    func Holder(T first) {
+        this.first = first;
+    }
+
+    func items(): any {
+        list<T> xs = [this.first];
+        return xs;
+    }
+
+    func keyed(): any {
+        dict<string, set<T>> d = {"a": {this.first}};
+        return d["a"];
+    }
+}

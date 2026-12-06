@@ -2,16 +2,25 @@ package bytecode
 
 import "geblang/internal/runtime"
 
-func notInvokable(value runtime.Value) bool {
+func (vm *VM) notInvokable(value runtime.Value) bool {
 	switch v := value.(type) {
 	case runtime.SmallInt, runtime.Int, runtime.Float, runtime.Decimal, runtime.Bool, runtime.Null,
 		runtime.String, *runtime.List, runtime.Dict, runtime.Set, runtime.Bytes, runtime.Type,
 		runtime.Range, runtime.EnumVariant, runtime.Error, *runtime.Complex, *runtime.Interface:
 		return true
 	case *runtime.Instance:
-		return !runtime.IsCallableValue(v)
+		return !vm.isCallableValue(v)
 	}
 	return false
+}
+
+// isCallableValue extends runtime.IsCallableValue to an __invoke inherited as an interface default from another module.
+func (vm *VM) isCallableValue(value runtime.Value) bool {
+	if runtime.IsCallableValue(value) {
+		return true
+	}
+	instance, ok := value.(*runtime.Instance)
+	return ok && instance != nil && vm.instanceHasMethod(instance.Class, "__invoke")
 }
 
 // calleeText is the source text the compiler recorded for the call at instruction, or "" when none was.
@@ -37,7 +46,7 @@ func (vm *VM) checkInvokable(instruction Instruction, ip int) (int, error) {
 	}
 	callee := vm.stack[top].ToValue()
 	if len(instruction.Operands) == 0 {
-		if notInvokable(callee) {
+		if vm.notInvokable(callee) {
 			vm.truncateStack(top)
 			return vm.notCallableError(instruction, ip)
 		}
@@ -56,7 +65,7 @@ func (vm *VM) checkInvokable(instruction Instruction, ip int) (int, error) {
 	case runtime.BytecodeFunction, runtime.OverloadedFunction, runtime.BytecodeClass:
 		return ip, nil
 	}
-	if runtime.IsCallableValue(value) {
+	if vm.isCallableValue(value) {
 		return ip, nil
 	}
 	return 0, vm.runtimeError(instruction, "%s.%s is not callable", module.Name, name.Value)

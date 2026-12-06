@@ -1,0 +1,11 @@
+module clone_ndarray_donor;
+import ndarray as nd;
+
+export class Model {
+    any weights;
+    any row;
+    func Model() {
+        this.weights = nd.array([[1.0, 2.0], [3.0, 4.0]]);
+        this.row = this.weights.slice([[0, 1]]);
+    }
+}

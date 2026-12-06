@@ -178,7 +178,7 @@ func (v *Instance) SetErrorMessage(message string) {
 // ReflectsErrorAsClass reports a reflect function that, given an error, answers for the error's class as it does for an instance's.
 func ReflectsErrorAsClass(fn string) bool {
 	switch fn {
-	case "class", "className", "parent", "parentClass", "methods", "fields", "interfaces", "staticMethods", "location", "method", "staticMethod", "constructors", "doc", "docs":
+	case "class", "className", "parent", "parentClass", "methods", "fields", "interfaces", "staticMethods", "location", "method", "staticMethod", "constructors", "doc", "docs", "resolveClass", "typeParameters", "parentType", "resolveEnum":
 		return true
 	}
 	return false

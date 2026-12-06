@@ -1,0 +1,71 @@
+/**
+ * @title Deep copies of ndarrays own their storage
+ * @summary clone.deep, deepCopy() and store.Store snapshots copy an ndarray's
+ * buffer; views copied together stay views of one copied array, including
+ * arrays held by an object from another module.
+ */
+import test;
+import clone;
+import store;
+import ndarray as nd;
+import dataframe as df;
+import clone_ndarray_donor as donor;
+
+class CloneNdarrayTest extends test.Test {
+    @test
+    func copyDoesNotReachTheOriginal(): void {
+        let a = nd.array([[1.0, 2.0], [3.0, 4.0]]);
+        let c = clone.deep(a);
+        c.set([0, 0], 99.0);
+        this.assertEquals(1.0, a.get([0, 0]));
+        let ints = nd.arange(0, 4);
+        let ic = [ints].deepCopy()[0];
+        ic.set([3], 40);
+        this.assertEquals([0, 1, 2, 3], ints.toList());
+        this.assertEquals([0, 1, 2, 40], ic.toList());
+    }
+
+    @test
+    func viewsStayViewsOfTheCopy(): void {
+        let a = nd.array([[1.0, 2.0], [3.0, 4.0]]);
+        let copies = clone.deep([a, a.slice([[1, 2]]), a.t()]);
+        let ca = copies[0];
+        let crow = copies[1];
+        let ct = copies[2];
+        crow.set([0, 0], 7.0);
+        this.assertEquals(7.0, ca.get([1, 0]));
+        this.assertEquals(7.0, ct.get([0, 1]));
+        this.assertEquals(3.0, a.get([1, 0]));
+    }
+
+    @test
+    func storeSnapshotsCopyArrays(): void {
+        let a = nd.array([1.0, 2.0]);
+        let s = store.Store();
+        s.set("a", a);
+        let got = s.get("a");
+        got.set([0], -1.0);
+        this.assertEquals(1.0, a.get([0]));
+        this.assertEquals(1.0, s.get("a").get([0]));
+    }
+
+    @test
+    func importedObjectsCopyTheirArrays(): void {
+        let m = donor.Model();
+        let copy = clone.deep(m);
+        let row = copy.row;
+        row.set([0, 1], 50.0);
+        let weights = copy.weights;
+        this.assertEquals(50.0, weights.get([0, 1]));
+        let original = m.weights;
+        this.assertEquals(2.0, original.get([0, 1]));
+    }
+
+    @test
+    func expressionsAndFramesStillWork(): void {
+        let frame = df.fromDict({"x": [1, 2, 3]});
+        let e = clone.deep(df.col("x").gt(df.lit(1)));
+        this.assertEquals(2, clone.deep(frame).filter(e).rows());
+        this.assertEquals(3, frame.rows());
+    }
+}

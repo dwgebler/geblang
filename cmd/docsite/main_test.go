@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -356,5 +357,93 @@ func TestTitleFromMarkdownDropsInlineCodeBackticks(t *testing.T) {
 		if got := titleFromMarkdown([]byte(in), "page.md"); got != want {
 			t.Fatalf("titleFromMarkdown(%q) = %q, want %q", in, got, want)
 		}
+	}
+}
+
+func TestLoadPagesHonoursNavAfter(t *testing.T) {
+	dir := t.TempDir()
+	files := map[string]string{
+		"00-index.md":   "# Index\n",
+		"01-start.md":   "# Start\n",
+		"02-routing.md": "# Routing\n",
+		"29-config.md":  "# Configuration\n\n<!-- docsite:nav-after 01-start.md -->\n\ntext\n",
+	}
+	for name, body := range files {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	pages, err := loadPages(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, p := range pages {
+		got = append(got, p.Output)
+	}
+	if strings.Join(got, " ") != "index.html start.html config.html routing.html" {
+		t.Fatalf("order: %v", got)
+	}
+
+	if err := os.WriteFile(filepath.Join(dir, "29-config.md"), []byte("# Configuration\n\n<!-- docsite:nav-after 99-missing.md -->\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := loadPages(dir); err == nil || !strings.Contains(err.Error(), "99-missing.md") {
+		t.Fatalf("missing target: %v", err)
+	}
+}
+
+func TestRedirectFromWritesStubsAndMap(t *testing.T) {
+	dir := t.TempDir()
+	files := map[string]string{
+		"00-index.md":            "# Index\n",
+		"38-tutorial-booking.md": "# Booking\n\n<!-- docsite:redirect-from 38-building-bookmarks.md -->\n",
+	}
+	for name, body := range files {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	pages, err := loadPages(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	redirects, err := pageRedirects(pages)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(redirects) != 1 || redirects["building-bookmarks.html"] != "tutorial-booking.html" {
+		t.Fatalf("redirects: %v", redirects)
+	}
+	out := t.TempDir()
+	if err := writePageRedirects(out, redirects); err != nil {
+		t.Fatal(err)
+	}
+	stub, err := os.ReadFile(filepath.Join(out, "building-bookmarks.html"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(stub), `content="0; url=tutorial-booking.html"`) {
+		t.Fatalf("stub: %s", stub)
+	}
+	raw, err := os.ReadFile(filepath.Join(out, "redirects.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var decoded map[string]string
+	if err := json.Unmarshal(raw, &decoded); err != nil || decoded["building-bookmarks.html"] != "tutorial-booking.html" {
+		t.Fatalf("redirects.json: %s (%v)", raw, err)
+	}
+
+	clash := "# Booking\n\n<!-- docsite:redirect-from 00-index.md -->\n"
+	if err := os.WriteFile(filepath.Join(dir, "38-tutorial-booking.md"), []byte(clash), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	pages, err = loadPages(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pageRedirects(pages); err == nil || !strings.Contains(err.Error(), "still exists") {
+		t.Fatalf("clash: %v", err)
 	}
 }

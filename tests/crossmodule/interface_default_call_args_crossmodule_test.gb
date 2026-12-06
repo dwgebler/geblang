@@ -1,0 +1,42 @@
+/**
+ * @title Interface default call arguments across modules
+ * @summary With the interface, the implementing class and the call in three
+ *          modules, default-method calls bind their arguments on the class,
+ *          a local subclass and an interface-typed variable.
+ */
+import test;
+import interface_default_args_iface_donor as ifaces;
+import interface_default_args_class_donor as things;
+
+class Sub extends things.Thing {}
+
+class InterfaceDefaultCallArgsCrossmoduleTest extends test.Test {
+    func rejects(func f, string message): void {
+        try {
+            f();
+            this.fail("expected a TypeError");
+        } catch (TypeError e) {
+            this.assertEquals(message, e.message);
+        }
+    }
+
+    @test
+    func defaultsTakeTheirDeclaredArguments(): void {
+        ifaces.Labelled l = Sub();
+        ifaces.Holder<int> h = things.IntHolder();
+        this.assertEquals("label a", things.Thing().label("a"));
+        this.assertEquals("label b", Sub().label("b"));
+        this.assertEquals("label c", l.label("c"));
+        this.assertEquals("put 1", things.IntHolder().put(1));
+        this.assertEquals("put 2", things.Box<int>().put(2));
+        this.assertEquals("put 3", h.put(3));
+    }
+
+    @test
+    func wrongArgumentsStillFailAtRunTime(): void {
+        any one = 1;
+        any word = "w";
+        this.rejects(func(): any { return Sub().label(one); }, "Thing.label expects string for parameter 'n', got int");
+        this.rejects(func(): any { return things.IntHolder().put(word); }, "IntHolder.put expects int for parameter 'v', got string");
+    }
+}

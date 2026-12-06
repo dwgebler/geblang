@@ -1,5 +1,7 @@
 # Collections
 
+<!-- docsite:nav-after 00-index.md -->
+
 ## Choosing a collection or stream
 
 | Surface | Use it for |
@@ -56,7 +58,9 @@ code.
 Lists are mutable, ordered sequences with reference semantics: assigning a list
 to another variable, passing it to a function, or storing it in a field shares
 the same underlying list. In-place mutations are visible through every
-reference.
+reference. Assigning a new list to a variable rebinds only that variable:
+after `let z = x; x = [];`, `z` still holds the original list. Use an in-place
+method such as `x.clear()` to change the list every reference sees.
 
 Mutation methods work in place (1.16.0):
 
@@ -298,6 +302,13 @@ io.println(words);          # []
 
 `difference` and `intersection` take another list and leave both inputs
 unchanged. They test membership rather than subtracting duplicate counts.
+Elements match exactly when `==` says they are equal: `1`, `1.0` and
+`1.0 as float` match, `NaN` matches nothing, and a class instance is compared
+with its class's `__eq` (declared, inherited or an interface default) or,
+without one, by class and field values. `frequencies`, `mode`, `differenceBy`
+and `intersectionBy` use the same matching. Elements whose class defines
+`__eq` are compared one by one, so large lists of them are slower than lists
+of plain values.
 `toList()` returns an alias; use `copy()` for a shallow snapshot.
 
 <!-- doctest:run -->
@@ -511,7 +522,7 @@ interchangeable.
 | `bottomK(k)` | `list<T>` | Bottom `k` elements by natural ordering |
 | `sumBy(key)` | `int\|decimal\|float` | Sum of the numeric key for each element: `float` if any key is a float; otherwise the exact sum, as `int` when it is whole (so `1.5` + `1.5` gives `3`, and an empty list gives `0`) and `decimal` when it is not |
 | `averageBy(key)` | `decimal\|null` | Exact decimal mean of the numeric key, also for a whole mean or a float key (taken at its shortest decimal spelling, as `as decimal` reads it); `null` if empty |
-| `frequencies()` | `dict<any, int>` | Count of each distinct value |
+| `frequencies()` | `dict<any, int>` | Count of each distinct value, keyed in the order each value is first seen |
 | `mode()` | `T\|null` | Most-frequent element |
 | `uniqueBy(key)` | `list<T>` | Remove duplicates compared by `key(element)` (keeps first) |
 | `indexBy(predicate)` | `int` | Index of the first element for which `predicate` returns `true`; `-1` if none |
@@ -547,7 +558,7 @@ io.println(by_age[0]["name"]); # Ada
 
 | Method | Returns | Description |
 |--------|---------|-------------|
-| `groupBy(key)` | `dict<string, list<T>>` | Group elements by the key returned by `key` |
+| `groupBy(key)` | `dict<string, list<T>>` | Group elements by the key returned by `key`; keys follow the order each is first returned |
 | `chunk(size)` | `list<list<T>>` | Split into non-overlapping sub-lists of at most `size` elements |
 | `partition(predicate)` | `list<list<T>>` | `[[matching], [not-matching]]` |
 | `windowed(size, step=1)` | `list<list<T>>` | Overlapping sliding windows of `size` (full windows only) |
@@ -583,8 +594,57 @@ io.println(zipped.unzip());       # [[1, 2, 3], ["a", "b", "c"]]
 
 ## Built-In Dict Methods
 
-Dictionaries are mutable, key-value stores.  Keys must be primitive values
-(string, int, decimal, bool).
+Dictionaries are mutable, key-value stores. Any value can be a key, and set
+elements follow the same rules:
+
+- Scalars (`null`, `bool`, `int`, `decimal`, `float`, `string`, `bytes`) key by
+  type and value. The type is part of the key, so `1`, `1.0` and
+  `1.0 as float` are three different keys even though `==` calls them equal.
+- Lists, dicts, sets, ranges and enum values key by their contents, taken when
+  the entry is stored. Mutating a list after using it as a key does not move
+  the entry: it is still found with a list equal to the old contents.
+- An `@immutable` instance keys by its class and field values. The class is
+  identified with its module, so two classes of the same name in different
+  modules never share a key.
+- Any other instance keys by identity: only that same object finds the entry,
+  not another instance with equal fields.
+- Functions, classes and modules key by identity.
+- A list, dict, enum value or `@immutable` instance that contains itself
+  cannot be a key or set element; see below.
+
+<!-- doctest:run -->
+```gb
+import io;
+
+class Point {
+    int x;
+    func Point(int x) {
+        this.x = x;
+    }
+}
+
+dict<any, string> d = {};
+d[1] = "int";
+d[1.0] = "decimal";
+io.println(d.length());
+
+list<int> key = [1, 2];
+d[key] = "list";
+key.push(3);
+io.println(d.get([1, 2]));
+
+Point p = Point(1);
+d[p] = "point";
+io.println(d.get(p));
+io.println(d.get(Point(1)));
+```
+
+```text
+2
+list
+point
+null
+```
 
 ### Inspection
 
@@ -704,8 +764,13 @@ Neighbor-list order determines traversal order when several nodes are reachable.
 
 ## Built-In Set Methods
 
-Sets are unordered collections of unique values.  Like dicts, they use value
-equality for membership.
+Sets are unordered collections of unique values. Membership uses the same
+rules as [dict keys](#built-in-dict-methods).
+
+A list, dict, enum value or `@immutable` instance that contains itself, directly
+or through nested values, cannot be a set element or dict key: adding or storing
+one raises `ValueError: cannot use a value that contains itself as a dict key or
+set element`. Looking one up with `contains`, `get` or `in` finds nothing.
 
 An empty `{}` on its own is an empty dict. Declared with a set type, it is an
 empty set of that element type, in a variable, a parameter default or a class
@@ -987,6 +1052,39 @@ io.println(firstThreeMultiplesOf7);  # [7, 14, 21]
 ```
 
 For loops that need an element index, see [control flow](../04-control-flow.md).
+
+## Values that contain themselves
+
+A list, dict, set or instance may hold itself, directly or through other
+values. `==`, `assertEquals`, `contains`, `indexOf` and the list set
+operations still finish: two such values are equal when they have the same
+shape and contents, and a difference anywhere makes them unequal.
+
+Printing such a value marks the point where it repeats instead of recursing:
+a list met again inside itself prints as `[...]`, a dict as `{...}` and a set
+as `set{...}`. This applies to `io.println`, string interpolation, `as string`
+and error messages. `dump` prints `list[...]`, `dict{...}` or `ClassName{...}`.
+Only a value that contains itself is marked; one that appears twice side by
+side prints in full both times.
+
+<!-- doctest:run -->
+```gb
+import io;
+
+list<any> l = [1, "a"];
+l.push(l);
+io.println(l);
+io.println(dump(l));
+
+list<int> shared = [1];
+io.println([shared, shared]);
+```
+
+```text
+[1, "a", [...]]
+list[int(1), string("a"), list[...]]
+[[1], [1]]
+```
 
 ## Sharing mutable collections
 

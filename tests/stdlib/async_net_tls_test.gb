@@ -1,0 +1,63 @@
+/**
+ * @title async.net.connectTcp TLS options
+ * @summary `async.net.connectTcp(address, opts)` takes the `tls` and
+ * `timeoutMs` options of `net.connectTcp`. A self-signed HTTPS listener is
+ * the TLS server: a trusted handshake carries a request and its reply, an
+ * untrusted certificate rejects the task with TlsError.
+ */
+import test;
+import http;
+import net;
+import async.net as anet;
+
+func startTlsServer(): any {
+    return http.listen("127.0.0.1:0", func(dict<string, any> req): dict<string, any> {
+        return {"status": 200, "body": "secure"};
+    }, {"tls": {"selfSigned": true}});
+}
+
+class AsyncNetTlsTest extends test.Test {
+    @tag("integration")
+    @test
+    func trustedHandshakeCarriesTraffic(): void {
+        let server = startTlsServer();
+        defer http.close(server);
+        let conn = await anet.connectTcp(http.serverAddr(server), {"timeoutMs": 2000, "tls": {"caCerts": http.serverCert(server)}});
+        await anet.write(conn, "GET / HTTP/1.0\r\nHost: x\r\n\r\n");
+        net.setDeadline(conn, 2000);
+        string reply = "";
+        while (true) {
+            let chunk = await anet.read(conn, 4096) as bytes;
+            if (chunk.isEmpty()) { break; }
+            reply = reply + chunk.toString();
+        }
+        await anet.close(conn);
+        this.assertTrue(reply.startsWith("HTTP/1.0 200"));
+        this.assertTrue(reply.endsWith("secure"));
+    }
+
+    @tag("integration")
+    @test
+    func untrustedCertificateRejectsWithTlsError(): void {
+        let server = startTlsServer();
+        defer http.close(server);
+        string caught = "";
+        try {
+            await anet.connectTcp(http.serverAddr(server), {"tls": true});
+        } catch (TlsError e) {
+            caught = "TlsError";
+        }
+        this.assertEquals("TlsError", caught);
+    }
+
+    @test
+    func badOptionsReject(): void {
+        string message = "";
+        try {
+            await anet.connectTcp("127.0.0.1:1", {"timeoutMs": "soon"});
+        } catch (Error e) {
+            message = e.message;
+        }
+        this.assertTrue(message.contains("timeoutMs must be a non-negative int"));
+    }
+}

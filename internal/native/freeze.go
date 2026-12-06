@@ -11,6 +11,9 @@ func registerFreeze(r *Registry) {
 		if len(args) != 1 {
 			return nil, fmt.Errorf("freeze.shallow expects one argument")
 		}
+		// No caller context here, so a request's freeze also waits out a request copy; freezing is rare.
+		locked := runtime.LockProgramWrite()
+		defer runtime.UnlockProgramWrite(locked)
 		return runtime.ShallowFreeze(args[0]), nil
 	})
 
@@ -18,6 +21,8 @@ func registerFreeze(r *Registry) {
 		if len(args) != 1 {
 			return nil, fmt.Errorf("freeze.deep expects one argument")
 		}
+		locked := runtime.LockProgramWrite()
+		defer runtime.UnlockProgramWrite(locked)
 		return runtime.DeepFreeze(args[0]), nil
 	})
 

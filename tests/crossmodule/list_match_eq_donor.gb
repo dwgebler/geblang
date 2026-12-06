@@ -1,0 +1,41 @@
+module list_match_eq_donor;
+
+export class Money {
+    int cents;
+    string note;
+
+    func Money(int cents, string note) {
+        this.cents = cents;
+        this.note = note;
+    }
+
+    func __eq(any other): bool {
+        return other instanceof Money && other.cents == this.cents;
+    }
+}
+
+export interface Keyed {
+    func id(): int;
+
+    func __eq(any other): bool {
+        return other instanceof Keyed && other.id() == this.id();
+    }
+}
+
+export class Row implements Keyed {
+    int rid;
+    string label;
+
+    func Row(int rid, string label) {
+        this.rid = rid;
+        this.label = label;
+    }
+
+    func id(): int {
+        return this.rid;
+    }
+}
+
+export func remaining(list<any> values, list<any> drop): list<any> {
+    return values.difference(drop);
+}

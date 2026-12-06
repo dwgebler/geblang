@@ -1,0 +1,64 @@
+/**
+ * @title Closing a TLS connection the peer already reset
+ * @summary A TLS close sends a close_notify alert. When the peer has already
+ * reset the connection that write fails, but the connection is released, so
+ * net.close and Socket.close return normally. Other close errors still raise.
+ */
+import test;
+import http;
+import net;
+import sockets;
+
+func tlsServer(): any {
+    return http.listen("127.0.0.1:0", func(dict<string, any> req): dict<string, any> {
+        return {"status": 200, "body": "ok"};
+    }, {"tls": {"selfSigned": true}});
+}
+
+# The server rejects the oversized body and closes with it unread, which resets the connection; writing until a write fails proves the reset arrived.
+func writeUntilReset(any write): string {
+    write("POST / HTTP/1.1\r\nHost: x\r\nContent-Length: 100000000\r\n\r\n");
+    string chunk = "x".repeat(65536);
+    for (i in 0..<2000) {
+        try {
+            write(chunk);
+        } catch (IOError e) {
+            return "reset";
+        }
+    }
+    return "never reset";
+}
+
+class NetTlsResetCloseTest extends test.Test {
+    @tag("integration")
+    @test
+    func netCloseAfterPeerResetIsClean(): void {
+        let server = tlsServer();
+        defer http.close(server);
+        let conn = net.connectTcp(http.serverAddr(server), {"tls": {"verify": false}});
+        this.assertEquals("reset", writeUntilReset(func(string data): void { net.write(conn, data); }));
+        net.close(conn);
+    }
+
+    @tag("integration")
+    @test
+    func socketCloseAfterPeerResetIsClean(): void {
+        let server = tlsServer();
+        defer http.close(server);
+        let parts = net.splitHostPort(http.serverAddr(server));
+        let sock = sockets.dial(parts["host"], (parts["port"] as string).toInt(), {"tls": {"verify": false}});
+        this.assertEquals("reset", writeUntilReset(func(string data): void { sock.write(data); }));
+        sock.close();
+        this.assertTrue(sock.isClosed());
+    }
+
+    @tag("integration")
+    @test
+    func otherCloseErrorsStillRaise(): void {
+        let server = tlsServer();
+        defer http.close(server);
+        let conn = net.connectTcp(http.serverAddr(server), {"tls": {"verify": false}});
+        net.close(conn);
+        this.assertThrows(func(): void { net.close(conn); });
+    }
+}

@@ -1,0 +1,15 @@
+/**
+ * @category Tests
+ * @summary geblang check MUST flag an argument of the wrong type passed through
+ *          a variable typed as the interface.
+ */
+interface Labelled {
+    func label(string n): string {
+        return n;
+    }
+}
+
+class Thing implements Labelled {}
+
+Labelled l = Thing();
+l.label(1);

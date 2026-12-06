@@ -26,16 +26,33 @@ func (vm *VM) paramMismatchMessage(function *FunctionInfo, i int, arg runtime.Va
 	}
 	written := function.ParamTypes[i]
 	declared := vm.paramMessageType(*function, i, vm.expandTypeAliases(written))
+	var boundNames map[string]bool
+	suffixType := declared
 	if bound, changed := runtime.SubstituteTypeBindings(vm.castTypeRef(declared), inherited, vm.castTypeRef); changed {
 		written = bound.String()
 		declared = vm.expandTypeAliases(written)
+		boundNames = runtime.CanonicalBindingNames(inherited)
+		suffixType = declared
+		if canonical, _ := runtime.SubstituteTypeBindings(vm.castTypeRef(vm.canonicalTypeName(vm.expandTypeAliases(function.ParamTypes[i]))), inherited, vm.castTypeRef); canonical != nil {
+			suffixType = canonical.String()
+		}
 	}
-	suffix := vm.collectionMismatchSuffixStr(arg, declared)
+	var suffix string
+	if boundNames != nil {
+		vm.matchCanonical(func() bool {
+			suffix = vm.collectionMismatchSuffixStr(arg, suffixType)
+			return true
+		})
+	} else {
+		suffix = vm.collectionMismatchSuffixStr(arg, suffixType)
+	}
 	gotName := vm.descriptiveRuntimeTypeName(arg)
 	if suffix != "" {
 		gotName = arg.TypeName()
 	}
-	declared, gotName = vm.disambiguateParamTypes(written, declared, gotName, suffix, arg)
+	declared, gotName = vm.disambiguateParamTypes(written, declared, gotName, suffix, arg, boundNames)
+	declared, texts := vm.qualifyBoundMismatch(declared, boundNames, arg, gotName, suffix)
+	gotName, suffix = texts[0], texts[1]
 	name := vm.displayFunctionName(function.Name)
 	if compiledConstructorName(name) {
 		name = name[:strings.IndexByte(name, '.')]

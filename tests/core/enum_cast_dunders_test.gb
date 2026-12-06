@@ -1,0 +1,82 @@
+/**
+ * @title Enum cast dunders
+ * @summary An enum's own or inherited cast dunders drive `as` casts, and
+ *          `__string` drives interpolation and printing, as on a class.
+ *          Operator and comparison dunders do not apply to enums: variants
+ *          keep their built-in equality.
+ */
+import test;
+
+interface Named {
+    func __string(): string {
+        return "named";
+    }
+}
+
+enum Mode {
+    On, Off;
+
+    func __string(): string {
+        return "mode ${this == Mode.On}";
+    }
+
+    func __int(): int {
+        return 7;
+    }
+
+    func __bool(): bool {
+        return false;
+    }
+
+    func __decimal(): decimal {
+        return 2.5;
+    }
+
+    func __eq(any other): bool {
+        return true;
+    }
+}
+
+enum Plain {
+    P;
+}
+
+enum ViaDefault implements Named {
+    V;
+}
+
+class EnumCastDundersTest extends test.Test {
+    @test
+    func castsUseTheDunders(): void {
+        any m = Mode.Off;
+        this.assertEquals("mode true", Mode.On as string);
+        this.assertEquals("mode false", m as string);
+        this.assertEquals(7, Mode.On as int);
+        this.assertEquals(false, Mode.On as bool);
+        this.assertEquals(2.5, Mode.On as decimal);
+        this.assertEquals("named", ViaDefault.V as string);
+    }
+
+    @test
+    func stringDunderRendersInterpolation(): void {
+        this.assertEquals("mode true named", "${Mode.On} ${ViaDefault.V}");
+    }
+
+    @test
+    func enumsWithoutDundersKeepTheDefaults(): void {
+        this.assertEquals("Plain.P", Plain.P as string);
+        this.assertEquals("Plain.P", "${Plain.P}");
+        string message = "";
+        try {
+            any n = Plain.P as int;
+        } catch (TypeError e) {
+            message = e.message;
+        }
+        this.assertEquals("cannot cast Plain to int", message);
+    }
+
+    @test
+    func comparisonDundersDoNotApply(): void {
+        this.assertFalse(Mode.On == Mode.Off);
+    }
+}

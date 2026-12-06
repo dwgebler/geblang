@@ -1,0 +1,31 @@
+module iface_dunder_impl_donor;
+import json;
+import iface_dunder_contract_donor as contract;
+
+export class Impl implements contract.Hooked {
+    list<string> log = [];
+    int v = 3;
+    func Impl() {}
+}
+
+export class ImplSub extends Impl {
+    func ImplSub() { parent(); }
+}
+
+export class ImplIter implements contract.Iter {
+    func ImplIter() {}
+}
+
+export class ImplStep implements contract.Stepper {
+    int n = 0;
+    func ImplStep() {}
+}
+
+export class ImplStamped implements contract.Stamped {
+    string tag = "orig";
+    func ImplStamped() {}
+}
+
+export func encode(any value): string {
+    return json.stringify(value);
+}

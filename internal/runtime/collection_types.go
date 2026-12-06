@@ -933,8 +933,7 @@ func looseInterfaceSupertype(name string, bound []string) *ast.TypeRef {
 func fallbackArgumentTag(arg *ast.TypeRef) string {
 	tag := arg.Name
 	if arg.CanonicalName != "" && arg.Operator == "" && !arg.ListAlias {
-		module, _ := SplitCanonicalTypeName(arg.CanonicalName)
-		tag = IdentityTag(arg.Name, module)
+		tag = IdentityTag(arg.Name, arg.CanonicalName)
 	}
 	if arg.ListAlias {
 		tag = "list"
@@ -947,8 +946,7 @@ func fallbackArgumentTag(arg *ast.TypeRef) string {
 
 func collectionArgumentTag(arg *ast.TypeRef) string {
 	if arg.CanonicalName != "" && arg.Operator == "" && !arg.ListAlias && len(arg.Arguments) == 0 {
-		module, _ := SplitCanonicalTypeName(arg.CanonicalName)
-		tag := IdentityTag(arg.Name, module)
+		tag := IdentityTag(arg.Name, arg.CanonicalName)
 		if arg.Nullable {
 			tag = "?" + tag
 		}

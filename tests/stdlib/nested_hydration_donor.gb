@@ -1,0 +1,31 @@
+module nested_hydration_donor;
+import json;
+import nested_hydration_leaf as parts;
+
+export enum Tone: string {
+    Warm = "warm",
+    Cold = "cold"
+}
+
+export class Tag {
+    string label = "";
+}
+
+export class Price {
+    decimal amount = 0;
+    list<decimal> history = [];
+}
+
+export class Crate<T> {
+    ?T item = null;
+}
+
+export class Store {
+    dict<string, list<parts.Part>> bins = {};
+    dict<string, dict<string, Tone>> tones = {};
+    list<list<parts.Part>> grid = [];
+}
+
+export func parse(string text, any target): any {
+    return json.parseAs(text, target);
+}

@@ -1,0 +1,143 @@
+/**
+ * @title Enum variants as dict keys and set members
+ * @summary Enum variants hash and compare by enum, case and payload, so sets
+ * deduplicate them and dict lookups find them from any equal variant.
+ */
+import test;
+
+enum Role {
+    Admin,
+    User,
+    Guest
+}
+
+enum Shape {
+    Circle(int),
+    Rect(int, int),
+    Pair(string, string),
+    Tags(list<string>),
+    Nested(Role)
+}
+
+enum Level: int {
+    Low = 1,
+    High = 2
+}
+
+enum Other {
+    Admin,
+    User
+}
+
+func admin(): Role {
+    return Role.Admin;
+}
+
+class EnumValueHashingTest extends test.Test {
+    @test
+    func setDeduplicatesVariants(): void {
+        let roles = [Role.Admin, Role.Admin, Role.User] as set;
+        this.assertEquals(2, roles.length());
+        this.assertTrue(roles.contains(Role.Admin));
+        this.assertTrue(roles.contains(admin()));
+        this.assertFalse(roles.contains(Role.Guest));
+        set<Role> literal = {Role.User, Role.User, Role.Guest};
+        this.assertEquals(2, literal.length());
+    }
+
+    @test
+    func setMutationAndAlgebra(): void {
+        set<Role> roles = {};
+        roles.add(Role.Admin).add(admin()).add(Role.User);
+        this.assertEquals(2, roles.length());
+        roles.remove(admin());
+        this.assertEquals({Role.User}, roles);
+        let a = {Role.Admin, Role.User};
+        let b = {Role.User, Role.Guest};
+        this.assertEquals({Role.Admin, Role.User, Role.Guest}, a.union(b));
+        this.assertEquals({Role.User}, a.intersection(b));
+        this.assertEquals({Role.Admin}, a.difference(b));
+        this.assertEquals({Role.Admin, Role.Guest}, a.symmetricDifference(b));
+        this.assertTrue({Role.User}.isSubsetOf(a));
+        this.assertTrue(a == {admin(), Role.User});
+    }
+
+    @test
+    func dictKeysByVariant(): void {
+        dict<Role, int> counts = {};
+        counts[Role.Admin] = 1;
+        counts[Role.Admin] = 2;
+        counts[Role.User] = 3;
+        this.assertEquals(2, counts.length());
+        this.assertEquals(2, counts[admin()]);
+        this.assertTrue(counts.hasKey(admin()));
+        this.assertEquals([Role.Admin, Role.User], counts.keys());
+        counts.remove(admin());
+        this.assertFalse(counts.hasKey(Role.Admin));
+        this.assertEquals({Role.User: 3}, counts);
+    }
+
+    @test
+    func payloadVariantsKeyByPayload(): void {
+        let shapes = [Shape.Circle(1), Shape.Circle(1), Shape.Circle(2), Shape.Rect(1, 2), Shape.Rect(1, 2)] as set;
+        this.assertEquals(3, shapes.length());
+        this.assertTrue(shapes.contains(Shape.Rect(1, 2)));
+        this.assertFalse(shapes.contains(Shape.Rect(2, 1)));
+        let pairs = {Shape.Pair("a,sb", "c"), Shape.Pair("a", "b,sc"), Shape.Pair("a", "b,sc")};
+        this.assertEquals(2, pairs.length());
+        let tags = {Shape.Tags(["a", "b"]), Shape.Tags(["a", "b"]), Shape.Tags(["b"])};
+        this.assertEquals(2, tags.length());
+        this.assertTrue(tags.contains(Shape.Tags(["a", "b"])));
+        dict<Shape, string> names = {};
+        names[Shape.Nested(Role.Admin)] = "admin";
+        names[Shape.Nested(admin())] = "again";
+        this.assertEquals(1, names.length());
+        this.assertEquals("again", names[Shape.Nested(Role.Admin)]);
+    }
+
+    @test
+    func distinctEnumsWithSharedCaseNamesStayApart(): void {
+        let mixed = {Role.Admin, Other.Admin, Role.Admin};
+        this.assertEquals(2, mixed.length());
+        this.assertFalse(Role.Admin == Other.Admin);
+        this.assertEquals(1, [Role.Admin].difference([Other.Admin]).length());
+    }
+
+    @test
+    func backedVariantsKeyByVariant(): void {
+        let levels = [Level.Low, Level.from(1), Level.High] as set;
+        this.assertEquals(2, levels.length());
+        this.assertTrue(levels.contains(Level.tryFrom(2)));
+        this.assertFalse(levels.contains(1));
+    }
+
+    @test
+    func listHelpersUseVariantEquality(): void {
+        let roles = [Role.Admin, Role.User, Role.Admin, Role.Guest];
+        this.assertTrue(roles.contains(admin()));
+        this.assertEquals(1, roles.indexOf(Role.User));
+        this.assertEquals([Role.Admin, Role.User, Role.Guest], roles.unique());
+        this.assertEquals({Role.Admin: 2, Role.User: 1, Role.Guest: 1}, roles.frequencies());
+        this.assertEquals(Role.Admin, roles.mode());
+        this.assertEquals([Role.User, Role.Guest], roles.difference([admin()]));
+        this.assertEquals([Role.Admin, Role.Admin], roles.intersection([admin()]));
+        let grouped = roles.groupBy(func(Role r): Role { return r; });
+        this.assertEquals(3, grouped.length());
+        this.assertEquals(2, grouped[Role.Admin].length());
+        let copy = [Role.Admin, Role.User];
+        copy.remove(admin());
+        this.assertEquals([Role.User], copy);
+    }
+
+    @test
+    func copiesKeepKeys(): void {
+        let roles = {Role.Admin, Role.User};
+        let copy = roles.deepCopy();
+        this.assertTrue(copy.contains(Role.Admin));
+        dict<Shape, int> d = {Shape.Circle(1): 1};
+        let dcopy = d.deepCopy();
+        this.assertEquals(1, dcopy[Shape.Circle(1)]);
+        copy.add(Role.Admin);
+        this.assertEquals(2, copy.length());
+    }
+}

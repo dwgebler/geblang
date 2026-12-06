@@ -660,6 +660,15 @@
         ],
         "description": "Class destructor; runs at program exit or on `del x` (end-of-lifetime hook, NOT tied to `with`)"
     },
+    "__clone hook": {
+        "prefix": "clonehook",
+        "body": [
+            "func __clone(${1:ClassName} original): void {",
+            "\t$0",
+            "}"
+        ],
+        "description": "Post-copy hook run on each copied object by clone.deep / deepCopy(); this is the copy"
+    },
     "del statement": {
         "prefix": "del",
         "body": [

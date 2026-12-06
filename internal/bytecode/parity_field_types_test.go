@@ -59,7 +59,7 @@ io.println("${typeof(s.total)} ${typeof(s.rate)} ${s.count}");
 		"cannot assign list to list<int> field Sub.ids (element at index 1 is string)\n" +
 		"cannot assign int to float field Sub.rate\n" +
 		"cannot assign string to int field Sub.count\n" +
-		"cannot assign string to T field Box.value\n" +
+		"cannot assign string to T (int) field Box.value\n" +
 		"cannot assign string to int field Sub.count\n" +
 		"cannot assign string to int field Plain.age\n" +
 		"decimal float 2\n"
@@ -162,8 +162,8 @@ io.println("${typeof(p.amount)} ${typeof(p.rate)} ${typeof(p.qty)} ${typeof(p.we
 	want := "decimal 1 float -2.0 float\n" +
 		"cannot assign decimal to int | string field Wallet.tag\n" +
 		"cannot assign string to int field Counters.count\n" +
-		"cannot assign string to T field Shadow.item\n" +
-		"cannot assign int to T field Pass.item\n" +
+		"cannot assign string to T (int) field Shadow.item\n" +
+		"cannot assign int to T (float) field Pass.item\n" +
 		"cannot assign decimal to int field Priced.qty\n" +
 		"decimal float int float\n"
 	if ev != want {

@@ -1,0 +1,29 @@
+module same_named_keys_twin_donor;
+
+@immutable
+export class Point {
+    int x;
+
+    func Point(int x) {
+        this.x = x;
+    }
+}
+
+export class Box {
+    int v;
+
+    func Box(int v) {
+        this.v = v;
+    }
+}
+
+export class Oops extends Error {
+    func Oops(string m) {
+        parent(m);
+    }
+}
+
+export enum Role {
+    Admin,
+    User
+}

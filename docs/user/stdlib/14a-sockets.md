@@ -25,7 +25,7 @@ client.close();
 
 | `opts` key | Type | Description |
 |------------|------|-------------|
-| `tls` | `bool` | Wrap the connection with TLS (uses the system trust store). |
+| `tls` | `bool` or `dict` | Wrap the connection with TLS. `true` uses the system trust store; a dict takes `verify`, `caCerts`, `caCertsOnly`, `clientCert`, `clientKey` (as the HTTP client's `tls` option) and `serverName` (the name to verify and send as SNI). |
 | `timeoutMs` | `int` | Bound the connect step. |
 
 Returns a `Socket` with:
@@ -112,7 +112,19 @@ conn.close();
 ```
 
 The TLS dial uses Go's standard library trust store. Pass `host`
-matching the certificate (SNI is set from the host argument).
+matching the certificate (SNI is set from the host argument), or set
+`serverName` in a `tls` dict when dialling by IP. A certificate that fails
+verification raises `TlsError`.
+
+Closing a TLS connection sends the peer a close_notify alert. If the peer
+has already reset the connection, that send fails but the connection is
+still released, so `close()` returns normally. Other close errors raise.
+
+```gb
+let conn = sockets.dial("10.0.0.5", 61614, {
+    "tls": {"caCerts": io.readText("/etc/ssl/broker-ca.pem"), "serverName": "broker.internal"},
+});
+```
 
 ## When to use sockets vs net
 

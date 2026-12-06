@@ -1,0 +1,58 @@
+module generic_args_owner_donor;
+
+from generic_args_home_donor import Q;
+
+export class Holder<T> {
+    T item;
+
+    func Holder(T item) {
+        this.item = item;
+    }
+
+    func put(T x): void {
+        this.item = x;
+    }
+
+    func echo<U>(U x): U {
+        return x;
+    }
+
+    static func make<U>(U x): Holder<U> {
+        return Holder<U>(x);
+    }
+}
+
+export class Many<T> {
+    list<T> items = [];
+
+    func Many() {
+    }
+
+    func addAll(list<T> xs): void {
+        for (T x in xs) {
+            this.items.push(x);
+        }
+    }
+}
+
+export class Sub<T> extends Holder<T> {
+    func Sub(T item) {
+        parent(item);
+    }
+}
+
+export func ident<T>(T x): T {
+    return x;
+}
+
+export func firstOf<T>(list<any> xs): T {
+    return xs[0];
+}
+
+export func box<T>(T x): Holder<T> {
+    return Holder<T>(x);
+}
+
+export func ownQ(): Holder<Q> {
+    return Holder<Q>(Q(5));
+}

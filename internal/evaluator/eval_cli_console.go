@@ -174,7 +174,7 @@ func validateValueAgainstSchema(value runtime.Value, schema runtime.Dict, path s
 				*errors = append(*errors, runtime.String{Value: path + "." + key.Value + ": property schema must be dict"})
 				return true
 			}
-			propertyValue, exists := object.GetEntry(dictKey(key))
+			propertyValue, exists := object.GetEntry(native.DictKey(key))
 			if !exists {
 				if required[key.Value] {
 					*errors = append(*errors, runtime.String{Value: path + "." + key.Value + ": required field is missing"})
@@ -419,7 +419,7 @@ func dotenvParseText(text, path string) (runtime.Value, error) {
 		}
 		value := dotenvParseValue(line[eqIdx+1:])
 		kv := runtime.String{Value: key}
-		entries[dictKey(kv)] = runtime.DictEntry{Key: kv, Value: runtime.String{Value: value}}
+		entries[native.DictKey(kv)] = runtime.DictEntry{Key: kv, Value: runtime.String{Value: value}}
 	}
 	return runtime.DictFromEntries(entries, nil), nil
 }

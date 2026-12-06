@@ -81,14 +81,14 @@ func (vm *VM) typeAliasEntry(name string) typeAliasEntry {
 
 // expandTypeAliases rewrites exported alias references in a type string to their targets.
 func (vm *VM) expandTypeAliases(typ string) string {
-	if !vm.mayNameTypeAlias(typ) {
+	if vm.canonicalNames || !vm.mayNameTypeAlias(typ) {
 		return typ
 	}
 	return vm.typeAliasEntry(typ).expanded
 }
 
 func (vm *VM) aliasedTypeSpec(spec vmTypeSpec) (vmTypeSpec, bool) {
-	if spec.kind != vmTypeOther || !vm.mayNameTypeAlias(spec.raw) {
+	if spec.kind != vmTypeOther || vm.canonicalNames || !vm.mayNameTypeAlias(spec.raw) {
 		return spec, false
 	}
 	entry := vm.typeAliasEntry(spec.raw)
@@ -263,6 +263,9 @@ func (c *Compiler) resolvedDeclarationType(typ *ast.TypeRef) *ast.TypeRef {
 
 // canonicalTypeName resolves each nominal leaf in the current import scope.
 func (vm *VM) canonicalTypeName(name string) string {
+	if vm.canonicalNames {
+		return name
+	}
 	key := typeAliasKey{mod: vm.curMod, name: name}
 	if value, ok := vm.canonicalTypeCache[key]; ok {
 		return value
@@ -286,7 +289,7 @@ func (vm *VM) canonicalNominalName(name string) string {
 }
 
 func (vm *VM) canonicalNominalNameAt(name string, depth int) string {
-	if depth > 16 {
+	if depth > 16 || vm.canonicalNames {
 		return name
 	}
 	scope := vm.importScopeChunk()

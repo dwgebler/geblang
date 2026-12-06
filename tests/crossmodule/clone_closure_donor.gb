@@ -1,0 +1,21 @@
+module clone_closure_donor;
+
+int count = 0;
+
+export func total(): int {
+    return count;
+}
+
+export func makeCounter(): callable {
+    list<int> seen = [];
+    return func(): list<int> {
+        count = count + 1;
+        seen.push(count);
+        return seen;
+    };
+}
+
+export func bump(): int {
+    count = count + 1;
+    return count;
+}

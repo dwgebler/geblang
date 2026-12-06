@@ -284,7 +284,7 @@ class FieldTypeEnforcementTest extends test.Test {
     func genericFieldUsesBoundType(): void {
         let box = Box<int>(1);
         this.expectTypeError(func(): void { box.replace("one"); },
-            "cannot assign string to T field Box.value");
+            "cannot assign string to T (int) field Box.value");
         box.replace(2);
         this.assertEquals(2, box.value);
     }
@@ -339,14 +339,14 @@ class FieldTypeEnforcementTest extends test.Test {
         let shadow = Shadow<string>();
         shadow.setItem(5);
         this.expectTypeError(func(): void { shadow.setItem("s"); },
-            "cannot assign string to T field Shadow.item");
+            "cannot assign string to T (int) field Shadow.item");
         shadow.setExtra("s");
         this.expectTypeError(func(): void { shadow.setExtra(5); },
-            "cannot assign int to T field Shadow.extra");
+            "cannot assign int to T (string) field Shadow.extra");
         let pass = Pass<float>();
         pass.setItem(1.5f);
         this.expectTypeError(func(): void { pass.setItem(1); },
-            "cannot assign int to T field Pass.item");
+            "cannot assign int to T (float) field Pass.item");
     }
 
     @test
@@ -354,7 +354,7 @@ class FieldTypeEnforcementTest extends test.Test {
         let remote = RemoteHolder();
         remote.setItem("s");
         this.expectTypeError(func(): void { remote.setItem(5); },
-            "cannot assign int to T field RemoteHolder.item");
+            "cannot assign int to T (string) field RemoteHolder.item");
     }
 
     @test

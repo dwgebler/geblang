@@ -1,0 +1,31 @@
+module enum_value_hashing_donor;
+
+export enum Role {
+    Admin,
+    User
+}
+
+export enum Shape {
+    Circle(int),
+    Rect(int, int)
+}
+
+export func admin(): Role {
+    return Role.Admin;
+}
+
+export func roles(): set<Role> {
+    return {Role.Admin, Role.User, Role.Admin};
+}
+
+export func counts(): dict<Role, int> {
+    return {Role.Admin: 1, Role.User: 2};
+}
+
+export func has(set<Role> roles, Role role): bool {
+    return roles.contains(role);
+}
+
+export func lookup(dict<Shape, string> names, Shape shape): ?string {
+    return names.get(shape);
+}

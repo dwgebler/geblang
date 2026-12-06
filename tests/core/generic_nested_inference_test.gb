@@ -1,0 +1,166 @@
+/**
+ * @title Nested generic types match inferred type parameters
+ * @summary A type parameter nested inside a generic return, parameter,
+ * yield or field type (`Holder<list<T>>`) matches the bound value at any
+ * depth when the parameter is inferred, in functions, methods, static
+ * methods and constructors; explicit type arguments still enforce the
+ * written type and a different shape is still rejected.
+ */
+import test;
+
+class Q {
+    int v;
+
+    func Q(int v) {
+        this.v = v;
+    }
+}
+
+class R {
+    int v;
+
+    func R(int v) {
+        this.v = v;
+    }
+}
+
+interface Source<T> {
+    func get(): T;
+}
+
+class QSource implements Source<list<Q>> {
+    func get(): list<Q> {
+        return [Q(1)];
+    }
+}
+
+class Holder<T> {
+    T item;
+
+    func Holder(T item) {
+        this.item = item;
+    }
+
+    func wrap<U>(U x): Holder<list<U>> {
+        return Holder<list<U>>([x]);
+    }
+
+    static func swrap<U>(U x): Holder<list<U>> {
+        return Holder<list<U>>([x]);
+    }
+}
+
+class Box<T> {
+    T seed;
+    Holder<list<T>> held;
+
+    func Box(T seed, Holder<list<T>> held) {
+        this.seed = seed;
+        this.held = held;
+    }
+
+    func wrap(T x): Holder<list<T>> {
+        return Holder<list<T>>([x]);
+    }
+
+    func replace(Holder<list<T>> held): void {
+        this.held = held;
+    }
+}
+
+class SubBox<T> extends Box<T> {
+    func SubBox(T seed, Holder<list<T>> held) {
+        parent(seed, held);
+    }
+}
+
+func wrapList<T>(T x): Holder<list<T>> {
+    return Holder<list<T>>([x]);
+}
+
+func deep<T>(T x): list<Holder<dict<string, list<T>>>> {
+    return [Holder<dict<string, list<T>>>({"a": [x]})];
+}
+
+func takes<T>(T x, Holder<list<T>> held): int {
+    return held.item.length();
+}
+
+func takesHolder<T>(T x, Holder<T> held): int {
+    return 1;
+}
+
+func fromSource<T>(T x, Source<list<T>> source): int {
+    return source.get().length();
+}
+
+func gen<T>(T x): generator<Holder<list<T>>> {
+    yield Holder<list<T>>([x]);
+}
+
+func wrongShape<T>(T x): Holder<list<T>> {
+    any wrong = Holder<set<T>>({x});
+    return wrong;
+}
+
+func wrongKey<T>(T x): Holder<dict<string, T>> {
+    any wrong = Holder<dict<int, T>>({1: x});
+    return wrong;
+}
+
+class GenericNestedInferenceTest extends test.Test {
+    func message(any action): string {
+        try {
+            action();
+        } catch (TypeError e) {
+            return e.message;
+        }
+        return "accepted";
+    }
+
+    @test
+    func inferredNestedReturns(): void {
+        this.assertEquals(1, wrapList(Q(1)).item.length());
+        this.assertEquals(1, deep(Q(1))[0].item["a"].length());
+        this.assertEquals(1, Holder<int>(1).wrap(Q(1)).item.length());
+        this.assertEquals(1, Holder.swrap(Q(1)).item.length());
+    }
+
+    @test
+    func inferredNestedParameters(): void {
+        this.assertEquals(1, takes(Q(1), Holder<list<Q>>([Q(2)])));
+        this.assertEquals(1, takesHolder(Q(1), Holder<Q>(Q(2))));
+        this.assertEquals(1, fromSource(Q(1), QSource()));
+    }
+
+    @test
+    func inferredNestedYields(): void {
+        int count = 0;
+        for (any held in gen(Q(1))) {
+            count = count + held.item.length();
+        }
+        this.assertEquals(1, count);
+    }
+
+    @test
+    func nestedFieldsAndMethods(): void {
+        any box = Box(Q(1), Holder<list<Q>>([Q(2)]));
+        this.assertEquals(1, box.wrap(Q(3)).item.length());
+        box.replace(Holder<list<Q>>([Q(4), Q(5)]));
+        this.assertEquals(2, box.held.item.length());
+        any sub = SubBox(Q(1), Holder<list<Q>>([Q(2)]));
+        this.assertEquals(1, sub.wrap(Q(3)).item.length());
+        any explicit = Box<Q>(Q(1), Holder<list<Q>>([Q(2)]));
+        this.assertEquals(1, explicit.wrap(Q(3)).item.length());
+    }
+
+    @test
+    func mismatchesStillReject(): void {
+        any held = Holder<list<R>>([R(2)]);
+        any wrongSet = Holder<set<Q>>({Q(2)});
+        this.assertEquals("wrongShape expects Holder<list<T>> return, got Holder<set<Q>>", this.message(func(): void { wrongShape(Q(1)); }));
+        this.assertEquals("wrongKey expects Holder<dict<string, T>> return, got Holder<dict<int, Q>>", this.message(func(): void { wrongKey(Q(1)); }));
+        this.assertEquals("takes expects Holder<list<Q>> for parameter 'held', got Holder<list<R>>", this.message(func(): void { takes<Q>(Q(1), held); }));
+        this.assertEquals("takes expects Holder<list<T>> for parameter 'held', got Holder<set<Q>>", this.message(func(): void { takes(Q(1), wrongSet); }));
+    }
+}

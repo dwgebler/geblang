@@ -1,0 +1,181 @@
+/**
+ * @title parseAs hydrates classes and enums at any depth
+ * @summary A field's declared type drives hydration all the way down:
+ * classes and enums nested in lists of lists, dicts of lists, dicts of dicts,
+ * nullable positions and generic classes come back typed after a round trip
+ * through json, yaml and xml, with names resolved in the declaring module.
+ */
+import test;
+import json;
+import yaml;
+import xml;
+import reflect;
+import nested_hydration_donor as donor;
+import nested_hydration_leaf;
+from nested_hydration_donor import Tag;
+
+enum Color {
+    Red,
+    Green
+}
+
+class Leaf {
+    string name = "";
+    int n = 0;
+}
+
+class Box<T> {
+    ?T item = null;
+}
+
+class Grid {
+    dict<string, list<Leaf>> byKey = {};
+    dict<string, dict<string, Leaf>> nested = {};
+    dict<string, list<Color>> colors = {};
+    dict<string, ?Leaf> maybe = {};
+    Box<Leaf> box = Box<Leaf>();
+    Box<Color> colorBox = Box<Color>();
+    Box<donor.Tag> tagBox = Box<donor.Tag>();
+    Box<Tag> importedBox = Box<Tag>();
+    donor.Crate<Leaf> crate = donor.Crate<Leaf>();
+    dict<string, list<Tag>> tags = {};
+    dict<string, list<donor.Tone>> tones = {};
+}
+
+class Matrix {
+    list<list<Leaf>> rows = [];
+    list<list<Color>> colors = [];
+    list<?Leaf> holes = [];
+    list<dict<string, Leaf>> maps = [];
+}
+
+class SubGrid extends donor.Store {
+    dict<string, list<Leaf>> own = {};
+}
+
+func leaf(string name, int n): Leaf {
+    let l = Leaf();
+    l.name = name;
+    l.n = n;
+    return l;
+}
+
+func sampleGrid(): Grid {
+    let g = Grid();
+    g.byKey = {"a": [leaf("x", 1), leaf("y", 2)]};
+    dict<string, Leaf> inner = {"k": leaf("z", 3)};
+    g.nested = {"o": inner};
+    g.colors = {"c": [Color.Green, Color.Red]};
+    g.maybe = {"none": null, "some": leaf("m", 4)};
+    g.box.item = leaf("b", 5);
+    g.colorBox.item = Color.Green;
+    let t = donor.Tag();
+    t.label = "t";
+    g.tagBox.item = t;
+    g.importedBox.item = t;
+    g.crate.item = leaf("c", 6);
+    g.tags = {"l": [t]};
+    g.tones = {"w": [donor.Tone.Cold]};
+    return g;
+}
+
+func describeGrid(Grid g): string {
+    return "${reflect.className(g.byKey["a"][1])} ${g.byKey["a"][1].n} "
+        + "${reflect.className(g.nested["o"]["k"])} ${g.nested["o"]["k"].name} "
+        + "${g.colors["c"]} ${g.maybe["none"]} ${reflect.className(g.maybe["some"])} "
+        + "${reflect.className(g.box.item)} ${g.colorBox.item} ${reflect.className(g.tagBox.item)} ${reflect.className(g.importedBox.item)} "
+        + "${reflect.className(g.crate.item)} ${reflect.className(g.tags["l"][0])} ${g.tones["w"]}";
+}
+
+const GRID_WANT = "Leaf 2 Leaf z [Color.Green, Color.Red] null Leaf Leaf Color.Green Tag Tag Leaf Tag [Tone.Cold]";
+
+func sampleMatrix(): Matrix {
+    let m = Matrix();
+    m.rows = [[leaf("a", 1)], [leaf("b", 2), leaf("c", 3)]];
+    m.colors = [[Color.Red], [Color.Green]];
+    m.holes = [null, leaf("h", 7)];
+    dict<string, Leaf> row = {"k": leaf("d", 4)};
+    m.maps = [row];
+    return m;
+}
+
+func describeMatrix(Matrix m): string {
+    return "${reflect.className(m.rows[1][1])} ${m.rows[1][1].n} ${m.colors} ${m.holes[0]} " + "${reflect.className(m.holes[1])} ${reflect.className(m.maps[0]["k"])}";
+}
+
+const MATRIX_WANT = "Leaf 3 [[Color.Red], [Color.Green]] null Leaf Leaf";
+
+class NestedHydrationTest extends test.Test {
+    @test
+    func jsonDictsAndGenericsAtDepth(): void {
+        this.assertEquals(GRID_WANT, describeGrid(json.parseAs(json.stringify(sampleGrid()), Grid)));
+    }
+
+    @test
+    func yamlDictsAndGenericsAtDepth(): void {
+        this.assertEquals(GRID_WANT, describeGrid(yaml.parseAs(yaml.stringify(sampleGrid()), Grid)));
+    }
+
+    @test
+    func xmlDictsAndGenericsAtDepth(): void {
+        this.assertEquals(GRID_WANT, describeGrid(xml.parseAs(xml.stringify(sampleGrid()), Grid)));
+    }
+
+    @test
+    func jsonListsOfListsAtDepth(): void {
+        this.assertEquals(
+            MATRIX_WANT,
+            describeMatrix(json.parseAs(json.stringify(sampleMatrix()), Matrix))
+        );
+    }
+
+    @test
+    func yamlListsOfListsAtDepth(): void {
+        this.assertEquals(
+            MATRIX_WANT,
+            describeMatrix(yaml.parseAs(yaml.stringify(sampleMatrix()), Matrix))
+        );
+    }
+
+    @test
+    func crossModuleFieldsResolveInDeclaringModule(): void {
+        let text = "{\"bins\":{\"b\":[{\"v\":9}]},\"grid\":[[{\"v\":1}]],\"own\":{\"o\":[{\"n\":2}]}}";
+        let s = json.parseAs(text, SubGrid);
+        this.assertEquals(
+            "Part 9 Part Leaf",
+            "${reflect.className(s.bins["b"][0])} ${s.bins["b"][0].v} ${reflect.className(s.grid[0][0])} ${reflect.className(s.own["o"][0])}"
+        );
+        let viaDonor = donor.parse(text, SubGrid);
+        this.assertTrue(viaDonor.bins["b"][0] instanceof nested_hydration_leaf.Part);
+        this.assertTrue(viaDonor.own["o"][0] instanceof Leaf);
+        let store = json.parseAs(
+            "{\"tones\":{\"x\":{\"y\":\"warm\"}},\"grid\":[[{\"v\":3}]]}",
+            donor.Store
+        );
+        this.assertEquals("Tone.Warm 3", "${store.tones["x"]["y"]} ${store.grid[0][0].v}");
+    }
+
+    @test
+    func invalidEnumAtDepthNamesTheField(): void {
+        let message = "";
+        try {
+            json.parseAs("{\"colors\":[[\"Blue\"]]}", Matrix);
+        } catch (Error e) {
+            message = e.message;
+        }
+        this.assertEquals(
+            "deserialize Matrix: field \"colors\": Color has no case for \"Blue\"",
+            message
+        );
+    }
+
+    @test
+    func shapeMismatchAtDepthStaysTypeError(): void {
+        try {
+            json.parseAs("{\"rows\":[[\"oops\"]]}", Matrix);
+            this.fail("expected TypeError");
+        } catch (TypeError e) {
+            this.assertTrue(e.message.contains("Matrix.rows"));
+        }
+    }
+}

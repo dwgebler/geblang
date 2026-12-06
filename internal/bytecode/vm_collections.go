@@ -569,7 +569,7 @@ func (vm *VM) listHigherOrderMethod(instruction Instruction, list *runtime.List,
 			return nil, true, fmt.Errorf("list.search expects one argument")
 		}
 		matches := []runtime.Value{}
-		if runtime.IsCallableValue(args[0]) {
+		if vm.isCallableValue(args[0]) {
 			for i, el := range list.Elements {
 				keep, err := vm.callCallable(args[0], []runtime.Value{el})
 				if err != nil {
@@ -717,9 +717,14 @@ func (vm *VM) listHigherOrderMethod(instruction Instruction, list *runtime.List,
 		if list.Frozen {
 			return nil, true, vmTypedError{class: "ImmutableError", message: "cannot modify frozen list"}
 		}
-		if sortErr := vm.sortElements(list.Elements, args); sortErr != nil {
+		// Sorted apart because comparisons may run user code, which must not run under the program-state lock.
+		sorted := append([]runtime.Value(nil), list.Elements...)
+		if sortErr := vm.sortElements(sorted, args); sortErr != nil {
 			return nil, true, sortErr
 		}
+		locked := vm.lockProgramWrite()
+		copy(list.Elements, sorted)
+		runtime.UnlockProgramWrite(locked)
 		return list, true, nil
 	case "reversed":
 		if len(args) != 0 {
@@ -737,9 +742,11 @@ func (vm *VM) listHigherOrderMethod(instruction Instruction, list *runtime.List,
 		if list.Frozen {
 			return nil, true, vmTypedError{class: "ImmutableError", message: "cannot modify frozen list"}
 		}
+		locked := vm.lockProgramWrite()
 		for i, j := 0, len(list.Elements)-1; i < j; i, j = i+1, j-1 {
 			list.Elements[i], list.Elements[j] = list.Elements[j], list.Elements[i]
 		}
+		runtime.UnlockProgramWrite(locked)
 		return list, true, nil
 	case "prepend", "unshift":
 		if len(args) != 1 {
@@ -751,9 +758,11 @@ func (vm *VM) listHigherOrderMethod(instruction Instruction, list *runtime.List,
 		if len(runtime.CollectionElementTypes(list)) > 0 && !collectionWriteMatches(list, 0, args[0]) {
 			return nil, true, vmTypedError{class: "TypeError", message: fmt.Sprintf("cannot %s %s to list<%s>", name, runtime.ElementValueName(args[0], runtime.CollectionElementTypes(list)[0]), runtime.ElementTagFor(args[0], runtime.CollectionElementTypes(list)[0]))}
 		}
+		locked := vm.lockProgramWrite()
 		list.Elements = append(list.Elements, nil)
 		copy(list.Elements[1:], list.Elements)
 		list.Elements[0] = args[0]
+		runtime.UnlockProgramWrite(locked)
 		return list, true, nil
 	case "remove":
 		if len(args) != 1 {
@@ -768,7 +777,9 @@ func (vm *VM) listHigherOrderMethod(instruction Instruction, list *runtime.List,
 				return nil, true, err
 			}
 			if eq {
+				locked := vm.lockProgramWrite()
 				list.Elements = append(list.Elements[:i], list.Elements[i+1:]...)
+				runtime.UnlockProgramWrite(locked)
 				break
 			}
 		}
@@ -831,21 +842,13 @@ func (vm *VM) listHigherOrderMethod(instruction Instruction, list *runtime.List,
 		if len(args) != 1 {
 			return nil, true, fmt.Errorf("list.groupBy expects one argument (function)")
 		}
-		entries := map[string]runtime.DictEntry{}
-		for _, el := range list.Elements {
-			key, err := vm.callCallable(args[0], []runtime.Value{el})
-			if err != nil {
-				return nil, true, err
-			}
-			dk := native.DictKey(key)
-			existing, ok := entries[dk]
-			if !ok {
-				existing = runtime.DictEntry{Key: key, Value: &runtime.List{}}
-			}
-			existing.Value = &runtime.List{Elements: append(existing.Value.(*runtime.List).Elements, el)}
-			entries[dk] = existing
+		groups, err := native.GroupBy(list.Elements, func(el runtime.Value) (runtime.Value, error) {
+			return vm.callCallable(args[0], []runtime.Value{el})
+		})
+		if err != nil {
+			return nil, true, err
 		}
-		return runtime.DictFromEntries(entries, nil), true, nil
+		return groups, true, nil
 	case "chunk":
 		if len(args) != 1 {
 			return nil, true, fmt.Errorf("list.chunk expects one argument (size)")
@@ -1282,9 +1285,11 @@ func (vm *VM) listHigherOrderMethod(instruction Instruction, list *runtime.List,
 		if sortErr != nil {
 			return nil, true, sortErr
 		}
+		locked := vm.lockProgramWrite()
 		for i, p := range pairs {
 			list.Elements[i] = p.el
 		}
+		runtime.UnlockProgramWrite(locked)
 		return list, true, nil
 	case "topBy":
 		if len(args) != 2 {
@@ -1465,147 +1470,60 @@ func (vm *VM) listHigherOrderMethod(instruction Instruction, list *runtime.List,
 		if len(args) != 0 {
 			return nil, true, fmt.Errorf("list.frequencies expects no arguments")
 		}
-		type countEntry struct {
-			value runtime.Value
-			count int
+		counts, err := vm.listMatcher().Frequencies(list.Elements)
+		if err != nil {
+			return nil, true, err
 		}
-		seen := map[string]int{}
-		var counts []countEntry
-		for _, el := range list.Elements {
-			k := native.MatchKey(el)
-			if idx, ok2 := seen[k]; ok2 {
-				counts[idx].count++
-			} else {
-				seen[k] = len(counts)
-				counts = append(counts, countEntry{el, 1})
-			}
-		}
-		entries := map[string]runtime.DictEntry{}
-		for _, c := range counts {
-			entries[native.DictKey(c.value)] = runtime.DictEntry{Key: c.value, Value: runtime.NewInt64(int64(c.count))}
-		}
-		return runtime.DictFromEntries(entries, nil), true, nil
+		return counts, true, nil
 	case "mode":
 		if len(args) != 0 {
 			return nil, true, fmt.Errorf("list.mode expects no arguments")
 		}
-		if len(list.Elements) == 0 {
-			return runtime.Null{}, true, nil
+		mode, err := vm.listMatcher().Mode(list.Elements)
+		if err != nil {
+			return nil, true, err
 		}
-		type countEntry struct {
-			value runtime.Value
-			count int
-		}
-		seen := map[string]int{}
-		var counts []countEntry
-		for _, el := range list.Elements {
-			k := native.MatchKey(el)
-			if idx, ok2 := seen[k]; ok2 {
-				counts[idx].count++
-			} else {
-				seen[k] = len(counts)
-				counts = append(counts, countEntry{el, 1})
-			}
-		}
-		best := counts[0]
-		for _, c := range counts[1:] {
-			if c.count > best.count {
-				best = c
-			}
-		}
-		return best.value, true, nil
-	case "difference":
+		return mode, true, nil
+	case "difference", "intersection":
 		if len(args) != 1 {
-			return nil, true, fmt.Errorf("list.difference expects one argument (list)")
+			return nil, true, fmt.Errorf("list.%s expects one argument (list)", name)
 		}
 		other, ok := args[0].(*runtime.List)
 		if !ok {
-			return nil, true, fmt.Errorf("list.difference: second argument must be a list")
+			return nil, true, fmt.Errorf("list.%s: second argument must be a list", name)
 		}
-		exclude := map[string]bool{}
-		for _, el := range other.Elements {
-			exclude[native.MatchKey(el)] = true
-		}
-		var result []runtime.Value
-		for _, el := range list.Elements {
-			if !exclude[native.MatchKey(el)] {
-				result = append(result, el)
-			}
+		result, err := vm.listMatcher().Filter(list.Elements, list.Elements, other.Elements, name == "intersection")
+		if err != nil {
+			return nil, true, err
 		}
 		return &runtime.List{Elements: result}, true, nil
-	case "intersection":
-		if len(args) != 1 {
-			return nil, true, fmt.Errorf("list.intersection expects one argument (list)")
-		}
-		other, ok := args[0].(*runtime.List)
-		if !ok {
-			return nil, true, fmt.Errorf("list.intersection: second argument must be a list")
-		}
-		include := map[string]bool{}
-		for _, el := range other.Elements {
-			include[native.MatchKey(el)] = true
-		}
-		var result []runtime.Value
-		for _, el := range list.Elements {
-			if include[native.MatchKey(el)] {
-				result = append(result, el)
-			}
-		}
-		return &runtime.List{Elements: result}, true, nil
-	case "differenceBy":
+	case "differenceBy", "intersectionBy":
 		if len(args) != 2 {
-			return nil, true, fmt.Errorf("list.differenceBy expects two arguments (list, function)")
+			return nil, true, fmt.Errorf("list.%s expects two arguments (list, function)", name)
 		}
 		other, ok := args[0].(*runtime.List)
 		if !ok {
-			return nil, true, fmt.Errorf("list.differenceBy: second argument must be a list")
+			return nil, true, fmt.Errorf("list.%s: second argument must be a list", name)
 		}
-		fn := args[1]
-		exclude := map[string]bool{}
-		for _, el := range other.Elements {
-			key, err := vm.callCallable(fn, []runtime.Value{el})
+		otherKeys := make([]runtime.Value, len(other.Elements))
+		for i, el := range other.Elements {
+			key, err := vm.callCallable(args[1], []runtime.Value{el})
 			if err != nil {
 				return nil, true, err
 			}
-			exclude[native.MatchKey(key)] = true
+			otherKeys[i] = key
 		}
-		var result []runtime.Value
-		for _, el := range list.Elements {
-			key, err := vm.callCallable(fn, []runtime.Value{el})
+		keys := make([]runtime.Value, len(list.Elements))
+		for i, el := range list.Elements {
+			key, err := vm.callCallable(args[1], []runtime.Value{el})
 			if err != nil {
 				return nil, true, err
 			}
-			if !exclude[native.MatchKey(key)] {
-				result = append(result, el)
-			}
+			keys[i] = key
 		}
-		return &runtime.List{Elements: result}, true, nil
-	case "intersectionBy":
-		if len(args) != 2 {
-			return nil, true, fmt.Errorf("list.intersectionBy expects two arguments (list, function)")
-		}
-		other, ok := args[0].(*runtime.List)
-		if !ok {
-			return nil, true, fmt.Errorf("list.intersectionBy: second argument must be a list")
-		}
-		fn := args[1]
-		include := map[string]bool{}
-		for _, el := range other.Elements {
-			key, err := vm.callCallable(fn, []runtime.Value{el})
-			if err != nil {
-				return nil, true, err
-			}
-			include[native.MatchKey(key)] = true
-		}
-		var result []runtime.Value
-		for _, el := range list.Elements {
-			key, err := vm.callCallable(fn, []runtime.Value{el})
-			if err != nil {
-				return nil, true, err
-			}
-			if include[native.MatchKey(key)] {
-				result = append(result, el)
-			}
+		result, err := vm.listMatcher().Filter(list.Elements, keys, otherKeys, name == "intersectionBy")
+		if err != nil {
+			return nil, true, err
 		}
 		return &runtime.List{Elements: result}, true, nil
 	case "zipWith":
@@ -1641,7 +1559,7 @@ func (vm *VM) stringSearchMethod(s runtime.String, name string, args []runtime.V
 			return true, nil, fmt.Errorf("string.search expects one argument")
 		}
 		matches := []runtime.Value{}
-		if runtime.IsCallableValue(args[0]) {
+		if vm.isCallableValue(args[0]) {
 			for i, r := range []rune(s.Value) {
 				keep, err := vm.callCallable(args[0], []runtime.Value{runtime.String{Value: string(r)}})
 				if err != nil {
@@ -1694,7 +1612,7 @@ func (vm *VM) dictCollectionsMethod(graph runtime.Dict, name string, args []runt
 		}
 		matches := []runtime.Value{}
 		var cbErr error
-		if runtime.IsCallableValue(args[0]) {
+		if vm.isCallableValue(args[0]) {
 			graph.ForEachEntry(func(_ string, entry runtime.DictEntry) bool {
 				keep, err := vm.callCallable(args[0], []runtime.Value{entry.Value})
 				if err != nil {

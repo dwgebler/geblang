@@ -1,0 +1,28 @@
+/**
+ * @title Enum cast dunders across modules
+ * @summary Cast dunders an enum declares in another module, or inherits from
+ *          an interface declared there, drive `as` casts and interpolation.
+ */
+import test;
+import enum_cast_dunders_donor as donor;
+
+enum Local implements donor.Named {
+    L;
+}
+
+class EnumCastDundersCrossmoduleTest extends test.Test {
+    @test
+    func importedEnumDunders(): void {
+        any r = donor.Remote.A;
+        this.assertEquals("remote", r as string);
+        this.assertEquals(9, donor.Remote.A as int);
+        this.assertEquals("named", donor.ViaDefault.B as string);
+        this.assertEquals("remote named", "${donor.Remote.A} ${donor.ViaDefault.B}");
+    }
+
+    @test
+    func importedInterfaceDefaultDunder(): void {
+        this.assertEquals("named", Local.L as string);
+        this.assertEquals("named", "${Local.L}");
+    }
+}

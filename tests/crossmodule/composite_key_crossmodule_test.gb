@@ -1,0 +1,29 @@
+/**
+ * @title Composite keys across modules
+ * @summary Composite keys built in one module are found by equal values built
+ * in another, and separator-bearing strings never alias across the boundary.
+ */
+import test;
+import composite_key_donor as d;
+from composite_key_donor import Pair;
+
+class CompositeKeyCrossmoduleTest extends test.Test {
+    @test
+    func importedDictKeysStayDistinct(): void {
+        let keyed = d.keyed();
+        this.assertEquals(2, keyed.length());
+        this.assertEquals(1, keyed[["a", "b"]]);
+        this.assertEquals(2, keyed[["a,sb"]]);
+    }
+
+    @test
+    func importedFrozenPairsStayDistinct(): void {
+        let pairs = d.pairs();
+        this.assertEquals(2, pairs.length());
+        this.assertTrue(pairs.contains(Pair("a", "b,y=sc")));
+        this.assertFalse(pairs.contains(Pair("a", "b")));
+        set<any> lists = {["a", "b"]};
+        this.assertTrue(d.has(lists, ["a", "b"]));
+        this.assertFalse(d.has(lists, ["a,sb"]));
+    }
+}

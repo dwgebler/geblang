@@ -8,6 +8,18 @@ import (
 	"geblang/internal/parser"
 )
 
+// withMainInvocation auto-invokes an exported main and marks the source, so the transformed chunk caches apart from the untransformed one.
+func withMainInvocation(program *ast.Program, source []byte) []byte {
+	if !appendMainInvocation(program) {
+		return source
+	}
+	return markedMainSource(source)
+}
+
+func markedMainSource(source []byte) []byte {
+	return append(source[:len(source):len(source)], "\n/*__geb_automain__*/\n"...)
+}
+
 // appendMainInvocation wraps a call to an exported top-level `main` in an
 // init block so a module-style entry runs directly as well as building.
 func appendMainInvocation(program *ast.Program) bool {

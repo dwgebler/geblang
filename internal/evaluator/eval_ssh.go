@@ -2,7 +2,6 @@ package evaluator
 
 import (
 	"bytes"
-	"errors"
 	"fmt"
 	"geblang/internal/ast"
 	"geblang/internal/native"
@@ -699,9 +698,7 @@ func stopSSHTunnelHandle(tunnel *sshTunnelHandle) error {
 	tunnel.stopped = true
 	err := tunnel.listener.Close()
 	tunnel.wg.Wait()
-	if err != nil &&
-		!errors.Is(err, net.ErrClosed) &&
-		!strings.Contains(err.Error(), "use of closed network connection") {
+	if err != nil && !alreadyClosedError(err) {
 		return err
 	}
 	return nil
@@ -736,10 +733,5 @@ func closeSSHClientHandle(handle *sshClientHandle) error {
 	if handle.sftpCli != nil {
 		_ = handle.sftpCli.Close()
 	}
-	if err := handle.client.Close(); err != nil &&
-		!errors.Is(err, net.ErrClosed) &&
-		!strings.Contains(err.Error(), "use of closed network connection") {
-		return err
-	}
-	return nil
+	return closeResource(handle.client)
 }

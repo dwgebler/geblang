@@ -6,9 +6,12 @@ Import `reflect` for runtime metadata:
 
 - decorators: `decorators`, `hasDecorator`, `decorator`
 - functions: `function`, `parameters`, `returnType`, `returnClass`, `doc`, `docs`
+- type names: `resolveClass`, `resolveEnum`
 - classes: `class`, `fields`, `methods`, `staticMethods`, `parent`,
   `parentClass`, `isBuiltin`, `interfaces`, `constructors`, `typeBindings`
+- generics: `typeParameters`, `parentType`
 - interfaces: `interface`, `interfaceMethods`, `interfaceParents`
+- enums: `enumCases`, `enumBacking`
 - modules: `module`, `exports`
 - method lookup: `method`, `staticMethod`
 - values: `typeOf`
@@ -118,6 +121,84 @@ Run as a file on its own, this prints the declaration lines of `handler` and
 
 The `module` field is the canonical module name as imported (empty for the
 entry script).
+
+### Resolving type names (1.49.0)
+
+`reflect.resolveClass(scope, typeName)` resolves a class name as it is
+written in the module that declares `scope`, and returns the class or `null`.
+`scope` is a function, method (bound, unbound or static), class or instance;
+an instance and an inherited method use the module that declares their class
+or method. `typeName` may be:
+
+- a bare name declared in that module or `from`-imported there (`Job` after
+  `from tasks import Task as Job`);
+- qualified by an import name of that module (`t.Task` after
+  `import app.tasks as t`);
+- qualified by a module's canonical name (`app.tasks.Task`), which resolves
+  from any scope.
+
+`typeName` must be a plain name: anything with type syntax, such as
+`CursorPage<t.Task>`, `?t.Task` or `list<t.Task>`, returns `null`, as do
+primitives, interfaces, enums and names that do not resolve. A built-in class
+or a native function as `scope` has no declaring module and also gives `null`.
+A `scope` of any other kind, or a non-string `typeName`, raises an error.
+
+This is the lookup `reflect.parameters` and `reflect.returnClass` use, made
+available for names taken apart from a type string, such as the type
+arguments of a generic return type. Code in another module cannot use
+`reflect.class("t.Task")` for this, because the alias `t` belongs to the
+module that wrote it:
+
+```gb
+import io;
+import reflect;
+import app.tasks as t;
+from app.repository import CursorPage;
+
+func listTasks(): CursorPage<t.Task> {
+    return CursorPage<t.Task>();
+}
+
+let returned = reflect.returnType(listTasks) as string;   # CursorPage<t.Task>
+let open = returned.indexOf("<");
+let argument = returned.substring(open + 1, returned.length() - 1);
+io.println(reflect.resolveClass(listTasks, argument) == t.Task);   # true
+io.println(reflect.resolveClass(listTasks, returned));             # null
+```
+
+`reflect.resolveEnum(scope, typeName)` resolves an enum name with the same
+scopes and name forms, and returns the enum or `null`. Type syntax, classes,
+interfaces and unknown names give `null`.
+
+Both see a class or enum only once its declaration has run, the point from
+which a plain reference to it works. Called earlier, from top-level code or a
+function it calls, including a module's top-level code while the module is
+being imported, they return `null` for a class or enum declared further down
+the same file. A module's declarations have all run by the time an importer
+can use it.
+
+### Generic declarations (1.49.0)
+
+`reflect.typeParameters(target)` returns the type-parameter names declared by
+a class or interface, in declared order (`class Pair<V, K>` gives
+`["V", "K"]`), or `[]` for a non-generic declaration. An instance answers for
+its class. Constraints are not included. Any other value raises.
+
+`reflect.parentType(class)` returns the extends clause as written in the
+class's module, type arguments included (`repository.CursorPage<Item>`), or
+`null` when the class has no parent. An instance answers for its class. Pass
+the base name and the type arguments to `reflect.resolveClass` with the class
+as scope to resolve them in the declaring module. An interface or any other
+non-class value raises.
+
+### Enum declarations (1.49.0)
+
+`reflect.enumCases(enum)` lists the variants in declared order as dicts with
+`name`, `value` (the backing value, `null` for an enum that is not backed) and
+`fields` (the payload types as written, `[]` without a payload).
+`reflect.enumBacking(enum)` returns `"int"` or `"string"` for a backed enum and
+`null` otherwise. Both accept a variant in place of its enum; any other value
+raises.
 
 ## Test
 

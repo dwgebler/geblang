@@ -1,0 +1,12 @@
+/**
+ * @category Tests
+ * @summary geblang check MUST flag a wrong-typed argument in the variadic tail
+ *          of a method call.
+ */
+class Tally {
+    func add(string label, int ...xs): int {
+        return xs.length();
+    }
+}
+
+Tally().add("a", 1, "x");

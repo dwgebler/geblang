@@ -811,27 +811,44 @@ func evalREPLSource(source string, session *evaluator.Session, out io.Writer, er
 const replLineWidth = 80
 
 func formatREPLValue(value runtime.Value) string {
-	return formatREPLValueAt(value, 0)
+	var path runtime.ValuePath
+	return formatREPLValueAt(value, 0, &path)
 }
 
-func formatREPLValueAt(value runtime.Value, depth int) string {
+func formatREPLValueAt(value runtime.Value, depth int, path *runtime.ValuePath) string {
 	if depth > 4 {
 		return value.Inspect()
 	}
 	switch v := value.(type) {
 	case *runtime.List:
-		return replFormatList(v.Elements, depth)
+		if !path.Enter(v) {
+			return "[...]"
+		}
+		defer path.Leave()
+		return replFormatList(v.Elements, depth, path)
 	case runtime.Dict:
-		return replFormatDict(v, depth)
+		if !path.Enter(v) {
+			return "{...}"
+		}
+		defer path.Leave()
+		return replFormatDict(v, depth, path)
 	case runtime.Set:
-		return replFormatSet(v, depth)
+		if !path.Enter(v) {
+			return "set{...}"
+		}
+		defer path.Leave()
+		return replFormatSet(v, depth, path)
 	case *runtime.Instance:
 		if err, ok := runtime.AsError(v); ok {
 			return replFormatError(err)
 		}
-		return replFormatInstance(v, depth)
+		if !path.Enter(v) {
+			return "<" + v.Class.Name + " {...}>"
+		}
+		defer path.Leave()
+		return replFormatInstance(v, depth, path)
 	case runtime.EnumVariant:
-		return replFormatEnumVariant(v, depth)
+		return replFormatEnumVariant(v, depth, path)
 	case runtime.Error:
 		return replFormatError(v)
 	case runtime.DateTimeInstant:
@@ -855,50 +872,50 @@ func formatREPLValueAt(value runtime.Value, depth int) string {
 }
 
 // replNested formats a value in a collection or field context: strings are quoted.
-func replNested(value runtime.Value, depth int) string {
+func replNested(value runtime.Value, depth int, path *runtime.ValuePath) string {
 	if s, ok := value.(runtime.String); ok {
 		return strconv.Quote(s.Value)
 	}
-	return formatREPLValueAt(value, depth)
+	return formatREPLValueAt(value, depth, path)
 }
 
-func replFormatList(elements []runtime.Value, depth int) string {
+func replFormatList(elements []runtime.Value, depth int, path *runtime.ValuePath) string {
 	if len(elements) == 0 {
 		return "[]"
 	}
 	parts := make([]string, 0, len(elements))
 	for _, el := range elements {
-		parts = append(parts, replNested(el, depth+1))
+		parts = append(parts, replNested(el, depth+1, path))
 	}
 	return replBracket("[", "]", parts, depth)
 }
 
-func replFormatDict(v runtime.Dict, depth int) string {
+func replFormatDict(v runtime.Dict, depth int, path *runtime.ValuePath) string {
 	if v.Len() == 0 {
 		return "{}"
 	}
 	parts := make([]string, 0, v.Len())
 	v.ForEachEntry(func(_ string, entry runtime.DictEntry) bool {
-		parts = append(parts, replNested(entry.Key, depth+1)+": "+replNested(entry.Value, depth+1))
+		parts = append(parts, replNested(entry.Key, depth+1, path)+": "+replNested(entry.Value, depth+1, path))
 		return true
 	})
 	sort.Strings(parts)
 	return replBracket("{", "}", parts, depth)
 }
 
-func replFormatSet(v runtime.Set, depth int) string {
+func replFormatSet(v runtime.Set, depth int, path *runtime.ValuePath) string {
 	if len(v.Elements) == 0 {
 		return "set{}"
 	}
 	parts := make([]string, 0, len(v.Elements))
 	for _, entry := range v.Elements {
-		parts = append(parts, replNested(entry.Value, depth+1))
+		parts = append(parts, replNested(entry.Value, depth+1, path))
 	}
 	sort.Strings(parts)
 	return replBracket("set{", "}", parts, depth)
 }
 
-func replFormatInstance(v *runtime.Instance, depth int) string {
+func replFormatInstance(v *runtime.Instance, depth int, path *runtime.ValuePath) string {
 	if v == nil {
 		return "null"
 	}
@@ -907,20 +924,20 @@ func replFormatInstance(v *runtime.Instance, depth int) string {
 	}
 	parts := make([]string, 0, len(v.Fields))
 	for name, field := range v.Fields {
-		parts = append(parts, name+": "+replNested(field, depth+1))
+		parts = append(parts, name+": "+replNested(field, depth+1, path))
 	}
 	sort.Strings(parts)
 	return replBracket("<"+v.Class.Name+" {", "}>", parts, depth)
 }
 
-func replFormatEnumVariant(v runtime.EnumVariant, depth int) string {
+func replFormatEnumVariant(v runtime.EnumVariant, depth int, path *runtime.ValuePath) string {
 	base := v.Enum.Name + "." + v.Variant
 	if len(v.Fields) == 0 {
 		return base
 	}
 	parts := make([]string, 0, len(v.Fields))
 	for _, f := range v.Fields {
-		parts = append(parts, replNested(f, depth+1))
+		parts = append(parts, replNested(f, depth+1, path))
 	}
 	return base + "(" + strings.Join(parts, ", ") + ")"
 }

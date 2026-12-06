@@ -65,6 +65,32 @@ func InstanceofNullable(value Value, target string) (rest string, result, decide
 	}
 }
 
+// InstanceofBinding decides `v instanceof T` for a binding naming a class, interface or enum by its module-canonical identity; handled is false for any other binding or value.
+func InstanceofBinding(value Value, bound string) (matched, handled bool) {
+	if bound == "" || IsBuiltinTypeName(bound) || strings.ContainsAny(bound, "<>|&?[") {
+		return false, false
+	}
+	module, name := SplitCanonicalTypeName(bound)
+	switch v := value.(type) {
+	case *Instance:
+		if v.Class == nil {
+			return false, false
+		}
+		matched := InstanceClassMatchesExact(v.Class, module, name)
+		for _, extra := range v.ExtraTypeNames {
+			if matched {
+				break
+			}
+			_, extraName := SplitCanonicalTypeName(extra)
+			matched = strings.EqualFold(extraName, name)
+		}
+		return matched, true
+	case EnumVariant:
+		return EnumMatchesExact(v.Enum, module, name), true
+	}
+	return false, false
+}
+
 // DeclaresNull reports whether a declared type admits null through `?` or a null member.
 func DeclaresNull(ref *ast.TypeRef) bool {
 	if ref == nil {

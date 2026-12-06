@@ -1,0 +1,14 @@
+/**
+ * @category Tests
+ * @summary geblang check MUST flag a named argument of the wrong type passed to
+ *          an interface default method.
+ */
+interface Padded {
+    func pad(int width, string fill = " "): string {
+        return fill;
+    }
+}
+
+class Cell implements Padded {}
+
+Cell().pad(width: "wide");

@@ -3,6 +3,8 @@ package runtime
 import (
 	"bytes"
 	"reflect"
+	"strconv"
+	"strings"
 )
 
 // LeafValuesEqual is the one scalar/Type/Class equality both backends' == and assertEquals share; handled=false delegates containers/instances/enums (and numeric cross-type) back to the caller.
@@ -132,7 +134,7 @@ func LeafValuesEqual(left Value, right Value) (equal bool, handled bool) {
 		return false, true
 	case *Module:
 		rightValue, ok := right.(*Module)
-		return ok && leftValue == rightValue, true
+		return ok && (leftValue == rightValue || (leftValue.Canonical != "" && leftValue.Canonical == rightValue.Canonical)), true
 	case *Class:
 		switch rv := right.(type) {
 		case *Class:
@@ -197,6 +199,33 @@ func SameEnumDef(left, right *EnumDef) bool {
 	return left.Module == right.Module && bareTypeName(left.Name) == bareTypeName(right.Name)
 }
 
+// EnumIdentityKey renders the declaration identity SameEnumDef compares, for value-keyed hashing.
+func EnumIdentityKey(enum *EnumDef) string {
+	if enum == nil {
+		return ""
+	}
+	return bareTypeName(enum.Name) + "@" + strconv.Quote(enum.Module)
+}
+
+// SameClassDecl compares declarations, since the VM materialises a class value per load.
+func SameClassDecl(left, right *Class) bool {
+	if left == right {
+		return true
+	}
+	if left == nil || right == nil {
+		return false
+	}
+	return strings.EqualFold(bareTypeName(left.Name), bareTypeName(right.Name)) && moduleIdentityEqual(left.DeclaringModule(), right.DeclaringModule())
+}
+
+// ClassIdentityKey renders the declaration identity SameClassDecl compares, for value-keyed hashing.
+func ClassIdentityKey(class *Class) string {
+	if class == nil {
+		return ""
+	}
+	return strings.ToLower(bareTypeName(class.Name)) + "@" + strconv.Quote(strings.ToLower(class.DeclaringModule()))
+}
+
 // sameInterface compares declarations, since the VM materialises an interface value per load.
 func sameInterface(left, right *Interface) bool {
 	if left == right {
@@ -208,42 +237,35 @@ func sameInterface(left, right *Interface) bool {
 	return left.Module == right.Module && bareTypeName(left.Name) == bareTypeName(right.Name)
 }
 
-const equalityTrackDepth = 64
-
-// EqualityGuard keeps structural equality finite on cyclic values by treating a container pair already under comparison as equal.
+// EqualityGuard keeps structural equality finite and polynomial on cyclic and shared values: a container pair reached again counts as equal, since a pair found unequal ends the whole comparison.
 type EqualityGuard struct {
-	depth int
-	pairs map[[2]uintptr]struct{}
+	visits int
+	pairs  map[[2]uintptr]struct{}
 }
 
-// Enter reports seen=true when the pair is already being compared; otherwise the caller must Leave(key) when done.
-func (g *EqualityGuard) Enter(left, right Value) (key [2]uintptr, seen bool) {
-	g.depth++
-	if g.depth <= equalityTrackDepth {
-		return key, false
+// equalityTrackAfter lets small comparisons skip pair bookkeeping.
+const equalityTrackAfter = 64
+
+// Seen reports whether the pair was reached before in this comparison, recording it otherwise; the top two levels are visited once each, so they go unrecorded.
+func (g *EqualityGuard) Seen(left, right Value, depth int) bool {
+	g.visits++
+	if g.visits <= equalityTrackAfter || depth < 2 {
+		return false
 	}
 	l, lok := referenceIdentity(left)
 	r, rok := referenceIdentity(right)
 	if !lok || !rok {
-		return key, false
+		return false
 	}
-	key = [2]uintptr{l, r}
+	key := [2]uintptr{l, r}
 	if g.pairs == nil {
 		g.pairs = map[[2]uintptr]struct{}{}
 	}
 	if _, ok := g.pairs[key]; ok {
-		g.depth--
-		return key, true
+		return true
 	}
 	g.pairs[key] = struct{}{}
-	return key, false
-}
-
-func (g *EqualityGuard) Leave(key [2]uintptr) {
-	g.depth--
-	if key != ([2]uintptr{}) {
-		delete(g.pairs, key)
-	}
+	return false
 }
 
 // SameReference reports whether both values are the same list, dict, set or instance.

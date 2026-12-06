@@ -440,6 +440,12 @@ The source hash lets the runtime skip recompilation: if the cached `.gbc` file's
 hash matches the source file, the cached chunk is loaded directly. Module chunks
 also record the files they read imported type aliases from, so an edit to one of
 those files invalidates the entry too (see Bytecode module loader below).
+Every cached chunk also records the source modules its cross-module check
+read, transitively through their imports, with the path each import resolved
+to and a hash of its content. A cached chunk is used only while every one of
+them still resolves to the same unchanged file; otherwise the file is checked
+and compiled again, so a cached run reports the same errors as an uncached
+one.
 
 ---
 
@@ -720,8 +726,10 @@ assignments. A call into a module whose globals are live on a VM already on
 the call chain (the entry script, or a module running further up the chain)
 works on a copy of that VM's globals and writes its assignments back to it,
 so a bound method value or a `reflect.method` handle sees and updates the same
-state as a direct call; a generator's module-global writes are written back when it
-finishes. Snapshot and write-back copies are serialized, but execution occurs
+state as a direct call. A generator reloads module globals each time it is
+advanced, from the code advancing it (or, if that code runs in another module,
+from the module's live state), and writes its own assignments back before each
+`yield` and when it finishes. Snapshot and write-back copies are serialized, but execution occurs
 outside that lock, and an async task (including an `async func` call) runs on
 its own goroutine against a snapshot rather than the live globals. When it
 finishes, its assignments are written back to the code that started it if

@@ -1,0 +1,96 @@
+/**
+ * @title Isolated handlers copy every module the request touches
+ * @summary Inside an isolated request, an imported module's globals and class
+ * statics are copied on the request's first access to that module: plain
+ * functions, methods, static methods, interface defaults, closures, bound
+ * methods and nested imports all act on the request's copy. A module first
+ * imported during a request is loaded for that request only. Nothing reaches
+ * the program or another request.
+ *
+ * Tagged "integration" (binds a local port).
+ */
+import test;
+import http;
+import async;
+import isolated_module_globals_donor as lib;
+import isolated_module_globals_leaf_donor as leaf;
+
+int hits = 0;
+
+class Mine implements lib.Bumper {
+    func Mine() {}
+}
+
+let box = lib.Box();
+let mine = Mine();
+let incr = lib.makeIncr();
+let bound = box.mbump;
+
+func handler(dict<string, any> req): dict<string, any> {
+    let mapped = [1, 2].map((int x) => bound());
+    let viaTask = async.run(bound).await();
+    let out = "${lib.bump()} ${box.mbump()} ${lib.Box.sbump()} ${lib.Box.count} ${mine.ibump()} ${incr()} ${mapped} ${viaTask} ${lib.chain()} ${lib.twiceBump()} ${lib.n} ${lib.state()}";
+    return {"status": 200, "body": out, "headers": {}};
+}
+
+func lateHandler(dict<string, any> req): dict<string, any> {
+    import isolated_module_globals_late_donor as late;
+    return {"status": 200, "body": "${late.loads} ${late.bump()} ${late.bump()}", "headers": {}};
+}
+
+func lateLoads(): int {
+    import isolated_module_globals_late_donor as late;
+    return late.loads;
+}
+
+class IsolatedModuleGlobalsCrossModuleTest extends test.Test {
+    @tag("integration")
+    @test
+    func importedModuleStateIsCopiedPerRequest(): void {
+        let server = http.listen("127.0.0.1:0", handler);
+        let base = "http://" + http.serverAddr(server);
+        let first = http.get(base + "/").text();
+        let concurrent = async.all([
+            async.run(() => http.get(base + "/").text()),
+            async.run(() => http.get(base + "/").text()),
+        ]).await();
+        http.close(server);
+        this.assertEquals("4 5 1 1 6 7 [1, 2] 3 8:1 10 10 10 [4, 8] 1 1", first);
+        this.assertEquals([first, first], concurrent);
+        this.assertEquals("0 [] 0 0", lib.state());
+        this.assertEquals(0, lib.n);
+        this.assertEquals(0, leaf.get());
+    }
+
+    @tag("integration")
+    @test
+    func importedHandlerCopiesTheEntryModule(): void {
+        lib.setCb(func(): int {
+            hits = hits + 1;
+            return hits;
+        });
+        let server = http.listen("127.0.0.1:0", lib.handler);
+        let base = "http://" + http.serverAddr(server);
+        let first = http.get(base + "/").text();
+        let second = http.get(base + "/").text();
+        http.close(server);
+        lib.setCb(() => 0);
+        this.assertEquals("1 1 2:1", first);
+        this.assertEquals(first, second);
+        this.assertEquals(0, hits);
+        this.assertEquals("0 [] 0 0", lib.state());
+    }
+
+    @tag("integration")
+    @test
+    func moduleFirstImportedInRequestLoadsPerRequest(): void {
+        let server = http.listen("127.0.0.1:0", lateHandler);
+        let base = "http://" + http.serverAddr(server);
+        let first = http.get(base + "/").text();
+        let second = http.get(base + "/").text();
+        http.close(server);
+        this.assertEquals("1 1 2", first);
+        this.assertEquals(first, second);
+        this.assertEquals(1, lateLoads());
+    }
+}

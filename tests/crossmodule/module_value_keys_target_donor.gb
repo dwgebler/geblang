@@ -1,0 +1,5 @@
+module module_value_keys_target_donor;
+
+export func ping(): string {
+    return "pong";
+}

@@ -1,0 +1,209 @@
+/**
+ * @title __clone post-copy hook
+ * @summary clone.deep and deepCopy() run __clone on every copied object once,
+ * children first, after the whole graph is copied.
+ */
+import test;
+import clone;
+import store;
+import clone_hook_donor as donor;
+
+list<string> calls = [];
+
+class Node {
+    string name;
+    list<Node> kids = [];
+    func Node(string name) {
+        this.name = name;
+    }
+    func __clone(): void {
+        calls.push(this.name);
+    }
+}
+
+class Session {
+    string token;
+    Node owner;
+    func Session(string token) {
+        this.token = token;
+        this.owner = Node("owner");
+    }
+    func __clone(Session original): void {
+        this.token = original.token + "-copy";
+        calls.push("session saw copied owner ${!(this.owner is original.owner)}");
+    }
+}
+
+class AdminSession extends Session {
+    func AdminSession(string token) {
+        parent(token);
+    }
+    func __clone(AdminSession original): void {
+        parent.__clone(original);
+        calls.push("admin");
+    }
+}
+
+class GuestSession extends Session {
+    func GuestSession(string token) {
+        parent(token);
+    }
+}
+
+@immutable
+class Point {
+    int x;
+    func Point(int x) {
+        this.x = x;
+    }
+    func __clone(): void {
+        this.x = this.x + 100;
+    }
+}
+
+class Account {
+    @immutable string id;
+    func Account(string id) {
+        this.id = id;
+    }
+    func __clone(): void {
+        this.id = this.id + "-2";
+    }
+}
+
+class Pair<T> {
+    T left;
+    T right;
+    func Pair(T left, T right) {
+        this.left = left;
+        this.right = right;
+    }
+    func __clone(Pair<T> original): void {
+        T swap = this.left;
+        this.left = this.right;
+        this.right = swap;
+    }
+}
+
+class Handle {
+    func Handle() {}
+    func __clone(): void {
+        throw RuntimeError("handles cannot be copied");
+    }
+}
+
+class Wrapper {
+    Node inner;
+    ?Node spare = null;
+    func Wrapper() {
+        this.inner = Node("inner");
+    }
+    func __clone(): void {
+        this.spare = clone.deep(this.inner);
+    }
+}
+
+func takesConst(const Node n): string {
+    return n.name;
+}
+
+class CloneHookTest extends test.Test {
+    @test
+    func hookRunsOnceChildrenFirst(): void {
+        calls = [];
+        let root = Node("root");
+        let a = Node("a");
+        root.kids.push(a);
+        root.kids.push(Node("b"));
+        root.kids.push(a);
+        a.kids.push(root);
+        let copy = clone.deep(root);
+        this.assertEquals(["a", "b", "root"], calls);
+        this.assertTrue(copy.kids[0] is copy.kids[2]);
+        this.assertTrue(copy.kids[0].kids[0] is copy);
+    }
+
+    @test
+    func hookReceivesOriginalAndSeesCopiedFields(): void {
+        calls = [];
+        let s = clone.deep(Session("t"));
+        this.assertEquals("t-copy", s.token);
+        this.assertEquals(["owner", "session saw copied owner true"], calls);
+    }
+
+    @test
+    func subclassHookCallsParentHook(): void {
+        calls = [];
+        let s = clone.deep(AdminSession("a"));
+        this.assertEquals("a-copy", s.token);
+        this.assertEquals(["owner", "session saw copied owner true", "admin"], calls);
+    }
+
+    @test
+    func inheritedHookRunsForSubclass(): void {
+        calls = [];
+        let s = clone.deep(GuestSession("g"));
+        this.assertEquals("g-copy", s.token);
+    }
+
+    @test
+    func deepCopyRunsHooks(): void {
+        calls = [];
+        let xs = [Node("x")].deepCopy();
+        let d = {"k": Node("y")}.deepCopy();
+        this.assertEquals(["x", "y"], calls);
+        this.assertEquals("x", xs[0].name);
+        this.assertEquals("y", d["k"].name);
+    }
+
+    @test
+    func immutableAndSetOnceFieldsWritableInHook(): void {
+        let p = clone.deep(Point(1));
+        this.assertEquals(101, p.x);
+        this.assertThrowsOf(func(): void { p.x = 5; }, ImmutableError);
+        let a = clone.deep(Account("id"));
+        this.assertEquals("id-2", a.id);
+        this.assertThrowsOf(func(): void { a.id = "x"; }, ImmutableError);
+    }
+
+    @test
+    func genericHook(): void {
+        let p = clone.deep(Pair<int>(1, 2));
+        this.assertEquals(2, p.left);
+        this.assertEquals(1, p.right);
+        this.assertTrue(p instanceof Pair<int>);
+    }
+
+    @test
+    func throwingHookRefusesTheCopy(): void {
+        this.assertThrowsOf(func(): void { clone.deep(Handle()); }, RuntimeError);
+        this.assertThrowsOf(func(): void { [Handle()].deepCopy(); }, RuntimeError);
+    }
+
+    @test
+    func nestedCopyInsideHook(): void {
+        calls = [];
+        let w = clone.deep(Wrapper());
+        this.assertEquals(["inner", "inner"], calls);
+        this.assertFalse(w.spare is w.inner);
+    }
+
+    @test
+    func crossModuleHooks(): void {
+        let d = clone.deep(donor.Doc("d"));
+        this.assertEquals(1, d.stamp);
+        let v = clone.deep(clone.deep(donor.Versioned()));
+        this.assertEquals(3, v.version);
+        this.assertEquals(["copied from v1", "copied from v2"], v.history);
+    }
+
+    @test
+    func constParamsAndStoreDoNotRunHooks(): void {
+        calls = [];
+        this.assertEquals("c", takesConst(Node("c")));
+        let s = store.Store();
+        s.set("n", Node("s"));
+        this.assertEquals("s", s.get("n").name);
+        this.assertEquals([], calls);
+    }
+}

@@ -1,0 +1,20 @@
+module reflect_resolve_class.tasks;
+
+export class Task {
+    string title = "";
+}
+
+class Draft {}
+
+export class CursorPage<T> {
+    list<T> items = [];
+}
+
+export interface Named {
+    func name(): string;
+}
+
+export enum Status {
+    Open,
+    Closed
+}

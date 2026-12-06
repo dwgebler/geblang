@@ -780,7 +780,11 @@ func builtinPrimitiveMethod(receiver runtime.Value, name string, args []runtime.
 			if err := vmCheckDictWriteTags(value, args[0], args[1]); err != nil {
 				return nil, err
 			}
-			value.PutEntry(native.DictKey(args[0]), runtime.DictEntry{Key: args[0], Value: args[1]})
+			k, err := native.DictKeyChecked(args[0])
+			if err != nil {
+				return nil, err
+			}
+			value.PutEntry(k, runtime.DictEntry{Key: args[0], Value: args[1]})
 			return runtime.Null{}, nil
 		default:
 			return nil, native.UnknownMethodError(receiver.TypeName(), "set")
@@ -809,7 +813,11 @@ func builtinPrimitiveMethod(receiver runtime.Value, name string, args []runtime.
 			if err := vmCheckDictWriteTags(dict, args[0], args[1]); err != nil {
 				return nil, err
 			}
-			dict.PutEntry(native.DictKey(args[0]), runtime.DictEntry{Key: args[0], Value: args[1]})
+			k, err := native.DictKeyChecked(args[0])
+			if err != nil {
+				return nil, err
+			}
+			dict.PutEntry(k, runtime.DictEntry{Key: args[0], Value: args[1]})
 			return runtime.Null{}, nil
 		}
 		if list, ok := receiver.(*runtime.List); ok {
@@ -855,7 +863,11 @@ func builtinPrimitiveMethod(receiver runtime.Value, name string, args []runtime.
 		if len(runtime.CollectionElementTypes(value)) > 0 && !collectionWriteMatches(value, 0, args[0]) {
 			return nil, vmTypedError{class: "TypeError", message: fmt.Sprintf("cannot add %s to set<%s>", runtime.ElementValueName(args[0], runtime.CollectionElementTypes(value)[0]), runtime.ElementTagFor(args[0], runtime.CollectionElementTypes(value)[0]))}
 		}
-		value.Elements[native.DictKey(args[0])] = runtime.SetEntry{Value: args[0]}
+		k, err := native.DictKeyChecked(args[0])
+		if err != nil {
+			return nil, err
+		}
+		value.Elements[k] = runtime.SetEntry{Value: args[0]}
 		return value, nil
 	case "remove":
 		if len(args) != 1 {
@@ -1524,20 +1536,18 @@ func numericSignCheck(value runtime.Value, check func(int) bool) (runtime.Value,
 
 func valuesEqual(left runtime.Value, right runtime.Value) bool {
 	var guard runtime.EqualityGuard
-	return valuesEqualIn(left, right, &guard)
+	return valuesEqualIn(left, right, &guard, 0)
 }
 
-func valuesEqualIn(left runtime.Value, right runtime.Value, guard *runtime.EqualityGuard) bool {
+func valuesEqualIn(left runtime.Value, right runtime.Value, guard *runtime.EqualityGuard, depth int) bool {
 	if runtime.SameReference(left, right) {
 		return true
 	}
 	switch left.(type) {
 	case *runtime.List, runtime.Dict, runtime.Set, *runtime.Instance:
-		key, seen := guard.Enter(left, right)
-		if seen {
+		if guard.Seen(left, right, depth) {
 			return true
 		}
-		defer guard.Leave(key)
 	}
 	if eq, both := runtime.NumericValuesEqual(left, right); both {
 		return eq
@@ -1549,7 +1559,7 @@ func valuesEqualIn(left runtime.Value, right runtime.Value, guard *runtime.Equal
 			return false
 		}
 		for i, element := range leftValue.Elements {
-			if !valuesEqualIn(element, rightValue.Elements[i], guard) {
+			if !valuesEqualIn(element, rightValue.Elements[i], guard, depth+1) {
 				return false
 			}
 		}
@@ -1562,7 +1572,7 @@ func valuesEqualIn(left runtime.Value, right runtime.Value, guard *runtime.Equal
 		equal := true
 		leftValue.ForEachEntry(func(key string, entry runtime.DictEntry) bool {
 			other, ok := rightValue.GetEntry(key)
-			if !ok || !valuesEqualIn(entry.Key, other.Key, guard) || !valuesEqualIn(entry.Value, other.Value, guard) {
+			if !ok || !valuesEqualIn(entry.Key, other.Key, guard, depth+1) || !valuesEqualIn(entry.Value, other.Value, guard, depth+1) {
 				equal = false
 				return false
 			}
@@ -1576,30 +1586,30 @@ func valuesEqualIn(left runtime.Value, right runtime.Value, guard *runtime.Equal
 		}
 		for key, entry := range leftValue.Elements {
 			other, ok := rightValue.Elements[key]
-			if !ok || !valuesEqualIn(entry.Value, other.Value, guard) {
+			if !ok || !valuesEqualIn(entry.Value, other.Value, guard, depth+1) {
 				return false
 			}
 		}
 		return true
 	case runtime.EnumVariant:
 		rv, ok := right.(runtime.EnumVariant)
-		if !ok || leftValue.Enum != rv.Enum || leftValue.Variant != rv.Variant || len(leftValue.Fields) != len(rv.Fields) {
+		if !ok || !runtime.SameEnumDef(leftValue.Enum, rv.Enum) || leftValue.Variant != rv.Variant || len(leftValue.Fields) != len(rv.Fields) {
 			return false
 		}
 		for i, f := range leftValue.Fields {
-			if !valuesEqualIn(f, rv.Fields[i], guard) {
+			if !valuesEqualIn(f, rv.Fields[i], guard, depth+1) {
 				return false
 			}
 		}
 		return true
 	case *runtime.Instance:
 		rightValue, ok := right.(*runtime.Instance)
-		if !ok || !strings.EqualFold(leftValue.Class.Name, rightValue.Class.Name) || len(leftValue.Fields) != len(rightValue.Fields) {
+		if !ok || !runtime.SameClassDecl(leftValue.Class, rightValue.Class) || len(leftValue.Fields) != len(rightValue.Fields) {
 			return false
 		}
 		for name, value := range leftValue.Fields {
 			other, ok := rightValue.Fields[name]
-			if !ok || !valuesEqualIn(value, other, guard) {
+			if !ok || !valuesEqualIn(value, other, guard, depth+1) {
 				return false
 			}
 		}

@@ -1,0 +1,44 @@
+/**
+ * @title reflect.resolveClass and resolveEnum before a declaration runs
+ * @summary A class or enum declared later resolves to null until its
+ * declaration has run, as a plain reference to it is not declared yet.
+ */
+import reflect;
+import test;
+import reflect_generic_enum.forward as fwd;
+
+func here(): void {}
+
+func lookup(): list<any> {
+    return [reflect.resolveClass(here, "LateClass"), reflect.resolveEnum(here, "LateEnum")];
+}
+
+let before = lookup();
+
+class LateClass {}
+
+enum LateEnum {
+    A
+}
+
+class ReflectForwardTest extends test.Test {
+    @test
+    func laterDeclarationsAreNullBeforeTheyRun(): void {
+        this.assertNull(before[0]);
+        this.assertNull(before[1]);
+    }
+
+    @test
+    func laterDeclarationsResolveOnceTheyRan(): void {
+        let now = lookup();
+        this.assertTrue(now[0] == LateClass);
+        this.assertTrue(now[1] == LateEnum);
+    }
+
+    @test
+    func moduleLoadSeesOnlyDeclarationsThatRan(): void {
+        this.assertEquals([null, null, null], fwd.early());
+        this.assertTrue(reflect.resolveClass(fwd.probe, "Later") == fwd.Later);
+        this.assertTrue(reflect.resolveEnum(fwd.probe, "LateEnum") == fwd.LateEnum);
+    }
+}

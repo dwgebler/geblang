@@ -1,6 +1,7 @@
 package evaluator
 
 import (
+	"io"
 	"os"
 	"path/filepath"
 	"sort"
@@ -119,7 +120,7 @@ func TestNativeModuleNamesAreBacked(t *testing.T) {
 // `func(Request req): Response`). Guards against a new native type export
 // drifting from the analyzer's ambient set.
 func TestAmbientNativeTypesCoverEngineTypeExports(t *testing.T) {
-	e := New(os.NewFile(0, os.DevNull))
+	e := New(io.Discard)
 	_ = e.installBuiltinTypes(runtime.NewEnvironment())
 	known := semantic.AmbientNativeTypeNames()
 	missing := map[string]struct{}{}

@@ -41,6 +41,13 @@ Use the pages below as the user-facing reference. Each page explains the main
 modules in that area, important value types, common calls, and executable-style
 examples.
 
+Everyday values:
+
+- [Collections](08-collections.md): list, dict, set, range, and higher-level
+  collection algorithms.
+- [Text, Regex, Markdown, And Templates](09-text.md): strings, regex, markdown
+  rendering/parsing, and template helpers.
+
 Core runtime and host integration:
 
 - [I/O And Filesystem](01-io.md): standard streams, text and binary file helpers,
@@ -64,10 +71,6 @@ Data and transformation:
 
 - [Data Formats](07-data-formats.md): JSON, YAML, TOML, XML, CSV, serde, and
   stream interfaces.
-- [Collections](08-collections.md): list, dict, set, range, and higher-level
-  collection algorithms.
-- [Text, Regex, Markdown, And Templates](09-text.md): strings, regex, markdown
-  rendering/parsing, and template helpers.
 - [HTML](36-html.md): lenient HTML5 parsing and CSS-selector queries for
   scraping and data extraction.
 - [Bytes, Encoding, And Compression](10-bytes.md): bytes, base encodings,

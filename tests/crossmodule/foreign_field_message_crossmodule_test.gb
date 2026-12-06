@@ -1,0 +1,40 @@
+/**
+ * @title Collection field errors name the offending element
+ * @summary Writing a list or dict holding a same-named class from another
+ * module into a field declared in a third module, directly or through an
+ * inherited field, reports the declared type and the first offending element.
+ */
+import test;
+import same_named_keys_twin_donor as twin;
+import foreign_field_message_owner_donor as owner;
+
+class WideBin extends owner.Bin {
+    func WideBin() {
+        parent();
+    }
+}
+
+class ForeignFieldMessageCrossmoduleTest extends test.Test {
+    func message(any action): string {
+        try {
+            action();
+        } catch (TypeError e) {
+            return e.message;
+        }
+        return "";
+    }
+
+    @test
+    func listFieldNamesTheElement(): void {
+        this.assertEquals("cannot assign list to list<same_named_keys_donor.Box> field WideBin.boxes (element at index 0 is same_named_keys_twin_donor.Box)",
+            this.message(func(): void { let w = WideBin(); list<any> xs = [twin.Box(1)]; w.boxes = xs; }));
+        this.assertEquals("cannot assign list to list<same_named_keys_donor.Box> field Bin.boxes (element at index 0 is same_named_keys_twin_donor.Box)",
+            this.message(func(): void { let b = owner.Bin(); list<any> xs = [twin.Box(1)]; b.boxes = xs; }));
+    }
+
+    @test
+    func dictFieldNamesTheValue(): void {
+        this.assertEquals("cannot assign dict to dict<string, same_named_keys_donor.Box> field WideBin.named (value for key a is same_named_keys_twin_donor.Box)",
+            this.message(func(): void { let w = WideBin(); dict<string, any> d = {"a": twin.Box(1)}; w.named = d; }));
+    }
+}

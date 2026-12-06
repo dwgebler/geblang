@@ -1,0 +1,5 @@
+module interface_default_class_donor;
+
+import donors.interface_default_iface_donor as ifaces;
+
+export class Thing implements ifaces.Labelled {}

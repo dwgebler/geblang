@@ -1,0 +1,43 @@
+module interface_default_overloads_donor;
+
+export interface Fancy {
+    func pick(int a): string {
+        return "int ${a}";
+    }
+
+    func pick(string a): string {
+        return "str ${a}";
+    }
+}
+
+export interface Left extends Fancy {}
+
+export interface Right extends Fancy {}
+
+export interface Holder<T> {
+    func put(T v): string {
+        return "put ${v}";
+    }
+
+    func put(T v, int n): string {
+        return "put ${v} x${n}";
+    }
+}
+
+export class Donor implements Fancy {}
+
+export enum Shade implements Fancy {
+    Dark;
+}
+
+export enum Hue {
+    Red;
+
+    func pick(int a): string {
+        return "hue int ${a}";
+    }
+
+    func pick(string a): string {
+        return "hue str ${a}";
+    }
+}

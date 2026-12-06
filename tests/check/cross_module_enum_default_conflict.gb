@@ -1,0 +1,10 @@
+/**
+ * @category Tests
+ * @summary geblang check MUST flag an enum inheriting defaults of one name
+ *          from two unrelated interfaces declared in another module.
+ */
+import donors.interface_default_conflict_donor as defs;
+
+enum Both implements defs.Left, defs.Right {
+    X;
+}

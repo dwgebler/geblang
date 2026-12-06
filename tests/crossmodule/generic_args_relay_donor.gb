@@ -1,0 +1,26 @@
+module generic_args_relay_donor;
+
+import generic_args_owner_donor as owner;
+import generic_args_home_donor as home;
+import reflect;
+
+export class Q {
+    int v;
+
+    func Q(int v) {
+        this.v = v;
+    }
+}
+
+export func ownBindings(): string {
+    return "${reflect.typeBindings(owner.Holder<Q>(Q(1)))}";
+}
+
+export func rejectsHomeQ(): string {
+    try {
+        owner.ident<Q>(home.Q(1));
+    } catch (TypeError e) {
+        return e.message;
+    }
+    return "accepted";
+}

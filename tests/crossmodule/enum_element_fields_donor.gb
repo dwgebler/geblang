@@ -1,0 +1,50 @@
+module enum_element_fields_donor;
+
+export enum Colour { Red, Blue }
+
+enum Secret { A, B }
+
+export interface Named {
+    func name(): string;
+}
+
+export class Point implements Named {
+    func name(): string { return "point"; }
+}
+
+export class Box<T> {
+    ?T item = null;
+}
+
+export type Either = string|list<Colour>;
+
+export class Palette {
+    list<Colour> colours = [];
+    set<Colour> uniq = {};
+    dict<string, Colour> byName = {};
+    dict<Colour, int> counts = {};
+    Colour[] arr = [];
+    ?list<Colour> maybe = null;
+    list<?Colour> holes = [];
+    Either either = "";
+    list<list<Colour>> nested = [];
+    dict<string, list<Colour>> groups = {};
+    list<Named> names = [];
+    Box<Colour> box = Box<Colour>();
+    list<Box<Colour>> boxes = [];
+    list<Secret> secrets = [];
+    static list<Colour> shared = [];
+
+    func setAll(list<Colour> cs): list<Colour> {
+        this.colours = cs;
+        return this.colours;
+    }
+}
+
+export class Sub extends Palette {
+    list<Colour> extra = [];
+}
+
+export func secrets(): list<Secret> {
+    return [Secret.B];
+}

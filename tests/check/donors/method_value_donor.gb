@@ -1,0 +1,7 @@
+module method_value_donor;
+
+export class Remote {
+    func go(int a, int b): int {
+        return a + b;
+    }
+}

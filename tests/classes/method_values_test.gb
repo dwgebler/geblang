@@ -65,8 +65,9 @@ class MethodValueTest extends test.Test {
         let f = Calc.reg;
         this.assertEquals("int:5", f(5));
         this.assertEquals("str:z", f("z"));
+        any flag = true;
         this.assertThrows(func(): void {
-            let ignored = f(true);
+            let ignored = f(flag);
         }, "no matching overload for Calc.reg");
     }
 
@@ -105,8 +106,9 @@ class MethodValueTest extends test.Test {
         let m = c.go;
         this.assertEquals("int:5", m(5));
         this.assertEquals("str:z", m("z"));
+        any flag = true;
         this.assertThrows(func(): void {
-            let ignored = m(true);
+            let ignored = m(flag);
         }, "no matching overload for Calc.go");
     }
 }

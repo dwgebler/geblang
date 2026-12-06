@@ -1,7 +1,7 @@
 package evaluator
 
 import (
-	"os"
+	"io"
 	"slices"
 	"testing"
 
@@ -10,7 +10,7 @@ import (
 )
 
 func TestNativeInterfaceExportsMatchModuleInterfaces(t *testing.T) {
-	e := New(os.NewFile(0, os.DevNull))
+	e := New(io.Discard)
 	_ = e.installBuiltinTypes(runtime.NewEnvironment())
 	for module := range native.NativeModuleNames {
 		var exported []string

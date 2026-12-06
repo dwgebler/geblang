@@ -1,0 +1,176 @@
+/**
+ * @title Program in-place writes during isolated requests
+ * @summary The program, its tasks and its generators can change lists, dicts,
+ * sets and objects in place while isolated handlers copy that state.
+ *
+ * Tagged "integration" (binds a local port).
+ */
+import test;
+import http;
+import async;
+import net;
+import io;
+
+class Tally {
+    int n = 0;
+    list<int> items = [];
+    func Tally() {}
+}
+
+let entries = [0, 0];
+let counts = {"a": 0};
+let seen = {0};
+let tally = Tally();
+let sideLog = [];
+
+func handler(dict<string, any> request): dict<string, any> {
+    entries.push(-1);
+    counts["a"] = -1;
+    tally.n = -1;
+    int sum = 0;
+    for (int v in tally.items) {
+        sum = sum + v;
+    }
+    return {"status": 200, "body": "${entries.length() >= 2} ${counts.length() >= 1} ${seen.length() >= 1} ${sum >= 0} ${sideLog.length() >= 0}"};
+}
+
+func fire(string base): list {
+    let out = [];
+    for (int i in range(11)) {
+        out.push(async.run(() => http.get(base + "/").text()));
+    }
+    return out;
+}
+
+func steps(int n): generator<int> {
+    for (int i in range(n)) {
+        tally.items.push(i);
+        counts["g"] = i;
+        yield i;
+    }
+}
+
+func mutate(): void {
+    for (int i in range(200)) {
+        entries.push(i);
+        entries[1] = i;
+        counts["k${i % 5}"] = i;
+        counts.delete("k${(i + 2) % 5}");
+        seen.add(i);
+        tally.n = i;
+        tally.items.push(i);
+        if (i % 40 == 0) {
+            entries.sort();
+            entries.reverse();
+        }
+    }
+    for (int v in steps(49)) {
+        entries.push(v);
+    }
+}
+
+func capturedState(): list {
+    int n = 0;
+    let items = [];
+    let serve = func(dict<string, any> request): dict<string, any> {
+        n = n + 1;
+        items.push(-1);
+        return {"status": 200, "body": "${n > 0} ${items.length() > 0}"};
+    };
+    let bump = func(int i): void {
+        n += 2;
+        n++;
+        items.push(i);
+    };
+    let read = func(): string {
+        return "${n} ${items.length()} ${items.contains(-1)}";
+    };
+    return [serve, bump, read];
+}
+
+class HttpProgramWritesDuringRequestsTest extends test.Test {
+    @tag("integration")
+    @test
+    func programWritesCapturedVariablesWhileRequestsCopyThem(): void {
+        let state = capturedState();
+        let bump = state[1];
+        let server = http.listen("127.0.0.1:0", state[0]);
+        try {
+            let tasks = fire("http://" + http.serverAddr(server));
+            async.run(() => {
+                for (int i in range(99)) {
+                    bump(i);
+                }
+                return 0;
+            }).await();
+            for (int i in range(99)) {
+                bump(i);
+            }
+            for (string body in async.all(tasks).await()) {
+                this.assertEquals("true true", body);
+            }
+        } finally {
+            http.close(server);
+        }
+        this.assertEquals("600 200 false", state[2]());
+    }
+
+    @tag("integration")
+    @test
+    func programMutatesInPlaceWhileRequestsCopyState(): void {
+        let server = http.listen("127.0.0.1:0", handler);
+        try {
+            let tasks = fire("http://" + http.serverAddr(server));
+            let side = async.run(() => {
+                for (int i in range(300)) {
+                    sideLog.push(i);
+                }
+                return 0;
+            });
+            mutate();
+            side.await();
+            let bodies = async.all(tasks).await();
+            for (string body in bodies) {
+                this.assertEquals("true true true true true", body);
+            }
+            this.assertEquals(12, bodies.length());
+        } finally {
+            http.close(server);
+        }
+        this.assertEquals(200, tally.n);
+        this.assertEquals(251, tally.items.length());
+        this.assertEquals(49, counts["g"]);
+        this.assertEquals(0, counts["a"]);
+        this.assertEquals(301, sideLog.length());
+        this.assertFalse(entries.contains(-1));
+    }
+
+    @tag("integration")
+    @test
+    func programMutatesInPlaceWhileConnectionsCopyState(): void {
+        let server = net.serve("127.0.0.1", 0, func(dict<string, any> sock): void {
+            entries.push(-1);
+            io.write(sock["stream"], "${entries.length() >= 2}");
+            io.close(sock["stream"]);
+        });
+        try {
+            let parts = (server["localAddr"] as string).split(":");
+            int port = parts[parts.length() - 1] as int;
+            let tasks = [];
+            for (int i in range(7)) {
+                tasks.push(async.run(() => io.readAll(net.dial("127.0.0.1", port)["stream"])));
+            }
+            for (int i in range(200)) {
+                entries.push(i);
+                seen.remove(i);
+            }
+            for (string reply in async.all(tasks).await()) {
+                this.assertEquals("true", reply);
+            }
+        } finally {
+            net.closeListener(server["handle"]);
+        }
+        this.assertFalse(entries.contains(-1));
+        this.assertEquals(0, seen.length());
+    }
+}

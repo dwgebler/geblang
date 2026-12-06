@@ -5,6 +5,7 @@ import (
 	"strconv"
 	"testing"
 
+	"geblang/internal/native"
 	"geblang/internal/runtime"
 )
 
@@ -20,8 +21,8 @@ func TestWriteHTTPResponseSetsContentLength(t *testing.T) {
 	t.Run("dict with bytes body", func(t *testing.T) {
 		body := []byte{1, 2, 3, 4, 5, 6, 7}
 		dict := runtime.NewDict()
-		dict.PutEntry(dictKey(runtime.String{Value: "status"}), runtime.DictEntry{Key: runtime.String{Value: "status"}, Value: runtime.SmallInt{Value: 200}})
-		dict.PutEntry(dictKey(runtime.String{Value: "body"}), runtime.DictEntry{Key: runtime.String{Value: "body"}, Value: runtime.Bytes{Value: body}})
+		dict.PutEntry(native.DictKey(runtime.String{Value: "status"}), runtime.DictEntry{Key: runtime.String{Value: "status"}, Value: runtime.SmallInt{Value: 200}})
+		dict.PutEntry(native.DictKey(runtime.String{Value: "body"}), runtime.DictEntry{Key: runtime.String{Value: "body"}, Value: runtime.Bytes{Value: body}})
 		rec := httptest.NewRecorder()
 		(&Evaluator{}).writeHTTPResponseValue(rec, dict)
 		assertContentLength(t, rec, len(body))

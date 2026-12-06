@@ -5,6 +5,7 @@ import (
 	neturl "net/url"
 	"testing"
 
+	"geblang/internal/native"
 	"geblang/internal/runtime"
 )
 
@@ -35,7 +36,7 @@ func TestCleanRequestPath(t *testing.T) {
 func TestHTTPRequestPathCanonicalized(t *testing.T) {
 	req := &http.Request{Method: "GET", URL: &neturl.URL{Path: "//admin/downloads"}, Header: http.Header{}}
 	entries := httpRequestEntries(req, nil)
-	got := entries[dictKey(runtime.String{Value: "path"})].Value.(runtime.String).Value
+	got := entries[native.DictKey(runtime.String{Value: "path"})].Value.(runtime.String).Value
 	if got != "/admin/downloads" {
 		t.Fatalf("req path = %q, want /admin/downloads", got)
 	}

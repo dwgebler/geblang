@@ -329,12 +329,7 @@ doneFlags:
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
-	// A directly-run file that declares `export func main` auto-invokes it.
-	// Mark the source so the transformed bytecode caches under a distinct key
-	// from the same file's untransformed compilation when imported as a module.
-	if appendMainInvocation(program) {
-		source = append(source, []byte("\n/*__geb_automain__*/\n")...)
-	}
+	source = withMainInvocation(program, source)
 	// Cross-module analysis runs inside runScript: gated on the .gbc
 	// cache miss for the VM, every invocation for the evaluator.
 	exitCode, err := runScript(args[0], args[1:], source, program, mode, allowFFI, os.Stdout, traceWriter(traceExec, os.Stderr))
@@ -1367,10 +1362,10 @@ func applyManifestCapabilities(dir string) {
 }
 
 func runScript(sourcePath string, scriptArgs []string, source []byte, program *ast.Program, mode executionMode, allowFFI []string, stdout io.Writer, trace io.Writer) (int, error) {
-	applyManifestCapabilities(filepath.Dir(sourcePath))
+	applyManifestCapabilities(scriptDir(sourcePath))
 	memwatch.Start()
 	// Keep advisory analysis warnings off the program's stdout (stderr instead).
-	scriptResolver := modules.NewResolver([]string{filepath.Dir(sourcePath)})
+	scriptResolver := modules.NewResolver([]string{scriptDir(sourcePath)})
 	analyze := crossModuleAnalyzer(sourcePath, program, scriptResolver, os.Stderr, "warning: ")
 	// On the VM path the cross-module analysis runs inside the compile
 	// (cache-miss) step; track whether it ran so the eval fallback does
@@ -1381,11 +1376,11 @@ func runScript(sourcePath string, scriptArgs []string, source []byte, program *a
 		analyzedDuringCompile = true
 		if err == nil {
 			traceExecution(trace, "vm", "")
-			basePaths := []string{filepath.Dir(sourcePath)}
+			basePaths := []string{scriptDir(sourcePath)}
 			stateful := evaluator.NewWithArgsAndModulePaths(stdout, scriptArgs, basePaths)
 			stateful.AssertionsDisabled = bytecode.AssertionsDisabled
 			defer stateful.Cleanup()
-			if policy, perr := stateful.BuildFFIPolicy(filepath.Dir(sourcePath), allowFFI); perr == nil {
+			if policy, perr := stateful.BuildFFIPolicy(scriptDir(sourcePath), allowFFI); perr == nil {
 				stateful.SetFFIPolicy(policy)
 			} else {
 				return 1, perr
@@ -1498,10 +1493,10 @@ func traceExecution(writer io.Writer, engine string, reason string) {
 }
 
 func runEvaluator(sourcePath string, scriptArgs []string, program *ast.Program, allowFFI []string, stdout io.Writer) (int, error) {
-	e := evaluator.NewWithArgsAndModulePaths(stdout, scriptArgs, []string{filepath.Dir(sourcePath)})
+	e := evaluator.NewWithArgsAndModulePaths(stdout, scriptArgs, []string{scriptDir(sourcePath)})
 	e.AssertionsDisabled = bytecode.AssertionsDisabled
 	e.SetModuleStaticChecker(cachedModuleStaticCheck)
-	if policy, err := e.BuildFFIPolicy(filepath.Dir(sourcePath), allowFFI); err == nil {
+	if policy, err := e.BuildFFIPolicy(scriptDir(sourcePath), allowFFI); err == nil {
 		e.SetFFIPolicy(policy)
 	} else {
 		return 1, err
@@ -2232,13 +2227,17 @@ func importError(program *ast.Program, opts check.Options) error {
 	return parseDiagnosticsError(check.ImportErrors(program, opts, moduleCompiled))
 }
 
-func moduleCompiled(path string) bool {
+func moduleCompiled(path string, modulePaths []string) bool {
 	source, err := os.ReadFile(path)
 	if err != nil {
 		return false
 	}
-	_, err = os.Stat(bytecode.CachePath(bytecodeCacheDir(), path, source, version))
-	return err == nil
+	data, err := os.ReadFile(moduleCachePath(bytecodeCacheDir(), path, source))
+	if err != nil {
+		return false
+	}
+	chunk, err := bytecode.Decode(data)
+	return err == nil && chunk.Compiler == version && chunk.SourceHash == bytecode.SourceHash(source) && bcloader.AnalysisDepsFresh(chunk, modulePaths)
 }
 
 func parseDiagnosticsError(diags []check.Diagnostic) error {
@@ -2284,12 +2283,12 @@ func cachedModuleChunk(sourcePath string, source []byte, paths []string) (byteco
 	if bytecode.AssertionsDisabled {
 		return bytecode.Chunk{}, false
 	}
-	data, err := os.ReadFile(bytecode.CachePath(bytecodeCacheDir(), sourcePath, source, version))
+	data, err := os.ReadFile(moduleCachePath(bytecodeCacheDir(), sourcePath, source))
 	if err != nil {
 		return bytecode.Chunk{}, false
 	}
 	chunk, err := bytecode.Decode(data)
-	if err != nil || !chunk.ClassAliasesResolved || chunk.Compiler != version || chunk.SourceHash != bytecode.SourceHash(source) || !bytecode.EmbedsFresh(chunk, sourcePath) || !bcloader.AliasSourcesFresh(chunk, paths) {
+	if err != nil || !chunk.ClassAliasesResolved || chunk.Compiler != version || chunk.SourceHash != bytecode.SourceHash(source) || !bytecode.EmbedsFresh(chunk, sourcePath) || !bcloader.AliasSourcesFresh(chunk, paths) || !bcloader.AnalysisDepsFresh(chunk, paths) {
 		return bytecode.Chunk{}, false
 	}
 	return chunk, true
@@ -2311,23 +2310,31 @@ func compileModuleChunk(program *ast.Program, source []byte, resolver *modules.R
 
 func loadOrCompileBytecode(sourcePath string, source []byte, astProgram *ast.Program, analyze func() error, resolver *modules.Resolver, module *moduleCacheTarget) (bytecode.Chunk, error) {
 	cacheDir := bytecodeCacheDir()
-	cachePath := bytecode.CachePath(cacheDir, sourcePath, source, version)
+	cachePath := entryCachePath(cacheDir, sourcePath, source)
+	if module != nil {
+		cachePath = moduleCachePath(cacheDir, sourcePath, source)
+	}
 	// --no-assert mutates the compiled chunk in a way the cache key
 	// doesn't capture; skip the cache on both read and write so the
 	// next normal run doesn't pick up an asserts-elided chunk.
 	if !bytecode.AssertionsDisabled {
 		if data, err := os.ReadFile(cachePath); err == nil {
 			chunk, err := bytecode.Decode(data)
-			if err == nil && chunk.Compiler == version && chunk.SourceHash == bytecode.SourceHash(source) && bytecode.EmbedsFresh(chunk, sourcePath) && bytecode.TypeAliasDepsFresh(chunk, check.TypeAliasLookup(astProgram, resolver, nil)) && (!chunk.ClassAliasesResolved || (module != nil && bcloader.AliasSourcesFresh(chunk, module.paths))) {
+			if err == nil && chunk.Compiler == version && chunk.SourceHash == bytecode.SourceHash(source) && bytecode.EmbedsFresh(chunk, sourcePath) && bytecode.TypeAliasDepsFresh(chunk, check.TypeAliasLookup(astProgram, resolver, nil)) && (!chunk.ClassAliasesResolved || (module != nil && bcloader.AliasSourcesFresh(chunk, module.paths))) && bcloader.AnalysisDepsFresh(chunk, resolver.ModulePaths) {
 				return chunk, nil
 			}
 		}
 	}
-	// Cache miss: analyze before compiling so a cached chunk always
-	// reflects a clean prior analysis; abort without caching on error.
+	// A cached chunk must reflect a clean analysis against the dependencies it records.
+	var deps []bytecode.AnalysisDep
 	if analyze != nil {
 		if err := analyze(); err != nil {
 			return bytecode.Chunk{}, err
+		}
+	}
+	if analyze != nil && !bytecode.AssertionsDisabled {
+		for _, d := range check.AnalysisDependencies(astProgram, resolver, analysisModuleCache) {
+			deps = append(deps, bytecode.AnalysisDep{Module: d.Module, Dirs: d.Dirs, Path: d.Path, Hash: d.Hash})
 		}
 	}
 	var chunk bytecode.Chunk
@@ -2344,6 +2351,7 @@ func loadOrCompileBytecode(sourcePath string, source []byte, astProgram *ast.Pro
 	if bytecode.AssertionsDisabled {
 		return chunk, nil
 	}
+	chunk.AnalysisDeps = deps
 	encoded, err := bytecode.Encode(chunk)
 	if err != nil {
 		return bytecode.Chunk{}, err
@@ -2356,8 +2364,27 @@ func loadOrCompileBytecode(sourcePath string, source []byte, astProgram *ast.Pro
 
 const cacheDirName = ".geblang-cache"
 
+// A file run as the program and the same file imported as a module compile differently, so they never share a cache entry.
+func entryCachePath(dir, sourcePath string, source []byte) string {
+	return bytecode.CachePath(dir, sourcePath, source, version+"\x00entry")
+}
+
+func moduleCachePath(dir, sourcePath string, source []byte) string {
+	return bytecode.CachePath(dir, sourcePath, source, version+"\x00module")
+}
+
 // bundleCacheRoot keeps a built binary's cache inside its extraction dir, so it never writes to the working directory.
 var bundleCacheRoot string
+
+// bundleSourceRoot is a built binary's module root, which a dotted entry's own directory is not.
+var bundleSourceRoot string
+
+func scriptDir(sourcePath string) string {
+	if bundleSourceRoot != "" {
+		return bundleSourceRoot
+	}
+	return filepath.Dir(sourcePath)
+}
 
 func bytecodeCacheRoot() string {
 	if bundleCacheRoot != "" {

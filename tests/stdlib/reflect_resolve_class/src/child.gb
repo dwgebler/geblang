@@ -1,0 +1,7 @@
+module reflect_resolve_class.child;
+import reflect_resolve_class.donor as donor;
+import reflect_resolve_class.tasks as models;
+
+export class AuditedHandler extends donor.TaskHandler {
+    func audit(models.Task task): void {}
+}

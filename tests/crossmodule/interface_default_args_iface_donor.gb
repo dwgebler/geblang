@@ -1,0 +1,13 @@
+module interface_default_args_iface_donor;
+
+export interface Labelled {
+    func label(string n): string {
+        return "label " + n;
+    }
+}
+
+export interface Holder<T> {
+    func put(T v): string {
+        return "put ${v}";
+    }
+}

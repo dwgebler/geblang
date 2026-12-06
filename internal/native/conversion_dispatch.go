@@ -6,7 +6,7 @@ import (
 	"geblang/internal/runtime"
 )
 
-// conversionKeys are the native serialize/deserialize functions that need the calling backend's ConversionContext (instance __serialize or class deserialization).
+// conversionKeys are the natives that need the calling backend's ConversionContext (instance __serialize, class deserialization, copy hooks).
 var conversionKeys = map[string]bool{
 	"json.stringify": true,
 	"json.write":     true,
@@ -17,6 +17,7 @@ var conversionKeys = map[string]bool{
 	"toml.parseAs":   true,
 	"xml.parseAs":    true,
 	"xml.stringify":  true,
+	"clone.deep":     true,
 }
 
 func isConversionKey(key string) bool { return conversionKeys[key] }
@@ -42,6 +43,11 @@ func callConversion(ctx ConversionContext, key string, args []runtime.Value) (ru
 		return xmlParseAsCtx(ctx, args)
 	case "xml.stringify":
 		return xmlStringifyCtx(ctx, args)
+	case "clone.deep":
+		if len(args) != 1 {
+			return nil, fmt.Errorf("clone.deep expects one argument")
+		}
+		return DeepCopy(ctx, args[0])
 	}
 	return nil, fmt.Errorf("unsupported native call %s", key)
 }

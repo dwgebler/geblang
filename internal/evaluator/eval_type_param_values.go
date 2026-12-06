@@ -148,8 +148,7 @@ func boundTypeBindings(class *runtime.Class, typeArgs []string) map[string]strin
 }
 
 func parseBoundTypeRefOrNil(bound string) *ast.TypeRef {
-	ref, _ := parsedBoundTypeRef(bound)
-	return ref
+	return boundTypeRefOrNil(bound)
 }
 
 // callWithTypeArgs gives a call on a bound class value the class's type arguments, as if written Box<int>(...).

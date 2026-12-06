@@ -68,7 +68,8 @@ class InterfaceDefaultTypeParamsTest extends test.Test {
             RawChild<int>().hold(Item());
         });
         this.assertThrows(func(): void {
-            IntHolder().typed(Item());
+            any item = Item();
+            IntHolder().typed(item);
         });
         this.assertEquals(5, IntHolder().hold(5));
         this.assertTrue(Second<int, Item>().hold(Item()) instanceof Item);

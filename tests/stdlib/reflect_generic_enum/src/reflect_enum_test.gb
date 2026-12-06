@@ -1,0 +1,89 @@
+/**
+ * @title reflect.resolveEnum, enumCases and enumBacking
+ * @summary Resolves enum names as written in a scope's declaring module and
+ * reads an enum's variants, backing values, payload types and backing type.
+ */
+import reflect;
+import test;
+import reflect_generic_enum.types as g;
+import reflect_generic_enum.base as base;
+
+enum Local {
+    One,
+    Two(int, ?string)
+}
+
+class Here {}
+
+func here(): void {}
+
+class ReflectEnumTest extends test.Test {
+    @test
+    func fromImportedAndAliasedNamesResolveInDeclaringModule(): void {
+        this.assertTrue(reflect.resolveEnum(base.handler, "Level") == g.Level);
+        this.assertTrue(reflect.resolveEnum(base.handler, "Form") == g.Shape);
+        this.assertTrue(reflect.resolveEnum(base.handler, "g.Tag") == g.Tag);
+        this.assertTrue(reflect.resolveEnum(base.Page, "Form") == g.Shape);
+        this.assertTrue(reflect.resolveEnum(base.Page(), "Form") == g.Shape);
+    }
+
+    @test
+    func importNamesStayWithTheirModule(): void {
+        this.assertNull(reflect.resolveEnum(here, "Form"));
+        this.assertNull(reflect.resolveEnum(base.handler, "Shape"));
+    }
+
+    @test
+    func canonicalNamesResolveFromAnyScope(): void {
+        this.assertTrue(reflect.resolveEnum(here, "reflect_generic_enum.types.Level") == g.Level);
+        this.assertNotNull(reflect.resolveEnum(Here, "reflect_generic_enum.types.Secret"));
+        this.assertTrue(reflect.resolveEnum(here, "Local") == Local);
+    }
+
+    @test
+    func typeSyntaxClassesAndUnknownNamesAreNull(): void {
+        this.assertNull(reflect.resolveEnum(base.handler, "?Level"));
+        this.assertNull(reflect.resolveEnum(base.handler, "list<Level>"));
+        this.assertNull(reflect.resolveEnum(base.handler, "Duo"));
+        this.assertNull(reflect.resolveEnum(base.handler, "g.Missing"));
+        this.assertNull(reflect.resolveEnum(here, "Here"));
+    }
+
+    @test
+    func casesListVariantsInDeclaredOrder(): void {
+        let cases = reflect.enumCases(g.Level);
+        this.assertEquals(2, cases.length());
+        this.assertEquals({"name": "Low", "value": 1, "fields": []}, cases[0]);
+        this.assertEquals({"name": "High", "value": 2, "fields": []}, cases[1]);
+        this.assertEquals("hot", reflect.enumCases(g.Tag)[0]["value"]);
+    }
+
+    @test
+    func casesReportPayloadTypesAsWritten(): void {
+        let cases = reflect.enumCases(Local);
+        this.assertEquals({"name": "One", "value": null, "fields": []}, cases[0]);
+        this.assertEquals({"name": "Two", "value": null, "fields": ["int", "?string"]}, cases[1]);
+        this.assertEquals(["float", "list<Item>"], reflect.enumCases(g.Shape)[1]["fields"]);
+    }
+
+    @test
+    func variantStandsInForItsEnum(): void {
+        this.assertEquals(reflect.enumCases(g.Shape), reflect.enumCases(g.Shape.Dot));
+        this.assertEquals("string", reflect.enumBacking(g.Tag.Cold));
+    }
+
+    @test
+    func backingType(): void {
+        this.assertEquals("int", reflect.enumBacking(g.Level));
+        this.assertEquals("string", reflect.enumBacking(g.Tag));
+        this.assertNull(reflect.enumBacking(g.Shape));
+        this.assertNull(reflect.enumBacking(Local));
+    }
+
+    @test
+    func nonEnumsRaise(): void {
+        this.assertThrows(func(): any { return reflect.enumCases(Here); }, "expects enum, got class");
+        this.assertThrows(func(): any { return reflect.enumBacking(5); }, "expects enum, got int");
+        this.assertThrows(func(): any { return reflect.resolveEnum(Local, "Local"); }, "expects function, method, class or instance");
+    }
+}

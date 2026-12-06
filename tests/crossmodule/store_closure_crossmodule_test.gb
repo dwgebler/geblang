@@ -1,0 +1,77 @@
+/**
+ * @title store.Store copies closures like clone.deep
+ * @summary A closure written to or read from a store.Store is a copy: it gets
+ * its own copy of the local variables it captured, while module variables stay
+ * shared, for closures declared here and in an imported module.
+ */
+import test;
+import store;
+import async;
+import clone_closure_donor as donor;
+
+int hits = 0;
+
+func makeLocal(): callable {
+    list<int> mine = [];
+    return func(): list<int> {
+        hits = hits + 1;
+        mine.push(hits);
+        return mine;
+    };
+}
+
+class StoreClosureCrossModuleTest extends test.Test {
+    @test
+    func storedLocalClosureKeepsItsOwnCaptures(): void {
+        hits = 0;
+        let f = makeLocal();
+        f();
+        let s = store.Store();
+        s.set("f", f);
+        let g = s.get("f");
+        this.assertEquals([1, 2], g());
+        this.assertEquals([1, 3], f());
+        this.assertEquals(3, hits);
+        let h = s.get("f");
+        this.assertEquals([1, 4], h());
+    }
+
+    @test
+    func oneClosureTwiceInAValueStaysOneCopy(): void {
+        let f = makeLocal();
+        let s = store.Store();
+        s.set("pair", [f, f]);
+        let pair = s.get("pair");
+        let first = pair[0];
+        let second = pair[1];
+        first();
+        this.assertEquals(2, second().length());
+        this.assertEquals(1, f().length());
+    }
+
+    @test
+    func storedImportedClosureSharesItsModuleVariables(): void {
+        let before = donor.total();
+        let c = donor.makeCounter();
+        c();
+        let s = store.Store();
+        s.set("c", c);
+        let d = s.get("c");
+        this.assertEquals([before + 1, before + 2], d());
+        this.assertEquals([before + 1, before + 3], c());
+        this.assertEquals(before + 3, donor.total());
+    }
+
+    @test
+    func concurrentReadersGetSeparateCopies(): void {
+        let f = makeLocal();
+        let s = store.Store();
+        s.set("f", f);
+        let tasks = [
+            async.run(() => s.get("f")().length()),
+            async.run(() => s.get("f")().length())
+        ];
+        this.assertEquals([1, 1], async.all(tasks).await());
+        this.assertEquals(1, f().length());
+    }
+}

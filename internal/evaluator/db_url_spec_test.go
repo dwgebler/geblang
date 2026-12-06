@@ -3,6 +3,7 @@ package evaluator
 import (
 	"testing"
 
+	"geblang/internal/native"
 	"geblang/internal/runtime"
 )
 
@@ -33,7 +34,7 @@ func TestDBConnectionSpecDictKeyWinsOverURL(t *testing.T) {
 		"maxOpenConns": runtime.NewInt64(3),
 	} {
 		k := runtime.String{Value: key}
-		options.PutEntry(dictKey(k), runtime.DictEntry{Key: k, Value: value})
+		options.PutEntry(native.DictKey(k), runtime.DictEntry{Key: k, Value: value})
 	}
 	driver, dsn, args, err := dbConnectionSpec(syntheticCall("db.Connection"), []runtime.Value{options})
 	if err != nil || driver != "pgx" || dsn != "postgres://db/shop" {

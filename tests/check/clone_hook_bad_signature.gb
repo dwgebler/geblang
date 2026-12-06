@@ -1,0 +1,9 @@
+/**
+ * @category Tests
+ * @summary geblang check MUST reject a __clone hook whose parameter is not the original object.
+ */
+class Doc {
+    string title = "";
+    func Doc() {}
+    func __clone(int depth): void {}
+}

@@ -1,0 +1,31 @@
+/**
+ * @title Module values as keys across modules
+ * @summary A module value keys dicts and sets by the module it names, however
+ * and wherever that module was imported.
+ */
+import test;
+import reflect;
+import module_value_keys_target_donor;
+import module_value_keys_target_donor as t;
+import module_value_keys_relay_donor as r;
+
+class ModuleValueKeysCrossmoduleTest extends test.Test {
+    @test
+    func everyImportFormIsOneKey(): void {
+        let direct = reflect.module("module_value_keys_target_donor");
+        let aliased = reflect.module("t");
+        let relayed = r.target();
+        let other = reflect.module("r");
+        dict<any, int> keyed = {};
+        keyed[direct] = 1;
+        keyed[aliased] = 2;
+        keyed[relayed] = 3;
+        keyed[other] = 4;
+        this.assertEquals(2, keyed.length());
+        this.assertEquals(3, keyed[aliased]);
+        this.assertEquals(2, ([direct, aliased, relayed, other] as set).length());
+        this.assertTrue({direct}.contains(relayed));
+        this.assertTrue(aliased == relayed);
+        this.assertFalse(direct == other);
+    }
+}

@@ -14,3 +14,11 @@ func registerClone(r *Registry) {
 		return runtime.CloneValue(args[0]), nil
 	})
 }
+
+// DeepCopy is clone.deep and deepCopy(): a deep copy finished by the backend's copy hooks.
+func DeepCopy(ctx ConversionContext, value runtime.Value) (runtime.Value, error) {
+	if ctx.CopyHooks == nil {
+		return runtime.CloneValue(value), nil
+	}
+	return runtime.DeepCopy(value, ctx.CopyHooks)
+}

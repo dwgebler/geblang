@@ -39,6 +39,14 @@ type chunkSharedMeta struct {
 
 	testAncestors sync.Map
 	abstractness  sync.Map
+
+	interfaceDefaults sync.Map
+}
+
+type interfaceDefaultKey struct {
+	loader ModuleLoader
+	class  string
+	method string
 }
 
 type classValueKey struct {

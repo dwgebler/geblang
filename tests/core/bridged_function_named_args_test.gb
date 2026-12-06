@@ -1,0 +1,170 @@
+/**
+ * @title Functions read back from a native keep their signature
+ * @summary A function value stored in and read back from a native (a store,
+ * a dict or list held there, a task result) keeps named arguments, defaults,
+ * variadics, spreads and parameter types, and errors name the real function,
+ * on both backends. A handler read back and served stays per-request isolated.
+ *
+ * Tagged "integration" (binds local ports).
+ */
+import test;
+import http;
+import store;
+import async;
+
+func top(int x, int y = 10): int {
+    return x + y;
+}
+
+func vari(string p, int ... rest): string {
+    return "${p}${rest}";
+}
+
+func ov(int a): string {
+    return "int ${a}";
+}
+
+func ov(string a, string b = "z"): string {
+    return "str ${a}${b}";
+}
+
+func twice(callable f): callable {
+    return func(int x, int y = 10): int {
+        return f(x, y: y) * 2;
+    };
+}
+
+@twice
+func dec(int x, int y = 10): int {
+    return x + y;
+}
+
+class Calc {
+    int n;
+
+    func Calc(int n) {
+        this.n = n;
+    }
+
+    func m(int a, int b = 3): int {
+        return this.n + a * b;
+    }
+
+    static func s(int a, int b = 4): int {
+        return a * b;
+    }
+}
+
+func nestedThroughStore(): int {
+    func inner(int a, int b = 7): int {
+        return a - b;
+    }
+    let st = store.Store();
+    st.set("i", inner);
+    return st.get("i")(10, b: 1);
+}
+
+func makeHandler(string prefix): any {
+    int n = 0;
+    return func(Request q): Response {
+        n++;
+        return http.response("${prefix}=${n}");
+    };
+}
+
+func fetchTwice(any handler, dict<string, any> opts): list<string> {
+    let s = http.listen("127.0.0.1:0", handler, opts);
+    let base = "http://" + http.serverAddr(s);
+    list<string> out = [http.get(base + "/a").text(), http.get(base + "/b").text()];
+    http.close(s);
+    return out;
+}
+
+class BridgedFunctionNamedArgsTest extends test.Test {
+    @test
+    func topLevelAndAnonymousFunctions(): void {
+        let s = store.Store();
+        s.set("top", top);
+        s.set("anon", func(int a, int b = 5): int { return a * b; });
+        this.assertEquals(3, s.get("top")(1, y: 2));
+        this.assertEquals(3, s.get("top")(y: 2, x: 1));
+        this.assertEquals(11, s.get("top")(1));
+        this.assertEquals(6, s.get("anon")(2, b: 3));
+        this.assertEquals(10, s.get("anon")(2));
+        this.assertTrue(s.get("top") == top);
+    }
+
+    @test
+    func closuresAndMethodValues(): void {
+        let cap = 100;
+        let s = store.Store();
+        s.set("clo", func(int a, int b = 1): int { return cap + a + b; });
+        s.set("bm", Calc(2).m);
+        s.set("sm", Calc.s);
+        this.assertEquals(103, s.get("clo")(1, b: 2));
+        this.assertEquals(12, s.get("bm")(1, b: 10));
+        this.assertEquals(10, s.get("sm")(2, b: 5));
+        this.assertEquals(9, nestedThroughStore());
+    }
+
+    @test
+    func variadicsSpreadsOverloadsAndDecorators(): void {
+        let s = store.Store();
+        s.set("vari", vari);
+        s.set("ov", ov);
+        s.set("dec", dec);
+        s.set("top", top);
+        let nums = [4, 5];
+        let named = {"y": 9};
+        this.assertEquals("p[1, 2]", s.get("vari")("p", 1, 2));
+        this.assertEquals("q[]", s.get("vari")(p: "q"));
+        this.assertEquals("r[4, 5]", s.get("vari")("r", ...nums));
+        this.assertEquals("str ac", s.get("ov")("a", b: "c"));
+        this.assertEquals(6, s.get("dec")(1, y: 2));
+        this.assertEquals(10, s.get("top")(1, ...named));
+    }
+
+    @test
+    func nestedInContainersAndUpdatesAndTasks(): void {
+        let s = store.Store();
+        s.set("d", {"f": top});
+        s.set("l", [top]);
+        s.set("top", top);
+        this.assertEquals(4, s.get("d")["f"](1, y: 3));
+        this.assertEquals(5, s.get("l")[0](1, y: 4));
+        this.assertEquals(4, s.update("top", func(any old): any { return old; })(2, y: 2));
+        let t = async.run(func(): callable { return top; });
+        any back = await t;
+        this.assertEquals(3, back(1, y: 2));
+    }
+
+    @test
+    func errorsNameTheRealFunction(): void {
+        let s = store.Store();
+        s.set("top", top);
+        string unknownName = "";
+        try {
+            s.get("top")(1, z: 2);
+        } catch (Error e) {
+            unknownName = e.message;
+        }
+        this.assertEquals("top has no parameter z", unknownName);
+        string wrongType = "";
+        try {
+            s.get("top")("no");
+        } catch (Error e) {
+            wrongType = e.message;
+        }
+        this.assertEquals("top expects int for parameter 'x', got string", wrongType);
+    }
+
+    @tag("integration")
+    @test
+    func handlerReadBackStaysIsolated(): void {
+        let s = store.Store();
+        s.set("iso", makeHandler("iso"));
+        s.set("shared", makeHandler("shared"));
+        this.assertEquals(["iso=1", "iso=1"], fetchTwice(s.get("iso"), {}));
+        this.assertEquals(["shared=1", "shared=2"], fetchTwice(s.get("shared"), {"shareHandler": true}));
+    }
+}

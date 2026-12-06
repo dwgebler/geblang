@@ -1,0 +1,101 @@
+/**
+ * @title Collections stored in a generic field take the bound element type
+ * @summary A list, dict or set written to a field declared as a class type
+ * parameter bound to a collection type (`Holder<list<Q>>`) is tagged with
+ * the bound element types, so a later write of another type is rejected,
+ * whether the value was built inside generic code or passed in, for own
+ * and inherited fields and nested collections.
+ */
+import test;
+
+class Q {
+    int v;
+
+    func Q(int v) {
+        this.v = v;
+    }
+}
+
+class R {
+    int v;
+
+    func R(int v) {
+        this.v = v;
+    }
+}
+
+class Holder<T> {
+    T item;
+
+    func Holder(T item) {
+        this.item = item;
+    }
+
+    func set(T item): void {
+        this.item = item;
+    }
+}
+
+class SubHolder<T> extends Holder<T> {
+    func SubHolder(T item) {
+        parent(item);
+    }
+}
+
+func wrapList<T>(T x): Holder<list<T>> {
+    return Holder<list<T>>([x]);
+}
+
+func wrapDict<T>(T x): Holder<dict<string, T>> {
+    return Holder<dict<string, T>>({"a": x});
+}
+
+func wrapSet<T>(T x): Holder<set<T>> {
+    return Holder<set<T>>({x});
+}
+
+func wrapNested<T>(T x): Holder<list<list<T>>> {
+    return Holder<list<list<T>>>([[x]]);
+}
+
+func wrapSub<T>(T x): SubHolder<list<T>> {
+    return SubHolder<list<T>>([x]);
+}
+
+class GenericBoundCollectionTagsTest extends test.Test {
+    func message(any action): string {
+        try {
+            action();
+        } catch (TypeError e) {
+            return e.message;
+        }
+        return "accepted";
+    }
+
+    @test
+    func collectionsBuiltInGenericCode(): void {
+        any l = wrapList<Q>(Q(1));
+        any d = wrapDict<Q>(Q(1));
+        any s = wrapSet<Q>(Q(1));
+        any n = wrapNested<Q>(Q(1));
+        any inferred = wrapList(Q(1));
+        this.assertEquals("cannot push R to list<Q>", this.message(func(): void { l.item.push(R(1)); }));
+        this.assertEquals("cannot assign R to dict<string, Q>", this.message(func(): void { d.item["b"] = R(1); }));
+        this.assertEquals("cannot add R to set<Q>", this.message(func(): void { s.item.add(R(1)); }));
+        this.assertEquals("cannot push R to list<Q>", this.message(func(): void { n.item[0].push(R(1)); }));
+        this.assertEquals("cannot push list to list<list<Q>>", this.message(func(): void { n.item.push([R(1)]); }));
+        this.assertEquals("cannot push R to list<Q>", this.message(func(): void { inferred.item.push(R(1)); }));
+        l.item.push(Q(2));
+        this.assertEquals(2, l.item.length());
+    }
+
+    @test
+    func collectionsPassedToGenericFields(): void {
+        any direct = Holder<list<Q>>([Q(1)]);
+        this.assertEquals("cannot push R to list<Q>", this.message(func(): void { direct.item.push(R(1)); }));
+        direct.set([Q(2)]);
+        this.assertEquals("cannot push R to list<Q>", this.message(func(): void { direct.item.push(R(1)); }));
+        any sub = wrapSub<Q>(Q(1));
+        this.assertEquals("cannot push R to list<Q>", this.message(func(): void { sub.item.push(R(1)); }));
+    }
+}

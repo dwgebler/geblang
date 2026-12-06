@@ -1,0 +1,72 @@
+/**
+ * @title Composite keys never alias through separators
+ * @summary Lists, dicts, sets, frozen instances and enum payloads used as
+ * dict keys or set members stay distinct even when their strings contain the
+ * characters the engine uses between nested keys.
+ */
+import test;
+import store;
+import dataframe as df;
+
+@immutable
+class Pair {
+    string x;
+    string y;
+
+    func Pair(string x, string y) {
+        this.x = x;
+        this.y = y;
+    }
+}
+
+enum Box {
+    Items(list<string>)
+}
+
+class CompositeKeySeparatorTest extends test.Test {
+    @test
+    func listsStayDistinct(): void {
+        let lists = [["a", "b"], ["a,sb"], ["a", "b"]] as set;
+        this.assertEquals(2, lists.length());
+        this.assertTrue(lists.contains(["a,sb"]));
+        let nested = [[["a", "b"]], [["a,sb"]], [["a"], "b"]] as set;
+        this.assertEquals(3, nested.length());
+    }
+
+    @test
+    func dictsAndSetsStayDistinct(): void {
+        this.assertEquals(2, ([{"a": "b=sc"}, {"a=sb": "c"}] as set).length());
+        this.assertEquals(2, ([{"a": "x", "b": "y"}, {"a": "x,sb=sy"}] as set).length());
+        this.assertEquals(2, ([{"a", "b"}, {"a,sb"}] as set).length());
+    }
+
+    @test
+    func frozenInstancesAndPayloadsStayDistinct(): void {
+        this.assertEquals(2, ([Pair("a,y=sb", "c"), Pair("a", "b,y=sc")] as set).length());
+        this.assertEquals(2, ([Box.Items(["a", "b"]), Box.Items(["a,sb"])] as set).length());
+    }
+
+    @test
+    func dictAndStoreLookups(): void {
+        dict<any, int> d = {};
+        d[["a", "b"]] = 1;
+        d[["a,sb"]] = 2;
+        this.assertEquals(2, d.length());
+        this.assertEquals(1, d[["a", "b"]]);
+        this.assertEquals(2, d[["a,sb"]]);
+        let s = store.Store();
+        s.set(["a", "b"], 1);
+        s.set(["a,sb"], 2);
+        this.assertEquals(2, s.len());
+        this.assertEquals(1, s.get(["a", "b"]));
+        let grouped = [["a", "b"], ["a,sb"]].groupBy(func(any v): any { return v; });
+        this.assertEquals(2, grouped.length());
+    }
+
+    @test
+    func dataframeGroupKeys(): void {
+        let f = df.fromDict({"a": ["x\u{1f}y", "x", null, "\u{0}n"], "b": ["z", "y\u{1f}z", "q", "q"], "n": [1, 2, 3, 4]});
+        this.assertEquals(4, f.groupBy(["a", "b"]).agg({"n": "count"}).rows());
+        this.assertEquals(4, f.groupBy("a").agg({"n": "count"}).rows());
+    }
+}

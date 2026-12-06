@@ -1,0 +1,27 @@
+/**
+ * @title Printing imported values that contain themselves
+ * @summary A list built in another module that holds itself prints
+ * [...] where it repeats, whichever module renders it, and dump marks an
+ * imported instance met again inside itself as Class{...}.
+ */
+import test;
+import cyclic_print_donor as donor;
+
+class CyclicPrintCrossmoduleTest extends test.Test {
+    @test
+    func importedListRendersEverywhere(): void {
+        list<any> l = donor.looped();
+        this.assertEquals("[1, [...]]", "${l}");
+        this.assertEquals("[1, [...]]", donor.render(l));
+        list<any> mine = [2];
+        mine.push(mine);
+        this.assertEquals("[2, [...]]", donor.render(mine));
+    }
+
+    @test
+    func importedInstanceDump(): void {
+        donor.Node n = donor.Node("n");
+        n.next.push(n);
+        this.assertEquals("Node{name: string(\"n\"), next: list[Node{...}]}", dump(n));
+    }
+}

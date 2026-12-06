@@ -26,12 +26,15 @@ import (
 )
 
 type page struct {
-	Source string
-	Origin string
-	Output string
-	Title  string
-	HTML   string
-	Depth  int
+	Source   string
+	Origin   string
+	Output   string
+	Title    string
+	HTML     string
+	Depth    int
+	NavAfter string
+	// RedirectFrom lists former source files whose URLs now redirect here.
+	RedirectFrom []string
 }
 
 var docMarkdown = goldmark.New(
@@ -201,6 +204,13 @@ func main() {
 		if err := writeRedirect(outDir, pages[0].Output); err != nil {
 			fatal(err)
 		}
+	}
+	redirects, err := pageRedirects(pages)
+	if err != nil {
+		fatal(err)
+	}
+	if err := writePageRedirects(outDir, redirects); err != nil {
+		fatal(err)
 	}
 	if canonicalBase != "" {
 		if err := os.WriteFile(filepath.Join(outDir, "sitemap.xml"), []byte(sitemapXML(pages, gitLastModified)), 0o644); err != nil {
@@ -757,13 +767,104 @@ func loadPages(srcDir string) ([]page, error) {
 		}
 		out := outputPath(rel)
 		pages = append(pages, page{
-			Source: file,
-			Origin: file,
-			Output: out,
-			Title:  title,
-			HTML:   markdownToHTML(content),
-			Depth:  strings.Count(filepath.ToSlash(rel), "/"),
+			Source:       file,
+			Origin:       file,
+			Output:       out,
+			Title:        title,
+			HTML:         markdownToHTML(content),
+			Depth:        strings.Count(filepath.ToSlash(rel), "/"),
+			NavAfter:     markerValue(content, navAfterMarker),
+			RedirectFrom: markerValues(content, redirectFromMarker),
 		})
+	}
+	return orderNavAfter(pages, srcDir)
+}
+
+var navAfterMarker = regexp.MustCompile(`(?m)^<!--\s*docsite:nav-after\s+(\S+)\s*-->\s*$`)
+
+var redirectFromMarker = regexp.MustCompile(`(?m)^<!--\s*docsite:redirect-from\s+(\S+)\s*-->\s*$`)
+
+func markerValues(content []byte, marker *regexp.Regexp) []string {
+	var values []string
+	for _, m := range marker.FindAllSubmatch(content, -1) {
+		values = append(values, string(m[1]))
+	}
+	return values
+}
+
+// pageRedirects maps each old output path named by a `<!-- docsite:redirect-from FILE.md -->` marker to the page that replaced it.
+func pageRedirects(pages []page) (map[string]string, error) {
+	outputs := map[string]bool{}
+	for _, p := range pages {
+		outputs[p.Output] = true
+	}
+	redirects := map[string]string{}
+	for _, p := range pages {
+		for _, from := range p.RedirectFrom {
+			old := outputPath(filepath.ToSlash(filepath.Join(filepath.Dir(filepath.FromSlash(p.Output)), from)))
+			if outputs[old] {
+				return nil, fmt.Errorf("%s: docsite:redirect-from %s names a page that still exists", p.Source, from)
+			}
+			if target, taken := redirects[old]; taken {
+				return nil, fmt.Errorf("%s: docsite:redirect-from %s already redirects to %s", p.Source, from, target)
+			}
+			redirects[old] = p.Output
+		}
+	}
+	return redirects, nil
+}
+
+// writePageRedirects writes a refresh page at each old path, and redirects.json for servers that answer with a 301.
+func writePageRedirects(outDir string, redirects map[string]string) error {
+	for old, target := range redirects {
+		href := html.EscapeString(relHref(old, target))
+		content := "<!doctype html><meta charset=\"utf-8\"><link rel=\"canonical\" href=\"" + href + "\"><meta http-equiv=\"refresh\" content=\"0; url=" + href + "\"><a href=\"" + href + "\">This page has moved.</a>"
+		path := filepath.Join(outDir, filepath.FromSlash(old))
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			return err
+		}
+		if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+			return err
+		}
+	}
+	data, err := json.MarshalIndent(redirects, "", "  ")
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(filepath.Join(outDir, "redirects.json"), append(data, '\n'), 0o644)
+}
+
+func markerValue(content []byte, marker *regexp.Regexp) string {
+	if m := marker.FindSubmatch(content); m != nil {
+		return string(m[1])
+	}
+	return ""
+}
+
+// orderNavAfter moves each page marked `<!-- docsite:nav-after FILE.md -->` to follow FILE.md, so a chapter keeps its URL when it moves in the reading order.
+func orderNavAfter(pages []page, srcDir string) ([]page, error) {
+	for _, moving := range pages {
+		if moving.NavAfter == "" {
+			continue
+		}
+		target := filepath.Join(filepath.Dir(moving.Source), filepath.FromSlash(moving.NavAfter))
+		var rest []page
+		for _, p := range pages {
+			if p.Source != moving.Source {
+				rest = append(rest, p)
+			}
+		}
+		at := -1
+		for i, p := range rest {
+			if p.Source == target {
+				at = i
+			}
+		}
+		if at < 0 {
+			rel, _ := filepath.Rel(srcDir, moving.Source)
+			return nil, fmt.Errorf("%s: docsite:nav-after names %s, which is not a page", rel, moving.NavAfter)
+		}
+		pages = append(append(append([]page{}, rest[:at+1]...), moving), rest[at+1:]...)
 	}
 	return pages, nil
 }

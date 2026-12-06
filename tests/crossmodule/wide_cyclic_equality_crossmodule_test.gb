@@ -1,0 +1,34 @@
+/**
+ * @title Equality on imported values that contain themselves many times
+ * @summary Instances of an imported class and lists built in another
+ * module that hold themselves several times compare promptly with ==,
+ * on either side of the module boundary.
+ */
+import test;
+import wide_cyclic_equality_donor as donor;
+
+func localList(int times): list<any> {
+    list<any> l = [];
+    for (int i in range(0, times)) {
+        l.push(l);
+    }
+    return l;
+}
+
+class WideCyclicEqualityCrossmoduleTest extends test.Test {
+    @test
+    func importedInstances(): void {
+        this.assertTrue(donor.ring("a", 8) == donor.ring("a", 8));
+        this.assertFalse(donor.ring("a", 8) == donor.ring("b", 8));
+        this.assertTrue(donor.same(donor.ring("a", 8), donor.ring("a", 8)));
+        this.assertEquals(donor.ring("a", 8), donor.ring("a", 8));
+    }
+
+    @test
+    func listsAcrossTheBoundary(): void {
+        this.assertTrue(donor.selfList(8) == localList(8));
+        this.assertTrue(donor.same(localList(8), donor.selfList(8)));
+        this.assertFalse(donor.same(localList(8), donor.selfList(7)));
+        this.assertTrue([1, donor.selfList(8)].contains(localList(8)));
+    }
+}

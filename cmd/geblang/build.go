@@ -249,6 +249,13 @@ func runBuild(args []string) {
 		})
 	}
 
+	entryChunk, err := compileBundleEntry(entryPath, entrySrc, resolver)
+	if err != nil {
+		reportBuildCompileError(entry, err)
+	} else if encoded, err := bytecode.Encode(entryChunk); err == nil {
+		files["src/"+strings.ReplaceAll(entry, ".", "/")+bundle.EntryChunkSuffix] = encoded
+	}
+
 	for _, p := range pending {
 		chunk := p.chunk
 		if !bundleRelativeSources(&chunk, zipPaths) {
@@ -317,7 +324,6 @@ func runBuild(args []string) {
 		Name:          appName,
 		AppVersion:    appVersion,
 		EntryMainArgs: entrySig.WantsArgs,
-		EntryMainLine: entrySig.Line,
 		Modules:       records,
 		Resources:     resourcePaths,
 		Permissions:   resolveBundlePermissions(manifestPerm, cliAllowFFI, cliAllowOnnx, cliAllowProcessControl, cliAllowBrowser),
@@ -626,8 +632,12 @@ func rebasedBundleChunk(gbc []byte, root string) []byte {
 func runBundledWithArgs(b *bundle.Bundle, args []string) int {
 	tempRoot := os.TempDir()
 	tempDir, private, err := extractBundleDir(tempRoot, bundleDirPrefix+b.Hash(), func(dir string) error {
-		return b.ExtractToSeeding(dir, func(stage, sp string, src, gbc []byte) {
-			cachePath := bytecode.CachePath(bytecodeCacheDirIn(filepath.Join(stage, cacheDirName)), sp, src, version)
+		return b.ExtractToSeeding(dir, func(stage, sp string, src, gbc []byte, entry bool) {
+			cacheDir := bytecodeCacheDirIn(filepath.Join(stage, cacheDirName))
+			cachePath := moduleCachePath(cacheDir, sp, src)
+			if entry {
+				cachePath = entryCachePath(cacheDir, sp, markedMainSource(src))
+			}
 			_ = os.MkdirAll(filepath.Dir(cachePath), 0o755)
 			_ = os.WriteFile(cachePath, rebasedBundleChunk(gbc, dir), 0o644)
 		})
@@ -664,30 +674,51 @@ func runBundledWithArgs(b *bundle.Bundle, args []string) int {
 	if p := b.Manifest.Permissions; p != nil {
 		allowFFI = p.FFI
 	}
-	return runBundledEntry(b.Manifest.Entry, b.Manifest.EntryMainArgs, b.Manifest.EntryMainLine, args, filepath.Join(tempDir, "src"), allowFFI)
+	return runBundledEntry(b.Manifest.Entry, args, filepath.Join(tempDir, "src"), allowFFI)
 }
 
-func runBundledEntry(entry string, wantsArgs bool, mainLine int, args []string, srcDir string, allowFFI []string) int {
-	mainCall := "__geb_module.main()"
-	if wantsArgs {
-		mainCall = "__geb_module.main(sys.args())"
+// runBundledEntry runs the entry module as the program, as `geblang run` does, so its names read the same in a built binary.
+func runBundledEntry(entry string, args []string, srcDir string, allowFFI []string) int {
+	bundleSourceRoot = srcDir
+	sourcePath := filepath.Join(srcDir, filepath.FromSlash(strings.ReplaceAll(entry, ".", "/"))+".gb")
+	raw, err := os.ReadFile(sourcePath)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "geblang: read %s: %v\n", sourcePath, err)
+		return 1
 	}
-	call := fmt.Sprintf("let __geb_result = %s; if (__geb_result != null) { sys.exit(__geb_result as int); }", mainCall)
-	source := []byte(fmt.Sprintf("import sys; import %s as __geb_module;", entry) + onLine(mainLine, call))
-
-	sourcePath := filepath.Join(srcDir, "__geblang_bundle__.gb")
-	program, err := parseAndAnalyze(sourcePath, string(source))
+	program, source, err := entryProgram(sourcePath, raw)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		return 1
 	}
-
 	exitCode, err := runScript(sourcePath, args, source, program, executionAuto, allowFFI, os.Stdout, nil)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		return 1
 	}
 	return exitCode
+}
+
+// entryProgram parses a file to run as the program, with embeds folded and an exported main invoked.
+func entryProgram(sourcePath string, source []byte) (*ast.Program, []byte, error) {
+	p := parser.New(lexer.New(string(source)))
+	program := p.ParseProgram()
+	if errs := p.Errors(); len(errs) > 0 {
+		return nil, nil, fmt.Errorf("%s", strings.Join(errs, "\n"))
+	}
+	if err := foldEmbeds(program, sourcePath); err != nil {
+		return nil, nil, err
+	}
+	return program, withMainInvocation(program, source), nil
+}
+
+// compileBundleEntry compiles the entry as runBundledEntry runs it, so the built binary starts from a cached chunk.
+func compileBundleEntry(sourcePath string, source []byte, resolver *modules.Resolver) (bytecode.Chunk, error) {
+	program, source, err := entryProgram(sourcePath, source)
+	if err != nil {
+		return bytecode.Chunk{}, err
+	}
+	return bytecode.CompileWithOptions(program, source, version, bytecode.CompileOptions{NativeSymbols: evaluator.CachedNativeModuleSymbols(), TypeAliasLookup: check.TypeAliasLookup(program, resolver, nil)})
 }
 
 // resourceSpec is one bundle resource: a source path or glob (relative to the

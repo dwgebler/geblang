@@ -14,7 +14,7 @@ func TestCloneClassPreservesPublicMetadata(t *testing.T) {
 	cls := &Class{
 		Name: "Child", Doc: "documented", Module: "fixture", DefinitionModule: "fixture",
 		DefinitionLine: 7, DefinitionColumn: 3, Parent: &Class{Name: "Parent", Declared: true},
-		ParentArguments: []string{"string"}, Implements: []*Interface{{Name: "Shape"}},
+		ParentArguments: []string{"string"}, ParentType: "Parent<string>", Implements: []*Interface{{Name: "Shape"}},
 		ImplementsArguments: [][]string{{"string"}}, TypeParameters: []string{"T"},
 		TypeParamConstraints: map[string]*ast.TypeRef{"T": {Name: "string"}},
 		Decorators:           []ast.Decorator{decorator}, Fields: []Field{{Name: "value", Type: &ast.TypeRef{Name: "string"}}},

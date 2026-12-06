@@ -1,0 +1,15 @@
+module local_import_clash_user_donor;
+
+export func local_import_clash_donor(int x): int {
+    import local_import_clash_donor;
+    return local_import_clash_donor.bump() + x;
+}
+
+export class Holder {
+    func Holder() {}
+
+    func value(): int {
+        from local_import_clash_donor import bump;
+        return bump() + local_import_clash_donor(1);
+    }
+}

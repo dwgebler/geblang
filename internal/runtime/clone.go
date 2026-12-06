@@ -18,13 +18,26 @@ type cloneState struct {
 	dicts     map[uintptr]Dict
 	sets      map[uintptr]Set
 	cells     map[*BytecodeCell]*BytecodeCell
+	methods   map[*FunctionIdentity]Function
+	arrays    map[*NDArray]*NDArray
+	buffers   map[uintptr]any
+	cows      map[uintptr]*NDCow
+	exprs     map[*DFExpr]*DFExpr
+	// hooks, when set, collects copies that run __clone or need destructor tracking.
+	hooks         *CopyHooks
+	copyClasses   map[*Class]copyClassInfo
+	lastCopyClass *Class
+	lastCopyInfo  copyClassInfo
+	copied        []copiedInstance
 	// keepFrozen makes clones carry the source's Frozen flag. Used by the
 	// shared-store snapshot path, where frozenness is part of the value.
 	keepFrozen bool
-	// shareTypes keeps class and interface identity for value-level copies.
+	// shareTypes marks a value-level copy: classes, interfaces and module scopes stay shared.
 	shareTypes bool
 	// keepInstanceFrozen keeps instance immutability while collections still copy unfrozen.
 	keepInstanceFrozen bool
+	// isolate marks a per-request VM copy, where function values follow their copied receiver or closure.
+	isolate bool
 }
 
 // dictIdentity returns a stable pointer key for a dict's shared backing (the data store, or the literal Entries map), so aliases clone once and self-referential dicts terminate.
@@ -63,17 +76,29 @@ func CloneSnapshot(value Value) Value {
 	return state.cloneValue(value)
 }
 
-// CloneVMValues deep-clones a globals snapshot for per-request server-handler
-// isolation. Boxed reference values are recursively copied (sharing structure
-// within the snapshot via one cloneState), so a handler's mutations stay in its
-// own copy and cannot reach the host or another request. Primitive kinds are
-// inline and copied trivially.
+// CloneVMValues deep-clones a globals snapshot for per-request isolation through one cloneState.
 func CloneVMValues(values []VMValue) []VMValue {
+	return NewIsolatedCloner().CloneVMValues(values)
+}
+
+// IsolatedCloner copies values for one isolated request; a value reached again through any later clone maps to the same copy, so aliases survive across modules' globals and upvalues.
+type IsolatedCloner struct {
+	state *cloneState
+}
+
+func NewIsolatedCloner() *IsolatedCloner {
 	state := newCloneState()
+	state.isolate = true
+	return &IsolatedCloner{state: state}
+}
+
+// CloneVMValues returns a copy of values; boxed references are deep-copied, inline kinds copied as is.
+func (c *IsolatedCloner) CloneVMValues(values []VMValue) []VMValue {
+	defer lockRequestCopy()()
 	out := make([]VMValue, len(values))
 	for i, v := range values {
 		if v.Kind == VMKindBoxed && v.Boxed != nil {
-			out[i] = VMValue{Kind: VMKindBoxed, Boxed: state.cloneValue(v.Boxed)}
+			out[i] = VMValue{Kind: VMKindBoxed, Boxed: c.state.cloneValue(v.Boxed)}
 		} else {
 			out[i] = v
 		}
@@ -81,23 +106,46 @@ func CloneVMValues(values []VMValue) []VMValue {
 	return out
 }
 
-// CloneIsolated clones a globals snapshot and a callable through ONE cloneState, so a value aliased by both a global and a closure upvalue stays a single shared object in the isolated copy.
-func CloneIsolated(globals []VMValue, callable Value) ([]VMValue, Value) {
-	state := newCloneState()
-	out := make([]VMValue, len(globals))
-	for i, v := range globals {
-		if v.Kind == VMKindBoxed && v.Boxed != nil {
-			out[i] = VMValue{Kind: VMKindBoxed, Boxed: state.cloneValue(v.Boxed)}
-		} else {
-			out[i] = v
-		}
-	}
-	return out, state.cloneValue(callable)
+func (c *IsolatedCloner) CloneValue(value Value) Value {
+	defer lockRequestCopy()()
+	return c.state.cloneValue(value)
 }
 
 func CloneFunction(fn Function) Function {
 	state := newCloneState()
 	return state.cloneFunction(fn)
+}
+
+// RequestCloner copies program state into one isolated evaluator request on demand; every copy goes through one memo, so a value reached twice maps to the same copy.
+type RequestCloner struct {
+	mu    sync.Mutex
+	state *cloneState
+}
+
+func NewRequestCloner() *RequestCloner {
+	return &RequestCloner{state: newCloneState()}
+}
+
+func (c *RequestCloner) CloneFunction(fn Function) Function {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	defer lockRequestCopy()()
+	return c.state.cloneFunction(fn)
+}
+
+func (c *RequestCloner) CloneModule(module *Module) *Module {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	defer lockRequestCopy()()
+	return c.state.cloneModule(module)
+}
+
+// RootEnvironment is the outermost scope of env's chain: the module scope a function was declared in.
+func RootEnvironment(env *Environment) *Environment {
+	for env != nil && env.outer != nil {
+		env = env.outer
+	}
+	return env
 }
 
 func newCloneState() *cloneState {
@@ -120,6 +168,10 @@ func (s *cloneState) cloneEnvironment(env *Environment) *Environment {
 	}
 	if cloned, ok := s.envs[env]; ok {
 		return cloned
+	}
+	// A root environment is a module scope; its globals are not part of a function value.
+	if s.shareTypes && env.outer == nil {
+		return env
 	}
 	cloned := &Environment{}
 	s.envs[env] = cloned
@@ -228,6 +280,10 @@ func (s *cloneState) cloneValue(value Value) Value {
 			Step:      new(big.Int).Set(value.Step),
 		}
 	case Function:
+		if s.isolate && value.Rebinding != nil && value.Rebinding.Bridged {
+			// The request VM calls the copied closure itself, so it runs against the request's globals.
+			return s.cloneValue(value.Rebinding.Receiver)
+		}
 		return s.cloneFunction(value)
 	case OverloadedFunction:
 		overloads := make([]Function, len(value.Overloads))
@@ -269,6 +325,26 @@ func (s *cloneState) cloneValue(value Value) Value {
 		s.cells[value] = cloned
 		cloned.Value = s.cloneValue(value.Value)
 		return cloned
+	case EnumVariant:
+		if len(value.Fields) == 0 {
+			return value
+		}
+		fields := make([]Value, len(value.Fields))
+		for i, field := range value.Fields {
+			fields[i] = s.cloneValue(field)
+		}
+		value.Fields = fields
+		return value
+	case *NDArray:
+		if !s.shareTypes {
+			return s.isolateNDArray(value)
+		}
+		return s.cloneNDArray(value)
+	case *DFExpr:
+		if !s.shareTypes {
+			return value
+		}
+		return s.cloneDFExpr(value)
 	case NativeObject:
 		return value
 	case Error:
@@ -292,12 +368,39 @@ func (s *cloneState) cloneValue(value Value) Value {
 }
 
 func (s *cloneState) cloneFunction(fn Function) Function {
+	if (s.shareTypes || s.isolate) && fn.Rebinding != nil {
+		if rebound, ok := s.rebindMethod(fn); ok {
+			return rebound
+		}
+	}
 	fn.OriginalEnv = s.cloneEnvironment(fn.OriginalEnv)
 	fn.OriginalReturnType = cloneTypeRef(fn.OriginalReturnType)
 	fn.Env = s.cloneEnvironment(fn.Env)
+	// parent() resolves through the owner class, which must be the copy whose constructors run in the cloned scope.
+	fn.OwnerClass = s.cloneClass(fn.OwnerClass)
 	fn.TypeParameters = append([]string(nil), fn.TypeParameters...)
 	fn.TypeParamConstraints = cloneTypeParamConstraints(fn.TypeParamConstraints)
 	return fn
+}
+
+// rebindMethod binds a copied method value to the copy of its receiver, once per original value.
+func (s *cloneState) rebindMethod(fn Function) (Function, bool) {
+	if fn.Identity != nil {
+		if rebound, ok := s.methods[fn.Identity]; ok {
+			return rebound, true
+		}
+	}
+	rebound, ok := fn.Rebinding.Rebind(s.cloneValue(fn.Rebinding.Receiver))
+	if !ok {
+		return Function{}, false
+	}
+	if fn.Identity != nil {
+		if s.methods == nil {
+			s.methods = map[*FunctionIdentity]Function{}
+		}
+		s.methods[fn.Identity] = rebound
+	}
+	return rebound, true
 }
 
 func (s *cloneState) cloneModule(module *Module) *Module {
@@ -331,6 +434,7 @@ func (s *cloneState) cloneClass(class *Class) *Class {
 		DefinitionLine:        class.DefinitionLine,
 		DefinitionColumn:      class.DefinitionColumn,
 		ParentArguments:       append([]string(nil), class.ParentArguments...),
+		ParentType:            class.ParentType,
 		ImplementsArguments:   append([][]string(nil), class.ImplementsArguments...),
 		TypeParameters:        append([]string(nil), class.TypeParameters...),
 		TypeParamConstraints:  cloneTypeParamConstraints(class.TypeParamConstraints),
@@ -460,7 +564,27 @@ func (s *cloneState) cloneInstance(instance *Instance) *Instance {
 		}
 	}
 	s.instances[instance] = cloned
-	for name, value := range instance.Fields {
+	if s.hooks != nil {
+		s.noteCopy(instance, cloned)
+	}
+	if instance.Err != nil {
+		state := *instance.Err
+		if state.Object != nil {
+			state.Object = s.cloneInstance(state.Object)
+		}
+		if state.Fields != nil {
+			state.Fields = make(map[string]Value, len(instance.Err.Fields))
+			for name, value := range instance.Err.Fields {
+				state.Fields[name] = s.cloneValue(value)
+			}
+		}
+		cloned.Err = &state
+	}
+	fields := instance.Fields
+	if asyncActive() {
+		fields = instance.SnapshotFields()
+	}
+	for name, value := range fields {
 		cloned.Fields[name] = s.cloneValue(value)
 	}
 	return cloned

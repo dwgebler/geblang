@@ -288,6 +288,10 @@ func (vm *VM) unbridgedHomeValue(value runtime.Value) runtime.Value {
 		if origin.Module != "" || vm.moduleName == "" {
 			return origin
 		}
+	case runtime.OverloadedFunction:
+		if origin.Module != "" || vm.moduleName == "" {
+			return origin
+		}
 	}
 	return value
 }
@@ -304,6 +308,10 @@ func (vm *VM) OwnBridgedValue(value runtime.Value) runtime.Value {
 			return origin
 		}
 	case runtime.BytecodeClosure:
+		if origin.Module == vm.moduleName {
+			return origin
+		}
+	case runtime.OverloadedFunction:
 		if origin.Module == vm.moduleName {
 			return origin
 		}
@@ -489,7 +497,7 @@ func (vm *VM) importedDecorator(name string) (runtime.Value, error) {
 		return nil, err
 	}
 	value, ok := module.Exports[target[dot+1:]]
-	if !ok || !runtime.IsCallableValue(value) {
+	if !ok || !vm.isCallableValue(value) {
 		return nil, nil
 	}
 	return value, nil
