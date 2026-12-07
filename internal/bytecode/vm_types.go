@@ -834,31 +834,12 @@ func (vm *VM) cast(instruction Instruction, ip int) (int, error) {
 			return ip, nil
 		}
 	}
-	target = vm.expandTypeAliases(target)
-	if len(vm.frames) > 0 {
-		bindings := vm.frames[len(vm.frames)-1].typeBindings
-		var classParams string
-		if len(instruction.Operands) > 2 {
-			classParams, _ = vm.constantStringAt(instruction, instruction.Operands[2], "cast type parameters must be string")
-		}
-		if len(bindings) > 0 || classParams != "" {
-			if ref, err := parser.ParseTypeRef(target); err == nil {
-				target = typealias.Expand(ref, func(name string) (string, bool) {
-					if bound := bindings[name]; bound != "" && bound != name {
-						return bound, true
-					}
-					if classParams != "" && slices.Contains(strings.Split(classParams, ","), name) {
-						return "any", true
-					}
-					return "", false
-				}).String()
-			}
-		}
-	}
-	if primitiveCastTargets[target] {
+	var resolvedLocal castTarget
+	resolved := vm.resolveCastTarget(instruction, ip, target, &resolvedLocal)
+	if resolved.primitive {
 		if n := len(vm.stack); n > 0 && !castMayDispatch(vm.stack[n-1]) {
 			value, _ := vm.pop()
-			converted, err := castValue(value, target)
+			converted, err := castValue(value, resolved.expanded)
 			if err != nil {
 				return 0, vm.callPropagate(instruction, err)
 			}
@@ -866,19 +847,17 @@ func (vm *VM) cast(instruction Instruction, ip int) (int, error) {
 			return ip, nil
 		}
 	}
-	target = vm.canonicalTypeName(target)
-	declared := target
-	spec := vm.typeSpec(target)
-	castRef := vm.castTypeRef(declared)
-	if len(spec.args) > 0 && spec.kind != vmTypeUnion && spec.kind != vmTypeIntersection {
-		target = spec.base
-		if spec.nullable {
-			target = "?" + target
-		}
-	}
+	target = resolved.target
+	declared := resolved.declared
+	spec := resolved.spec
+	castRef := resolved.castRef
 	value, err := vm.pop()
 	if err != nil {
 		return 0, vm.callPropagate(instruction, err)
+	}
+	if resolved.bindFirst && vm.castCollectionBound(value, resolved) {
+		vm.push(value)
+		return ip, nil
 	}
 	finish := func(converted runtime.Value) (int, error) {
 		matches := func(value runtime.Value, typ *ast.TypeRef) bool {
@@ -891,7 +870,9 @@ func (vm *VM) cast(instruction Instruction, ip int) (int, error) {
 			matched = runtime.MatchesCheckedCast(converted, castRef, matches)
 		}
 		if !matched {
-			return vm.throwTyped(instruction, ip, "TypeError", fmt.Sprintf("cannot cast %s to %s%s", converted.TypeName(), declared, runtime.CastMismatchDetail(converted, castRef, matches)))
+			return vm.throwTyped(instruction, ip, "TypeError", runtime.CastFailureMessage(converted, declared, castRef, matches, func(text string, value runtime.Value, got ...string) (string, []string) {
+				return vm.qualifyMismatch(text, vm.moduleName, value, got...)
+			}))
 		}
 		if !vm.bindCollection(converted, spec, nil, nil) {
 			return vm.throwTyped(instruction, ip, "TypeError", "cannot bind collection cast")
@@ -909,7 +890,7 @@ func (vm *VM) cast(instruction Instruction, ip int) (int, error) {
 	if _, null := value.(runtime.Null); null && spec.nullable {
 		return finish(value)
 	}
-	stripped := stripModulePrefix(strings.TrimPrefix(target, "?"))
+	stripped := resolved.stripped
 	if errValue, ok := runtime.AsError(value); ok {
 		if vm.errorValueMatches(errValue, stripped) {
 			return finish(value)
@@ -968,6 +949,107 @@ func (vm *VM) cast(instruction Instruction, ip int) (int, error) {
 		return 0, vm.callPropagate(instruction, err)
 	}
 	return finish(cast)
+}
+
+const castSiteCacheSize = 64
+
+// castTarget is a cast instruction's target resolved independently of the value.
+type castTarget struct {
+	expanded  string
+	primitive bool
+	declared  string
+	target    string
+	stripped  string
+	spec      vmTypeSpec
+	castRef   *ast.TypeRef
+	// bindFirst marks a collection cast whose checked match and binding walk the same type, so one walk does both.
+	bindFirst bool
+}
+
+type castSite struct {
+	ip          int
+	targetIndex int64
+	resolved    *castTarget
+}
+
+// castSiteCache is per VM, so VMs running in parallel never share it.
+type castSiteCache [castSiteCacheSize]castSite
+
+// resolveCastTarget resolves a cast's target into out; a target not rewritten by type bindings is cached per site instead.
+func (vm *VM) resolveCastTarget(instruction Instruction, ip int, target string, out *castTarget) *castTarget {
+	var bindings map[string]string
+	var classParams string
+	if len(vm.frames) > 0 {
+		bindings = vm.frames[len(vm.frames)-1].typeBindings
+		if len(instruction.Operands) > 2 {
+			classParams, _ = vm.constantStringAt(instruction, instruction.Operands[2], "cast type parameters must be string")
+		}
+	}
+	var site *castSite
+	if len(bindings) == 0 && classParams == "" && !vm.canonicalNames && uint64(instruction.Operands[0]) < uint64(len(vm.curMod.Chunk.Constants)) {
+		if vm.castSites == nil {
+			vm.castSites = new(castSiteCache)
+		}
+		site = &vm.castSites[ip&(castSiteCacheSize-1)]
+		if site.resolved != nil && site.ip == ip && site.targetIndex == instruction.Operands[0] {
+			return site.resolved
+		}
+	}
+	target = vm.expandTypeAliases(target)
+	if len(bindings) > 0 || classParams != "" {
+		if ref, err := parser.ParseTypeRef(target); err == nil {
+			target = typealias.Expand(ref, func(name string) (string, bool) {
+				if bound := bindings[name]; bound != "" && bound != name {
+					return bound, true
+				}
+				if classParams != "" && slices.Contains(strings.Split(classParams, ","), name) {
+					return "any", true
+				}
+				return "", false
+			}).String()
+		}
+	}
+	resolved := out
+	*resolved = castTarget{expanded: target, primitive: primitiveCastTargets[target]}
+	target = vm.canonicalTypeName(target)
+	resolved.declared = target
+	resolved.spec = vm.typeSpec(target)
+	resolved.castRef = vm.castTypeRef(target)
+	if spec := resolved.spec; len(spec.args) > 0 && spec.kind != vmTypeUnion && spec.kind != vmTypeIntersection {
+		target = spec.base
+		if spec.nullable {
+			target = "?" + target
+		}
+	}
+	resolved.target = target
+	resolved.stripped = stripModulePrefix(strings.TrimPrefix(target, "?"))
+	switch resolved.spec.kind {
+	case vmTypeList, vmTypeDict, vmTypeSet:
+		resolved.bindFirst = resolved.castRef != nil && vm.castUnqualified[resolved.castRef] && vm.typeRefSpec(resolved.castRef).raw == resolved.spec.raw
+	}
+	if site != nil {
+		cached := new(castTarget)
+		*cached = *resolved
+		*site = castSite{ip: ip, targetIndex: instruction.Operands[0], resolved: cached}
+		return cached
+	}
+	return resolved
+}
+
+// castCollectionBound checks and binds an untyped collection in one walk; false leaves the value untouched for the full cast path.
+func (vm *VM) castCollectionBound(value runtime.Value, resolved *castTarget) bool {
+	switch value.(type) {
+	case *runtime.List, runtime.Dict, runtime.Set:
+	default:
+		return false
+	}
+	if value.TypeName() != resolved.spec.baseLower || runtime.CollectionDeclaredType(value) != nil || !vm.runtimeValueMatchesTypeSpec(value, resolved.spec) {
+		return false
+	}
+	matched, handled := runtime.CheckCollectionType(value, vm.collectionTypeRef(resolved.spec.raw), func(value runtime.Value, typ *ast.TypeRef) bool {
+		return vm.matchValueToTypeSpec(nil, value, vm.typeRefSpec(typ))
+	})
+	return handled && matched
 }
 
 func (vm *VM) selectRuntimeFunction(instruction Instruction, name overloadName, indices []int64, args []runtime.Value, paramOffset int) (int64, error) {
@@ -1501,7 +1583,7 @@ var (
 	builtinCollectionRefCount atomic.Int64
 )
 
-// builtinCollectionRef shares one immutable ref per spelling across VMs, so a type published by one VM matches another's by identity.
+// builtinCollectionRef shares one immutable ref per type across VMs and spellings, so a type published by one VM or spelling matches another's by identity.
 func builtinCollectionRef(typ string) *ast.TypeRef {
 	if ref, ok := builtinCollectionRefs.Load(typ); ok {
 		return ref.(*ast.TypeRef)
@@ -1510,9 +1592,15 @@ func builtinCollectionRef(typ string) *ast.TypeRef {
 	if ref == nil || builtinCollectionRefCount.Load() >= maxBuiltinCollectionRefs {
 		return ref
 	}
-	actual, loaded := builtinCollectionRefs.LoadOrStore(typ, ref)
+	canonical := ref.String()
+	actual, loaded := builtinCollectionRefs.LoadOrStore(canonical, ref)
 	if !loaded {
 		builtinCollectionRefCount.Add(1)
+	}
+	if canonical != typ {
+		if _, loaded := builtinCollectionRefs.LoadOrStore(typ, actual); !loaded {
+			builtinCollectionRefCount.Add(1)
+		}
 	}
 	return actual.(*ast.TypeRef)
 }

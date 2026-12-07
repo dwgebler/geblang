@@ -37,6 +37,8 @@ type fieldStep struct {
 	defaultFunc  int64
 	defaultConst int64
 	decorated    bool
+	// template is the constant default already checked against the field type; each instance gets a copy.
+	template runtime.Value
 }
 
 func (vm *VM) constructPlanFor(classIndex int64) *constructPlan {
@@ -83,6 +85,9 @@ func (vm *VM) buildConstructPlan(classIndex int64) (*constructPlan, bool) {
 				step.defaultConst = info.FieldDefaults[f]
 			}
 			step.decorated = f < len(info.FieldDecorators) && len(info.FieldDecorators[f]) > 0 && fieldHasInitialiser(info, f)
+			if step.defaultFunc < 0 && step.defaultConst < 0 && !step.decorated {
+				step.template = runtime.Null{}
+			}
 			segment.steps = append(segment.steps, step)
 		}
 		plan.fieldHint += len(info.FieldNames)
@@ -174,7 +179,12 @@ func (vm *VM) initializeFields(instruction Instruction, instance *runtime.Instan
 	}
 	for s := range plan.segments {
 		segment := &plan.segments[s]
-		for _, step := range segment.steps {
+		for k := range segment.steps {
+			step := &segment.steps[k]
+			if step.template != nil {
+				instance.Fields[step.name] = copyFieldTemplate(step.template)
+				continue
+			}
 			value := runtime.Value(runtime.Null{})
 			if step.defaultFunc >= 0 {
 				computed, err := vm.fieldDefaultValue(step.defaultFunc, instance, instruction.Line)
@@ -200,6 +210,9 @@ func (vm *VM) initializeFields(instruction Instruction, instance *runtime.Instan
 					return runtime.ClassifiedError{Class: "TypeError", Message: msg}
 				}
 			}
+			if step.defaultConst >= 0 && !step.decorated {
+				step.template = vm.fieldTemplate(instance, step.name, value)
+			}
 			instance.Fields[step.name] = value
 		}
 		if segment.hasImplements {
@@ -211,4 +224,28 @@ func (vm *VM) initializeFields(instruction Instruction, instance *runtime.Instan
 		}
 	}
 	return nil
+}
+
+// fieldTemplate keeps a checked constant default unless its type depends on the instance's type bindings.
+func (vm *VM) fieldTemplate(instance *runtime.Instance, name string, value runtime.Value) runtime.Value {
+	field := vm.resolveFieldType(instance.Class, name)
+	if field.typeParams != nil {
+		return nil
+	}
+	switch value.(type) {
+	case *runtime.List, runtime.Dict, runtime.Set:
+		if field.declared != "" && !runtime.HasCollectionType(value) {
+			return nil
+		}
+		return copyFieldTemplate(value)
+	}
+	return value
+}
+
+func copyFieldTemplate(template runtime.Value) runtime.Value {
+	switch template.(type) {
+	case *runtime.List, runtime.Dict, runtime.Set:
+		return runtime.PreserveCollectionType(template, cloneContainerDefault(template))
+	}
+	return template
 }

@@ -1,0 +1,20 @@
+/**
+ * @title Imported module top level runs around init in source order
+ * @summary Code above an imported module's init block runs first, then the
+ *          block, then code below it, all before the importer runs.
+ */
+import test;
+import init_order_donor as donor;
+
+class InitOrderCrossModuleTest extends test.Test {
+    @test
+    func codeBelowInitRunsAfterTheBlock(): void {
+        this.assertEquals(["above", "init", "late", "below"], donor.snapshot());
+        this.assertEquals("below", donor.belowValue());
+    }
+
+    @test
+    func classDeclaredBelowInitIsUsable(): void {
+        this.assertEquals("class", donor.laterTag());
+    }
+}

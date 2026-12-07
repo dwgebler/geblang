@@ -1,0 +1,6 @@
+module guard_site_sub;
+import guard_site_base;
+
+export class Box extends guard_site_base.Box {
+    func get(): string { return "sub"; }
+}

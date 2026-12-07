@@ -1,0 +1,11 @@
+module overload_partial_return_donor;
+
+export func pick(int x): ?int { return x + 1; }
+export func pick(string s): ?int { return null; }
+
+export class Picker {
+    func m(int x): ?int { return x * 2; }
+    func m(string s): ?int { return null; }
+    static func s(int x): ?int { return x * 3; }
+    static func s(string s): ?int { return null; }
+}

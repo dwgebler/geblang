@@ -1,0 +1,10 @@
+module proven_result_donor;
+
+export class RBox {
+    func get(): int { return 1; }
+    static func make(): int { return 2; }
+}
+
+export class RSub extends RBox {
+    func get(): string { return "remote"; }
+}

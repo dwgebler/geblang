@@ -1396,7 +1396,7 @@ func (e *Evaluator) instantiateClassFromCall(class *runtime.Class, call *ast.Cal
 		if bound, ok := env.GetTypeBinding(name); ok && bound != "" && !arg.Nullable && !arg.ListAlias && len(arg.Arguments) == 0 {
 			return bound, true
 		}
-		resolved := typealias.Qualified(substituteEnvBindings(e.resolveTypeRef(arg, env), env))
+		resolved := runtime.ExpandListAliasRef(typealias.Qualified(substituteEnvBindings(e.resolveTypeRef(arg, env), env)))
 		return resolved.String(), len(arg.Arguments) > 0 || arg.ListAlias || !e.typeParamInScope(name)
 	}
 	if len(call.TypeArguments) > 0 && len(class.TypeParameters) > 0 {
@@ -2141,6 +2141,9 @@ func (e *Evaluator) resolveTypeRef(ref *ast.TypeRef, env *runtime.Environment) *
 			canonical := scope(out)
 			if canonical.Name != out.Name {
 				out.CanonicalName = canonical.Name
+			} else if declared := e.typeDeclarations[e.currentModule]; declared != nil && declared(out.Name) {
+				// An entry script's types have no module prefix, so a later declaration still needs its identity pinned.
+				out.CanonicalName = out.Name
 			}
 		}
 	}

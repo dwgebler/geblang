@@ -1,0 +1,28 @@
+/**
+ * @title Method calls on exported classes across modules
+ * @summary A method call inside a module dispatches to the receiver's own
+ * class when the receiver is a subclass, a same-named class from another
+ * module, or a local subclass, every time the site runs.
+ */
+import test;
+import guard_site_base as base;
+import guard_site_sub as sub;
+
+class Local extends base.Box {
+    func get(): string { return "local"; }
+}
+
+class GuardedMethodSitesTest extends test.Test {
+    @test
+    func siteDispatchesByReceiverClass(): void {
+        for (int i = 0; i < 3; i++) {
+            this.assertEquals("base", base.Box().call());
+            this.assertEquals("leaf", base.Leaf().call());
+            this.assertEquals("sub", sub.Box().call());
+            this.assertEquals("local", Local().call());
+            this.assertEquals("sub", base.viaParam(sub.Box()));
+            this.assertEquals("base", base.viaParam(base.Box()));
+            this.assertEquals("local", base.viaParam(Local()));
+        }
+    }
+}

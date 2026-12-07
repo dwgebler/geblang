@@ -923,6 +923,7 @@ func (vm *VM) prepareFunctionTypeMetadata() {
 		function.requiresParamValidation = functionRequiresParamValidation(*function)
 		function.constructorFlag = constructorFlagFor(function.Name)
 		function.frameMeta = newFrameMeta(*function, vm.typeSpec)
+		function.simpleEntry, function.thisReceiver = functionEntryShape(function)
 		if function.Async || function.IsGenerator || len(function.Decorators) > 0 {
 			hasCallSitePolymorphism = true
 		}
@@ -945,23 +946,7 @@ func (vm *VM) prepareFunctionTypeMetadata() {
 		}
 	}
 	vm.requiresCallSitePolymorphism = hasCallSitePolymorphism
-	for _, instruction := range vm.chunk.Instructions {
-		if instruction.Op != OpTypeAssert || len(instruction.Operands) == 0 {
-			continue
-		}
-		constIdx := instruction.Operands[0]
-		if constIdx < 0 || int(constIdx) >= len(vm.chunk.Constants) {
-			continue
-		}
-		typeStr, ok := vm.chunk.Constants[constIdx].(runtime.String)
-		if !ok {
-			continue
-		}
-		if vm.typeAssertSpecs == nil {
-			vm.typeAssertSpecs = map[int64]vmTypeSpec{}
-		}
-		vm.typeAssertSpecs[constIdx] = vm.typeSpec(typeStr.Value)
-	}
+	vm.typeAssertSpecs = buildTypeAssertTable(vm.chunk, vm.typeSpec)
 }
 
 // takeCallArgsBuffer returns a []runtime.Value of length size, reusing
@@ -1055,6 +1040,7 @@ func (vm *VM) SetHoldsLoadLock(held bool) { vm.holdsLoadLock = held }
 
 func (vm *VM) SetModuleName(name string) {
 	vm.moduleName = name
+	vm.guardSites = nil
 }
 
 func (vm *VM) ModuleName() string {

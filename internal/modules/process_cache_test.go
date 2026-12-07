@@ -108,3 +108,71 @@ func TestProcessCacheIsOffByDefault(t *testing.T) {
 		t.Fatalf("new file not seen: %q %v", got, err)
 	}
 }
+
+func TestSnapshotResolverMatchesTheUncachedWalk(t *testing.T) {
+	root, nested, extra := t.TempDir(), t.TempDir(), t.TempDir()
+	writeTestFile(t, filepath.Join(root, "geblang.yaml"), "name: app\nsource: src\n")
+	writeTestFile(t, filepath.Join(root, "src", "app", "util.gb"), "module app.util;")
+	writeTestFile(t, filepath.Join(root, "shared.gb"), "module shared;")
+	writeTestFile(t, filepath.Join(nested, "shared.gb"), "module shared;")
+	writeTestFile(t, filepath.Join(extra, "pkg", "init.gb"), "module pkg;")
+	searches := [][]string{{root}, {nested, root}, {root, nested}, {extra, root}, {nested, extra, root, root}}
+	names := []string{"app.util", "shared", "pkg", "missing", "io"}
+	want := map[string]string{}
+	for _, paths := range searches {
+		for _, name := range names {
+			got, err := NewResolver(paths).Resolve(name)
+			want[joinKey(append([]string{name}, paths...))] = got + "|" + errText(err)
+		}
+	}
+	withProcessCache(t)
+	for round := 0; round < 2; round++ {
+		for _, paths := range searches {
+			for _, name := range names {
+				got, err := NewSnapshotResolver(paths).Resolve(name)
+				key := joinKey(append([]string{name}, paths...))
+				if got+"|"+errText(err) != want[key] {
+					t.Fatalf("round %d %s over %v: %q %v, want %s", round, name, paths, got, err, want[key])
+				}
+			}
+		}
+	}
+}
+
+func errText(err error) string {
+	if err == nil {
+		return ""
+	}
+	return err.Error()
+}
+
+func TestResolvedSourceHashSharesOneHashPerFile(t *testing.T) {
+	withProcessCache(t)
+	root, nested := t.TempDir(), t.TempDir()
+	path := filepath.Join(root, "dep.gb")
+	writeTestFile(t, path, "module dep;")
+	first, sum, ok := ResolvedSourceHash([]string{root}, "dep")
+	if !ok || first != path {
+		t.Fatalf("first: %q %v", first, ok)
+	}
+	if direct, err := FileHash(path); err != nil || direct != sum {
+		t.Fatalf("FileHash disagrees with ResolvedSourceHash: %v", err)
+	}
+	writeTestFile(t, path, "module dep; # edited")
+	if _, again, ok := ResolvedSourceHash([]string{nested, root}, "dep"); !ok || again != sum {
+		t.Fatal("a second search path re-read a file the process already hashed")
+	}
+}
+
+func TestFileHashSeesEditsWithoutTheProcessCache(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "dep.gb")
+	writeTestFile(t, path, "module dep;")
+	before, err := FileHash(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeTestFile(t, path, "module dep; # edited")
+	if after, err := FileHash(path); err != nil || after == before {
+		t.Fatalf("edit not seen: %v", err)
+	}
+}

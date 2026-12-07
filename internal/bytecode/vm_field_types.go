@@ -11,6 +11,94 @@ import (
 // setFieldIntLiteral marks an OpSetField whose value is an integer literal, typed by the target field.
 const setFieldIntLiteral = 1
 
+// setFieldProvenCodes mark an OpSetField whose value the compiler proved to be that primitive; the codes are part of the bytecode format.
+var setFieldProvenCodes = map[string]int64{"int": 2, "string": 3, "bool": 4, "float": 5, "decimal": 6}
+
+func setFieldProvenKind(code int64) (vmTypeKind, bool) {
+	switch code {
+	case 2:
+		return vmTypeInt, true
+	case 3:
+		return vmTypeString, true
+	case 4:
+		return vmTypeBool, true
+	case 5:
+		return vmTypeFloat, true
+	case 6:
+		return vmTypeDecimal, true
+	}
+	return vmTypeOther, false
+}
+
+const fieldWriteSiteSize = 256
+
+// fieldWriteSite is a same-module, decorator-free write that found its field on the class.
+type fieldWriteSite struct {
+	ip    int
+	class *runtime.Class
+	name  string
+	field *fieldTypeCache
+}
+
+type fieldWriteSiteCache [fieldWriteSiteSize]fieldWriteSite
+
+// setFieldAtSite replays a recorded write with one map store; handled is false when the full path must run.
+func (vm *VM) setFieldAtSite(instruction Instruction, ip int) (next int, err error, handled bool) {
+	n := len(vm.stack)
+	sites := vm.fieldWriteSites
+	if sites == nil || n < 2 || vm.stack[n-2].Kind != runtime.VMKindBoxed || len(instruction.Operands) == 0 {
+		return 0, nil, false
+	}
+	site := &sites[ip&(fieldWriteSiteSize-1)]
+	instance, ok := vm.stack[n-2].Boxed.(*runtime.Instance)
+	if !ok || site.ip != ip || instance.Class != site.class || instance.Frozen || site.class.Module != vm.moduleName {
+		return 0, nil, false
+	}
+	constants := vm.curMod.Chunk.Constants
+	if uint64(instruction.Operands[0]) >= uint64(len(constants)) {
+		return 0, nil, false
+	}
+	if name, ok := constants[instruction.Operands[0]].(runtime.String); !ok || name.Value != site.name || instance.LockedFields[site.name] {
+		return 0, nil, false
+	}
+	var mode int64
+	if len(instruction.Operands) > 1 {
+		mode = instruction.Operands[1]
+	}
+	value := vm.stack[n-1].ToValue()
+	result := vm.stack[n-1]
+	if mode == setFieldIntLiteral {
+		value = vm.literalFieldValue(instance, site.name, value)
+		result = runtime.VMValueFromValue(value)
+	}
+	field := site.field
+	if kind, proven := setFieldProvenKind(mode); field.declared != "" && !(proven && kind == field.spec.kind) && !primitiveFieldMatch(field.spec.kind, value) {
+		if msg, ok := vm.fieldWriteMismatch(instance, site.name, value); !ok {
+			vm.truncateStack(n - 2)
+			next, err = vm.throwTyped(instruction, ip, "TypeError", msg)
+			return next, err, true
+		}
+	}
+	vm.writeField(instance, site.name, value)
+	vm.stack[n-2] = result
+	vm.truncateStack(n - 1)
+	return ip, nil, true
+}
+
+func (vm *VM) recordFieldWriteSite(ip int, instance *runtime.Instance, name string) {
+	class := instance.Class
+	if class == nil || class.Module != vm.moduleName {
+		return
+	}
+	if free, cached := vm.fieldDecoratorFree[class.Name]; !cached || !free {
+		return
+	}
+	if vm.fieldWriteSites == nil {
+		vm.fieldWriteSites = new(fieldWriteSiteCache)
+	}
+	vm.fieldWriteSites[ip&(fieldWriteSiteSize-1)] = fieldWriteSite{ip: ip, class: class, name: name, field: vm.resolveFieldType(class, name)}
+}
+
 func (vm *VM) literalFieldValue(instance *runtime.Instance, name string, value runtime.Value) runtime.Value {
 	switch value.(type) {
 	case runtime.Int, runtime.SmallInt:

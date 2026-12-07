@@ -1,0 +1,44 @@
+/**
+ * @title Imported calls deep in a call chain
+ * @summary Repeated calls into an imported module from deep recursion count
+ * against the caller's depth without accumulating between calls.
+ */
+import test;
+import call_depth_donor;
+
+class DeepWalker extends call_depth_donor.Walker {}
+
+func deepThenImported(int n): int {
+    if (n == 0) {
+        int total = 0;
+        for (let int i = 0; i < 50; i++) {
+            total += call_depth_donor.countDown(900);
+        }
+        return total;
+    }
+    return deepThenImported(n - 1);
+}
+
+func deepThenInherited(DeepWalker w, int n): int {
+    if (n == 0) {
+        int total = 0;
+        for (let int i = 0; i < 50; i++) {
+            total += w.walk(900);
+        }
+        return total;
+    }
+    return deepThenInherited(w, n - 1);
+}
+
+class LeasedCallDepthTest extends test.Test {
+    @test
+    func importedCallsFromDeepRecursion(): void {
+        this.assertEquals(45000, deepThenImported(8500));
+        this.assertEquals(9000, call_depth_donor.countDown(9000));
+    }
+
+    @test
+    func inheritedCallsFromDeepRecursion(): void {
+        this.assertEquals(45000, deepThenInherited(DeepWalker(), 8500));
+    }
+}

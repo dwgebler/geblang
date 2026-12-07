@@ -81,7 +81,8 @@ func importedModuleErrors(file, display string, resolver *modules.Resolver, opts
 		return nil
 	}
 	var errs []Diagnostic
-	if _, foldDiags := embedfold.Fold(program, file, embedfold.Validate); len(foldDiags) > 0 {
+	records, foldDiags := embedfold.Fold(program, file, embedfold.Validate)
+	if len(foldDiags) > 0 {
 		for _, fd := range foldDiags {
 			errs = append(errs, Diagnostic{File: display, Line: fd.Line, Column: fd.Column, Severity: SeverityError, Rule: "embed", Message: fd.Message})
 		}
@@ -93,6 +94,10 @@ func importedModuleErrors(file, display string, resolver *modules.Resolver, opts
 	}
 	errs = suppressEmbedFoldCascade(errs)
 	opts.ModuleCache.storeAnalysis(key, display, errs)
+	// Validate leaves placeholders where the loader inlines content, so only an embed-free tree is reusable.
+	if len(records) == 0 && len(foldDiags) == 0 && len(errs) == 0 {
+		opts.ModuleCache.offerParsed(file, source, program)
+	}
 	return errs
 }
 
@@ -134,7 +139,7 @@ func brokenImport(canonical string, resolver *modules.Resolver, cache *ModuleCac
 		return "parse module " + canonical + ": " + strings.Join(lines, "\n"), true
 	}
 	nested := modules.NewResolver(append([]string{filepath.Dir(key)}, resolver.ModulePaths...))
-	for _, imp := range importStatements(entry.program) {
+	for _, imp := range cache.importsOf(key, entry) {
 		if message, broken := brokenImport(strings.Join(imp.path, "."), nested, cache, seen); broken {
 			return message, true
 		}

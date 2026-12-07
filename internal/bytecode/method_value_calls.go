@@ -22,7 +22,9 @@ func (vm *VM) callMethodValueInPlace(module string, index int64, receiverClass s
 	vm.reentryDepth++
 	vm.AdoptLiteralArgs(vm)
 	restore := vm.LabelFunction(index, receiverClass)
+	vm.inPlaceEntry = true
 	result, err := vm.CallBoundMethodValue(instance, index, args, names, vm.CallTypeArguments())
+	vm.inPlaceEntry = false
 	restore()
 	vm.reentryDepth--
 	if root {

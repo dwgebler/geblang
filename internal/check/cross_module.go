@@ -1,6 +1,7 @@
 package check
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"errors"
 	"fmt"
@@ -22,6 +23,44 @@ type ModuleCache struct {
 	mu       sync.Mutex
 	entries  map[string]moduleCacheEntry
 	analyses map[analysisKey]memoAnalysis
+	parsed   map[string]parsedModule
+}
+
+// parsedModule is an import-checked parse waiting for the loader, which compiles it instead of parsing again.
+type parsedModule struct {
+	source  []byte
+	program *ast.Program
+}
+
+func (c *ModuleCache) offerParsed(path string, source []byte, program *ast.Program) {
+	if c == nil {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.parsed == nil {
+		c.parsed = map[string]parsedModule{}
+	}
+	c.parsed[absPath(path)] = parsedModule{source: source, program: program}
+}
+
+// TakeParsed hands over the import check's parse of path once, and only while source is what it parsed.
+func (c *ModuleCache) TakeParsed(path string, source []byte) (*ast.Program, bool) {
+	if c == nil {
+		return nil, false
+	}
+	key := absPath(path)
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	held, ok := c.parsed[key]
+	if !ok {
+		return nil, false
+	}
+	delete(c.parsed, key)
+	if !bytes.Equal(held.source, source) {
+		return nil, false
+	}
+	return held.program, true
 }
 
 type moduleCacheEntry struct {
@@ -30,11 +69,30 @@ type moduleCacheEntry struct {
 	exports     map[string]struct{}
 	parseErrors []string
 	hash        [32]byte
+	imports     []importStatement
 }
 
 // NewModuleCache returns an empty cache ready to use.
 func NewModuleCache() *ModuleCache {
 	return &ModuleCache{entries: map[string]moduleCacheEntry{}}
+}
+
+// importsOf memoises importStatements on a cache entry, which dependency walks revisit once per importing module.
+func (c *ModuleCache) importsOf(path string, entry moduleCacheEntry) []importStatement {
+	if entry.imports != nil {
+		return entry.imports
+	}
+	imports := importStatements(entry.program)
+	if imports == nil {
+		imports = []importStatement{}
+	}
+	c.mu.Lock()
+	if current, ok := c.entries[path]; ok && current.program == entry.program {
+		current.imports = imports
+		c.entries[path] = current
+	}
+	c.mu.Unlock()
+	return imports
 }
 
 // errModuleParse marks a module whose partial parse must not feed analysis, so its parse errors are reported without knock-on errors.

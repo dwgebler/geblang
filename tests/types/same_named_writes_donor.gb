@@ -1,0 +1,22 @@
+module same_named_writes_donor;
+
+/* Types that share their names with types declared in same_named_writes_test. */
+export class Part {
+    func Part() {}
+}
+
+export class Box<T> {
+    T item;
+
+    func Box(T item) {
+        this.item = item;
+    }
+}
+
+export func part(): any {
+    return Part();
+}
+
+export func take(Part p): int {
+    return 1;
+}

@@ -2607,11 +2607,18 @@ func (p *Parser) parseTypeRefFromCurrent() *ast.TypeRef {
 	if p.peekTokenIs(token.LT) && !isNonGenericTypeName(left.Name) {
 		left.Arguments = p.parseTypeArguments()
 	}
-	if p.peekTokenIs(token.LBracket) {
+	for p.peekTokenIs(token.LBracket) {
 		p.nextToken()
-		if p.expectPeek(token.RBracket) {
-			left.ListAlias = true
+		if !p.expectPeek(token.RBracket) {
+			break
 		}
+		if !left.ListAlias && !left.ArrayForm {
+			left.ListAlias = true
+			continue
+		}
+		outer := &ast.TypeRef{Token: left.Token, Name: "list", Nullable: left.Nullable, Arguments: []*ast.TypeRef{left}, ArrayForm: true}
+		left.Nullable = false
+		left = outer
 	}
 	for p.peekTokenIs(token.BitOr) || p.peekTokenIs(token.BitAnd) {
 		p.nextToken()
@@ -2719,7 +2726,7 @@ func (p *Parser) looksLikeTypedDeclaration() bool {
 			i++
 		}
 	}
-	if i+1 < len(p.tokens) && p.tokens[i].Type == token.LBracket && p.tokens[i+1].Type == token.RBracket {
+	for i+1 < len(p.tokens) && p.tokens[i].Type == token.LBracket && p.tokens[i+1].Type == token.RBracket {
 		i += 2
 	}
 	return i < len(p.tokens) && p.tokens[i].Type == token.Ident

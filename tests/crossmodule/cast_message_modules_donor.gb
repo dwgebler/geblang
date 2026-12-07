@@ -1,0 +1,30 @@
+module cast_message_modules_donor;
+
+/* Types that share their names with types declared in cast_message_modules_test. */
+export class Part {
+    func Part() {}
+}
+
+export enum Tone {
+    Red
+}
+
+export class Box<T> {
+    T item;
+
+    func Box(T item) {
+        this.item = item;
+    }
+}
+
+export func part(): any {
+    return Part();
+}
+
+export func tone(): any {
+    return Tone.Red;
+}
+
+export func castParts(any v): int {
+    return (v as list<Part>).length();
+}

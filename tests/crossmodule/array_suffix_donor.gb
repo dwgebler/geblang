@@ -1,0 +1,18 @@
+module array_suffix_donor;
+
+/* Nested array types used across a module boundary by array_suffix_test. */
+export class Part {}
+
+export type Grid = Part[][];
+
+export func part(): any {
+    return Part();
+}
+
+export func count(Part[][] g): int {
+    return g.length();
+}
+
+export func grid(): Grid {
+    return [[Part()], [Part(), Part()]];
+}

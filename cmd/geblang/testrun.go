@@ -143,6 +143,7 @@ func runTestFileVM(prep *preparedTest, path string, allowFFI []string) (int64, i
 		Cached: func(canonical, sp string, src []byte, modPaths []string) (bytecode.Chunk, bool) {
 			return cachedModuleChunk(sp, src, append([]string{filepath.Dir(sp)}, modPaths...))
 		},
+		Parsed: analysisModuleCache.TakeParsed,
 		LookupBuiltin: func(canonical, alias string) *runtime.Module {
 			return stateful.BuiltinModule(canonical, alias)
 		},

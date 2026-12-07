@@ -100,6 +100,7 @@ type Compiler struct {
 	embeds map[string][32]byte
 
 	globalChecked map[string]bool
+	globalExact   map[string]string
 	provenSites   []provenCallSite
 	program       *ast.Program
 	letStable     *letStability
@@ -122,6 +123,8 @@ type binding struct {
 	functionDeclaration bool
 	// checked marks a typed binding whose initial value was proven or asserted to match typ.
 	checked bool
+	// exact names the local class of a never-rebound constructor-initialized binding.
+	exact string
 }
 
 func (c *Compiler) checkLocalDeclaration(name string, function bool) error {
@@ -221,6 +224,7 @@ func CompileWithOptions(program *ast.Program, source []byte, compilerVersion str
 		globalTypes:         map[string]string{},
 		globalDeclared:      map[string]*ast.TypeRef{},
 		globalChecked:       map[string]bool{},
+		globalExact:         map[string]string{},
 		signatureCompiled:   map[int64]bool{},
 		globalDeclKinds:     map[string]globalDecl{},
 		deletedGlobals:      map[string]bool{},
@@ -822,6 +826,12 @@ func (c *Compiler) clearLocalType(name string) {
 	c.scopes[len(c.scopes)-1][name] = b
 }
 
+func (c *Compiler) markLocalExact(name, class string) {
+	b := c.scopes[len(c.scopes)-1][name]
+	b.exact = class
+	c.scopes[len(c.scopes)-1][name] = b
+}
+
 func (c *Compiler) markLocalChecked(name string) {
 	b := c.scopes[len(c.scopes)-1][name]
 	b.checked = true
@@ -1208,7 +1218,7 @@ func (c *Compiler) resolveName(name string) (binding, bool) {
 		}
 	}
 	if slot, ok := c.globals[name]; ok {
-		return binding{kind: "global", slot: slot, typ: c.globalTypes[name], declared: c.globalDeclared[name], checked: c.globalChecked[name]}, true
+		return binding{kind: "global", slot: slot, typ: c.globalTypes[name], declared: c.globalDeclared[name], checked: c.globalChecked[name], exact: c.globalExact[name]}, true
 	}
 	return binding{}, false
 }

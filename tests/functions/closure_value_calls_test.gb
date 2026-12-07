@@ -1,0 +1,73 @@
+/**
+ * @title Calling function and closure values
+ * @summary Closures with and without captures, named functions, generic
+ * closures and decorated functions called through a value keep their
+ * results and their frame names in traces.
+ */
+import test;
+import errors;
+
+func adder(int base): callable {
+    return func(int x): int { return x + base; };
+}
+
+func named(int x): int {
+    if (x < 0) {
+        throw ValueError("neg ${x}");
+    }
+    return x * 2;
+}
+
+func generic<T>(T v): callable {
+    return func(T w): string { return "${v}${w}"; };
+}
+
+func deco(any f): any {
+    return func(int x): int { return f(x) + 1000; };
+}
+
+@deco
+func decorated(int x): int { return x; }
+
+func run(callable f, int n): int {
+    int total = 0;
+    for (int i = 0; i < n; i++) {
+        total = total + f(i);
+    }
+    return total;
+}
+
+class ClosureValueCallsTest extends test.Test {
+    @test
+    func valuesKeepResults(): void {
+        this.assertEquals(10, run(adder(1), 4));
+        this.assertEquals(12, run(named, 4));
+        this.assertEquals(2001, run(decorated, 2));
+        this.assertEquals(10, run(func(int x): int { return x; }, 5));
+        callable g = generic<string>("a");
+        this.assertEquals("ab", g("b"));
+    }
+
+    @test
+    func valuesKeepFrameNames(): void {
+        callable f = named;
+        try {
+            f(-1);
+            this.fail("expected ValueError");
+        } catch (ValueError e) {
+            this.assertEquals("named", errors.frames(e)[0]["function"]);
+        }
+        callable lit = func(int x): int {
+            if (x < 0) {
+                throw ValueError("lit");
+            }
+            return x;
+        };
+        try {
+            lit(-1);
+            this.fail("expected ValueError");
+        } catch (ValueError e) {
+            this.assertEquals("<closure>", errors.frames(e)[0]["function"]);
+        }
+    }
+}

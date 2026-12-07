@@ -1,0 +1,95 @@
+/**
+ * @title Each `[]` suffix adds a list level
+ * @summary `T[][]` is `list<list<T>>` wherever a type is written: casts,
+ * declarations, parameters, returns, fields, generic arguments, aliases,
+ * nullable types and union members.
+ */
+import test;
+
+class Part {}
+
+class Box<T> {
+    T v;
+
+    func Box(T v) {
+        this.v = v;
+    }
+}
+
+class Board {
+    Part[][] cells = [];
+    ?int[][] maybe = null;
+}
+
+type Grid = int[][];
+
+func rows(int[][] g): int {
+    return g.length();
+}
+
+func cube(int[][][] c): int {
+    return c.length();
+}
+
+func either(int[][] | string g): string {
+    return "${g}";
+}
+
+func echo(any v): int[][] {
+    return v;
+}
+
+func failure(callable f): string {
+    try {
+        f();
+    } catch (TypeError e) {
+        return e.message;
+    }
+    return "ok";
+}
+
+class ArraySuffixTest extends test.Test {
+    @test
+    func castsNestEveryLevel(): void {
+        this.assertEquals([[1]], [[1]] as int[][]);
+        this.assertEquals(1, ([[Part()]] as Part[][]).length());
+        this.assertEquals([[[1]]], [[[1]]] as int[][][]);
+        this.assertNull(null as ?int[][]);
+        any flat = [1, 2];
+        this.assertEquals("cannot cast list to list<list<int>>: [0] is int, not list<int>", failure(() => flat as int[][]));
+        this.assertEquals("cannot cast list to list<list<int>>: [1][0] is string, not int", failure(() => [[1], ["x"]] as int[][]));
+        this.assertTrue([[1]] instanceof int[][]);
+        this.assertFalse(flat instanceof int[][]);
+    }
+
+    @test
+    func signaturesCheckEveryLevel(): void {
+        any good = [[1], [2]];
+        any flat = [1, 2];
+        this.assertEquals(2, rows(good));
+        this.assertEquals("rows expects int[][] for parameter 'g', got list (element at index 0 is int)", failure(() => rows(flat)));
+        this.assertEquals(1, cube([[[1]]]));
+        this.assertEquals("cube expects int[][][] for parameter 'c', got list (element at index 0 is list)", failure(() => cube(good)));
+        this.assertEquals("[[1], [2]]", either(good));
+        this.assertEquals("either expects int[][] | string for parameter 'g', got list<int>", failure(() => either(flat)));
+        this.assertEquals("echo expects int[][] return, got list<int>", failure(() => echo(flat)));
+    }
+
+    @test
+    func storageKeepsEveryLevel(): void {
+        Board b = Board();
+        b.cells = [[Part()]];
+        this.assertEquals(1, b.cells.length());
+        any loose = b;
+        this.assertEquals("cannot assign list to Part[][] field Board.cells (element at index 0 is Part)", failure(func(): void { loose.cells = [Part()]; }));
+        Grid g = [[1]];
+        any open = g;
+        open.push([2]);
+        this.assertEquals([[1], [2]], g);
+        this.assertEquals("cannot push int to list<list<int>>", failure(() => open.push(3)));
+        any box = Box<int[][]>([[1]]);
+        this.assertEquals([[1]], box.v);
+        any flat = [1];
+        this.assertEquals("Box expects list<list<int>> for parameter 'v', got list (element at index 0 is int)", failure(() => Box<int[][]>(flat)));
+    }
+}

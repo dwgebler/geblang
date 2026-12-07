@@ -1,7 +1,6 @@
 package bytecode
 
 import (
-	"reflect"
 	"strings"
 
 	"geblang/internal/ast"
@@ -10,8 +9,10 @@ import (
 
 // letStability decides whether an untyped let keeps its initializer's type: the evaluator does not check writes to it.
 type letStability struct {
-	owner   map[*ast.DeclarationStatement]ast.Node
-	regions map[ast.Node]*letRegion
+	owner     map[*ast.DeclarationStatement]ast.Node
+	regions   map[ast.Node]*letRegion
+	written   map[string]bool
+	functions []*ast.BlockStatement
 }
 
 type letRegion struct {
@@ -20,6 +21,8 @@ type letRegion struct {
 	// exempt holds top-level declaration names, which are the globals a scan-time lookup resolves.
 	exempt map[*ast.Identifier]bool
 	typed  map[*ast.Identifier]*ast.TypeRef
+	decls  map[string]int
+	dels   map[string]bool
 }
 
 // letBinding is a name introduced inside a region; ref is its annotated type, nil when untyped.
@@ -34,48 +37,54 @@ type letWrite struct {
 	incDec bool
 }
 
-var identifierPtrType = reflect.TypeOf((*ast.Identifier)(nil))
-
 func (c *Compiler) letAnalysis() *letStability {
 	if c.letStable != nil {
 		return c.letStable
 	}
-	s := &letStability{owner: map[*ast.DeclarationStatement]ast.Node{}, regions: map[ast.Node]*letRegion{}}
+	s := &letStability{owner: map[*ast.DeclarationStatement]ast.Node{}, regions: map[ast.Node]*letRegion{}, written: map[string]bool{}}
 	c.letStable = s
 	if c.program == nil {
 		return s
 	}
-	var functions []*ast.BlockStatement
 	ast.Inspect(c.program, func(node any) {
+		visitWrites(node, func(name string, _ ast.Expression, _ bool) {
+			s.written[name] = true
+		})
 		switch n := node.(type) {
 		case *ast.DeclarationStatement:
 			s.owner[n] = c.program
 		case *ast.FunctionStatement:
 			if n.Body != nil {
-				functions = append(functions, n.Body)
+				s.functions = append(s.functions, n.Body)
 			}
 		case *ast.FunctionLiteral:
 			if n.Body != nil {
-				functions = append(functions, n.Body)
+				s.functions = append(s.functions, n.Body)
 			}
 		}
 	})
+	return s
+}
+
+// root returns the region owning stmt; function claims are deferred because most lets are never written.
+func (s *letStability) root(stmt *ast.DeclarationStatement) ast.Node {
 	// Pre-order: an inner function's claim overrides its enclosing function's.
-	for _, body := range functions {
+	for _, body := range s.functions {
 		ast.Inspect(body, func(node any) {
 			if decl, ok := node.(*ast.DeclarationStatement); ok {
 				s.owner[decl] = body
 			}
 		})
 	}
-	return s
+	s.functions = nil
+	return s.owner[stmt]
 }
 
 func (s *letStability) region(root ast.Node, program *ast.Program) *letRegion {
 	if r, ok := s.regions[root]; ok {
 		return r
 	}
-	r := &letRegion{writes: map[string][]letWrite{}, bindings: map[string][]letBinding{}, exempt: map[*ast.Identifier]bool{}, typed: map[*ast.Identifier]*ast.TypeRef{}}
+	r := &letRegion{writes: map[string][]letWrite{}, bindings: map[string][]letBinding{}, exempt: map[*ast.Identifier]bool{}, typed: map[*ast.Identifier]*ast.TypeRef{}, decls: map[string]int{}, dels: map[string]bool{}}
 	s.regions[root] = r
 	if root == ast.Node(program) {
 		for _, stmt := range program.Statements {
@@ -93,8 +102,15 @@ func (s *letStability) region(root ast.Node, program *ast.Program) *letRegion {
 		})
 		switch n := node.(type) {
 		case *ast.DeclarationStatement:
+			if n.Name != nil {
+				r.decls[n.Name.Value]++
+			}
 			if n.Type != nil && n.Name != nil {
 				r.typed[n.Name] = n.Type
+			}
+		case *ast.DelStatement:
+			if n.Target != nil {
+				r.dels[n.Target.Value] = true
 			}
 		case *ast.Parameter:
 			if n.Type != nil && n.Name != nil && !n.Variadic {
@@ -105,24 +121,75 @@ func (s *letStability) region(root ast.Node, program *ast.Program) *letRegion {
 				r.typed[n.VarName] = n.VarType
 			}
 		}
-		v := reflect.ValueOf(node)
-		if v.Kind() != reflect.Pointer || v.Elem().Kind() != reflect.Struct {
-			return
-		}
-		v = v.Elem()
-		for i := 0; i < v.NumField(); i++ {
-			f := v.Field(i)
-			switch {
-			case f.Type() == identifierPtrType:
-				r.addBinding(f.Interface().(*ast.Identifier))
-			case f.Kind() == reflect.Slice && f.Type().Elem() == identifierPtrType:
-				for j := 0; j < f.Len(); j++ {
-					r.addBinding(f.Index(j).Interface().(*ast.Identifier))
-				}
-			}
-		}
+		identifierFields(node, r.addBinding)
 	})
 	return r
+}
+
+// identifierFields reports every *ast.Identifier field of node in declaration order; a guard test keeps it complete.
+func identifierFields(node any, add func(*ast.Identifier)) {
+	switch n := node.(type) {
+	case *ast.Parameter:
+		add(n.Name)
+	case *ast.ImportStatement:
+		add(n.Alias)
+	case *ast.FromImportName:
+		add(n.Name)
+		add(n.Alias)
+	case *ast.TypeAliasStatement:
+		add(n.Name)
+	case *ast.DeclarationStatement:
+		add(n.Name)
+	case *ast.DestructuringStatement:
+		for _, name := range n.Names {
+			add(name)
+		}
+	case *ast.DelStatement:
+		add(n.Target)
+	case *ast.WithStatement:
+		add(n.Name)
+	case *ast.ForStatement:
+		add(n.VarName)
+		for _, name := range n.VarNames {
+			add(name)
+		}
+	case *ast.TypeParam:
+		add(n.Name)
+	case *ast.FunctionStatement:
+		add(n.Name)
+	case *ast.ClassStatement:
+		add(n.Name)
+	case *ast.Decorator:
+		add(n.Name)
+	case *ast.InterfaceStatement:
+		add(n.Name)
+	case *ast.FunctionSignature:
+		add(n.Name)
+	case *ast.CatchClause:
+		add(n.Name)
+	case *ast.EnumVariantDef:
+		add(n.Name)
+	case *ast.EnumStatement:
+		add(n.Name)
+	case *ast.EnumPayloadParam:
+		add(n.Name)
+	case *ast.EnumVariantPattern:
+		add(n.Enum)
+		add(n.Variant)
+	case *ast.MatchCase:
+		add(n.Name)
+	case *ast.ListPatternBinding:
+		add(n.Name)
+	case *ast.SelectorExpression:
+		add(n.Name)
+	case *ast.CallArgument:
+		add(n.Name)
+	case *ast.ComprehensionFor:
+		add(n.VarName)
+		for _, name := range n.VarNames {
+			add(name)
+		}
+	}
 }
 
 func (r *letRegion) addBinding(ident *ast.Identifier) {
@@ -190,20 +257,36 @@ func markListTargets(target ast.Expression, write func(name string, value ast.Ex
 // letTypeStable reports whether every write to an untyped let keeps the type its declaration inferred.
 func (c *Compiler) letTypeStable(stmt *ast.DeclarationStatement, typ string) bool {
 	s := c.letAnalysis()
-	root, ok := s.owner[stmt]
-	if !ok {
+	if _, ok := s.owner[stmt]; !ok {
 		return false
 	}
-	global := c.inGlobalScope()
-	r := s.region(root, c.program)
 	name := stmt.Name.Value
-	// later maps each name bound after the declaration to its annotated type, or "" when any such binding is untyped.
+	if !s.written[name] {
+		return true
+	}
+	global := c.inGlobalScope()
+	r := s.region(s.root(stmt), c.program)
+	writes := r.writes[name]
+	if len(writes) == 0 {
+		return true
+	}
+	refs := map[string]bool{}
+	for _, w := range writes {
+		if w.value != nil {
+			ast.Inspect(w.value, func(node any) {
+				if ident, ok := node.(*ast.Identifier); ok {
+					refs[ident.Value] = true
+				}
+			})
+		}
+	}
+	// later maps each referenced name bound after the declaration to its annotated type, or "" when any such binding is untyped.
 	later := map[string]string{}
-	for ident, sites := range r.bindings {
+	for ident := range refs {
 		if ident == name {
 			continue
 		}
-		for _, b := range sites {
+		for _, b := range r.bindings[ident] {
 			if !global && (b.tok.Line < stmt.Token.Line || (b.tok.Line == stmt.Token.Line && b.tok.Column <= stmt.Token.Column)) {
 				continue
 			}
@@ -217,7 +300,7 @@ func (c *Compiler) letTypeStable(stmt *ast.DeclarationStatement, typ string) boo
 			later[ident] = typ
 		}
 	}
-	for _, w := range r.writes[name] {
+	for _, w := range writes {
 		if w.incDec {
 			if !isNumericStatic(typ) {
 				return false
@@ -265,5 +348,36 @@ func (c *Compiler) letWriteKeepsType(value ast.Expression, typ, name string, lat
 	if actual == "" || actual == "null" || strings.HasPrefix(actual, "?") || strings.EqualFold(actual, "any") {
 		return false
 	}
-	return c.staticTypeAssignable(typ, actual)
+	return c.staticTypeProven(typ, actual)
+}
+
+// letExactClass names the local class a declaration is constructed from when the binding is never rebound, so its runtime class is exactly that class.
+func (c *Compiler) letExactClass(stmt *ast.DeclarationStatement) string {
+	call, ok := stmt.Value.(*ast.CallExpression)
+	if !ok || stmt.Name == nil || len(call.TypeArguments) > 0 {
+		return ""
+	}
+	// any- and interface-typed receivers stay dynamically dispatched.
+	if stmt.Type != nil {
+		if _, isClass := c.strictLocalClass(stmt.Type.Name); !isClass || stmt.Type.Operator != "" || stmt.Type.Nullable {
+			return ""
+		}
+	}
+	ident, ok := call.Callee.(*ast.Identifier)
+	if !ok || c.expressionStaticType(call) != ident.Value {
+		return ""
+	}
+	if _, ok := c.classes[strings.ToLower(ident.Value)]; !ok {
+		return ""
+	}
+	s := c.letAnalysis()
+	if _, ok := s.owner[stmt]; !ok {
+		return ""
+	}
+	r := s.region(s.root(stmt), c.program)
+	name := stmt.Name.Value
+	if len(r.writes[name]) > 0 || r.decls[name] != 1 || r.dels[name] {
+		return ""
+	}
+	return ident.Value
 }

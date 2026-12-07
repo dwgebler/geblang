@@ -1,0 +1,15 @@
+import io;
+
+func maybe(): ?int { return null; }
+func either(): int|string { return "s"; }
+
+int y = 2;
+y = maybe();
+y = either();
+io.println(y);
+
+func fromParam(?int p): int {
+    int z = 2;
+    z = p;
+    return z;
+}

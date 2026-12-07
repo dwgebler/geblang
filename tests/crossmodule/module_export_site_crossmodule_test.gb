@@ -1,0 +1,109 @@
+/**
+ * @title Module export reads through an alias stay current
+ * @summary `alias.name` reads at one site see a reassigned export's current
+ * value, a never-reassigned export's shared value, and inside an isolated
+ * request the request's own copy of the module's variables.
+ *
+ * Tagged "integration" (binds a local port).
+ */
+import test;
+import http;
+import async;
+import module_export_site_donor as lib;
+import module_export_site_donor as again;
+from module_export_site_donor import live;
+
+func readLive(): int {
+    return lib.live;
+}
+
+func liveSteps(int n): generator<int> {
+    for (int i = 0; i < n; i++) {
+        yield lib.live;
+    }
+}
+
+func handler(dict<string, any> req): dict<string, any> {
+    int sum = 0;
+    int start = lib.live;
+    let seen = [];
+    for (int i = 0; i < 3; i++) {
+        sum = sum + lib.limit;
+        lib.bump();
+        lib.grow();
+        seen.push("${lib.live - start}:${readLive() - start}:${lib.tags.length()}");
+    }
+    return {"status": 200, "body": "${sum} ${seen}", "headers": {}};
+}
+
+class ModuleExportSiteCrossModuleTest extends test.Test {
+    @test
+    func reassignedExportsReadLiveAtOneSite(): void {
+        int start = lib.live;
+        let seen = [];
+        for (int i = 0; i < 3; i++) {
+            lib.bump();
+            seen.push(lib.live - start);
+            this.assertEquals(lib.live, again.live);
+            this.assertEquals(lib.live, live);
+        }
+        this.assertEquals([1, 2, 3], seen);
+    }
+
+    @test
+    func snapshotExportsKeepTheirSharedValue(): void {
+        int total = 0;
+        int count = lib.tags.length();
+        for (int i = 0; i < 4; i++) {
+            total = total + lib.limit;
+            lib.grow();
+            this.assertEquals(count + i + 1, lib.tags.length());
+            this.assertEquals("site", lib.NAME);
+        }
+        this.assertEquals(12, total);
+    }
+
+    @test
+    func exportedClassesResolveAtOneSite(): void {
+        int made = lib.Thing.made;
+        for (int i = 0; i < 2; i++) {
+            let thing = lib.Thing();
+            this.assertEquals(made + i + 1, lib.Thing.made);
+        }
+    }
+
+    @test
+    func generatorsReadExportsLive(): void {
+        int start = lib.live;
+        let seen = [];
+        for (int v in liveSteps(3)) {
+            lib.bump();
+            seen.push(v - start);
+        }
+        this.assertEquals([0, 1, 2], seen);
+    }
+
+    @tag("integration")
+    @test
+    func isolatedRequestsReadTheirOwnCopy(): void {
+        int live = lib.live;
+        int tags = lib.tags.length();
+        let server = http.listen("127.0.0.1:0", handler);
+        let base = "http://" + http.serverAddr(server);
+        try {
+            let first = http.get(base + "/").text();
+            let second = http.get(base + "/").text();
+            let concurrent = async.all([
+                async.run(() => http.get(base + "/").text()),
+                async.run(() => http.get(base + "/").text()),
+            ]).await();
+            this.assertEquals("9 [\"1:1:${tags + 1}\", \"2:2:${tags + 2}\", \"3:3:${tags + 3}\"]", first);
+            this.assertEquals(first, second);
+            this.assertEquals([first, first], concurrent);
+        } finally {
+            http.close(server);
+        }
+        this.assertEquals(live, lib.live);
+        this.assertEquals(tags, lib.tags.length());
+    }
+}

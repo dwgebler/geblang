@@ -1,0 +1,6 @@
+type Count = int;
+type CountChain = Count;
+
+func zero(): CountChain {
+    return null;
+}

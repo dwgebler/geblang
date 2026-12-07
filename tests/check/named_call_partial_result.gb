@@ -1,0 +1,7 @@
+import io;
+
+func maybe(int a = 0): ?int { return null; }
+
+int y = 2;
+y = maybe(a: 1);
+io.println(y);

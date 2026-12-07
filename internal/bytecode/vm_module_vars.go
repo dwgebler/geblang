@@ -34,6 +34,43 @@ func (vm *VM) moduleExport(module *runtime.Module, name string) (runtime.Value, 
 	return value, ok
 }
 
+const exportReadCacheSize = 64
+
+// exportReadSite links one member read of a module to an export that is not a live variable.
+type exportReadSite struct {
+	module    *runtime.Module
+	ip        int
+	nameIndex int64
+	value     runtime.VMValue
+}
+
+// exportReadCache is per VM, so VMs running in parallel never share it.
+type exportReadCache [exportReadCacheSize]exportReadSite
+
+// readModuleExport replaces the module on the stack top with its member; an export that is not a live variable is linked per site, since a module's Exports map is fixed once loaded.
+func (vm *VM) readModuleExport(module *runtime.Module, name string, nameIndex int64, ip int) bool {
+	top := len(vm.stack) - 1
+	if vm.exportSites == nil {
+		vm.exportSites = new(exportReadCache)
+	}
+	site := &vm.exportSites[ip&(exportReadCacheSize-1)]
+	if site.module == module && site.ip == ip && site.nameIndex == nameIndex {
+		vm.stack[top] = site.value
+		return true
+	}
+	value, found := vm.moduleExport(module, name)
+	if !found {
+		return false
+	}
+	vm.stack[top] = runtime.VMValueFromValue(value)
+	if module.Env == nil {
+		if _, isVar := module.Vars[name]; !isVar {
+			*site = exportReadSite{module: module, ip: ip, nameIndex: nameIndex, value: vm.stack[top]}
+		}
+	}
+	return true
+}
+
 func (vm *VM) liveModuleVar(module *runtime.Module, name string, slot int64) (runtime.Value, bool) {
 	if module.Env != nil {
 		return module.Env.Get(name)

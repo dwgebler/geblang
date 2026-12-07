@@ -215,7 +215,7 @@ func (vm *VM) expandInstanceofTarget(target string) string {
 		return target
 	}
 	expanded := vm.expandTypeAliases(aliasTarget)
-	if !strings.ContainsAny(expanded, "<|&?") {
+	if !strings.ContainsAny(expanded, "<|&?[") {
 		if targetModule, targetName, qualified := splitQualifiedClassName(expanded); qualified {
 			return encodeExactInstanceofTarget(targetModule, targetName)
 		}
@@ -235,6 +235,17 @@ func (c *Compiler) expandRecordedTypeAlias(typ string) string {
 		c.chunk.TypeAliasDeps[typ] = expanded
 	}
 	return expanded
+}
+
+// expandStaticAliases spells imported aliases as their targets, with T[] as list<T> like a written parameter type.
+func (c *Compiler) expandStaticAliases(typ string) string {
+	if c.typeAliasLookup == nil {
+		return typ
+	}
+	if expanded := typealias.ExpandString(typ, c.typeAliasLookup); expanded != typ {
+		return runtime.ExpandListAliasTypeName(expanded)
+	}
+	return typ
 }
 
 // TypeAliasDepsFresh reports whether every alias expanded when chunk was compiled still expands the same way.

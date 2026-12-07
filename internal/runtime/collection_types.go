@@ -952,5 +952,5 @@ func collectionArgumentTag(arg *ast.TypeRef) string {
 		}
 		return tag
 	}
-	return typealias.Qualified(arg).String()
+	return ExpandListAliasRef(typealias.Qualified(arg)).String()
 }

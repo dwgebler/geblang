@@ -31,7 +31,37 @@ func (c *Compiler) emitTypedVariableCheck(declRef *ast.TypeRef, value ast.Expres
 	if declRef == nil {
 		return
 	}
-	c.emitTypedAssert(declRef, !isCollectionTypeRef(declRef) && value != nil && c.provenAssignable(declRef, value), line, column)
+	proven := value != nil && (c.provenCollectionCast(declRef, value) || (!isCollectionTypeRef(declRef) && c.provenAssignable(declRef, value)))
+	c.emitTypedAssert(declRef, proven, line, column)
+}
+
+// provenCollectionCast reports a cast that already checked and bound the value to exactly the declared builtin collection type.
+func (c *Compiler) provenCollectionCast(declRef *ast.TypeRef, value ast.Expression) bool {
+	cast, ok := value.(*ast.CastExpression)
+	if !ok || cast.Type == nil || !isCollectionTypeRef(declRef) || len(c.enclosingTypeParameters()) > 0 {
+		return false
+	}
+	if !builtinOnlyTypeRef(declRef) || !builtinOnlyTypeRef(cast.Type) {
+		return false
+	}
+	return c.bytecodeTypeNameForParam(cast.Type, nil) == c.bytecodeTypeNameForParam(declRef, nil)
+}
+
+func builtinOnlyTypeRef(ref *ast.TypeRef) bool {
+	if ref == nil || ref.Operator != "" || ref.Nullable {
+		return false
+	}
+	switch ref.Name {
+	case "int", "string", "bool", "float", "decimal", "bytes", "any", "list", "dict", "set":
+	default:
+		return false
+	}
+	for _, arg := range ref.Arguments {
+		if !builtinOnlyTypeRef(arg) {
+			return false
+		}
+	}
+	return true
 }
 
 func (c *Compiler) emitTypedAssert(declRef *ast.TypeRef, proven bool, line, column int) {
@@ -107,7 +137,27 @@ func (c *Compiler) provenAssignable(target *ast.TypeRef, value ast.Expression) b
 	if strings.ContainsAny(targetName, "<[") {
 		return false
 	}
-	return c.staticTypeAssignable(targetName, actual)
+	return c.staticTypeProven(targetName, actual)
+}
+
+// staticTypeProven reports that every value of type actual fits target, unlike staticTypeAssignable which accepts any overlap.
+func (c *Compiler) staticTypeProven(target, actual string) bool {
+	target, actual = c.expandStaticAliases(target), c.expandStaticAliases(actual)
+	if strings.ContainsAny(actual, "()&") || strings.ContainsAny(target, "()") {
+		return false
+	}
+	if branches, ok := splitTopLevelTypeOp(actual, '|'); ok {
+		for _, branch := range branches {
+			if !c.staticTypeProven(target, branch) {
+				return false
+			}
+		}
+		return true
+	}
+	if rest, nullable := strings.CutPrefix(actual, "?"); nullable {
+		return c.staticTypeAssignable(target, "null") && c.staticTypeProven(target, rest)
+	}
+	return c.staticTypeAssignable(target, actual)
 }
 
 func isNumericLiteralTarget(target string) bool {
@@ -137,6 +187,9 @@ func (c *Compiler) provenStaticType(expr ast.Expression) string {
 		return ""
 	case *ast.CallExpression:
 		if typ, ok := c.provenCallReturnType(e); ok {
+			return typ
+		}
+		if typ := c.provenMemberCallReturnType(e); typ != "" {
 			return typ
 		}
 		if typ := c.provenPrimitiveMethodType(e); typ != "" {
@@ -217,6 +270,82 @@ func (c *Compiler) provenCallReturnType(call *ast.CallExpression) (string, bool)
 	return result, true
 }
 
+// provenMemberCallReturnType types a static call on a local class, or a method call on a binding whose runtime class is exactly a local class; the callee checks its return at runtime.
+func (c *Compiler) provenMemberCallReturnType(call *ast.CallExpression) string {
+	selector, ok := call.Callee.(*ast.SelectorExpression)
+	if !ok || selector.Optional || selector.Name == nil || len(call.TypeArguments) > 0 {
+		return ""
+	}
+	ident, ok := selector.Object.(*ast.Identifier)
+	if !ok {
+		return ""
+	}
+	className, static := ident.Value, true
+	if resolved, bound := c.resolveName(ident.Value); bound {
+		className, static = resolved.exact, false
+	}
+	classIndex, ok := c.classes[strings.ToLower(className)]
+	if className == "" || !ok || c.chunk.Classes[classIndex].Name != className || !c.finalPlainClassChain(classIndex) {
+		return ""
+	}
+	method := strings.ToLower(selector.Name.Value)
+	lookup := c.lookupMethod
+	if static {
+		lookup = c.lookupStaticMethod
+	} else if c.classChainHasField(classIndex, method) {
+		return ""
+	}
+	indices, ok := lookup(c.chunk.Classes[classIndex], method)
+	if !ok || len(indices) == 0 {
+		return ""
+	}
+	result := ""
+	for _, index := range indices {
+		if index < 0 || int(index) >= len(c.chunk.Functions) {
+			return ""
+		}
+		fn := &c.chunk.Functions[index]
+		owner := c.declaringChainClass(classIndex, index, static)
+		if owner < 0 || !returnsDeclaredType(*fn) || len(fn.TypeParameters) > 0 || len(fn.OuterTypeParameters) > 0 || !c.provableParamType(fn.ReturnCheckType) {
+			return ""
+		}
+		decorators := c.chunk.Classes[owner].MethodDecorators
+		if static {
+			decorators = c.chunk.Classes[owner].StaticDecorators
+		}
+		if len(decorators[method]) > 0 || (result != "" && result != fn.ReturnCheckType) {
+			return ""
+		}
+		result = fn.ReturnCheckType
+	}
+	return result
+}
+
+// finalPlainClassChain reports a fully compiled chain of undecorated, non-generic classes declared in this chunk.
+func (c *Compiler) finalPlainClassChain(classIndex int64) bool {
+	names := make(map[string]int, len(c.chunk.Classes))
+	for _, classInfo := range c.chunk.Classes {
+		names[strings.ToLower(classInfo.Name)]++
+	}
+	for index := classIndex; index >= 0 && int(index) < len(c.chunk.Classes); index = c.chunk.Classes[index].ParentIndex {
+		if c.pendingClasses[index] {
+			return false
+		}
+	}
+	return c.plainClassChain(classIndex, names)
+}
+
+func (c *Compiler) classChainHasField(classIndex int64, lowered string) bool {
+	for index := classIndex; index >= 0 && int(index) < len(c.chunk.Classes); index = c.chunk.Classes[index].ParentIndex {
+		for _, field := range c.chunk.Classes[index].FieldNames {
+			if strings.ToLower(field) == lowered {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // provenLoopElementType types the elements of an int range; other iterables are checked per element.
 func (c *Compiler) provenLoopElementType(iterable ast.Expression) string {
 	rng, ok := iterable.(*ast.RangeExpression)
@@ -257,4 +386,44 @@ func (c *Compiler) provenPrimitiveMethodType(call *ast.CallExpression) string {
 		return "bool"
 	}
 	return ""
+}
+
+// provenThisFieldWrite returns the setFieldProven code for a `this.f = value` whose value is proven to be the primitive declared for f.
+func (c *Compiler) provenThisFieldWrite(left *ast.SelectorExpression, value ast.Expression) int64 {
+	receiver, ok := left.Object.(*ast.Identifier)
+	if !ok || !strings.EqualFold(receiver.Value, "this") || left.Name == nil || len(c.classStack) == 0 {
+		return 0
+	}
+	if _, bound := c.resolveName("this"); !bound {
+		return 0
+	}
+	target, ok := c.chainFieldCheckType(c.classStack[len(c.classStack)-1], left.Name.Value)
+	if !ok {
+		return 0
+	}
+	base := strings.TrimPrefix(target, "?")
+	code, ok := setFieldProvenCodes[base]
+	if !ok || c.provenStaticType(value) != base || !c.staticTypeProven(target, base) {
+		return 0
+	}
+	return code
+}
+
+// chainFieldCheckType is the declared type of the nearest same-chunk declaration of field name.
+func (c *Compiler) chainFieldCheckType(classIndex int64, name string) (string, bool) {
+	seen := map[int64]bool{}
+	for classIndex >= 0 && int(classIndex) < len(c.chunk.Classes) && !seen[classIndex] {
+		seen[classIndex] = true
+		class := &c.chunk.Classes[classIndex]
+		for i, field := range class.FieldNames {
+			if field == name {
+				if i < len(class.FieldCheckTypes) {
+					return class.FieldCheckTypes[i], true
+				}
+				return "", false
+			}
+		}
+		classIndex = class.ParentIndex
+	}
+	return "", false
 }

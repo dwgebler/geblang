@@ -1,0 +1,6 @@
+module nullable_scalar_alias_donor;
+
+export type MaybeInt = ?int;
+export type MaybeChain = MaybeInt;
+
+export func none(): MaybeChain { return null; }

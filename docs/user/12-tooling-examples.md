@@ -473,7 +473,8 @@ only in the REPL/evaluator.
 
 ## Module Invocation
 
-Executable modules expose `main(args)` and can be launched with `-m`:
+Executable modules export `main(args)` or a parameterless `main()` and can be
+launched with `-m`:
 
 ```sh
 geblang -m app.cli --name Ada

@@ -1,0 +1,28 @@
+module module_export_site_donor;
+
+/* Exports read through an import alias by module_export_site_crossmodule_test. */
+export let limit = 3;
+export let live = 0;
+export let tags = [1];
+export const NAME = "site";
+
+export func bump(): int {
+    live = live + 1;
+    return live;
+}
+
+export func grow(): int {
+    tags.push(tags.length() + 1);
+    return tags.length();
+}
+
+export class Thing {
+    static int made = 0;
+    func Thing() {
+        Thing.made = Thing.made + 1;
+    }
+}
+
+init {
+    live = 10;
+}

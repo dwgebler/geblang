@@ -946,7 +946,20 @@ func functionReturnMatchesExpected(fn runtime.Function, expected *ast.TypeRef) b
 	if typeRefUsesFunctionTypeParameter(fn, fn.ReturnType) {
 		return true
 	}
-	return typeRefAssignable(expected, fn.ReturnType)
+	return returnMayFit(expected, fn.ReturnType)
+}
+
+// returnMayFit admits a return type when some value of it fits the target; the typed write checks the actual value.
+func returnMayFit(target, actual *ast.TypeRef) bool {
+	if actual != nil && actual.Operator == "|" {
+		return returnMayFit(target, actual.Left) || returnMayFit(target, actual.Right)
+	}
+	if actual != nil && actual.Nullable && actual.Operator == "" {
+		stripped := *actual
+		stripped.Nullable = false
+		actual = &stripped
+	}
+	return typeRefAssignable(target, actual)
 }
 
 func typeRefAssignable(target, actual *ast.TypeRef) bool {

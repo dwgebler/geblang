@@ -429,9 +429,8 @@ func (vm *VM) PrepareCollectionParameters(function runtime.BytecodeFunction, arg
 		info.frameMeta = &meta
 	}
 	baseline := len(vm.frames)
-	oldSuppress := vm.runSuppressCleanup
-	restore := vm.enterDirectRun()
-	defer func() { restore(); vm.runSuppressCleanup = oldSuppress }()
+	saved := vm.enterDirectRun()
+	defer vm.exitDirectRun(&saved)
 	nextIP, err := vm.startFunctionWithBindings(Instruction{}, 0, &info, args, nil, function.TypeBindings)
 	if err != nil {
 		return nil, err

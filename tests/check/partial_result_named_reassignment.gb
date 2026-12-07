@@ -1,0 +1,22 @@
+/**
+ * A nullable or union result of a same-module call with named arguments
+ * reassigned to a narrower typed variable or global is rejected.
+ */
+type MaybeInt = ?int;
+type IntOrStr = int | string;
+
+func maybe(int a = 0): ?int { return null; }
+func either(int a = 0): int|string { return "s"; }
+func maybeAlias(int a = 0): MaybeInt { return maybe(a: a); }
+func eitherAlias(int a = 0): IntOrStr { return "t"; }
+
+int counter = 1;
+
+func reassign(): void {
+    int y = 2;
+    y = maybe(a: 1);
+    y = either(a: 1);
+    y = maybeAlias(a: 1);
+    y = eitherAlias(a: 1);
+    counter = maybe(a: 1);
+}

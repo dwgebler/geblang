@@ -1,0 +1,14 @@
+module guard_site_base;
+
+export class Box {
+    func get(): string { return "base"; }
+    func call(): string { return this.get(); }
+}
+
+export class Leaf extends Box {
+    func get(): string { return "leaf"; }
+}
+
+export func viaParam(Box b): string {
+    return b.get();
+}

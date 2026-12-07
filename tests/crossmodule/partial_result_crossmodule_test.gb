@@ -1,0 +1,28 @@
+/**
+ * @title Nullable and union results across modules
+ * @summary Nullable and union results of imported functions stay checked
+ *          at run time against a narrower typed variable in the importer.
+ */
+import test;
+import partial_result_donor as donor;
+from partial_result_donor import either;
+
+class PartialResultCrossModuleTest extends test.Test {
+    func rejects(callable f): string {
+        try {
+            f();
+        } catch (TypeError e) {
+            return e.message;
+        }
+        return "accepted";
+    }
+
+    @test
+    func importerChecksImportedResults(): void {
+        int y = 2;
+        this.assertEquals("type error: cannot assign null to int", this.rejects(func(): void { y = donor.maybe(a: 1); }));
+        this.assertEquals("type error: cannot assign string to int", this.rejects(func(): void { y = donor.either(a: 1); }));
+        this.assertEquals("type error: cannot assign string to int", this.rejects(func(): void { y = either(a: 1); }));
+        this.assertEquals(2, y);
+    }
+}

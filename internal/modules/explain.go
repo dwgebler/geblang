@@ -64,16 +64,12 @@ func (r *Resolver) walkCandidates(canonical string, visit func(Candidate) bool) 
 	seen := map[string]bool{}
 	try := func(base, relative, origin, manifest string) bool {
 		path := filepath.Clean(filepath.Join(base, relative))
-		key, err := filepath.Abs(path)
-		if err != nil {
-			key = path
-		}
+		key := absKey(path)
 		if seen[key] {
 			return false
 		}
 		seen[key] = true
-		info, err := os.Stat(path)
-		return visit(Candidate{Path: path, Origin: origin, Manifest: manifest, Exists: err == nil && !info.IsDir()})
+		return visit(Candidate{Path: path, Origin: origin, Manifest: manifest, Exists: r.isFile(path, key)})
 	}
 	base := filepath.Join(strings.Split(canonical, ".")...)
 	if rest, qualified := strings.CutPrefix(canonical, ReservedNamespace+"."); qualified || r.IsReservedModuleName(canonical) {

@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"geblang/internal/ast"
+	"geblang/internal/binding"
 )
 
 // callResultType types a call by its callee's declared return (a class method, an imported function or, when local, a same-file function).
@@ -318,4 +319,124 @@ func (a *Analyzer) checkCallResultInto(target typeInfo, value ast.Expression, lo
 		tok = selector.Name.Token
 	}
 	a.errorAt(tok, "%s", fmt.Sprintf(format, actual.display()))
+}
+
+// checkLocalCallPartialFit reports a same-file function call whose nullable or union result only partly fits target, as a typed declaration does.
+func (a *Analyzer) checkLocalCallPartialFit(target typeInfo, value ast.Expression, format string) {
+	if !target.known || target.name == "any" || a.typeParamScope[target.name] > 0 {
+		return
+	}
+	actual, ok := a.localCallResult(value)
+	if !ok || !a.resultFitsSome(target, actual) || a.resultFitsAll(target, actual) {
+		return
+	}
+	a.errorAt(tokenOfExpression(value), "%s", fmt.Sprintf(format, actual.display()))
+}
+
+// localCallResult is the declared result, union included, of the one same-file function overload a positional call can select.
+func (a *Analyzer) localCallResult(value ast.Expression) (typeInfo, bool) {
+	call, ok := value.(*ast.CallExpression)
+	if !ok || len(call.TypeArguments) > 0 {
+		return typeInfo{}, false
+	}
+	ident, ok := call.Callee.(*ast.Identifier)
+	if !ok {
+		return typeInfo{}, false
+	}
+	if bound, shadowed := a.lookup(ident.Value); shadowed && bound.functionDeclaration == nil {
+		return typeInfo{}, false
+	}
+	for _, arg := range call.Arguments {
+		if arg.Spread {
+			return typeInfo{}, false
+		}
+	}
+	var result typeInfo
+	found := false
+	for _, overload := range a.functions[strings.ToLower(ident.Value)] {
+		if !overloadBindsCall(overload, call.Arguments) {
+			continue
+		}
+		if found || overload.decorated || overload.async || overload.generator || len(overload.typeParams) > 0 {
+			return typeInfo{}, false
+		}
+		result, found = overload.returnType, overload.returnType.known || len(overload.returnType.union) > 0
+	}
+	return result, found
+}
+
+func (a *Analyzer) resultFitsAll(target, actual typeInfo) bool {
+	if len(actual.union) > 0 {
+		for _, member := range actual.union {
+			if !a.resultFitsAll(target, member) {
+				return false
+			}
+		}
+		return true
+	}
+	if !actual.known || isAnyType(actual) || a.typeParamScope[actual.name] > 0 {
+		return true
+	}
+	if actual.name == "null" || actual.nullable {
+		if !target.acceptsNull() {
+			return false
+		}
+		if actual.name == "null" {
+			return true
+		}
+	}
+	base := actual
+	base.nullable, base.declaredNullable = false, false
+	return a.isAssignable(target, base)
+}
+
+func (a *Analyzer) resultFitsSome(target, actual typeInfo) bool {
+	if len(actual.union) > 0 {
+		for _, member := range actual.union {
+			if a.resultFitsSome(target, member) {
+				return true
+			}
+		}
+		return false
+	}
+	if !actual.known || isAnyType(actual) || a.typeParamScope[actual.name] > 0 {
+		return false
+	}
+	if actual.name == "null" {
+		return target.acceptsNull()
+	}
+	base := actual
+	base.nullable, base.declaredNullable = false, false
+	return a.isAssignable(target, base)
+}
+
+// overloadBindsCall reports whether call's positional and named arguments bind to overload's parameters.
+func overloadBindsCall(overload methodInfo, args []ast.CallArgument) bool {
+	named := false
+	bound := make([]binding.Arg, len(args))
+	for i, arg := range args {
+		if arg.Name != nil {
+			bound[i].Name = arg.Name.Value
+			named = true
+		}
+	}
+	if !named {
+		return len(args) >= overload.minArgs && (overload.variadic || len(args) <= len(overload.parameters))
+	}
+	if len(overload.paramNames) != len(overload.parameters) {
+		return false
+	}
+	_, err := binding.Order(binding.Signature{ParamNames: overload.paramNames, HasDefault: overload.hasDefault, Variadic: overload.variadic}, bound)
+	return err == nil
+}
+
+// unionValueMisfits reports a non-call value of union type not every member of which fits a non-union target; call results follow the call-result rules.
+func (a *Analyzer) unionValueMisfits(target typeInfo, value ast.Expression, actual typeInfo) bool {
+	if len(actual.union) == 0 || len(target.union) > 0 || len(target.intersection) > 0 || !target.known || target.name == "any" || a.typeParamScope[target.name] > 0 {
+		return false
+	}
+	if _, isCall := value.(*ast.CallExpression); isCall {
+		return false
+	}
+	return !a.resultFitsAll(target, actual)
 }

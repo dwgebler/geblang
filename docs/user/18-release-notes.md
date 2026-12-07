@@ -174,6 +174,23 @@
   `dotenv: .env: line 3: expected KEY=VALUE`. The line's text is not included.
   A file with such lines, which loaded before with those lines skipped, now
   fails.
+- Calls into functions and methods of imported modules, and bound-method
+  callbacks passed to list methods such as `map`, `filter` and `sort`, are
+  faster on the VM.
+- Method and static calls assigned to typed variables, instance field and
+  module variable reads, and typed collection casts are faster on the VM.
+- Object construction and instance field writes are faster on the VM, most
+  for classes whose fields have constant defaults.
+- Calls to functions and methods without type parameters, generators or
+  variadic parameters enter faster on the VM.
+- Programs that import many modules start faster, from a warm bytecode cache
+  and on a first run: each imported source file is read and fingerprinted
+  once per run, and its import list is collected once. On a first run each
+  imported module is also parsed one time fewer, untyped variables that are
+  never reassigned compile with less work, and cached modules are checked for
+  freshness without decoding them. Editing
+  an imported module, or adding one that takes precedence on the search
+  path, still invalidates the cached modules that depend on it.
 
 ### Fixed
 
@@ -237,6 +254,10 @@
 - On the evaluator, a value of the wrong type for a constructor parameter in
   `json.parseAs`, including `@dataclass` constructors, raises the same
   `TypeError` naming the parameter as the VM.
+- On the VM, an error caught inside a bound method passed to `map`, `filter`,
+  `sort` or another higher-order method lists every caller frame, as on the
+  evaluator. The frames stopped after the method with `<top level>` at line 0
+  when the method's class was declared in the module making the call.
 - `assertThrowsOf` on the VM accepts a built-in error class value such as
   `ValueError`, and matches parents declared in another module.
 - A mismatched argument to an imported single-signature function reports
@@ -677,6 +698,80 @@
 - A function registered by one async task and called from another, such as a
   route handler added while requests are dispatched, no longer races on the
   VM's call-depth bookkeeping.
+- On the VM, assigning a nullable (`?int`) or union (`int|string`) value
+  from a same-module function call or a nullable variable to a narrower typed
+  variable checks the value, as on the evaluator. `y = f()` with `int y` and
+  `f(): ?int` kept `null` instead of raising `TypeError`. `geblang check` now
+  reports such a reassignment, and a declaration from a call with untyped
+  arguments, as `cannot assign ?int to int y`.
+- Running a module file directly (`geblang app.gb`, or a binary built from
+  it) calls its exported `main` after the code below its `init` block, as
+  `-m` and imports already did. `main` ran at the end of the `init` block, so
+  bindings declared below it were not yet defined.
+- Under `--disable-vm`, a call to overloads that differ by parameter type and
+  all return a nullable or union type (`pick(int): ?int`,
+  `pick(string): ?int`) selects the overload from its arguments when the
+  result is assigned to a narrower variable (`int y = pick(a)`), as on the
+  VM. It raised `no matching overload`; the assignment now checks the
+  returned value.
+- `null` is accepted wherever an alias of a nullable non-union type is
+  written, including alias chains and imported aliases. After
+  `type MaybeInt = ?int;`, `func f(): MaybeInt { return null; }`, a
+  `MaybeInt` field or variable initialized to `null`, and a `null` parameter
+  default no longer fail with `cannot return null` or `cannot assign null`.
+- `geblang -m app` (and `geblang run -m app`) runs a module whose exported
+  `main` takes no parameters, as running the file directly and
+  `geblang build --entry` already did. It failed with
+  `no matching overload for __geb_module.main`. An `int` result is still the
+  exit code.
+- `geblang check` reports a nullable or union result of a same-module
+  function called with named arguments (`int y = f(a: 1)`, `y = f(a: 1)`),
+  and a union-typed variable or parameter written to a narrower typed
+  variable (`int e = u` with `u` an `int | string`), as
+  `cannot assign int | string to int e`. `let` targets and results of
+  imported functions stay unchecked until run time.
+- A failed cast names a value or element from another module by its module
+  when its type shares its name with the cast target:
+  `cannot cast list to list<Part>: [0] is lib.Part, not Part` (it read
+  `[0] is Part, not Part`), and `cannot cast lib.Part to Part`. The program's
+  own types read bare in a direct run, from the cache and in a built binary;
+  under `geblang -m app` they read `app.Part`, as in every other message.
+  Write messages whose declared type is spelled with a module, such as
+  `T (app.Part)` under `-m` or an import alias `donor.Shade`, now name the
+  value's module too: `cannot assign other.Shade to donor.Shade field
+  Palette.shade`, where it read `cannot assign Shade to donor.Shade ...`.
+- Under `--disable-vm`, a script's function and method signatures, and field
+  types of classes declared before the type they name, reject a same-named
+  class, interface or enum from another module, as on the VM: a `lib.Part`
+  passed to `func takes(Part p)` raised no error.
+- Overload selection matches classes by the module that declares them: with
+  `f(Part p)` and `f(any p)`, a `lib.Part` argument selects `f(any p)` where
+  it was reported as an ambiguous overload. This was wrong on the VM for a
+  top-level overloaded function called with `any` arguments or through a
+  function value, and under `--disable-vm` in a script.
+- A parameter mismatch on a nullable type keeps its `?` when both modules
+  are named under `--disable-vm`: `expects ?app.Part`, where it read
+  `expects app.Part`.
+- Each `[]` suffix on a type adds a list level, so `int[][]` is
+  `list<list<int>>` and `int[][][]` is three levels deep, in casts,
+  declarations, parameters, returns, fields, generic arguments, aliases,
+  nullable types and union members. `[[1]] as int[][]` raised
+  `[0] is list, not int`, `[[Part()]] as Part[][]` was rejected, and
+  `int[][] x` did not parse. `geblang fmt` keeps the suffixes as written.
+- Under `--disable-vm`, a message naming a `T[]` element or type argument
+  spells it as `list<T>`, as on the VM: `cannot push int to list<list<int>>`
+  for a `list<int[]>`, and `Box expects list<int> ...` for a `Box<int[]>`.
+- A list literal passed to a parameter, return, declaration or field typed
+  with an imported `T[]` alias (`lib.Grid`, a from-imported or relayed alias,
+  or one inside a nullable, union or `list<...>`) is accepted as it is for
+  `lib.Part[]`, with its elements checked at runtime. The program was
+  rejected when it loaded with `expects lib.Grid for parameter 'g', got list`.
+- A call to another module's function, constructor or method typed with
+  that module's own `T[]` alias takes a list: `lib.take([p])` for
+  `take(Grid g)` was rejected when the program loaded, and by
+  `geblang check`, with `expects lib.Part ..., got list<any>`.
+- On the VM, `x instanceof lib.Grid` for an imported `T[]` alias matches a
+  list of `T`, as under `--disable-vm`; it was always `false`.
 
 ## 1.48.0
 

@@ -1,0 +1,23 @@
+module collection_cast_site_donor;
+
+/* Classes cast to by collection_cast_site_crossmodule_test, plus a local class of the same name there. */
+export class Part {
+    int v = 0;
+    func Part(int v) {
+        this.v = v;
+    }
+}
+
+export class Gear extends Part {
+    func Gear(int v) {
+        parent(v);
+    }
+}
+
+export func parts(): any {
+    return [Part(1), Gear(2)];
+}
+
+export func castParts(any v): int {
+    return (v as list<Part>).length();
+}

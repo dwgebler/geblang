@@ -263,6 +263,12 @@ func Canonicalizer(program *ast.Program, module string) func(*ast.TypeRef) *ast.
 	return func(ref *ast.TypeRef) *ast.TypeRef { return scope.canonicalize(ref, 0) }
 }
 
+// TypeDeclarations reports which bare names program declares as a top-level class, interface or enum.
+func TypeDeclarations(program *ast.Program) func(name string) bool {
+	scope := newProgramScope(program, "")
+	return func(name string) bool { return scope.declared[name] }
+}
+
 // Qualified uses resolved nominal identity without changing the diagnostic spelling.
 func Qualified(ref *ast.TypeRef) *ast.TypeRef {
 	if ref == nil {

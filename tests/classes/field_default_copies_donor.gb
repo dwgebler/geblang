@@ -1,0 +1,13 @@
+/**
+ * Helper module for field_default_copies_test.gb: a base class with typed
+ * container defaults for subclasses in another module.
+ */
+module field_default_copies_donor;
+
+export class Store {
+    list<string> keys = [];
+    dict<string, int> hits = {};
+    int limit = 10;
+
+    func Store() {}
+}

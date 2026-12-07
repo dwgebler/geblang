@@ -137,14 +137,25 @@ func (vm *VM) callDepthExceeded(instruction Instruction) error {
 	return vm.uncaughtThrowError(instruction, runtime.Error{Class: "FatalError", Message: fmt.Sprintf("maximum call depth exceeded (%d)", vm.maxCallDepth.Load()), Fatal: true})
 }
 
-// adoptCallDepth continues host's call depth in a nested run on this VM and returns the restore.
-func (vm *VM) adoptCallDepth(host *VM) func() {
+// adoptCallDepth continues host's call depth in a nested run on this VM and returns the depth base to pass to restoreCallDepth.
+func (vm *VM) adoptCallDepth(host *VM) int64 {
 	old := vm.depthBase.Load()
 	if host != nil && host != vm {
-		vm.depthBase.Store(int64(host.callDepth() - len(vm.frames)))
-		vm.maxCallDepth.Store(host.maxCallDepth.Load())
+		// Stores are skipped when unchanged: an atomic store costs far more than the load on the leased-call path.
+		if base := int64(host.callDepth() - len(vm.frames)); base != old {
+			vm.depthBase.Store(base)
+		}
+		if limit := host.maxCallDepth.Load(); limit != vm.maxCallDepth.Load() {
+			vm.maxCallDepth.Store(limit)
+		}
 	}
-	return func() { vm.depthBase.Store(old) }
+	return old
+}
+
+func (vm *VM) restoreCallDepth(old int64) {
+	if vm.depthBase.Load() != old {
+		vm.depthBase.Store(old)
+	}
 }
 
 func (vm *VM) call(instruction Instruction, ip int) (int, error) {
@@ -529,7 +540,11 @@ func (vm *VM) enterFunctionVMValueProven(instruction Instruction, ip int, functi
 	if function.requiresParamValidation && !prevalidated {
 		typeParams := function.matchTypeParams
 		inherited := vm.pendingTypeBindings
-		if len(function.ParamNames) > 0 && function.ParamNames[0] == "this" && paramCount > 0 && stackArgs[0].Kind == runtime.VMKindBoxed && !function.isCompiledConstructor() {
+		receiver := function.thisReceiver
+		if !function.simpleEntry {
+			receiver = len(function.ParamNames) > 0 && function.ParamNames[0] == "this" && !function.isCompiledConstructor()
+		}
+		if receiver && paramCount > 0 && stackArgs[0].Kind == runtime.VMKindBoxed {
 			if inst, ok := stackArgs[0].Boxed.(*runtime.Instance); ok {
 				inherited = mergedTypeBindings(inherited, vm.instanceBindingsFor(function, inst))
 			}
@@ -594,10 +609,11 @@ func (vm *VM) enterFunctionVMValueProven(instruction Instruction, ip int, functi
 	if profiling.Active.Load() {
 		vm.profileSample(0, true)
 	}
+	simple := function.simpleEntry
 	frame.meta = function.frameMeta
 	frame.collectionParamsBound = collectionParamsBound
 	frame.returnBindings = nil
-	if function.frameMeta != nil && function.frameMeta.needsBindings {
+	if !simple && function.frameMeta != nil && function.frameMeta.needsBindings {
 		var receiver runtime.Value
 		if paramCount > 0 {
 			receiver = stackArgs[0].ToValue()
@@ -619,12 +635,11 @@ func (vm *VM) enterFunctionVMValueProven(instruction Instruction, ip int, functi
 	frame.constraintInstance = nil
 	frame.isDestructibleConstructor = false
 	frame.shared = function.SharesParentFrame
-	if function.IsGenerator && vm.generatorExecution {
+	frame.generator = nil
+	if !simple && function.IsGenerator && vm.generatorExecution {
 		frame.generator = vm.generatorPipe
 		// Only the entry call runs inline; generators the body calls must stay lazy.
 		vm.generatorExecution = false
-	} else {
-		frame.generator = nil
 	}
 	frame.typeBindings = nil
 	frameDepth := len(vm.frames)
@@ -633,6 +648,18 @@ func (vm *VM) enterFunctionVMValueProven(instruction Instruction, ip int, functi
 		vm.defers[frameDepth] = vm.defers[frameDepth][:0]
 	} else {
 		vm.defers = append(vm.defers, nil)
+	}
+	if simple {
+		bp := len(vm.localsStack)
+		frame.basePointer = bp
+		frame.localCount = int(function.LocalCount)
+		vm.currentFrameBP = bp
+		vm.ensureLocalsStackFrom(bp+frame.localCount, bp+paramCount)
+		locals := vm.localsStack[bp : bp+paramCount]
+		for i := range locals {
+			locals[i] = stackArgs[i]
+		}
+		return vm.finishFrameEntry(function, collectionParamsBound)
 	}
 	// Save parent's locals slice handle (no copy) and either reuse it
 	// (nested function statement) or allocate a fresh frame slice for
@@ -663,6 +690,10 @@ func (vm *VM) enterFunctionVMValueProven(instruction Instruction, ip int, functi
 			vm.inheritTypeBindings(vm.instanceBindingsFor(function, instance))
 		}
 	}
+	return vm.finishFrameEntry(function, collectionParamsBound)
+}
+
+func (vm *VM) finishFrameEntry(function *FunctionInfo, collectionParamsBound bool) (int, error) {
 	if forwarded, ok := vm.forwardThis.(*runtime.Instance); ok {
 		vm.inheritInstanceTypeBindings(forwarded)
 	}
@@ -683,6 +714,18 @@ func constructorFlagFor(name string) uint8 {
 		return 1
 	}
 	return 2
+}
+
+func functionEntryShape(f *FunctionInfo) (simple, thisReceiver bool) {
+	if len(f.TypeParameters) > 0 || f.IsGenerator || f.SharesParentFrame || f.Variadic || (f.frameMeta != nil && f.frameMeta.needsBindings) {
+		return false, false
+	}
+	for i, slot := range f.ParamSlots {
+		if int(slot) != i {
+			return false, false
+		}
+	}
+	return true, len(f.ParamNames) > 0 && f.ParamNames[0] == "this" && !f.isCompiledConstructor()
 }
 
 func (f *FunctionInfo) isCompiledConstructor() bool {
@@ -2650,17 +2693,12 @@ func (vm *VM) callBytecodeInline(funcIndex int64, args []runtime.Value) (runtime
 	for i, a := range args {
 		stackArgs[i] = runtime.VMValueFromValue(a)
 	}
-	oldSuppress := vm.runSuppressCleanup
 	// The enclosing primitive HOF's call-site line stamps this callback frame so the caller frame's trace line is the HOF call site; reset it for the body so an inner inline call does not inherit it.
 	hofLine := vm.hofCallLine
 	// Isolate the handler/defer baselines so an uncaught callback throw unwinds out to the native HOF (which aborts), not into an enclosing try; enterDirectRun also drops the callback's leftover frames. traceFrameBaseline stays unset: an inline callback's caller chain belongs in its trace.
-	restore := vm.enterDirectRun()
+	saved := vm.enterDirectRun()
 	vm.hofCallLine = 0
-	defer func() {
-		restore()
-		vm.runSuppressCleanup = oldSuppress
-		vm.hofCallLine = hofLine
-	}()
+	defer vm.exitInlineCallback(&saved, hofLine)
 	nextIP, err := vm.startFunctionVMValue(Instruction{Line: int32(hofLine)}, 0, function, stackArgs, nil)
 	if err != nil {
 		return nil, err
@@ -2677,6 +2715,11 @@ func (vm *VM) callBytecodeInline(funcIndex int64, args []runtime.Value) (runtime
 		return nil, err
 	}
 	return result.ToValue(), nil
+}
+
+func (vm *VM) exitInlineCallback(saved *directRun, hofLine int) {
+	vm.exitDirectRun(saved)
+	vm.hofCallLine = hofLine
 }
 
 // callCallableSlow mirrors callCallable but disables the
@@ -2875,6 +2918,24 @@ func overloadParams(fi *FunctionInfo) []ast.Parameter {
 	return params
 }
 
+// callOverloadedInHome selects in the home chunk, which resolves parameter types by module identity; the name-based selector cannot.
+//
+//go:noinline
+func (vm *VM) callOverloadedInHome(f runtime.OverloadedFunction, args []runtime.Value) (runtime.Value, bool, error) {
+	if len(f.Overloads) < 2 || len(f.Indices) != len(f.Overloads) || len(f.Callables) != 0 {
+		return nil, false, nil
+	}
+	if f.Module == vm.moduleName {
+		result, err := vm.CallOverloadedFast(f.Indices, f.Name, args, vm)
+		return result, true, err
+	}
+	if vm.moduleLoader != nil {
+		result, err := vm.moduleLoader.CallModuleOverloaded(f.Module, f.Indices, f.Name, args, vm)
+		return result, true, err
+	}
+	return nil, false, nil
+}
+
 func (vm *VM) callCallableMode(fn runtime.Value, args []runtime.Value, allowInline bool) (runtime.Value, error) {
 	return vm.callCallableModeHosted(fn, args, allowInline, nil)
 }
@@ -2927,6 +2988,9 @@ func (vm *VM) callCallableModeHostedSync(fn runtime.Value, args []runtime.Value,
 			vm.typeArgHandoff = f.TypeArguments
 			defer func() { vm.typeArgHandoff = old }()
 			return vm.moduleLoader.CallModuleOverloaded(f.Module, f.Indices, f.Name, args, vm)
+		}
+		if result, handled, err := vm.callOverloadedInHome(f, args); handled {
+			return result, err
 		}
 		var pos int
 		var chosen runtime.Function
@@ -3218,42 +3282,51 @@ func (vm *VM) directEntryEligible(index int64) bool {
 	return !decorated
 }
 
-// executeFunctionDirect pushes the callee's frame directly on this idle, exclusively-owned worker VM and runs to completion, mirroring callBytecodeInline as the outermost run (cleanup fires once, matching the wrapper-callVM path). startFunction applies arg validation / defaults / variadic.
-// enterDirectRun snapshots the inline-run baselines (entry IP, frame exit depth, exception-handler count) for a nested direct execution and returns a restore closure; the handler baseline keeps a nested re-entry on a shared worker from unwinding into the enclosing execution's exception handlers.
-// suppressWorkerCleanup stops a transient worker run from firing destructors; the worker hands its destructibles up to its caller at the loader boundary instead.
-func (vm *VM) suppressWorkerCleanup() func() {
-	old := vm.runSuppressCleanup
-	vm.runSuppressCleanup = true
-	return func() { vm.runSuppressCleanup = old }
+// directRun holds the inline-run baselines a nested direct execution restores on exit; the handler baseline keeps a nested re-entry on a shared worker from unwinding into the enclosing execution's exception handlers.
+type directRun struct {
+	entryIP, exitDepth, traceBaseline       int
+	traceHost                               *VM
+	traceHostLine                           int
+	traceHostOwned, suppressCleanup         bool
+	handlerBaseline, deferBaseline          int
+	entryHandlers, entryDefers, entryFrames int
 }
 
-func (vm *VM) enterDirectRun() func() {
-	oldEntryIP := vm.runEntryIP
-	oldExitDepth := vm.runInlineExitDepth
-	oldTraceBaseline := vm.traceFrameBaseline
-	oldTraceHost, oldTraceHostLine, oldTraceHostOwned := vm.traceHost, vm.traceHostLine, vm.traceHostOwned
+// enterDirectRun returns by value so the per-callback path does not allocate a restore closure.
+func (vm *VM) enterDirectRun() directRun {
+	saved := directRun{
+		entryIP: vm.runEntryIP, exitDepth: vm.runInlineExitDepth, traceBaseline: vm.traceFrameBaseline,
+		traceHost: vm.traceHost, traceHostLine: vm.traceHostLine, traceHostOwned: vm.traceHostOwned, suppressCleanup: vm.runSuppressCleanup,
+		handlerBaseline: vm.runHandlerBaseline, deferBaseline: vm.runDeferBaseline,
+		entryHandlers: len(vm.exceptionHandlers), entryDefers: len(vm.defers), entryFrames: len(vm.frames),
+	}
 	vm.traceHostOwned = false
-	oldHandlerBaseline := vm.runHandlerBaseline
-	oldDeferBaseline := vm.runDeferBaseline
-	entryHandlers := len(vm.exceptionHandlers)
-	entryDefers := len(vm.defers)
-	entryFrames := len(vm.frames)
-	vm.runHandlerBaseline = entryHandlers
-	vm.runDeferBaseline = entryDefers
-	return func() {
-		vm.runEntryIP = oldEntryIP
-		vm.runInlineExitDepth = oldExitDepth
-		vm.traceFrameBaseline = oldTraceBaseline
-		vm.restoreTraceHost(oldTraceHost, oldTraceHostLine, oldTraceHostOwned)
-		vm.runHandlerBaseline = oldHandlerBaseline
-		vm.runDeferBaseline = oldDeferBaseline
-		vm.dropInlineRunFrames(entryFrames)
-		if len(vm.exceptionHandlers) > entryHandlers {
-			vm.exceptionHandlers = vm.exceptionHandlers[:entryHandlers]
-		}
-		if len(vm.defers) > entryDefers {
-			vm.defers = vm.defers[:entryDefers]
-		}
+	vm.runHandlerBaseline = saved.entryHandlers
+	vm.runDeferBaseline = saved.entryDefers
+	return saved
+}
+
+// enterWorkerRun is enterDirectRun for a transient worker run, which hands its destructibles up to its caller at the loader boundary instead of firing them.
+func (vm *VM) enterWorkerRun() directRun {
+	saved := vm.enterDirectRun()
+	vm.runSuppressCleanup = true
+	return saved
+}
+
+func (vm *VM) exitDirectRun(saved *directRun) {
+	vm.runSuppressCleanup = saved.suppressCleanup
+	vm.runEntryIP = saved.entryIP
+	vm.runInlineExitDepth = saved.exitDepth
+	vm.traceFrameBaseline = saved.traceBaseline
+	vm.restoreTraceHost(saved.traceHost, saved.traceHostLine, saved.traceHostOwned)
+	vm.runHandlerBaseline = saved.handlerBaseline
+	vm.runDeferBaseline = saved.deferBaseline
+	vm.dropInlineRunFrames(saved.entryFrames)
+	if len(vm.exceptionHandlers) > saved.entryHandlers {
+		vm.exceptionHandlers = vm.exceptionHandlers[:saved.entryHandlers]
+	}
+	if len(vm.defers) > saved.entryDefers {
+		vm.defers = vm.defers[:saved.entryDefers]
 	}
 }
 
@@ -3337,7 +3410,10 @@ func (vm *VM) setTraceLink(link traceLink) {
 	link.host.linkedChildren++
 }
 
+// executeFunctionDirect pushes the callee's frame directly on this idle, exclusively-owned worker VM and runs to completion, mirroring callBytecodeInline as the outermost run (cleanup fires once, matching the wrapper-callVM path). startFunction applies arg validation / defaults / variadic.
 func (vm *VM) executeFunctionDirect(index int64, args []runtime.Value) (runtime.Value, error) {
+	inPlace := vm.inPlaceEntry
+	vm.inPlaceEntry = false
 	function := &vm.curMod.Chunk.Functions[index]
 	if len(args) > 0 {
 		if replacement, ok := vm.methodPatchFor(function, args[0]); ok {
@@ -3346,26 +3422,54 @@ func (vm *VM) executeFunctionDirect(index int64, args []runtime.Value) (runtime.
 	}
 	baseline := len(vm.frames)
 	host := vm.takeTraceHost()
-	defer vm.enterDirectRun()()
-	defer vm.suppressWorkerCleanup()()
+	saved := vm.enterWorkerRun()
+	defer vm.exitDirectRun(&saved)
 	entry := Instruction{Line: int32(vm.directEntryLine)}
 	vm.directEntryLine = 0
+	if inPlace {
+		entry.Line = int32(vm.callSiteLine)
+		if entry.Line == 0 {
+			entry.Line = int32(vm.hofCallLine)
+		}
+	}
 	nextIP, err := vm.startFunction(entry, 0, function, args, nil)
 	if err != nil {
 		return nil, err
 	}
 	vm.runEntryIP = nextIP + 1
 	vm.runInlineExitDepth = baseline
-	vm.traceFrameBaseline = baseline
-	vm.setTraceHost(host)
-	if err := vm.Run(); err != nil {
-		return nil, err
+	if inPlace {
+		if err := vm.Run(); err != nil {
+			return nil, vm.detachInPlaceCallers(err, baseline)
+		}
+	} else {
+		vm.traceFrameBaseline = baseline
+		vm.setTraceHost(host)
+		if err := vm.Run(); err != nil {
+			return nil, err
+		}
 	}
 	result, perr := vm.popVM()
 	if perr != nil {
 		return nil, perr
 	}
 	return result.ToValue(), nil
+}
+
+// detachInPlaceCallers drops the caller frames an unlinked in-place fault captured, since the boundary that receives it appends them again.
+func (vm *VM) detachInPlaceCallers(err error, entryFrames int) error {
+	fault, ok := boundaryFaultToError(err)
+	if !ok || fault.CallerLinked {
+		return err
+	}
+	callers, _ := vm.contractFramesBelow(entryFrames)
+	own := len(fault.TraceFrames) - len(callers)
+	if own <= 0 {
+		return err
+	}
+	fault.TraceFrames = slices.Clone(fault.TraceFrames[:own])
+	fault.TopLevelLine = 0
+	return vm.uncaughtThrowError(Instruction{Line: int32(fault.ErrorLine)}, fault)
 }
 
 // CallClosureFast enters a cross-module closure directly (no wrapper) when its function is sync, undecorated and non-generator; otherwise falls back to the wrapper/inline path with identical results.
@@ -3402,8 +3506,8 @@ func (vm *VM) closureDirectEligible(closure runtime.BytecodeClosure) bool {
 func (vm *VM) executeClosureDirect(closure runtime.BytecodeClosure, args []runtime.Value) (runtime.Value, error) {
 	baseline := len(vm.frames)
 	host := vm.takeTraceHost()
-	defer vm.enterDirectRun()()
-	defer vm.suppressWorkerCleanup()()
+	saved := vm.enterWorkerRun()
+	defer vm.exitDirectRun(&saved)
 	nextIP, err := vm.startClosureFunction(Instruction{}, 0, closure, args)
 	if err != nil {
 		return nil, err
@@ -3806,8 +3910,8 @@ func (vm *VM) overloadWinnerAsync(index int64, caller *VM) bool {
 func (vm *VM) executeConstructDirect(index int64, args []runtime.Value, typeArgs []string) (runtime.Value, error) {
 	baseline := len(vm.frames)
 	host := vm.takeTraceHost()
-	defer vm.enterDirectRun()()
-	defer vm.suppressWorkerCleanup()()
+	saved := vm.enterWorkerRun()
+	defer vm.exitDirectRun(&saved)
 	vm.stageTypeArgsAsBindings(index, typeArgs)
 	nextIP, err := vm.constructClassWithArgs(Instruction{}, 0, index, args, false)
 	if err != nil {
@@ -4218,7 +4322,13 @@ func (vm *VM) CallBoundMethodValue(instance *runtime.Instance, funcIndex int64, 
 	if res, err, handled := vm.callBoundDecoratedValue(instance, funcIndex, args); handled {
 		return res, err
 	}
+	inPlace := vm.inPlaceEntry
+	vm.inPlaceEntry = false
 	if instance != nil {
+		if vm.pendingTypeBindings == nil && vm.pendingLiteralArgs == nil && !runtime.MethodPatchesActive() && vm.directEntryEligible(funcIndex) {
+			vm.inPlaceEntry = inPlace
+			return vm.executeBoundDirect(funcIndex, instance, args)
+		}
 		callArgs := append([]runtime.Value{instance}, args...)
 		if task, ok := vm.startAsyncMethod(funcIndex, callArgs); ok {
 			return task, nil
@@ -4230,6 +4340,17 @@ func (vm *VM) CallBoundMethodValue(instance *runtime.Instance, funcIndex int64, 
 	bindings := vm.pendingTypeBindings
 	vm.pendingTypeBindings = nil
 	return vm.CallFunctionBound(funcIndex, args, bindings, false)
+}
+
+// executeBoundDirect builds the receiver-first args in a reused buffer: the direct entry copies them into the frame and keeps no reference.
+func (vm *VM) executeBoundDirect(funcIndex int64, instance *runtime.Instance, args []runtime.Value) (runtime.Value, error) {
+	buf := vm.boundArgs
+	vm.boundArgs = nil
+	callArgs := append(append(buf[:0], instance), args...)
+	result, err := vm.executeFunctionDirect(funcIndex, callArgs)
+	clear(callArgs)
+	vm.boundArgs = callArgs[:0]
+	return result, err
 }
 
 // methodDirectIndex resolves a directly-enterable method to its function index, returning ok=false for anything CallMethod must handle (unknown class/method, overload error, decorated, generator, async).
@@ -4513,7 +4634,10 @@ func (vm *VM) runWrapperNative(args []runtime.Value, wrapper []Instruction, rawI
 				pooled.wrapperBase = base
 			}
 			pooled.stdout = vm.stdout
-			pooled.moduleLoader = vm.moduleLoader
+			if pooled.moduleLoader != vm.moduleLoader {
+				pooled.moduleLoader = vm.moduleLoader
+				pooled.guardSites = nil
+			}
 			callVM = pooled
 		} else {
 			chunk.Instructions = appendWrapper(base, translated)

@@ -1,0 +1,72 @@
+/**
+ * @title Cast errors name a same-named type from another module by its module
+ * @summary When a rejected cast's value, or the element it blames, shares its
+ * type name with the cast target but comes from another module, the message
+ * qualifies it with its module; types declared in the program read bare.
+ */
+import test;
+import cast_message_modules_donor as donor;
+
+class Part {
+    func Part() {}
+}
+
+enum Tone {
+    Red
+}
+
+class Box<T> {
+    T item;
+
+    func Box(T item) {
+        this.item = item;
+    }
+}
+
+func castMessage(callable f): string {
+    try {
+        f();
+    } catch (TypeError e) {
+        return e.message;
+    }
+    return "ok";
+}
+
+class CastMessageModulesTest extends test.Test {
+    @test
+    func collectionElements(): void {
+        any p = donor.part();
+        any xs = [p];
+        this.assertEquals("cannot cast list to list<Part>: [0] is cast_message_modules_donor.Part, not Part", castMessage(() => xs as list<Part>));
+        this.assertEquals("cannot cast list to list<Part>: [0] is cast_message_modules_donor.Part, not Part", castMessage(() => xs as Part[]));
+        this.assertEquals("cannot cast list to list<list<Part>>: [0][0] is cast_message_modules_donor.Part, not Part", castMessage(() => [xs] as list<list<Part>>));
+        this.assertEquals("cannot cast list to list<Part | int>: [0] is cast_message_modules_donor.Part, not Part | int", castMessage(() => xs as list<Part | int>));
+        any d = {"a": p};
+        this.assertEquals("cannot cast dict to dict<string, Part>: [\"a\"] is cast_message_modules_donor.Part, not Part", castMessage(() => d as dict<string, Part>));
+        any s = {p};
+        this.assertEquals("cannot cast set to set<Part>: member <Part> is cast_message_modules_donor.Part, not Part", castMessage(() => s as set<Part>));
+        any tones = [donor.tone()];
+        this.assertEquals("cannot cast list to list<Tone>: [0] is cast_message_modules_donor.Tone, not Tone", castMessage(() => tones as list<Tone>));
+    }
+
+    @test
+    func wholeValues(): void {
+        any p = donor.part();
+        this.assertEquals("cannot cast cast_message_modules_donor.Part to Part", castMessage(() => p as Part));
+        this.assertEquals("cannot cast cast_message_modules_donor.Part to ?Part", castMessage(() => p as ?Part));
+        this.assertEquals("cannot cast cast_message_modules_donor.Part to Part | int", castMessage(() => p as Part | int));
+        any t = donor.tone();
+        this.assertEquals("cannot cast cast_message_modules_donor.Tone to Tone", castMessage(() => t as Tone));
+        any b = donor.Box<Part>(Part());
+        this.assertEquals("cannot cast cast_message_modules_donor.Box to Box<Part>", castMessage(() => b as Box<Part>));
+    }
+
+    @test
+    func programTypesReadBare(): void {
+        any local = [Part()];
+        this.assertEquals("cannot cast list to list<cast_message_modules_donor.Part>: [0] is Part, not cast_message_modules_donor.Part", castMessage(() => local as list<donor.Part>));
+        this.assertEquals("cannot cast list to list<cast_message_modules_donor.Part>: [0] is Part, not cast_message_modules_donor.Part", castMessage(() => donor.castParts(local)));
+        any p = Part();
+        this.assertEquals("cannot cast Part to cast_message_modules_donor.Part", castMessage(() => p as donor.Part));
+    }
+}

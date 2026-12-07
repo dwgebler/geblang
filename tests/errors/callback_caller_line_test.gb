@@ -1,0 +1,88 @@
+/**
+ * @title Callbacks keep their caller's frames
+ * @summary An error caught inside a bound method passed to a higher-order
+ * method lists the caller frames at the higher-order call's line, for every
+ * kind of method and caller.
+ */
+import test;
+import errors;
+
+func fail(): void {
+    any z = 0;
+    let q = 1 / z;
+}
+
+func names(Error e): list<string> {
+    return errors.frames(e).map(func(dict fr): string { return "${fr["function"]}:${fr["line"]}"; });
+}
+
+class Probe {
+    list<list<string>> seen = [];
+    func trace(int x): int { try { fail(); } catch (Error e) { this.seen.push(names(e)); } return x; }
+    func pass(int x): bool { try { fail(); } catch (Error e) { this.seen.push(names(e)); } return true; }
+    func dflt(int x, int y = 2): int { try { fail(); } catch (Error e) { this.seen.push(names(e)); } return x; }
+    func cmp(int a, int b): int { try { fail(); } catch (Error e) { this.seen.push(names(e)); } return a - b; }
+    func boom(int x): int { fail(); return x; }
+    func viaMap(): void { [1].map(this.trace); }
+}
+
+class SubProbe extends Probe {}
+
+class Holder<T> {
+    list<list<string>> seen = [];
+    func gen<U>(U x): U { try { fail(); } catch (Error e) { this.seen.push(names(e)); } return x; }
+}
+
+func mapIn(Probe p): void {
+    [1].map(p.trace);
+}
+
+class CallbackCallerLineTest extends test.Test {
+    @test
+    func higherOrderMethods(): void {
+        let p = Probe();
+        [1].map(p.trace);
+        [1].filter(p.pass);
+        [1].any(p.pass);
+        [1].find(p.pass);
+        [1].map(p.dflt);
+        [3, 1].sort(p.cmp);
+        let want = [
+            ["fail:12", "Probe.trace:21", "CallbackCallerLineTest.higherOrderMethods:44"],
+            ["fail:12", "Probe.pass:22", "CallbackCallerLineTest.higherOrderMethods:45"],
+            ["fail:12", "Probe.pass:22", "CallbackCallerLineTest.higherOrderMethods:46"],
+            ["fail:12", "Probe.pass:22", "CallbackCallerLineTest.higherOrderMethods:47"],
+            ["fail:12", "Probe.dflt:23", "CallbackCallerLineTest.higherOrderMethods:48"],
+            ["fail:12", "Probe.cmp:24", "CallbackCallerLineTest.higherOrderMethods:49"],
+        ];
+        for (let int i = 0; i < want.length(); i++) {
+            this.assertEquals(want[i], p.seen[i].slice(0, 3));
+        }
+    }
+
+    @test
+    func inheritedGenericAndNested(): void {
+        let s = SubProbe();
+        [1].map(s.trace);
+        s.viaMap();
+        mapIn(s);
+        let h = Holder<int>();
+        [1].map(h.gen);
+        this.assertEquals(["fail:12", "Probe.trace:21", "CallbackCallerLineTest.inheritedGenericAndNested:66"], s.seen[0].slice(0, 3));
+        this.assertEquals(["fail:12", "Probe.trace:21", "Probe.viaMap:26", "CallbackCallerLineTest.inheritedGenericAndNested:67"], s.seen[1].slice(0, 4));
+        this.assertEquals(["fail:12", "Probe.trace:21", "mapIn:37", "CallbackCallerLineTest.inheritedGenericAndNested:68"], s.seen[2].slice(0, 4));
+        this.assertEquals(["fail:12", "Holder.gen:33", "CallbackCallerLineTest.inheritedGenericAndNested:70"], h.seen[0].slice(0, 3));
+    }
+
+    @test
+    func escapingErrorKeepsCallersOnce(): void {
+        let p = Probe();
+        try { mapBoom(p); } catch (Error e) {
+            this.assertEquals(["fail:12", "Probe.boom:25", "mapBoom:87", "CallbackCallerLineTest.escapingErrorKeepsCallersOnce:80"], names(e).slice(0, 4));
+        }
+    }
+}
+
+func mapBoom(Probe p): void {
+    [1].map(p.boom);
+}

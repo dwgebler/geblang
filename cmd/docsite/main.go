@@ -732,6 +732,11 @@ func fatal(err error) {
 	os.Exit(1)
 }
 
+// isUnpublishedPage reports a *-archive.md file, kept in-repo for history but left out of the site.
+func isUnpublishedPage(path string) bool {
+	return strings.HasSuffix(strings.TrimSuffix(filepath.Base(path), ".md"), "-archive")
+}
+
 func loadPages(srcDir string) ([]page, error) {
 	var files []string
 	err := filepath.WalkDir(srcDir, func(path string, entry os.DirEntry, err error) error {
@@ -742,8 +747,7 @@ func loadPages(srcDir string) ([]page, error) {
 			return nil
 		}
 		if filepath.Ext(path) == ".md" {
-			// *-archive.md stays in-repo for history but is left out of the site.
-			if strings.HasSuffix(strings.TrimSuffix(filepath.Base(path), ".md"), "-archive") {
+			if isUnpublishedPage(path) {
 				return nil
 			}
 			files = append(files, path)

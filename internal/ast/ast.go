@@ -72,6 +72,8 @@ type TypeRef struct {
 	Nullable  bool
 	Arguments []*TypeRef
 	ListAlias bool
+	// ArrayForm marks a list<T> written as a further `[]` on T, so it renders as written.
+	ArrayForm bool
 	Left      *TypeRef
 	Operator  string
 	Right     *TypeRef
@@ -136,6 +138,12 @@ func (t *TypeRef) String() string {
 			return t.NullableForm().String()
 		}
 		return t.Left.String() + " " + t.Operator + " " + t.Right.String()
+	}
+	if t.ArrayForm && len(t.Arguments) == 1 {
+		if t.Nullable {
+			return "?" + t.Arguments[0].String() + "[]"
+		}
+		return t.Arguments[0].String() + "[]"
 	}
 	var out strings.Builder
 	if t.Nullable {
@@ -353,6 +361,8 @@ func (s *ExportStatement) String() string       { return "export " + s.Statement
 type InitStatement struct {
 	Token token.Token
 	Body  *BlockStatement
+	// AutoMain marks the synthetic init that runs an entry module's exported main after all other top-level code.
+	AutoMain bool
 }
 
 func (*InitStatement) statementNode()         {}

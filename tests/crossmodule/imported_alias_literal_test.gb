@@ -1,0 +1,58 @@
+/**
+ * @title Literals passed to another module's alias-typed signatures
+ * @summary A function, constructor, method or field typed with its module's
+ * `T[]` alias takes a list literal across the module boundary.
+ */
+import test;
+import imported_alias_signature_donor as donor;
+from imported_alias_signature_donor import take;
+
+class SubBoard extends donor.Board {
+    func SubBoard(donor.Grid g) {
+        parent(g);
+    }
+}
+
+func failure(callable f): string {
+    try {
+        f();
+    } catch (TypeError e) {
+        return e.message;
+    }
+    return "ok";
+}
+
+class ImportedAliasLiteralCrossModuleTest extends test.Test {
+    @test
+    func donorSignaturesAcceptLiterals(): void {
+        any p = donor.part();
+        this.assertEquals(1, donor.take([p]));
+        this.assertEquals(2, take([p, p]));
+        this.assertEquals(1, donor.nested([[p]]));
+        donor.Board b = donor.Board([p, p]);
+        this.assertEquals(2, b.cells.length());
+        this.assertEquals(1, b.add([p]));
+        this.assertEquals(1, donor.Board.make([p]).cells.length());
+        b.cells = [p];
+        this.assertEquals(1, b.cells.length());
+        this.assertTrue(b.cells instanceof donor.Grid);
+    }
+
+    @test
+    func inheritedSignaturesAcceptLiterals(): void {
+        any p = donor.part();
+        SubBoard s = SubBoard([p]);
+        this.assertEquals(2, s.add([p, p]));
+        s.cells = [p, p, p];
+        this.assertEquals(3, s.cells.length());
+    }
+
+    @test
+    func wrongElementsStillFailAtRuntime(): void {
+        any one = 1;
+        SubBoard s = SubBoard([]);
+        this.assertEquals("take expects Part[] for parameter 'g', got list (element at index 0 is int)", failure(() => donor.take([one])));
+        this.assertEquals("Board.add expects Part[] for parameter 'more', got list (element at index 0 is int)", failure(() => s.add([one])));
+        this.assertEquals("cannot assign list to Part[] field SubBoard.cells (element at index 0 is int)", failure(() => s.cells = [one]));
+    }
+}

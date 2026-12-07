@@ -60,6 +60,7 @@ type Evaluator struct {
 	moduleStaticChecker   ModuleStaticChecker
 	forwardTypes          *forwardTypeScope
 	typeNameScopes        map[string]func(*ast.TypeRef) *ast.TypeRef
+	typeDeclarations      map[string]func(string) bool
 	decoratorTypeBindings map[string]string
 	// boundWrapperCalls pair a bound-method decorator wrapper's own receiver with the decorated call's receiver.
 	boundWrapperCalls []boundWrapperCall
@@ -951,6 +952,7 @@ func (e *Evaluator) childForCallback() *Evaluator {
 	child.dbStatementClass = e.dbStatementClass
 	child.dbRowsClass = e.dbRowsClass
 	child.typeNameScopes = maps.Clone(e.typeNameScopes)
+	child.typeDeclarations = maps.Clone(e.typeDeclarations)
 	child.decoratorTypeBindings = e.decoratorTypeBindings
 	child.boundWrapperCalls = slices.Clone(e.boundWrapperCalls)
 	child.debug = e.debug
@@ -1361,7 +1363,12 @@ func (e *Evaluator) evalTopLevelStatements(stmts []ast.Statement, env *runtime.E
 	if e.typeNameScopes == nil {
 		e.typeNameScopes = map[string]func(*ast.TypeRef) *ast.TypeRef{}
 	}
-	e.typeNameScopes[e.currentModule] = typealias.Canonicalizer(&ast.Program{Statements: stmts}, e.currentModule)
+	if e.typeDeclarations == nil {
+		e.typeDeclarations = map[string]func(string) bool{}
+	}
+	program := &ast.Program{Statements: stmts}
+	e.typeNameScopes[e.currentModule] = typealias.Canonicalizer(program, e.currentModule)
+	e.typeDeclarations[e.currentModule] = typealias.TypeDeclarations(program)
 	if cycles := inheritance.Find(stmts, false); len(cycles) > 0 {
 		return signal{}, cycles[0]
 	}
@@ -2150,7 +2157,11 @@ func (e *Evaluator) evalExpressionWithExpectedType(expr ast.Expression, env *run
 			matches := func(value runtime.Value, typ *ast.TypeRef) bool { return matchValueToTypeRef(nil, value, typ) }
 			if !runtime.MatchesCheckedCast(converted, target, matches) {
 				e.stampLine(expr.Token.Line)
-				return nil, thrownError{value: e.withTrace(runtime.Error{Class: "TypeError", Message: fmt.Sprintf("cannot cast %s to %s%s", converted.TypeName(), runtime.ExpandListAliasTypeName(target.String()), runtime.CastMismatchDetail(converted, target, matches))})}
+				expanded := runtime.ExpandListAliasRef(target)
+				message := runtime.CastFailureMessage(converted, expanded.String(), expanded, matches, func(text string, value runtime.Value, got ...string) (string, []string) {
+					return qualifyMismatch(target, text, value, got...)
+				})
+				return nil, thrownError{value: e.withTrace(runtime.Error{Class: "TypeError", Message: message})}
 			}
 			return tagCollectionWithTypeRef(converted, target), nil
 		}
@@ -6026,7 +6037,7 @@ func (e *Evaluator) applyOverloadedFunction(label string, overloads []runtime.Fu
 			if t == nil {
 				continue
 			}
-			merged[chosen.TypeParameters[i]] = t.String()
+			merged[chosen.TypeParameters[i]] = typeArgBinding(t)
 		}
 		chosen.TypeBindings = merged
 	}
@@ -6328,7 +6339,7 @@ func functionArgumentsMatchWithCallTypeArgs(fn runtime.Function, args []runtime.
 		if t == nil {
 			continue
 		}
-		inherited[fn.TypeParameters[i]] = t.String()
+		inherited[fn.TypeParameters[i]] = typeArgBinding(t)
 	}
 	typeParams := functionTypeParameterSetOrNil(fn)
 	isVariadic := len(fn.Parameters) > 0 && fn.Parameters[len(fn.Parameters)-1].Variadic
@@ -6666,6 +6677,11 @@ func (e *Evaluator) recordInferredBinding(name, typeName string, callEnv *runtim
 	}
 }
 
+// typeArgBinding spells a type argument as the VM binds it, with every `T[]` as `list<T>`.
+func typeArgBinding(t *ast.TypeRef) string {
+	return runtime.ExpandListAliasRef(t).String()
+}
+
 func (e *Evaluator) applyFunctionWithTypeArgs(fn runtime.Function, args []runtime.Value, typeArgs []*ast.TypeRef) (runtime.Value, error) {
 	if len(typeArgs) == 0 || len(fn.TypeParameters) == 0 {
 		return e.applyFunction(fn, args)
@@ -6681,7 +6697,7 @@ func (e *Evaluator) applyFunctionWithTypeArgs(fn runtime.Function, args []runtim
 		if t == nil {
 			continue
 		}
-		merged[fn.TypeParameters[i]] = t.String()
+		merged[fn.TypeParameters[i]] = typeArgBinding(t)
 	}
 	clone := fn
 	clone.TypeBindings = merged

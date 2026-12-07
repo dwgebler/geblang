@@ -1,0 +1,37 @@
+/**
+ * @title Typed results of calls on imported classes
+ * @summary Results of calls on imported classes, and on local subclasses of
+ * them, are checked against the declared variable type.
+ */
+import test;
+import proven_result_donor as donor;
+from proven_result_donor import RSub;
+
+class LocalSub extends donor.RSub {}
+class LocalBox extends donor.RBox {}
+
+class ProvenResultCrossModuleTest extends test.Test {
+    @test
+    func importedResultsKeepTheCheck(): void {
+        int t = 0;
+        let ls = LocalSub();
+        let rs = RSub();
+        let qs = donor.RSub();
+        list<callable> bodies = [
+            func(): void { t = ls.get(); },
+            func(): void { t = rs.get(); },
+            func(): void { t = qs.get(); },
+        ];
+        for (body in bodies) {
+            try {
+                body();
+                this.fail("expected TypeError");
+            } catch (TypeError e) {
+                this.assertEquals("type error: cannot assign string to int", e.message);
+            }
+        }
+        let lb = LocalBox();
+        t = lb.get() + donor.RBox.make() + LocalBox.make();
+        this.assertEquals(5, t);
+    }
+}

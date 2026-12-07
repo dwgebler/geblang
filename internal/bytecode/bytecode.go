@@ -5,7 +5,9 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"io"
 	"math"
+	"os"
 	"sort"
 	"strconv"
 	"strings"
@@ -16,7 +18,7 @@ import (
 
 const (
 	Magic   = "GEBBC"
-	Version = uint16(155)
+	Version = uint16(156)
 )
 
 // Spread-call per-argument metadata: a named arg carries its name constant index, others use these sentinels.
@@ -601,6 +603,10 @@ type FunctionInfo struct {
 	requiresParamValidation bool
 	// constructorFlag is 1 for a compiled constructor, 2 otherwise, 0 when not yet prepared.
 	constructorFlag uint8
+	// simpleEntry is set at prepare time when call entry needs no type-parameter, generator, binding or slot-remap work.
+	simpleEntry bool
+	// thisReceiver caches the receiver test of parameter validation; valid only when simpleEntry is set.
+	thisReceiver bool
 }
 
 // displayParamName returns the original-case name, falling back to the lowercased matching name.
@@ -716,9 +722,21 @@ func Encode(chunk Chunk) ([]byte, error) {
 	out := make([]byte, 0, 64+len(chunk.Instructions)*8)
 	out = append(out, []byte(Magic)...)
 	out = binary.BigEndian.AppendUint16(out, Version)
+	// The total length and freshness fields lead the file so ReadHeader can check a cache entry without decoding it.
+	out = binary.BigEndian.AppendUint64(out, 0)
 	out = append(out, chunk.SourceHash[:]...)
 	out = binary.BigEndian.AppendUint16(out, uint16(len(chunk.Compiler)))
 	out = append(out, []byte(chunk.Compiler)...)
+	out = binary.BigEndian.AppendUint32(out, uint32(len(chunk.AnalysisDeps)))
+	for _, dep := range chunk.AnalysisDeps {
+		out = appendString(out, dep.Module)
+		out = binary.BigEndian.AppendUint32(out, uint32(len(dep.Dirs)))
+		for _, dir := range dep.Dirs {
+			out = appendString(out, dir)
+		}
+		out = appendString(out, dep.Path)
+		out = append(out, dep.Hash[:]...)
+	}
 	out = binary.BigEndian.AppendUint64(out, uint64(chunk.TopLevelLocalCount))
 	out = binary.BigEndian.AppendUint64(out, uint64(chunk.GlobalCount))
 	out = binary.BigEndian.AppendUint32(out, uint32(len(chunk.GlobalNames)))
@@ -1132,33 +1150,95 @@ func Encode(chunk Chunk) ([]byte, error) {
 		out = appendString(out, src.Path)
 		out = append(out, src.Hash[:]...)
 	}
-	out = binary.BigEndian.AppendUint32(out, uint32(len(chunk.AnalysisDeps)))
-	for _, dep := range chunk.AnalysisDeps {
-		out = appendString(out, dep.Module)
-		out = binary.BigEndian.AppendUint32(out, uint32(len(dep.Dirs)))
-		for _, dir := range dep.Dirs {
-			out = appendString(out, dir)
-		}
-		out = appendString(out, dep.Path)
-		out = append(out, dep.Hash[:]...)
-	}
 	out = appendString(out, chunk.DeclaredModule)
+	binary.BigEndian.PutUint64(out[len(Magic)+2:], uint64(len(out)))
 	return out, nil
+}
+
+// Header is the leading section of an encoded chunk: what a cache freshness check needs.
+type Header struct {
+	SourceHash   [32]byte
+	Compiler     string
+	AnalysisDeps []AnalysisDep
+}
+
+var errShortHeader = errors.New("truncated bytecode header")
+
+func decodeHeader(reader *byteReader, size int) (Header, error) {
+	var header Header
+	if string(reader.read(len(Magic))) != Magic {
+		if reader.err != nil {
+			return header, errShortHeader
+		}
+		return header, errors.New("invalid bytecode magic")
+	}
+	version := reader.u16()
+	if reader.err == nil && version != Version {
+		return header, fmt.Errorf("unsupported bytecode version %d", version)
+	}
+	length := reader.u64()
+	if reader.err == nil && length != uint64(size) {
+		return header, errors.New("truncated bytecode")
+	}
+	copy(header.SourceHash[:], reader.read(32))
+	header.Compiler = string(reader.read(int(reader.u16())))
+	depCount := int(reader.u32())
+	for i := 0; i < depCount && reader.err == nil; i++ {
+		dep := AnalysisDep{Module: reader.string()}
+		dirCount := int(reader.u32())
+		for j := 0; j < dirCount && reader.err == nil; j++ {
+			dep.Dirs = append(dep.Dirs, reader.string())
+		}
+		dep.Path = reader.string()
+		copy(dep.Hash[:], reader.read(32))
+		header.AnalysisDeps = append(header.AnalysisDeps, dep)
+	}
+	if reader.err != nil {
+		return Header{}, errShortHeader
+	}
+	return header, nil
+}
+
+// ReadHeader reads only the header of the encoded chunk at path; a header is valid only when the file is its recorded length.
+func ReadHeader(path string) (Header, error) {
+	file, err := os.Open(path)
+	if err != nil {
+		return Header{}, err
+	}
+	defer file.Close()
+	info, err := file.Stat()
+	if err != nil {
+		return Header{}, err
+	}
+	size := int(info.Size())
+	buf := make([]byte, min(size, 4096))
+	if _, err := io.ReadFull(file, buf); err != nil {
+		return Header{}, err
+	}
+	header, err := decodeHeader(&byteReader{data: buf}, size)
+	if err == errShortHeader && len(buf) < size {
+		rest, readErr := io.ReadAll(file)
+		if readErr != nil {
+			return Header{}, readErr
+		}
+		header, err = decodeHeader(&byteReader{data: append(buf, rest...)}, size)
+	}
+	if err == errShortHeader {
+		err = errors.New("truncated bytecode")
+	}
+	return header, err
 }
 
 func Decode(data []byte) (Chunk, error) {
 	reader := byteReader{data: data}
-	if string(reader.read(len(Magic))) != Magic {
-		return Chunk{}, errors.New("invalid bytecode magic")
+	header, err := decodeHeader(&reader, len(data))
+	if err != nil {
+		if err == errShortHeader {
+			err = errors.New("truncated bytecode")
+		}
+		return Chunk{}, err
 	}
-	version := reader.u16()
-	if version != Version {
-		return Chunk{}, fmt.Errorf("unsupported bytecode version %d", version)
-	}
-	var chunk Chunk
-	copy(chunk.SourceHash[:], reader.read(32))
-	compilerLen := int(reader.u16())
-	chunk.Compiler = string(reader.read(compilerLen))
+	chunk := Chunk{SourceHash: header.SourceHash, Compiler: header.Compiler, AnalysisDeps: header.AnalysisDeps}
 	chunk.TopLevelLocalCount = int64(reader.u64())
 	chunk.GlobalCount = int64(reader.u64())
 	globalNameCount := int(reader.u32())
@@ -1503,17 +1583,6 @@ func Decode(data []byte) (Chunk, error) {
 		src := AliasSource{Module: reader.string(), Path: reader.string()}
 		copy(src.Hash[:], reader.read(32))
 		chunk.AliasSources = append(chunk.AliasSources, src)
-	}
-	depCount := int(reader.u32())
-	for i := 0; i < depCount && reader.err == nil; i++ {
-		dep := AnalysisDep{Module: reader.string()}
-		dirCount := int(reader.u32())
-		for j := 0; j < dirCount && reader.err == nil; j++ {
-			dep.Dirs = append(dep.Dirs, reader.string())
-		}
-		dep.Path = reader.string()
-		copy(dep.Hash[:], reader.read(32))
-		chunk.AnalysisDeps = append(chunk.AnalysisDeps, dep)
 	}
 	chunk.DeclaredModule = reader.string()
 	if reader.err != nil {

@@ -2,7 +2,6 @@
 package bcloader
 
 import (
-	"crypto/sha256"
 	"errors"
 	"fmt"
 	"io"
@@ -34,6 +33,9 @@ type Options struct {
 
 	// Cached returns a still-valid cached chunk for module source before it is parsed; nil disables the shortcut.
 	Cached func(canonical, sourcePath string, source []byte, modulePaths []string) (bytecode.Chunk, bool)
+
+	// Parsed returns a parse of source made earlier in the run that the loader may own; nil always parses.
+	Parsed func(sourcePath string, source []byte) (*ast.Program, bool)
 }
 
 // moduleRecord is a loaded module's published state, stored once and read lock-free. globalsVM is mutated in place under globalsMu (cross-module global write-back); the record pointer is stable.
@@ -166,7 +168,7 @@ func SourceTypeAliasLookupRecording(program *ast.Program, canonical string, path
 
 // AliasSourcesFresh reports whether every module a cached chunk consulted for aliases still resolves to the same unchanged file.
 func AliasSourcesFresh(chunk bytecode.Chunk, paths []string) bool {
-	resolver := modules.NewResolver(paths)
+	resolver := modules.NewSnapshotResolver(paths)
 	for _, src := range chunk.AliasSources {
 		path, err := resolver.Resolve(src.Module)
 		if src.Path == "" {
@@ -178,8 +180,8 @@ func AliasSourcesFresh(chunk bytecode.Chunk, paths []string) bool {
 		if err != nil || path != src.Path {
 			return false
 		}
-		data, err := os.ReadFile(path)
-		if err != nil || sha256.Sum256(data) != src.Hash {
+		sum, err := modules.FileHash(path)
+		if err != nil || sum != src.Hash {
 			return false
 		}
 	}
@@ -197,6 +199,20 @@ func AnalysisDepsFresh(chunk bytecode.Chunk, root []string) bool {
 	return true
 }
 
+func (l *Loader) parseModule(canonical, path string, source []byte) (*ast.Program, error) {
+	if l.opts.Parsed != nil {
+		if program, ok := l.opts.Parsed(path, source); ok {
+			return program, nil
+		}
+	}
+	p := parser.New(lexer.New(string(source)))
+	program := p.ParseProgram()
+	if len(p.Errors()) > 0 {
+		return nil, fmt.Errorf("parse module %s: %s", canonical, p.ErrorsIn(path))
+	}
+	return program, nil
+}
+
 // moduleChunk returns a module's chunk and exported aliases, from the cache when it is still valid and otherwise by parsing and compiling the source.
 func (l *Loader) moduleChunk(canonical, path string, source []byte) (bytecode.Chunk, map[string]string, error) {
 	if l.opts.Cached != nil {
@@ -204,10 +220,9 @@ func (l *Loader) moduleChunk(canonical, path string, source []byte) (bytecode.Ch
 			return chunk, chunk.ExportedTypeAliases, nil
 		}
 	}
-	p := parser.New(lexer.New(string(source)))
-	program := p.ParseProgram()
-	if len(p.Errors()) > 0 {
-		return bytecode.Chunk{}, nil, fmt.Errorf("parse module %s: %s", canonical, p.ErrorsIn(path))
+	program, err := l.parseModule(canonical, path, source)
+	if err != nil {
+		return bytecode.Chunk{}, nil, err
 	}
 	if _, diags := embedfold.Fold(program, path, embedfold.Inline); len(diags) > 0 {
 		d := diags[0]

@@ -23,7 +23,7 @@ func QualifyAmbiguousTypeNames(declared string, resolve func(written string) (st
 	declaredModules := map[string]string{}
 	valueModules := map[string]string{}
 	for _, token := range typeNameToken.FindAllString(declared, -1) {
-		if IsBuiltinTypeName(token) || strings.Contains(token, ".") {
+		if IsBuiltinTypeName(token) {
 			continue
 		}
 		bare := strings.ToLower(bareTypeName(token))
@@ -31,19 +31,26 @@ func QualifyAmbiguousTypeNames(declared string, resolve func(written string) (st
 		if !ok {
 			continue
 		}
+		qualified := strings.Contains(token, ".")
 		module, ok := resolve(token)
+		if !ok && qualified {
+			module, _ = SplitCanonicalTypeName(token)
+			ok = true
+		}
 		if !ok {
 			continue
 		}
 		for _, ref := range refs {
 			if !moduleIdentityEqual(ref.module, module) {
-				declaredModules[bare] = module
+				if !qualified {
+					declaredModules[bare] = module
+				}
 				valueModules[ref.name] = ref.module
 				break
 			}
 		}
 	}
-	if len(declaredModules) == 0 {
+	if len(valueModules) == 0 {
 		return declared, got
 	}
 	declared = typeNameToken.ReplaceAllStringFunc(declared, func(token string) string {

@@ -1,0 +1,58 @@
+/**
+ * @title Overloads with nullable or union results
+ * @summary Overloads distinguished by parameter type are selected from the
+ *          arguments even when every result is nullable or a union and the
+ *          call is assigned to a narrower variable; the assignment then
+ *          checks the value returned.
+ */
+import test;
+
+func pick(int x): ?int { return x + 1; }
+func pick(string s): ?int { return null; }
+func either(int x): int|string { return x; }
+func either(bool b): int|string { return "s"; }
+
+class Picker {
+    func m(int x): ?int { return x * 2; }
+    func m(string s): ?int { return null; }
+    static func s(int x): ?int { return x * 3; }
+    static func s(string s): ?int { return null; }
+}
+
+class SubPicker extends Picker { }
+
+class OverloadPartialReturnTest extends test.Test {
+    func outcome(callable f): string {
+        try {
+            return "${f()}";
+        } catch (Error e) {
+            return e.message;
+        }
+    }
+
+    @test
+    func selectsByArgumentsAndChecksTheValue(): void {
+        any five = 5;
+        any text = "x";
+        int y = 0;
+        this.assertEquals("6", this.outcome(func(): int { y = pick(five); return y; }));
+        this.assertEquals("6", this.outcome(func(): int { int z = pick(five); return z; }));
+        this.assertEquals("type error: cannot assign null to int", this.outcome(func(): int { y = pick(text); return y; }));
+        this.assertEquals("type error: cannot assign null to int", this.outcome(func(): int { int z = pick(text); return z; }));
+        this.assertEquals("5", this.outcome(func(): int { y = either(five); return y; }));
+        this.assertEquals("type error: cannot assign string to int", this.outcome(func(): int { y = either(true); return y; }));
+        this.assertEquals("no matching overload for pick", this.outcome(func(): int { y = pick(true as any); return y; }));
+    }
+
+    @test
+    func methodsAndStatics(): void {
+        any five = 5;
+        any text = "x";
+        int y = 0;
+        this.assertEquals("10", this.outcome(func(): int { y = Picker().m(five); return y; }));
+        this.assertEquals("10", this.outcome(func(): int { y = SubPicker().m(five); return y; }));
+        this.assertEquals("15", this.outcome(func(): int { y = Picker.s(five); return y; }));
+        this.assertEquals("type error: cannot assign null to int", this.outcome(func(): int { y = SubPicker().m(text); return y; }));
+        this.assertEquals("type error: cannot assign null to int", this.outcome(func(): int { y = Picker.s(text); return y; }));
+    }
+}

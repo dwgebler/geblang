@@ -1,0 +1,97 @@
+/**
+ * @title Member reads by receiver kind
+ * @summary Reading a member through `.` resolves instance fields, inherited
+ * fields, __get, statics, __getStatic, enums, variants, modules and
+ * primitives the same way, including a site that sees several receivers.
+ */
+import test;
+import math;
+
+enum Color { Red, Green, Blue }
+enum Level: int { Low = 1, High = 9 }
+
+class Plain {
+    int x = 1;
+    static int count = 4;
+    func Plain() {}
+    func twice(): int { return this.x * 2; }
+}
+
+class Magic {
+    int real = 5;
+    func Magic() {}
+    func __get(string name): any { return "magic:" + name; }
+}
+
+class StaticMagic {
+    static func __getStatic(string name): any { return "static:" + name; }
+}
+
+class Child extends Plain {
+    int y = 3;
+    func Child() { parent(); }
+}
+
+class Failure extends Error {
+    int code = 7;
+}
+
+func readReal(any r): any {
+    return r.real;
+}
+
+class FieldReadsByReceiverTest extends test.Test {
+    @test
+    func instanceReads(): void {
+        let p = Plain();
+        let c = Child();
+        let m = Magic();
+        this.assertEquals(1, p.x);
+        let f = p.twice;
+        this.assertEquals(2, f());
+        this.assertEquals(4, c.x + c.y);
+        this.assertEquals(5, m.real);
+        this.assertEquals("magic:other", m.other);
+        try {
+            throw Failure("bad");
+        } catch (Failure e) {
+            this.assertEquals(7, e.code);
+            this.assertEquals("bad", e.message);
+        }
+    }
+
+    @test
+    func oneSiteManyReceivers(): void {
+        list<any> receivers = [Magic(), Plain(), Magic()];
+        this.assertEquals(5, readReal(receivers[0]));
+        try {
+            readReal(receivers[1]);
+            this.fail("expected RuntimeError");
+        } catch (RuntimeError e) {
+            this.assertEquals("Plain has no field real", e.message);
+        }
+        this.assertEquals(5, readReal(receivers[2]));
+    }
+
+    @test
+    func nonInstanceReads(): void {
+        this.assertEquals(4, Plain.count);
+        this.assertEquals("static:anything", StaticMagic.anything);
+        this.assertEquals(Color.Green, Color.Green);
+        this.assertEquals("Blue", Color.Blue.variant);
+        this.assertEquals(9, Level.High.value);
+        let root = math.sqrt;
+        this.assertEquals(4, root(16));
+        any d = {"a": 1};
+        this.assertEquals(1, d.length);
+        any s = "abc";
+        this.assertEquals(3, s.length);
+        try {
+            any e = Color;
+            any missing = e.Purple;
+            this.fail("expected RuntimeError");
+        } catch (RuntimeError e) {
+            this.assertEquals("enum Color has no variant Purple", e.message);
+        }
+    }
+}

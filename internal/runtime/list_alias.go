@@ -21,11 +21,35 @@ func ExpandListAliasTypeName(name string) string {
 	return expandListAliasRef(ref).String()
 }
 
+// ExpandListAliasRef is ExpandListAliasTypeName on a parsed type, keeping its resolved identity.
+func ExpandListAliasRef(ref *ast.TypeRef) *ast.TypeRef {
+	if !hasListSuffix(ref) {
+		return ref
+	}
+	return expandListAliasRef(ref)
+}
+
+func hasListSuffix(ref *ast.TypeRef) bool {
+	if ref == nil {
+		return false
+	}
+	if ref.ListAlias || ref.ArrayForm || hasListSuffix(ref.Left) || hasListSuffix(ref.Right) {
+		return true
+	}
+	for _, arg := range ref.Arguments {
+		if hasListSuffix(arg) {
+			return true
+		}
+	}
+	return false
+}
+
 func expandListAliasRef(ref *ast.TypeRef) *ast.TypeRef {
 	if ref == nil {
 		return nil
 	}
 	out := *ref
+	out.ArrayForm = false
 	if ref.Operator != "" {
 		out.Left, out.Right = expandListAliasRef(ref.Left), expandListAliasRef(ref.Right)
 		return &out

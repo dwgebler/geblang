@@ -290,6 +290,8 @@ type methodInfo struct {
 	untypedReturn bool
 	typeParams    []typeParam
 	pos           token.Token
+	paramNames    []string
+	hasDefault    []bool
 }
 
 // typeParam captures the name and optional constraint of a generic type
@@ -378,6 +380,9 @@ func (a *Analyzer) Analyze(program *ast.Program) []Diagnostic {
 		a.analyzeStatement(stmt, nil)
 		switch s := stmt.(type) {
 		case *ast.InitStatement:
+			if s.AutoMain {
+				break
+			}
 			if seenInit {
 				a.errorAt(s.Token, "only one init block is allowed per file")
 			}
@@ -1568,10 +1573,14 @@ func (a *Analyzer) analyzeDeclaration(stmt *ast.DeclarationStatement) {
 	if stmt.Type == nil || stmt.Value == nil {
 		return
 	}
+	before := len(a.diagnostics)
 	a.validateCallExpression(stmt.Value, declared)
 	a.validateContainerLiteral(declared, stmt.Value, stmt.Name.Value)
 	a.checkAssignableBranches(stmt.Type, stmt.Value, fmt.Sprintf("cannot assign %%s to %s %s", stmt.Type.String(), stmt.Name.Value))
 	a.checkCallResultInto(declared, stmt.Value, false, fmt.Sprintf("cannot assign %%s to %s %s", stmt.Type.String(), stmt.Name.Value))
+	if len(a.diagnostics) == before && len(declared.union) == 0 {
+		a.checkLocalCallPartialFit(declared, stmt.Value, fmt.Sprintf("cannot assign %%s to %s %s", stmt.Type.String(), stmt.Name.Value))
+	}
 }
 
 // ambientErrorClasses are the built-in error types every program may
@@ -2607,6 +2616,10 @@ func (a *Analyzer) checkAssignableActual(target *ast.TypeRef, expr ast.Expressio
 		return
 	}
 	targetInfo := a.typeInfoFromRef(target)
+	if a.unionValueMisfits(targetInfo, expr, actual) {
+		a.errorAt(tokenOfExpression(expr), "%s", message)
+		return
+	}
 	if !actual.known || isAnyType(actual) {
 		return
 	}
@@ -2621,7 +2634,7 @@ func (a *Analyzer) checkAssignableActual(target *ast.TypeRef, expr ast.Expressio
 		return
 	}
 	if actual.name == "null" {
-		if !target.Nullable && targetInfo.name != "any" {
+		if !targetInfo.acceptsNull() {
 			a.errorAt(tokenOfExpression(expr), "%s", message)
 		}
 		return
@@ -4172,6 +4185,7 @@ func (a *Analyzer) analyzeAssignment(expr *ast.AssignmentExpression) {
 	}
 	if target.explicit && len(target.union) == 0 {
 		a.checkCallResultInto(target, expr.Value, false, fmt.Sprintf("cannot assign %%s to %s %s", target.display(), ident.Value))
+		a.checkLocalCallPartialFit(target, expr.Value, fmt.Sprintf("cannot assign %%s to %s %s", target.display(), ident.Value))
 	}
 	if isBranchedValue(expr.Value) {
 		a.eachAssignedBranch(expr.Value, func(leaf ast.Expression, actual typeInfo) {
@@ -4236,6 +4250,9 @@ func (a *Analyzer) literalWidensToFloat(target typeInfo, value ast.Expression, a
 
 // writeRejected reports a statically known value that a slot of type target cannot hold.
 func (a *Analyzer) writeRejected(target typeInfo, value ast.Expression, actual typeInfo) bool {
+	if target.explicit && a.unionValueMisfits(target, value, actual) {
+		return true
+	}
 	if !actual.known || isAnyType(actual) {
 		return false
 	}
@@ -4247,6 +4264,9 @@ func (a *Analyzer) writeRejected(target typeInfo, value ast.Expression, actual t
 	}
 	if actual.name == "null" {
 		return !target.nullable && !target.declaredNullable
+	}
+	if target.explicit && actual.nullable && !target.nullable && !target.declaredNullable {
+		return true
 	}
 	return !isNumericLiteralWidening(target.name, value) && !a.isAssignable(target, actual)
 }
@@ -5365,6 +5385,10 @@ func (a *Analyzer) methodInfoFromFunction(fn *ast.FunctionStatement) methodInfo 
 		if param.Default != nil && i < info.minArgs {
 			info.minArgs = i
 		}
+		if param.Name != nil {
+			info.paramNames = append(info.paramNames, param.Name.Value)
+		}
+		info.hasDefault = append(info.hasDefault, param.Default != nil)
 	}
 	for _, generic := range fn.Generics {
 		info.typeParams = append(info.typeParams, typeParam{

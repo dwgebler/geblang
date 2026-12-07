@@ -1,0 +1,7 @@
+module imported_alias_literal_relay_donor;
+
+/* Aliases of another module's aliases, for imported_alias_literal_test. */
+import imported_alias_literal_donor as base;
+
+export type Grid2 = base.Grid;
+export type Grids = list<base.Grid>;

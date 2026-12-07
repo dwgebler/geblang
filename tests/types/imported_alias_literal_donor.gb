@@ -1,0 +1,15 @@
+module imported_alias_literal_donor;
+
+/* Exported collection aliases that imported_alias_literal_test passes literals to. */
+export class Part {}
+
+export type Grid = Part[];
+export type PartMap = dict<string, Part>;
+export type PartSet = set<Part>;
+export type Rows = list<Grid>;
+export type MaybeGrid = ?Grid;
+export type GridOrInt = Grid | int;
+
+export func part(): any {
+    return Part();
+}

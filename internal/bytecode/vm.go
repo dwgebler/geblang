@@ -169,7 +169,7 @@ type VM struct {
 	collectionTypeRefs   map[typeAliasKey]*ast.TypeRef
 	instanceofTargets    map[typeAliasKey]*ast.TypeRef
 	typeAliasCache       map[typeAliasKey]typeAliasEntry
-	typeAssertSpecs      map[int64]vmTypeSpec
+	typeAssertSpecs      typeAssertTable
 	callArgsFree         [][]runtime.Value
 	// pendingTypeBindings carries an inherited type-binding map from a
 	// closure callsite into the next startFunctionWithValidation call.
@@ -227,6 +227,8 @@ type VM struct {
 	methodLookupIndices  []int64
 	methodLookupValid    bool
 	methodSites          *methodSiteCache
+	guardSites           *guardSiteCache
+	fieldWriteSites      *fieldWriteSiteCache
 	hostedMethods        *hostedMethodCache
 	fieldLookupClass     *runtime.Class
 	fieldLookupName      string
@@ -249,6 +251,8 @@ type VM struct {
 	// runDeferBaseline is the deferred-group count owned by enclosing executions; an uncaught throw propagating out of this run runs its own frames' defers down to here, not the enclosing run's.
 	runDeferBaseline   int
 	runSuppressCleanup bool
+	// boundArgs is nil while a bound call is using it, so a nested call allocates its own.
+	boundArgs []runtime.Value
 	// Tracks whether Run() is currently executing the dispatch loop on
 	// this goroutine. callBytecodeInline relies on this being true so
 	// that native callbacks fired from a different goroutine (e.g. a
@@ -276,6 +280,8 @@ type VM struct {
 	linkedChildren int
 	// directEntryLine is the caller's line for the next direct run entered without a call instruction.
 	directEntryLine int
+	// inPlaceEntry marks the next direct run as entered on its own caller, whose frames are its trace's callers.
+	inPlaceEntry bool
 	// traceRoot marks the program's entry VM, whose frames end every complete trace.
 	traceRoot bool
 	// callSiteLine is the line of the call opcode currently dispatching, read by a worker entered from it.
@@ -284,6 +290,8 @@ type VM struct {
 	traceHostDecorated string
 	// decoratedCall names the decorated call whose wrapper the next callable dispatch here enters.
 	decoratedCall string
+	exportSites   *exportReadCache
+	castSites     *castSiteCache
 }
 
 // scopedHandlerLoader runs a cross-module isolated handler with an explicit native caller for its request scope.
@@ -5932,7 +5940,8 @@ func (vm *VM) typeAssert(instruction Instruction) error {
 		return vm.fatalError(instruction, "type assert instruction has invalid operands")
 	}
 	constIdx := instruction.Operands[0]
-	if spec, ok := vm.typeAssertSpecs[constIdx]; ok && len(vm.stack) > 0 && scalarSpecMatchesVMValue(spec, vm.stack[len(vm.stack)-1]) {
+	prepared := vm.typeAssertSpecs.at(constIdx)
+	if prepared != nil && len(vm.stack) > 0 && scalarSpecMatchesVMValue(*prepared, vm.stack[len(vm.stack)-1]) {
 		return nil
 	}
 	if constIdx < 0 || int(constIdx) >= vm.constantsLen() {
@@ -5946,8 +5955,10 @@ func (vm *VM) typeAssert(instruction Instruction) error {
 	if err != nil {
 		return vm.runtimeError(instruction, "type assert: %s", err.Error())
 	}
-	spec, ok := vm.typeAssertSpecs[constIdx]
-	if !ok {
+	var spec vmTypeSpec
+	if prepared != nil {
+		spec = *prepared
+	} else {
 		spec = vm.typeSpec(typeStr.Value)
 	}
 	typeParams := vm.declarationTypeParams()
@@ -7730,7 +7741,10 @@ func (vm *VM) linkedSnapshot(own []runtime.StackFrame, ownTop int) ([]runtime.St
 const maxTraceHops = 256
 
 func (vm *VM) ownContractFrames() (frames []runtime.StackFrame, topLevelLine int) {
-	n := len(vm.frames)
+	return vm.contractFramesBelow(len(vm.frames))
+}
+
+func (vm *VM) contractFramesBelow(n int) (frames []runtime.StackFrame, topLevelLine int) {
 	// A synchronous re-entry on a shared worker starts this run's frames at traceFrameBaseline; frames below it belong to the caller's run and must not leak into this run's trace.
 	base := vm.traceFrameBaseline
 	if base < 0 {

@@ -1,0 +1,19 @@
+/**
+ * Helper module for field_write_sites_test.gb: a base class whose
+ * constructor writes typed fields, for subclasses in another module.
+ */
+module field_write_sites_donor;
+
+export class Account {
+    string owner;
+    int balance;
+
+    func Account(string owner, int balance) {
+        this.owner = owner;
+        this.balance = balance;
+    }
+
+    func deposit(any amount): void {
+        this.balance = amount;
+    }
+}

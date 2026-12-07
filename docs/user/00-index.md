@@ -415,7 +415,8 @@ chapter covers the full surface.
   generics, and the `reflect` module for inspecting classes, functions,
   decorators, and modules at runtime.
 - [Release notes](18-release-notes.md): changes in each release, with older
-  entries in the [archive](18-release-notes-archive.md).
+  entries in the
+  [archive](https://github.com/dwgebler/geblang/blob/main/docs/user/18-release-notes-archive.md).
 - [Standard library reference](stdlib/00-index.md): native modules and bundled
   source modules.
 

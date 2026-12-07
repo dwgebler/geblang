@@ -1,0 +1,30 @@
+/**
+ * @title Init block source order
+ * @summary Code above `init` runs first, then the block, then code below it;
+ *          functions declared below the block are callable from it.
+ */
+import test;
+
+list<string> trail = ["above"];
+
+init {
+    trail.push("init");
+    trail.push(later());
+}
+
+let below = mark("below");
+
+func later(): string { return "later"; }
+
+func mark(string s): string {
+    trail.push(s);
+    return s;
+}
+
+class InitSourceOrderTest extends test.Test {
+    @test
+    func blockRunsBetweenCodeAboveAndBelow(): void {
+        this.assertEquals(["above", "init", "later", "below"], trail);
+        this.assertEquals("below", below);
+    }
+}

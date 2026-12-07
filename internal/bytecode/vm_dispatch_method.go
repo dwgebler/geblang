@@ -469,7 +469,7 @@ func (vm *VM) callGuardedMethod(instruction *Instruction, ip int) (int, error) {
 	argc := int(ops[1])
 	base := len(vm.stack) - argc - 1
 	if base >= 0 && vm.decoratorsApplied && vm.pendingCallTypeArgs == nil && vm.stack[base].Kind == runtime.VMKindBoxed {
-		if instance, ok := vm.stack[base].Boxed.(*runtime.Instance); ok && instance.Class != nil && instance.Class.Module == vm.moduleName && instance.Class.Name == vm.curMod.Chunk.Classes[ops[2]].Name {
+		if instance, ok := vm.stack[base].Boxed.(*runtime.Instance); ok && instance.Class != nil && vm.guardedClassMatches(instance.Class, ops[2], ip) {
 			vm.pendingLiteralArgs = nil
 			function := &vm.curMod.Chunk.Functions[ops[3]]
 			stackArgs := vm.stack[base:]

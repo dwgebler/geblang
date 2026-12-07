@@ -432,9 +432,13 @@ type FunctionInfo struct {
 ### Serialization
 
 `bytecode.Encode(chunk)` serializes a `Chunk` to bytes. The format starts with
-the magic bytes `"GEBBC"`, a 2-byte version number, the SHA-256 source hash, and
-then length-prefixed sections for constants, instructions, functions, classes,
-interfaces, and exports. `bytecode.Decode(bytes)` is the inverse.
+the magic bytes `"GEBBC"`, a 2-byte version number, the file's total length,
+the SHA-256 source hash, the compiler version and the analysis dependencies
+(below), then length-prefixed sections for constants, instructions, functions,
+classes, interfaces, and exports. `bytecode.Decode(bytes)` is the inverse;
+`bytecode.ReadHeader(path)` reads only the leading fields, which is all a
+freshness check of an imported module needs. A file whose size differs from
+its recorded length, or whose version differs, is rejected and rebuilt.
 
 The source hash lets the runtime skip recompilation: if the cached `.gbc` file's
 hash matches the source file, the cached chunk is loaded directly. Module chunks
@@ -445,7 +449,10 @@ read, transitively through their imports, with the path each import resolved
 to and a hash of its content. A cached chunk is used only while every one of
 them still resolves to the same unchanged file; otherwise the file is checked
 and compiled again, so a cached run reports the same errors as an uncached
-one.
+one. A run reads and hashes each dependency file once and checks each search
+path location once, then reuses the answers for every cached chunk that names
+them; a file edited while the program is already running is noticed by the
+next run.
 
 ---
 
@@ -1116,7 +1123,9 @@ The VM calls into the `ModuleLoader` implementation (`bcloader.Loader` in
    from. If the source hash, those dependency files and any embedded files are
    unchanged, the chunk is used without parsing.
 3. Otherwise parses the source, analyses it, compiles it to a `Chunk` and
-   writes the cache entry.
+   writes the cache entry. When an importer's analysis already parsed the
+   unchanged source of a module without `embed()` calls, that parse is
+   compiled instead of parsing again.
 4. Creates a VM, runs the chunk once, and collects the exported values and
    load-time state.
 5. Caches the resulting `runtime.Module` so subsequent imports of the same

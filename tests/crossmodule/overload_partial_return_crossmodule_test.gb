@@ -1,0 +1,36 @@
+/**
+ * @title Imported overloads with nullable results
+ * @summary Imported overloads distinguished by parameter type are selected
+ *          from the arguments when assigned to a narrower variable, and the
+ *          assignment checks the value returned.
+ */
+import test;
+import overload_partial_return_donor as donor;
+from overload_partial_return_donor import pick;
+
+class LocalPicker extends donor.Picker { }
+
+class OverloadPartialReturnCrossModuleTest extends test.Test {
+    func outcome(callable f): string {
+        try {
+            return "${f()}";
+        } catch (Error e) {
+            return e.message;
+        }
+    }
+
+    @test
+    func importedOverloadsSelectByArguments(): void {
+        any five = 5;
+        any text = "x";
+        int y = 0;
+        this.assertEquals("6", this.outcome(func(): int { y = donor.pick(five); return y; }));
+        this.assertEquals("6", this.outcome(func(): int { y = pick(five); return y; }));
+        this.assertEquals("10", this.outcome(func(): int { y = LocalPicker().m(five); return y; }));
+        this.assertEquals("15", this.outcome(func(): int { y = donor.Picker.s(five); return y; }));
+        this.assertEquals("type error: cannot assign null to int", this.outcome(func(): int { y = donor.pick(text); return y; }));
+        this.assertEquals("type error: cannot assign null to int", this.outcome(func(): int { y = pick(text); return y; }));
+        this.assertEquals("type error: cannot assign null to int", this.outcome(func(): int { y = LocalPicker().m(text); return y; }));
+        this.assertEquals("type error: cannot assign null to int", this.outcome(func(): int { y = donor.Picker.s(text); return y; }));
+    }
+}

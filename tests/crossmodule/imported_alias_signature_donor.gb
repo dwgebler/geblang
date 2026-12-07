@@ -1,0 +1,34 @@
+module imported_alias_signature_donor;
+
+/* Signatures typed with this module's own list alias, called with literals by imported_alias_literal_test. */
+export class Part {}
+
+export type Grid = Part[];
+
+export func part(): any {
+    return Part();
+}
+
+export func take(Grid g): int {
+    return g.length();
+}
+
+export func nested(list<Grid> g): int {
+    return g.length();
+}
+
+export class Board {
+    Grid cells = [];
+
+    func Board(Grid cells) {
+        this.cells = cells;
+    }
+
+    func add(Grid more): int {
+        return more.length();
+    }
+
+    static func make(Grid g): Board {
+        return Board(g);
+    }
+}

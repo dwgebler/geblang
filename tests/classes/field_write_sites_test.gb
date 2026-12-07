@@ -1,0 +1,243 @@
+/**
+ * @title Repeated field writes
+ * @summary A field write that runs many times keeps every rule: type errors
+ *          with the same message, generic bounds, int literal widening,
+ *          @immutable classes and fields, __set for undeclared names,
+ *          parent constructor chains and subclasses across modules.
+ */
+import test;
+import field_write_sites_donor as donor;
+
+class Point {
+    int x;
+    int y;
+
+    func Point(int x, int y) {
+        this.x = x;
+        this.y = y;
+    }
+}
+
+class Slot {
+    int n;
+    ?string label;
+    float ratio;
+
+    func Slot(any n) {
+        this.n = n;
+        this.ratio = 2;
+    }
+
+    func setLabel(?string label): void {
+        this.label = label;
+    }
+}
+
+class Cell<T> {
+    T value;
+
+    func Cell(any value) {
+        this.value = value;
+    }
+}
+
+@immutable
+class Frozen {
+    int v;
+
+    func Frozen(int v) {
+        this.v = v;
+    }
+}
+
+class Ticket {
+    @immutable
+    int id;
+    string state;
+
+    func Ticket(int id, string state) {
+        this.id = id;
+        this.state = state;
+    }
+}
+
+class Open {
+    int known = 0;
+    dict<string, any> seen = {};
+
+    func Open() {}
+
+    func __set(string name, any value): void {
+        this.seen[name] = value;
+    }
+}
+
+class Shape {
+    string name;
+    int sides = 0;
+
+    func Shape(string name) {
+        this.name = name;
+    }
+}
+
+class Square extends Shape {
+    int size;
+
+    func Square(int size) {
+        parent("square");
+        this.sides = 4;
+        this.size = size;
+    }
+}
+
+class Savings extends donor.Account {
+    float rate;
+
+    func Savings(string owner, float rate) {
+        parent(owner, 100);
+        this.rate = rate;
+    }
+}
+
+class Base {
+    int x;
+
+    func Base(int v) {
+        this.x = v;
+    }
+}
+
+class Shadow extends Base {
+    string x;
+
+    func Shadow() {
+        parent(5);
+    }
+}
+
+class Left {
+    int v = 0;
+    func Left() {}
+}
+
+class Right {
+    string v = "";
+    func Right() {}
+}
+
+func attempt(callable body): string {
+    try {
+        body();
+        return "ok";
+    } catch (Error e) {
+        return "${e.class}: ${e.message}";
+    }
+}
+
+func store(any target, any value): void {
+    target.v = value;
+}
+
+class FieldWriteSitesTest extends test.Test {
+    @test
+    func typedConstructorWrites(): void {
+        int total = 0;
+        for (int i = 0; i < 5; i++) {
+            let p = Point(i, i * 2);
+            total = total + p.x + p.y;
+        }
+        this.assertEquals(30, total);
+    }
+
+    @test
+    func typeErrorsRepeatAtTheSameSite(): void {
+        list<any> values = [1, "x", 2, true, 3];
+        list<string> results = [];
+        for (any v in values) {
+            results.push(attempt(() => Slot(v)));
+        }
+        this.assertEquals(["ok", "TypeError: cannot assign string to int field Slot.n", "ok", "TypeError: cannot assign bool to int field Slot.n", "ok"], results);
+        let s = Slot(1);
+        this.assertEquals(2.0f, s.ratio);
+        s.setLabel(null);
+        this.assertNull(s.label);
+        s.setLabel("a");
+        this.assertEquals("a", s.label);
+    }
+
+    @test
+    func genericBoundsRepeat(): void {
+        for (int i = 0; i < 2; i++) {
+            let ok = Cell<int>(i);
+            this.assertEquals(i, ok.value);
+            this.assertEquals("TypeError: cannot assign string to T (int) field Cell.value", attempt(() => Cell<int>("s")));
+            let text = Cell<string>("s");
+            this.assertEquals("s", text.value);
+        }
+    }
+
+    @test
+    func immutableRulesHoldAfterConstruction(): void {
+        for (int i = 0; i < 3; i++) {
+            let f = Frozen(i);
+            this.assertEquals(i, f.v);
+            this.assertEquals("ImmutableError: cannot modify frozen instance of Frozen", attempt(() => { f.v = 9; }));
+            let t = Ticket(i, "open");
+            t.state = "closed";
+            this.assertEquals("closed", t.state);
+            this.assertEquals("ImmutableError: cannot modify immutable field id of Ticket", attempt(() => { t.id = 9; }));
+        }
+    }
+
+    @test
+    func undeclaredWritesReachSet(): void {
+        for (int i = 0; i < 3; i++) {
+            let o = Open();
+            any target = o;
+            target.known = i;
+            target.extra = i;
+            this.assertEquals(i, o.known);
+            this.assertEquals({"extra": i}, o.seen);
+        }
+    }
+
+    @test
+    func parentChainsAndCrossModuleSubclasses(): void {
+        for (int i = 0; i < 3; i++) {
+            let sq = Square(i);
+            this.assertEquals("square ${i} 4", "${sq.name} ${sq.size} ${sq.sides}");
+            let sv = Savings("ann", 0.5f);
+            this.assertEquals("ann 100 0.5", "${sv.owner} ${sv.balance} ${sv.rate}");
+            this.assertEquals("TypeError: cannot assign string to int field Savings.balance", attempt(() => sv.deposit("lots")));
+            sv.deposit(7);
+            this.assertEquals(7, sv.balance);
+            let plain = donor.Account("bob", i);
+            this.assertEquals(i, plain.balance);
+        }
+    }
+
+    @test
+    func redeclaredFieldsUseTheInstanceType(): void {
+        for (int i = 0; i < 3; i++) {
+            this.assertEquals(i, Base(i).x);
+            this.assertEquals("TypeError: cannot assign int to string field Shadow.x", attempt(() => Shadow()));
+        }
+    }
+
+    @test
+    func oneSiteManyClasses(): void {
+        let l = Left();
+        let r = Right();
+        list<string> results = [];
+        for (int i = 0; i < 2; i++) {
+            results.push(attempt(() => store(l, i)));
+            results.push(attempt(() => store(r, "s${i}")));
+            results.push(attempt(() => store(l, "bad")));
+            results.push(attempt(() => store(r, i)));
+        }
+        this.assertEquals(["ok", "ok", "TypeError: cannot assign string to int field Left.v", "TypeError: cannot assign int to string field Right.v", "ok", "ok", "TypeError: cannot assign string to int field Left.v", "TypeError: cannot assign int to string field Right.v"], results);
+        this.assertEquals(1, l.v);
+        this.assertEquals("s1", r.v);
+    }
+}

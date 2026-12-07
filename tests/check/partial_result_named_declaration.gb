@@ -1,0 +1,11 @@
+/**
+ * A nullable or union result of a same-module call with named arguments
+ * declared into a narrower typed variable is rejected.
+ */
+func maybe(int a = 0): ?int { return null; }
+func either(int a = 0): int|string { return "s"; }
+
+func declare(): void {
+    int y = maybe(a: 1);
+    int z = either(a: 1);
+}

@@ -29,6 +29,21 @@ var processCache struct {
 	resolved    map[string]string
 	hashes      map[string][32]byte
 	sources     map[string]resolvedSource
+	isFile      map[string]bool
+	searchPaths map[string][]string
+	stdlibNames map[string]map[string]bool
+	roots       map[string]cachedRoots
+	snapshots   map[string]snapshotResolved
+}
+
+type snapshotResolved struct {
+	path string
+	err  error
+}
+
+type cachedRoots struct {
+	roots []moduleRoot
+	err   error
 }
 
 func init() {
@@ -38,6 +53,11 @@ func init() {
 	processCache.resolved = map[string]string{}
 	processCache.hashes = map[string][32]byte{}
 	processCache.sources = map[string]resolvedSource{}
+	processCache.isFile = map[string]bool{}
+	processCache.searchPaths = map[string][]string{}
+	processCache.stdlibNames = map[string]map[string]bool{}
+	processCache.roots = map[string]cachedRoots{}
+	processCache.snapshots = map[string]snapshotResolved{}
 }
 
 func cachedDefaultStdlibPaths(compute func() []string) []string {
@@ -88,8 +108,8 @@ func storeManifestFile(path string, info os.FileInfo, manifest *Manifest) {
 	processCache.mu.Unlock()
 }
 
-// fileHash memoises per path because one file is reached under several search paths.
-func fileHash(path string) ([32]byte, error) {
+// FileHash returns the SHA-256 of the file at path, memoised per path for the process when the process cache is enabled.
+func FileHash(path string) ([32]byte, error) {
 	enabled := processCacheEnabled.Load()
 	if enabled {
 		processCache.mu.Lock()
@@ -143,8 +163,8 @@ func ResolvedSourceHash(paths []string, canonical string) (string, [32]byte, boo
 		}
 	}
 	var out resolvedSource
-	if path, err := NewResolver(paths).Resolve(canonical); err == nil {
-		if sum, err := fileHash(path); err == nil {
+	if path, err := NewSnapshotResolver(paths).Resolve(canonical); err == nil {
+		if sum, err := FileHash(path); err == nil {
 			out = resolvedSource{path: path, hash: sum, ok: true}
 		}
 	}
@@ -200,4 +220,97 @@ func absOrClean(path string) string {
 		return abs
 	}
 	return filepath.Clean(path)
+}
+
+// NewSnapshotResolver is NewResolver for freshness checks: with the process cache enabled it reads the file system through the process memo.
+func NewSnapshotResolver(paths []string) *Resolver {
+	r := NewResolver(paths)
+	r.snapshot = processCacheEnabled.Load()
+	return r
+}
+
+func joinKey(parts []string) string {
+	return strings.Join(parts, "\x00")
+}
+
+func absKey(path string) string {
+	if abs, err := filepath.Abs(path); err == nil {
+		return abs
+	}
+	return path
+}
+
+// isFile keys the memo by absolute path so a working-directory change is not served a stale answer.
+func (r *Resolver) isFile(path, abs string) bool {
+	if r.snapshot {
+		processCache.mu.Lock()
+		exists, ok := processCache.isFile[abs]
+		processCache.mu.Unlock()
+		if ok {
+			return exists
+		}
+	}
+	info, err := os.Stat(path)
+	exists := err == nil && !info.IsDir()
+	if r.snapshot {
+		processCache.mu.Lock()
+		processCache.isFile[abs] = exists
+		processCache.mu.Unlock()
+	}
+	return exists
+}
+
+func snapshotSearchPaths(paths []string) []string {
+	key := joinKey(paths)
+	processCache.mu.Lock()
+	cleaned, ok := processCache.searchPaths[key]
+	processCache.mu.Unlock()
+	if !ok {
+		cleaned = cleanExistingSearchPaths(paths)
+		processCache.mu.Lock()
+		processCache.searchPaths[key] = cleaned
+		processCache.mu.Unlock()
+	}
+	return append([]string(nil), cleaned...)
+}
+
+func snapshotStdlibNames(stdlibPaths []string, compute func() map[string]bool) map[string]bool {
+	key := joinKey(stdlibPaths)
+	processCache.mu.Lock()
+	names, ok := processCache.stdlibNames[key]
+	processCache.mu.Unlock()
+	if !ok {
+		names = compute()
+		processCache.mu.Lock()
+		processCache.stdlibNames[key] = names
+		processCache.mu.Unlock()
+	}
+	return names
+}
+
+func snapshotPackageRoots(searchPaths []string, compute func([]string) ([]moduleRoot, error)) ([]moduleRoot, error) {
+	key := joinKey(searchPaths)
+	processCache.mu.Lock()
+	hit, ok := processCache.roots[key]
+	processCache.mu.Unlock()
+	if !ok {
+		hit.roots, hit.err = compute(searchPaths)
+		processCache.mu.Lock()
+		processCache.roots[key] = hit
+		processCache.mu.Unlock()
+	}
+	return hit.roots, hit.err
+}
+
+func snapshotResolution(key string, resolve func() (string, error)) (string, error) {
+	processCache.mu.Lock()
+	hit, ok := processCache.snapshots[key]
+	processCache.mu.Unlock()
+	if !ok {
+		hit.path, hit.err = resolve()
+		processCache.mu.Lock()
+		processCache.snapshots[key] = hit
+		processCache.mu.Unlock()
+	}
+	return hit.path, hit.err
 }

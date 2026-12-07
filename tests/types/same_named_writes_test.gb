@@ -1,0 +1,60 @@
+/**
+ * @title Typed writes name a same-named type from another module by its module
+ * @summary Rejecting a value whose class shares its name with the declared type
+ * qualifies the other module's class in casts, typed variables, collection
+ * writes, field writes through a bound type parameter and parameters.
+ */
+import test;
+import same_named_writes_donor as donor;
+
+class Part {
+    func Part() {}
+}
+
+class Box<T> {
+    T item;
+
+    func Box(T item) {
+        this.item = item;
+    }
+}
+
+func message(callable f): string {
+    try {
+        f();
+    } catch (TypeError e) {
+        return e.message;
+    }
+    return "ok";
+}
+
+class SameNamedWritesTest extends test.Test {
+    @test
+    func variablesAndCollections(): void {
+        any p = donor.part();
+        this.assertEquals("cannot cast same_named_writes_donor.Part to Part", message(() => p as Part));
+        this.assertEquals("type error: cannot assign same_named_writes_donor.Part to Part", message(func(): void { Part v = p; }));
+        list<Part> parts = [Part()];
+        any l = parts;
+        this.assertEquals("cannot push same_named_writes_donor.Part to list<Part>", message(() => l.push(p)));
+        this.assertEquals("cannot assign same_named_writes_donor.Part to list<Part>", message(func(): void { l[0] = p; }));
+        dict<string, Part> byName = {};
+        any d = byName;
+        this.assertEquals("cannot assign same_named_writes_donor.Part to dict<string, Part>", message(func(): void { d["k"] = p; }));
+        set<Part> unique = {Part()};
+        any s = unique;
+        this.assertEquals("cannot add same_named_writes_donor.Part to set<Part>", message(() => s.add(p)));
+    }
+
+    @test
+    func boundFieldsAndParameters(): void {
+        any p = donor.part();
+        any local = Box<Part>(Part());
+        this.assertEquals("cannot assign same_named_writes_donor.Part to T (Part) field Box.item", message(func(): void { local.item = p; }));
+        any remote = donor.Box<Part>(Part());
+        this.assertEquals("cannot assign same_named_writes_donor.Part to T (Part) field Box.item", message(func(): void { remote.item = p; }));
+        this.assertEquals("Box expects Part for parameter 'item', got same_named_writes_donor.Part", message(() => Box<Part>(p)));
+        any mine = Part();
+        this.assertEquals("take expects same_named_writes_donor.Part for parameter 'p', got Part", message(() => donor.take(mine)));
+    }
+}

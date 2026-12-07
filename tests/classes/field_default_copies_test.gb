@@ -1,0 +1,186 @@
+/**
+ * @title Constant field defaults on repeated construction
+ * @summary Every construction gets its own copy of a container default with
+ *          the field's element types, generic defaults are checked against
+ *          each instance's bindings, and inherited defaults behave the same
+ *          within and across modules.
+ */
+import test;
+import field_default_copies_donor as donor;
+
+class Record {
+    int id;
+    string name = "";
+    bool active = true;
+    float score = 0.0f;
+    decimal rate = 1.5;
+    list<string> tags = [];
+    dict<string, int> counts = {};
+    set<int> seen = {};
+    list raw = [];
+    dict opts = {};
+    ?string note = null;
+
+    func Record(int id) {
+        this.id = id;
+    }
+}
+
+class Holder<T> {
+    T value = 1;
+    list<T> items = [];
+
+    func Holder() {}
+}
+
+@immutable
+class Frozen {
+    list<int> values = [];
+    int size = 0;
+
+    func Frozen() {}
+}
+
+class Base {
+    list<int> history = [];
+    string label = "base";
+
+    func Base() {}
+}
+
+class Child extends Base {
+    dict<string, string> extra = {};
+
+    func Child() {
+        parent();
+    }
+}
+
+class LocalStore extends donor.Store {
+    set<string> flags = {};
+
+    func LocalStore() {
+        parent();
+    }
+}
+
+func pushAny(any target, any value): string {
+    try {
+        target.push(value);
+        return "ok";
+    } catch (TypeError e) {
+        return e.message;
+    }
+}
+
+func putAny(any target, any key, any value): string {
+    try {
+        target[key] = value;
+        return "ok";
+    } catch (TypeError e) {
+        return e.message;
+    }
+}
+
+func holderValue(int round): string {
+    try {
+        let h = Holder<string>();
+        return "built ${h.value}";
+    } catch (TypeError e) {
+        return "${round}: ${e.message}";
+    }
+}
+
+class FieldDefaultCopiesTest extends test.Test {
+    @test
+    func everyInstanceGetsItsOwnContainers(): void {
+        list<Record> records = [Record(1), Record(2), Record(3)];
+        records[0].tags.push("a");
+        records[0].counts["x"] = 1;
+        records[0].seen.add(4);
+        records[0].raw.push(true);
+        records[0].opts["k"] = "v";
+        records[1].tags.push("b");
+        this.assertEquals(["a"], records[0].tags);
+        this.assertEquals(["b"], records[1].tags);
+        this.assertEquals([], records[2].tags);
+        this.assertEquals({}, records[1].counts);
+        this.assertEquals(0, records[2].seen.length());
+        this.assertEquals([], records[1].raw);
+        this.assertEquals({}, records[2].opts);
+        this.assertEquals("", records[2].name);
+        this.assertTrue(records[2].active);
+        this.assertEquals(1.5, records[2].rate);
+        this.assertNull(records[2].note);
+        this.assertEquals(3, records[2].id);
+    }
+
+    @test
+    func copiesKeepTheFieldElementTypes(): void {
+        for (int i = 0; i < 3; i++) {
+            let r = Record(i);
+            this.assertEquals("cannot push int to list<string>", pushAny(r.tags, 5));
+            this.assertEquals("cannot assign string to dict<string, int>", putAny(r.counts, "k", "v"));
+            this.assertEquals("ok|ok", pushAny(r.raw, 5) + "|" + putAny(r.opts, 1, 2));
+        }
+    }
+
+    @test
+    func genericDefaultsFollowEachBinding(): void {
+        for (int i = 0; i < 2; i++) {
+            let ints = Holder<int>();
+            this.assertEquals(1, ints.value);
+            this.assertEquals("cannot push string to list<int>", pushAny(ints.items, "x"));
+            this.assertEquals("${i}: cannot assign int to T (string) field Holder.value", holderValue(i));
+        }
+        let first = Holder<int>();
+        let second = Holder<int>();
+        first.items.push(7);
+        this.assertEquals([], second.items);
+    }
+
+    @test
+    func immutableClassesKeepSeparateDefaults(): void {
+        let a = Frozen();
+        let b = Frozen();
+        for (Frozen f in [a, b]) {
+            try {
+                f.size = 1;
+                this.fail("expected ImmutableError");
+            } catch (ImmutableError e) {
+                this.assertEquals("cannot modify frozen instance of Frozen", e.message);
+            }
+        }
+        a.values.push(1);
+        this.assertEquals([], b.values);
+        this.assertEquals(0, b.size);
+    }
+
+    @test
+    func inheritedDefaultsAreCopiedPerInstance(): void {
+        let a = Child();
+        let b = Child();
+        a.history.push(1);
+        a.extra["k"] = "v";
+        this.assertEquals([], b.history);
+        this.assertEquals({}, b.extra);
+        this.assertEquals("base", b.label);
+        this.assertEquals("cannot push string to list<int>", pushAny(b.history, "s"));
+    }
+
+    @test
+    func crossModuleParentDefaultsAreCopiedPerInstance(): void {
+        let a = LocalStore();
+        let b = LocalStore();
+        a.keys.push("k");
+        a.hits["k"] = 1;
+        a.flags.add("f");
+        this.assertEquals([], b.keys);
+        this.assertEquals({}, b.hits);
+        this.assertEquals(0, b.flags.length());
+        this.assertEquals(10, b.limit);
+        this.assertEquals("cannot push int to list<string>", pushAny(b.keys, 3));
+        let c = donor.Store();
+        this.assertEquals([], c.keys);
+    }
+}

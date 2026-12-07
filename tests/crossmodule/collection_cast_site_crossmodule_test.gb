@@ -1,0 +1,45 @@
+/**
+ * @title Collection casts keep class identity across modules
+ * @summary Casting an untyped list to a list of an imported class accepts that
+ * class and its subclasses, and rejects a same-named class from another
+ * module, at one site and from inside the declaring module.
+ */
+import test;
+import collection_cast_site_donor as donor;
+import collection_cast_site_donor as again;
+
+class Part {
+    func Part() {}
+}
+
+func castMessage(callable f): string {
+    try {
+        f();
+    } catch (TypeError e) {
+        return e.message;
+    }
+    return "ok";
+}
+
+class CollectionCastSiteCrossModuleTest extends test.Test {
+    @test
+    func importedClassElements(): void {
+        for (int i = 0; i < 2; i++) {
+            any remote = donor.parts();
+            this.assertEquals(2, (remote as list<donor.Part>).length());
+            this.assertEquals(2, (donor.parts() as list<again.Part>).length());
+            this.assertEquals("cannot cast list to list<Part>: [0] is collection_cast_site_donor.Part, not Part", castMessage(() => donor.parts() as list<Part>));
+            this.assertEquals("cannot cast list to list<collection_cast_site_donor.Gear>: [0] is Part, not collection_cast_site_donor.Gear", castMessage(() => donor.parts() as list<donor.Gear>));
+            any local = [Part()];
+            this.assertEquals("cannot cast list to list<collection_cast_site_donor.Part>: [0] is Part, not collection_cast_site_donor.Part", castMessage(() => local as list<donor.Part>));
+        }
+    }
+
+    @test
+    func castInsideDeclaringModule(): void {
+        for (int i = 0; i < 2; i++) {
+            this.assertEquals(2, donor.castParts(donor.parts()));
+            this.assertEquals("cannot cast list to list<collection_cast_site_donor.Part>: [0] is Part, not collection_cast_site_donor.Part", castMessage(() => donor.castParts([Part()])));
+        }
+    }
+}

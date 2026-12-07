@@ -17,7 +17,7 @@ type chunkSharedMeta struct {
 	preparedFunctions            []FunctionInfo
 	classIndex                   map[string]int
 	overloads                    *overloadTable
-	typeAssertSpecs              map[int64]vmTypeSpec
+	typeAssertSpecs              typeAssertTable
 	requiresCallSitePolymorphism bool
 
 	// staticOverlay carries static-member assignments keyed by the
@@ -127,6 +127,7 @@ func (meta *chunkSharedMeta) prepare(chunk Chunk) {
 			f.requiresParamValidation = functionRequiresParamValidation(*f)
 			f.constructorFlag = constructorFlagFor(f.Name)
 			f.frameMeta = newFrameMeta(*f, spec)
+			f.simpleEntry, f.thisReceiver = functionEntryShape(f)
 			if f.Async || f.IsGenerator || len(f.Decorators) > 0 {
 				hasPoly = true
 			}
@@ -152,28 +153,10 @@ func (meta *chunkSharedMeta) prepare(chunk Chunk) {
 		for i, classInfo := range chunk.Classes {
 			classIndex[strings.ToLower(classInfo.Name)] = i
 		}
-		var asserts map[int64]vmTypeSpec
-		for _, instruction := range chunk.Instructions {
-			if instruction.Op != OpTypeAssert || len(instruction.Operands) == 0 {
-				continue
-			}
-			constIdx := instruction.Operands[0]
-			if constIdx < 0 || int(constIdx) >= len(chunk.Constants) {
-				continue
-			}
-			typeStr, ok := chunk.Constants[constIdx].(runtime.String)
-			if !ok {
-				continue
-			}
-			if asserts == nil {
-				asserts = map[int64]vmTypeSpec{}
-			}
-			asserts[constIdx] = spec(typeStr.Value)
-		}
 		meta.preparedFunctions = functions
 		meta.classIndex = classIndex
 		meta.overloads = buildOverloadTable(chunk.Classes, chunk.Functions)
-		meta.typeAssertSpecs = asserts
+		meta.typeAssertSpecs = buildTypeAssertTable(chunk, spec)
 		meta.requiresCallSitePolymorphism = hasPoly
 	})
 }
@@ -204,4 +187,43 @@ func (c Chunk) WriteStaticValue(constIdx int64, value runtime.Value) {
 	}
 	meta.staticOverlay[constIdx] = value
 	meta.staticMu.Unlock()
+}
+
+// typeAssertTable holds each OpTypeAssert's prepared spec indexed by its type constant.
+type typeAssertTable []*vmTypeSpec
+
+func (t typeAssertTable) at(constIdx int64) *vmTypeSpec {
+	if uint64(constIdx) < uint64(len(t)) {
+		return t[constIdx]
+	}
+	return nil
+}
+
+func buildTypeAssertTable(chunk Chunk, spec func(string) vmTypeSpec) typeAssertTable {
+	size := 0
+	for _, instruction := range chunk.Instructions {
+		if instruction.Op == OpTypeAssert && len(instruction.Operands) > 0 && instruction.Operands[0] >= int64(size) && int(instruction.Operands[0]) < len(chunk.Constants) {
+			size = int(instruction.Operands[0]) + 1
+		}
+	}
+	if size == 0 {
+		return nil
+	}
+	table := make(typeAssertTable, size)
+	for _, instruction := range chunk.Instructions {
+		if instruction.Op != OpTypeAssert || len(instruction.Operands) == 0 {
+			continue
+		}
+		constIdx := instruction.Operands[0]
+		if constIdx < 0 || int(constIdx) >= size || table[constIdx] != nil {
+			continue
+		}
+		typeStr, ok := chunk.Constants[constIdx].(runtime.String)
+		if !ok {
+			continue
+		}
+		s := spec(typeStr.Value)
+		table[constIdx] = &s
+	}
+	return table
 }

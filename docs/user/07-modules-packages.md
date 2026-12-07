@@ -536,7 +536,8 @@ same module name, `check` reports an error before anything is executed.
 
 Use `geblang -m module.name` to run a module without writing a small wrapper
 script. The module is imported normally, then its exported `main` function is
-called with the remaining command-line arguments:
+called. A `main(list<string> args)` receives the remaining command-line
+arguments; a `main()` with no parameters is called without them:
 
 ```gb
 module app.cli;
@@ -552,9 +553,10 @@ export func main(list<string> args): int {
 geblang -m app.cli Ada
 ```
 
-The recommended contract is `main(list<string> args): int`. Returning `0`
-means success; returning a non-zero integer exits with that code. A `void`
-or `null` result is treated as success. Top-level module code still runs during
+The recommended contract is `main(list<string> args): int`, or `main(): int`
+when the module reads no arguments. Returning `0` means success; returning a
+non-zero integer exits with that code. A `void` or `null` result is treated as
+success. Top-level module code still runs during
 import, but executable behavior should live in `main`.
 
 Running a file directly does the same thing: `geblang path/to/file.gb` (or just
@@ -563,8 +565,9 @@ declares one, forwarding the remaining command-line arguments and using an
 `int` return value as the exit code. So `geblang app/cli.gb Ada` runs the
 `main` above without `-m` and without a wrapper. `-m` is the way to run a module
 by its canonical name (resolved through the module path) rather than by file
-path; both invoke `main` the same way. A file with no exported `main` runs as a
-plain script (its top-level statements execute).
+path; both invoke `main` the same way, after all of the file's top-level code,
+including any code below its `init` block. A file with no exported `main` runs
+as a plain script (its top-level statements execute).
 
 ## Module Top-Level
 

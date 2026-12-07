@@ -1,0 +1,32 @@
+/**
+ * @title Imported nullable scalar aliases accept null
+ * @summary Imported, from-imported and re-aliased nullable scalar aliases
+ *          accept `null` in returns, fields and variables.
+ */
+import test;
+import nullable_scalar_alias_donor as donor;
+from nullable_scalar_alias_donor import MaybeChain;
+
+type Local = donor.MaybeInt;
+
+func viaModule(): donor.MaybeInt { return null; }
+func viaFrom(): MaybeChain { return null; }
+func viaLocal(Local p = null): Local { return p; }
+
+class Slot {
+    MaybeChain value = null;
+}
+
+class NullableScalarAliasCrossModuleTest extends test.Test {
+    @test
+    func importedAliasesAcceptNull(): void {
+        this.assertNull(donor.none());
+        this.assertNull(viaModule());
+        this.assertNull(viaFrom());
+        this.assertNull(viaLocal());
+        this.assertNull(Slot().value);
+        donor.MaybeInt v = 1;
+        v = null;
+        this.assertNull(v);
+    }
+}

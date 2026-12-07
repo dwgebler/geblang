@@ -1,0 +1,120 @@
+/**
+ * @title Collection casts from any at one site
+ * @summary Casting an untyped list, dict or set to a typed collection checks
+ * every element, tags the same collection with the cast type, and reports the
+ * first offending element by its path. Repeating the cast at one site with
+ * different values, under generic bindings or through a type alias gives the
+ * same results each time.
+ */
+import test;
+
+type Ints = list<int>;
+
+class Item {
+    int v = 0;
+    func Item(int v) {
+        this.v = v;
+    }
+}
+
+class Special extends Item {
+    func Special(int v) {
+        parent(v);
+    }
+}
+
+enum Shade { Light, Dark }
+
+class Holder<T> {
+    func Holder() {}
+    func asList(any v): list<T> {
+        return v as list<T>;
+    }
+}
+
+func castMessage(callable f): string {
+    try {
+        f();
+    } catch (TypeError e) {
+        return e.message;
+    }
+    return "ok";
+}
+
+func keyCount(dict<string,any> d): int {
+    return d.length();
+}
+
+class CollectionCastSiteTest extends test.Test {
+    @test
+    func castsCheckEveryElement(): void {
+        any ints = {"a": 1, "b": 2};
+        this.assertEquals(2, (ints as dict<string, int>).length());
+        any mixed = {"a": 1, "b": "x"};
+        this.assertEquals("cannot cast dict to dict<string, int>: [\"b\"] is string, not int", castMessage(() => mixed as dict<string, int>));
+        any badKey = {1: 1};
+        this.assertEquals("cannot cast dict to dict<string, any>: key 1 is int, not string", castMessage(() => badKey as dict<string, any>));
+        any withNull = [1, null];
+        this.assertEquals(2, (withNull as list<?int>).length());
+        this.assertEquals("cannot cast list to list<int>: [1] is null, not int", castMessage(() => withNull as list<int>));
+        any union = [1, "a"];
+        this.assertEquals(2, (union as list<int | string>).length());
+        this.assertEquals("cannot cast list to list<int | bool>: [1] is string, not int | bool", castMessage(() => union as list<int | bool>));
+        any nested = {"a": [1], "b": ["z"]};
+        this.assertEquals("cannot cast dict to dict<string, list<int>>: [\"b\"][0] is string, not int", castMessage(() => nested as dict<string, list<int>>));
+        any members = {1, 2};
+        this.assertEquals(2, (members as set<int>).length());
+    }
+
+    @test
+    func classAndEnumElements(): void {
+        any items = [Item(1), Special(2)];
+        this.assertEquals(2, (items as list<Item>).length());
+        this.assertEquals("cannot cast list to list<Special>: [0] is Item, not Special", castMessage(() => items as list<Special>));
+        any shades = [Shade.Light, Shade.Dark];
+        this.assertEquals(2, (shades as list<Shade>).length());
+        this.assertEquals("cannot cast list to list<Item>: [0] is Shade, not Item", castMessage(() => shades as list<Item>));
+    }
+
+    @test
+    func castTagsTheSameCollection(): void {
+        any shared = [1, 2];
+        list<int> view = shared as list<int>;
+        view.push(3);
+        this.assertEquals("[1, 2, 3]", "${shared}");
+        this.assertEquals("cannot push string to list<int>", castMessage(() => (shared as list<any>).push("s")));
+        any open = {"a": 1};
+        dict<string, any> loose = open as dict<string, any>;
+        loose["b"] = "x";
+        this.assertEquals("cannot cast dict to dict<string, int>: [\"b\"] is string, not int", castMessage(() => open as dict<string, int>));
+        this.assertEquals(2, keyCount(open as dict<string, any>));
+    }
+
+    @test
+    func oneSiteManyValues(): void {
+        list<string> seen = [];
+        for (any v in [[1, 2], ["x"], {"a": 1}, [3]]) {
+            seen.push(castMessage(() => v as Ints));
+        }
+        this.assertEquals("[\"ok\", \"cannot cast list to list<int>: [0] is string, not int\", \"cannot cast dict to list\", \"ok\"]", "${seen}");
+        for (int i = 0; i < 3; i++) {
+            any row = {"id": i, "name": "x"};
+            dict<string, any> typed = row as dict<string, any>;
+            typed["extra"] = [i];
+            this.assertEquals(3, keyCount(typed));
+        }
+    }
+
+    @test
+    func castsUnderGenericBindings(): void {
+        let ints = Holder<int>();
+        let strings = Holder<string>();
+        let raw = Holder();
+        for (int i = 0; i < 2; i++) {
+            this.assertEquals(2, ints.asList([1, 2]).length());
+            this.assertEquals("cannot cast list to list<int>: [0] is string, not int", castMessage(() => ints.asList(["a"])));
+            this.assertEquals("cannot cast list to list<string>: [0] is int, not string", castMessage(() => strings.asList([1])));
+            this.assertEquals(2, raw.asList([1, "a"]).length());
+        }
+    }
+}

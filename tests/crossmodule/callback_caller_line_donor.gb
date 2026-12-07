@@ -1,0 +1,23 @@
+module callback_caller_line_donor;
+import errors;
+
+export func names(Error e): list<string> {
+    return errors.frames(e).map(func(dict fr): string { return "${fr["function"]}:${fr["line"]}"; });
+}
+
+func fail(): void {
+    any z = 0;
+    let q = 1 / z;
+}
+
+export class Remote {
+    list<list<string>> seen = [];
+    func trace(int x): int { try { fail(); } catch (Error e) { this.seen.push(names(e)); } return x; }
+    func boom(int x): int { fail(); return x; }
+    func selfMap(): void { [1].map(this.trace); }
+    func selfMapBoom(): void { [1].map(this.boom); }
+}
+
+export func apply(list<int> xs, any cb): any {
+    return xs.map(cb);
+}

@@ -100,7 +100,7 @@ cannot assign list to list<msg_home.Q> field Holder.qs (element at index 0 is ms
 type error: cannot assign msg_twin.Q to msg_home.Q
 type error: cannot assign list to list<msg_home.Q> (element at index 0 is msg_twin.Q)
 type error: cannot assign dict to dict<string, msg_home.Q> (value for key a is msg_twin.Q)
-cannot cast list to list<msg_home.Q>: [0] is Q, not msg_home.Q
+cannot cast list to list<msg_home.Q>: [0] is msg_twin.Q, not msg_home.Q
 give expects msg_home.Q return, got msg_twin.Q
 giveAll expects set<msg_home.Role> return, got set<msg_twin.Role>
 cannot assign msg_twin.Q to msg_home.Q field Box.q

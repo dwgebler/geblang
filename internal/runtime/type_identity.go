@@ -94,11 +94,15 @@ func QualifySameNamedTypes(declared, declaredModule string, value Value) (string
 	default:
 		return declared, "", false
 	}
+	nullable := ""
+	if strings.HasPrefix(declared, "?") {
+		nullable = "?"
+	}
 	bare := bareTypeName(strings.TrimPrefix(declared, "?"))
 	if !strings.EqualFold(bare, valueName) || moduleIdentityEqual(declaredModule, valueModule) {
 		return declared, "", false
 	}
-	return QualifiedTypeName(declaredModule, bare), QualifiedTypeName(valueModule, valueName), true
+	return nullable + QualifiedTypeName(declaredModule, bare), QualifiedTypeName(valueModule, valueName), true
 }
 
 func ElementTagFor(value Value, tag string) string {

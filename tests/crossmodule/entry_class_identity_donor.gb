@@ -1,0 +1,30 @@
+module entry_class_identity_donor;
+
+/* Types that share their names with types declared in entry_class_identity_test. */
+export class Part {}
+
+export interface Shape {
+    func area(): int;
+}
+
+export class Square implements Shape {
+    func area(): int {
+        return 1;
+    }
+}
+
+export enum Tone {
+    Red
+}
+
+export func part(): any {
+    return Part();
+}
+
+export func square(): any {
+    return Square();
+}
+
+export func tone(): any {
+    return Tone.Red;
+}

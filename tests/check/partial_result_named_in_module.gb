@@ -1,0 +1,17 @@
+/**
+ * Inside a module, a nullable result of the module's own function called
+ * with named arguments and assigned to a narrower typed variable is rejected.
+ */
+module partial_result_named_in_module;
+
+func localMaybe(int a = 0): ?int { return null; }
+
+export func assignInside(): string {
+    int y = 2;
+    try {
+        y = localMaybe(a: 1);
+    } catch (TypeError e) {
+        return e.message;
+    }
+    return "accepted";
+}

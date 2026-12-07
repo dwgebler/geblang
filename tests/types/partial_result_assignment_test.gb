@@ -1,0 +1,30 @@
+/**
+ * @title Nullable and union call results assigned to narrower variables
+ * @summary A nullable or union call result is accepted by a target every
+ *          value of which fits it. Narrower targets are rejected by geblang
+ *          check (tests/check/partial_result_named_*.gb).
+ */
+import test;
+
+type IntOrStr = int | string;
+
+func maybe(int a = 0): ?int { return null; }
+func either(int a = 0): int|string { return "s"; }
+func present(int a = 0): ?int { return 4; }
+
+class PartialResultAssignmentTest extends test.Test {
+    @test
+    func fittingTargetsAccept(): void {
+        ?int a = 1;
+        a = maybe(a: 1);
+        this.assertEquals(null, a);
+        IntOrStr b = 1;
+        b = either(a: 1);
+        this.assertEquals("s", b);
+        int c = 0;
+        ?int d = present(a: 1);
+        this.assertEquals(4, d);
+        c = c + 1;
+        this.assertEquals(1, c);
+    }
+}

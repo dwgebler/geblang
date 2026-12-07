@@ -379,7 +379,8 @@ geblang --trace-exec examples/core.gb
 ```
 
 Run an executable module with `-m`. The module is resolved like any import and
-its exported `main(args)` function receives the remaining arguments:
+its exported `main` is called; a `main(args)` receives the remaining arguments,
+and a `main()` with no parameters is called without them:
 
 ```sh
 geblang -m http.server 8080

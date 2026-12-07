@@ -1,0 +1,72 @@
+/**
+ * @title Null through nullable scalar aliases
+ * @summary An alias of a nullable type such as `?int`, and an alias of that
+ *          alias, accepts `null` in returns, yields, parameters, defaults,
+ *          fields, declarations and reassignments.
+ */
+import test;
+
+type MaybeInt = ?int;
+type MaybeChain = MaybeInt;
+type MaybeList = ?list;
+
+func none(): MaybeInt { return null; }
+func noneChain(): MaybeChain { return null; }
+func noneList(): MaybeList<int> { return null; }
+func echo(MaybeInt p = null): MaybeChain { return p; }
+func values(): generator<MaybeChain> {
+    yield null;
+    yield 2;
+}
+
+class Holder {
+    MaybeInt first = null;
+    MaybeChain second = 1;
+
+    func Holder() {
+        this.second = null;
+    }
+
+    func get(): MaybeChain { return null; }
+    static func make(): MaybeInt { return null; }
+}
+
+class NullableScalarAliasTest extends test.Test {
+    @test
+    func returnsAndParametersAcceptNull(): void {
+        this.assertNull(none());
+        this.assertNull(noneChain());
+        this.assertNull(noneList());
+        this.assertNull(echo());
+        this.assertNull(echo(null));
+        this.assertEquals(3, echo(3));
+        let lam = func(): MaybeChain { return null; };
+        this.assertNull(lam());
+    }
+
+    @test
+    func yieldsAcceptNull(): void {
+        list<MaybeInt> seen = [];
+        for (v in values()) {
+            seen.push(v);
+        }
+        this.assertEquals("[null, 2]", "${seen}");
+    }
+
+    @test
+    func fieldsAndVariablesAcceptNull(): void {
+        Holder h = Holder();
+        this.assertNull(h.first);
+        this.assertNull(h.second);
+        this.assertNull(h.get());
+        this.assertNull(Holder.make());
+        h.first = 4;
+        h.first = null;
+        this.assertNull(h.first);
+        MaybeChain local = null;
+        this.assertNull(local);
+        local = 5;
+        local = null;
+        this.assertNull(local);
+    }
+}

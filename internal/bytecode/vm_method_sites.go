@@ -26,6 +26,44 @@ type methodSite struct {
 // methodSiteCache is per VM, so worker VMs running in parallel never share it.
 type methodSiteCache [methodSiteCacheSize]methodSite
 
+type guardSite struct {
+	ip    int
+	info  *ClassInfo
+	class *runtime.Class
+}
+
+// guardSiteCache is reset whenever the VM's module name or loader changes.
+type guardSiteCache [methodSiteCacheSize]guardSite
+
+// guardedClassMatches reports a receiver whose class is exactly this module's class at classIndex.
+func (vm *VM) guardedClassMatches(class *runtime.Class, classIndex int64, ip int) bool {
+	info := &vm.curMod.Chunk.Classes[classIndex]
+	if sites := vm.guardSites; sites != nil {
+		if site := &sites[ip&(methodSiteCacheSize-1)]; site.ip == ip && site.info == info && class == site.class && class != nil {
+			return true
+		}
+	}
+	return vm.guardedClassMatchesSlow(class, classIndex, info, ip)
+}
+
+func (vm *VM) guardedClassMatchesSlow(class *runtime.Class, classIndex int64, info *ClassInfo, ip int) bool {
+	if vm.guardSites == nil {
+		vm.guardSites = new(guardSiteCache)
+	}
+	site := &vm.guardSites[ip&(methodSiteCacheSize-1)]
+	if site.ip != ip || site.info != info {
+		*site = guardSite{ip: ip, info: info}
+		// Only loader-backed VMs share one class value per chunk class; others build one per construction.
+		if vm.moduleLoader != nil && vm.chunk.sharedMeta != nil {
+			if shared := vm.RuntimeClassValue(classIndex); shared != nil && shared.Module == vm.moduleName && shared.Name == info.Name {
+				site.class = shared
+			}
+		}
+	}
+	// Isolated copies carry a cloned class, so a pointer miss still compares by identity names.
+	return class == site.class || (class.Module == vm.moduleName && class.Name == info.Name)
+}
+
 // fastMethodCall enters a plain method on a same-module instance with its arguments left on the stack; handled is false when the generic path must run.
 func (vm *VM) fastMethodCall(instruction Instruction, ip int, name string, nameIndex int64, argc int, literals []bool) (next int, err error, handled bool) {
 	base := len(vm.stack) - 1 - argc

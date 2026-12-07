@@ -1,0 +1,27 @@
+module init_order_donor;
+
+let trail = ["above"];
+
+init {
+    trail.push("init");
+    trail.push(late());
+}
+
+let below = mark("below");
+
+func late(): string { return "late"; }
+
+func mark(string s): string {
+    trail.push(s);
+    return s;
+}
+
+class Later {
+    func tag(): string { return "class"; }
+}
+
+export func snapshot(): list<string> { return trail.copy(); }
+
+export func belowValue(): string { return below; }
+
+export func laterTag(): string { return Later().tag(); }

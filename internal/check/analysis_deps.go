@@ -29,9 +29,9 @@ func AnalysisDependencies(program *ast.Program, resolver *modules.Resolver, cach
 	var deps []Dependency
 	seenDep := map[string]bool{}
 	seenFile := map[string]bool{}
-	var walk func(program *ast.Program, dirs []string)
-	walk = func(program *ast.Program, dirs []string) {
-		for _, imp := range importStatements(program) {
+	var walk func(imports []importStatement, dirs []string)
+	walk = func(imports []importStatement, dirs []string) {
+		for _, imp := range imports {
 			canonical := strings.Join(imp.path, ".")
 			// Class and export lookups resolve from the root; import-error checks use the importer's nested search path.
 			for _, prefix := range [][]string{nil, dirs} {
@@ -53,11 +53,11 @@ func AnalysisDependencies(program *ast.Program, resolver *modules.Resolver, cach
 					continue
 				}
 				seenFile[path] = true
-				walk(entry.program, nestedDirs(filepath.Dir(path), prefix, root))
+				walk(cache.importsOf(path, entry), nestedDirs(filepath.Dir(path), prefix, root))
 			}
 		}
 	}
-	walk(program, nil)
+	walk(importStatements(program), nil)
 	return deps
 }
 

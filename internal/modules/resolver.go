@@ -33,6 +33,8 @@ type Resolver struct {
 	Manifests     map[string]*Manifest
 
 	stdlibNamesCache map[string]bool
+	// snapshot reads the file system through the process memo, for freshness checks that already treat it as fixed per run.
+	snapshot bool
 }
 
 type Manifest struct {
@@ -125,13 +127,21 @@ func (r *Resolver) stdlibModuleNames() map[string]bool {
 	if r.stdlibNamesCache != nil {
 		return r.stdlibNamesCache
 	}
+	if r.snapshot {
+		r.stdlibNamesCache = snapshotStdlibNames(r.StdlibPaths, r.mergedStdlibNames)
+		return r.stdlibNamesCache
+	}
+	r.stdlibNamesCache = r.mergedStdlibNames()
+	return r.stdlibNamesCache
+}
+
+func (r *Resolver) mergedStdlibNames() map[string]bool {
 	names := map[string]bool{}
 	for _, base := range r.StdlibPaths {
 		for name := range stdlibDirNames(base) {
 			names[name] = true
 		}
 	}
-	r.stdlibNamesCache = names
 	return names
 }
 
@@ -191,6 +201,9 @@ func (r *Resolver) IsReservedModuleName(canonical string) bool {
 }
 
 func (r *Resolver) Resolve(canonical string) (string, error) {
+	if r.snapshot {
+		return snapshotResolution(r.resolutionKey(canonical), func() (string, error) { return r.resolveUncached(canonical) })
+	}
 	if !processCacheEnabled.Load() {
 		return r.resolveUncached(canonical)
 	}
@@ -230,6 +243,9 @@ func (r *Resolver) searchPaths() []string {
 	}
 	if env := os.Getenv("GEBLANG_PATH"); env != "" {
 		paths = append(paths, filepath.SplitList(env)...)
+	}
+	if r.snapshot {
+		return snapshotSearchPaths(paths)
 	}
 	return cleanExistingSearchPaths(paths)
 }
@@ -416,10 +432,17 @@ func hasManifest(dir string) bool {
 }
 
 func (r *Resolver) packageModuleRoots() ([]moduleRoot, error) {
+	if r.snapshot {
+		return snapshotPackageRoots(r.searchPaths(), r.collectRoots)
+	}
+	return r.collectRoots(r.searchPaths())
+}
+
+func (r *Resolver) collectRoots(searchPaths []string) ([]moduleRoot, error) {
 	roots := []moduleRoot{}
 	seenRoots := map[string]bool{}
 	seenManifests := map[string]bool{}
-	for _, base := range r.searchPaths() {
+	for _, base := range searchPaths {
 		if base == "" {
 			base = "."
 		}

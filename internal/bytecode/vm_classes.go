@@ -337,6 +337,26 @@ func (vm *VM) runtimeMethodWrappers(classIndex int64) map[string][]runtime.Funct
 }
 
 func (vm *VM) getField(instruction Instruction, ip int) (int, error) {
+	if n := len(vm.stack); n > 0 && len(instruction.Operands) > 0 && vm.stack[n-1].Kind == runtime.VMKindBoxed {
+		if constants := vm.curMod.Chunk.Constants; uint64(instruction.Operands[0]) < uint64(len(constants)) {
+			if name, ok := constants[instruction.Operands[0]].(runtime.String); ok {
+				switch receiver := vm.stack[n-1].Boxed.(type) {
+				case *runtime.Instance:
+					if receiver.Err == nil {
+						if value, found := receiver.GetField(name.Value); found {
+							vm.cacheFieldShape(receiver.Class, name.Value, true)
+							vm.stack[n-1] = runtime.VMValueFromValue(value)
+							return ip, nil
+						}
+					}
+				case *runtime.Module:
+					if vm.readModuleExport(receiver, name.Value, instruction.Operands[0], ip) {
+						return ip, nil
+					}
+				}
+			}
+		}
+	}
 	name, err := vm.constantString(instruction, "field name must be string")
 	if err != nil {
 		return 0, err
@@ -630,6 +650,9 @@ func (vm *VM) cacheFieldShapeFull(class *runtime.Class, name string, onClass, ha
 }
 
 func (vm *VM) setField(instruction Instruction, ip int) (int, error) {
+	if next, err, handled := vm.setFieldAtSite(instruction, ip); handled {
+		return next, err
+	}
 	name, err := vm.constantString(instruction, "field name must be string")
 	if err != nil {
 		return 0, err
@@ -672,12 +695,14 @@ func (vm *VM) setField(instruction Instruction, ip int) (int, error) {
 	}
 	if vm.fieldLookupValid && vm.fieldLookupClass == instance.Class && vm.fieldLookupName == name && vm.fieldLookupOnClass {
 		vm.writeField(instance, name, value)
+		vm.recordFieldWriteSite(ip, instance, name)
 		vm.push(value)
 		return ip, nil
 	}
 	if instance.HasField(name) {
 		vm.cacheFieldShape(instance.Class, name, true)
 		vm.writeField(instance, name, value)
+		vm.recordFieldWriteSite(ip, instance, name)
 		vm.push(value)
 		return ip, nil
 	}

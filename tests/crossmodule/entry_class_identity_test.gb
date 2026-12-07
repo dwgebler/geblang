@@ -1,0 +1,115 @@
+/**
+ * @title A script's own types keep their identity apart from same-named module types
+ * @summary Signatures in a script that name a type the script declares reject
+ * a same-named type from another module, wherever the declaration sits, and
+ * overload selection matches by declaration rather than by bare name.
+ */
+import test;
+import entry_class_identity_donor as donor;
+
+func takePart(Part p): int {
+    return 1;
+}
+
+func takeMaybe(?Part p): int {
+    return 2;
+}
+
+func takeParts(list<Part> ps): int {
+    return ps.length();
+}
+
+func giveBack(any v): Part {
+    return v;
+}
+
+func takeShape(Shape s): int {
+    return s.area();
+}
+
+func takeTone(Tone t): int {
+    return 3;
+}
+
+func pick(Part p): string {
+    return "part";
+}
+
+func pick(any p): string {
+    return "any";
+}
+
+class Holder {
+    Part slot;
+
+    func take(Part p): int {
+        return 4;
+    }
+}
+
+class Part {}
+
+interface Shape {
+    func area(): int;
+}
+
+class Square implements Shape {
+    func area(): int {
+        return 5;
+    }
+}
+
+enum Tone {
+    Red
+}
+
+func failure(callable f): string {
+    try {
+        f();
+    } catch (TypeError e) {
+        return e.message;
+    }
+    return "ok";
+}
+
+class EntryClassIdentityTest extends test.Test {
+    @test
+    func parametersRejectTheOtherModulesType(): void {
+        any p = donor.part();
+        this.assertEquals("takePart expects Part for parameter 'p', got entry_class_identity_donor.Part", failure(() => takePart(p)));
+        this.assertEquals("takeMaybe expects ?Part for parameter 'p', got entry_class_identity_donor.Part", failure(() => takeMaybe(p)));
+        this.assertEquals("takeParts expects list<Part> for parameter 'ps', got list (element at index 0 is entry_class_identity_donor.Part)", failure(() => takeParts([p])));
+        this.assertEquals("takeShape expects Shape for parameter 's', got Square", failure(() => takeShape(donor.square())));
+        this.assertEquals("takeTone expects Tone for parameter 't', got entry_class_identity_donor.Tone", failure(() => takeTone(donor.tone())));
+    }
+
+    @test
+    func returnsAndMembersRejectTheOtherModulesType(): void {
+        any p = donor.part();
+        this.assertEquals("giveBack expects Part return, got entry_class_identity_donor.Part", failure(() => giveBack(p)));
+        this.assertEquals("Holder.take expects Part for parameter 'p', got entry_class_identity_donor.Part", failure(() => Holder().take(p)));
+        this.assertEquals("cannot assign entry_class_identity_donor.Part to Part field Holder.slot", failure(func(): void {
+            any h = Holder();
+            h.slot = p;
+        }));
+    }
+
+    @test
+    func ownTypesStillMatch(): void {
+        this.assertEquals(1, takePart(Part()));
+        this.assertEquals(2, takeMaybe(null));
+        this.assertEquals(1, takeParts([Part()]));
+        this.assertEquals(5, takeShape(Square()));
+        this.assertEquals(3, takeTone(Tone.Red));
+        this.assertEquals(4, Holder().take(Part()));
+    }
+
+    @test
+    func overloadsSelectByDeclaration(): void {
+        any p = donor.part();
+        any byValue = pick;
+        this.assertEquals("any", pick(p));
+        this.assertEquals("any", byValue(p));
+        this.assertFalse(p instanceof Part);
+    }
+}

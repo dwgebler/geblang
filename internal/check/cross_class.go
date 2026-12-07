@@ -372,7 +372,7 @@ func (g *classGraph) followAliases(scope *moduleScope, name string) (*moduleScop
 		if alias == nil {
 			return scope, name, args, true
 		}
-		if alias.Operator != "" || alias.Nullable {
+		if alias.Operator != "" || alias.Nullable || alias.ListAlias {
 			return nil, "", nil, false
 		}
 		if len(alias.Arguments) > 0 {

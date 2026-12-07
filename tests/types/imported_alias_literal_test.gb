@@ -1,0 +1,171 @@
+/**
+ * @title Literals passed where an imported alias is expected
+ * @summary An imported collection alias accepts a list, dict or set literal
+ * exactly as its expansion does, and checks the elements at runtime.
+ */
+import test;
+import imported_alias_literal_donor;
+import imported_alias_literal_donor as lib;
+import imported_alias_literal_relay_donor as relay;
+from imported_alias_literal_donor import Grid, PartMap;
+
+func grid(lib.Grid g): int {
+    return g.length();
+}
+
+func qualified(imported_alias_literal_donor.Grid g): int {
+    return g.length();
+}
+
+func fromGrid(Grid g): int {
+    return g.length();
+}
+
+func partMap(PartMap m): int {
+    return m.length();
+}
+
+func partSet(lib.PartSet s): int {
+    return s.length();
+}
+
+func rows(lib.Rows r): int {
+    return r.length();
+}
+
+func relayed(relay.Grid2 g): int {
+    return g.length();
+}
+
+func relayedRows(relay.Grids g): int {
+    return g.length();
+}
+
+func maybe(lib.MaybeGrid g): string {
+    return g == null ? "null" : "${g.length()}";
+}
+
+func either(lib.GridOrInt g): string {
+    return "${typeof(g)}";
+}
+
+func defaulted(lib.Grid g = [lib.part()]): int {
+    return g.length();
+}
+
+func many(lib.Grid... gs): int {
+    return gs.length();
+}
+
+func made(): lib.Grid {
+    return [lib.part(), lib.part()];
+}
+
+func madeMap(): PartMap {
+    return {"a": lib.part()};
+}
+
+class Holder {
+    lib.Grid g;
+    ?lib.PartMap m = null;
+
+    func Holder(lib.Grid g) {
+        this.g = g;
+    }
+
+    static func count(lib.Grid g): int {
+        return g.length();
+    }
+
+    func size(lib.Grid g): int {
+        return g.length();
+    }
+}
+
+func failure(callable f): string {
+    try {
+        f();
+    } catch (TypeError e) {
+        return e.message;
+    }
+    return "ok";
+}
+
+class ImportedAliasLiteralTest extends test.Test {
+    @test
+    func functionArgumentsAcceptLiterals(): void {
+        any p = lib.part();
+        this.assertEquals(1, grid([p]));
+        this.assertEquals(2, qualified([p, p]));
+        this.assertEquals(1, fromGrid([p]));
+        this.assertEquals(1, partMap({"a": p}));
+        this.assertEquals(1, partSet({p}));
+        this.assertEquals(2, rows([[p], [p, p]]));
+        this.assertEquals(1, relayed([p]));
+        this.assertEquals(1, relayedRows([[p]]));
+        this.assertEquals("1", maybe([p]));
+        this.assertEquals("null", maybe(null));
+        this.assertEquals("list", either([p]));
+        this.assertEquals("int", either(3));
+    }
+
+    @test
+    func everyCallShapeAcceptsLiterals(): void {
+        any p = lib.part();
+        list<any> spread = [[p]];
+        this.assertEquals(1, defaulted());
+        this.assertEquals(3, defaulted([p, p, p]));
+        this.assertEquals(2, many([p], [p]));
+        this.assertEquals(1, grid(g: [p]));
+        this.assertEquals(1, grid(...spread));
+        Holder h = Holder([p]);
+        this.assertEquals(1, h.g.length());
+        this.assertEquals(2, h.size([p, p]));
+        this.assertEquals(1, Holder.count([p]));
+        this.assertEquals(2, made().length());
+        this.assertEquals(1, madeMap().length());
+    }
+
+    @test
+    func declarationsAndFieldsAcceptLiterals(): void {
+        any p = lib.part();
+        lib.Grid a = [p];
+        Grid b = [p, p];
+        relay.Grid2 c = [p];
+        lib.PartMap d = {"k": p};
+        lib.MaybeGrid e = [p];
+        this.assertEquals(5, a.length() + b.length() + c.length() + d.length());
+        this.assertEquals(1, e.length());
+        Holder h = Holder([]);
+        h.g = [p, p];
+        h.m = {"k": p};
+        this.assertEquals(2, h.g.length());
+        this.assertEquals(1, h.m.length());
+    }
+
+    @test
+    func instanceofMatchesTheExpansion(): void {
+        any parts = [lib.part()];
+        any ints = [1];
+        this.assertTrue(parts instanceof lib.Grid);
+        this.assertTrue(parts instanceof imported_alias_literal_donor.Grid);
+        this.assertTrue(parts instanceof Grid);
+        this.assertTrue(parts instanceof relay.Grid2);
+        this.assertTrue([parts] instanceof lib.Rows);
+        this.assertFalse(ints instanceof lib.Grid);
+        this.assertEquals(1, (parts as lib.Grid).length());
+    }
+
+    @test
+    func wrongElementsStillFailAtRuntime(): void {
+        any one = 1;
+        Holder h = Holder([]);
+        this.assertEquals("grid expects imported_alias_literal_donor.Part[] for parameter 'g', got list (element at index 0 is int)", failure(() => grid([one])));
+        this.assertEquals("partMap expects dict<string, imported_alias_literal_donor.Part> for parameter 'm', got dict (value for key a is int)", failure(() => partMap({"a": one})));
+        this.assertEquals("partSet expects set<imported_alias_literal_donor.Part> for parameter 's', got set (element 1 is int)", failure(() => partSet({one})));
+        this.assertEquals("rows expects list<imported_alias_literal_donor.Part[]> for parameter 'r', got list (element at index 0 is list)", failure(() => rows([[one]])));
+        this.assertEquals("relayed expects imported_alias_literal_donor.Part[] for parameter 'g', got list (element at index 0 is int)", failure(() => relayed([one])));
+        this.assertEquals("Holder expects imported_alias_literal_donor.Part[] for parameter 'g', got list (element at index 0 is int)", failure(() => Holder([one])));
+        this.assertEquals("cannot assign list to imported_alias_literal_donor.Part[] field Holder.g (element at index 0 is int)", failure(() => h.g = [one]));
+    }
+}

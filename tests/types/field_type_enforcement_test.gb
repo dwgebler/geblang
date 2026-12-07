@@ -403,7 +403,7 @@ class FieldTypeEnforcementTest extends test.Test {
         let palette = Palette();
         any wrong = other.Shade.Dark;
         this.expectTypeError(func(): void { palette.shade = wrong; },
-            "cannot assign Shade to donor.Shade field Palette.shade");
+            "cannot assign field_type_other_donor.Shade to donor.Shade field Palette.shade");
     }
 
     @test

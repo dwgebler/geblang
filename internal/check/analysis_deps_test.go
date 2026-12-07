@@ -7,6 +7,7 @@ import (
 	"sort"
 	"strings"
 	"testing"
+	"time"
 
 	"geblang/internal/lexer"
 	"geblang/internal/modules"
@@ -52,5 +53,44 @@ func TestAnalysisDependenciesCoverTransitiveImports(t *testing.T) {
 	}
 	if strings.Join(got, "\n") != strings.Join(want, "\n") {
 		t.Fatalf("dependencies:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+}
+
+func TestAnalysisDependenciesFollowAnEditedImportOnASharedCache(t *testing.T) {
+	dir := t.TempDir()
+	stamp := time.Now()
+	write := func(name, source string) {
+		t.Helper()
+		path := filepath.Join(dir, name)
+		if err := os.WriteFile(path, []byte(source), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		stamp = stamp.Add(2 * time.Second)
+		if err := os.Chtimes(path, stamp, stamp); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("a.gb", "module a;\nimport b;\n")
+	write("b.gb", "module b;\n")
+	write("c.gb", "module c;\n")
+	program := parser.New(lexer.New("import a;\n")).ParseProgram()
+	resolver := modules.NewResolver([]string{dir})
+	cache := NewModuleCache()
+	modulesOf := func() string {
+		var names []string
+		for _, d := range AnalysisDependencies(program, resolver, cache) {
+			names = append(names, d.Module)
+		}
+		sort.Strings(names)
+		return strings.Join(names, ",")
+	}
+	for i := 0; i < 2; i++ {
+		if got := modulesOf(); got != "a,b" {
+			t.Fatalf("pass %d: %s", i, got)
+		}
+	}
+	write("a.gb", "module a;\nimport c;\n# edited\n")
+	if got := modulesOf(); got != "a,c" {
+		t.Fatalf("after editing a's imports: %s", got)
 	}
 }

@@ -20,8 +20,7 @@ func markedMainSource(source []byte) []byte {
 	return append(source[:len(source):len(source)], "\n/*__geb_automain__*/\n"...)
 }
 
-// appendMainInvocation wraps a call to an exported top-level `main` in an
-// init block so a module-style entry runs directly as well as building.
+// appendMainInvocation calls an exported top-level `main` from a final init block, after all other top-level code, so a module-style entry runs directly as well as building.
 func appendMainInvocation(program *ast.Program) bool {
 	main := exportedMain(program)
 	if main == nil {
@@ -55,15 +54,12 @@ func appendMainInvocation(program *ast.Program) bool {
 		program.Statements = append(program.Statements[:at], append(imp, program.Statements[at:]...)...)
 	}
 
-	if init := existingInit(program); init != nil {
-		init.Body.Statements = append(init.Body.Statements, bodyStmts...)
-	} else {
-		initStmts := parseStatements(onLine(main.Token.Line, "init { "+body+" }"))
-		if initStmts == nil {
-			return false
-		}
-		program.Statements = append(program.Statements, initStmts...)
+	initStmts := parseStatements(onLine(main.Token.Line, "init { "+body+" }"))
+	if len(initStmts) != 1 {
+		return false
 	}
+	initStmts[0].(*ast.InitStatement).AutoMain = true
+	program.Statements = append(program.Statements, initStmts...)
 	return true
 }
 
@@ -92,15 +88,6 @@ func exportedMain(program *ast.Program) *ast.FunctionStatement {
 		}
 		if fn, ok := export.Statement.(*ast.FunctionStatement); ok && fn.Name != nil && fn.Name.Value == "main" {
 			return fn
-		}
-	}
-	return nil
-}
-
-func existingInit(program *ast.Program) *ast.InitStatement {
-	for _, st := range program.Statements {
-		if init, ok := st.(*ast.InitStatement); ok {
-			return init
 		}
 	}
 	return nil

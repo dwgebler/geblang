@@ -1,0 +1,47 @@
+/**
+ * @title Nested array types keep every level across modules
+ * @summary An imported `T[][]` alias, parameter or result is `list<list<T>>`,
+ * and its element type keeps the declaring module's identity.
+ */
+import test;
+import array_suffix_donor as donor;
+
+class Part {}
+
+func mine(Part[][] g): int {
+    return g.length();
+}
+
+func theirs(donor.Grid g): int {
+    return g.length();
+}
+
+func failure(callable f): string {
+    try {
+        f();
+    } catch (TypeError e) {
+        return e.message;
+    }
+    return "ok";
+}
+
+class ArraySuffixCrossModuleTest extends test.Test {
+    @test
+    func importedNestedTypesAcceptTheirOwnElements(): void {
+        any grid = [[donor.part()]];
+        this.assertEquals(1, donor.count(grid));
+        this.assertEquals(1, theirs(grid));
+        this.assertEquals(2, donor.grid().length());
+        this.assertEquals(1, (grid as donor.Part[][]).length());
+    }
+
+    @test
+    func nestedElementsKeepModuleIdentity(): void {
+        any grid = [[donor.part()]];
+        any local = [[Part()]];
+        this.assertEquals("cannot cast list to list<list<Part>>: [0][0] is array_suffix_donor.Part, not Part", failure(() => grid as Part[][]));
+        this.assertEquals("mine expects Part[][] for parameter 'g', got list (element at index 0 is list)", failure(() => mine(grid)));
+        this.assertEquals("count expects array_suffix_donor.Part[][] for parameter 'g', got list (element at index 0 is list)", failure(() => donor.count(local)));
+        this.assertEquals(1, mine(local));
+    }
+}

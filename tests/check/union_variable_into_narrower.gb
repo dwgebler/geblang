@@ -1,0 +1,10 @@
+import io;
+
+type IntOrStr = int | string;
+
+func narrow(IntOrStr value): int {
+    int result = value;
+    return result;
+}
+
+io.println(narrow(1));

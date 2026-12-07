@@ -185,7 +185,9 @@ func (vm *VM) runLeasedFunction(function *FunctionInfo, caller *VM, base, from i
 	oldHandlerBaseline, oldDeferBaseline, oldSuppress := vm.runHandlerBaseline, vm.runDeferBaseline, vm.runSuppressCleanup
 	entryHandlers, entryDefers := len(vm.exceptionHandlers), len(vm.defers)
 	vm.runHandlerBaseline, vm.runDeferBaseline, vm.runSuppressCleanup = entryHandlers, entryDefers, true
+	oldDepthBase := vm.adoptCallDepth(caller)
 	defer func() {
+		vm.restoreCallDepth(oldDepthBase)
 		vm.runEntryIP, vm.runInlineExitDepth, vm.traceFrameBaseline = oldEntryIP, oldExitDepth, oldTraceBaseline
 		vm.restoreTraceHost(oldTraceHost, oldTraceHostLine, oldTraceHostOwned)
 		vm.runHandlerBaseline, vm.runDeferBaseline, vm.runSuppressCleanup = oldHandlerBaseline, oldDeferBaseline, oldSuppress
@@ -197,7 +199,6 @@ func (vm *VM) runLeasedFunction(function *FunctionInfo, caller *VM, base, from i
 			vm.defers = vm.defers[:entryDefers]
 		}
 	}()
-	defer vm.adoptCallDepth(caller)()
 	nextIP, err := vm.enterFunctionVMValue(Instruction{}, 0, function, caller.stack[from:], nil, false)
 	caller.truncateStackRange(base)
 	if err != nil {

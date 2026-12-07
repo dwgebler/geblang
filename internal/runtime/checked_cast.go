@@ -94,22 +94,20 @@ func castHasQualifiedType(typ *ast.TypeRef) bool {
 	return false
 }
 
-// CastMismatchDetail explains why a checked collection cast failed, naming
-// the first offending part by its path: `: key 0 is int, not string`,
-// `: ["stats"][2] is string, not int` or `: member 1.5 is decimal, not int`.
-// It returns "" when no element is to blame (the container itself has the
-// wrong type). Call it only after MatchesCheckedCast reported false: it walks
-// the value again and is never on a successful cast's path.
-func CastMismatchDetail(value Value, typ *ast.TypeRef, match func(Value, *ast.TypeRef) bool) string {
+// CastFailureMessage names a rejected cast's first offending part; qualify module-qualifies names both sides share but declare apart.
+func CastFailureMessage(value Value, declared string, typ *ast.TypeRef, match func(Value, *ast.TypeRef) bool, qualify func(declared string, value Value, got ...string) (string, []string)) string {
+	declared, got := qualify(declared, value, value.TypeName())
+	message := "cannot cast " + got[0] + " to " + declared
 	m, ok := findCastMismatch(value, typ, match, "")
 	if !ok {
-		return ""
+		return message
 	}
 	subject := m.path
 	if m.role != "" {
 		subject = strings.TrimSpace(m.path + " " + m.role + " " + castShowValue(m.actual))
 	}
-	return fmt.Sprintf(": %s is %s, not %s", subject, m.actual.TypeName(), m.want)
+	want, actual := qualify(m.want, m.actual, m.actual.TypeName())
+	return fmt.Sprintf("%s: %s is %s, not %s", message, subject, actual[0], want)
 }
 
 type castMismatch struct {

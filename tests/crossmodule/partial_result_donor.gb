@@ -1,0 +1,4 @@
+module partial_result_donor;
+
+export func maybe(int a = 0): ?int { return null; }
+export func either(int a = 0): int|string { return "d"; }

@@ -1,0 +1,55 @@
+/**
+ * @title Callbacks keep their caller's frames across modules
+ * @summary A bound method passed to a higher-order method inside an imported
+ * module, or passed into an imported function, lists every caller frame in
+ * both modules at the call lines.
+ */
+import test;
+import callback_caller_line_donor as donor;
+
+func fail(): void {
+    any z = 0;
+    let q = 1 / z;
+}
+
+class Local {
+    list<list<string>> seen = [];
+    func trace(int x): int { try { fail(); } catch (Error e) { this.seen.push(donor.names(e)); } return x; }
+}
+
+class LocalRemote extends donor.Remote {}
+
+func selfMapIn(donor.Remote r): void {
+    r.selfMap();
+}
+
+class CallbackCallerLineCrossModuleTest extends test.Test {
+    @test
+    func importedMethodMapsItsOwnBoundMethod(): void {
+        let r = donor.Remote();
+        r.selfMap();
+        selfMapIn(r);
+        let lr = LocalRemote();
+        lr.selfMap();
+        this.assertEquals(["fail:10", "Remote.trace:15", "Remote.selfMap:17", "CallbackCallerLineCrossModuleTest.importedMethodMapsItsOwnBoundMethod:30"], r.seen[0].slice(0, 4));
+        this.assertEquals(["fail:10", "Remote.trace:15", "Remote.selfMap:17", "selfMapIn:23", "CallbackCallerLineCrossModuleTest.importedMethodMapsItsOwnBoundMethod:31"], r.seen[1].slice(0, 5));
+        this.assertEquals(["fail:10", "Remote.trace:15", "Remote.selfMap:17", "CallbackCallerLineCrossModuleTest.importedMethodMapsItsOwnBoundMethod:33"], lr.seen[0].slice(0, 4));
+    }
+
+    @test
+    func boundMethodsPassedAcrossModules(): void {
+        let l = Local();
+        let r = donor.Remote();
+        donor.apply([1], l.trace);
+        donor.apply([1], r.trace);
+        this.assertEquals(["fail:12", "Local.trace:17", "apply:22", "CallbackCallerLineCrossModuleTest.boundMethodsPassedAcrossModules:43"], l.seen[0].slice(0, 4));
+        this.assertEquals(["fail:10", "Remote.trace:15", "apply:22", "CallbackCallerLineCrossModuleTest.boundMethodsPassedAcrossModules:44"], r.seen[0].slice(0, 4));
+    }
+
+    @test
+    func escapingErrorKeepsCallersOnce(): void {
+        try { donor.Remote().selfMapBoom(); } catch (Error e) {
+            this.assertEquals(["fail:10", "Remote.boom:16", "Remote.selfMapBoom:18", "CallbackCallerLineCrossModuleTest.escapingErrorKeepsCallersOnce:51"], donor.names(e).slice(0, 4));
+        }
+    }
+}

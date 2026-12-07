@@ -1,0 +1,151 @@
+/**
+ * @title Typed results of static and exact-receiver calls
+ * @summary A call result assigned to a typed variable is checked unless its
+ * type is proven: wrong returns, overrides with a different return, rebound
+ * receivers, interface, any and generic receivers all keep their errors.
+ */
+import test;
+
+class Ops {
+    static func next(int x): int { return x + 1; }
+    static func leak(any v): int { return v; }
+    static func pick(int x): int { return x; }
+    static func pick(string s): int { return s.length(); }
+}
+
+class Box {
+    int v;
+    func Box(int v) { this.v = v; }
+    func get(): int { return this.v; }
+    func leak(any v): int { return v; }
+}
+
+class SubBox extends Box {
+    func SubBox(int v) { parent(v); }
+    func get(): string { return "sub"; }
+}
+
+class Leaf extends Box {
+    func Leaf() { parent(4); }
+}
+
+class Narrow { func get(): any { return 5; } }
+class NarrowSub extends Narrow { func get(): int { return 6; } }
+
+interface Getter { func get(): int; }
+class Impl implements Getter { func get(): int { return 7; } }
+
+class Holder<T> {
+    any v;
+    func Holder(any v) { this.v = v; }
+    func get(): T { return this.v; }
+}
+
+let shared = Box(3);
+let rebound = Box(1);
+rebound = SubBox(2);
+
+func viaParam(Box b): int {
+    int t = 0;
+    t = b.get();
+    return t;
+}
+
+func viaInterface(Getter g): int {
+    int t = 0;
+    t = g.get();
+    return t;
+}
+
+class ProvenResultChecksTest extends test.Test {
+    @test
+    func provenResultsKeepValues(): void {
+        int t = 0;
+        t = t + Ops.next(1);
+        t = t + Ops.pick("abc");
+        t = t + shared.get();
+        let leaf = Leaf();
+        t = t + leaf.get();
+        let n = NarrowSub();
+        t = t + n.get();
+        this.assertEquals(18, t);
+    }
+
+    @test
+    func wrongReturnsStillRaise(): void {
+        int t = 0;
+        let b = Box(1);
+        try {
+            t = Ops.leak("x");
+            this.fail("expected TypeError");
+        } catch (TypeError e) {
+            this.assertEquals("Ops.leak expects int return, got string", e.message);
+        }
+        try {
+            t = b.leak("x");
+            this.fail("expected TypeError");
+        } catch (TypeError e) {
+            this.assertEquals("Box.leak expects int return, got string", e.message);
+        }
+        try {
+            let h = Holder<int>("x");
+            t = h.get();
+            this.fail("expected TypeError");
+        } catch (TypeError e) {
+            this.assertEquals("Holder.get expects int return, got string", e.message);
+        }
+    }
+
+    @test
+    func unprovenReceiversKeepTheCheck(): void {
+        int t = 0;
+        let s = SubBox(1);
+        Box typed = SubBox(2);
+        any a = SubBox(3);
+        let c = Box(1);
+        let swap = func(): void { c = SubBox(2); };
+        swap();
+        list<callable> bodies = [
+            func(): void { t = rebound.get(); },
+            func(): void { t = s.get(); },
+            func(): void { t = typed.get(); },
+            func(): void { t = a.get(); },
+            func(): void { t = c.get(); },
+            func(): void { t = viaParam(SubBox(5)); },
+        ];
+        for (body in bodies) {
+            try {
+                body();
+                this.fail("expected TypeError");
+            } catch (TypeError e) {
+                this.assertEquals("type error: cannot assign string to int", e.message);
+            }
+        }
+        this.assertEquals(7, viaInterface(Impl()));
+        let wide = Narrow();
+        t = wide.get();
+        this.assertEquals(5, t);
+    }
+
+    @test
+    func collectionCastsKeepTheirTag(): void {
+        any raw = {"id": 1, "name": "x"};
+        dict<string, any> d = raw as dict<string, any>;
+        d["k"] = 5;
+        this.assertEquals(3, d.length());
+        dict<string, int> di = {"a": 1} as dict<string, int>;
+        try {
+            any sv = "s";
+            di["k"] = sv;
+            this.fail("expected TypeError");
+        } catch (TypeError e) {
+            this.assertEquals("cannot assign string to dict<string, int>", e.message);
+        }
+        try {
+            di = raw as dict<string, int>;
+            this.fail("expected TypeError");
+        } catch (TypeError e) {
+            this.assertEquals("cannot cast dict to dict<string, int>: [\"name\"] is string, not int", e.message);
+        }
+    }
+}

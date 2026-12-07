@@ -718,7 +718,11 @@ comparison) rather than `typeof` to distinguish them.
 A `TypeError` that rejects a value whose class or enum shares its name with the
 declared type names both with their modules, so the two sides never read the
 same: `collect expects set<a.Role> return, got set<b.Role>`. This applies to
-returns, yields, parameters, field writes and typed variables.
+returns, yields, parameters, field writes, typed variables and casts, including
+the element a collection cast blames:
+`cannot cast list to list<Part>: [0] is lib.Part, not Part`. Types declared in
+the program being run read without a module; under `geblang -m app` the entry
+module is imported, so its types read `app.Part`.
 
 `v instanceof any` is true for every value, including `null`. A nullable
 target `?T` is true when `v` is `null` or when `v instanceof T` is true, for
@@ -758,6 +762,8 @@ integers; `list<?int>` permits null elements instead. `T[]` is the same type
 as `list<T>` everywhere a type is written, including `instanceof` and explicit
 type arguments: `isType<int[]>([1, 2])` and `[1] instanceof int[]` are true.
 The element keeps its own type arguments, so `Box<int>[]` is `list<Box<int>>`.
+Each `[]` adds a level: `int[][]` is `list<list<int>>`, `int[][][]` is
+`list<list<list<int>>>`, and `?int[][]` is a nullable list of `int[]`.
 
 Class identity includes its declaring module. Import aliases and re-exported
 classes retain that identity; an unrelated class with the same name does not

@@ -190,6 +190,7 @@ func (c *Compiler) compileStatement(stmt ast.Statement) error {
 			c.globalTypes[stmt.Name.Value] = declType
 			c.globalDeclared[stmt.Name.Value] = declRef
 			c.globalChecked[stmt.Name.Value] = checked
+			c.globalExact[stmt.Name.Value] = c.letExactClass(stmt)
 			c.markGlobalInitialized(stmt.Name.Value)
 			if inferred && !c.letTypeStable(stmt, declType) {
 				c.globalTypes[stmt.Name.Value] = ""
@@ -200,6 +201,9 @@ func (c *Compiler) compileStatement(stmt ast.Statement) error {
 		c.emitLocalDeclaration(stmt.Name.Value, declType, declRef, stmt.Token.Line, stmt.Token.Column)
 		if checked {
 			c.markLocalChecked(stmt.Name.Value)
+		}
+		if exact := c.letExactClass(stmt); exact != "" {
+			c.markLocalExact(stmt.Name.Value, exact)
 		}
 		if inferred && !c.letTypeStable(stmt, declType) {
 			c.clearLocalType(stmt.Name.Value)
@@ -649,7 +653,7 @@ func (c *Compiler) compileForInStatement(stmt *ast.ForStatement) error {
 		c.emitAt(OpDefineLocal, stmt.Token.Line, stmt.Token.Column, slot)
 		targetSlots = append(targetSlots, slot)
 	}
-	elementProven := len(names) == 1 && loopRef != nil && c.provenLoopElementType(stmt.Iterable) != "" && c.staticTypeAssignable(c.bytecodeTypeNameForParam(loopRef, nil), c.provenLoopElementType(stmt.Iterable))
+	elementProven := len(names) == 1 && loopRef != nil && c.provenLoopElementType(stmt.Iterable) != "" && c.staticTypeProven(c.bytecodeTypeNameForParam(loopRef, nil), c.provenLoopElementType(stmt.Iterable))
 
 	loopStart := len(c.chunk.Instructions)
 	nextJump := c.emitJump(OpIterNext, stmt.Token.Line, stmt.Token.Column)

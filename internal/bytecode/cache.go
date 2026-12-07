@@ -8,12 +8,17 @@ import (
 )
 
 func CachePath(cacheDir string, sourcePath string, source []byte, compiler string) string {
-	return cachePathForVersion(cacheDir, sourcePath, source, compiler, Version)
+	return cachePathForVersion(cacheDir, sourcePath, SourceHash(source), compiler, Version)
 }
 
-func cachePathForVersion(cacheDir string, sourcePath string, source []byte, compiler string, chunkVersion uint16) string {
+// CachePathForHash is CachePath for a source whose SourceHash the caller already holds.
+func CachePathForHash(cacheDir string, sourcePath string, sourceHash [32]byte, compiler string) string {
+	return cachePathForVersion(cacheDir, sourcePath, sourceHash, compiler, Version)
+}
+
+func cachePathForVersion(cacheDir string, sourcePath string, sourceHash [32]byte, compiler string, chunkVersion uint16) string {
 	key := []byte(compiler + "\x00" + strconv.FormatUint(uint64(chunkVersion), 10) + "\x00" + sourcePath + "\x00")
-	hash := SourceHash(append(key, source...))
+	hash := SourceHash(append(key, sourceHash[:]...))
 	return filepath.Join(cacheDir, hex.EncodeToString(hash[:])+".gbc")
 }
 

@@ -2896,6 +2896,10 @@ func (c *Compiler) compileAssignmentExpression(expr *ast.AssignmentExpression) e
 			c.emitAt(OpSetField, expr.Token.Line, expr.Token.Column, nameIndex, setFieldIntLiteral)
 			return nil
 		}
+		if proven := c.provenThisFieldWrite(left, expr.Value); proven != 0 {
+			c.emitAt(OpSetField, expr.Token.Line, expr.Token.Column, nameIndex, proven)
+			return nil
+		}
 		c.emitAt(OpSetField, expr.Token.Line, expr.Token.Column, nameIndex)
 		return nil
 	case *ast.ListLiteral:
@@ -3393,10 +3397,7 @@ func (c *Compiler) staticTypeAssignable(target string, actual string) bool {
 	if target == "" || target == "any" || actual == "" {
 		return true
 	}
-	if c.typeAliasLookup != nil {
-		target = typealias.ExpandString(target, c.typeAliasLookup)
-		actual = typealias.ExpandString(actual, c.typeAliasLookup)
-	}
+	target, actual = c.expandStaticAliases(target), c.expandStaticAliases(actual)
 	// An `any` actual is statically opaque; runtime validation owns it.
 	if strings.TrimPrefix(actual, "?") == "any" {
 		return true

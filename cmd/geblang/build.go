@@ -634,9 +634,9 @@ func runBundledWithArgs(b *bundle.Bundle, args []string) int {
 	tempDir, private, err := extractBundleDir(tempRoot, bundleDirPrefix+b.Hash(), func(dir string) error {
 		return b.ExtractToSeeding(dir, func(stage, sp string, src, gbc []byte, entry bool) {
 			cacheDir := bytecodeCacheDirIn(filepath.Join(stage, cacheDirName))
-			cachePath := moduleCachePath(cacheDir, sp, src)
+			cachePath := moduleCachePath(cacheDir, sp, bytecode.SourceHash(src))
 			if entry {
-				cachePath = entryCachePath(cacheDir, sp, markedMainSource(src))
+				cachePath = entryCachePath(cacheDir, sp, bytecode.SourceHash(markedMainSource(src)))
 			}
 			_ = os.MkdirAll(filepath.Dir(cachePath), 0o755)
 			_ = os.WriteFile(cachePath, rebasedBundleChunk(gbc, dir), 0o644)
