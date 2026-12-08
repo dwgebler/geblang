@@ -1,5 +1,20 @@
 # Release Notes
 
+## 1.49.1
+
+### Fixed
+
+- A private in-memory SQLite database (`:memory:`, `file::memory:`,
+  `mode=memory`, `sqlite::memory:`) no longer loses its tables when
+  `maxIdleConns: 0`, `connMaxLifetimeMs` or `connMaxIdleTimeMs` is set, or when
+  `configure()` raises `maxOpenConns`. Its pool keeps its single connection
+  open and ignores those options.
+- In-memory and temporary SQLite databases, private or shared-cache, now honour
+  the `foreignKeys`, `txLock`, `cacheSizeKb` and `tempStoreMemory` options on
+  every connection. They were silently dropped for private in-memory
+  databases. `wal`, `synchronous`, `mmapSizeMb` and `busyTimeoutMs` do not
+  apply to these databases and are ignored.
+
 ## 1.49.0
 
 ### Added

@@ -422,7 +422,7 @@ chapter covers the full surface.
 
 ## Status
 
-Geblang is at version 1.49.0 and under active development, with
+Geblang is at version 1.49.1 and under active development, with
 regular minor releases since 1.0 (see the release notes chapter for
 the full history). The bytecode VM is the default execution path,
 including for `geblang test`; the tree-walking evaluator is a

@@ -43,22 +43,28 @@ func (e *Evaluator) dbOpen(call *ast.CallExpression, args []runtime.Value) (runt
 		_ = db.Close()
 		return nil, dburl.ScrubError(err, dsn)
 	}
-	if err := dbApplyPoolOptions(call, db, args); err != nil {
+	pinned := driverName == "sqlite" && dburl.SQLiteIsPerConnection(dsn)
+	if err := dbApplyPoolOptions(call, db, args, pinned); err != nil {
 		_ = db.Close()
 		return nil, err
-	}
-	// A private in-memory sqlite db is distinct per connection, so a pool of
-	// more than one would see separate empty databases. Pin to a single
-	// connection so concurrent access shares one db.
-	if driverName == "sqlite" && dburl.SQLiteIsPrivateMemory(dsn) {
-		db.SetMaxOpenConns(1)
 	}
 	e.dbMu.Lock()
 	defer e.dbMu.Unlock()
 	hid := e.newHandleIDFor(e.callOwner(call))
 	ensureMap(&e.dbs)[hid] = db
 	ensureMap(&e.dbDrivers)[hid] = driverName
+	if pinned {
+		ensureMap(&e.dbPinned)[hid] = true
+	}
 	return runtime.NewInt64(hid), nil
+}
+
+// dbPinSingleConnection keeps a per-connection sqlite database alive: closing its only connection would discard the data.
+func dbPinSingleConnection(db *sql.DB) {
+	db.SetMaxOpenConns(1)
+	db.SetMaxIdleConns(1)
+	db.SetConnMaxLifetime(0)
+	db.SetConnMaxIdleTime(0)
 }
 
 // dbPing retries a busy first sqlite open: the WAL switch needs a lock that busy_timeout does not wait for.
@@ -526,7 +532,7 @@ func (e *Evaluator) dbStmtClose(call *ast.CallExpression, args []runtime.Value) 
 // silently ignored maxOpenConns and churned connections at Go's
 // 2-idle default). Bare connections default to 8 idle conns; setting
 // maxOpenConns without maxIdleConns aligns idle to open.
-func dbApplyPoolOptions(call *ast.CallExpression, db *sql.DB, args []runtime.Value) error {
+func dbApplyPoolOptions(call *ast.CallExpression, db *sql.DB, args []runtime.Value, pinned bool) error {
 	var options runtime.Dict
 	hasOptions := false
 	if len(args) == 1 {
@@ -557,17 +563,23 @@ func dbApplyPoolOptions(call *ast.CallExpression, db *sql.DB, args []runtime.Val
 			if err != nil {
 				return err
 			}
-			db.SetConnMaxLifetime(time.Duration(n) * time.Millisecond)
+			if !pinned {
+				db.SetConnMaxLifetime(time.Duration(n) * time.Millisecond)
+			}
 		}
 		if value, ok := dictField(options, "connMaxIdleTimeMs"); ok {
 			n, err := intOption(call, value, "connMaxIdleTimeMs")
 			if err != nil {
 				return err
 			}
-			db.SetConnMaxIdleTime(time.Duration(n) * time.Millisecond)
+			if !pinned {
+				db.SetConnMaxIdleTime(time.Duration(n) * time.Millisecond)
+			}
 		}
 	}
 	switch {
+	case pinned:
+		dbPinSingleConnection(db)
 	case hasMaxOpen && hasMaxIdle:
 		db.SetMaxOpenConns(maxOpen)
 		db.SetMaxIdleConns(maxIdle)
@@ -590,6 +602,11 @@ func (e *Evaluator) dbConfigure(call *ast.CallExpression, args []runtime.Value) 
 	if err != nil {
 		return nil, err
 	}
+	handle, err := dbHandleID(args[0])
+	if err != nil {
+		return nil, err
+	}
+	pinned := e.dbIsPinned(handle)
 	options, ok := args[1].(runtime.Dict)
 	if !ok {
 		return nil, fmt.Errorf("%s options must be dict", call.Callee.String())
@@ -599,30 +616,44 @@ func (e *Evaluator) dbConfigure(call *ast.CallExpression, args []runtime.Value) 
 		if err != nil {
 			return nil, err
 		}
-		db.SetMaxOpenConns(n)
+		if !pinned {
+			db.SetMaxOpenConns(n)
+		}
 	}
 	if value, ok := dictField(options, "maxIdleConns"); ok {
 		n, err := intOption(call, value, "maxIdleConns")
 		if err != nil {
 			return nil, err
 		}
-		db.SetMaxIdleConns(n)
+		if !pinned {
+			db.SetMaxIdleConns(n)
+		}
 	}
 	if value, ok := dictField(options, "connMaxLifetimeMs"); ok {
 		n, err := intOption(call, value, "connMaxLifetimeMs")
 		if err != nil {
 			return nil, err
 		}
-		db.SetConnMaxLifetime(time.Duration(n) * time.Millisecond)
+		if !pinned {
+			db.SetConnMaxLifetime(time.Duration(n) * time.Millisecond)
+		}
 	}
 	if value, ok := dictField(options, "connMaxIdleTimeMs"); ok {
 		n, err := intOption(call, value, "connMaxIdleTimeMs")
 		if err != nil {
 			return nil, err
 		}
-		db.SetConnMaxIdleTime(time.Duration(n) * time.Millisecond)
+		if !pinned {
+			db.SetConnMaxIdleTime(time.Duration(n) * time.Millisecond)
+		}
 	}
 	return runtime.Null{}, nil
+}
+
+func (e *Evaluator) dbIsPinned(handle int64) bool {
+	e.dbMu.Lock()
+	defer e.dbMu.Unlock()
+	return e.dbPinned[handle]
 }
 
 func (e *Evaluator) dbOptimize(call *ast.CallExpression, args []runtime.Value) (runtime.Value, error) {
@@ -904,6 +935,7 @@ func (e *Evaluator) dbClose(call *ast.CallExpression, args []runtime.Value) (run
 		delete(e.dbs, handle)
 		e.releaseHandle(handle)
 		delete(e.dbDrivers, handle)
+		delete(e.dbPinned, handle)
 	}
 	e.dbMu.Unlock()
 	if !ok {

@@ -1,0 +1,177 @@
+/**
+ * @title Private in-memory SQLite keeps its single connection
+ * @summary A private in-memory or temporary SQLite database lives only as long
+ * as its one connection, so its pool ignores maxIdleConns, maxOpenConns,
+ * connMaxLifetimeMs and connMaxIdleTimeMs, at open time and in configure().
+ * Shared-cache in-memory and file databases keep the options.
+ */
+import test;
+import db;
+import time;
+import path;
+import io;
+import async.tasks as task;
+
+func survives(any conn): int {
+    conn.exec("create table t (x int)");
+    conn.exec("insert into t values (1)");
+    time.sleep(20);
+    let n = conn.queryOne("select count(*) as n from t")["n"] as int;
+    conn.close();
+    return n;
+}
+
+class DbPrivateMemoryPoolTest extends test.Test {
+    @test
+    func eachPoolOptionIsIgnoredAtOpen(): void {
+        let options = [
+            {"maxIdleConns": 0},
+            {"connMaxLifetimeMs": 1},
+            {"connMaxIdleTimeMs": 1},
+            {"maxOpenConns": 4},
+            {"maxOpenConns": 4, "maxIdleConns": 0, "connMaxLifetimeMs": 1, "connMaxIdleTimeMs": 1},
+        ];
+        for (opts in options) {
+            let spec = {"driver": "sqlite", "dsn": ":memory:"};
+            for (key in opts.keys()) {
+                spec[key] = opts[key];
+            }
+            this.assertEquals("${opts}: 1", "${opts}: ${survives(db.Connection(spec))}");
+            this.assertEquals("${opts}: 1", "${opts}: ${survives(db.connect(spec))}");
+        }
+    }
+
+    @test
+    func everyOpenFormIsPinned(): void {
+        this.assertEquals(1, survives(db.connect("sqlite::memory:?maxIdleConns=0")));
+        this.assertEquals(1, survives(db.connect("sqlite://:memory:?connMaxLifetimeMs=1")));
+        this.assertEquals(1, survives(db.Connection("sqlite::memory:?connMaxIdleTimeMs=1")));
+        this.assertEquals(1, survives(db.Connection({"url": "sqlite::memory:", "maxIdleConns": 0})));
+        this.assertEquals(
+            1,
+            survives(db.Connection({"driver": "sqlite", "memory": true, "maxIdleConns": 0}))
+        );
+        this.assertEquals(
+            1,
+            survives(
+                db.Connection({"driver": "sqlite", "path": ":memory:", "connMaxLifetimeMs": 1})
+            )
+        );
+        this.assertEquals(1, survives(db.Connection("sqlite", ":memory:")));
+        this.assertEquals(1, survives(db.connect("sqlite", ":memory:")));
+    }
+
+    @test
+    func everyPrivateSpellingIsPinned(): void {
+        let spellings = [
+            ":memory:",
+            "file::memory:",
+            "file::memory:?cache=private",
+            "file:memdb_a?mode=memory",
+            "memdb_b?mode=memory",
+            "file:memdb_c?mode=memory&cache=private",
+            "",
+        ];
+        for (dsn in spellings) {
+            let conn = db.Connection({
+                "driver": "sqlite",
+                "dsn": dsn,
+                "maxOpenConns": 4,
+                "maxIdleConns": 0,
+            });
+            this.assertEquals("${dsn}: 1", "${dsn}: ${conn.stats()["maxOpenConnections"]}");
+            this.assertEquals("${dsn}: 1", "${dsn}: ${survives(conn)}");
+        }
+        for (name in ["memdb_a", "memdb_b", "memdb_c"]) {
+            this.assertEquals("${name}: false", "${name}: ${io.exists(name)}");
+        }
+    }
+
+    @test
+    func configureCannotUnpin(): void {
+        let existing = db.Connection("sqlite", ":memory:");
+        existing.exec("create table kept (x int)");
+        existing.configure({"maxIdleConns": 0, "connMaxLifetimeMs": 1});
+        time.sleep(20);
+        this.assertEquals(0, existing.queryOne("select count(*) as n from kept")["n"]);
+        existing.close();
+        let conn = db.Connection("sqlite", ":memory:");
+        conn.configure({
+            "maxOpenConns": 4,
+            "maxIdleConns": 0,
+            "connMaxLifetimeMs": 1,
+            "connMaxIdleTimeMs": 1,
+        });
+        this.assertEquals(1, conn.stats()["maxOpenConnections"]);
+        this.assertEquals(1, survives(conn));
+        let handle = db.open("sqlite", ":memory:");
+        db.exec(handle, "create table t (x int)");
+        db.configure(handle, {"maxOpenConns": 4, "maxIdleConns": 0});
+        this.assertEquals(1, db.stats(handle)["maxOpenConnections"]);
+        time.sleep(20);
+        this.assertEquals("${[{"n": 0}]}", "${db.query(handle, "select count(*) as n from t")}");
+        db.close(handle);
+    }
+
+    @test
+    func sharedAndFileDatabasesKeepPoolOptions(): void {
+        for (dsn in ["file::memory:?cache=shared", "file:memdb_shared?mode=memory&cache=shared"]) {
+            let conn = db.Connection({"driver": "sqlite", "dsn": dsn, "maxOpenConns": 4});
+            this.assertEquals("${dsn}: 4", "${dsn}: ${conn.stats()["maxOpenConnections"]}");
+            conn.close();
+        }
+        string dir = io.tempDir("geb-memdb-pool-");
+        defer io.remove(dir);
+        let file = path.join(dir, "app.db");
+        let conn = db.Connection({
+            "driver": "sqlite",
+            "dsn": file,
+            "maxOpenConns": 4,
+            "maxIdleConns": 0,
+        });
+        this.assertEquals(4, conn.stats()["maxOpenConnections"]);
+        this.assertEquals(1, survives(conn));
+        conn = db.Connection("sqlite", file);
+        conn.configure({"maxOpenConns": 3});
+        this.assertEquals(3, conn.stats()["maxOpenConnections"]);
+        conn.close();
+    }
+
+    @test
+    func concurrentTasksShareTheDatabase(): void {
+        let conn = db.Connection({
+            "driver": "sqlite",
+            "dsn": ":memory:",
+            "maxOpenConns": 8,
+            "maxIdleConns": 0,
+        });
+        defer conn.close();
+        conn.exec("create table t (x int)");
+        let out = task.map([1, 2, 3, 4, 5, 6, 7, 8], func(int i): int {
+            conn.exec("insert into t values (?)", i);
+            return conn.queryOne("select count(*) as n from t where x = ?", i)["n"] as int;
+        }, {"concurrency": 8});
+        this.assertEquals([1, 1, 1, 1, 1, 1, 1, 1], out);
+        this.assertEquals(36, conn.queryOne("select sum(x) as s from t")["s"]);
+    }
+
+    @test
+    func transactionsKeepTheDatabase(): void {
+        let conn = db.Connection({
+            "driver": "sqlite",
+            "dsn": ":memory:",
+            "maxIdleConns": 0,
+            "connMaxLifetimeMs": 1,
+        });
+        defer conn.close();
+        conn.exec("create table t (x int)");
+        let tx = conn.begin();
+        tx.exec("insert into t values (1)");
+        tx.commit();
+        time.sleep(20);
+        let rolled = conn.begin();
+        rolled.exec("insert into t values (2)");
+        rolled.rollback();
+        this.assertEquals(1, conn.queryOne("select count(*) as n from t")["n"]);
+    }
+}

@@ -1,0 +1,146 @@
+/**
+ * @title In-memory SQLite honours foreignKeys and txLock
+ * @summary Private, shared-cache and temporary SQLite databases apply
+ * foreignKeys, txLock, cacheSizeKb and tempStoreMemory on every pooled
+ * connection, as a file database does.
+ */
+import test;
+import db;
+
+func open(string dsn, string txLock): any {
+    return db.Connection({"driver": "sqlite", "dsn": dsn, "foreignKeys": true, "txLock": txLock});
+}
+
+class DbMemoryPragmasTest extends test.Test {
+    func spellings(): list<string> {
+        return [
+            ":memory:",
+            "file::memory:",
+            "file::memory:?cache=private",
+            "file:pragmas_a?mode=memory",
+            "pragmas_b?mode=memory",
+            "file::memory:?cache=shared",
+            "file:pragmas_c?mode=memory&cache=shared",
+            "",
+        ];
+    }
+
+    func schema(any conn): void {
+        conn.exec("create table parent (id integer primary key)");
+        conn.exec(
+            "create table child (id integer primary key, parent_id integer references parent(id))"
+        );
+        conn.exec("insert into parent values (1)");
+        conn.exec("insert into child values (1, 1)");
+    }
+
+    @test
+    func foreignKeysAreEnforced(): void {
+        for (dsn in this.spellings()) {
+            let conn = open(dsn, "deferred");
+            this.schema(conn);
+            this.assertEquals(
+                "${dsn}: 1",
+                "${dsn}: ${conn.queryOne("PRAGMA foreign_keys")["foreign_keys"]}"
+            );
+            this.assertThrows(func(): void {
+                conn.exec("insert into child values (2, 99)");
+            }, "FOREIGN KEY constraint failed");
+            this.assertEquals(
+                "${dsn}: 1",
+                "${dsn}: ${conn.queryOne("select count(*) as n from child")["n"]}"
+            );
+            conn.close();
+        }
+    }
+
+    @test
+    func foreignKeysAreOffByDefault(): void {
+        let conn = db.Connection("sqlite", ":memory:");
+        this.schema(conn);
+        conn.exec("insert into child values (2, 99)");
+        this.assertEquals(0, conn.queryOne("PRAGMA foreign_keys")["foreign_keys"]);
+        conn.close();
+    }
+
+    @test
+    func txLockImmediateWritesAtBegin(): void {
+        for (dsn in this.spellings()) {
+            let immediate = open(dsn, "immediate");
+            immediate.exec("PRAGMA query_only = 1");
+            this.assertThrows(func(): void {
+                let tx = immediate.begin();
+                tx.rollback();
+            }, "readonly");
+            immediate.close();
+            let deferred = open(dsn, "deferred");
+            deferred.exec("PRAGMA query_only = 1");
+            let tx = deferred.begin();
+            this.assertEquals("${dsn}: 1", "${dsn}: ${tx.queryOne("select 1 as one")["one"]}");
+            tx.rollback();
+            deferred.close();
+        }
+    }
+
+    @test
+    func urlOptionsApplyToMemory(): void {
+        let conn = db.connect("sqlite::memory:?foreignKeys=true&txLock=immediate");
+        this.schema(conn);
+        this.assertThrows(func(): void {
+            conn.exec("insert into child values (2, 99)");
+        }, "FOREIGN KEY constraint failed");
+        conn.exec("PRAGMA query_only = 1");
+        this.assertThrows(func(): void {
+            let tx = conn.begin();
+            tx.rollback();
+        }, "readonly");
+        conn.close();
+    }
+
+    @test
+    func everySharedCacheConnectionGetsThePragmas(): void {
+        let conn = db.Connection({
+            "driver": "sqlite",
+            "dsn": "file:pragmas_pool?mode=memory&cache=shared",
+            "foreignKeys": true,
+            "txLock": "immediate",
+            "maxOpenConns": 2,
+        });
+        defer conn.close();
+        this.schema(conn);
+        let held = conn.begin();
+        this.assertEquals(1, held.queryOne("PRAGMA foreign_keys")["foreign_keys"]);
+        this.assertEquals(1, conn.queryOne("PRAGMA foreign_keys")["foreign_keys"]);
+        this.assertEquals(2, conn.stats()["openConnections"]);
+        this.assertThrows(func(): void {
+            let tx = conn.begin();
+            tx.rollback();
+        }, "locked");
+        this.assertThrows(func(): void {
+            held.exec("insert into child values (2, 99)");
+        }, "FOREIGN KEY constraint failed");
+        held.rollback();
+        this.assertThrows(func(): void {
+            conn.exec("insert into child values (3, 99)");
+        }, "FOREIGN KEY constraint failed");
+    }
+
+    @test
+    func fileOnlyOptionsAreIgnored(): void {
+        let conn = db.Connection({
+            "driver": "sqlite",
+            "dsn": ":memory:",
+            "wal": true,
+            "synchronous": "FULL",
+            "busyTimeoutMs": 250,
+            "mmapSizeMb": 2,
+            "cacheSizeKb": 512,
+            "tempStoreMemory": true,
+        });
+        defer conn.close();
+        this.assertEquals("memory", conn.queryOne("PRAGMA journal_mode")["journal_mode"]);
+        this.assertEquals(0, conn.queryOne("PRAGMA busy_timeout")["timeout"]);
+        this.assertEquals(-512, conn.queryOne("PRAGMA cache_size")["cache_size"]);
+        this.assertEquals(2, conn.queryOne("PRAGMA temp_store")["temp_store"]);
+    }
+}

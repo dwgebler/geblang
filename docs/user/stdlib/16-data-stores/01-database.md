@@ -138,11 +138,12 @@ SQLite as a URI unchanged.
 A file-backed SQLite database gets server-friendly defaults on every pooled
 connection: WAL journal mode, `synchronous(NORMAL)`, and a five-second
 `busy_timeout` (so concurrent access waits instead of failing with
-`database is locked`). `:memory:` databases, and any DSN that already carries a
-`_pragma` or `busy_timeout` parameter, keep their own settings.
+`database is locked`). In-memory and temporary databases (see
+[In-memory SQLite](#in-memory-sqlite)), and any DSN that already carries a
+`_pragma` or `busy_timeout` parameter, do not get these defaults.
 
-For a file-backed SQLite database, the options-dict form accepts tuning keys
-that map to per-connection pragmas applied at connect time:
+The options-dict form accepts tuning keys that map to per-connection pragmas
+applied at connect time, on every connection the pool opens:
 
 | Option | Pragma | Purpose |
 |--------|--------|---------|
@@ -165,8 +166,10 @@ more than one connection or process writes to the database.
 
 A file database already uses WAL and `synchronous(NORMAL)` by default; these
 options tune or override that (for example `wal: false`, or
-`synchronous: "FULL"`). They are ignored for `:memory:` databases (the pragmas
-only matter for a file). Run `connection.optimize()`
+`synchronous: "FULL"`). In-memory and temporary databases honour
+`foreignKeys`, `txLock`, `cacheSizeKb` and `tempStoreMemory` exactly as a file
+does, and ignore the options that only concern a file; see
+[In-memory SQLite](#in-memory-sqlite). Run `connection.optimize()`
 (`PRAGMA optimize`) periodically, or before closing a long-lived connection, to
 let SQLite refresh its query-planner statistics.
 
@@ -184,7 +187,8 @@ conn.optimize();
 A private in-memory database (`:memory:`) is distinct per connection, so its
 pool is pinned to a single connection; concurrent access shares one database
 rather than each connection seeing a separate empty one. Use a shared cache
-(`file::memory:?cache=shared`) or a file path if you need a larger pool.
+(`file::memory:?cache=shared`) or a file path if you need a larger pool. See
+[In-memory SQLite](#in-memory-sqlite) for the pool options this overrides.
 
 The repository includes runnable examples:
 
@@ -669,6 +673,37 @@ An unlimited pool opens a new connection whenever every existing one is busy.
 Under a traffic spike that can mean hundreds of connections, which exhausts the
 server's connection limit or slows every query down. Production code should
 always set `maxOpenConns`.
+
+### In-memory SQLite
+
+A private in-memory SQLite database, and an anonymous temporary one (an empty
+DSN), exists only inside its one connection: closing that connection discards
+the data. Its pool therefore always holds exactly one connection open for the
+pool's lifetime. `maxOpenConns`, `maxIdleConns`, `connMaxLifetimeMs` and
+`connMaxIdleTimeMs` are accepted but ignored for these databases, whether they
+are passed when opening the connection or later to `configure()`, and
+`stats()` reports `maxOpenConnections` as 1.
+
+These DSNs are private: `:memory:`, `file::memory:`, `file:NAME?mode=memory`,
+`NAME?mode=memory`, the same with `cache=private`, and the `sqlite::memory:`
+and `sqlite://:memory:` URLs. A shared-cache in-memory database
+(`file::memory:?cache=shared`, `file:NAME?mode=memory&cache=shared`) and file
+databases are visible to every connection, so they keep the pool options.
+
+Every in-memory database (private or shared-cache) and every temporary one
+applies `foreignKeys`, `txLock`, `cacheSizeKb` and `tempStoreMemory` on each of
+its connections, as a file database does. The file-only options are accepted
+and ignored:
+
+| Option | Why it does not apply |
+|--------|-----------------------|
+| `wal` | An in-memory database always uses the `memory` journal; WAL needs a file. |
+| `synchronous` | Nothing is written to disk, so there is nothing to sync. |
+| `mmapSizeMb` | There is no database file to map. |
+| `busyTimeoutMs` | A private database has one connection and is never busy; shared-cache conflicts fail at once with `database table is locked`, which the busy timeout does not wait for. |
+
+`cacheSizeKb` has no effect on an in-memory database, whose pages all live in
+memory, but limits the page cache of a temporary one.
 
 ### Choosing `maxOpenConns`
 

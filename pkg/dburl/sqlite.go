@@ -45,17 +45,28 @@ var PoolOptionNames = []string{"maxOpenConns", "maxIdleConns", "connMaxLifetimeM
 
 // SQLiteDSN builds the sqlite driver DSN for a path or DSN; nil opts gives the file defaults only.
 func SQLiteDSN(dsn string, opts Options) (string, error) {
-	if opts == nil || dsn == ":memory:" || SQLiteIsPrivateMemory(dsn) {
+	memory := sqliteIsMemoryOrTemp(dsn)
+	if opts == nil {
 		return sqliteDSNWithDefaults(dsn), nil
 	}
 	pragmas := []string{}
-	if !strings.Contains(dsn, "busy_timeout") && !strings.Contains(dsn, "_pragma") {
-		busyMs := int64(5000)
-		if n, ok, err := opts.Int("busyTimeoutMs"); err != nil {
-			return "", err
-		} else if ok {
-			busyMs = n
-		}
+	busyMs := int64(5000)
+	if n, ok, err := opts.Int("busyTimeoutMs"); err != nil {
+		return "", err
+	} else if ok {
+		busyMs = n
+	}
+	sync := "NORMAL"
+	if s, ok := opts.String("synchronous"); ok {
+		sync = strings.ToUpper(s)
+	}
+	switch sync {
+	case "OFF", "NORMAL", "FULL", "EXTRA":
+	default:
+		return "", fmt.Errorf("synchronous must be OFF, NORMAL, FULL, or EXTRA")
+	}
+	// Memory and temporary databases have no file to lock, journal, sync or map.
+	if !memory && !strings.Contains(dsn, "busy_timeout") && !strings.Contains(dsn, "_pragma") {
 		pragmas = append(pragmas, fmt.Sprintf("busy_timeout(%d)", busyMs))
 		// File databases default to WAL + synchronous(NORMAL); wal:false opts out, an explicit synchronous overrides.
 		wal := true
@@ -64,15 +75,6 @@ func SQLiteDSN(dsn string, opts Options) (string, error) {
 		}
 		if wal {
 			pragmas = append(pragmas, "journal_mode(WAL)")
-		}
-		sync := "NORMAL"
-		if s, ok := opts.String("synchronous"); ok {
-			sync = strings.ToUpper(s)
-		}
-		switch sync {
-		case "OFF", "NORMAL", "FULL", "EXTRA":
-		default:
-			return "", fmt.Errorf("synchronous must be OFF, NORMAL, FULL, or EXTRA")
 		}
 		pragmas = append(pragmas, "synchronous("+sync+")")
 	}
@@ -86,7 +88,7 @@ func SQLiteDSN(dsn string, opts Options) (string, error) {
 	}
 	if n, ok, err := opts.Int("mmapSizeMb"); err != nil {
 		return "", err
-	} else if ok {
+	} else if ok && !memory {
 		pragmas = append(pragmas, fmt.Sprintf("mmap_size(%d)", n*1024*1024))
 	}
 	if b, ok := opts.Bool("tempStoreMemory"); ok && b {
@@ -125,7 +127,14 @@ func SQLiteDSN(dsn string, opts Options) (string, error) {
 
 // sqliteDSNWithDefaults gives a file DSN WAL, synchronous NORMAL and a 5s busy_timeout unless it sets its own pragmas.
 func sqliteDSNWithDefaults(dsn string) string {
-	if dsn == ":memory:" || strings.Contains(dsn, "busy_timeout") || strings.Contains(dsn, "_pragma") {
+	if dsn == ":memory:" || dsn == "" {
+		return dsn
+	}
+	if sqliteIsMemoryOrTemp(dsn) {
+		// A plain path's query reaches SQLite only in URI form.
+		return sqliteFileURI(dsn)
+	}
+	if strings.Contains(dsn, "busy_timeout") || strings.Contains(dsn, "_pragma") {
 		return dsn
 	}
 	const pragma = "_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)&_pragma=synchronous(NORMAL)"
@@ -154,10 +163,30 @@ func sqliteFileURI(dsn string) string {
 
 // SQLiteIsPrivateMemory reports whether a sqlite DSN names a private in-memory database.
 func SQLiteIsPrivateMemory(dsn string) bool {
-	if !strings.Contains(dsn, ":memory:") && !strings.Contains(dsn, "mode=memory") {
-		return false
+	path, params := sqliteDSNParts(dsn)
+	return (path == ":memory:" || params["mode"] == "memory") && params["cache"] != "shared"
+}
+
+// SQLiteIsPerConnection reports whether every connection to dsn opens its own separate database: private in-memory or anonymous temporary.
+func SQLiteIsPerConnection(dsn string) bool {
+	path, _ := sqliteDSNParts(dsn)
+	return path == "" || SQLiteIsPrivateMemory(dsn)
+}
+
+func sqliteIsMemoryOrTemp(dsn string) bool {
+	path, params := sqliteDSNParts(dsn)
+	return path == "" || path == ":memory:" || params["mode"] == "memory"
+}
+
+// sqliteDSNParts splits a path or file: URI into its path and query parameters; the last value of a repeated parameter wins, as in SQLite.
+func sqliteDSNParts(dsn string) (string, map[string]string) {
+	path, query, _ := strings.Cut(strings.TrimPrefix(dsn, "file:"), "?")
+	params := map[string]string{}
+	for _, pair := range strings.Split(query, "&") {
+		key, value, _ := strings.Cut(pair, "=")
+		params[key] = value
 	}
-	return !strings.Contains(dsn, "cache=shared")
+	return path, params
 }
 
 // ConnectionString validates the URL options and returns the DSN with sqlite options applied; pool options are left to the caller.

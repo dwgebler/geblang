@@ -24,6 +24,7 @@ type handleStore struct {
 	dbMu                 sync.Mutex
 	dbs                  map[int64]*sql.DB
 	dbDrivers            map[int64]string
+	dbPinned             map[int64]bool
 	txs                  map[int64]*dbTxHandle
 	stmts                map[int64]*dbStmtHandle
 	dbRows               map[int64]weak.Pointer[dbRowsHandle]

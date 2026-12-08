@@ -1165,6 +1165,7 @@ func (e *Evaluator) Cleanup() error {
 	txs := takeHandles(e, &e.txs, ids)
 	dbs := takeHandles(e, &e.dbs, ids)
 	takeHandles(e, &e.dbDrivers, ids)
+	takeHandles(e, &e.dbPinned, ids)
 	e.dbMu.Unlock()
 	for _, ref := range dbRows {
 		rows := ref.Value()
