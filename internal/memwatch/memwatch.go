@@ -11,8 +11,12 @@ import (
 )
 
 const (
-	defaultInterval  = 30 * time.Second
-	defaultThreshold = 64 << 20 // 64 MiB
+	defaultInterval  = 10 * time.Second
+	defaultThreshold = 16 << 20 // 16 MiB
+	// busyGCs collections in one interval mark the program busy: a sweep would only return pages it is about to reuse.
+	busyGCs = 2
+	// settleSweeps quiet ticks after a busy one always sweep, so memory freed late (trimmed VM pools, pooled buffers) is returned too.
+	settleSweeps = 3
 )
 
 var startOnce sync.Once
@@ -53,21 +57,40 @@ func loadConfig() (config, bool) {
 func run(c config) {
 	ticker := time.NewTicker(c.interval)
 	defer ticker.Stop()
-	var last uint64
+	s := sweeper{threshold: c.threshold}
 	var m runtime.MemStats
 	for range ticker.C {
 		runtime.ReadMemStats(&m)
-		if shouldSweep(m, last, c.threshold) {
+		if s.due(m) {
 			debug.FreeOSMemory()
 			runtime.ReadMemStats(&m)
 		}
-		last = m.HeapAlloc
+		s.note(m)
 	}
 }
 
-// shouldSweep fires after notable heap growth since the last sweep, or when Go holds a notable amount of freed-but-unreturned memory.
-func shouldSweep(m runtime.MemStats, lastHeapAlloc, threshold uint64) bool {
-	grew := m.HeapAlloc > lastHeapAlloc+threshold
+type sweeper struct {
+	threshold uint64
+	lastHeap  uint64
+	lastGC    uint32
+	settle    int
+}
+
+// due reports whether this tick sweeps: never while busy, on the quiet ticks right after a busy one, and otherwise after notable heap growth or while Go holds notable freed-but-unreturned memory.
+func (s *sweeper) due(m runtime.MemStats) bool {
+	if m.NumGC-s.lastGC >= busyGCs {
+		s.settle = settleSweeps
+		return false
+	}
+	if s.settle > 0 {
+		s.settle--
+		return true
+	}
+	grew := m.HeapAlloc > s.lastHeap+s.threshold
 	slack := m.HeapIdle - m.HeapReleased
-	return grew || slack > threshold
+	return grew || slack > s.threshold
+}
+
+func (s *sweeper) note(m runtime.MemStats) {
+	s.lastHeap, s.lastGC = m.HeapAlloc, m.NumGC
 }

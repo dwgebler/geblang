@@ -4,11 +4,14 @@ import (
 	"fmt"
 	"io"
 	"regexp"
+	"sync"
 
 	"geblang/internal/native"
 )
 
-var workerModuleName = regexp.MustCompile(`^[A-Za-z_][A-Za-z_0-9]*(\.[A-Za-z_][A-Za-z_0-9]*)*$`)
+var workerModuleName = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`^[A-Za-z_][A-Za-z_0-9]*(\.[A-Za-z_][A-Za-z_0-9]*)*$`)
+})
 
 func runWorkerCommand(args []string, stdout, stderr io.Writer) (int, error) {
 	entry := ""
@@ -18,7 +21,7 @@ func runWorkerCommand(args []string, stdout, stderr io.Writer) (int, error) {
 	for i := 0; i < len(args); i++ {
 		switch args[i] {
 		case "--entry":
-			if entry != "" || i+1 >= len(args) || !workerModuleName.MatchString(args[i+1]) {
+			if entry != "" || i+1 >= len(args) || !workerModuleName().MatchString(args[i+1]) {
 				return 2, fmt.Errorf("worker: --entry requires one canonical module name")
 			}
 			i++

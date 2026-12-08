@@ -404,6 +404,8 @@ const (
 	OpDictSpread
 	// OpSetSpread pops a spread source (set or list) and merges it into the set literal beneath it.
 	OpSetSpread
+	// OpWrapperTail runs the VM's wrapper call sequence; it is never compiled, only appended once per chunk for wrapper VMs.
+	OpWrapperTail
 )
 
 // Method IDs carried by OpPrimMethod.

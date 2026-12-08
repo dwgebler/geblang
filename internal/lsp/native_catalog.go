@@ -28,8 +28,8 @@ func EngineNativeSymbols() map[string]map[string]struct{} {
 // Cached after first call. Shared with the CLI `check` command.
 func CatalogNativeSymbols() map[string]map[string]struct{} {
 	nativeSymbolsOnce.Do(func() {
-		out := make(map[string]map[string]struct{}, len(stdlibCatalog))
-		for moduleName, doc := range stdlibCatalog {
+		out := make(map[string]map[string]struct{}, len(stdlibCatalog()))
+		for moduleName, doc := range stdlibCatalog() {
 			set := make(map[string]struct{}, len(doc.Functions)+len(doc.Classes))
 			for fn := range doc.Functions {
 				set[fn] = struct{}{}

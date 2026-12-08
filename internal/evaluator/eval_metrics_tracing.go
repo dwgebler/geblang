@@ -998,7 +998,7 @@ func profileMemStats(call *ast.CallExpression, args []runtime.Value) (runtime.Va
 	entries := map[string]runtime.DictEntry{}
 	floor := native.HeapFloorBytes()
 	putDict(entries, "alloc", runtime.NewInt64(int64(stats.Alloc)-floor))
-	putDict(entries, "totalAlloc", runtime.NewInt64(int64(stats.TotalAlloc)-floor))
+	putDict(entries, "totalAlloc", runtime.NewInt64(int64(stats.TotalAlloc)-native.HeapFloorAllocated()))
 	putDict(entries, "sys", runtime.NewInt64(int64(stats.Sys)))
 	putDict(entries, "heapAlloc", runtime.NewInt64(int64(stats.HeapAlloc)-floor))
 	putDict(entries, "heapSys", runtime.NewInt64(int64(stats.HeapSys)))

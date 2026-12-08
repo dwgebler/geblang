@@ -16,13 +16,13 @@ var classMethodProbeSkips = map[string]bool{"browser.launch": true, "streams.std
 func TestCatalogClassMethodsExistOnConstructedValues(t *testing.T) {
 	var lines []string
 	modules := []string{}
-	for module := range native.StdlibCatalog {
+	for module := range native.StdlibCatalog() {
 		modules = append(modules, module)
 	}
 	sort.Strings(modules)
 	probed := 0
 	for _, module := range modules {
-		doc := native.StdlibCatalog[module]
+		doc := native.StdlibCatalog()[module]
 		names := []string{}
 		for name := range doc.Functions {
 			names = append(names, name)

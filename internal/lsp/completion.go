@@ -164,7 +164,7 @@ func lookupClassMethod(typ, method string) (functionDoc, bool) {
 	if typ == "" || method == "" {
 		return functionDoc{}, false
 	}
-	if methods, primitive := primitiveMethods[typ]; primitive {
+	if methods, primitive := primitiveMethods()[typ]; primitive {
 		if isPrimitiveField(typ, method) {
 			return functionDoc{}, false
 		}
@@ -224,7 +224,7 @@ func moduleMemberContext(prefix string) (string, bool) {
 	if name == "" {
 		return "", false
 	}
-	if _, ok := stdlibCatalog[name]; ok {
+	if _, ok := stdlibCatalog()[name]; ok {
 		return name, true
 	}
 	return "", false
@@ -309,7 +309,7 @@ func moduleNameCompletionItems(prefix string) []CompletionItem {
 }
 
 func moduleCompletionItems(module string) []CompletionItem {
-	mod, ok := stdlibCatalog[module]
+	mod, ok := stdlibCatalog()[module]
 	if !ok {
 		return []CompletionItem{}
 	}
@@ -638,7 +638,7 @@ func fileEnumVarTypes(source string, enums map[string]lspEnumInfo) map[string]st
 // every method registered on the given primitive type. Sorted for
 // determinism so the editor always shows the same order.
 func primitiveMethodCompletionItems(typ string) []CompletionItem {
-	methods, ok := primitiveMethods[typ]
+	methods, ok := primitiveMethods()[typ]
 	if !ok {
 		return []CompletionItem{}
 	}
@@ -885,14 +885,14 @@ var magicMethods = []struct {
 
 func lookupFunction(module, name string) (functionDoc, bool) {
 	if module != "" {
-		mod, ok := stdlibCatalog[module]
+		mod, ok := stdlibCatalog()[module]
 		if !ok {
 			return functionDoc{}, false
 		}
 		fn, ok := mod.Functions[name]
 		return fn, ok
 	}
-	for _, mod := range stdlibCatalog {
+	for _, mod := range stdlibCatalog() {
 		if fn, ok := mod.Functions[name]; ok {
 			return fn, true
 		}

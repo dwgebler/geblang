@@ -85,9 +85,10 @@ type VM struct {
 	constantsExtra []runtime.Value
 	// wrapperArgPrefix counts the leading constants that are a wrapper call's arguments.
 	wrapperArgPrefix int
-	// wrapperBase identifies the parent instruction slice this wrapper
-	// VM's instructions were derived from (pool-reuse identity check).
+	// wrapperBase is the module code a wrapper VM's shared instructions extend.
 	wrapperBase []Instruction
+	// wrapperTail is this call's sequence, run by OpWrapperTail so the instructions stay shared.
+	wrapperTail []Instruction
 	// isolationScope is the isolated request this VM runs inside, whose private module state it reads and writes.
 	isolationScope *IsolationScope
 	// requestCopy marks a VM that only holds a request's copy of a module's globals and never runs.
@@ -292,6 +293,9 @@ type VM struct {
 	decoratedCall string
 	exportSites   *exportReadCache
 	castSites     *castSiteCache
+	// importsPending counts the leading imports still to run before importsLoaded fires.
+	importsPending int
+	importsLoaded  func()
 }
 
 // scopedHandlerLoader runs a cross-module isolated handler with an explicit native caller for its request scope.
@@ -932,6 +936,14 @@ func (vm *VM) Run() (err error) {
 		loopErr := vm.dispatchLoop(instructions, inlineExitDepth)
 		if loopErr == nil {
 			return nil
+		}
+		if loopErr == errWrapperEntry {
+			entry, err := vm.enterWrapperCall(len(instructions) - 2)
+			if err == nil {
+				vm.runEntryIP = entry
+				continue
+			}
+			loopErr = err
 		}
 		var exit ExitError
 		if errors.As(loopErr, &exit) {
@@ -3765,6 +3777,7 @@ func (vm *VM) importFrom(instruction Instruction) error {
 			return err
 		}
 	}
+	vm.noteImportRan()
 	return nil
 }
 
@@ -3842,7 +3855,38 @@ func (vm *VM) importModule(instruction Instruction) error {
 		}
 		return vm.callPropagate(instruction, err)
 	}
-	return vm.setGlobal(instruction.Operands[2], module.BoundAs(alias))
+	if err := vm.setGlobal(instruction.Operands[2], module.BoundAs(alias)); err != nil {
+		return err
+	}
+	vm.noteImportRan()
+	return nil
+}
+
+// OnImportsLoaded calls done once the leading import statements of vm's chunk have all run on vm.
+func (vm *VM) OnImportsLoaded(done func()) {
+	pending := 0
+	for _, instruction := range vm.chunk.Instructions {
+		if instruction.Op != OpImportModule && instruction.Op != OpImportFrom {
+			break
+		}
+		pending++
+	}
+	if pending == 0 {
+		done()
+		return
+	}
+	vm.importsPending, vm.importsLoaded = pending, done
+}
+
+func (vm *VM) noteImportRan() {
+	if vm.importsPending == 0 {
+		return
+	}
+	if vm.importsPending--; vm.importsPending == 0 {
+		done := vm.importsLoaded
+		vm.importsLoaded = nil
+		done()
+	}
 }
 
 func (vm *VM) throw(instruction Instruction, ip int) (int, error) {
@@ -6977,12 +7021,6 @@ func (vm *VM) constantValue(index int64) runtime.Value {
 
 func sameInstructionBase(a, b []Instruction) bool {
 	return len(a) == len(b) && (len(a) == 0 || &a[0] == &b[0])
-}
-
-func appendWrapper(base, wrapper []Instruction) []Instruction {
-	merged := make([]Instruction, 0, len(base)+len(wrapper))
-	merged = append(merged, base...)
-	return append(merged, wrapper...)
 }
 
 func (vm *VM) lowerConstantName(index int64, original string) string {

@@ -1,0 +1,101 @@
+/**
+ * @title Cross-module calls share their module's code
+ * @summary Calls that cross a module boundary through a callback, a
+ *          decorator, a constructor or an inherited member return the same
+ *          results however many of them run at once.
+ */
+import test;
+import async;
+import wrapper_share_donor as donor;
+from wrapper_share_donor import tagged;
+
+func localTriple(int x): int { return x * 3; }
+
+@tagged
+func localDecorated(int x): int { return x * 10; }
+
+class Kid extends donor.Base {
+    func name(): string { return "Kid"; }
+}
+
+class Grandkid extends Kid {}
+
+class Holder {
+    int offset;
+
+    func Holder(int offset) { this.offset = offset; }
+
+    func viaDonor(list<int> values): list<int> {
+        return donor.applyEach(values, func(int v): int { return v + this.offset; });
+    }
+}
+
+class WrapperShareCrossmoduleTest extends test.Test {
+    @test
+    func userFunctionCallbacks(): void {
+        this.assertEquals([2, 4, 6], donor.applyEach([1, 2, 3], donor.double));
+        this.assertEquals([3, 6, 9], donor.applyEach([1, 2, 3], localTriple));
+        this.assertEquals(16, donor.callBack(localTriple, 5));
+    }
+
+    @test
+    func methodCallbacks(): void {
+        this.assertEquals([11, 12], Holder(10).viaDonor([1, 2]));
+        let counter = donor.Counter(5);
+        this.assertEquals([6, 7], counter.mapped([1, 2]));
+        this.assertEquals(9, donor.callBack(counter.bump, 3));
+    }
+
+    @test
+    func nativeCallbacks(): void {
+        this.assertEquals([2, 4], [1, 2].map(donor.double));
+        this.assertEquals([4], [1, 2, 4].filter(func(int v): bool { return donor.double(v) > 4; }));
+        this.assertEquals(12, [1, 2, 3].reduce(func(int acc, int v): int { return acc + donor.double(v); }, 0));
+    }
+
+    @test
+    func constructors(): void {
+        let made = [1, 2].map(func(int n): donor.Counter { return donor.Counter(n); });
+        this.assertEquals(4, made[1].bump(2));
+        this.assertEquals(8, donor.callBack(func(int x): int { return donor.Counter(x).bump(x); }, 3) + 1);
+    }
+
+    @test
+    func decoratedFunctions(): void {
+        this.assertEquals(1006, donor.decorated(5));
+        this.assertEquals(1050, localDecorated(5));
+        this.assertEquals([1002, 1003], [1, 2].map(donor.decorated));
+        this.assertEquals(1008, donor.Counter(5).bonus(3));
+        this.assertEquals(1052, donor.callBack(localDecorated, 5) + 1);
+    }
+
+    @test
+    func inheritedMembers(): void {
+        this.assertEquals("base:Kid", Kid().describe());
+        this.assertEquals("base:Kid", Grandkid().describe());
+        this.assertEquals(["base:Kid", "base:Kid"], [Kid(), Grandkid()].map(func(donor.Base b): string { return b.describe(); }));
+    }
+
+    @test
+    func faultsInsideCallbacks(): void {
+        this.assertEquals([2, -5], [1, 5].map(donor.recovering));
+        this.assertEquals(-1, donor.guarded(func(int x): int { return [0][x]; }, 3));
+        this.assertEquals(2, donor.guarded(donor.recovering, 1));
+        this.assertThrows(func(): void { [1, 9].map(func(int x): int { return [0][x]; }); });
+    }
+
+    @test
+    func concurrentCalls(): void {
+        let tasks = [];
+        for (i in range(0, 20)) {
+            tasks.push(donor.later(i));
+        }
+        let total = 0;
+        for (task in tasks) {
+            total += task.await();
+        }
+        this.assertEquals(630, total);
+        let results = await async.all([async.run(func(): list<int> { return donor.applyEach([1, 2], donor.double); }), async.run(func(): list<int> { return donor.applyEach([3], localTriple); })]);
+        this.assertEquals([[2, 4], [9]], results);
+    }
+}

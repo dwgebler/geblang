@@ -1,0 +1,59 @@
+module wrapper_share_donor;
+
+export func tagged(any next): any {
+    return func(int x): int { return next(x) + 1000; };
+}
+
+export func double(int x): int { return x * 2; }
+
+export func applyEach(list<int> values, any fn): list<int> {
+    return values.map(fn);
+}
+
+export func callBack(any fn, int x): int {
+    return fn(x) + 1;
+}
+
+@tagged
+export func decorated(int x): int { return x + 1; }
+
+export class Counter {
+    int start;
+
+    func Counter(int start) { this.start = start; }
+
+    func bump(int by_): int { return this.start + by_; }
+
+    func mapped(list<int> values): list<int> {
+        return values.map(func(int v): int { return v + this.start; });
+    }
+
+    @tagged
+    func bonus(int x): int { return x + this.start; }
+}
+
+export class Base {
+    func describe(): string { return "base:" + this.name(); }
+    func name(): string { return "Base"; }
+}
+
+export async func later(int x): int {
+    return x * 3;
+}
+
+export func guarded(any fn, int x): int {
+    try {
+        return fn(x);
+    } catch (Error e) {
+        return -1;
+    }
+}
+
+export func recovering(int x): int {
+    let values = [1, 2];
+    try {
+        return values[x];
+    } catch (Error e) {
+        return -x;
+    }
+}

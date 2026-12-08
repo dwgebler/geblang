@@ -216,7 +216,7 @@ func BindNativeCall(module, function string, args []argbinding.Arg) (sources []A
 
 // BindPrimitiveCall binds named and positional arguments to a primitive method by its catalog signature; ok is false when typeName has no such catalog method.
 func BindPrimitiveCall(typeName, method string, args []argbinding.Arg) (sources []ArgSource, ok bool, err error) {
-	doc, found := CatalogPrimitiveMethods[typeName][method]
+	doc, found := PrimitiveMethodDocs(typeName)[method]
 	if !found {
 		return nil, false, nil
 	}
@@ -329,7 +329,8 @@ func nativeMethodOwner(class *runtime.Class, method string) *runtime.Class {
 }
 
 func nativeClassMethodDoc(module, class, method string) (FunctionDoc, bool) {
-	methods := StdlibCatalog[module].ClassMethods[class]
+	mod, _ := StdlibModuleDoc(module)
+	methods := mod.ClassMethods[class]
 	if doc, ok := methods[method]; ok {
 		return doc, true
 	}

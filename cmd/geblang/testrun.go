@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync"
 
 	"geblang/internal/ast"
 	"geblang/internal/bcloader"
@@ -188,7 +189,7 @@ func vmTestCompileError(err error) error {
 }
 
 // vmDivergenceRe matches the file-level escape-hatch marker, e.g. `# @vm-divergence: some-key`.
-var vmDivergenceRe = regexp.MustCompile(`@vm-divergence\s*:?\s*([A-Za-z0-9._-]+)`)
+var vmDivergenceRe = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`@vm-divergence\s*:?\s*([A-Za-z0-9._-]+)`) })
 
 // scanVMDivergence returns the file's accepted-divergence key, or "" when absent; a file declares at most one.
 func scanVMDivergence(path string) (string, error) {
@@ -198,7 +199,7 @@ func scanVMDivergence(path string) (string, error) {
 	}
 	key := ""
 	for _, line := range strings.Split(string(data), "\n") {
-		m := vmDivergenceRe.FindStringSubmatch(line)
+		m := vmDivergenceRe().FindStringSubmatch(line)
 		if m == nil {
 			continue
 		}

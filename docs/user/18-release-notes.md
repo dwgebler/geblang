@@ -1,5 +1,41 @@
 # Release Notes
 
+## 1.50.0
+
+### Changed
+
+- Long-running programs return memory sooner. Idle VMs kept for
+  cross-module calls are released after about 10 seconds without use, and
+  the background memory sweeper now checks every 10 seconds (was 30) with a
+  16 MB threshold (was 64), skips checks while the program is busy
+  collecting, and sweeps on the first quiet checks after a burst. On a small
+  web app, resident memory 30 seconds after a 50-client burst fell from about
+  160 MB to about 56 MB.
+- The VM pools keep at most 32 idle wrapper VMs per call shape and 128 idle
+  workers per module (were 64 and 256).
+- Wrapper VMs for cross-module callbacks and decorated calls share one copy
+  of their module's code instead of each holding its own. On a small web app,
+  peak resident memory fell from about 225 MB to about 180 MB under 50
+  clients and from about 162 MB to about 140 MB under 10, with unchanged
+  throughput.
+- A run without a bytecode cache releases the parsed imports used by its
+  static checks once the program's imports have loaded, about 33 MB on a small
+  web app. A later import re-reads what it needs.
+- The 32 MB heap reservation shrinks to 16 MB when the program starts an HTTP
+  server or TCP listener, and is released once the program's live data passes
+  64 MB. A small web app's peak resident memory under 50 clients fell from
+  about 365 MB to about 312 MB, at 3 to 5% lower throughput at that load;
+  `GOGC` and `GOMEMLIMIT` still turn the reservation off.
+- Each module keeps one prepared function table instead of two, about 1.8 MB
+  less on a small web app.
+- Native module signature tables, Markdown renderers and locale data are
+  built on first use instead of at startup. The `geblang` binary is about
+  11 MB smaller (76 MB to 65 MB), and a hello-world script allocates 0.8 MB
+  less at startup and peaks about 1.7 MB lower in resident memory.
+- A binary that uses its embedded standard library no longer copies the
+  whole library into memory at startup to check its cache, about 600 KB less
+  allocated per run.
+
 ## 1.49.1
 
 ### Fixed

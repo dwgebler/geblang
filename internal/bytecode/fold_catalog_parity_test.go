@@ -17,7 +17,7 @@ io.println(xs.scan(0, func(int a, int b): int { return a + b; }));
 	if ev != want || vm != want {
 		t.Fatalf("evaluator %q, vm %q, want %q", ev, vm, want)
 	}
-	list := native.CatalogPrimitiveMethods["list"]
+	list := native.CatalogPrimitiveMethods()["list"]
 	if p := list["reduce"].Params; len(p) != 2 || !strings.HasPrefix(p[0], "func ") || !strings.HasSuffix(p[1], " initial") {
 		t.Fatalf("catalog list.reduce params = %v, want (func fn, any initial)", p)
 	}

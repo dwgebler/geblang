@@ -144,6 +144,7 @@ func (e *Evaluator) httpServe(call *ast.CallExpression, args []runtime.Value) (r
 	if err != nil {
 		return nil, err
 	}
+	native.ShrinkHeapFloorForServer()
 	listener = withConnLimit(withIPBlocklist(listener, blocklist), maxConns)
 	if !share {
 		runtime.BeginIsolation()
@@ -226,6 +227,7 @@ func (e *Evaluator) httpListen(call *ast.CallExpression, args []runtime.Value) (
 	if err != nil {
 		return nil, err
 	}
+	native.ShrinkHeapFloorForServer()
 	listener = withConnLimit(withIPBlocklist(listener, blocklist), maxConns)
 	server := &http.Server{Handler: e.httpHandler(handler, pool, tp, maxBody, debug, share, limits), ErrorLog: errLog}
 	timeouts.apply(server)

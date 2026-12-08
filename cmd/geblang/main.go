@@ -1406,6 +1406,7 @@ func runScript(sourcePath string, scriptArgs []string, source []byte, program *a
 			vm := bytecode.NewVMWithModuleLoader(chunk, stdout, loader)
 			defer vm.Cleanup()
 			loader.SetMainVM(vm)
+			vm.OnImportsLoaded(analysisModuleCache.Release)
 			vm.SetModulePaths(basePaths)
 			vm.SetStatefulNativeCaller(stateful)
 			stateful.SetMethodDispatcher(vm)

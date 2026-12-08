@@ -5,6 +5,7 @@ import (
 	"os"
 	"regexp"
 	"strings"
+	"sync"
 
 	"geblang/internal/ast"
 	"geblang/internal/native"
@@ -12,7 +13,7 @@ import (
 )
 
 // dfIdentPattern gates table/column identifiers in generated SQL.
-var dfIdentPattern = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
+var dfIdentPattern = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`) })
 
 func (e *Evaluator) dataframeReadCsv(call *ast.CallExpression, args []runtime.Value) (runtime.Value, error) {
 	if len(args) < 1 || len(args) > 2 {
@@ -99,7 +100,7 @@ func (e *Evaluator) dataframeToTable(call *ast.CallExpression, args []runtime.Va
 		return nil, err
 	}
 	table, ok := args[2].(runtime.String)
-	if !ok || !dfIdentPattern.MatchString(table.Value) {
+	if !ok || !dfIdentPattern().MatchString(table.Value) {
 		return nil, fmt.Errorf("%s table name must be a plain identifier", call.Callee.String())
 	}
 	if len(frame.Cols) == 0 {
@@ -112,7 +113,7 @@ func (e *Evaluator) dataframeToTable(call *ast.CallExpression, args []runtime.Va
 	colDefs := make([]string, len(frame.Cols))
 	colNames := make([]string, len(frame.Cols))
 	for i, c := range frame.Cols {
-		if !dfIdentPattern.MatchString(c.Name) {
+		if !dfIdentPattern().MatchString(c.Name) {
 			return nil, fmt.Errorf("%s column %q is not a plain identifier", call.Callee.String(), c.Name)
 		}
 		sqlType := "TEXT"

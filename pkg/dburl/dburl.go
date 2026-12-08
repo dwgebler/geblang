@@ -8,6 +8,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 )
 
 const (
@@ -294,7 +295,7 @@ func redactQuery(text string) string {
 	return base + "?" + strings.Join(params, "&")
 }
 
-var hostPortPath = regexp.MustCompile(`^(\[[^\]]*\]|[^:/?#\[\]]*)(:[0-9]*)?(/[^?#]*)?$`)
+var hostPortPath = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^(\[[^\]]*\]|[^:/?#\[\]]*)(:[0-9]*)?(/[^?#]*)?$`) })
 
 // userinfoEnd finds the "@" ending the userinfo after "://"; an "@" in a key=value query parameter is data.
 func userinfoEnd(rest string) int {
@@ -311,14 +312,14 @@ func userinfoEnd(rest string) int {
 		if amp := strings.LastIndex(param, "&"); amp >= 0 {
 			param = param[amp+1:]
 		}
-		if !hostPortPath.MatchString(head) || !strings.Contains(param, "=") {
+		if !hostPortPath().MatchString(head) || !strings.Contains(param, "=") {
 			return at
 		}
 	}
 	return -1
 }
 
-var keywordPassword = regexp.MustCompile(`(?i)\bpassword\s*=\s*('(?:[^'\\]|\\.)*'|[^\s&]*)`)
+var keywordPassword = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`(?i)\bpassword\s*=\s*('(?:[^'\\]|\\.)*'|[^\s&]*)`) })
 
 // Secrets returns the password spellings a connection string may carry, for scrubbing driver errors.
 func Secrets(dsn string) []string {
@@ -342,7 +343,7 @@ func Secrets(dsn string) []string {
 			add(password)
 		}
 	}
-	for _, match := range keywordPassword.FindAllStringSubmatch(dsn, -1) {
+	for _, match := range keywordPassword().FindAllStringSubmatch(dsn, -1) {
 		add(match[1])
 	}
 	return out

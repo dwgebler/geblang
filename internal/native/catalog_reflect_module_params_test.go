@@ -6,7 +6,7 @@ import (
 )
 
 func TestReflectExportsTakesModuleValue(t *testing.T) {
-	functions := StdlibCatalog["reflect"].Functions
+	functions := StdlibCatalog()["reflect"].Functions
 	module, ok := functions["module"]
 	if !ok {
 		t.Fatalf("reflect.module missing from catalog")

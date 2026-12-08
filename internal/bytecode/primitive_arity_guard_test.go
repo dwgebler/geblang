@@ -63,8 +63,8 @@ func arityShapes(doc native.FunctionDoc) [][]string {
 
 // Every argument count the catalog rejects for a primitive method must also fail at run time on both backends.
 func TestPrimitiveCatalogArityMatchesRuntime(t *testing.T) {
-	types := make([]string, 0, len(native.CatalogPrimitiveMethods))
-	for typ := range native.CatalogPrimitiveMethods {
+	types := make([]string, 0, len(native.CatalogPrimitiveMethods()))
+	for typ := range native.CatalogPrimitiveMethods() {
 		types = append(types, typ)
 	}
 	sort.Strings(types)
@@ -73,7 +73,7 @@ func TestPrimitiveCatalogArityMatchesRuntime(t *testing.T) {
 		if !ok {
 			t.Fatalf("no probe receiver for primitive type %s", typ)
 		}
-		methods := native.CatalogPrimitiveMethods[typ]
+		methods := native.CatalogPrimitiveMethods()[typ]
 		names := make([]string, 0, len(methods))
 		for name := range methods {
 			names = append(names, name)

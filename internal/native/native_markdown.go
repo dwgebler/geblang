@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"geblang/internal/runtime"
 	"strings"
+	"sync"
 
 	"github.com/yuin/goldmark"
 	goldast "github.com/yuin/goldmark/ast"
@@ -17,17 +18,21 @@ import (
 	goldutil "github.com/yuin/goldmark/util"
 )
 
-var gfmMarkdown = goldmark.New(
-	goldmark.WithExtensions(extension.GFM),
-	goldmark.WithParserOptions(goldparser.WithAutoHeadingID()),
-	goldmark.WithRendererOptions(goldhtml.WithUnsafe()),
-)
+var gfmMarkdown = sync.OnceValue(func() goldmark.Markdown {
+	return goldmark.New(
+		goldmark.WithExtensions(extension.GFM),
+		goldmark.WithParserOptions(goldparser.WithAutoHeadingID()),
+		goldmark.WithRendererOptions(goldhtml.WithUnsafe()),
+	)
+})
 
-var safeMarkdown = goldmark.New(
-	goldmark.WithExtensions(extension.GFM),
-	goldmark.WithParserOptions(goldparser.WithAutoHeadingID()),
-	goldmark.WithRendererOptions(goldrenderer.WithNodeRenderers(goldutil.Prioritized(escapedHTMLRenderer{}, 100))),
-)
+var safeMarkdown = sync.OnceValue(func() goldmark.Markdown {
+	return goldmark.New(
+		goldmark.WithExtensions(extension.GFM),
+		goldmark.WithParserOptions(goldparser.WithAutoHeadingID()),
+		goldmark.WithRendererOptions(goldrenderer.WithNodeRenderers(goldutil.Prioritized(escapedHTMLRenderer{}, 100))),
+	)
+})
 
 // escapedHTMLRenderer shows raw HTML in Markdown as text rather than dropping it.
 type escapedHTMLRenderer struct{}
@@ -122,9 +127,9 @@ func singleStringArg(args []runtime.Value, label string) (string, error) {
 }
 
 func markdownRenderHTML(src string, unsafe bool) string {
-	renderer := safeMarkdown
+	renderer := safeMarkdown()
 	if unsafe {
-		renderer = gfmMarkdown
+		renderer = gfmMarkdown()
 	}
 	var buf bytes.Buffer
 	_ = renderer.Convert([]byte(src), &buf)
@@ -133,7 +138,7 @@ func markdownRenderHTML(src string, unsafe bool) string {
 
 func markdownParse(src string) *runtime.List {
 	reader := goldtext.NewReader([]byte(src))
-	doc := gfmMarkdown.Parser().Parse(reader)
+	doc := gfmMarkdown().Parser().Parse(reader)
 	source := []byte(src)
 	var results []runtime.Value
 	for n := doc.FirstChild(); n != nil; n = n.NextSibling() {
@@ -149,7 +154,7 @@ func markdownParse(src string) *runtime.List {
 
 func markdownStripText(src string) string {
 	reader := goldtext.NewReader([]byte(src))
-	doc := gfmMarkdown.Parser().Parse(reader)
+	doc := gfmMarkdown().Parser().Parse(reader)
 	source := []byte(src)
 	var parts []string
 	_ = goldast.Walk(doc, func(n goldast.Node, entering bool) (goldast.WalkStatus, error) {

@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
+	"sync"
 
 	"geblang/internal/ast"
 )
@@ -82,7 +83,7 @@ func lintProgram(file, source string, program *ast.Program) []Diagnostic {
 			case *ast.Identifier:
 				markUsed(e.Value)
 			case *ast.StringLiteral:
-				if qualifiedNamePattern.MatchString(e.Value) {
+				if qualifiedNamePattern().MatchString(e.Value) {
 					qualifiedLiterals = append(qualifiedLiterals, e.Value)
 				}
 			}
@@ -160,9 +161,11 @@ func reflectLookupArgument(expr ast.Expression, imports map[string]*lintImport) 
 }
 
 var (
-	qualifiedNamePattern  = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*\.[A-Za-z_][A-Za-z0-9_.]*$`)
-	docBlockPattern       = regexp.MustCompile(`(?s)/\*\*.*?\*/`)
-	allowUnusedImportsTag = regexp.MustCompile(`(?m)^[ \t]*(?:/\*\*)?[ \t]*\*?[ \t]*@allowUnusedImports\b`)
+	qualifiedNamePattern  = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*\.[A-Za-z_][A-Za-z0-9_.]*$`) })
+	docBlockPattern       = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`(?s)/\*\*.*?\*/`) })
+	allowUnusedImportsTag = sync.OnceValue(func() *regexp.Regexp {
+		return regexp.MustCompile(`(?m)^[ \t]*(?:/\*\*)?[ \t]*\*?[ \t]*@allowUnusedImports\b`)
+	})
 )
 
 // allowsUnusedImports reports whether a doc block before the first statement carries @allowUnusedImports.
@@ -172,8 +175,8 @@ func allowsUnusedImports(source string, program *ast.Program) bool {
 		line, _ := statementPosition(program.Statements[0])
 		head = linePrefix(source, line)
 	}
-	for _, block := range docBlockPattern.FindAllString(head, -1) {
-		if allowUnusedImportsTag.MatchString(block) {
+	for _, block := range docBlockPattern().FindAllString(head, -1) {
+		if allowUnusedImportsTag().MatchString(block) {
 			return true
 		}
 	}

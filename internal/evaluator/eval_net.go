@@ -88,6 +88,7 @@ func (e *Evaluator) netListenTCP(call *ast.CallExpression, args []runtime.Value)
 	if err != nil {
 		return nil, err
 	}
+	native.ShrinkHeapFloorForServer()
 	return e.registerNetHandle(e.callOwner(call), &netHandle{listener: listener}), nil
 }
 
@@ -516,6 +517,7 @@ func (e *Evaluator) netServe(call *ast.CallExpression, args []runtime.Value) (ru
 	if err != nil {
 		return nil, err
 	}
+	native.ShrinkHeapFloorForServer()
 	listener = withIPBlocklist(listener, blocklist)
 	server := &netServerHandle{listener: listener, pool: pool}
 	e.netServerMu.Lock()

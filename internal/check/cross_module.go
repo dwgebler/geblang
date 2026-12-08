@@ -63,6 +63,27 @@ func (c *ModuleCache) TakeParsed(path string, source []byte) (*ast.Program, bool
 	return held.program, true
 }
 
+// Release drops every held parse; a later check re-parses what it needs.
+func (c *ModuleCache) Release() {
+	if c == nil {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.entries = map[string]moduleCacheEntry{}
+	c.parsed = nil
+}
+
+// Held reports how many parses the cache keeps.
+func (c *ModuleCache) Held() int {
+	if c == nil {
+		return 0
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return len(c.entries) + len(c.parsed)
+}
+
 type moduleCacheEntry struct {
 	mtime       time.Time
 	program     *ast.Program

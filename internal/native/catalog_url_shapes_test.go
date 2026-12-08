@@ -6,7 +6,7 @@ import (
 )
 
 func TestURLCatalogMatchesDictionaryFunctions(t *testing.T) {
-	functions := StdlibCatalog["url"].Functions
+	functions := StdlibCatalog()["url"].Functions
 	registry := NewBuiltinRegistry()
 
 	value, err := registry.Call("url", "parse", []runtime.Value{runtime.String{Value: "https://example.test/path"}})

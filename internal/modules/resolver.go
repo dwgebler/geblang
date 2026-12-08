@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -338,6 +339,7 @@ func ensureEmbeddedStdlib() string {
 
 func embeddedStdlibHash(source fs.FS) (string, error) {
 	digest := sha256.New()
+	buf := make([]byte, 32*1024)
 	err := fs.WalkDir(source, "stdlib", func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
@@ -345,13 +347,17 @@ func embeddedStdlibHash(source fs.FS) (string, error) {
 		if d.IsDir() {
 			return nil
 		}
-		content, err := fs.ReadFile(source, p)
+		f, err := source.Open(p)
 		if err != nil {
 			return err
 		}
-		_, _ = digest.Write([]byte(p))
+		defer f.Close()
+		_, _ = io.WriteString(digest, p)
 		_, _ = digest.Write([]byte{0})
-		_, _ = digest.Write(content)
+		// Streamed so startup does not copy the whole embedded stdlib into memory.
+		if _, err := io.CopyBuffer(digest, f, buf); err != nil {
+			return err
+		}
 		_, _ = digest.Write([]byte{0})
 		return nil
 	})

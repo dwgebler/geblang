@@ -83,6 +83,13 @@ itself, but a process can hold up to about 32 MB more garbage before the
 first collection. Setting either variable, even to its default
 (`GOGC=100`), turns the reservation off.
 
+When the program starts listening for connections (an HTTP server or a TCP
+listener), the reservation shrinks to 16 MB, which lowers a server's peak
+resident memory under load by roughly 20 to 40 MB at about the same
+throughput. Once the program's own live data passes 64 MB, the reservation is
+released entirely, because it no longer changes how often a heap that size is
+collected. Short scripts keep the full reservation.
+
 HTTP servers usually gain the most from a higher `GOGC`, because each
 request allocates short-lived values. On a small JSON endpoint under 64
 concurrent clients, raising `GOGC` from 100 to 400 gave roughly 20% more

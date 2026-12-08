@@ -32,12 +32,12 @@ func forEachCatalogDoc(visit func(where, name string, f functionDoc)) {
 	for n, f := range testBaseMethods {
 		visit("test", n, f)
 	}
-	for ty, ms := range primitiveMethods {
+	for ty, ms := range primitiveMethods() {
 		for n, f := range ms {
 			visit("primitive."+ty, n, f)
 		}
 	}
-	for mod, d := range stdlibCatalog {
+	for mod, d := range stdlibCatalog() {
 		for n, f := range d.Functions {
 			visit(mod, n, f)
 		}
@@ -108,7 +108,7 @@ func TestCatalogHasNoPhantomNativeFunctions(t *testing.T) {
 	eng := evaluator.NativeModuleSymbols()
 	srcFuncs := stdlibSourceFunctionsByModule(root)
 	phantom := []string{}
-	for module, d := range stdlibCatalog {
+	for module, d := range stdlibCatalog() {
 		if internalCatalogModules[module] {
 			continue
 		}

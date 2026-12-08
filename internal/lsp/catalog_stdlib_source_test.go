@@ -111,7 +111,7 @@ func TestCatalogCoversStdlibSourceExports(t *testing.T) {
 			return nil
 		}
 		key := module
-		cat, hasCat := stdlibCatalog[key]
+		cat, hasCat := stdlibCatalog()[key]
 		report := func(member string) {
 			if _, ok := stdlibExportAllowlist[module+"."+member]; ok {
 				return

@@ -5,6 +5,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"geblang/internal/runtime"
@@ -65,10 +66,12 @@ func convertParsedList(value runtime.Value, element string) runtime.Value {
 }
 
 // decimalText is plain decimal notation; yaml and toml write decimals as such strings to keep their precision.
-var decimalText = regexp.MustCompile(`^[+-]?([0-9]+(\.[0-9]*)?|\.[0-9]+)([eE][+-]?[0-9]+)?$`)
+var decimalText = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`^[+-]?([0-9]+(\.[0-9]*)?|\.[0-9]+)([eE][+-]?[0-9]+)?$`)
+})
 
 func convertParsedNumber(value runtime.Value, target string) runtime.Value {
-	if text, isString := value.(runtime.String); isString && target == "decimal" && decimalText.MatchString(text.Value) {
+	if text, isString := value.(runtime.String); isString && target == "decimal" && decimalText().MatchString(text.Value) {
 		if parsed, err := runtime.NewDecimalLiteral(text.Value); err == nil {
 			return parsed
 		}

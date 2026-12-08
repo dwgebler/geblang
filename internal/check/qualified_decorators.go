@@ -82,7 +82,8 @@ func checkQualifiedDecorators(file string, program *ast.Program, opts Options) [
 // moduleDeclaresFunction reports whether the imported module exports member as a function whose first parameter can take the decorated target.
 func moduleDeclaresFunction(alias importAlias, member string, opts Options, cache *ModuleCache) bool {
 	if alias.native {
-		if doc, ok := native.StdlibCatalog[alias.canonical].Functions[member]; ok && len(doc.Params) > 0 {
+		mod, _ := native.StdlibModuleDoc(alias.canonical)
+		if doc, ok := mod.Functions[member]; ok && len(doc.Params) > 0 {
 			if fields := strings.Fields(doc.Params[0]); len(fields) > 0 && acceptsTarget(fields[0]) {
 				return true
 			}

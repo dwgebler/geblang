@@ -707,8 +707,10 @@ exported `runtime.Module`. Modules are cached after first load.
 
 An imported callable retains its declaring module and function/class index.
 Calling it from another chunk routes through the module loader. The loader owns
-a `sync.Pool` per module and acquires one exclusive worker VM for each active
-call. It resets the worker, restores the module's live globals and runtime
+a pool of idle worker VMs per module and acquires one exclusive worker VM for
+each active call. A pool grows with the number of concurrent calls; workers
+that stay unused for a full trim period (about 10 seconds) are released, down
+to a floor of two, so a server's memory falls back after a burst. It resets the worker, restores the module's live globals and runtime
 metadata, enters supported synchronous callables directly, and returns a clean,
 non-escaped worker to the pool. This removes synthetic wrapper-bytecode
 construction while preserving the rule that mutable VM execution state is
@@ -720,6 +722,12 @@ other special cases retain fallback paths where their lifetime or dispatch
 semantics require them. A generator or async task creates its own execution
 before its goroutine starts; a suspended or running task must never refer to a
 worker that has returned to a pool.
+
+A fallback call runs on a pooled wrapper VM. All wrapper VMs of a module share
+one read-only copy of the module's code followed by a two-instruction entry
+point. Each VM holds only its call's short sequence (the argument loads and the
+call), which the entry point runs, so pooling more wrapper VMs adds no copies
+of the module code.
 
 A cross-module call writes its dirty global slots back to the loader's
 canonical module record, so a later call observes them. This includes a call
@@ -822,10 +830,15 @@ Two things are worth knowing for long-running servers:
   | Variable | Default | Effect |
   |---|---|---|
   | `GEBLANG_GC` | on | Set to `off` (or `0`/`false`) to disable the sweeper |
-  | `GEBLANG_GC_INTERVAL` | `30s` | How often the sweeper checks (any Go duration) |
-  | `GEBLANG_GC_THRESHOLD_MB` | `64` | Heap growth / unreturned slack that triggers a sweep |
+  | `GEBLANG_GC_INTERVAL` | `10s` | How often the sweeper checks (any Go duration) |
+  | `GEBLANG_GC_THRESHOLD_MB` | `16` | Heap growth / unreturned slack that triggers a sweep |
 
-  The sweep is a no-op for short scripts (they exit before the first tick) and
+  The sweeper skips a check when the program ran two or more collections since
+  the previous one: a busy program would soon reuse the pages, so returning them
+  would only cost page faults. The first three quiet checks after a busy one
+  always sweep, so memory freed shortly after a burst (idle VMs released by the
+  pools, for example) also goes back to the OS within about 30 seconds. The
+  sweep is a no-op for short scripts (they exit before the first tick) and
   costs only a periodic `ReadMemStats` while idle.
 
 - **Forcing a collection.** `profile.gc()` runs a GC cycle on demand; useful right

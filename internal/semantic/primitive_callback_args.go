@@ -9,7 +9,7 @@ import (
 )
 
 func (a *Analyzer) checkPrimitiveCallbackArguments(call *ast.CallExpression, recv typeInfo, selector *ast.SelectorExpression) {
-	doc, ok := native.CatalogPrimitiveMethods[recv.name][selector.Name.Value]
+	doc, ok := native.PrimitiveMethodDocs(recv.name)[selector.Name.Value]
 	if !ok {
 		return
 	}

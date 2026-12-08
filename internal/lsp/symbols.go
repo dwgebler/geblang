@@ -255,7 +255,7 @@ func primitiveMemberHover(source string, line, char int) string {
 	}
 	typ := receiverTypeAt(source, Position{Line: line, Character: char}, qualifier)
 	name := wordAtPosition(source, line, char)
-	doc, ok := primitiveMethods[typ][name]
+	doc, ok := primitiveMethods()[typ][name]
 	if !ok {
 		return ""
 	}
@@ -278,7 +278,7 @@ func hoverContent(source string, line, char int) string {
 	}
 
 	// Check stdlib catalog
-	for modName, mod := range stdlibCatalog {
+	for modName, mod := range stdlibCatalog() {
 		if modName == word {
 			return "**" + word + "** - stdlib module"
 		}

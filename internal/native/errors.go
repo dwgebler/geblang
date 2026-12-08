@@ -5,11 +5,14 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 
 	"geblang/internal/runtime"
 )
 
-var stackFramePattern = regexp.MustCompile(`^\s*at\s+(.+?)(?:\s+\(line\s+([0-9]+)\))?\s*$`)
+var stackFramePattern = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`^\s*at\s+(.+?)(?:\s+\(line\s+([0-9]+)\))?\s*$`)
+})
 
 // UnknownMethodError is the canonical unknown-method text on both backends.
 type unknownMethodError struct{ typeName, method string }
@@ -184,7 +187,7 @@ func ParseErrorStackTrace(raw string) runtime.ErrorStackTrace {
 	trace := runtime.ErrorStackTrace{Raw: raw}
 	lines := strings.Split(raw, "\n")
 	for _, line := range lines {
-		matches := stackFramePattern.FindStringSubmatch(line)
+		matches := stackFramePattern().FindStringSubmatch(line)
 		if matches == nil {
 			continue
 		}

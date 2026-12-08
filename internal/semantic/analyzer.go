@@ -5071,7 +5071,7 @@ func (a *Analyzer) primitiveMethodResult(selector *ast.SelectorExpression) typeI
 	if !recv.known || recv.nullable {
 		return typeInfo{}
 	}
-	doc, ok := native.CatalogPrimitiveMethods[recv.name][selector.Name.Value]
+	doc, ok := native.PrimitiveMethodDocs(recv.name)[selector.Name.Value]
 	if !ok {
 		return typeInfo{}
 	}

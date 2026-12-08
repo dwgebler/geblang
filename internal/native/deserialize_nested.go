@@ -5,6 +5,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 
 	"geblang/internal/ast"
 	"geblang/internal/runtime"
@@ -110,11 +111,13 @@ func SplitGenericTypeName(t string) (string, []string) {
 	return t[:open], args
 }
 
-var typeNamePattern = regexp.MustCompile(`[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)*`)
+var typeNamePattern = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)*`)
+})
 
 // QualifyTypeNames rewrites every non-builtin type name in typ through qualify, which spells it as a binding made in the declaring module would.
 func QualifyTypeNames(typ string, qualify func(string) string) string {
-	return typeNamePattern.ReplaceAllStringFunc(typ, func(name string) string {
+	return typeNamePattern().ReplaceAllStringFunc(typ, func(name string) string {
 		if builtinTypeNames[name] {
 			return name
 		}

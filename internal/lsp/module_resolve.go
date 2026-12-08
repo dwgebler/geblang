@@ -176,7 +176,7 @@ func (s *server) moduleHover(file, source string, line, char int) string {
 	}
 	qualifier := selectorQualifier(source, line, char)
 	if qualifier != "" {
-		if mod, ok := stdlibCatalog[qualifier]; ok {
+		if mod, ok := stdlibCatalog()[qualifier]; ok {
 			if fn, ok := mod.Functions[word]; ok {
 				return "```geblang\n" + fn.Signature() + "\n```\n\n" + fn.Doc
 			}

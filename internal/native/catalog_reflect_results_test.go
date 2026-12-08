@@ -10,7 +10,7 @@ func TestReflectNameListResultTypes(t *testing.T) {
 		"interfaceParents": "list<string>",
 		"parent":           "?string",
 	}
-	functions := StdlibCatalog["reflect"].Functions
+	functions := StdlibCatalog()["reflect"].Functions
 	for name, result := range want {
 		doc, ok := functions[name]
 		if !ok {

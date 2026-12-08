@@ -3,6 +3,7 @@ package bytecode
 import (
 	"strings"
 	"sync"
+	"sync/atomic"
 
 	"geblang/internal/runtime"
 )
@@ -26,9 +27,10 @@ type chunkSharedMeta struct {
 	staticOverlay map[int64]runtime.Value
 
 	// vmPools recycles wrapper VMs whose run handed out no vm-capturing
-	// closures (escapedRefs == 0), keyed by instruction shape so a pool
-	// hit can rewrite the wrapper tail in place without reallocating.
+	// closures (escapedRefs == 0), keyed by wrapperShape.
 	vmPools sync.Map
+
+	wrapperCode atomic.Pointer[wrapperCode]
 
 	// classValues memoises the *runtime.Class built for a class of this
 	// chunk on loader-backed VMs, keyed by classValueKey. Those classes'
@@ -55,52 +57,64 @@ type classValueKey struct {
 	index  int64
 }
 
-// wrapperShape identifies a wrapper-derived instruction layout: the
-// parent code length and the appended wrapper length.
+// wrapperShape keys a wrapper VM pool by module code length and call sequence length.
 type wrapperShape struct {
-	baseLen    int
-	wrapperLen int
+	baseLen, wrapperLen int
 }
 
-// wrapperVMPool keeps a few idle wrapper VMs across GCs (sync.Pool alone is emptied by every GC, so busy servers kept rebuilding them).
+// wrapperCode is base followed by OpWrapperTail and OpReturn, read-only and shared by every wrapper VM of base.
+type wrapperCode struct {
+	base         []Instruction
+	instructions []Instruction
+}
+
+func (meta *chunkSharedMeta) wrapperInstructions(base []Instruction) []Instruction {
+	for {
+		current := meta.wrapperCode.Load()
+		if current != nil && sameInstructionBase(current.base, base) {
+			return current.instructions
+		}
+		instructions := make([]Instruction, len(base), len(base)+2)
+		copy(instructions, base)
+		instructions = append(instructions, Instruction{Op: OpWrapperTail}, Instruction{Op: OpReturn})
+		if meta.wrapperCode.CompareAndSwap(current, &wrapperCode{base: base, instructions: instructions}) {
+			return instructions
+		}
+	}
+}
+
+// wrapperVMPool keeps idle wrapper VMs across GCs (sync.Pool alone is emptied by every GC, so busy servers kept rebuilding them).
 type wrapperVMPool struct {
-	mu       sync.Mutex
-	free     []*VM
+	idle     IdleVMPool
 	overflow sync.Pool
 }
 
-const wrapperVMPoolRetained = 64
+const (
+	wrapperVMPoolRetained = 32
+	wrapperVMPoolFloor    = 2
+)
 
 func (p *wrapperVMPool) Get() *VM {
-	p.mu.Lock()
-	if n := len(p.free); n > 0 {
-		vm := p.free[n-1]
-		p.free[n-1] = nil
-		p.free = p.free[:n-1]
-		p.mu.Unlock()
+	if vm := p.idle.Get(); vm != nil {
 		return vm
 	}
-	p.mu.Unlock()
 	vm, _ := p.overflow.Get().(*VM)
 	return vm
 }
 
 func (p *wrapperVMPool) Put(vm *VM) {
-	p.mu.Lock()
-	if len(p.free) < wrapperVMPoolRetained {
-		p.free = append(p.free, vm)
-		p.mu.Unlock()
-		return
+	if !p.idle.Put(vm) {
+		p.overflow.Put(vm)
 	}
-	p.mu.Unlock()
-	p.overflow.Put(vm)
 }
 
 func (meta *chunkSharedMeta) poolFor(shape wrapperShape) *wrapperVMPool {
 	if p, ok := meta.vmPools.Load(shape); ok {
 		return p.(*wrapperVMPool)
 	}
-	p, _ := meta.vmPools.LoadOrStore(shape, &wrapperVMPool{})
+	fresh := &wrapperVMPool{}
+	fresh.idle.Init(wrapperVMPoolRetained, wrapperVMPoolFloor)
+	p, _ := meta.vmPools.LoadOrStore(shape, fresh)
 	return p.(*wrapperVMPool)
 }
 
@@ -118,7 +132,8 @@ func (meta *chunkSharedMeta) prepare(chunk Chunk) {
 			cache[typ] = s
 			return s
 		}
-		functions := append([]FunctionInfo(nil), chunk.Functions...)
+		// In place: each compiled or decoded chunk owns its array, and no VM reads it before this once returns.
+		functions := chunk.Functions
 		hasPoly := false
 		for i := range functions {
 			f := &functions[i]

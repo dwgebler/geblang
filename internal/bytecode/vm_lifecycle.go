@@ -876,7 +876,7 @@ func (vm *VM) resetForReuse() {
 	vm.pendingThrow = nil
 	vm.pendingExit, vm.pendingExitCode = false, 0
 	vm.exceptionHandlers = vm.exceptionHandlers[:0]
-	vm.constantsExtra = nil
+	vm.constantsExtra, vm.wrapperTail = nil, nil
 	vm.isolationScope = nil
 	vm.runEntryIP = 0
 	vm.runInlineExitDepth = -1

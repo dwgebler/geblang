@@ -66,7 +66,7 @@ type LaunchOptions struct {
 	Timeout    time.Duration
 }
 
-var wsURLRe = regexp.MustCompile(`ws://\S+`)
+var wsURLRe = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`ws://\S+`) })
 
 // Launch starts a headless Chrome and connects to its DevTools endpoint.
 func Launch(opts LaunchOptions) (*Browser, error) {
@@ -139,7 +139,7 @@ func readWSURL(stderr io.Reader, timeout time.Duration) (string, error) {
 		sent := false
 		for sc.Scan() {
 			if !sent && strings.Contains(sc.Text(), "DevTools listening on") {
-				if m := wsURLRe.FindString(sc.Text()); m != "" {
+				if m := wsURLRe().FindString(sc.Text()); m != "" {
 					found <- m
 					sent = true
 				}

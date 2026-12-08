@@ -12,7 +12,7 @@ import (
 // the gap that let the catalog advertise Instant/Duration/Zone methods the
 // runtime never implemented.
 func TestCatalogDateTimeMethodsMatchEngine(t *testing.T) {
-	dt, ok := stdlibCatalog["datetime"]
+	dt, ok := stdlibCatalog()["datetime"]
 	if !ok {
 		t.Fatal("datetime module missing from catalog")
 	}

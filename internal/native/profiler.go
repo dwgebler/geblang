@@ -35,7 +35,7 @@ func registerProfiler(r *Registry) {
 			"mono_ns":     runtime.NewInt64(time.Since(monoClockStart).Nanoseconds()),
 			"heap_alloc":  runtime.NewInt64(int64(ms.HeapAlloc) - HeapFloorBytes()),
 			"peak_alloc":  runtime.NewInt64(atomic.LoadInt64(&profilerPeakAlloc)),
-			"total_alloc": runtime.NewInt64(int64(ms.TotalAlloc) - HeapFloorBytes()),
+			"total_alloc": runtime.NewInt64(int64(ms.TotalAlloc) - HeapFloorAllocated()),
 			"num_gc":      runtime.NewInt64(int64(ms.NumGC)),
 			"cpu_user_ns": runtime.NewInt64(user),
 			"cpu_sys_ns":  runtime.NewInt64(sys),
@@ -68,7 +68,7 @@ func registerProfiler(r *Registry) {
 			"elapsed_ms": runtime.Float{Value: float64(elapsedNS) / 1e6},
 			"cpu_ms":     runtime.Float{Value: float64(cpuDelta) / 1e6},
 			"heap_alloc": runtime.NewInt64(int64(ms.HeapAlloc) - HeapFloorBytes() - snapHeap),
-			"allocs":     runtime.NewInt64(int64(ms.TotalAlloc) - HeapFloorBytes() - snapTotal),
+			"allocs":     runtime.NewInt64(int64(ms.TotalAlloc) - HeapFloorAllocated() - snapTotal),
 			"gc_count":   runtime.NewInt64(int64(ms.NumGC) - snapGC),
 		}), nil
 	})
@@ -82,7 +82,7 @@ func registerProfiler(r *Registry) {
 			"peak_alloc":  runtime.NewInt64(atomic.LoadInt64(&profilerPeakAlloc)),
 			"heap_sys":    runtime.NewInt64(int64(ms.HeapSys)),
 			"stack_sys":   runtime.NewInt64(int64(ms.StackSys)),
-			"total_alloc": runtime.NewInt64(int64(ms.TotalAlloc) - HeapFloorBytes()),
+			"total_alloc": runtime.NewInt64(int64(ms.TotalAlloc) - HeapFloorAllocated()),
 			"gc_count":    runtime.NewInt64(int64(ms.NumGC)),
 		}), nil
 	})

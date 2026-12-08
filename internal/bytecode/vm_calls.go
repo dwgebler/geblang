@@ -286,12 +286,8 @@ func (vm *VM) startAsyncFunction(index int64, args []runtime.Value) *runtime.Tas
 // goroutine AFTER this returns so the snapshot copies are happen-before
 // the worker's reads.
 func (parent *VM) spawnAsyncWorker() *VM {
-	chunk := parent.chunk
-	if parent.wrapperBase != nil {
-		// A pooled wrapper's instruction tail changes when its next call starts.
-		chunk.Instructions = append([]Instruction(nil), chunk.Instructions...)
-	}
-	worker := NewVMWithModuleLoader(chunk, parent.stdout, parent.moduleLoader)
+	worker := NewVMWithModuleLoader(parent.chunk, parent.stdout, parent.moduleLoader)
+	worker.wrapperBase = parent.wrapperBase
 	worker.maxCallDepth.Store(parent.maxCallDepth.Load())
 	worker.restoreGlobalsVM(parent.globals)
 	worker.SetModuleName(parent.moduleName)
@@ -4600,13 +4596,11 @@ func (vm *VM) runWrapperNative(args []runtime.Value, wrapper []Instruction, rawI
 	var wrapperPool *wrapperVMPool
 	if meta != nil {
 		// Shared layout: the callVM reuses the parent's constants,
-		// functions, classes, and meta untouched. Call arguments live in
-		// the constantsExtra tail (indices >= len(Constants)) and the
-		// wrapper runs appended after the parent code, so nothing is
-		// shifted or copied per call.
+		// functions, classes, meta and code untouched. Call arguments live
+		// in the constantsExtra tail (indices >= len(Constants)) and the
+		// wrapper sequence runs from OpWrapperTail after the parent code.
 		base := vm.chunk.Instructions
 		if vm.wrapperBase != nil {
-			// A nested wrapper call builds on the original code, not this wrapper's grown copy, so depth does not grow each copy.
 			base = vm.wrapperBase
 		}
 		translated := make([]Instruction, len(wrapper))
@@ -4626,10 +4620,8 @@ func (vm *VM) runWrapperNative(args []runtime.Value, wrapper []Instruction, rawI
 		pool := meta.poolFor(wrapperShape{baseLen: len(base), wrapperLen: len(translated)})
 		wrapperPool = pool
 		if pooled := pool.Get(); pooled != nil {
-			if sameInstructionBase(pooled.wrapperBase, base) {
-				copy(pooled.chunk.Instructions[len(base):], translated)
-			} else {
-				pooled.chunk.Instructions = appendWrapper(base, translated)
+			if !sameInstructionBase(pooled.wrapperBase, base) {
+				pooled.chunk.Instructions = meta.wrapperInstructions(base)
 				pooled.curMod.Chunk.Instructions = pooled.chunk.Instructions
 				pooled.wrapperBase = base
 			}
@@ -4640,10 +4632,11 @@ func (vm *VM) runWrapperNative(args []runtime.Value, wrapper []Instruction, rawI
 			}
 			callVM = pooled
 		} else {
-			chunk.Instructions = appendWrapper(base, translated)
+			chunk.Instructions = meta.wrapperInstructions(base)
 			callVM = NewVMWithModuleLoader(chunk, vm.stdout, vm.moduleLoader)
 			callVM.wrapperBase = base
 		}
+		callVM.wrapperTail = translated
 		callVM.constantsExtra = args
 		callVM.runEntryIP = len(base)
 	} else {
@@ -4807,6 +4800,40 @@ func (vm *VM) runWrapperNative(args []runtime.Value, wrapper []Instruction, rawI
 		wrapperPool.Put(callVM)
 	}
 	return result, popErr
+}
+
+// errWrapperEntry makes Run enter the wrapper call from its own loop rather than a nested one.
+var errWrapperEntry = errors.New("wrapper entry")
+
+// enterWrapperCall pushes the call sequence's arguments and starts its call from ip, returning where the loop resumes.
+func (vm *VM) enterWrapperCall(ip int) (int, error) {
+	tail := vm.wrapperTail
+	n := len(tail)
+	if n < 2 || tail[n-1].Op != OpReturn {
+		return 0, fmt.Errorf("malformed wrapper call sequence")
+	}
+	if n > 2 {
+		vm.runEntryIP = 0
+		if err := vm.dispatchLoop(tail[:n-2], -1); err != nil {
+			return 0, err
+		}
+	}
+	call := tail[n-2]
+	vm.callSiteLine = int(call.Line)
+	var next int
+	var err error
+	switch call.Op {
+	case OpCall:
+		next, err = vm.call(call, ip)
+	case OpMethodCall:
+		next, err = vm.methodCall(call, ip)
+	case OpConstructClass:
+		next, err = vm.constructClass(call, ip)
+	default:
+		err = fmt.Errorf("unsupported wrapper call op %d", call.Op)
+	}
+	vm.callSiteLine = 0
+	return next + 1, err
 }
 
 // invokeWrapper builds the constants and code for callee.__invoke(args...), with all operands in one backing array.

@@ -588,16 +588,17 @@ func persistModuleGlobals(vm *bytecode.VM, rec *moduleRecord) {
 	rec.globalsMu.Unlock()
 }
 
-// maxPooledVMs bounds the idle workers kept for one module.
-const maxPooledVMs = 256
+const (
+	maxPooledVMs   = 128
+	pooledVMsFloor = 2
+)
 
 // vmPool keeps a module's idle worker VMs for reuse. Unlike sync.Pool it is
 // not emptied at every garbage collection: that made a busy program rebuild
 // a worker for most cross-module calls, and the discarded workers made it
 // collect more often still.
 type vmPool struct {
-	mu   sync.Mutex
-	free []*bytecode.VM
+	idle bytecode.IdleVMPool
 	// rec is the module's record once published; a pool can exist before its module finishes loading.
 	rec atomic.Pointer[moduleRecord]
 }
@@ -637,6 +638,7 @@ func (l *Loader) addPool(module string) *vmPool {
 		}
 	}
 	pool := &vmPool{}
+	pool.idle.Init(maxPooledVMs, pooledVMsFloor)
 	next[module] = pool
 	l.vmPools.Store(&next)
 	return pool
@@ -657,26 +659,9 @@ func (l *Loader) hostChunk(module string) (*vmPool, *bytecode.Chunk, bool) {
 	return pool, &rec.chunk, true
 }
 
-func (p *vmPool) Get() *bytecode.VM {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	n := len(p.free)
-	if n == 0 {
-		return nil
-	}
-	vm := p.free[n-1]
-	p.free[n-1] = nil
-	p.free = p.free[:n-1]
-	return vm
-}
+func (p *vmPool) Get() *bytecode.VM { return p.idle.Get() }
 
-func (p *vmPool) Put(vm *bytecode.VM) {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	if len(p.free) < maxPooledVMs {
-		p.free = append(p.free, vm)
-	}
-}
+func (p *vmPool) Put(vm *bytecode.VM) { p.idle.Put(vm) }
 
 // moduleVM returns a pooled (or fresh) host VM bound to the module's
 // chunk and configured with the module's canonical state. Hosts carry

@@ -8,6 +8,7 @@ import (
 	"math/big"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"golang.org/x/text/collate"
@@ -35,13 +36,13 @@ type localeDateData struct {
 //go:embed locale_dates.json
 var localeDatesJSON []byte
 
-var localeDates = func() map[string]localeDateData {
+var localeDates = sync.OnceValue(func() map[string]localeDateData {
 	var data map[string]localeDateData
 	if err := json.Unmarshal(localeDatesJSON, &data); err != nil {
 		panic(err)
 	}
 	return data
-}()
+})
 
 func registerLocale(r *Registry) {
 	r.Register("locale", "canonicalTag", localeCanonicalTag)
@@ -153,11 +154,11 @@ func localeNumericValue(v runtime.Value) (*big.Rat, error) {
 }
 
 func localeData(tag language.Tag) localeDateData {
-	if data, ok := localeDates[tag.String()]; ok {
+	if data, ok := localeDates()[tag.String()]; ok {
 		return data
 	}
 	base, _ := tag.Base()
-	return localeDates[base.String()]
+	return localeDates()[base.String()]
 }
 
 func localeFormatExact(value *big.Rat, tag language.Tag, minimum, maximum int, grouping bool) string {
