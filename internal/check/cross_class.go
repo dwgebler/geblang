@@ -795,7 +795,15 @@ func (g *classGraph) addInterfaceMembers(scope *moduleScope, name string, member
 	return true
 }
 
-// testBaseSignatures types every parameter any: only the argument count of an inherited assertion is checked.
+// testBaseParamType types the expected message of assertThrows/assertThrowsOf; the callable stays any because the static callable type excludes classes.
+func testBaseParamType(methodLower, param string) *ast.TypeRef {
+	if (methodLower == "assertthrows" || methodLower == "assertthrowsof") && strings.HasPrefix(param, "string ") {
+		return &ast.TypeRef{Name: "string"}
+	}
+	return &ast.TypeRef{Name: "any", Nullable: true}
+}
+
+// testBaseSignatures checks only the argument count of an inherited assertion, except as testBaseParamType types it.
 func testBaseSignatures(methodLower string) ([]semantic.MethodSignature, bool) {
 	for name, doc := range native.TestBaseMethods {
 		if strings.ToLower(name) != methodLower {
@@ -805,7 +813,7 @@ func testBaseSignatures(methodLower string) ([]semantic.MethodSignature, bool) {
 		for _, params := range append([][]string{doc.Params}, doc.Alternates...) {
 			sig := semantic.MethodSignature{}
 			for _, p := range params {
-				sig.Params = append(sig.Params, &ast.TypeRef{Name: "any", Nullable: true})
+				sig.Params = append(sig.Params, testBaseParamType(methodLower, p))
 				if !strings.Contains(p, " = ") {
 					sig.Required++
 				}

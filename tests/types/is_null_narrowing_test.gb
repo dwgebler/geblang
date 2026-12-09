@@ -1,0 +1,47 @@
+/**
+ * @title is null narrowing test
+ * @summary `is null` and `is not null` narrow a nullable variable exactly like == null and != null.
+ */
+import test;
+
+func label(?string name): string {
+    if (name is null) {
+        return "anonymous";
+    }
+    return name;
+}
+
+func shout(?string text): string {
+    if (text is not null) {
+        return text.upper();
+    }
+    return "";
+}
+
+class IsNullNarrowingTest extends test.Test {
+    @test
+    func earlyReturnGuardNarrowsTheRest(): void {
+        this.assertEquals("anonymous", label(null));
+        this.assertEquals("geiger", label("geiger"));
+    }
+
+    @test
+    func isNotNullNarrowsTheTrueBranch(): void {
+        this.assertEquals("LOUD", shout("loud"));
+        this.assertEquals("", shout(null));
+    }
+
+    @test
+    func elseBranchAndTernaryAreNarrowed(): void {
+        ?string dir = "/cache";
+        string chosen = "";
+        if (dir is null) {
+            chosen = "/fallback";
+        } else {
+            chosen = dir;
+        }
+        this.assertEquals("/cache", chosen);
+        string viaTernary = (dir is null) ? "/fallback" : dir;
+        this.assertEquals("/cache", viaTernary);
+    }
+}

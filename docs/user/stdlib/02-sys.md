@@ -39,7 +39,7 @@ io.println(sys.cwd());
 | `pid()` | `int` | Current process ID |
 | `goroutineId()` | `int` | Id of the task or request currently running (see below) |
 | `username()` | `string` | Current OS username |
-| `homedir()` | `string` | Current user's home directory |
+| `homedir()` | `string` | Current user's home directory: `$HOME` (`%USERPROFILE%` on Windows), or the account's home directory when that is unset |
 | `tmpdir()` | `string` | Host temporary directory |
 | `cwd()` | `string` | Current working directory |
 

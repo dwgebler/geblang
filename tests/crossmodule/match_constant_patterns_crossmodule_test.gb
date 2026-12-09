@@ -1,0 +1,100 @@
+/**
+ * @title Imported constants as match patterns
+ * @summary `case module.CONSTANT` matches by equality, while classes, enum
+ * variants, type aliases, native classes and unexported classes test
+ * membership, whether qualified or from-imported. A module's own functions
+ * match on its constants.
+ */
+import test;
+import datetime;
+import json;
+import match_constant_patterns_donor as report;
+from datetime import Instant;
+from match_constant_patterns_donor import Finding, Score, APPROVE;
+
+class Holder {
+    string APPROVE = "field";
+}
+
+func viaShadowingParameter(Holder report): string {
+    return match ("field") { case report.APPROVE => "parameter"; default => "module"; };
+}
+
+func viaScopedImport(any v): string {
+    import match_constant_patterns_donor as scoped;
+    return match (v) { case scoped.Finding => "finding"; case scoped.APPROVE => "approve"; default => "no"; };
+}
+
+func viaScopedFromImport(any v): string {
+    from match_constant_patterns_donor import Score, REQUEST_CHANGES;
+    return match (v) { case Score => "score"; case REQUEST_CHANGES => "changes"; default => "no"; };
+}
+
+func icon(string verdict): string {
+    return match (verdict) {
+        case report.APPROVE => "pass";
+        case report.REQUEST_CHANGES => "fail";
+        case report.Verdicts.COMMENT => "note";
+        default => "unknown";
+    };
+}
+
+class MatchConstantPatternsCrossModuleTest extends test.Test {
+    @test
+    func importedConstantsMatchByEquality(): void {
+        this.assertEquals("pass", icon("approve"));
+        this.assertEquals("fail", icon("request_changes"));
+        this.assertEquals("note", icon("comment"));
+        this.assertEquals("unknown", icon("other"));
+    }
+
+    @test
+    func donorMatchesItsOwnConstants(): void {
+        this.assertEquals("fail", report.icon("request_changes"));
+        this.assertEquals("pass", report.icon("approve"));
+    }
+
+    @test
+    func importedTypesStillTestMembership(): void {
+        this.assertEquals("finding", match (report.Finding()) { case report.Finding => "finding"; default => "no"; });
+        this.assertEquals("finding", match (Finding()) { case "x" | Finding => "finding"; default => "no"; });
+        this.assertEquals("failed", match (report.Outcome.Failed("x")) {
+            case report.Outcome.Passed => "passed";
+            case report.Outcome.Failed => "failed";
+            default => "no";
+        });
+    }
+
+    @test
+    func fromImportedConstantMatchesByEquality(): void {
+        this.assertEquals("hit", match ("approve") { case APPROVE => "hit"; default => "miss"; });
+        this.assertEquals("hit", match ("approve") { case "x" | APPROVE => "hit"; default => "miss"; });
+    }
+
+    @test
+    func typeOnlyExportsTestMembership(): void {
+        this.assertEquals("score", match (3) { case report.Score => "score"; default => "no"; });
+        this.assertEquals("score", match (2.5f) { case Score => "score"; default => "no"; });
+        this.assertEquals("no", match ("s") { case Score => "score"; default => "no"; });
+        this.assertEquals("draft", match (report.draft()) { case report.Draft => "draft"; default => "no"; });
+        this.assertEquals("no", match ("s") { case json.JsonReader => "reader"; default => "no"; });
+    }
+
+    @test
+    func nativeClassesTestMembership(): void {
+        any moment = datetime.Instant(0);
+        this.assertEquals("instant", match (moment) { case datetime.Instant => "instant"; default => "no"; });
+        this.assertEquals("instant", match (moment) { case Instant => "instant"; default => "no"; });
+        this.assertEquals("instant", match (moment) { case "x" | datetime.Instant => "instant"; default => "no"; });
+    }
+
+    @test
+    func scopedImportsAndShadowingResolveByScope(): void {
+        this.assertEquals("parameter", viaShadowingParameter(Holder()));
+        this.assertEquals("finding", viaScopedImport(report.Finding()));
+        this.assertEquals("approve", viaScopedImport("approve"));
+        this.assertEquals("score", viaScopedFromImport(7));
+        this.assertEquals("changes", viaScopedFromImport("request_changes"));
+        this.assertEquals("no", viaScopedFromImport("other"));
+    }
+}

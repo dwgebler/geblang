@@ -1,0 +1,3 @@
+module enum_variant_constructor_donor;
+
+export enum Res { Ok(string), Err(string), Empty }

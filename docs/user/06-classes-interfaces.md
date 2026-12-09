@@ -2684,6 +2684,15 @@ let result = Result.Ok("saved");
 
 Enums support equality, `instanceof`, and match destructuring.
 
+A variant with a payload, named without a call, is its constructor function. It
+can be stored, passed to a function, or used as a callback:
+
+```gb
+let ok = Result.Ok;
+io.println(ok("saved"));                # Result.Ok(saved)
+io.println(["a", "b"].map(Result.Err)); # [Result.Err(a), Result.Err(b)]
+```
+
 A variant is a dict key or set member by value: equal variants are the same
 key, so sets deduplicate them and dict lookups find them whichever expression
 produced the variant. A variant with a payload keys by its payload too, so

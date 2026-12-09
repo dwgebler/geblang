@@ -80,12 +80,32 @@ func (e *Evaluator) cliWithContext(call *ast.CallExpression, args []runtime.Valu
 }
 
 func (e *Evaluator) cliIsTerminal(call *ast.CallExpression, args []runtime.Value) (runtime.Value, error) {
-	if len(args) != 0 {
-		return nil, fmt.Errorf("cli.isTerminal expects no arguments")
+	if len(args) > 1 {
+		return nil, fmt.Errorf("cli.isTerminal expects at most one argument")
 	}
-	if terminal := e.input.state().terminal; terminal != nil {
-		return runtime.Bool{Value: *terminal}, nil
+	stream := "stderr"
+	if len(args) == 1 {
+		name, ok := args[0].(runtime.String)
+		if !ok {
+			return nil, runtime.ClassifiedError{Class: "TypeError", Message: "cli.isTerminal stream must be a string, got " + args[0].TypeName()}
+		}
+		stream = name.Value
 	}
-	file, ok := e.stderr.(*os.File)
+	state := e.input.state()
+	var target any
+	switch stream {
+	case "stdout":
+		target = e.stdout
+	case "stderr":
+		target = e.stderr
+	case "stdin":
+		target = state.source
+	default:
+		return nil, runtime.ClassifiedError{Class: "ValueError", Message: fmt.Sprintf("cli.isTerminal stream must be \"stdout\", \"stderr\" or \"stdin\", got %q", stream)}
+	}
+	if state.terminal != nil {
+		return runtime.Bool{Value: *state.terminal}, nil
+	}
+	file, ok := target.(*os.File)
 	return runtime.Bool{Value: ok && isatty.IsTerminal(file.Fd())}, nil
 }

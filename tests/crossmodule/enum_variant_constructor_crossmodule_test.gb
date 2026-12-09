@@ -1,0 +1,21 @@
+/**
+ * @title Imported tagged enum variant referenced without a call
+ * @summary `module.Enum.Variant` for an imported variant with a payload is a
+ * constructor function, the same as for a local enum.
+ */
+import test;
+import enum_variant_constructor_donor as donor;
+
+class EnumVariantConstructorCrossModuleTest extends test.Test {
+    @test
+    func importedTaggedVariantIsAFunction(): void {
+        this.assertEquals("func", typeof(donor.Res.Ok));
+    }
+
+    @test
+    func importedConstructorBuildsTheVariant(): void {
+        any ctor = donor.Res.Ok;
+        this.assertEquals(donor.Res.Ok("x"), ctor("x"));
+        this.assertEquals([donor.Res.Err("a")], ["a"].map(donor.Res.Err));
+    }
+}

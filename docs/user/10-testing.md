@@ -179,7 +179,10 @@ Prefer the `assert*` forms in new tests for consistency.
 ### Asserting that code raises
 
 `assertThrows` takes a zero-argument callable and fails unless it
-raises. Pass a second string argument to also require the error
+raises. Any callable works: a function or closure, a bound method, an
+object with `__invoke`, or a class, in which case constructing it with no
+arguments must raise. A first argument that is not callable is an error,
+not a pass. Pass a second string argument to also require the error
 message contain a substring. `assertThrowsOf` additionally checks the
 error class, walking the parent chain like a `catch` clause. The class
 is given as a class value or a name string, so built-in error classes

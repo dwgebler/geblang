@@ -1,0 +1,83 @@
+/**
+ * @title Short option forms test
+ * @summary Attached short-option values, grouped short flags and numeric positionals.
+ */
+import test;
+import cli;
+import args;
+import cli.command as cmd;
+
+dict<string, any> spec = {
+    "context": {"type": "string", "short": "c"},
+    "count": {"type": "int", "short": "n"},
+    "verbose": {"type": "bool", "short": "v"},
+    "quiet": {"type": "bool", "short": "q"},
+};
+
+class ParseArgsShortFormsTest extends test.Test {
+    @test
+    func attachedValuesBindToTheShortOption(): void {
+        this.assertEquals("review", cli.parseArgs(["-creview"], spec)["context"]);
+        this.assertEquals("@notes.md", cli.parseArgs(["-c@notes.md"], spec)["context"]);
+        this.assertEquals("x", cli.parseArgs(["-c=x"], spec)["context"]);
+        this.assertEquals(5, cli.parseArgs(["-n5"], spec)["count"]);
+        this.assertEquals("-5", cli.parseArgs(["-c-5"], spec)["context"]);
+    }
+
+    @test
+    func groupedFlagsSetEveryLetter(): void {
+        dict<string, any> parsed = cli.parseArgs(["-vq", "file.txt"], spec);
+        this.assertEquals(true, parsed["verbose"]);
+        this.assertEquals(true, parsed["quiet"]);
+        this.assertEquals(["file.txt"], parsed["_"]);
+    }
+
+    @test
+    func aGroupCanEndWithAValueOption(): void {
+        dict<string, any> attached = cli.parseArgs(["-vcfast"], spec);
+        this.assertEquals(true, attached["verbose"]);
+        this.assertEquals("fast", attached["context"]);
+        dict<string, any> separate = cli.parseArgs(["-vc", "slow"], spec);
+        this.assertEquals("slow", separate["context"]);
+    }
+
+    @test
+    func problemsAreReportedThroughError(): void {
+        this.assertEquals("unknown option: -z", cli.parseArgs(["-vz"], spec)["error"]);
+        this.assertEquals("option -n: expected integer, got \"five\"", cli.parseArgs(["-nfive"], spec)["error"]);
+        this.assertEquals("option -c requires a value", cli.parseArgs(["-vc"], spec)["error"]);
+    }
+
+    @test
+    func numbersDoubleDashAndConsumedValuesStayIntact(): void {
+        this.assertEquals(["-12", "-1.5"], cli.parseArgs(["-12", "-1.5"], spec)["_"]);
+        this.assertEquals(["-cX"], cli.parseArgs(["--", "-cX"], spec)["_"]);
+        this.assertEquals("-vq", cli.parseArgs(["-c", "-vq"], spec)["context"]);
+        this.assertEquals(false, cli.parseArgs(["-c", "-vq"], spec)["verbose"]);
+    }
+
+    @test
+    func floatWordsAreOptionLettersNotNumbers(): void {
+        this.assertEquals("option -n: expected integer, got \"an\"", cli.parseArgs(["-nan"], spec)["error"]);
+        this.assertEquals(["-.5"], cli.parseArgs(["-.5"], spec)["_"]);
+    }
+
+    @test
+    func anEmptyAttachedValueDoesNotTakeTheNextArgument(): void {
+        dict<string, any> parsed = cli.parseArgs(["-c=", "file.txt"], spec);
+        this.assertEquals("", parsed["context"]);
+        this.assertEquals(["file.txt"], parsed["_"]);
+        this.assertEquals(null, parsed["error"]);
+    }
+
+    @test
+    func argsParseAndCommandBuildersShareTheForms(): void {
+        this.assertEquals("review", args.parse(["-creview"], spec)["context"]);
+        let deploy = cmd.newCommand("deploy", "Deploy")
+            .option(cmd.newOption("env", "string").short("e"))
+            .option(cmd.newOption("dry", "bool").short("d"));
+        dict<string, any> parsed = deploy.parse(["-deprod"]);
+        this.assertEquals(true, parsed["dry"]);
+        this.assertEquals("prod", parsed["env"]);
+    }
+}

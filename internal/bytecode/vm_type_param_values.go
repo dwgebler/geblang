@@ -30,6 +30,36 @@ func (vm *VM) execRareOp(instruction Instruction) error {
 	switch instruction.Op {
 	case OpWrapperTail:
 		return errWrapperEntry
+	case OpMatchTypeKind:
+		top, err := vm.peek()
+		if err != nil {
+			return vm.runtimeError(instruction, "%s", err.Error())
+		}
+		if len(instruction.Operands) > 0 && instruction.Operands[0] == 0 {
+			_, isEnum := top.(*runtime.EnumDef)
+			vm.push(runtime.Bool{Value: isEnum})
+			return nil
+		}
+		vm.push(runtime.Bool{Value: runtime.CaseNameIsType(top)})
+		return nil
+	case OpMatchModuleMember:
+		canonical, err := vm.constantStringAt(instruction, instruction.Operands[0], "module name must be string")
+		if err != nil {
+			return err
+		}
+		name, err := vm.constantStringAt(instruction, instruction.Operands[1], "member name must be string")
+		if err != nil {
+			return err
+		}
+		value, ok := vm.caseModuleMember(canonical, name)
+		if !ok {
+			vm.push(runtime.Null{})
+			vm.push(runtime.Bool{Value: true})
+			return nil
+		}
+		vm.push(value)
+		vm.push(runtime.Bool{Value: runtime.CaseNameIsType(value)})
+		return nil
 	case OpDisplayString, OpPrint, OpPrintln:
 		return vm.execDisplayOp(instruction)
 	case OpLoadInterface:
@@ -140,4 +170,16 @@ func (vm *VM) boundFieldTypeInfos(class runtime.BytecodeClass, typeArgs []string
 	}
 	fields, _ := vm.classFieldsForConversion(target)
 	return fields
+}
+
+// caseModuleMember reads a module member without failing, a source export first as the evaluator does.
+func (vm *VM) caseModuleMember(canonical, name string) (runtime.Value, bool) {
+	if vm.moduleLoader != nil {
+		if module, err := vm.moduleLoader.LoadModule(canonical, ""); err == nil && module != nil {
+			if value, ok := vm.moduleExport(module, name); ok {
+				return value, true
+			}
+		}
+	}
+	return vm.nativeMemberValue(canonical, name)
 }

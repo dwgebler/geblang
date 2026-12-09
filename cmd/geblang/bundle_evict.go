@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"geblang/internal/filelock"
@@ -22,6 +23,18 @@ const (
 	bundleHoldRetries = 3
 	privateSuffixLen  = 16
 )
+
+// bundleOwner is the resolved path of the running binary, recorded in each extraction it uses.
+var bundleOwner = sync.OnceValue(func() string {
+	exe, err := os.Executable()
+	if err != nil {
+		return ""
+	}
+	if resolved, err := filepath.EvalSymlinks(exe); err == nil {
+		exe = resolved
+	}
+	return exe
+})
 
 // bundleDirLock stays open for the process lifetime so evictors in other processes skip this extraction.
 var bundleDirLock *os.File
@@ -88,7 +101,7 @@ func holdBundleDir(dir string, extract func() error) error {
 		f, err := os.OpenFile(lockPath, os.O_RDWR|os.O_CREATE, 0o644)
 		if err == nil {
 			// Writing through the handle marks the dir used; Windows denies writes under a shared lock, so write first.
-			_, _ = f.WriteAt([]byte{'\n'}, 0)
+			_, _ = f.WriteAt([]byte(bundleOwner()+"\n"), 0)
 		} else {
 			f, err = os.Open(lockPath)
 		}
@@ -122,8 +135,8 @@ func sameOpenFile(f *os.File, path string) bool {
 	return err == nil && os.SameFile(open, current)
 }
 
-// evictStaleBundleDirs removes other bundle extractions in root unused for bundleIdleLimit and not locked by a running instance.
-func evictStaleBundleDirs(root, keep string, now time.Time) int {
+// evictStaleBundleDirs removes other bundle extractions in root not locked by a running instance that are unused for bundleIdleLimit or were last used by owner.
+func evictStaleBundleDirs(root, keep, owner string, now time.Time) int {
 	d, err := os.Open(root)
 	if err != nil {
 		return 0
@@ -137,7 +150,7 @@ func evictStaleBundleDirs(root, keep string, now time.Time) int {
 			if evicted >= bundleEvictLimit || !entry.IsDir() || entry.Name() == keep || !isBundleDirName(entry.Name()) {
 				continue
 			}
-			if evictBundleDir(root, entry.Name(), now) {
+			if evictBundleDir(root, entry.Name(), owner, now) {
 				evicted++
 			}
 		}
@@ -148,7 +161,15 @@ func evictStaleBundleDirs(root, keep string, now time.Time) int {
 	return evicted
 }
 
-func evictBundleDir(root, name string, now time.Time) bool {
+// lockOwner reads the binary path recorded on the first line of a lock file.
+func lockOwner(f *os.File) string {
+	buf := make([]byte, 4096)
+	n, _ := f.ReadAt(buf, 0)
+	line, _, _ := strings.Cut(string(buf[:n]), "\n")
+	return line
+}
+
+func evictBundleDir(root, name, owner string, now time.Time) bool {
 	dir := filepath.Join(root, name)
 	if info, err := os.Lstat(dir); err != nil || !ownedByCurrentUser(info) {
 		return false
@@ -156,11 +177,18 @@ func evictBundleDir(root, name string, now time.Time) bool {
 	lockPath := filepath.Join(dir, bundleLockName)
 	// Extractions without a lock file predate locking and cannot prove they are unused.
 	info, err := os.Lstat(lockPath)
-	if err != nil || !info.Mode().IsRegular() || now.Sub(info.ModTime()) < bundleIdleLimit {
+	if err != nil || !info.Mode().IsRegular() {
 		return false
 	}
 	f, err := os.Open(lockPath)
 	if err != nil {
+		return false
+	}
+	evictable := func(modTime time.Time) bool {
+		return now.Sub(modTime) >= bundleIdleLimit || owner != "" && lockOwner(f) == owner
+	}
+	if !evictable(info.ModTime()) {
+		f.Close()
 		return false
 	}
 	if ok, err := filelock.Lock(f, true, false); !ok || err != nil {
@@ -168,7 +196,7 @@ func evictBundleDir(root, name string, now time.Time) bool {
 		return false
 	}
 	locked, err := f.Stat()
-	if err != nil || now.Sub(locked.ModTime()) < bundleIdleLimit || !sameOpenFile(f, lockPath) {
+	if err != nil || !evictable(locked.ModTime()) || !sameOpenFile(f, lockPath) {
 		f.Close()
 		return false
 	}

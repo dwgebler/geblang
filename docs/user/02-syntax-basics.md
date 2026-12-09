@@ -174,15 +174,25 @@ Double-quoted strings process escape sequences and support interpolation:
 string msg = "Hello ${name}!\n";
 ```
 
-The escapes are `\n`, `\t`, `\r`, `\\`, `\"`, `\0` (and the other
-single-letter C escapes), plus `\u{HEX}` for a Unicode code point by hex
-value:
+The escapes are:
+
+| Escape | Value |
+|--------|-------|
+| `\n`, `\t`, `\r` | newline, tab, carriage return |
+| `\0` | NUL (code point 0) |
+| `\a`, `\b`, `\f`, `\v` | bell, backspace, form feed, vertical tab |
+| `\e` | ESC (code point 27, the start of terminal colour codes) |
+| `\\`, `\"`, `\'` | backslash, double quote, single quote |
+| `\$` | a literal `$`; `"\${name}"` is the text `${name}`, not an interpolation |
+| `\u{HEX}` | the Unicode code point with that hex value |
 
 ```gb
 io.println("tab\tend");
 io.println("\u{41}");      # A
 io.println("\u{20AC}");    # €
 io.println("\u{1F600}");   # 😀  (U+1F600)
+io.println("\e[1mbold\e[0m");
+io.println("cost: \$5");  # cost: $5
 ```
 
 `\u{...}` is the idiomatic way to write a code point in a literal (the same
@@ -190,6 +200,11 @@ value `string.fromCodePoint(...)` produces). It takes 1 to 6 hex digits; an
 empty, out-of-range, or surrogate value is a compile error. Escapes,
 including `\u{...}`, are decoded inside interpolated strings too, so
 `"emoji \u{1F600} for ${name}"` works as expected.
+
+Any other backslash sequence is a compile error, including forms from other
+languages such as `\x1b` and `\u0000` (write `\u{1B}` and `\u{0}`). To keep a
+backslash in the text, write `\\` or use a single-quoted string, which is
+useful for regular expressions: `'\d+'`.
 
 Any expression can appear inside `${...}`:
 

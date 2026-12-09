@@ -74,7 +74,11 @@ func (c *Compiler) compileStatement(stmt ast.Statement) error {
 			}
 			nameIdx := int64(len(c.chunk.Constants))
 			c.chunk.Constants = append(c.chunk.Constants, runtime.String{Value: item.Name.Value})
-			operands = append(operands, nameIdx, c.importSlot(item.Local(), item.Name.Token.Line, item.Name.Token.Column))
+			slot := c.importSlot(item.Local(), item.Name.Token.Line, item.Name.Token.Column)
+			if !c.inGlobalScope() {
+				c.scopedFromImports[slot] = canonical + "." + item.Name.Value
+			}
+			operands = append(operands, nameIdx, slot)
 			if !native {
 				if c.chunk.FromImports == nil {
 					c.chunk.FromImports = map[string]string{}
@@ -1825,6 +1829,12 @@ func (c *Compiler) compileMatchCaseCondition(valueSlot int64, matchCase ast.Matc
 		c.emitConstant(runtime.String{Value: typeName}, line, col)
 		c.emitAt(OpInstanceOf, line, col)
 	case matchCase.Type != nil:
+		if leaves, ok := ast.CaseNameLeaves(matchCase.Type); ok && matchCase.Name == nil && c.caseNamesNeedValue(leaves) {
+			if err := c.emitCaseNameLeaves(valueSlot, leaves, line, col); err != nil {
+				return nil, err
+			}
+			break
+		}
 		c.emitInstanceofTarget(matchCase.Type.String(), matchCase.Type, line, col)
 	case matchCase.ListPattern != nil:
 		c.emitAt(OpMatchListShape, line, col, int64(len(matchCase.ListPattern.Bindings)))
@@ -1922,20 +1932,178 @@ func (c *Compiler) compileMatchCaseCondition(valueSlot int64, matchCase ast.Matc
 	return nextJumps, nil
 }
 
-// emitOrAlternateCheck emits the type-or-equality check for a single
-// or-pattern alternate. The value to test is already on the stack.
-// Bare-type alternates (e.g. `int`, stored as an Identifier) emit
-// OpInstanceOf; everything else evaluates the expression and emits OpEqual.
+// emitOrAlternateCheck replaces the subject on the stack with whether one or-pattern alternate matches it.
 func (c *Compiler) emitOrAlternateCheck(alt ast.Expression, line, col int) error {
-	if ident, ok := alt.(*ast.Identifier); ok && isOrAlternateBuiltinType(ident.Value) {
-		c.emitConstant(runtime.String{Value: ident.Value}, line, col)
-		c.emitAt(OpInstanceOf, line, col)
-		return nil
+	if ident, ok := alt.(*ast.Identifier); ok {
+		if isOrAlternateBuiltinType(ident.Value) {
+			c.emitConstant(runtime.String{Value: ident.Value}, line, col)
+			c.emitAt(OpInstanceOf, line, col)
+			return nil
+		}
+		return c.emitCaseNameTest(&ast.TypeRef{Token: ident.Token, Name: ident.Value}, line, col)
 	}
 	if err := c.compileExpression(alt); err != nil {
 		return err
 	}
 	c.emitAt(OpEqual, line, col)
+	return nil
+}
+
+func (c *Compiler) caseNamesNeedValue(leaves []*ast.TypeRef) bool {
+	for _, leaf := range leaves {
+		if c.caseNameNeedsValue(leaf) {
+			return true
+		}
+	}
+	return false
+}
+
+// caseNameNeedsValue reports whether a bare case name may denote a value, which only its runtime value can settle.
+func (c *Compiler) caseNameNeedsValue(leaf *ast.TypeRef) bool {
+	if c.resolveTypeRef(leaf).String() != leaf.String() {
+		if _, bound := c.resolveName(leaf.Name); !bound {
+			return false
+		}
+	}
+	name := leaf.Name
+	dot := strings.LastIndexByte(name, '.')
+	if dot < 0 {
+		_, bound := c.resolveName(name)
+		return bound
+	}
+	return !c.isLocalEnumName(name[:dot])
+}
+
+func (c *Compiler) isLocalEnumName(name string) bool {
+	if resolved, ok := c.resolveName(name); ok && resolved.kind == "local" {
+		return false
+	}
+	index, ok := c.enums[strings.ToLower(name)]
+	if !ok || int(index) >= len(c.chunk.Constants) {
+		return false
+	}
+	def, ok := c.chunk.Constants[index].(*runtime.EnumDef)
+	return ok && def.Name == name
+}
+
+func (c *Compiler) caseNameHeadKnown(head string) bool {
+	if _, ok := c.resolveName(head); ok {
+		return true
+	}
+	if _, ok := c.moduleAliases[head]; ok {
+		return true
+	}
+	if _, ok := c.fromImports[head]; ok {
+		return true
+	}
+	lower := strings.ToLower(head)
+	_, isClass := c.classes[lower]
+	_, isEnum := c.enums[lower]
+	_, isInterface := c.interfaces[lower]
+	return isClass || isEnum || isInterface || runtime.IsBuiltinErrorClass(head)
+}
+
+func (c *Compiler) fromImportedMember(name string) (string, bool) {
+	resolved, bound := c.resolveName(name)
+	if bound && resolved.kind == "local" {
+		return "", false
+	}
+	qualified, ok := c.scopedFromImports[resolved.slot]
+	if !bound || !ok {
+		qualified, ok = c.fromImports[name]
+		if ok && bound && resolved.slot != c.globals[name] {
+			ok = false
+		}
+	}
+	if !ok || !strings.Contains(qualified, ".") {
+		return "", false
+	}
+	return qualified, true
+}
+
+func (c *Compiler) isModulePrefix(prefix string) bool {
+	if _, imported := c.moduleAliases[prefix]; !imported {
+		return false
+	}
+	head, _, _ := strings.Cut(prefix, ".")
+	resolved, bound := c.resolveName(head)
+	if c.sourceModuleAliases[prefix] {
+		return !bound || resolved.kind != "local"
+	}
+	return !bound
+}
+
+// emitCaseNameLeaves pushes whether the subject matches any leaf; the subject is already on the stack.
+func (c *Compiler) emitCaseNameLeaves(valueSlot int64, leaves []*ast.TypeRef, line, col int) error {
+	var matchedJumps []int
+	for i, leaf := range leaves {
+		if i > 0 {
+			c.emitAt(OpGetLocal, line, col, valueSlot)
+		}
+		if err := c.emitCaseNameTest(leaf, line, col); err != nil {
+			return err
+		}
+		if i == len(leaves)-1 {
+			break
+		}
+		next := c.emitJump(OpJumpIfFalse, line, col)
+		c.emitConstant(runtime.Bool{Value: true}, line, col)
+		matchedJumps = append(matchedJumps, c.emitJump(OpJump, line, col))
+		c.patchJump(next)
+	}
+	for _, jump := range matchedJumps {
+		c.patchJump(jump)
+	}
+	return nil
+}
+
+// emitCaseNameTest replaces the subject on the stack with whether it matches a bare case name.
+func (c *Compiler) emitCaseNameTest(leaf *ast.TypeRef, line, col int) error {
+	name := leaf.Name
+	if !c.caseNameNeedsValue(leaf) {
+		c.emitInstanceofTarget(name, leaf, line, col)
+		return nil
+	}
+	var doneJumps []int
+	typeTest := func() {
+		c.emitAt(OpPop, line, col)
+		c.emitInstanceofTarget(name, leaf, line, col)
+		doneJumps = append(doneJumps, c.emitJump(OpJump, line, col))
+	}
+	dot := strings.LastIndexByte(name, '.')
+	imported, isFromImport := c.fromImportedMember(name)
+	switch {
+	case isFromImport:
+		member := strings.LastIndexByte(imported, '.')
+		c.emitAt(OpMatchModuleMember, line, col, c.addConstant(runtime.String{Value: imported[:member]}), c.addConstant(runtime.String{Value: imported[member+1:]}))
+	case dot >= 0 && c.isModulePrefix(name[:dot]):
+		c.emitAt(OpMatchModuleMember, line, col, c.addConstant(runtime.String{Value: c.canonicalModule(name[:dot])}), c.addConstant(runtime.String{Value: name[dot+1:]}))
+	default:
+		if dot >= 0 {
+			if head, _, _ := strings.Cut(name, "."); !c.caseNameHeadKnown(head) {
+				return fmt.Errorf("line %d:%d: unknown type or value %q in case pattern", leaf.Token.Line, leaf.Token.Column, head)
+			}
+			if err := c.compileExpression(ast.NameExpression(leaf.Token, name[:dot])); err != nil {
+				return err
+			}
+			c.emitAt(OpMatchTypeKind, line, col, 0)
+			notEnum := c.emitJump(OpJumpIfFalse, line, col)
+			typeTest()
+			c.patchJump(notEnum)
+			c.emitAt(OpPop, line, col)
+		}
+		if err := c.compileExpression(ast.NameExpression(leaf.Token, name)); err != nil {
+			return err
+		}
+		c.emitAt(OpMatchTypeKind, line, col, 1)
+	}
+	notType := c.emitJump(OpJumpIfFalse, line, col)
+	typeTest()
+	c.patchJump(notType)
+	c.emitAt(OpEqual, line, col)
+	for _, jump := range doneJumps {
+		c.patchJump(jump)
+	}
 	return nil
 }
 

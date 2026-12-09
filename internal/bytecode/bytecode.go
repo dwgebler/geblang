@@ -406,6 +406,10 @@ const (
 	OpSetSpread
 	// OpWrapperTail runs the VM's wrapper call sequence; it is never compiled, only appended once per chunk for wrapper VMs.
 	OpWrapperTail
+	// OpMatchTypeKind {kind} pushes whether the stack top is an enum (kind 0) or a case type name's value (kind 1), leaving it in place.
+	OpMatchTypeKind
+	// OpMatchModuleMember {moduleIndex, nameIndex} pushes a module member (null when absent) and whether a case tests it as a type.
+	OpMatchModuleMember
 )
 
 // Method IDs carried by OpPrimMethod.

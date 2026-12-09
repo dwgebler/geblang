@@ -478,8 +478,7 @@ func (e *Evaluator) assertThrowsOfImpl(args []runtime.Value) (runtime.Value, err
 	if len(args) < 2 || len(args) > 3 {
 		return nil, fmt.Errorf("Test.assertThrowsOf expects (callable, classOrName[, expectedSubstring])")
 	}
-	fn, ok := args[0].(runtime.Function)
-	if !ok {
+	if !runtime.IsCallableValue(args[0]) && !runtime.IsClassValue(args[0]) {
 		return nil, fmt.Errorf("Test.assertThrowsOf expects a callable as the first argument")
 	}
 	expectedClass, err := classNameFromValue(args[1])
@@ -494,7 +493,7 @@ func (e *Evaluator) assertThrowsOfImpl(args []runtime.Value) (runtime.Value, err
 		}
 		expectedSub = s.Value
 	}
-	_, err = e.applyFunction(fn, nil)
+	_, err = e.invokeAssertedCallable(args[0])
 	if isExitError(err) {
 		return nil, err
 	}
@@ -538,14 +537,22 @@ func extractErrorClass(err error) string {
 	return runtime.RecoverableErrorClass(err)
 }
 
+// invokeAssertedCallable calls a function directly and any other callable, such as a class, as a zero-argument call expression.
+func (e *Evaluator) invokeAssertedCallable(callable runtime.Value) (runtime.Value, error) {
+	if fn, ok := callable.(runtime.Function); ok {
+		return e.applyFunction(fn, nil)
+	}
+	call := &ast.CallExpression{Callee: &ast.Identifier{Value: "callable"}}
+	return e.applyCallableValue(callable, call, runtime.NewEnvironment(), nil)
+}
+
 // assertThrowsImpl invokes the callable arg and asserts it raises.
 // Signature: assertThrows(callable) or assertThrows(callable, expectedSubstring).
 func (e *Evaluator) assertThrowsImpl(args []runtime.Value) (runtime.Value, error) {
 	if len(args) < 1 || len(args) > 2 {
 		return nil, fmt.Errorf("Test.assertThrows expects (callable[, expectedSubstring])")
 	}
-	fn, ok := args[0].(runtime.Function)
-	if !ok {
+	if !runtime.IsCallableValue(args[0]) && !runtime.IsClassValue(args[0]) {
 		return nil, fmt.Errorf("Test.assertThrows expects a callable as the first argument")
 	}
 	var expectedSub string
@@ -556,7 +563,7 @@ func (e *Evaluator) assertThrowsImpl(args []runtime.Value) (runtime.Value, error
 		}
 		expectedSub = s.Value
 	}
-	_, err := e.applyFunction(fn, nil)
+	_, err := e.invokeAssertedCallable(args[0])
 	if isExitError(err) {
 		return nil, err
 	}

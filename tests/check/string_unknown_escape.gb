@@ -1,0 +1,3 @@
+import io;
+
+io.println("binary if it contains \x00");

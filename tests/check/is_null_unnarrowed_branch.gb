@@ -1,0 +1,10 @@
+import io;
+
+func show(?string x): string {
+    if (x is null) {
+        return x;
+    }
+    return "set";
+}
+
+io.println(show("a"));

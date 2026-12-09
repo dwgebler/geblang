@@ -1,6 +1,7 @@
 package lexer
 
 import (
+	"errors"
 	"fmt"
 	"strconv"
 	"strings"
@@ -415,6 +416,12 @@ func (l *Lexer) readStringToken(quote rune) token.Token {
 	var raw strings.Builder
 	var value strings.Builder
 	interpolated := false
+	var escapeErr *token.Token
+	failEscape := func(msg string, line, column int) {
+		if escapeErr == nil {
+			escapeErr = &token.Token{Type: token.Illegal, Literal: fmt.Sprintf("%s at %d:%d", msg, line, column), Line: line, Column: column}
+		}
+	}
 
 	for {
 		l.readChar()
@@ -461,18 +468,16 @@ func (l *Lexer) readStringToken(quote rune) token.Token {
 				raw.WriteRune(l.ch)
 				r, err := decodeUnicodeEscape(hex.String())
 				if err != nil {
-					return token.Token{Type: token.Illegal, Literal: fmt.Sprintf("%s at %d:%d", err.Error(), startLine, startColumn), Line: startLine, Column: startColumn}
+					failEscape(err.Error(), startLine, startColumn)
 				}
 				value.WriteRune(r)
 				continue
 			}
-			unquoted, err := strconv.Unquote(`"` + `\` + string(l.ch) + `"`)
-			if err != nil {
-				value.WriteByte('\\')
-				value.WriteRune(l.ch)
-			} else {
-				value.WriteString(unquoted)
+			decoded, ok := simpleEscape(l.ch)
+			if !ok {
+				failEscape(unknownEscapeMessage(l.ch), l.line, l.column-1)
 			}
+			value.WriteRune(decoded)
 			continue
 		}
 		if quote == '"' && l.ch == '$' && l.peekChar() == '{' {
@@ -519,6 +524,9 @@ func (l *Lexer) readStringToken(quote rune) token.Token {
 	}
 
 	l.readChar()
+	if escapeErr != nil {
+		return *escapeErr
+	}
 	tok := token.Token{
 		Type:         token.String,
 		Literal:      value.String(),
@@ -545,6 +553,53 @@ func decodeUnicodeEscape(hex string) (rune, error) {
 		return 0, fmt.Errorf(`invalid unicode codepoint \u{%s}`, hex)
 	}
 	return rune(code), nil
+}
+
+// simpleEscape decodes the character after a backslash; \u{...} is handled by the caller.
+func simpleEscape(ch rune) (rune, bool) {
+	switch ch {
+	case 'n':
+		return '\n', true
+	case 't':
+		return '\t', true
+	case 'r':
+		return '\r', true
+	case '0':
+		return 0, true
+	case 'a':
+		return '\a', true
+	case 'b':
+		return '\b', true
+	case 'f':
+		return '\f', true
+	case 'v':
+		return '\v', true
+	case 'e':
+		return 0x1b, true
+	case '\\', '"', '\'', '$':
+		return ch, true
+	}
+	return 0, false
+}
+
+func unknownEscapeMessage(ch rune) string {
+	if ch == 'x' || ch == 'u' {
+		return fmt.Sprintf(`unknown escape "\%c"; write a code point as \u{HEX}, for example \u{1B}`, ch)
+	}
+	return fmt.Sprintf(`unknown escape "\%c"; write a literal backslash as \\ or use a single-quoted string`, ch)
+}
+
+// IndexInterpolation returns the offset of the first ${ in raw string content that is not escaped, or -1.
+func IndexInterpolation(raw string) int {
+	for i := 0; i < len(raw)-1; i++ {
+		switch {
+		case raw[i] == '\\':
+			i++
+		case raw[i] == '$' && raw[i+1] == '{':
+			return i
+		}
+	}
+	return -1
 }
 
 // UnescapeDoubleQuoted decodes the escape sequences in a double-quoted
@@ -578,12 +633,11 @@ func UnescapeDoubleQuoted(content string) (string, error) {
 			i = j
 			continue
 		}
-		if unquoted, err := strconv.Unquote(`"\` + string(next) + `"`); err == nil {
-			out.WriteString(unquoted)
-		} else {
-			out.WriteByte('\\')
-			out.WriteRune(next)
+		decoded, ok := simpleEscape(next)
+		if !ok {
+			return "", errors.New(unknownEscapeMessage(next))
 		}
+		out.WriteRune(decoded)
 		i++
 	}
 	return out.String(), nil

@@ -423,7 +423,9 @@ geblang check --no-lint src/
 geblang check --strict src/
 ```
 
-`check` parses, semantically analyses, and lints without executing. It validates
+`check` parses, semantically analyses, and lints without executing. A directory
+argument covers every `.gb` file under it at any depth, skipping `vendor/` and
+hidden directories unless you name them directly. It validates
 imports using the same path rules used at runtime. Lint warnings (unused imports,
 unreachable statements) are reported but do not fail the command unless
 `--strict` is used.
@@ -437,6 +439,9 @@ Type-level checks include:
   argument types against declared annotations are caught statically.
 - A module-qualified type name whose module does not export that name is
   flagged: `error[type]: shapes has no exported type NonExistent`
+- A call to a method that a native result object does not have, such as
+  `r.ok()` on the `process.Result` from `process.run`, is an error:
+  `error[semantic]: process.Result has no method ok`
 
 Static-analysis errors are also enforced by `geblang run`: a script that fails
 `check` because of a no-matching-overload call, a type mismatch, or any other

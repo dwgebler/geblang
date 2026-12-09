@@ -140,7 +140,7 @@ func TestPrivateFallbackExtractionNamesAreEvictable(t *testing.T) {
 	old := 40 * 24 * time.Hour
 	fallback := makeBundleDir(t, root, bundleName("a1")+"-0123456789abcdef", old)
 	badSuffix := makeBundleDir(t, root, bundleName("b2")+"-0123", old)
-	if got := evictStaleBundleDirs(root, "", time.Now()); got != 1 || exists(fallback) {
+	if got := evictStaleBundleDirs(root, "", "", time.Now()); got != 1 || exists(fallback) {
 		t.Fatalf("stale fallback extraction not evicted (%d)", got)
 	}
 	if !exists(badSuffix) {

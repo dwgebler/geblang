@@ -653,7 +653,7 @@ func runBundledWithArgs(b *bundle.Bundle, args []string) int {
 			_ = os.RemoveAll(tempDir)
 		}()
 	}
-	evictStaleBundleDirs(tempRoot, filepath.Base(tempDir), time.Now())
+	evictStaleBundleDirs(tempRoot, filepath.Base(tempDir), bundleOwner(), time.Now())
 	bundleCacheRoot = filepath.Join(tempDir, cacheDirName)
 
 	stdlibDir := filepath.Join(tempDir, "stdlib")

@@ -1,0 +1,28 @@
+module match_constant_patterns_donor;
+
+export const string REQUEST_CHANGES = "request_changes";
+export const string APPROVE = "approve";
+
+export class Finding {}
+
+export type Score = int | float;
+
+class Draft {}
+
+export func draft(): any {
+    return Draft();
+}
+
+export class Verdicts {
+    static const string COMMENT = "comment";
+}
+
+export enum Outcome { Passed(int), Failed(string) }
+
+export func icon(string verdict): string {
+    return match (verdict) {
+        case APPROVE => "pass";
+        case REQUEST_CHANGES => "fail";
+        default => "note";
+    };
+}

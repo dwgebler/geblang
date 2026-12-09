@@ -1,0 +1,51 @@
+import test;
+
+const string ESC = "\e";
+const string NUL = "\0";
+
+class StringEscapeTest extends test.Test {
+
+    @test
+    func singleLetterEscapesDecode(): void {
+        this.assertEquals(0, NUL.codePointAt(0));
+        this.assertEquals(27, ESC.codePointAt(0));
+        this.assertEquals("\u{1B}", ESC);
+        this.assertEquals(7, "\a".codePointAt(0));
+        this.assertEquals(8, "\b".codePointAt(0));
+        this.assertEquals(12, "\f".codePointAt(0));
+        this.assertEquals(11, "\v".codePointAt(0));
+        this.assertEquals("'", "\'");
+        this.assertEquals(92, "\\".codePointAt(0));
+    }
+
+    @test
+    func nulByteCanBeFound(): void {
+        string data = "abc\0def";
+        this.assertEquals(7, data.length());
+        this.assertTrue(data.contains(NUL));
+        this.assertFalse("abc0def".contains(NUL));
+    }
+
+    @test
+    func escapedDollarIsLiteralAndNeverInterpolates(): void {
+        int x = 7;
+        this.assertEquals("$", "\$");
+        this.assertEquals("a $" + "{x} b", "a \${x} b");
+        this.assertEquals("lit $" + "{x} and 7", "lit \${x} and ${x}");
+        this.assertEquals("price $42", "price \$42");
+    }
+
+    @test
+    func escapesDecodeInsideTripleQuotedAndInterpolatedStrings(): void {
+        int x = 1;
+        this.assertEquals(27, """\e""".codePointAt(0));
+        this.assertEquals("1\u{1B}", "${x}\e");
+        this.assertEquals(2, "${x}\e".length());
+    }
+
+    @test
+    func singleQuotedStringsStayRaw(): void {
+        this.assertEquals(4, '\x1b'.length());
+        this.assertEquals("\\d+", '\d+');
+    }
+}

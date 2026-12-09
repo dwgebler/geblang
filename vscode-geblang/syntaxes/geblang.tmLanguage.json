@@ -32,7 +32,11 @@
           "name": "string.quoted.triple.double.geblang",
           "begin": "\"\"\"",
           "end": "\"\"\"",
-          "patterns": [{ "include": "#interpolation" }]
+          "patterns": [
+            { "name": "constant.character.escape.geblang", "match": "\\\\([ntr0abfve\\\\\"'$]|u\\{[0-9A-Fa-f]{1,6}\\})" },
+            { "name": "invalid.illegal.escape.geblang", "match": "\\\\." },
+            { "include": "#interpolation" }
+          ]
         },
         {
           "name": "string.quoted.triple.single.geblang",
@@ -44,17 +48,15 @@
           "begin": "\"",
           "end": "\"",
           "patterns": [
-            { "include": "#interpolation" },
-            { "name": "constant.character.escape.geblang", "match": "\\\\." }
+            { "name": "constant.character.escape.geblang", "match": "\\\\([ntr0abfve\\\\\"'$]|u\\{[0-9A-Fa-f]{1,6}\\})" },
+            { "name": "invalid.illegal.escape.geblang", "match": "\\\\." },
+            { "include": "#interpolation" }
           ]
         },
         {
           "name": "string.quoted.single.geblang",
           "begin": "'",
-          "end": "'",
-          "patterns": [
-            { "name": "constant.character.escape.geblang", "match": "\\\\." }
-          ]
+          "end": "'"
         }
       ]
     },

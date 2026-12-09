@@ -741,26 +741,6 @@ func validateEnumInterfaceImplementation(enum *runtime.EnumDef, iface *runtime.I
 	return nil
 }
 
-func enumVariantValue(enum *runtime.EnumDef, name string) (runtime.Value, error) {
-	for _, variant := range enum.Variants {
-		if !strings.EqualFold(variant.Name, name) {
-			continue
-		}
-		if variant.FieldCount == 0 {
-			return runtime.EnumVariant{Enum: enum, Variant: variant.Name}, nil
-		}
-		capturedEnum := enum
-		capturedName := variant.Name
-		return runtime.Function{
-			Name: enum.Name + "." + variant.Name,
-			Native: func(_ *runtime.Instance, args []runtime.Value) (runtime.Value, error) {
-				return runtime.EnumVariant{Enum: capturedEnum, Variant: capturedName, Fields: args}, nil
-			},
-		}, nil
-	}
-	return nil, fmt.Errorf("enum %s has no variant %s", enum.Name, name)
-}
-
 func enumVariantField(ev runtime.EnumVariant, name string) (runtime.Value, error) {
 	switch name {
 	case "variant":

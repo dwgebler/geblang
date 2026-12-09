@@ -48,7 +48,12 @@ and its value is a dict of settings:
 | `help` | `""` | Description shown by `cli.help`. |
 | `min`, `max`, `choices`, `validate` | none | Checks on the parsed value; see [Validation rules](#nullable-input-and-typed-prompts) below. |
 
-Values may be written `--name value` or `--name=value`. Everything after `--`
+Values may be written `--name value` or `--name=value`. A short option takes
+its value as the next argument, attached (`-nAda`, `-n5`) or after `=`
+(`-n=Ada`). Short `bool` options can be grouped, so `-vq` sets both, and a
+group may end with one option that takes a value: `-vnAda` sets `-v` and gives
+`-n` the value `Ada`. An unknown letter in a group sets `error` like any
+unknown option. A number such as `-12` stays positional. Everything after `--`
 is positional, even when it starts with `-`.
 
 ### Result
@@ -189,9 +194,11 @@ prompts for existing tests. Scope contexts around synchronous work; finish
 or await any child tasks before the callback returns. Concurrent code must
 not change the same active context.
 
-`cli.isTerminal()` reports whether stderr is a terminal, respecting the
-context's `terminal` override. Progress goes to stderr so stdout can carry
-machine-readable results.
+`cli.isTerminal(stream)` reports whether `"stdout"`, `"stderr"` or `"stdin"`
+is a terminal; with no argument it checks stderr. Any other stream name
+throws `ValueError`. A context's `terminal` override applies to every stream.
+Progress goes to stderr so stdout can carry machine-readable results; check
+`cli.isTerminal("stdout")` before colouring output that may be piped.
 
 `multiChoose` selects several options at once. On an interactive terminal it
 shows an arrow-key checkbox list (up/down or `j`/`k` move, space toggles, `a`
@@ -224,12 +231,25 @@ Style options:
 
 | Key         | Values                                                    |
 |-------------|-----------------------------------------------------------|
-| `fg`        | `"black"`, `"red"`, `"green"`, `"yellow"`, `"blue"`, `"magenta"`, `"cyan"`, `"white"`, `"default"` |
-| `bg`        | same colour names as `fg`                                 |
-| `bold`      | `true`                                                    |
-| `italic`    | `true`                                                    |
-| `underline` | `true`                                                    |
-| `dim`       | `true`                                                    |
+| `fg`        | a colour name (`"black"`, `"red"`, `"green"`, `"yellow"`, `"blue"`, `"magenta"`, `"cyan"`, `"white"`, or `"default"` for the terminal's own colour), a 256-colour palette index `0`-`255`, or a `"#rrggbb"` 24-bit colour |
+| `bg`        | same values as `fg`                                       |
+| `bold`      | `true` or `false`                                         |
+| `italic`    | `true` or `false`                                         |
+| `underline` | `true` or `false`                                         |
+| `dim`       | `true` or `false`                                         |
+| `inverse`   | `true` or `false`                                         |
+
+Terminal themes often remap the eight named colours, so a palette index or an
+RGB value is the way to get a specific shade:
+
+```gb
+io.println(cli.style(" PASS ", {"fg": 16, "bg": 46, "bold": true}));
+io.println(cli.style("warning", {"fg": "#ff8800"}));
+```
+
+An invalid value throws `ValueError`: an unknown colour name, a palette index
+outside `0`-`255`, a malformed `#rrggbb`, a style flag that is not a bool, or
+an option key `cli.style` does not know (such as a misspelt `"colour"`).
 
 `stripAnsi` is useful when writing styled output to a log file or when
 detecting that stdout is not a terminal:

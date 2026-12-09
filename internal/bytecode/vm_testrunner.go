@@ -111,6 +111,9 @@ func (vm *VM) assertThrowsOfImpl(args []runtime.Value) (runtime.Value, error) {
 	if len(args) < 2 || len(args) > 3 {
 		return nil, fmt.Errorf("Test.assertThrowsOf expects (callable, classOrName[, expectedSubstring])")
 	}
+	if !vm.isCallableValue(args[0]) && !runtime.IsClassValue(args[0]) {
+		return nil, fmt.Errorf("Test.assertThrowsOf expects a callable as the first argument")
+	}
 	expectedClass, err := classNameFromArgValue(args[1])
 	if err != nil {
 		return nil, fmt.Errorf("Test.assertThrowsOf: %w", err)
@@ -123,7 +126,7 @@ func (vm *VM) assertThrowsOfImpl(args []runtime.Value) (runtime.Value, error) {
 		}
 		expectedSub = s.Value
 	}
-	_, err = vm.callCallable(args[0], nil)
+	_, err = vm.invokeAssertedCallable(args[0])
 	if err == nil {
 		return nil, runtime.AssertionFailure("expected callable to throw %s, but it returned normally", expectedClass)
 	}
@@ -232,9 +235,21 @@ func (vm *VM) lookupErrorParent(class string) (string, bool) {
 // assertThrowsImpl mirrors the evaluator's assertThrows so VM-mode
 // tests can use the same helper. Signature:
 // assertThrows(callable) or assertThrows(callable, expectedSubstring).
+// invokeAssertedCallable calls a class the way a call expression does, constructing it; other callables go through callCallable.
+func (vm *VM) invokeAssertedCallable(callable runtime.Value) (runtime.Value, error) {
+	if !runtime.IsClassValue(callable) {
+		return vm.callCallable(callable, nil)
+	}
+	constants, wrapper := invokeWrapper(callable, nil)
+	return vm.runWrapperWithRawCall(constants, wrapper, -1, false, nil, nil, traceLink{})
+}
+
 func (vm *VM) assertThrowsImpl(args []runtime.Value) (runtime.Value, error) {
 	if len(args) < 1 || len(args) > 2 {
 		return nil, fmt.Errorf("Test.assertThrows expects (callable[, expectedSubstring])")
+	}
+	if !vm.isCallableValue(args[0]) && !runtime.IsClassValue(args[0]) {
+		return nil, fmt.Errorf("Test.assertThrows expects a callable as the first argument")
 	}
 	var expectedSub string
 	if len(args) == 2 {
@@ -244,7 +259,7 @@ func (vm *VM) assertThrowsImpl(args []runtime.Value) (runtime.Value, error) {
 		}
 		expectedSub = s.Value
 	}
-	_, err := vm.callCallable(args[0], nil)
+	_, err := vm.invokeAssertedCallable(args[0])
 	if err == nil {
 		return nil, runtime.AssertionFailure("expected callable to throw, but it returned normally")
 	}

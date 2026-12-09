@@ -299,8 +299,10 @@ Counter().add(maybe);             # ok: 3
 
 ### Narrowing and assignment
 
-A `!= null` check, an `instanceof` test (also inside `&&` chains and `?:`), or
-an early-return guard narrows a variable for the rest of that branch. An
+A `!= null` or `is not null` check, an `instanceof` test (also inside `&&`
+chains and `?:`), or an early-return guard narrows a variable for the rest of
+that branch. `is null` and `is not null` narrow exactly like `== null` and
+`!= null`. An
 assignment inside the branch is checked against the variable's declared type,
 not the narrowed one, and the variable then takes the assigned value's type:
 
@@ -320,6 +322,18 @@ func reset(?string s): ?string {
     }
     return s;
 }
+```
+
+In a `?:` expression the condition narrows the true branch and its negation
+narrows the false branch, so the whole expression has the narrowed type wherever
+it is used: a declaration, an assignment, a field write, a `return` or a
+`yield`:
+
+```gb
+?string xdg = sys.getenv("XDG_CACHE_HOME");
+string base = (xdg != null && !xdg.isEmpty()) ? xdg : "/fallback";
+?string name = null;
+string shown = (name == null) ? "anonymous" : name;
 ```
 
 After an assignment in a nested block, a loop body or a closure, the variable

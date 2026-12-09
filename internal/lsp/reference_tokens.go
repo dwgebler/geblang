@@ -30,7 +30,7 @@ func referenceTokens(source string) []token.Token {
 func interpolationTokens(str token.Token) []token.Token {
 	var out []token.Token
 	for offset := 0; offset < len(str.Raw); {
-		start := strings.Index(str.Raw[offset:], "${")
+		start := lexer.IndexInterpolation(str.Raw[offset:])
 		if start < 0 {
 			break
 		}

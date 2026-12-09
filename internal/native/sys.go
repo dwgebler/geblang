@@ -17,6 +17,9 @@ func sysTmpDir() string            { return os.TempDir() }
 func sysEnviron() []string         { return os.Environ() }
 
 func sysHomeDir() (string, error) {
+	if home, err := os.UserHomeDir(); err == nil {
+		return home, nil
+	}
 	u, err := user.Current()
 	if err != nil {
 		return "", err

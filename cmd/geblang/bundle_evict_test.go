@@ -98,7 +98,7 @@ func TestEvictStaleBundleDirs(t *testing.T) {
 		t.Fatalf("shared lock: %v %v", ok, err)
 	}
 
-	if got := evictStaleBundleDirs(root, filepath.Base(own), time.Now()); got != 1 {
+	if got := evictStaleBundleDirs(root, filepath.Base(own), "", time.Now()); got != 1 {
 		t.Fatalf("evicted %d dirs, want 1", got)
 	}
 	if exists(stale) {
@@ -120,7 +120,7 @@ func TestEvictStaleBundleDirs(t *testing.T) {
 	}
 
 	holder.Close()
-	if got := evictStaleBundleDirs(root, filepath.Base(own), time.Now()); got != 1 || exists(locked) {
+	if got := evictStaleBundleDirs(root, filepath.Base(own), "", time.Now()); got != 1 || exists(locked) {
 		t.Fatalf("released dir not evicted: %d", got)
 	}
 }
@@ -142,7 +142,7 @@ func TestHeldBundleDirIsNeverEvicted(t *testing.T) {
 	if err != nil || time.Since(info.ModTime()) > time.Minute {
 		t.Fatalf("lock file not marked used: %v %v", info, err)
 	}
-	if got := evictStaleBundleDirs(root, "", time.Now().Add(60*24*time.Hour)); got != 0 || !exists(dir) {
+	if got := evictStaleBundleDirs(root, "", "", time.Now().Add(60*24*time.Hour)); got != 0 || !exists(dir) {
 		t.Fatalf("a held dir was evicted (%d)", got)
 	}
 }

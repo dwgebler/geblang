@@ -1,0 +1,9 @@
+/**
+ * @category Tests
+ * @summary geblang check MUST flag a case pattern name that is neither a type nor a value.
+ */
+let colour = "red";
+let r = match (colour) {
+    case NoSuchThing => "matched";
+    default => "fell through";
+};

@@ -1,0 +1,5 @@
+import io;
+import process;
+
+let r = process.run("true", []);
+io.println(r.ok());

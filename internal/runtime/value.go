@@ -1457,6 +1457,52 @@ func EnumBuiltinMemberNames(enum *EnumDef, variant bool) []string {
 	return names
 }
 
+// IsTypeReferenceValue reports whether a name's value denotes a type, so a match case tests membership rather than equality.
+func IsTypeReferenceValue(value Value) bool {
+	switch value.(type) {
+	case *Class, BytecodeClass, *BytecodeClass, *Interface, *EnumDef, Type:
+		return true
+	}
+	return false
+}
+
+// IsClassValue reports whether value is a class that calling would construct.
+func IsClassValue(value Value) bool {
+	switch value.(type) {
+	case *Class, BytecodeClass, *BytecodeClass, BoundClass:
+		return true
+	}
+	return false
+}
+
+// CaseNameIsType reports whether a case name's value is tested as a type; a callable name is a constructor such as a native class.
+func CaseNameIsType(value Value) bool {
+	if _, isFunction := value.(Function); isFunction {
+		return true
+	}
+	return IsTypeReferenceValue(value)
+}
+
+// EnumVariantMember resolves Enum.Variant: a nullary variant is its value, a tagged one is its constructor.
+func EnumVariantMember(enum *EnumDef, name string) (Value, error) {
+	for _, variant := range enum.Variants {
+		if !strings.EqualFold(variant.Name, name) {
+			continue
+		}
+		if variant.FieldCount == 0 {
+			return EnumVariant{Enum: enum, Variant: variant.Name}, nil
+		}
+		capturedName := variant.Name
+		return Function{
+			Name: enum.Name + "." + variant.Name,
+			Native: func(_ *Instance, args []Value) (Value, error) {
+				return EnumVariant{Enum: enum, Variant: capturedName, Fields: args}, nil
+			},
+		}, nil
+	}
+	return nil, fmt.Errorf("enum %s has no variant %s", enum.Name, name)
+}
+
 // EnumStaticMethod implements the type-level enum surface (values/fromName)
 // from one source so both backends stay byte-identical. ok is false when name
 // is not a static method, letting the caller fall through to its variant logic.

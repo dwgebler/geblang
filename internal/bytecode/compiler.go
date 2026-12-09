@@ -86,6 +86,8 @@ type Compiler struct {
 	sourceModuleAliases map[string]bool
 	// fromImports: from-import local/alias name -> fully-qualified class name.
 	fromImports map[string]string
+	// scopedFromImports maps a block or body from-import's slot to its qualified target.
+	scopedFromImports map[int64]string
 	// aliasUndo restores module aliases a block-scoped import shadowed when its scope closes.
 	aliasUndo []aliasUndo
 	// nativeSymbols sources the compile-time dir(<moduleAlias>) member list.
@@ -247,6 +249,7 @@ func CompileWithOptions(program *ast.Program, source []byte, compilerVersion str
 		moduleAliases:       map[string]string{},
 		sourceModuleAliases: map[string]bool{},
 		fromImports:         map[string]string{},
+		scopedFromImports:   map[int64]string{},
 	}
 	// A top-level `del name` removes the binding, so a later same-name
 	// declaration is a legal re-bind (the evaluator allows it at runtime).

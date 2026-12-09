@@ -1,0 +1,144 @@
+/**
+ * @title Constants and other values as match patterns (1.50.1)
+ * @summary A bare case name that holds a value (a constant, variable,
+ * parameter or static constant) matches by equality, like a literal. A name
+ * that denotes a type (class, interface, enum, enum variant, builtin type)
+ * still tests membership. Unions and or-pattern alternates follow the same rule.
+ */
+import test;
+
+const string RED = "red";
+const string GREEN = "green";
+
+class Verdict { static const string OK = "ok"; }
+class Base { static const string KIND = "base"; }
+class Sub extends Base {
+    func classify(string v): string {
+        return match (v) { case Base.KIND => "base"; default => "other"; };
+    }
+}
+class Shape {}
+enum Color { Red, Blue }
+enum Res { Ok(string), Err(string) }
+const Color FAVOURITE = Color.Blue;
+type Status = string;
+const string STATUS = "open";
+
+func byStatus(string v, string status): string {
+    return match (v) { case status => "same"; default => "different"; };
+}
+
+func colourName(string v): string {
+    return match (v) {
+        case RED => "red";
+        case GREEN => "green";
+        default => "other";
+    };
+}
+
+func withLocal(string v): string {
+    const string LOCAL = "loc";
+    return match (v) { case LOCAL => "local"; default => "other"; };
+}
+
+func viaClosure(string v): string {
+    const string CAPTURED = "cap";
+    any check = func(string x): string {
+        return match (x) { case CAPTURED => "captured"; default => "other"; };
+    };
+    return check(v);
+}
+
+func viaParam(string v, string want): string {
+    return match (v) { case want => "same"; default => "different"; };
+}
+
+func fromGenerator(): Generator<string> {
+    yield match ("red") { case RED => "generated"; default => "other"; };
+}
+
+class MatchConstantPatternsTest extends test.Test {
+    @test
+    func constantMatchesByEquality(): void {
+        this.assertEquals("red", colourName("red"));
+        this.assertEquals("green", colourName("green"));
+        this.assertEquals("other", colourName("blue"));
+    }
+
+    @test
+    func unionOfConstantsMatchesAnyMember(): void {
+        string r = match ("green") { case RED | GREEN => "warm"; default => "cold"; };
+        this.assertEquals("warm", r);
+    }
+
+    @test
+    func constantAlternatesAfterALiteral(): void {
+        string r = match ("green") { case "x" | RED | GREEN => "hit"; default => "miss"; };
+        this.assertEquals("hit", r);
+    }
+
+    @test
+    func staticConstantsMatchIncludingInherited(): void {
+        this.assertEquals("hit", match ("ok") { case Verdict.OK => "hit"; default => "miss"; });
+        this.assertEquals("hit", match ("base") { case Sub.KIND => "hit"; default => "miss"; });
+        this.assertEquals("base", Sub().classify("base"));
+    }
+
+    @test
+    func enumValuedConstantMatchesItsVariant(): void {
+        this.assertEquals("fav", match (Color.Blue) { case FAVOURITE => "fav"; default => "no"; });
+        this.assertEquals("no", match (Color.Red) { case FAVOURITE => "fav"; default => "no"; });
+    }
+
+    @test
+    func localCapturedAndParameterValues(): void {
+        this.assertEquals("local", withLocal("loc"));
+        this.assertEquals("captured", viaClosure("cap"));
+        this.assertEquals("same", viaParam("p", "p"));
+        this.assertEquals("different", viaParam("p", "q"));
+        list<string> out = [];
+        for (string s in fromGenerator()) {
+            out.push(s);
+        }
+        this.assertEquals(["generated"], out);
+    }
+
+    @test
+    func matchStatementUsesTheSameRule(): void {
+        string hit = "none";
+        match ("green") {
+            case RED: hit = "red";
+            case GREEN: hit = "green";
+            default: hit = "other";
+        }
+        this.assertEquals("green", hit);
+    }
+
+    @test
+    func typeNamesStillTestMembership(): void {
+        this.assertEquals("shape", match (Shape()) { case Shape => "shape"; default => "no"; });
+        this.assertEquals("shape", match (Shape()) { case "x" | Shape => "shape"; default => "no"; });
+        this.assertEquals("ok", match (Res.Ok("a")) { case Res.Ok => "ok"; default => "no"; });
+        this.assertEquals("red", match (Color.Red) { case Color.Blue | Color.Red => "red"; default => "no"; });
+        this.assertEquals("num", match (3) { case int | float => "num"; default => "no"; });
+    }
+
+    @test
+    func valueNamesWinOverASameNamedTypeAlias(): void {
+        this.assertEquals("other", match ("closed") { case STATUS => "open"; default => "other"; });
+        this.assertEquals("open", match ("open") { case STATUS => "open"; default => "other"; });
+        this.assertEquals("different", byStatus("closed", "open"));
+        this.assertEquals("text", match ("x") { case Status => "text"; default => "other"; });
+    }
+
+    @test
+    func closuresCaptureCaseNames(): void {
+        string want = "y";
+        any check = func(string v): string { return match (v) { case want => "hit"; default => "miss"; }; };
+        this.assertEquals("miss", check("x"));
+        this.assertEquals("hit", check("y"));
+        this.assertEquals(["y"], ["a", "y", "b"].filter(func(string v): bool {
+            return match (v) { case "zz" | want => true; default => false; };
+        }));
+    }
+}

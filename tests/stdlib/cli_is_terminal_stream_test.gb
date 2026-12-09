@@ -1,0 +1,36 @@
+/**
+ * @title cli.isTerminal stream test
+ * @summary cli.isTerminal takes a stream name, and a context terminal override applies to every stream.
+ */
+import test;
+import cli;
+import io;
+
+class CliIsTerminalStreamTest extends test.Test {
+    @test
+    func theContextOverrideAppliesToEveryStream(): void {
+        cli.withContext({"terminal": true}, func(): void {
+            this.assertTrue(cli.isTerminal("stdout"));
+            this.assertTrue(cli.isTerminal("stderr"));
+            this.assertTrue(cli.isTerminal("stdin"));
+            this.assertTrue(cli.isTerminal());
+        });
+        cli.withContext({"terminal": false}, func(): void {
+            this.assertFalse(cli.isTerminal("stdout"));
+            this.assertFalse(cli.isTerminal("stdin"));
+        });
+    }
+
+    @test
+    func redirectedStreamsAreNotTerminals(): void {
+        cli.withContext({"stdout": io.memory(), "stdin": "typed"}, func(): void {
+            this.assertFalse(cli.isTerminal("stdout"));
+            this.assertFalse(cli.isTerminal("stdin"));
+        });
+    }
+
+    @test
+    func anUnknownStreamThrowsValueError(): void {
+        this.assertThrowsOf(func(): void { cli.isTerminal("tty"); }, ValueError, "\"stdout\", \"stderr\" or \"stdin\"");
+    }
+}

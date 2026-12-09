@@ -104,8 +104,9 @@ func (a *Analyzer) recordSkippedExpression(expr ast.Expression) {
 	switch e := expr.(type) {
 	case *ast.TernaryExpression:
 		a.analyzeExpression(e.Condition)
-		a.analyzeExpression(e.ThenExpr)
-		a.analyzeExpression(e.ElseExpr)
+		cons, alt := a.narrowingsForCondition(e.Condition)
+		a.analyzeExpressionWithNarrowing(e.ThenExpr, cons)
+		a.analyzeExpressionWithNarrowing(e.ElseExpr, alt)
 	case *ast.CastExpression:
 		a.analyzeExpression(e.Value)
 	case *ast.AwaitExpression:

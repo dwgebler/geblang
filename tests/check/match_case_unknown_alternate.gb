@@ -1,0 +1,9 @@
+/**
+ * @category Tests
+ * @summary geblang check MUST flag an unknown name used as an or-pattern alternate.
+ */
+let colour = "red";
+let r = match (colour) {
+    case "blue" | NoSuchThing => "matched";
+    default => "fell through";
+};

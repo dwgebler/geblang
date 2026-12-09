@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/subtle"
+	"encoding/hex"
 	"fmt"
 	"geblang/internal/ast"
 	"geblang/internal/native"
@@ -915,7 +916,7 @@ func cliStyle(call *ast.CallExpression, args []runtime.Value) (runtime.Value, er
 	}
 	codes, err := ansiStyleCodes(args[1])
 	if err != nil {
-		return nil, fmt.Errorf("%s: %w", call.Callee.String(), err)
+		return nil, runtime.ClassifiedError{Class: "ValueError", Message: "cli.style: " + err.Error()}
 	}
 	if len(codes) == 0 {
 		return text, nil
@@ -923,40 +924,43 @@ func cliStyle(call *ast.CallExpression, args []runtime.Value) (runtime.Value, er
 	return runtime.String{Value: "\x1b[" + strings.Join(codes, ";") + "m" + text.Value + "\x1b[0m"}, nil
 }
 
+var ansiFlagCodes = []struct{ key, code string }{
+	{"bold", "1"}, {"dim", "2"}, {"italic", "3"}, {"underline", "4"}, {"inverse", "7"},
+}
+
 func ansiStyleCodes(value runtime.Value) ([]string, error) {
 	switch value := value.(type) {
 	case runtime.String:
 		return ansiNamedStyle(value.Value)
 	case runtime.Dict:
+		if err := ansiCheckStyleKeys(value); err != nil {
+			return nil, err
+		}
 		codes := []string{}
-		if truthyDictBool(value, "bold") {
-			codes = append(codes, "1")
-		}
-		if truthyDictBool(value, "dim") {
-			codes = append(codes, "2")
-		}
-		if truthyDictBool(value, "italic") {
-			codes = append(codes, "3")
-		}
-		if truthyDictBool(value, "underline") {
-			codes = append(codes, "4")
-		}
-		if truthyDictBool(value, "inverse") {
-			codes = append(codes, "7")
-		}
-		if fg, ok := dictStringField(value, "fg"); ok {
-			code, ok := ansiColorCode(fg, false)
+		for _, flag := range ansiFlagCodes {
+			raw, ok := dictField(value, flag.key)
 			if !ok {
-				return nil, fmt.Errorf("unknown foreground color %q", fg)
+				continue
 			}
-			codes = append(codes, code)
+			on, isBool := raw.(runtime.Bool)
+			if !isBool {
+				return nil, fmt.Errorf("style option %q must be a bool, got %s", flag.key, raw.TypeName())
+			}
+			if on.Value {
+				codes = append(codes, flag.code)
+			}
 		}
-		if bg, ok := dictStringField(value, "bg"); ok {
-			code, ok := ansiColorCode(bg, true)
-			if !ok {
-				return nil, fmt.Errorf("unknown background color %q", bg)
+		for _, layer := range []struct {
+			key        string
+			background bool
+		}{{"fg", false}, {"bg", true}} {
+			if raw, ok := dictField(value, layer.key); ok {
+				code, err := ansiColorValue(raw, layer.background)
+				if err != nil {
+					return nil, err
+				}
+				codes = append(codes, code)
 			}
-			codes = append(codes, code)
 		}
 		return codes, nil
 	default:
@@ -964,9 +968,26 @@ func ansiStyleCodes(value runtime.Value) ([]string, error) {
 	}
 }
 
+func ansiCheckStyleKeys(options runtime.Dict) error {
+	var bad error
+	options.ForEachEntry(func(_ string, entry runtime.DictEntry) bool {
+		key, ok := entry.Key.(runtime.String)
+		if !ok {
+			bad = fmt.Errorf("style option keys must be strings, got %s", entry.Key.TypeName())
+			return false
+		}
+		switch key.Value {
+		case "fg", "bg", "bold", "dim", "italic", "underline", "inverse":
+			return true
+		}
+		bad = fmt.Errorf("unknown style option %q", key.Value)
+		return false
+	})
+	return bad
+}
+
 func ansiNamedStyle(name string) ([]string, error) {
-	code, ok := ansiColorCode(name, false)
-	if ok {
+	if code, err := ansiColorName(name, false); err == nil {
 		return []string{code}, nil
 	}
 	switch strings.ToLower(name) {
@@ -987,20 +1008,47 @@ func ansiNamedStyle(name string) ([]string, error) {
 	}
 }
 
-func ansiColorCode(name string, background bool) (string, bool) {
+// ansiColorValue maps a colour name, a 256-colour palette index or a #rrggbb string to its SGR parameters.
+func ansiColorValue(value runtime.Value, background bool) (string, error) {
+	layer, extended := "foreground", "38"
+	if background {
+		layer, extended = "background", "48"
+	}
+	if native.IsInt(value) {
+		index, ok := native.AsInt64(value)
+		if !ok || index < 0 || index > 255 {
+			return "", fmt.Errorf("%s color %s is outside the 0-255 palette", layer, value.Inspect())
+		}
+		return fmt.Sprintf("%s;5;%d", extended, index), nil
+	}
+	text, ok := value.(runtime.String)
+	if !ok {
+		return "", fmt.Errorf("%s color must be a name, a 0-255 palette index or \"#rrggbb\", got %s", layer, value.TypeName())
+	}
+	if strings.HasPrefix(text.Value, "#") {
+		rgb, err := hex.DecodeString(text.Value[1:])
+		if err != nil || len(rgb) != 3 {
+			return "", fmt.Errorf("%s color %q is not a #rrggbb value", layer, text.Value)
+		}
+		return fmt.Sprintf("%s;2;%d;%d;%d", extended, rgb[0], rgb[1], rgb[2]), nil
+	}
+	return ansiColorName(text.Value, background)
+}
+
+func ansiColorName(name string, background bool) (string, error) {
+	base, layer := 30, "foreground"
+	if background {
+		base, layer = 40, "background"
+	}
 	colors := map[string]int{
 		"black": 0, "red": 1, "green": 2, "yellow": 3,
-		"blue": 4, "magenta": 5, "cyan": 6, "white": 7,
+		"blue": 4, "magenta": 5, "cyan": 6, "white": 7, "default": 9,
 	}
 	index, ok := colors[strings.ToLower(name)]
 	if !ok {
-		return "", false
+		return "", fmt.Errorf("unknown %s color %q", layer, name)
 	}
-	base := 30
-	if background {
-		base = 40
-	}
-	return strconv.Itoa(base + index), true
+	return strconv.Itoa(base + index), nil
 }
 
 func truthyDictBool(dict runtime.Dict, key string) bool {

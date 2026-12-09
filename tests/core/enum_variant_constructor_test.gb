@@ -1,0 +1,49 @@
+/**
+ * @title Tagged enum variant referenced without a call (1.50.1)
+ * @summary `Enum.Variant` for a variant with a payload, used without
+ * arguments, is a constructor function: it can be stored, passed and called
+ * later. A nullary variant is still its own value.
+ */
+import test;
+
+enum Res { Ok(string), Err(string), Empty }
+
+func build(any ctor, string v): any {
+    return ctor(v);
+}
+
+class Factory {
+    func make(): any {
+        any ctor = Res.Err;
+        return ctor("method");
+    }
+}
+
+class EnumVariantConstructorTest extends test.Test {
+    @test
+    func taggedVariantIsAFunction(): void {
+        this.assertEquals("func", typeof(Res.Ok));
+    }
+
+    @test
+    func storedConstructorBuildsTheVariant(): void {
+        any ctor = Res.Ok;
+        this.assertEquals(Res.Ok("x"), ctor("x"));
+    }
+
+    @test
+    func constructorPassesToFunctionsAndNatives(): void {
+        this.assertEquals(Res.Err("arg"), build(Res.Err, "arg"));
+        this.assertEquals([Res.Ok("a"), Res.Ok("b")], ["a", "b"].map(Res.Ok));
+    }
+
+    @test
+    func constructorWorksInsideMethods(): void {
+        this.assertEquals(Res.Err("method"), Factory().make());
+    }
+
+    @test
+    func nullaryVariantIsStillAValue(): void {
+        this.assertEquals("Res", typeof(Res.Empty));
+    }
+}

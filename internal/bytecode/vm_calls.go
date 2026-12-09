@@ -4113,6 +4113,14 @@ func (vm *VM) CallMethodAs(className string, instance *runtime.Instance, name st
 	return vm.callFunctionLinked(functionIndex, callArgs, vm.wrapperLink())
 }
 
+// missingInstanceClass reports a native module class, which has no bytecode class, as lacking the method rather than as unknown.
+func missingInstanceClass(instance *runtime.Instance, name string) error {
+	if native.IsNativeModule(instance.Class.Module) {
+		return &runtime.MethodNotFoundError{Class: instance.Class.Name, Method: name}
+	}
+	return fmt.Errorf("unknown class %s", instance.Class.Name)
+}
+
 func (vm *VM) CallMethod(instance *runtime.Instance, name string, args []runtime.Value) (runtime.Value, error) {
 	literals := vm.pendingLiteralArgs
 	vm.pendingLiteralArgs = nil
@@ -4130,7 +4138,7 @@ func (vm *VM) CallMethod(instance *runtime.Instance, name string, args []runtime
 			result, err := vm.moduleLoader.CallModuleMethod(instance.Class.Module, instance.Class.Name, name, instance, args, vm)
 			return result, bridgedError(err)
 		}
-		return nil, fmt.Errorf("unknown class %s", instance.Class.Name)
+		return nil, missingInstanceClass(instance, name)
 	}
 	indices, ok := vm.lookupMethod(classInfo, name)
 	if !ok {
@@ -4204,7 +4212,7 @@ func (vm *VM) CallMethodFast(instance *runtime.Instance, name string, args []run
 func (vm *VM) CallMethodTyped(instance *runtime.Instance, name string, args []runtime.Value, names []string, types []string) (runtime.Value, error) {
 	classInfo, ok := vm.classInfo(instance.Class.Name)
 	if !ok {
-		return nil, fmt.Errorf("unknown class %s", instance.Class.Name)
+		return nil, missingInstanceClass(instance, name)
 	}
 	indices, ok := vm.lookupMethod(classInfo, name)
 	if !ok {

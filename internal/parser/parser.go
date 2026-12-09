@@ -1452,7 +1452,9 @@ func (p *Parser) parsePrefix() ast.Expression {
 	case token.Match:
 		return p.parseMatchExpression()
 	}
-	p.errorf(p.curToken, "expected expression, got %s", p.curToken.Type)
+	if p.curToken.Type != token.Illegal {
+		p.errorf(p.curToken, "expected expression, got %s", p.curToken.Type)
+	}
 	return nil
 }
 
@@ -2202,6 +2204,12 @@ func (p *Parser) parseMatchExpression() *ast.MatchExpression {
 						if p.peekTokenIs(token.Ident) {
 							p.errorf(p.peekToken, "or-pattern alternates cannot introduce bindings")
 						}
+						if leaves, ok := ast.CaseNameLeaves(typeRef); ok {
+							for _, leaf := range leaves {
+								c.Alternates = append(c.Alternates, &ast.Identifier{Token: leaf.Token, Value: leaf.Name})
+							}
+							continue
+						}
 						c.Alternates = append(c.Alternates, &ast.Identifier{Token: typeTok, Value: typeRef.Name})
 					} else {
 						c.Alternates = append(c.Alternates, p.parseExpression(bitOr))
@@ -2888,7 +2896,7 @@ func (p *Parser) parseInterpolatedString(tok token.Token) *ast.InterpolatedStrin
 	}
 
 	for len(raw) > 0 {
-		start := strings.Index(raw, "${")
+		start := lexer.IndexInterpolation(raw)
 		if start == -1 {
 			node.Parts = append(node.Parts, p.interpolationLiteral(tok, raw))
 			break

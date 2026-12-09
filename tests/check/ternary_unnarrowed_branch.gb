@@ -1,0 +1,7 @@
+import io;
+
+func pick(?string x, ?string y): string {
+    return (y != null) ? x : "fallback";
+}
+
+io.println(pick("a", "b"));

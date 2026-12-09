@@ -29,12 +29,18 @@ Every `geblang` command, with where it is documented. `geblang help <command>`
 
 ## Formatting and runtime options
 
-`geblang fmt file.gb [...]` formats files in place. `--clean` drops redundant
-parentheses and flattens multi-line chains; `--strip-comments` removes comments.
-Use `--stdin` (or `-`) to read source from stdin and write formatted source to
-stdout, without file arguments:
+`geblang fmt <file-or-dir> [...]` formats files in place. A directory formats
+every `.gb` file under it at any depth, skipping `vendor/` and hidden
+directories such as `.git` unless you name them directly. `--check` changes
+nothing: it lists the files that are not formatted and exits 1 if there are
+any, for CI. `--clean` drops redundant parentheses and flattens multi-line
+chains; `--strip-comments` removes comments. Use `--stdin` (or `-`) to read
+source from stdin and write formatted source to stdout, without file
+arguments:
 
 ```sh
+geblang fmt src/
+geblang fmt --check .
 geblang fmt --clean src/main.gb
 geblang fmt --strip-comments --stdin < src/main.gb
 ```

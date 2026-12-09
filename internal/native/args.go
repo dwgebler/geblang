@@ -115,6 +115,9 @@ func ParseArgvValidated(argv *runtime.List, schema runtime.Dict, validate func(r
 			flagName, found = longToName[key]
 		} else if strings.HasPrefix(s, "-") && len(s) == 2 {
 			flagName, found = shortToName[s[1:]]
+		} else if isShortCluster(s) {
+			i = parseShortCluster(s, elems, i, shortToName, typeOf, result, provided, &parseErr)
+			continue
 		} else {
 			positional = append(positional, elems[i])
 			i++
@@ -323,4 +326,69 @@ func argValueString(v runtime.Value) string {
 	default:
 		return v.Inspect()
 	}
+}
+
+// isShortCluster reports a multi-letter short-option token such as -vx or -cVALUE; numbers such as -12 stay positional.
+func isShortCluster(s string) bool {
+	if len(s) <= 2 || s[0] != '-' || s[1] == '-' {
+		return false
+	}
+	// ParseFloat also accepts nan and inf, which are option letters here.
+	if c := s[1]; c != '.' && (c < '0' || c > '9') {
+		return true
+	}
+	_, err := strconv.ParseFloat(s[1:], 64)
+	return err != nil
+}
+
+// parseShortCluster applies the flags of a short-option cluster and returns the index of the next argument.
+func parseShortCluster(s string, elems []runtime.Value, i int, shortToName, typeOf map[string]string, result map[string]runtime.Value, provided map[string]bool, parseErr *string) int {
+	fail := func(format string, args ...any) {
+		if *parseErr == "" {
+			*parseErr = fmt.Sprintf(format, args...)
+		}
+	}
+	letters := []rune(s[1:])
+	for j := 0; j < len(letters); j++ {
+		letter := string(letters[j])
+		flagName, ok := shortToName[letter]
+		if !ok {
+			fail("unknown option: -%s", letter)
+			return i + 1
+		}
+		provided[flagName] = true
+		rest := string(letters[j+1:])
+		inline, hasInline := strings.CutPrefix(rest, "=")
+		if typeOf[flagName] == "bool" {
+			if hasInline {
+				result[flagName] = runtime.Bool{Value: inline != "false" && inline != "0"}
+				return i + 1
+			}
+			result[flagName] = runtime.Bool{Value: true}
+			continue
+		}
+		if !hasInline {
+			inline = rest
+		}
+		if inline == "" && !hasInline {
+			if i+1 >= len(elems) {
+				fail("option -%s requires a value", letter)
+				return i + 1
+			}
+			valArg, ok := elems[i+1].(runtime.String)
+			if !ok {
+				fail("option -%s value must be a string", letter)
+				return i + 2
+			}
+			inline = valArg.Value
+			i++
+		}
+		v, err := coerceArgValue(inline, typeOf[flagName])
+		if err != nil {
+			fail("option -%s: %v", letter, err)
+		}
+		result[flagName] = v
+		return i + 1
+	}
+	return i + 1
 }

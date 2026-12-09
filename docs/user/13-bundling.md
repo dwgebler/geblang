@@ -677,14 +677,17 @@ directory type is checked but ownership and permissions are not.
 Rebuilding a program changes its hash, so each build extracts to a new
 directory. To stop these piling up, a bundled binary cleans up on startup:
 
-- Each run marks its own directory as used and holds a shared lock on the
-  `.geblang-bundle.lock` file inside it for as long as the process lives. The
+- Each run marks its own directory as used, records its own executable path
+  in the `.geblang-bundle.lock` file inside it, and holds a shared lock on that
+  file for as long as the process lives. The
   lock is released by the operating system when the process exits, even after
   a crash.
 - It then looks at the other `geblang-<64 hex digits>` directories (and the
   `geblang-<64 hex digits>-<16 hex digits>` private extractions) in the same
-  temp path and removes those that no run has used for 30 days. Directories
-  owned by another user are never removed. A directory
+  temp path and removes those that no run has used for 30 days. A directory
+  last used by a binary at the same path as the running one is removed
+  straight away, so rebuilding a program in place does not leave its previous
+  extraction behind. Directories owned by another user are never removed. A directory
   whose lock is held by a running instance is never removed, however long ago
   that instance started, so a long-running server keeps its files.
 - Only directories with exactly that name shape and a lock file are considered.

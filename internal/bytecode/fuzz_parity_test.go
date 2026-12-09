@@ -546,7 +546,7 @@ func (g *fuzzGen) predicateBlock() (decls string, calls []string) {
 	return "", calls
 }
 
-// matchBlock exercises match expressions: literal value cases with a default,
+// matchBlock exercises match expressions: literal, constant-name and closure-captured case names,
 // and list-destructuring patterns with guards (a proven divergence source -
 // guard ordering and binding must agree across backends).
 func (g *fuzzGen) matchBlock() (decls string, calls []string) {
@@ -557,6 +557,20 @@ func (g *fuzzGen) matchBlock() (decls string, calls []string) {
 	d.WriteString("    case " + strconv.Itoa(1+g.rng.Intn(5)) + " => \"hit\";\n")
 	d.WriteString("    default => (n < 0) ? \"neg\" : \"many\";\n")
 	d.WriteString("  };\n")
+	d.WriteString("}\n")
+	target := g.intLit()
+	d.WriteString("const int MB_TARGET = " + target + ";\n")
+	d.WriteString("const int MB_OTHER = " + strconv.Itoa(1+g.rng.Intn(5)) + ";\n")
+	d.WriteString("func named(int n): string {\n")
+	d.WriteString("  return match (n) {\n")
+	d.WriteString("    case MB_TARGET => \"target\";\n")
+	d.WriteString("    case 0 | MB_OTHER => \"other\";\n")
+	d.WriteString("    default => \"none\";\n")
+	d.WriteString("  };\n")
+	d.WriteString("}\n")
+	d.WriteString("func capturedCase(int want, int n): string {\n")
+	d.WriteString("  any f = func(int v): string { return match (v) { case want | MB_OTHER => \"hit\"; default => \"miss\"; }; };\n")
+	d.WriteString("  return f(n);\n")
 	d.WriteString("}\n")
 	d.WriteString("func pairLabel(list<int> p): string {\n")
 	d.WriteString("  return match (p) {\n")
@@ -571,6 +585,10 @@ func (g *fuzzGen) matchBlock() (decls string, calls []string) {
 		"io.println(classify(0));",
 		"io.println(pairLabel(["+g.intLit()+", "+g.intLit()+"]));",
 		"io.println(pairLabel([5, 5]));",
+		"io.println(named("+target+"));",
+		"io.println(named("+g.intLit()+"));",
+		"io.println(capturedCase("+target+", "+target+"));",
+		"io.println(capturedCase("+target+", "+g.intLit()+"));",
 	)
 	return d.String(), calls
 }

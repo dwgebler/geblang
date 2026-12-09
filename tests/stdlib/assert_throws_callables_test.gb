@@ -1,0 +1,42 @@
+/**
+ * @title assertThrows callables test
+ * @summary assertThrows and assertThrowsOf accept any callable, including a class, whose construction must throw.
+ */
+import test;
+
+class Unbuildable {
+    func Unbuildable() { throw ValueError("cannot build"); }
+}
+
+class Trigger {
+    func __invoke(): void { throw ValueError("triggered"); }
+}
+
+class Machine {
+    func jam(): void { throw RuntimeError("jammed"); }
+}
+
+class AssertThrowsCallablesTest extends test.Test {
+    @test
+    func aClassAssertsThatConstructionThrows(): void {
+        this.assertThrows(Unbuildable, "cannot build");
+        this.assertThrowsOf(Unbuildable, ValueError);
+    }
+
+    @test
+    func invokableInstancesAndBoundMethodsAreCallables(): void {
+        this.assertThrows(Trigger(), "triggered");
+        this.assertThrowsOf(Machine().jam, RuntimeError, "jammed");
+    }
+
+    @test
+    func aClassThatConstructsFineFailsTheAssertion(): void {
+        this.assertThrowsOf(func(): void { this.assertThrows(Machine); }, AssertionError, "returned normally");
+    }
+
+    @test
+    func aNonCallableIsAnErrorNotAPass(): void {
+        any notCallable = 42;
+        this.assertThrows(func(): void { this.assertThrows(notCallable); }, "expects a callable");
+    }
+}

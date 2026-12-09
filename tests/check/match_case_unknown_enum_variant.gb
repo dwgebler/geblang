@@ -1,0 +1,10 @@
+/**
+ * @category Tests
+ * @summary geblang check MUST flag a case pattern naming a variant its enum does not declare.
+ */
+enum Color { Red, Blue }
+let colour = Color.Red;
+let r = match (colour) {
+    case Color.Purple => "matched";
+    default => "fell through";
+};

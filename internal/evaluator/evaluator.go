@@ -2486,6 +2486,19 @@ func (e *Evaluator) matchCase(value runtime.Value, c ast.MatchCase, env *runtime
 			}
 		}
 	case c.Type != nil:
+		if leaves, ok := ast.CaseNameLeaves(c.Type); ok && c.Name == nil {
+			for _, leaf := range leaves {
+				leafMatched, err := e.matchNamePattern(value, leaf.Name, env)
+				if err != nil {
+					return nil, false, err
+				}
+				if leafMatched {
+					matched = true
+					break
+				}
+			}
+			break
+		}
 		result, err := e.instanceofTarget(value, c.Type.String(), env)
 		if err != nil {
 			return nil, false, err
@@ -2578,13 +2591,13 @@ func (e *Evaluator) matchCase(value runtime.Value, c ast.MatchCase, env *runtime
 	return caseEnv, true, nil
 }
 
-// matchOrAlternate tests a single or-pattern alternate against a value.
-// Bare type names (e.g. `int`, stored as an Identifier) test the value's
-// type; everything else is evaluated and compared via `==`. Alternates
-// never bind, so no env mutation happens here.
+// matchOrAlternate tests one or-pattern alternate: names follow the case-name rule, other expressions compare by equality.
 func (e *Evaluator) matchOrAlternate(value runtime.Value, alt ast.Expression, env *runtime.Environment) (bool, error) {
-	if ident, ok := alt.(*ast.Identifier); ok && isBuiltinTypeNameForMatch(ident.Value) {
-		return e.valueMatchesType(value, ident.Value), nil
+	if ident, ok := alt.(*ast.Identifier); ok {
+		if isBuiltinTypeNameForMatch(ident.Value) {
+			return e.valueMatchesType(value, ident.Value), nil
+		}
+		return e.matchNamePattern(value, ident.Value, env)
 	}
 	patternVal, err := e.evalExpression(alt, env)
 	if err != nil {
@@ -2598,6 +2611,72 @@ func (e *Evaluator) matchOrAlternate(value runtime.Value, alt ast.Expression, en
 		return b.Value, nil
 	}
 	return false, nil
+}
+
+// matchNamePattern tests a bare case name: a name denoting a type is a type test, any other value an equality test.
+func (e *Evaluator) matchNamePattern(value runtime.Value, name string, env *runtime.Environment) (bool, error) {
+	typeTest := func() (bool, error) {
+		result, err := e.instanceofTarget(value, name, env)
+		if err != nil {
+			return false, err
+		}
+		return result.(runtime.Bool).Value, nil
+	}
+	var target runtime.Value
+	if prefix, member, dotted := cutLastDot(name); dotted {
+		if module := e.caseModulePrefix(prefix, env); module != nil {
+			value, ok := module.Export(member)
+			if !ok {
+				canonical := module.Canonical
+				if canonical == "" {
+					canonical = module.Name
+				}
+				value, ok = e.NativeMemberValue(canonical, member)
+			}
+			if !ok {
+				return typeTest()
+			}
+			target = value
+		} else {
+			parent, err := e.evalExpression(ast.NameExpression(token.Token{}, prefix), env)
+			if err != nil {
+				return false, err
+			}
+			if _, isEnum := parent.(*runtime.EnumDef); isEnum {
+				return typeTest()
+			}
+			value, err := e.evalExpression(ast.NameExpression(token.Token{}, name), env)
+			if err != nil {
+				return false, err
+			}
+			target = value
+		}
+	} else {
+		bound, ok := env.Get(name)
+		if !ok {
+			return typeTest()
+		}
+		target = bound
+	}
+	if runtime.CaseNameIsType(target) {
+		return typeTest()
+	}
+	equal, err := e.evalInfix("==", value, target)
+	if err != nil {
+		return false, err
+	}
+	return equal.(runtime.Bool).Value, nil
+}
+
+// caseModulePrefix resolves a case name's module prefix unless a non-module binding shadows its head.
+func (e *Evaluator) caseModulePrefix(prefix string, env *runtime.Environment) *runtime.Module {
+	head, _, _ := strings.Cut(prefix, ".")
+	if bound, ok := env.Get(head); ok {
+		if _, isModule := bound.(*runtime.Module); !isModule {
+			return nil
+		}
+	}
+	return e.moduleForPrefix(prefix, env)
 }
 
 func isBuiltinTypeNameForMatch(name string) bool {
@@ -4220,7 +4299,7 @@ func (e *Evaluator) evalSelectorExpression(expr *ast.SelectorExpression, env *ru
 		return nil, fmt.Errorf("Task has no field %s", expr.Name.Value)
 	}
 	if enum, ok := object.(*runtime.EnumDef); ok {
-		return enumVariantValue(enum, expr.Name.Value)
+		return runtime.EnumVariantMember(enum, expr.Name.Value)
 	}
 	if ev, ok := object.(runtime.EnumVariant); ok {
 		value, err := enumVariantField(ev, expr.Name.Value)

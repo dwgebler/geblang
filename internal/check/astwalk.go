@@ -15,6 +15,8 @@ type astVisitor struct {
 	binding    func(string)
 	block      func(*ast.BlockStatement)
 	decorator  func(*ast.Identifier)
+	cases      func([]ast.MatchCase)
+	imports    func(ast.Statement)
 }
 
 func (v *astVisitor) program(program *ast.Program) {
@@ -107,6 +109,9 @@ func (v *astVisitor) function(fn *ast.FunctionStatement) {
 }
 
 func (v *astVisitor) matchCases(cases []ast.MatchCase) {
+	if v.cases != nil {
+		v.cases(cases)
+	}
 	for _, clause := range cases {
 		v.expression(clause.Pattern)
 		for _, alt := range clause.Alternates {
@@ -162,7 +167,11 @@ func (v *astVisitor) stmt(stmt ast.Statement) {
 	case nil:
 	case *ast.ExportStatement:
 		v.stmt(s.Statement)
-	case *ast.ModuleStatement, *ast.ImportStatement, *ast.FromImportStatement, *ast.DelStatement:
+	case *ast.ImportStatement, *ast.FromImportStatement:
+		if v.imports != nil {
+			v.imports(s)
+		}
+	case *ast.ModuleStatement, *ast.DelStatement:
 	case *ast.DeclarationStatement:
 		v.decorators(s.Decorators)
 		v.typ(s.Type)

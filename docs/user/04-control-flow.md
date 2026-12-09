@@ -492,11 +492,46 @@ let report = match (status) {
 io.println(report);
 ```
 
+### Constants as patterns
+
+A bare name in a `case` can hold a value: a constant, a variable, a
+parameter, a class static constant, or a constant imported from another
+module. Such a case matches by equality, the same as a literal. A name that
+denotes a type (a class, interface, enum, enum variant, type alias, builtin
+type or native class such as `datetime.Instant`) tests membership instead,
+whether it is written qualified or brought in with `from ... import`:
+
+```gb
+const string APPROVE = "approve";
+const string REQUEST_CHANGES = "request_changes";
+
+class Verdicts {
+    static const string COMMENT = "comment";
+}
+
+func icon(string verdict): string {
+    return match (verdict) {
+        case APPROVE          => "pass";
+        case REQUEST_CHANGES  => "fail";
+        case Verdicts.COMMENT => "note";
+        case "skip" | "draft" => "skip";
+        default               => "unknown";
+    };
+}
+```
+
+A case name that resolves to nothing, neither a type nor a value, is an
+error reported by `geblang check` and by `run`, `test` and `build`:
+
+```text
+error[type]: unknown type or value "NoSuchThing" in case pattern
+```
+
 ### Or-patterns
 
 A `case` can list alternates separated by `|`; the case matches when
 any one of them does. Alternates are bindless - they cover literals,
-bare types (or unions), and enum variants without payload.
+constants, bare types (or unions), and enum variants without payload.
 
 ```gb
 match (x) {

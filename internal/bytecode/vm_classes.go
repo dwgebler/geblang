@@ -366,16 +366,12 @@ func (vm *VM) getField(instruction Instruction, ip int) (int, error) {
 		return 0, vm.callPropagate(instruction, err)
 	}
 	if enumDef, ok := receiver.(*runtime.EnumDef); ok {
-		for _, v := range enumDef.Variants {
-			if strings.EqualFold(v.Name, name) {
-				if v.FieldCount == 0 {
-					vm.push(runtime.EnumVariant{Enum: enumDef, Variant: v.Name})
-					return ip, nil
-				}
-				return 0, vm.runtimeError(instruction, "enum variant %s.%s requires arguments", enumDef.Name, v.Name)
-			}
+		member, err := runtime.EnumVariantMember(enumDef, name)
+		if err != nil {
+			return 0, vm.runtimeError(instruction, "%s", err.Error())
 		}
-		return 0, vm.runtimeError(instruction, "enum %s has no variant %s", enumDef.Name, name)
+		vm.push(member)
+		return ip, nil
 	}
 	if ev, ok := receiver.(runtime.EnumVariant); ok {
 		if name == "variant" {

@@ -1,0 +1,64 @@
+/**
+ * @title Ternary narrowing test
+ * @summary A ?: condition narrows its true branch, and its negation narrows the false branch.
+ */
+import test;
+import sys;
+
+class Settings {
+    string cacheDir = "";
+}
+
+func cacheBase(?string xdg): string {
+    return (xdg != null && !xdg.isEmpty()) ? xdg : "/fallback";
+}
+
+func describe(any value): string {
+    return (value instanceof int) ? "int ${value + 1}" : "other";
+}
+
+class TernaryNarrowingTest extends test.Test {
+    @test
+    func trueBranchIsNarrowedForDeclarations(): void {
+        ?string xdg = sys.getenv("GEBLANG_TERNARY_NARROWING_UNSET");
+        string base = (xdg != null && !xdg.isEmpty()) ? xdg : "/fallback";
+        this.assertEquals("/fallback", base);
+    }
+
+    @test
+    func falseBranchIsNarrowedByTheNegatedCondition(): void {
+        ?string name = "geiger";
+        string shown = (name == null) ? "anonymous" : name;
+        this.assertEquals("geiger", shown);
+    }
+
+    @test
+    func narrowingAppliesToReturnsReassignmentsAndFields(): void {
+        this.assertEquals("/cache", cacheBase("/cache"));
+        this.assertEquals("/fallback", cacheBase(""));
+        this.assertEquals("/fallback", cacheBase(null));
+
+        ?string dir = "/tmp/x";
+        string chosen = "unset";
+        chosen = (dir != null) ? dir : "/none";
+        this.assertEquals("/tmp/x", chosen);
+
+        Settings settings = Settings();
+        settings.cacheDir = (dir == null || dir.isEmpty()) ? "/none" : dir;
+        this.assertEquals("/tmp/x", settings.cacheDir);
+    }
+
+    @test
+    func instanceofNarrowsTheTrueBranch(): void {
+        this.assertEquals("int 42", describe(41));
+        this.assertEquals("other", describe("41"));
+    }
+
+    @test
+    func nestedTernariesNarrowEachLevel(): void {
+        ?string first = null;
+        ?string second = "second";
+        string pick = (first != null) ? first : ((second != null) ? second : "none");
+        this.assertEquals("second", pick);
+    }
+}

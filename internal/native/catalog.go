@@ -93,6 +93,32 @@ func LookupClassMethods(qualified string) map[string]FunctionDoc {
 	return methods
 }
 
+// exactClassCatalogs lists native classes whose catalogued methods a guard test keeps identical to the runtime's.
+var exactClassCatalogs = map[string]bool{
+	"process.Result": true, "process.Process": true,
+	"http.Client": true, "http.Builder": true, "http.CookieJar": true, "http.FetchStream": true,
+}
+
+// ExactClassCatalogNames returns the qualified names of the native classes listed in exactClassCatalogs.
+func ExactClassCatalogNames() []string {
+	names := make([]string, 0, len(exactClassCatalogs))
+	for name := range exactClassCatalogs {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	return names
+}
+
+// ExactClassMethods returns the complete method table of a native class, or false when the catalog is not guarded to be complete.
+func ExactClassMethods(module, class string) (map[string]FunctionDoc, bool) {
+	qualified := module + "." + class
+	if !exactClassCatalogs[qualified] {
+		return nil, false
+	}
+	methods := LookupClassMethods(qualified)
+	return methods, methods != nil
+}
+
 // SplitQualifiedClass parses "module.Class" -> ("module", "Class").
 // Returns false for any other shape.
 func SplitQualifiedClass(qualified string) (string, string, bool) {
@@ -655,14 +681,14 @@ var stdlibCatalog = map[string]*lazyDoc[ModuleDoc]{
 			"promptDecimal":  Fn([]string{"string label", "dict<string, any> options = {}"}, "?decimal", "Prompts for an exact decimal with shared validation; EOF or cancellation returns null."),
 			"promptInt":      Fn([]string{"string label", "dict<string, any> options = {}"}, "?int", "Prompts until an integer passes min/max/choices/validate rules; returns null on EOF or a configured cancel token."),
 			"withContext":    Fn([]string{"dict<string, any> options", "callable body"}, "any", "Runs a body with scoped stdin/stdout/stderr, terminal and quiet options; restores the previous context even on failure."),
-			"isTerminal":     Fn([]string{}, "bool", "Reports whether CLI stderr is a terminal, honoring the active context override."),
+			"isTerminal":     Fn([]string{"string stream = \"stderr\""}, "bool", "Reports whether the \"stdout\", \"stderr\" or \"stdin\" stream is a terminal, honoring the active context override; other stream names throw ValueError."),
 			"prompt":         Fn([]string{"string label", "string default = \"\""}, "string", "Reads interactive console input."),
 			"password":       Fn([]string{"string prompt = \"\""}, "string", "Reads masked console input."),
 			"secret":         Fn([]string{"string prompt = \"\""}, "string", "Reads masked console input."),
 			"confirm":        Fn([]string{"string label", "bool default = false"}, "bool", "Retries invalid yes/no answers, uses the default on blank input and raises IOError at EOF."),
 			"choose":         Fn([]string{"string label", "list<string> choices", "?int defaultIndex = null"}, "string", "Retries invalid choices, uses a zero-based default on blank input and raises IOError at EOF."),
 			"multiChoose":    Fn([]string{"string label", "list<string> choices", "list<int> preselected = []"}, "list<string>", "Selects multiple choices: an arrow-key checkbox UI on a TTY, numbered comma-separated input otherwise."),
-			"style":          Fn([]string{"string text", "dict<string, any> options"}, "string", "Applies ANSI console styling."),
+			"style":          Fn([]string{"string text", "dict<string, any> options"}, "string", "Applies ANSI console styling; fg and bg take a color name, a 0-255 palette index or \"#rrggbb\", and invalid options throw ValueError."),
 			"stripAnsi":      Fn([]string{"string text"}, "string", "Removes ANSI escape sequences."),
 			"table":          Fn([]string{"list<any> rows", "any options = null"}, "string", "Formats rows using string columns or key/header/align/format/value descriptors; strict mode rejects missing keys."),
 			"parseArgs":      Fn([]string{"list<string> argv", "dict<string, any> spec"}, "dict<string, any>", "Parses options with min/max/choices/validate rules; returns an error entry on rejection."),
@@ -1388,7 +1414,7 @@ var stdlibCatalog = map[string]*lazyDoc[ModuleDoc]{
 			"pid":              Fn([]string{}, "int", "Returns the current process id."),
 			"goroutineId":      Fn([]string{}, "int", "Returns the id of the current goroutine. Unique among live goroutines (reused after one exits); a stable key for goroutine-local / request-scoped state. Advanced (1.8.0)."),
 			"tmpdir":           Fn([]string{}, "string", "Returns the temporary directory."),
-			"homedir":          Fn([]string{}, "string", "Returns the home directory."),
+			"homedir":          Fn([]string{}, "string", "Returns the home directory from HOME (USERPROFILE on Windows), falling back to the account's home directory."),
 			"osVersion":        Fn([]string{}, "string", "Returns the OS kernel/release string (Linux: uname release; throws on unsupported platforms)."),
 		}}
 	}),
@@ -1570,6 +1596,26 @@ var stdlibCatalog = map[string]*lazyDoc[ModuleDoc]{
 		}, Classes: map[string]string{
 			"Process": "A running child process. Returned by process.start(); read/write its streams and wait().",
 			"Result":  "A finished command result with code, stdout, stderr, and timedOut.",
+		}, ClassMethods: map[string]map[string]FunctionDoc{
+			"Result": {
+				"isOk":     Fn([]string{}, "bool", "Reports whether the exit code is 0."),
+				"code":     Fn([]string{}, "int", "Returns the exit code."),
+				"stdout":   Fn([]string{}, "string", "Returns the captured stdout."),
+				"stderr":   Fn([]string{}, "string", "Returns the captured stderr."),
+				"timedOut": Fn([]string{}, "bool", "Reports whether the process was killed by the timeout."),
+			},
+			"Process": {
+				"write":       Fn([]string{"string text"}, "int", "Writes text to the process's stdin."),
+				"closeStdin":  Fn([]string{}, "void", "Closes the process's stdin."),
+				"readStdout":  Fn([]string{}, "string", "Reads all remaining stdout."),
+				"readStderr":  Fn([]string{}, "string", "Reads all remaining stderr."),
+				"readStdoutN": Fn([]string{"int n"}, "string", "Reads up to n bytes from stdout."),
+				"readStderrN": Fn([]string{"int n"}, "string", "Reads up to n bytes from stderr."),
+				"wait":        Fn([]string{}, "int", "Waits for the process to exit and returns its exit code."),
+				"kill":        Fn([]string{}, "void", "Sends SIGKILL."),
+				"signal":      Fn([]string{"string name"}, "void", "Sends KILL, TERM, INT or HUP; the SIG prefix is optional."),
+				"pid":         Fn([]string{}, "int", "Returns the OS process ID."),
+			},
 		}}
 	}),
 	"profile": module(func() ModuleDoc {

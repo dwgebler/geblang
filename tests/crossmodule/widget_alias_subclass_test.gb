@@ -1,0 +1,13 @@
+/**
+ * @title Source module alias subclass assignment
+ * @summary An imported module assigns its subclass of an aliased source-module class to a parent-typed variable; the module's static analysis must accept it.
+ */
+import test;
+import widgetalias;
+
+class WidgetAliasSubclassTest extends test.Test {
+    @test
+    func importedModuleAssignsSubclassThroughAlias(): void {
+        this.assertEquals(1, widgetalias.advanced());
+    }
+}

@@ -1,0 +1,24 @@
+/**
+ * @title sys.homedir environment test
+ * @summary sys.homedir follows HOME (USERPROFILE on Windows), as other tools do.
+ */
+import test;
+import sys;
+
+class SysHomedirEnvTest extends test.Test {
+    @test
+    func homedirFollowsTheHomeVariable(): void {
+        string name = sys.platform() == "windows" ? "USERPROFILE" : "HOME";
+        ?string previous = sys.getenv(name);
+        sys.setenv(name, "/tmp/geblang-home-probe");
+        try {
+            this.assertEquals("/tmp/geblang-home-probe", sys.homedir());
+        } finally {
+            if (previous is null) {
+                sys.unsetenv(name);
+            } else {
+                sys.setenv(name, previous);
+            }
+        }
+    }
+}

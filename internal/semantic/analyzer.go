@@ -1225,12 +1225,16 @@ func (a *Analyzer) analyzeExpressionWithNarrowing(expr ast.Expression, narrowing
 	if expr == nil {
 		return
 	}
+	a.withNarrowing(narrowing, func() { a.analyzeExpression(expr) })
+}
+
+func (a *Analyzer) withNarrowing(narrowing map[string]typeInfo, check func()) {
 	a.pushScope()
 	defer a.popScope()
 	for name, typ := range narrowing {
 		a.declareNarrowed(name, typ)
 	}
-	a.analyzeExpression(expr)
+	check()
 }
 
 // analyzeComprehension scopes each clause's loop variables over the later clauses and the bodies.
@@ -1864,7 +1868,10 @@ func (a *Analyzer) checkClassMethodCall(call *ast.CallExpression) {
 	if a.enumType != nil && (imported || namesClassItself(selector.Object, receiverType.name)) && a.enumType(receiverType.name) {
 		return
 	}
-	members, resolvable := a.classSurface(receiverType.name)
+	members, resolvable := a.nativeClassMembers(receiverType.name)
+	if !resolvable {
+		members, resolvable = a.classSurface(receiverType.name)
+	}
 	if !resolvable {
 		// An interface receiver has no class surface but its declared overloads still bind the arguments.
 		if !imported {
@@ -2560,8 +2567,9 @@ func (a *Analyzer) checkAssignableBranches(target *ast.TypeRef, expr ast.Express
 func (a *Analyzer) checkAssignableBranchesIn(target *ast.TypeRef, expr ast.Expression, format string, skipAny bool) {
 	switch e := expr.(type) {
 	case *ast.TernaryExpression:
-		a.checkAssignableBranchesIn(target, e.ThenExpr, format, skipAny)
-		a.checkAssignableBranchesIn(target, e.ElseExpr, format, skipAny)
+		cons, alt := a.narrowingsForCondition(e.Condition)
+		a.withNarrowing(cons, func() { a.checkAssignableBranchesIn(target, e.ThenExpr, format, skipAny) })
+		a.withNarrowing(alt, func() { a.checkAssignableBranchesIn(target, e.ElseExpr, format, skipAny) })
 		return
 	case *ast.InfixExpression:
 		if e.Operator == "??" {
@@ -4208,8 +4216,9 @@ func isBranchedValue(expr ast.Expression) bool {
 func (a *Analyzer) eachAssignedBranch(expr ast.Expression, visit func(ast.Expression, typeInfo)) {
 	switch e := expr.(type) {
 	case *ast.TernaryExpression:
-		a.eachAssignedBranch(e.ThenExpr, visit)
-		a.eachAssignedBranch(e.ElseExpr, visit)
+		cons, alt := a.narrowingsForCondition(e.Condition)
+		a.withNarrowing(cons, func() { a.eachAssignedBranch(e.ThenExpr, visit) })
+		a.withNarrowing(alt, func() { a.eachAssignedBranch(e.ElseExpr, visit) })
 		return
 	case *ast.InfixExpression:
 		if e.Operator == "??" {
@@ -4653,7 +4662,7 @@ func (a *Analyzer) narrowingsForCondition(expr ast.Expression) (map[string]typeI
 			}
 		}
 		return nil, nil
-	case "!=", "==":
+	case "!=", "==", "is not", "is":
 		name, ok := nullComparedIdentifier(infix.Left, infix.Right)
 		if !ok {
 			return nil, nil
@@ -4664,7 +4673,7 @@ func (a *Analyzer) narrowingsForCondition(expr ast.Expression) (map[string]typeI
 		}
 		nonNull := typ
 		nonNull.nullable = false
-		if infix.Operator == "!=" {
+		if infix.Operator == "!=" || infix.Operator == "is not" {
 			return map[string]typeInfo{name: nonNull}, nil
 		}
 		return nil, map[string]typeInfo{name: nonNull}
@@ -4923,6 +4932,9 @@ func (a *Analyzer) expressionTypeName(expr ast.Expression) typeInfo {
 			return imported
 		}
 		if selector, ok := expr.Callee.(*ast.SelectorExpression); ok && selector.Name != nil && !selector.Optional {
+			if result := a.nativeClassResult(selector); result.known {
+				return result
+			}
 			return a.primitiveMethodResult(selector)
 		}
 		return typeInfo{}
@@ -5141,6 +5153,9 @@ func (a *Analyzer) infixNumericResult(expr *ast.InfixExpression) typeInfo {
 
 func (a *Analyzer) isAssignableType(target, actual string) bool {
 	if target == actual {
+		return true
+	}
+	if a.canonicalNativeType(target) == a.canonicalNativeType(actual) {
 		return true
 	}
 	if a.classRelations != nil {

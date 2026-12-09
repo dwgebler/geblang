@@ -1,0 +1,46 @@
+/**
+ * @title cli.style colours test
+ * @summary fg and bg accept names, 0-255 palette indexes and #rrggbb; invalid options throw ValueError.
+ */
+import test;
+import cli;
+
+class CliStyleColoursTest extends test.Test {
+    @test
+    func paletteIndexesUseThe256ColourCodes(): void {
+        this.assertEquals("\e[38;5;196mX\e[0m", cli.style("X", {"fg": 196}));
+        this.assertEquals("\e[48;5;0mX\e[0m", cli.style("X", {"bg": 0}));
+        this.assertEquals("\e[1;38;5;255;48;5;21mX\e[0m", cli.style("X", {"fg": 255, "bg": 21, "bold": true}));
+    }
+
+    @test
+    func hexValuesUseTrueColourCodes(): void {
+        this.assertEquals("\e[38;2;255;136;0mX\e[0m", cli.style("X", {"fg": "#ff8800"}));
+        this.assertEquals("\e[48;2;16;32;48mX\e[0m", cli.style("X", {"bg": "#102030"}));
+    }
+
+    @test
+    func namesIncludingDefaultStillWork(): void {
+        this.assertEquals("\e[31mX\e[0m", cli.style("X", {"fg": "red"}));
+        this.assertEquals("\e[39;49mX\e[0m", cli.style("X", {"fg": "default", "bg": "default"}));
+        this.assertEquals("X", cli.style("X", {"bold": false}));
+        this.assertEquals("X", cli.stripAnsi(cli.style("X", {"fg": 42, "underline": true})));
+    }
+
+    @test
+    func invalidColoursThrowValueError(): void {
+        this.assertThrowsOf(func(): void { cli.style("X", {"fg": 256}); }, ValueError);
+        this.assertThrowsOf(func(): void { cli.style("X", {"bg": -1}); }, ValueError);
+        this.assertThrowsOf(func(): void { cli.style("X", {"fg": "#abc"}); }, ValueError);
+        this.assertThrowsOf(func(): void { cli.style("X", {"fg": "#zz0000"}); }, ValueError);
+        this.assertThrowsOf(func(): void { cli.style("X", {"fg": "purple"}); }, ValueError);
+        this.assertThrowsOf(func(): void { cli.style("X", {"fg": 1.5}); }, ValueError);
+    }
+
+    @test
+    func unknownOptionsAndNonBoolFlagsThrowValueError(): void {
+        this.assertThrowsOf(func(): void { cli.style("X", {"colour": "red"}); }, ValueError);
+        this.assertThrowsOf(func(): void { cli.style("X", {"bold": "yes"}); }, ValueError);
+        this.assertThrowsOf(func(): void { cli.style("X", {"italic": 1}); }, ValueError);
+    }
+}

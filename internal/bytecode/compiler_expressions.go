@@ -1758,13 +1758,28 @@ func (s *freeVarSet) scanMatchCase(mc ast.MatchCase) {
 	s.scanExpr(mc.Value)
 	s.scanBlock(mc.Body)
 	for _, alt := range mc.Alternates {
+		if ident, ok := alt.(*ast.Identifier); ok {
+			s.scanCaseName(ident.Token, ident.Value)
+			continue
+		}
 		s.scanExpr(alt)
+	}
+	if leaves, ok := ast.CaseNameLeaves(mc.Type); ok && mc.Name == nil {
+		for _, leaf := range leaves {
+			s.scanCaseName(leaf.Token, leaf.Name)
+		}
 	}
 	if mc.ListPattern != nil {
 		for _, binding := range mc.ListPattern.Bindings {
 			s.scanExpr(binding.Literal)
 		}
 	}
+}
+
+// scanCaseName records the head of a bare case name, which compiles to a read of that binding.
+func (s *freeVarSet) scanCaseName(tok token.Token, name string) {
+	head, _, _ := strings.Cut(name, ".")
+	s.scanExpr(&ast.Identifier{Token: tok, Value: head})
 }
 
 func (c *Compiler) compileFunctionLiteral(expr *ast.FunctionLiteral) error {

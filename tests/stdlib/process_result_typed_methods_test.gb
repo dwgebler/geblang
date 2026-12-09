@@ -1,0 +1,27 @@
+/**
+ * @title process result typed methods test
+ * @summary Results of process.run are typed as process.Result, so its catalogued methods work through inferred, annotated and aliased receivers.
+ */
+import test;
+import process;
+import process as p;
+
+class ProcessResultTypedMethodsTest extends test.Test {
+    @test
+    func inferredAndAnnotatedResultsExposeTheirMethods(): void {
+        let inferred = process.run("sh", ["-c", "printf out; exit 3"]);
+        process.Result annotated = p.run("sh", ["-c", "printf err >&2"]);
+
+        this.assertFalse(inferred.isOk());
+        this.assertEquals(3, inferred.code());
+        this.assertEquals("out", inferred.stdout());
+        this.assertTrue(annotated.isOk());
+        this.assertEquals("err", annotated.stderr());
+        this.assertFalse(annotated.timedOut());
+    }
+
+    @test
+    func aChainedResultCallIsTyped(): void {
+        this.assertTrue(p.run("true", []).isOk());
+    }
+}

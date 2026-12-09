@@ -1,0 +1,8 @@
+import test;
+
+class SwappedTest extends test.Test {
+    @test
+    func swapped(): void {
+        this.assertThrows(ValueError, func(): void { throw ValueError("x"); });
+    }
+}

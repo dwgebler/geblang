@@ -8,12 +8,7 @@ import (
 	"geblang/internal/semantic"
 )
 
-// checkInstanceofTypes flags a bare type name in an `instanceof` target
-// that resolves to nothing: not ambient, not declared in the file, not a
-// generic type param, and not a trailing name of any resolved import's
-// export set (instanceof matches cross-module types by trailing name).
-// Bails silently on any uncertainty - an unresolvable import makes the
-// import surface unknowable.
+// checkInstanceofTypes flags instanceof and case names that resolve to nothing; an unresolvable import makes it bail silently.
 func checkInstanceofTypes(file string, program *ast.Program, opts Options) []Diagnostic {
 	cache := opts.ModuleCache
 	if cache == nil {
@@ -36,8 +31,31 @@ func checkInstanceofTypes(file string, program *ast.Program, opts Options) []Dia
 	declared := collectLocalTypeNames(program)
 	// Generic names are collected file-wide, an over-approximation of scope.
 	generics := map[string]bool{}
-	var refs []*ast.TypeRef
+	var refs, caseNames []*ast.TypeRef
+	importedNames := map[string]bool{}
 	(&astVisitor{
+		imports: func(stmt ast.Statement) {
+			switch s := stmt.(type) {
+			case *ast.ImportStatement:
+				importedNames[s.ModuleName()] = true
+			case *ast.FromImportStatement:
+				for _, item := range s.Names {
+					importedNames[item.Local()] = true
+				}
+			}
+		},
+		cases: func(cases []ast.MatchCase) {
+			for _, clause := range cases {
+				if leaves, ok := ast.CaseNameLeaves(clause.Type); ok && clause.Name == nil {
+					caseNames = append(caseNames, leaves...)
+				}
+				for _, alt := range clause.Alternates {
+					if ident, ok := alt.(*ast.Identifier); ok {
+						caseNames = append(caseNames, &ast.TypeRef{Token: ident.Token, Name: ident.Value})
+					}
+				}
+			}
+		},
 		typeParams: func(params []*ast.TypeParam) {
 			for _, param := range params {
 				if param != nil && param.Name != nil {
@@ -83,6 +101,59 @@ func checkInstanceofTypes(file string, program *ast.Program, opts Options) []Dia
 	}
 	for _, ref := range refs {
 		flagLeaf(ref)
+	}
+	if len(caseNames) > 0 {
+		values := collectDeclaredNames(program)
+		enumVariants := map[string]map[string]bool{}
+		for _, stmt := range program.Statements {
+			if export, ok := stmt.(*ast.ExportStatement); ok {
+				stmt = export.Statement
+			}
+			switch decl := stmt.(type) {
+			case *ast.FunctionStatement:
+				if decl.Name != nil {
+					values[decl.Name.Value] = true
+				}
+			case *ast.EnumStatement:
+				if decl.Name != nil {
+					variants := map[string]bool{}
+					for _, variant := range decl.Variants {
+						if variant.Name != nil {
+							variants[variant.Name.Value] = true
+						}
+					}
+					enumVariants[decl.Name.Value] = variants
+				}
+			}
+		}
+		for _, ref := range caseNames {
+			name := ref.Name
+			if head, member, dotted := strings.Cut(name, "."); dotted {
+				if variants, isEnum := enumVariants[head]; isEnum && !values[head] && !strings.Contains(member, ".") && !variants[member] {
+					diags = append(diags, Diagnostic{
+						Line: ref.Token.Line, Column: ref.Token.Column,
+						Severity: SeverityError, Rule: "type",
+						Message: fmt.Sprintf("enum %s has no variant %s", head, member),
+					})
+					continue
+				}
+				if _, isModule := collector.aliases[head]; isModule || values[head] || declared[head] || importedNames[head] {
+					continue
+				}
+				name = head
+			}
+			if values[name] || importedNames[name] || semantic.IsAmbientTypeName(name) || declared[name] || generics[name] {
+				continue
+			}
+			if _, ok := importedExports[name]; ok {
+				continue
+			}
+			diags = append(diags, Diagnostic{
+				Line: ref.Token.Line, Column: ref.Token.Column,
+				Severity: SeverityError, Rule: "type",
+				Message: fmt.Sprintf("unknown type or value %q in case pattern", name),
+			})
+		}
 	}
 	return diagsWithFile(diags, file)
 }

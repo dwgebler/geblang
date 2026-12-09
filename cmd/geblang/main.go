@@ -505,18 +505,21 @@ func printHelp(writer io.Writer, topic string) bool {
 		fmt.Fprintln(writer, "  geblang install https://github.com/acme/tools.git@v1.2.0 acme.tools")
 		return true
 	case "fmt":
-		_, _ = fmt.Fprintln(writer, "usage: geblang fmt [--clean] [--strip-comments] <file.gb> [...] | geblang fmt [...] --stdin")
+		_, _ = fmt.Fprintln(writer, "usage: geblang fmt [--check] [--clean] [--strip-comments] <file-or-dir> [...] | geblang fmt [...] --stdin")
 		fmt.Fprintln(writer)
 		fmt.Fprintln(writer, "Formats Geblang source files in place using canonical style:")
 		fmt.Fprintln(writer, "  4-space indentation, braces on the same line, blank lines between top-level declarations.")
 		fmt.Fprintln(writer, "Files with syntax errors are reported and left unchanged.")
+		fmt.Fprintln(writer, "A directory formats every .gb file under it, skipping vendor/ and hidden directories.")
+		_, _ = fmt.Fprintln(writer, "--check           list files that are not formatted and exit 1; change nothing")
 		_, _ = fmt.Fprintln(writer, "--clean           drop redundant parentheses and flatten multi-line chains")
 		_, _ = fmt.Fprintln(writer, "--strip-comments  remove comments")
 		_, _ = fmt.Fprintln(writer, "--stdin (or -)    read stdin and write stdout; takes no file arguments")
 		fmt.Fprintln(writer)
 		fmt.Fprintln(writer, "Examples:")
 		fmt.Fprintln(writer, "  geblang fmt src/main.gb")
-		fmt.Fprintln(writer, "  geblang fmt src/*.gb")
+		fmt.Fprintln(writer, "  geblang fmt src/")
+		fmt.Fprintln(writer, "  geblang fmt --check .")
 		return true
 	case "lsp":
 		_, _ = fmt.Fprintln(writer, "usage: geblang lsp [--tcp] [--port N] [--host <addr>]")
@@ -1325,12 +1328,13 @@ func discoverGeblangFiles(path string) ([]string, error) {
 		return []string{path}, nil
 	}
 	files := []string{}
+	root := path
 	err = filepath.WalkDir(path, func(path string, entry os.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
 		if entry.IsDir() {
-			if entry.Name() == ".geblang-cache" {
+			if path != root && skippedSourceDir(entry.Name()) {
 				return filepath.SkipDir
 			}
 			return nil
@@ -1342,6 +1346,11 @@ func discoverGeblangFiles(path string) ([]string, error) {
 	})
 	sort.Strings(files)
 	return files, err
+}
+
+// skippedSourceDir excludes caches, installed dependencies and hidden directories from a directory walk; naming one explicitly still includes it.
+func skippedSourceDir(name string) bool {
+	return name == "vendor" || strings.HasPrefix(name, ".")
 }
 
 // applyManifestCapabilities enables onnx / process-control when the project's geblang.yaml permissions block grants them (dev-time parity with the FFI policy).

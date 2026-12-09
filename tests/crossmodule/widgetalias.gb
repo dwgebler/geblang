@@ -1,0 +1,14 @@
+module widgetalias;
+import cli.widgets as widgets;
+
+class QuietProgress extends widgets.ManagedProgress {
+    func QuietProgress() {
+        parent(2, "Quiet", {"enabled": false});
+    }
+}
+
+export func advanced(): int {
+    widgets.ProgressBar bar = QuietProgress();
+    bar.set(1);
+    return bar.current;
+}

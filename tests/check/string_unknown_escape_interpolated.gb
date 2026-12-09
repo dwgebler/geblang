@@ -1,0 +1,4 @@
+import io;
+
+string name = "geiger";
+io.println("hello ${name} \q");
