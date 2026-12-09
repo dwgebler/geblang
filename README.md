@@ -284,7 +284,7 @@ docker run --rm -v "$PWD":/app dwgebler/geblang hello.gb
 docker run --rm -it dwgebler/geblang repl
 
 # Pin a version instead of latest:
-docker run --rm -v "$PWD":/app dwgebler/geblang:1.21.0 hello.gb
+docker run --rm -v "$PWD":/app dwgebler/geblang:1.50.0 hello.gb
 ```
 
 The entrypoint is `geblang`, so anything after the image name is passed
