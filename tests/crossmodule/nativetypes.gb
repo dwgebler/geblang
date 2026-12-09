@@ -1,0 +1,36 @@
+module nativetypes;
+import complex;
+import strbuilder as sb;
+import secureRandom;
+
+export class Holder {
+    complex.Complex value;
+    sb.StringBuilder text;
+
+    func Holder(complex.Complex value, sb.StringBuilder text) {
+        this.value = value;
+        this.text = text;
+    }
+
+    func real(): float {
+        return this.value.re();
+    }
+}
+
+export class LabelledHolder extends Holder {
+    func LabelledHolder(complex.Complex value, sb.StringBuilder text) {
+        parent(value, text);
+    }
+
+    func label(): string {
+        return sb.build(this.text);
+    }
+}
+
+export func make(float re): complex.Complex {
+    return complex.of(re, 0.0f);
+}
+
+export func seeded(): secureRandom.SecureRandomSession {
+    return secureRandom.fromSeed("00".repeat(32));
+}

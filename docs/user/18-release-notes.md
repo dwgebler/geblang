@@ -4,6 +4,13 @@
 
 ### Fixed
 
+- `complex.Complex`, `stats.Distribution`, `strbuilder.StringBuilder`,
+  `secureRandom.SecureRandomSession`, `http.StreamResponse`, `onnx.Session`
+  and `browser.Browser`/`Context`/`Page` can be used as type annotations;
+  before, each was rejected with `has no exported type`.
+- The editor catalog now names the `strbuilder` handle `StringBuilder`, its
+  runtime type, and types the low-level `websocket` connection as the `int`
+  handle it is; `web.websocket.Connection` is the connection class.
 - `geblang check` reports a call to a method that `process.Result`,
   `process.Process` or an `http` client object does not have, for example
   `r.ok()` instead of `r.isOk()`. Results of `process.run`, `process.start` and

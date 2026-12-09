@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.7.3
+
+- String highlighting follows the language's escapes: single-quoted strings are
+  raw, so `'\\'` no longer looks unterminated; triple-quoted double strings
+  highlight escapes; `\0`, `\'`, `\$` and `\e` highlight as escapes, and an
+  unknown escape such as `\x1b` is marked invalid.
+- New snippets: `httpreceivecookies` (store a response's `Set-Cookie` headers
+  in a cookie jar) and `clonehook` (a `__clone` copy hook).
+
 ## 1.7.2
 
 - Build Project prompts for the entry module and output path, and builds in the selected workspace folder, including Windows-to-WSL paths.

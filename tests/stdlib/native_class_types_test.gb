@@ -1,0 +1,54 @@
+/**
+ * @title Native object type annotations
+ * @summary Native object types such as complex.Complex and strbuilder.StringBuilder are usable in annotations, instanceof and parameters, and reject other kinds.
+ */
+import test;
+import complex;
+import stats;
+import strbuilder;
+import secureRandom;
+import browser;
+import onnx;
+import http;
+
+class NativeClassTypesTest extends test.Test {
+    @test
+    func annotatedValuesKeepTheirType(): void {
+        complex.Complex c = complex.of(1.0f, 2.0f);
+        stats.Distribution d = stats.normal(0.0f, 1.0f);
+        strbuilder.StringBuilder b = strbuilder.new("x");
+        secureRandom.SecureRandomSession s = secureRandom.openSession();
+
+        this.assertTrue(c instanceof complex.Complex);
+        this.assertTrue(d instanceof stats.Distribution);
+        this.assertTrue(b instanceof strbuilder.StringBuilder);
+        this.assertTrue(s instanceof secureRandom.SecureRandomSession);
+    }
+
+    @test
+    func handleTypesAcceptNull(): void {
+        ?http.StreamResponse r = null;
+        ?onnx.Session o = null;
+        ?browser.Browser br = null;
+        ?browser.Context ctx = null;
+        ?browser.Page p = null;
+
+        this.assertNull(r ?? o ?? br ?? ctx ?? p);
+    }
+
+    @test
+    func typedParametersAcceptTheirKind(): void {
+        let text = func(strbuilder.StringBuilder sb): string { return strbuilder.build(sb); };
+
+        this.assertEquals("built", text(strbuilder.new("built")));
+    }
+
+    @test
+    func anotherKindIsRejected(): void {
+        any wrong = complex.of(1.0f, 0.0f);
+
+        this.assertThrows(func(): void {
+            stats.Distribution d = wrong;
+        });
+    }
+}

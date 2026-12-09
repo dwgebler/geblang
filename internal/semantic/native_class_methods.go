@@ -20,7 +20,7 @@ func (a *Analyzer) nativeModuleOf(alias string) (string, bool) {
 }
 
 // nativeClassResult types `mod.fn(...)` as `mod.Class` when fn returns a native class whose methods are exactly catalogued.
-func (a *Analyzer) nativeClassResult(selector *ast.SelectorExpression) typeInfo {
+func (a *Analyzer) nativeClassResult(call *ast.CallExpression, selector *ast.SelectorExpression) typeInfo {
 	ident, ok := selector.Object.(*ast.Identifier)
 	if !ok {
 		return typeInfo{}
@@ -34,7 +34,7 @@ func (a *Analyzer) nativeClassResult(selector *ast.SelectorExpression) typeInfo 
 		return typeInfo{}
 	}
 	fn, ok := doc.Functions[selector.Name.Value]
-	if !ok {
+	if !ok || len(fn.Alternates) > 0 && !onlyPrimaryCall(fn, call) {
 		return typeInfo{}
 	}
 	class := strings.TrimPrefix(strings.TrimSpace(fn.Result), module+".")
@@ -79,4 +79,14 @@ func (a *Analyzer) canonicalNativeType(name string) string {
 		return name
 	}
 	return module + "." + class
+}
+
+// onlyPrimaryCall reports whether a call's plain positional arguments can bind only to fn's primary signature, whose Result is the one catalogued.
+func onlyPrimaryCall(fn native.FunctionDoc, call *ast.CallExpression) bool {
+	for _, arg := range call.Arguments {
+		if arg.Name != nil || arg.Spread || arg.Hole {
+			return false
+		}
+	}
+	return fn.OnlyPrimaryAccepts(len(call.Arguments))
 }

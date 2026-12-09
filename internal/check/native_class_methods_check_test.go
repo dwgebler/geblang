@@ -64,3 +64,20 @@ func TestCheckNativeClassAliasStillRejectsADifferentClass(t *testing.T) {
 		t.Fatalf("diagnostics %v, want one p.Result to http.Client mismatch", diags)
 	}
 }
+
+func TestCheckTypesOnlyTheOverloadTheArgumentsSelect(t *testing.T) {
+	cases := map[string]string{
+		"request form":      "import http;\nlet r = http.request(\"GET\", \"http://x/\", null);\nint s = r.status();\n",
+		"request annotated": "import http;\nhttp.Response r = http.request(\"GET\", \"http://x/\", null, {});\n",
+		"named arguments":   "import http;\nlet r = http.request(url: \"http://x/\");\nr.status();\n",
+	}
+	for name, src := range cases {
+		t.Run(name, func(t *testing.T) {
+			diags := narrowingDiagnostics(t, src)
+
+			if len(diags) != 0 {
+				t.Fatalf("unexpected diagnostics: %v", diags)
+			}
+		})
+	}
+}

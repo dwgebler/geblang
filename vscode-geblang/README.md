@@ -1,6 +1,6 @@
 # Geblang for Visual Studio Code
 
-Extension version: 1.7.2.
+Extension version: 1.7.3.
 
 Language support for [Geblang](https://geblang.com), a typed scripting
 language with a bytecode VM, a batteries-included standard library and

@@ -1,0 +1,39 @@
+/**
+ * @title Native object types across modules
+ * @summary Native object types annotate fields, parameters and returns in an imported module, for its class and a subclass, and agree with the importer's annotations.
+ */
+import test;
+import complex;
+import strbuilder;
+import secureRandom;
+import nativetypes;
+
+class NativeTypesAcrossModulesTest extends test.Test {
+    @test
+    func importedReturnsMatchLocalAnnotations(): void {
+        complex.Complex c = nativetypes.make(2.5f);
+        secureRandom.SecureRandomSession s = nativetypes.seeded();
+
+        this.assertEquals(2.5f, c.re());
+        this.assertTrue(s instanceof secureRandom.SecureRandomSession);
+    }
+
+    @test
+    func baseAndSubclassFieldsHoldNativeObjects(): void {
+        let base = nativetypes.Holder(complex.of(1.5f, 0.0f), strbuilder.new("a"));
+        let sub = nativetypes.LabelledHolder(complex.of(3.0f, 1.0f), strbuilder.new("label"));
+
+        this.assertEquals(1.5f, base.real());
+        this.assertEquals(3.0f, sub.real());
+        this.assertEquals("label", sub.label());
+    }
+
+    @test
+    func aWrongNativeObjectIsRejectedAcrossTheBoundary(): void {
+        any wrong = strbuilder.new("x");
+
+        this.assertThrows(func(): void {
+            nativetypes.Holder(wrong, strbuilder.new("y"));
+        });
+    }
+}

@@ -4932,7 +4932,7 @@ func (a *Analyzer) expressionTypeName(expr ast.Expression) typeInfo {
 			return imported
 		}
 		if selector, ok := expr.Callee.(*ast.SelectorExpression); ok && selector.Name != nil && !selector.Optional {
-			if result := a.nativeClassResult(selector); result.known {
+			if result := a.nativeClassResult(expr, selector); result.known {
 				return result
 			}
 			return a.primitiveMethodResult(selector)

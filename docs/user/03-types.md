@@ -1104,7 +1104,7 @@ memory is `bytes`. See [I/O](stdlib/01-io.md).
 ## Built-in object types
 
 Some standard-library functions return objects that are neither classes you
-declare nor primitives: streams, buffers, readers and loggers. Each has a type
+declare nor primitives: streams, buffers, readers, loggers and handles. Each has a type
 name exported by its module, usable anywhere a type is written (variables,
 parameters, return types, fields, `instanceof` and casts):
 
@@ -1115,6 +1115,13 @@ parameters, return types, fields, `instanceof` and casts):
 | `io.IOCapture` | `io.captureStdout`, `io.captureStderr` |
 | `json.JsonReader`, `yaml.YamlReader`, `xml.XmlReader`, `csv.CsvReader` | each module's `reader` |
 | `log.Logger` | `log.stdout`, `log.stderr`, `log.file`, `log.toStream`, `log.custom`, `log.syslog` |
+| `complex.Complex` | `complex.of`, `complex.fromPolar` and its arithmetic methods |
+| `stats.Distribution` | `stats.normal`, `stats.uniform` and the other distribution constructors |
+| `strbuilder.StringBuilder` | `strbuilder.new` |
+| `secureRandom.SecureRandomSession` | `secureRandom.openSession`, `secureRandom.fromSeed` |
+| `http.StreamResponse` | `http.requestStream` |
+| `onnx.Session` | `onnx.session` |
+| `browser.Browser`, `browser.Context`, `browser.Page` | `browser.launch`, `newContext`, `newPage` |
 
 ```gb
 import io;

@@ -60,10 +60,17 @@ func ModuleDirNames(canonical string, symbols map[string]map[string]struct{}) []
 
 // NativeObjectTypes names the built-in object kinds each module exports as a type, so `io.IOStream` is a valid annotation.
 var NativeObjectTypes = map[string][]string{
-	"io":   {"IOStream", "IOBuffer", "IOCapture"},
-	"json": {"JsonReader"},
-	"yaml": {"YamlReader"},
-	"xml":  {"XmlReader"},
-	"csv":  {"CsvReader"},
-	"log":  {"Logger"},
+	"io":           {"IOStream", "IOBuffer", "IOCapture"},
+	"json":         {"JsonReader"},
+	"yaml":         {"YamlReader"},
+	"xml":          {"XmlReader"},
+	"csv":          {"CsvReader"},
+	"log":          {"Logger"},
+	"complex":      {"Complex"},
+	"stats":        {"Distribution"},
+	"onnx":         {"Session"},
+	"http":         {"StreamResponse"},
+	"browser":      {"Browser", "Context", "Page"},
+	"secureRandom": {"SecureRandomSession"},
+	"strbuilder":   {"StringBuilder"},
 }

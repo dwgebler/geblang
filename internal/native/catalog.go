@@ -1445,21 +1445,13 @@ var stdlibCatalog = map[string]*lazyDoc[ModuleDoc]{
 	}),
 	"websocket": module(func() ModuleDoc {
 		return ModuleDoc{Functions: map[string]FunctionDoc{
-			"connect":   Fn([]string{"string url", "dict<string, any> headers = {}", "dict<string, any> opts = {}"}, "Connection", "Connects to a WebSocket URL. opts: maxMessageBytes (default 1 MiB; 0 = unlimited), idleTimeoutMs (0 = off), writeTimeoutMs (default 10000), pingIntervalMs (0 = off)."),
+			"connect":   Fn([]string{"string url", "dict<string, any> headers = {}", "dict<string, any> opts = {}"}, "int", "Connects to a WebSocket URL and returns an opaque connection handle. opts: maxMessageBytes (default 1 MiB; 0 = unlimited), idleTimeoutMs (0 = off), writeTimeoutMs (default 10000), pingIntervalMs (0 = off)."),
 			"upgrade":   Fn([]string{"func handler"}, "Response", "Upgrades an HTTP request to WebSocket."),
-			"sendText":  Fn([]string{"Connection conn", "string message"}, "void", "Sends a text frame."),
-			"readText":  Fn([]string{"Connection conn"}, "string", "Reads a text frame."),
-			"sendBytes": Fn([]string{"Connection conn", "bytes data"}, "void", "Sends a binary frame."),
-			"readBytes": Fn([]string{"Connection conn"}, "bytes", "Reads a binary frame."),
-			"close":     Fn([]string{"Connection conn"}, "void", "Closes a WebSocket connection."),
-		}, Classes: map[string]string{"Connection": "WebSocket connection"}, ClassMethods: map[string]map[string]FunctionDoc{
-			"Connection": {
-				"sendText":  Fn([]string{"string message"}, "void", "Sends a text frame."),
-				"readText":  Fn([]string{}, "string", "Reads a text frame."),
-				"sendBytes": Fn([]string{"bytes data"}, "void", "Sends a binary frame."),
-				"readBytes": Fn([]string{}, "bytes", "Reads a binary frame."),
-				"close":     Fn([]string{}, "void", "Closes the connection."),
-			},
+			"sendText":  Fn([]string{"int conn", "string message"}, "void", "Sends a text frame."),
+			"readText":  Fn([]string{"int conn"}, "string", "Reads a text frame."),
+			"sendBytes": Fn([]string{"int conn", "bytes data"}, "void", "Sends a binary frame."),
+			"readBytes": Fn([]string{"int conn"}, "bytes", "Reads a binary frame."),
+			"close":     Fn([]string{"int conn"}, "void", "Closes a WebSocket connection."),
 		}}
 	}),
 	"compress": module(func() ModuleDoc {
@@ -2927,15 +2919,15 @@ var stdlibCatalog = map[string]*lazyDoc[ModuleDoc]{
 	}),
 	"strbuilder": module(func() ModuleDoc {
 		return ModuleDoc{Functions: map[string]FunctionDoc{
-			"new":        Fn([]string{"string initial = \"\""}, "BuilderHandle", "Creates a new builder handle, optionally pre-seeded."),
-			"append":     Fn([]string{"BuilderHandle sb", "string s"}, "BuilderHandle", "Appends a fragment; returns the same handle."),
-			"appendLine": Fn([]string{"BuilderHandle sb", "string s"}, "BuilderHandle", "Appends a fragment followed by a newline."),
-			"build":      Fn([]string{"BuilderHandle sb"}, "string", "Materialises the accumulated content."),
-			"length":     Fn([]string{"BuilderHandle sb"}, "int", "Current byte length."),
-			"clear":      Fn([]string{"BuilderHandle sb"}, "BuilderHandle", "Resets the buffer to empty."),
-			"dispose":    Fn([]string{"BuilderHandle sb"}, "void", "Releases the handle. Safe to call multiple times."),
+			"new":        Fn([]string{"string initial = \"\""}, "StringBuilder", "Creates a new builder handle, optionally pre-seeded."),
+			"append":     Fn([]string{"StringBuilder sb", "string s"}, "StringBuilder", "Appends a fragment; returns the same handle."),
+			"appendLine": Fn([]string{"StringBuilder sb", "string s"}, "StringBuilder", "Appends a fragment followed by a newline."),
+			"build":      Fn([]string{"StringBuilder sb"}, "string", "Materialises the accumulated content."),
+			"length":     Fn([]string{"StringBuilder sb"}, "int", "Current byte length."),
+			"clear":      Fn([]string{"StringBuilder sb"}, "StringBuilder", "Resets the buffer to empty."),
+			"dispose":    Fn([]string{"StringBuilder sb"}, "void", "Releases the handle. Safe to call multiple times."),
 		}, Classes: map[string]string{
-			"BuilderHandle": "Low-level builder handle for the strbuilder.* functions; strings.StringBuilder wraps it as an object. Amortised O(n) append; call dispose() to release the handle in long-running processes.",
+			"StringBuilder": "Low-level builder handle for the strbuilder.* functions; strings.StringBuilder wraps it as an object. Amortised O(n) append; call dispose() to release the handle in long-running processes.",
 		}}
 	}),
 	"path": module(func() ModuleDoc {
@@ -4152,6 +4144,19 @@ func paramName(param string) string {
 		}
 	}
 	return fields[len(fields)-1]
+}
+
+// OnlyPrimaryAccepts reports whether argc positional arguments fit the primary signature and no alternate, so the primary Result applies.
+func (f FunctionDoc) OnlyPrimaryAccepts(argc int) bool {
+	if !paramsAccept(f.Params, argc) {
+		return false
+	}
+	for _, params := range f.Alternates {
+		if paramsAccept(params, argc) {
+			return false
+		}
+	}
+	return true
 }
 
 // NativeArityFits reports whether argc positional arguments fit the native's signature or one of its alternates; ok is false when the native has no catalog entry.

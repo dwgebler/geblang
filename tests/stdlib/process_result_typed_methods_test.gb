@@ -5,6 +5,7 @@
 import test;
 import process;
 import process as p;
+import http;
 
 class ProcessResultTypedMethodsTest extends test.Test {
     @test
@@ -23,5 +24,17 @@ class ProcessResultTypedMethodsTest extends test.Test {
     @test
     func aChainedResultCallIsTyped(): void {
         this.assertTrue(p.run("true", []).isOk());
+    }
+
+    @test
+    func typedResultsHaveTheirCatalogClassAtRuntime(): void {
+        this.assertEquals("Result", typeof(process.run("true")));
+        this.assertEquals("Result", typeof(process.shell("true")));
+        this.assertEquals("Result", typeof(process.runWithOptions({"command": "true"})));
+        this.assertEquals("Builder", typeof(http.build("http://x/")));
+        this.assertEquals("Builder", typeof(http.request("http://x/")));
+        this.assertEquals("Client", typeof(http.newClient()));
+        this.assertEquals("CookieJar", typeof(http.newCookieJar()));
+        this.assertEquals("FetchStream", typeof(http.fetchStream([])));
     }
 }
