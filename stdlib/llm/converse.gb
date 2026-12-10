@@ -1,0 +1,336 @@
+module llm.converse;
+import llm.contract;
+import llm.shared;
+import json;
+
+/** A Bedrock Converse request body from the llm message and option shapes. */
+export func payload(list<dict<string, any>> messages, dict<string, any> opts, string label): dict<string, any> {
+    for (name in ["effort", "thinking", "responseFormat"]) {
+        if (opts.contains(name)) {
+            shared.unsupported(
+                label,
+                name,
+                "Bedrock Converse has no portable form; pass model-specific fields through extra.additionalModelRequestFields"
+            );
+        }
+    }
+    list<any> system = [];
+    if (opts.contains("system")) {
+        system.push({"text": opts["system"] as string});
+    }
+    for (m in messages) {
+        if (((m["role"] ?? "") as string) == "system") {
+            system.push({"text": (m["content"] ?? "") as string});
+        }
+    }
+    let input = converseMessages(messages);
+    bool cache = (opts["cache"] ?? false) as bool;
+    if (cache) {
+        if (system.length() > 0) {
+            system.push({"cachePoint": {"type": "default"}});
+        }
+        if (input.length() > 0) {
+            (input[input.length() - 1]["content"] as list<any>).push({
+                "cachePoint": {"type": "default"},
+            });
+        }
+    }
+    dict<string, any> body = {"messages": input};
+    if (system.length() > 0) {
+        body["system"] = system;
+    }
+    dict<string, any> inference = {};
+    if (opts.contains("maxTokens")) {
+        inference["maxTokens"] = opts["maxTokens"];
+    }
+    if (opts.contains("temperature")) {
+        inference["temperature"] = opts["temperature"];
+    }
+    if (opts.contains("topP")) {
+        inference["topP"] = opts["topP"];
+    }
+    if (opts.contains("stop")) {
+        inference["stopSequences"] = opts["stop"];
+    }
+    if (inference.length() > 0) {
+        body["inferenceConfig"] = inference;
+    }
+    if (opts.contains("tools")) {
+        list<any> tools = [];
+        for (t in opts["tools"] as list<any>) {
+            let tool = t as dict<string, any>;
+            tools.push({
+                "toolSpec": {
+                    "name":        tool["name"],
+                    "description": (tool["description"] ?? "") as string,
+                    "inputSchema": {"json": tool["parameters"] ?? {"type": "object"}},
+                },
+            });
+        }
+        dict<string, any> toolConfig = {"tools": tools};
+        if (opts.contains("toolChoice")) {
+            toolConfig["toolChoice"] = toolChoice(opts["toolChoice"], label);
+        }
+        body["toolConfig"] = toolConfig;
+    } else if (opts.contains("toolChoice")) {
+        shared.unsupported(label, "toolChoice", "Bedrock Converse needs tools alongside toolChoice");
+    }
+    return body;
+}
+
+func toolChoice(any choice, string label): any {
+    if (choice instanceof dict) {
+        return choice;
+    }
+    string c = choice as string;
+    if (c == "auto") {
+        return {"auto": {}};
+    }
+    if (c == "any" || c == "required") {
+        return {"any": {}};
+    }
+    if (c == "none") {
+        shared.unsupported(
+            label,
+            "toolChoice \"none\"",
+            "Bedrock Converse cannot forbid tool use; leave tools out instead"
+        );
+    }
+    return {"tool": {"name": c}};
+}
+
+/** Converse requires alternating roles, so consecutive messages from one role share a turn. */
+func converseMessages(list<dict<string, any>> messages): list<dict<string, any>> {
+    list<dict<string, any>> out = [];
+    for (m in messages) {
+        string role = (m["role"] ?? "") as string;
+        if (role == "system") {
+            continue;
+        }
+        list<any> content = [];
+        if (m.contains("blocks")) {
+            role = role.isEmpty() ? "assistant" : role;
+            for (b in m["blocks"] as list<any>) {
+                content.push(b);
+            }
+        } else if (role == "tool") {
+            role = "user";
+            dict<string, any> toolResult = {
+                "toolUseId": m["toolCallId"],
+                "content":   [{"text": (m["content"] ?? "") as string}],
+            };
+            if ((m["isError"] ?? false) as bool) {
+                toolResult["status"] = "error";
+            }
+            content.push({"toolResult": toolResult});
+        } else {
+            let body = m["content"] ?? "";
+            if (body instanceof list) {
+                for (part in body as list<any>) {
+                    content.push(contentBlock(part));
+                }
+            } else if (!(body as string).isEmpty()) {
+                content.push({"text": body as string});
+            }
+            for (tc in (m["toolCalls"] ?? []) as list<any>) {
+                let call = tc as dict<string, any>;
+                content.push({
+                    "toolUse": {
+                        "toolUseId": call["id"],
+                        "name": call["name"],
+                        "input": call["arguments"] ?? {},
+                    },
+                });
+            }
+        }
+        if (out.length() > 0 && out[out.length() - 1]["role"] == role) {
+            let previous = out[out.length() - 1]["content"] as list<any>;
+            for (c in content) {
+                previous.push(c);
+            }
+        } else {
+            out.push({"role": role, "content": content});
+        }
+    }
+    return out;
+}
+
+/** Anthropic-style text and base64 image parts become Converse blocks; anything else passes through. */
+func contentBlock(any part): any {
+    if (!(part instanceof dict)) {
+        return {"text": part as string};
+    }
+    let p = part as dict<string, any>;
+    string kind = (p["type"] ?? "") as string;
+    if (kind == "text") {
+        return {"text": p["text"]};
+    }
+    if (kind == "image") {
+        let source = (p["source"] ?? {}) as dict<string, any>;
+        string mime = (source["media_type"] ?? "image/png") as string;
+        return {
+            "image": {
+                "format": mime.substring(mime.indexOf("/") + 1),
+                "source": {"bytes": source["data"]},
+            },
+        };
+    }
+    return p;
+}
+
+/** A Converse reply as the llm result shape; `blocks` is the reply's content, unchanged. */
+export func result(dict<string, any> resp, string model): dict<string, any> {
+    let output = (resp["output"] ?? {}) as dict<string, any>;
+    let message = (output["message"] ?? {}) as dict<string, any>;
+    let blocks = (message["content"] ?? []) as list<any>;
+    return assemble(
+        blocks,
+        (resp["stopReason"] ?? "") as string,
+        (resp["usage"] ?? {}) as dict<string, any>,
+        model
+    );
+}
+
+func assemble(list<any> blocks, string stopReason, dict<string, any> raw, string model): dict<string, any> {
+    string text = "";
+    list<any> toolCalls = [];
+    for (b in blocks) {
+        let block = b as dict<string, any>;
+        if (block.contains("text")) {
+            text = text + (block["text"] as string);
+        } else if (block.contains("toolUse")) {
+            let use = block["toolUse"] as dict<string, any>;
+            toolCalls.push({
+                "id": use["toolUseId"],
+                "name": use["name"],
+                "arguments": use["input"] ?? {},
+            });
+        }
+    }
+    dict<string, any> out = {
+        "content":    text,
+        "model":      model,
+        "stopReason": stopReason,
+        "usage":      usage(raw),
+        "blocks":     blocks,
+    };
+    if (toolCalls.length() > 0) {
+        out["toolCalls"] = toolCalls;
+    }
+    return out;
+}
+
+func usage(dict<string, any> raw): dict<string, any> {
+    return shared.usage(
+        (raw["inputTokens"] ?? 0) as int,
+        (raw["outputTokens"] ?? 0) as int,
+        (raw["cacheReadInputTokens"] ?? 0) as int,
+        (raw["cacheWriteInputTokens"] ?? 0) as int,
+        0,
+        raw
+    );
+}
+
+/** Assembles ConverseStream events into the same result chat returns. */
+export class ConverseStream {
+    string label;
+    string model;
+    list<any> blocks = [];
+    dict<int, string> toolInput = {};
+    dict<string, any> rawUsage = {};
+    string stopReason = "";
+
+    func ConverseStream(string label, string model) {
+        this.label = label;
+        this.model = model;
+    }
+
+    func handle(string kind, dict<string, any> ev, callable callback, dict<string, any> opts): void {
+        if (kind == "contentBlockStart") {
+            let start = (ev["start"] ?? {}) as dict<string, any>;
+            int index = ev["contentBlockIndex"] as int;
+            dict<string, any> block = {};
+            if (start.contains("toolUse")) {
+                let use = start["toolUse"] as dict<string, any>;
+                block = {
+                    "toolUse": {"toolUseId": use["toolUseId"], "name": use["name"], "input": {}},
+                };
+            }
+            this._open(index, block, callback, opts);
+        } else if (kind == "contentBlockDelta") {
+            this._delta(
+                ev["contentBlockIndex"] as int,
+                (ev["delta"] ?? {}) as dict<string, any>,
+                callback,
+                opts
+            );
+        } else if (kind == "contentBlockStop") {
+            int index = ev["contentBlockIndex"] as int;
+            if (this.toolInput.contains(index)) {
+                string raw = this.toolInput[index];
+                ((this.blocks[index] as dict<string, any>)["toolUse"] as dict<string, any>)["input"] = raw.isEmpty() ? {} : json.parse(raw);
+            }
+            shared.emit(callback, opts, {"type": "block_stop", "index": index});
+        } else if (kind == "messageStop") {
+            this.stopReason = (ev["stopReason"] ?? "") as string;
+        } else if (kind == "metadata") {
+            this.rawUsage = (ev["usage"] ?? {}) as dict<string, any>;
+            shared.emit(callback, opts, {"type": "usage", "usage": usage(this.rawUsage)});
+        }
+    }
+
+    /** Text and reasoning blocks have no start event, so their first delta opens them. */
+    func _open(int index, dict<string, any> block, callable callback, dict<string, any> opts): void {
+        while (this.blocks.length() <= index) {
+            this.blocks.push(null);
+        }
+        this.blocks[index] = block;
+        shared.emit(callback, opts, {"type": "block_start", "index": index, "block": block});
+    }
+
+    func _delta(int index, dict<string, any> delta, callable callback, dict<string, any> opts): void {
+        if (index >= this.blocks.length() || this.blocks[index] == null) {
+            this._open(index, {}, callback, opts);
+        }
+        let block = this.blocks[index] as dict<string, any>;
+        if (delta.contains("text")) {
+            string text = delta["text"] as string;
+            block["text"] = ((block["text"] ?? "") as string) + text;
+            shared.emit(callback, opts, {"type": "text", "text": text});
+        } else if (delta.contains("toolUse")) {
+            string part = ((delta["toolUse"] as dict<string, any>)["input"] ?? "") as string;
+            this.toolInput[index] = (this.toolInput[index] ?? "") + part;
+            shared.emit(callback, opts, {"type": "tool_input", "index": index, "partialJson": part});
+        } else if (delta.contains("reasoningContent")) {
+            let reasoning = delta["reasoningContent"] as dict<string, any>;
+            if (!block.contains("reasoningContent")) {
+                block["reasoningContent"] = {"reasoningText": {"text": ""}};
+            }
+            let target = (block["reasoningContent"] as dict<string, any>)["reasoningText"] as dict<string, any>;
+            if (reasoning.contains("text")) {
+                string text = reasoning["text"] as string;
+                target["text"] = (target["text"] as string) + text;
+                shared.emit(callback, opts, {"type": "thinking", "text": text});
+            }
+            if (reasoning.contains("signature")) {
+                target["signature"] = ((target["signature"] ?? "") as string) + (reasoning["signature"] as string);
+            }
+        }
+    }
+
+    func result(): dict<string, any> {
+        list<any> blocks = [];
+        for (b in this.blocks) {
+            if (b != null) {
+                blocks.push(b);
+            }
+        }
+        return assemble(blocks, this.stopReason, this.rawUsage, this.model);
+    }
+}
+
+/** Raises the LlmError for a non-event message in an AWS event stream. */
+export func streamException(string label, dict<string, any> headers, string body): void {
+    string errorType = (headers[":exception-type"] ?? headers[":error-code"] ?? "") as string;
+    throw contract.LlmError(label + " failed mid-stream: " + errorType + " " + body, 0, errorType, false, 0, "", body);
+}

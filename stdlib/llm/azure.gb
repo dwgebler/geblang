@@ -1,0 +1,90 @@
+module llm.azure;
+import llm.openai;
+import llm.shared;
+import sys;
+
+/**
+ * Azure OpenAI. Uses the v1 API (`<endpoint>/openai/v1/...`, the deployment
+ * name as `model`); `apiVersion` switches to the dated
+ * `/openai/deployments/<model>/...?api-version=` paths.
+ */
+export class AzureClient extends openai.OpenaiClient {
+    ?string apiVersion;
+    any token;
+
+    func _label(): string {
+        return "llm.azure";
+    }
+
+    /* Azure serves OpenAI's own API: Responses by default, max_completion_tokens and stream usage. */
+    func _isOpenaiEndpoint(): bool {
+        return true;
+    }
+
+    func _url(string path, dict<string, any> payload): string {
+        if (this.apiVersion == null) {
+            return this.endpoint + "/openai" + path;
+        }
+        string query = "?api-version=" + (this.apiVersion as string);
+        string resource = path.substring(3, path.length());
+        if (resource == "/responses" || resource == "/models") {
+            return this.endpoint + "/openai" + resource + query;
+        }
+        if (!payload.contains("model")) {
+            throw RuntimeError("llm.azure: opts.model (the deployment name) is required");
+        }
+        return this.endpoint + "/openai/deployments/" + (payload["model"] as string) + resource + query;
+    }
+
+    func _authHeaders(): dict<string, any> {
+        if (this.token != null) {
+            let value = this.token instanceof string ? this.token : (this.token as callable)();
+            return {"Authorization": "Bearer " + (value as string)};
+        }
+        return {"api-key": this.apiKey};
+    }
+}
+
+/**
+ * Build an AzureClient. `endpoint` is the resource URL
+ * (https://<resource>.openai.azure.com), else AZURE_OPENAI_ENDPOINT.
+ * Authenticates with `apiKey` (else AZURE_OPENAI_API_KEY) or `token`, a
+ * Microsoft Entra ID access token or a callable returning a fresh one.
+ * Optional: `apiVersion`, `api`, `timeoutMs`, `maxRetries`.
+ */
+export func connect(dict<string, any> opts): AzureClient {
+    string endpoint = (opts["endpoint"] ?? env("AZURE_OPENAI_ENDPOINT") ?? "") as string;
+    if (endpoint.isEmpty()) {
+        throw RuntimeError("llm.azure: opts.endpoint or AZURE_OPENAI_ENDPOINT is required");
+    }
+    endpoint = endpoint.trimEnd("/");
+    for (suffix in ["/openai/v1", "/openai"]) {
+        if (endpoint.endsWith(suffix)) {
+            endpoint = endpoint.substring(0, endpoint.length() - suffix.length());
+        }
+    }
+    let c = AzureClient();
+    c.endpoint = endpoint;
+    c.token = opts["token"] ?? null;
+    c.apiKey = (opts["apiKey"] ?? env("AZURE_OPENAI_API_KEY") ?? "") as string;
+    if (c.token == null && c.apiKey.isEmpty()) {
+        throw RuntimeError("llm.azure: opts.apiKey, AZURE_OPENAI_API_KEY or opts.token is required");
+    }
+    if (c.token != null && !(c.token instanceof string) && !(c.token instanceof callable)) {
+        throw RuntimeError("llm.azure: opts.token must be a string or a callable returning one");
+    }
+    c.apiVersion = opts.contains("apiVersion") ? (opts["apiVersion"] as string) : null;
+    c.organization = null;
+    c.timeoutMs = opts.contains("timeoutMs") ? (opts["timeoutMs"] as int) : 600000;
+    c.api = opts.contains("api") ? (opts["api"] as string) : (c.apiVersion == null ? null : "chat");
+    c.maxRetries = shared.maxRetries(opts);
+    return c;
+}
+
+func env(string name): ?string {
+    let value = sys.getenv(name);
+    if (value == null || (value as string).isEmpty()) {
+        return null;
+    }
+    return value as string;
+}

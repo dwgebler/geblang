@@ -10,6 +10,7 @@ import http;
 import io;
 import path;
 import crypt;
+import encoding;
 import llm;
 
 func headerValue(dict<string, any> headers, string name): string {
@@ -19,6 +20,19 @@ func headerValue(dict<string, any> headers, string name): string {
         }
     }
     return "";
+}
+
+func awsEncode(string value): string {
+    return encoding.urlEncode(value).replace("+", "%20");
+}
+
+# The canonical URI encodes each segment of the wire path again; req.path is decoded, so encode twice.
+func canonicalPath(string decoded): string {
+    list<string> segments = [];
+    for (segment in decoded.split("/")) {
+        segments.push(awsEncode(awsEncode(segment as string)));
+    }
+    return segments.join("/");
 }
 
 # Recomputes the SigV4 signature from the request as the server received it.
@@ -36,7 +50,7 @@ func signatureValid(dict<string, any> req, string secret): bool {
         string value = name == "host" ? (req["host"] as string) : headerValue(headers, name as string);
         canonicalHeaders = canonicalHeaders + (name as string) + ":" + value + "\n";
     }
-    string canonical = (req["method"] as string) + "\n" + (req["path"] as string) + "\n\n" + canonicalHeaders + "\n"
+    string canonical = (req["method"] as string) + "\n" + canonicalPath(req["path"] as string) + "\n\n" + canonicalHeaders + "\n"
         + signedList + "\n" + crypt.sha256(req["body"] as string);
     string toSign = "AWS4-HMAC-SHA256\n" + headerValue(headers, "x-amz-date") + "\n" + scope + "\n" + crypt.sha256(canonical);
     let key = crypt.hmacSha256Bytes("AWS4" + secret, scopeParts[0] as string);
@@ -49,7 +63,7 @@ func signatureValid(dict<string, any> req, string secret): bool {
 func startMock(): dict<string, any> {
     let dir = io.tempDir("bedrocksig_");
     let server = http.listen("127.0.0.1:0", func(dict<string, any> req): dict<string, any> {
-        string name = (req["path"] as string).replace("/", "_");
+        string name = (req["path"] as string).replace("/", "_").replace(":", "_");
         io.writeText(path.join(dir, name), signatureValid(req, "secret-key") ? "valid" : "invalid");
         return {"status": 200, "headers": {"Content-Type": "application/json"}, "body": "{\"modelSummaries\": []}"};
     });
@@ -57,7 +71,7 @@ func startMock(): dict<string, any> {
 }
 
 func result(dict<string, any> mock, string requestPath): string {
-    return io.readText(path.join(mock["dir"] as string, requestPath.replace("/", "_")));
+    return io.readText(path.join(mock["dir"] as string, requestPath.replace("/", "_").replace(":", "_")));
 }
 
 class BedrockSigningTest extends test.Test {
@@ -75,6 +89,19 @@ class BedrockSigningTest extends test.Test {
         this.assertEquals("valid", result(mock, "/model/amazon.titan-text/invoke"));
         this.assertEquals(0, client.models().length());
         this.assertEquals("valid", result(mock, "/control/foundation-models"));
+    }
+
+    @test
+    func modelIdsWithAColonSignTheDoublyEncodedPath(): void {
+        let mock = startMock();
+        defer http.shutdown(mock["server"]);
+        defer io.remove(mock["dir"] as string);
+        let client = llm.client({
+            "provider": "bedrock", "region": "us-east-1", "accessKey": "AKIDEXAMPLE", "secretKey": "secret-key",
+            "endpoint": mock["base"] as string,
+        });
+        client.invoke("meta.llama3-70b-instruct-v1:0", {"prompt": "hi"});
+        this.assertEquals("valid", result(mock, "/model/meta.llama3-70b-instruct-v1:0/invoke"));
     }
 
     @test

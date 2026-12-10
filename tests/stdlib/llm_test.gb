@@ -266,10 +266,10 @@ class OpenaiClientTest extends test.Test {
     func chatStreamCollectsDeltas(): void {
         let mock = startMockServer(func(dict<string, any> _): dict<string, any> {
             return {"status": 200, "headers": {"Content-Type": "text/event-stream"}, "body":
-                "data: {\"model\":\"gpt-5\",\"choices\":[{\"delta\":{\"content\":\"Hello\"}}]}\n" +
-                "data: {\"choices\":[{\"delta\":{\"content\":\" world\"}}]}\n" +
-                "data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}]}\n" +
-                "data: [DONE]\n"};
+                "data: {\"model\":\"gpt-5\",\"choices\":[{\"delta\":{\"content\":\"Hello\"}}]}\n\n" +
+                "data: {\"choices\":[{\"delta\":{\"content\":\" world\"}}]}\n\n" +
+                "data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n" +
+                "data: [DONE]\n\n"};
         });
         defer io.remove(mock["dir"] as string);
         let c = llm.client({"provider": "openai", "apiKey": "sk",
@@ -314,7 +314,7 @@ class AnthropicClientTest extends test.Test {
         let dir = mock["dir"] as string;
         this.assertEquals("/v1/messages", io.readText(path.join(dir, "path")));
         this.assertEquals("sk-ant-test", io.readText(path.join(dir, "xkey")));
-        this.assertEquals("2023-06-01", io.readText(path.join(dir, "anthropicVer")));
+        this.assertEquals("2026-10-21", io.readText(path.join(dir, "anthropicVer")));
         let bodyDict = json.parse(io.readText(path.join(dir, "body"))) as dict<string, any>;
         this.assertEquals("Be terse", bodyDict["system"] as string);
     }
@@ -423,9 +423,10 @@ class AnthropicClientTest extends test.Test {
     func chatStreamCollectsDeltas(): void {
         let mock = startMockServer(func(dict<string, any> _): dict<string, any> {
             return {"status": 200, "headers": {"Content-Type": "text/event-stream"}, "body":
-                "data: {\"type\":\"content_block_delta\",\"delta\":{\"type\":\"text_delta\",\"text\":\"Hello\"}}\n" +
-                "data: {\"type\":\"content_block_delta\",\"delta\":{\"type\":\"text_delta\",\"text\":\" world\"}}\n" +
-                "data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"}}\n"};
+                "data: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n\n" +
+                "data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"Hello\"}}\n\n" +
+                "data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\" world\"}}\n\n" +
+                "data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"}}\n\n"};
         });
         defer io.remove(mock["dir"] as string);
         let c = llm.client({"provider": "anthropic", "apiKey": "x",

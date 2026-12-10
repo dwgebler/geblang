@@ -18,11 +18,12 @@ import (
 // httpResponseStreamHandle keeps a response body open for line-at-a-time reads (read() yields lines, null at EOF).
 // httpResponseStreamHandle serialises reads per stream; closing takes only stateMu so it can interrupt a blocked read.
 type httpResponseStreamHandle struct {
-	resp    *http.Response
-	reader  *bufio.Reader
-	readMu  sync.Mutex
-	stateMu sync.Mutex
-	closed  bool
+	resp        *http.Response
+	reader      *bufio.Reader
+	readMu      sync.Mutex
+	stateMu     sync.Mutex
+	closed      bool
+	lastEventID string
 }
 
 func (h *httpResponseStreamHandle) closeBody() {
@@ -159,6 +160,46 @@ func (e *Evaluator) responseStreamClass() *runtime.Class {
 			return nil, fmt.Errorf("http stream read: %w", rerr)
 		}
 		return runtime.String{Value: strings.TrimRight(line, "\r\n")}, nil
+	}}}
+	cls.Methods["nextevent"] = []runtime.Function{{Name: "nextEvent", Native: func(this *runtime.Instance, _ []runtime.Value) (runtime.Value, error) {
+		h, err := get(this)
+		if err != nil {
+			return runtime.Null{}, nil
+		}
+		h.readMu.Lock()
+		defer h.readMu.Unlock()
+		if h.isClosed() {
+			return runtime.Null{}, nil
+		}
+		ev, rerr := readSSEEvent(h.reader, &h.lastEventID)
+		if rerr != nil || ev == nil {
+			e.closeResponseStream(this, h)
+			if rerr != nil {
+				return nil, rerr
+			}
+			return runtime.Null{}, nil
+		}
+		return orderedDict("event", runtime.String{Value: ev.event}, "data", runtime.String{Value: ev.data}, "id", runtime.String{Value: ev.id}), nil
+	}}}
+	cls.Methods["nextawsevent"] = []runtime.Function{{Name: "nextAwsEvent", Native: func(this *runtime.Instance, _ []runtime.Value) (runtime.Value, error) {
+		h, err := get(this)
+		if err != nil {
+			return runtime.Null{}, nil
+		}
+		h.readMu.Lock()
+		defer h.readMu.Unlock()
+		if h.isClosed() {
+			return runtime.Null{}, nil
+		}
+		ev, rerr := readAWSEvent(h.reader)
+		if rerr != nil || ev == nil {
+			e.closeResponseStream(this, h)
+			if rerr != nil {
+				return nil, rerr
+			}
+			return runtime.Null{}, nil
+		}
+		return orderedDict("headers", ev.headers, "payload", runtime.Bytes{Value: ev.payload}), nil
 	}}}
 	cls.Methods["status"] = []runtime.Function{{Name: "status", Native: func(this *runtime.Instance, _ []runtime.Value) (runtime.Value, error) {
 		h, err := get(this)

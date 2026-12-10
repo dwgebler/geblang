@@ -1,0 +1,496 @@
+/**
+ * @title llm Vertex AI provider and Google credentials
+ * @summary The vertex provider routes Claude models to rawPredict in the Messages format and other models to generateContent, and finds a token through Application Default Credentials: an explicit token, a service-account or authorized_user file, the gcloud file or the metadata server, renewing it before expiry.
+ */
+import test;
+import crypt;
+import encoding;
+import http;
+import io;
+import json;
+import path;
+import sys;
+import llm;
+import llm.vertex;
+
+const list<string> GOOGLE_VARS = [
+    "GOOGLE_APPLICATION_CREDENTIALS",
+    "GOOGLE_CLOUD_PROJECT",
+    "GCLOUD_PROJECT",
+    "GOOGLE_CLOUD_LOCATION",
+    "CLOUD_ML_REGION",
+    "CLOUDSDK_CONFIG",
+    "GCE_METADATA_HOST",
+];
+
+const string CLAUDE = "claude-opus-5-5";
+const string BASE = "/v1/projects/proj-1/locations/us-east5/publishers/";
+const string MESSAGE = "{\"id\":\"msg_1\",\"type\":\"message\",\"role\":\"assistant\",\"model\":\"claude-opus-5-5\",\"content\":[{\"type\":\"text\",\"text\":\"Hi.\"}],\"stop_reason\":\"end_turn\",\"usage\":{\"input_tokens\":3,\"output_tokens\":2}}";
+const string GENERATED = "{\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"Hello.\"}]},\"finishReason\":\"STOP\"}],\"usageMetadata\":{\"promptTokenCount\":2,\"candidatesTokenCount\":1}}";
+
+/** Replies per path in order (repeating the last) and logs each request. */
+func serve(dict<string, list<any>> routes): dict<string, any> {
+    let dir = io.tempDir("llmvertex_");
+    let server = http.listen("127.0.0.1:0", func(dict<string, any> req): dict<string, any> {
+        string logFile = path.join(dir, "log");
+        string p = req["path"] as string;
+        int seen = 0;
+        if (io.exists(logFile)) {
+            for (line in io.readText(logFile).split("\n")) {
+                if (!(line as string).isEmpty() && (json.parse(line as string) as dict<string, any>)["path"] == p) {
+                    seen += 1;
+                }
+            }
+        }
+        let headers = req["headers"] as dict<string, any>;
+        io.appendText(logFile, json.stringify({
+            "path": p,
+            "query": req["query"],
+            "auth": headers["Authorization"] ?? "",
+            "flavor": headers["Metadata-Flavor"] ?? "",
+            "body": req["body"],
+        }) + "\n");
+        let replies = routes[p] ?? [{"status": 404, "body": "no route " + p}];
+        let reply = replies[seen < replies.length() ? seen : replies.length() - 1] as dict<string, any>;
+        return {
+            "status": reply["status"] ?? 200,
+            "headers": {"Content-Type": reply["type"] ?? "application/json"},
+            "body": reply["body"],
+        };
+    });
+    let port = (http.serverAddr(server).split(":")[1] as string) as int;
+    sys.sleep(20);
+    return {
+        "server": server,
+        "dir": dir,
+        "host": "127.0.0.1:" + (port as string),
+        "endpoint": "http://127.0.0.1:" + (port as string),
+    };
+}
+
+func requests(dict<string, any> mock, string p): list<dict<string, any>> {
+    list<dict<string, any>> out = [];
+    let logFile = path.join(mock["dir"] as string, "log");
+    if (!io.exists(logFile)) {
+        return out;
+    }
+    for (line in io.readText(logFile).split("\n")) {
+        if (!(line as string).isEmpty()) {
+            let entry = json.parse(line as string) as dict<string, any>;
+            if (entry["path"] == p) {
+                out.push(entry);
+            }
+        }
+    }
+    return out;
+}
+
+func form(dict<string, any> entry): dict<string, string> {
+    dict<string, string> out = {};
+    for (pair in (entry["body"] as string).split("&")) {
+        let kv = (pair as string).split("=");
+        out[kv[0] as string] = encoding.urlDecode(kv[1] as string);
+    }
+    return out;
+}
+
+func stop(dict<string, any> mock): void {
+    http.shutdown(mock["server"]);
+    io.remove(mock["dir"] as string);
+}
+
+func token(string value, int expiresIn): dict<string, any> {
+    return {
+        "body": json.stringify({
+            "access_token": value,
+            "expires_in": expiresIn,
+            "token_type": "Bearer",
+        }),
+    };
+}
+
+func raised(callable call): string {
+    try {
+        call();
+        return "no error";
+    } catch (Error e) {
+        return e.message;
+    }
+}
+
+func chatRoutes(): dict<string, list<any>> {
+    return {BASE + "anthropic/models/" + CLAUDE + ":rawPredict": [{"body": MESSAGE}]};
+}
+
+const list<dict<string, any>> HI = [{"role": "user", "content": "Hi"}];
+
+class VertexTest extends test.Test {
+    dict<string, ?string> saved = {};
+    string dir = "";
+
+    func setUp(): void {
+        this.saved = {};
+        for (name in GOOGLE_VARS) {
+            this.saved[name] = sys.getenv(name);
+            sys.unsetenv(name);
+        }
+        this.dir = io.tempDir("llmgcloud_");
+        sys.setenv("CLOUDSDK_CONFIG", this.dir);
+        sys.setenv("GCE_METADATA_HOST", "127.0.0.1:1");
+    }
+
+    func tearDown(): void {
+        for (name, value in this.saved) {
+            if (value == null) {
+                sys.unsetenv(name);
+            } else {
+                sys.setenv(name, value as string);
+            }
+        }
+        io.remove(this.dir);
+    }
+
+    func connect(dict<string, any> mock, dict<string, any> extra): llm.Client {
+        dict<string, any> opts = {
+            "provider": "vertex",
+            "endpoint": mock["endpoint"],
+            "region": "us-east5",
+            "maxRetries": 0,
+        };
+        for (k, v in extra) {
+            opts[k] = v;
+        }
+        return llm.client(opts);
+    }
+
+    @test
+    func claudeModelsUseRawPredictInTheMessagesFormat(): void {
+        let mock = serve(chatRoutes());
+        let c = this.connect(mock, {"accessToken": "tok", "project": "proj-1"});
+
+        let r = c.chat(HI, {"model": CLAUDE, "maxTokens": 64, "effort": "high"});
+
+        let sent = requests(mock, BASE + "anthropic/models/" + CLAUDE + ":rawPredict");
+        stop(mock);
+        this.assertEquals("Hi.", r["content"]);
+        this.assertEquals("Bearer tok", sent[0]["auth"]);
+        let b = json.parse(sent[0]["body"] as string) as dict<string, any>;
+        this.assertEquals("2026-10-21", b["anthropic_version"]);
+        this.assertFalse(b.contains("model"));
+        this.assertEquals(64, b["max_tokens"]);
+        this.assertEquals({"effort": "high"}, b["output_config"]);
+    }
+
+    @test
+    func otherModelsUseGenerateContent(): void {
+        let mock = serve({
+            BASE + "google/models/gemini-3-pro:generateContent": [{"body": GENERATED}],
+        });
+        let c = this.connect(mock, {"accessToken": "tok", "project": "proj-1"});
+
+        let r = c.chat(HI, {"model": "gemini-3-pro", "system": "Brief."});
+
+        let sent = requests(mock, BASE + "google/models/gemini-3-pro:generateContent");
+        stop(mock);
+        this.assertEquals("Hello.", r["content"]);
+        let b = json.parse(sent[0]["body"] as string) as dict<string, any>;
+        this.assertEquals({"parts": [{"text": "Brief."}]}, b["systemInstruction"]);
+        this.assertEquals([{"role": "user", "parts": [{"text": "Hi"}]}], b["contents"]);
+    }
+
+    @test
+    func bothFormatsStream(): void {
+        string claudeEvents = "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"model\":\"claude-opus-5-5\",\"usage\":{\"input_tokens\":2}}}\n\n"
+            + "event: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n\n"
+            + "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"Yes\"}}\n\n"
+            + "event: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":0}\n\n"
+            + "event: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"},\"usage\":{\"output_tokens\":1}}\n\n"
+            + "event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n";
+        string geminiEvents = "data: {\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"No\"}]},\"finishReason\":\"STOP\"}]}\n\n";
+        let mock = serve({
+            BASE + "anthropic/models/" + CLAUDE + ":streamRawPredict": [
+                {"type": "text/event-stream", "body": claudeEvents},
+            ],
+            BASE + "google/models/gemini-3-pro:streamGenerateContent": [
+                {"type": "text/event-stream", "body": geminiEvents},
+            ],
+        });
+        let c = this.connect(mock, {"accessToken": "tok", "project": "proj-1"});
+        list<string> chunks = [];
+        let collect = func(string text): void {
+            chunks.push(text);
+        };
+
+        let claude = c.chatStream(HI, {"model": CLAUDE}, collect);
+        let gemini = c.chatStream(HI, {"model": "gemini-3-pro"}, collect);
+
+        let claudeSent = requests(mock, BASE + "anthropic/models/" + CLAUDE + ":streamRawPredict");
+        let geminiSent = requests(mock, BASE + "google/models/gemini-3-pro:streamGenerateContent");
+        stop(mock);
+        this.assertEquals(["Yes", "No"], chunks);
+        this.assertEquals(["Yes", "No"], [claude["content"], gemini["content"]]);
+        this.assertTrue(
+            (json.parse(claudeSent[0]["body"] as string) as dict<string, any>)["stream"] as bool
+        );
+        this.assertEquals("alt=sse", geminiSent[0]["query"]);
+    }
+
+    @test
+    func countTokensUsesTheCountTokensModel(): void {
+        let mock = serve({
+            BASE + "anthropic/models/count-tokens:rawPredict": [{"body": "{\"input_tokens\":12}"}],
+        });
+        let c = this.connect(mock, {"accessToken": "tok", "project": "proj-1"}) as any;
+
+        int n = c.countTokens(HI, {"model": CLAUDE, "system": "Brief."}) as int;
+
+        let sent = requests(mock, BASE + "anthropic/models/count-tokens:rawPredict");
+        stop(mock);
+        this.assertEquals(12, n);
+        let b = json.parse(sent[0]["body"] as string) as dict<string, any>;
+        this.assertEquals(CLAUDE, b["model"]);
+        this.assertEquals("Brief.", b["system"]);
+        this.assertFalse(b.contains("anthropic_version"));
+        this.assertEquals(
+            "llm.vertex.countTokens: only Claude models are supported, got gemini-3-pro",
+            raised(func(): any { return c.countTokens(HI, {"model": "gemini-3-pro"}); })
+        );
+    }
+
+    @test
+    func serviceAccountKeysAreExchangedForATokenWithASignedJwt(): void {
+        let mock = serve({
+            "/token": [token("sa-token", 3600)],
+            BASE + "anthropic/models/" + CLAUDE + ":rawPredict": [{"body": MESSAGE}],
+        });
+        let key = crypt.generateRsaKey(2048);
+        string file = path.join(this.dir, "sa.json");
+        io.writeText(
+            file,
+            json.stringify({
+                "type": "service_account",
+                "project_id": "proj-1",
+                "client_email": "bot@proj-1.iam.gserviceaccount.com",
+                "private_key": key,
+                "token_uri": (mock["endpoint"] as string) + "/token",
+            })
+        );
+
+        this.connect(mock, {"credentialsFile": file}).chat(HI, {"model": CLAUDE});
+
+        let exchange = form(requests(mock, "/token")[0]);
+        let chat = requests(mock, BASE + "anthropic/models/" + CLAUDE + ":rawPredict");
+        stop(mock);
+        this.assertEquals("urn:ietf:params:oauth:grant-type:jwt-bearer", exchange["grant_type"]);
+        let claims = crypt.jwtVerify(exchange["assertion"], crypt.publicKey(key)) as dict<string, any>;
+        this.assertEquals("bot@proj-1.iam.gserviceaccount.com", claims["iss"]);
+        this.assertEquals("https://www.googleapis.com/auth/cloud-platform", claims["scope"]);
+        this.assertEquals((mock["endpoint"] as string) + "/token", claims["aud"]);
+        this.assertEquals(3600, (claims["exp"] as int) - (claims["iat"] as int));
+        this.assertEquals("Bearer sa-token", chat[0]["auth"]);
+    }
+
+    @test
+    func authorizedUserFilesRefreshFromTheEnvironmentPath(): void {
+        let mock = serve({
+            "/token": [token("user-token", 3600)],
+            BASE + "anthropic/models/" + CLAUDE + ":rawPredict": [{"body": MESSAGE}],
+        });
+        string file = path.join(this.dir, "user.json");
+        io.writeText(
+            file,
+            json.stringify({
+                "type": "authorized_user",
+                "client_id": "cid",
+                "client_secret": "csecret",
+                "refresh_token": "r/1+2",
+                "quota_project_id": "proj-1",
+                "token_uri": (mock["endpoint"] as string) + "/token",
+            })
+        );
+        sys.setenv("GOOGLE_APPLICATION_CREDENTIALS", file);
+
+        this.connect(mock, {}).chat(HI, {"model": CLAUDE});
+
+        let exchange = form(requests(mock, "/token")[0]);
+        let chat = requests(mock, BASE + "anthropic/models/" + CLAUDE + ":rawPredict");
+        stop(mock);
+        this.assertEquals(
+            {
+                "grant_type": "refresh_token",
+                "client_id": "cid",
+                "client_secret": "csecret",
+                "refresh_token": "r/1+2",
+            },
+            exchange
+        );
+        this.assertEquals("Bearer user-token", chat[0]["auth"]);
+    }
+
+    @test
+    func theGcloudFileIsUsedWhenNoPathIsSet(): void {
+        let mock = serve({
+            "/token": [token("gcloud-token", 3600)],
+            BASE + "anthropic/models/" + CLAUDE + ":rawPredict": [{"body": MESSAGE}],
+        });
+        io.writeText(
+            path.join(this.dir, "application_default_credentials.json"),
+            json.stringify({
+                "type": "authorized_user",
+                "client_id": "cid",
+                "client_secret": "s",
+                "refresh_token": "r",
+                "token_uri": (mock["endpoint"] as string) + "/token",
+            })
+        );
+        sys.setenv("GOOGLE_CLOUD_PROJECT", "proj-1");
+
+        this.connect(mock, {}).chat(HI, {"model": CLAUDE});
+
+        let chat = requests(mock, BASE + "anthropic/models/" + CLAUDE + ":rawPredict");
+        stop(mock);
+        this.assertEquals("Bearer gcloud-token", chat[0]["auth"]);
+    }
+
+    @test
+    func theMetadataServerSuppliesTokenAndProject(): void {
+        let mock = serve({
+            "/computeMetadata/v1/instance/service-accounts/default/token": [
+                token("gce-token", 3600),
+            ],
+            "/computeMetadata/v1/project/project-id": [{"type": "text/plain", "body": "proj-1"}],
+            BASE + "anthropic/models/" + CLAUDE + ":rawPredict": [{"body": MESSAGE}],
+        });
+        sys.setenv("GCE_METADATA_HOST", mock["host"] as string);
+
+        this.connect(mock, {}).chat(HI, {"model": CLAUDE});
+
+        let fetched = requests(mock, "/computeMetadata/v1/instance/service-accounts/default/token");
+        let chat = requests(mock, BASE + "anthropic/models/" + CLAUDE + ":rawPredict");
+        stop(mock);
+        this.assertEquals("Google", fetched[0]["flavor"]);
+        this.assertEquals("Bearer gce-token", chat[0]["auth"]);
+    }
+
+    @test
+    func tokensAreRenewedBeforeTheyExpire(): void {
+        let mock = serve({
+            "/computeMetadata/v1/instance/service-accounts/default/token": [
+                token("short", 200),
+                token("long", 3600),
+            ],
+            BASE + "anthropic/models/" + CLAUDE + ":rawPredict": [{"body": MESSAGE}],
+        });
+        sys.setenv("GCE_METADATA_HOST", mock["host"] as string);
+        let c = this.connect(mock, {"project": "proj-1"});
+
+        c.chat(HI, {"model": CLAUDE});
+        c.chat(HI, {"model": CLAUDE});
+
+        let fetched = requests(mock, "/computeMetadata/v1/instance/service-accounts/default/token");
+        let chat = requests(mock, BASE + "anthropic/models/" + CLAUDE + ":rawPredict");
+        stop(mock);
+        this.assertEquals(2, fetched.length());
+        this.assertEquals(["Bearer long", "Bearer long"], [chat[0]["auth"], chat[1]["auth"]]);
+    }
+
+    @test
+    func aCallableTokenIsAskedOnEveryRequest(): void {
+        let mock = serve(chatRoutes());
+        int n = 0;
+        let c = this.connect(mock, {
+            "project": "proj-1",
+            "accessToken": func(): string {
+                n += 1;
+                return "t${n}";
+            },
+        });
+
+        c.chat(HI, {"model": CLAUDE});
+        c.chat(HI, {"model": CLAUDE});
+
+        let chat = requests(mock, BASE + "anthropic/models/" + CLAUDE + ":rawPredict");
+        stop(mock);
+        this.assertEquals(["Bearer t1", "Bearer t2"], [chat[0]["auth"], chat[1]["auth"]]);
+    }
+
+    @test
+    func regionAndProjectDefaults(): void {
+        sys.setenv("GOOGLE_CLOUD_PROJECT", "env-proj");
+        let global = vertex.connect({"accessToken": "t"});
+        sys.setenv("CLOUD_ML_REGION", "europe-west1");
+        let regional = vertex.connect({"accessToken": "t"});
+
+        this.assertEquals(["global", "https://aiplatform.googleapis.com", "env-proj"], [
+            global.region,
+            global.endpoint,
+            global.project,
+        ]);
+        this.assertEquals(["europe-west1", "https://europe-west1-aiplatform.googleapis.com"], [
+            regional.region,
+            regional.endpoint,
+        ]);
+    }
+
+    @test
+    func missingCredentialsAndBadOptionsAreReported(): void {
+        string file = path.join(this.dir, "ext.json");
+        io.writeText(file, "{\"type\":\"external_account\"}");
+
+        this.assertTrue(
+            raised(func(): any { return llm.client({"provider": "vertex", "project": "p"}); }).startsWith(
+                "llm.vertex: no Google credentials found"
+            )
+        );
+        this.assertEquals(
+            "llm.vertex: opts.project or GOOGLE_CLOUD_PROJECT is required",
+            raised(func(): any { return llm.client({"provider": "vertex", "accessToken": "t"}); })
+        );
+        this.assertTrue(
+            raised(func(): any { return llm.client({"provider": "vertex", "credentialsFile": file}); }).startsWith(
+                "llm.vertex: Google credentials of type \"external_account\""
+            )
+        );
+        let c = llm.client({"provider": "vertex", "accessToken": "t", "project": "p"});
+        this.assertTrue(
+            raised(func(): any { return c.chat(HI, {"model": CLAUDE, "temperature": 0.5}); }).startsWith(
+                "llm.vertex.chat: temperature and topP are not accepted"
+            )
+        );
+        this.assertEquals(
+            "llm.vertex.embed: not supported; use the gemini provider for embeddings",
+            raised(func(): any { return c.embed("x", {}); })
+        );
+    }
+
+    @test
+    func datedVertexVersionsAcceptSamplingOptions(): void {
+        let mock = serve(chatRoutes());
+        let c = this.connect(mock, {
+            "accessToken": "tok",
+            "project": "proj-1",
+            "apiVersion": "vertex-2023-10-16",
+        });
+        let current = this.connect(mock, {
+            "accessToken": "tok",
+            "project": "proj-1",
+            "apiVersion": "vertex-2026-10-21",
+        });
+
+        c.chat(HI, {"model": CLAUDE, "temperature": 0.2, "topP": 0.9});
+
+        let sent = requests(mock, BASE + "anthropic/models/" + CLAUDE + ":rawPredict");
+        stop(mock);
+        let b = json.parse(sent[0]["body"] as string) as dict<string, any>;
+        this.assertEquals(["vertex-2023-10-16", 0.2, 0.9], [
+            b["anthropic_version"],
+            b["temperature"],
+            b["top_p"],
+        ]);
+        this.assertTrue(
+            raised(func(): any { return current.chat(HI, {"model": CLAUDE, "temperature": 0.2}); }).startsWith(
+                "llm.vertex.chat: temperature and topP are not accepted"
+            )
+        );
+    }
+}

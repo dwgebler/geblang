@@ -2272,7 +2272,7 @@ func (c *Compiler) compileReflectCall(expr *ast.CallExpression, name string) err
 		c.chunk.Constants = append(c.chunk.Constants, runtime.String{Value: "reflect." + name})
 		c.emitAt(OpNativeCall, expr.Token.Line, expr.Token.Column, nameIndex, int64(len(expr.Arguments)))
 		return nil
-	case "decorators", "hasDecorator", "decorator", "parameters", "returnType", "returnClass", "parentClass", "isBuiltin", "doc", "docs", "typeOf", "location", "fields", "methods", "staticMethods", "parent", "interfaces", "className", "constructors", "typeBindings", "interfaceMethods", "interfaceParents":
+	case "decorators", "hasDecorator", "decorator", "parameters", "returnType", "functionName", "returnClass", "parentClass", "isBuiltin", "doc", "docs", "typeOf", "location", "fields", "methods", "staticMethods", "parent", "interfaces", "className", "constructors", "typeBindings", "interfaceMethods", "interfaceParents":
 		if name == "fields" && len(expr.Arguments) == 2 {
 			if arg := expr.Arguments[1]; arg.Name != nil && arg.Name.Value != "inherited" {
 				return fmt.Errorf("fields has no parameter %s", arg.Name.Value)
@@ -2330,7 +2330,7 @@ func (c *Compiler) compileReflectCall(expr *ast.CallExpression, name string) err
 
 func reflectSingleValueCall(name string) bool {
 	switch name {
-	case "parameters", "returnType", "returnClass", "parentClass", "isBuiltin", "doc", "docs", "typeOf", "location", "fields", "methods", "staticMethods", "parent", "interfaces", "className", "constructors", "typeBindings", "interfaceMethods", "interfaceParents":
+	case "parameters", "returnType", "functionName", "returnClass", "parentClass", "isBuiltin", "doc", "docs", "typeOf", "location", "fields", "methods", "staticMethods", "parent", "interfaces", "className", "constructors", "typeBindings", "interfaceMethods", "interfaceParents":
 		return true
 	default:
 		return false

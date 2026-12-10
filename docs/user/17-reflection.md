@@ -613,6 +613,28 @@ error class binds `reflect.method` and answers `reflect.getField`,
 Calls that take only a class, such as `reflect.isBuiltin` and
 `reflect.decorators`, reject an error value as they reject any instance.
 
+### Function names (1.51.0)
+
+`reflect.functionName(function)` returns the declared name of a function,
+method or static method, local or imported, own or inherited. A module
+function's name is unqualified (`println` for `io.println`). An anonymous
+function gives `null`. A function replaced by a wrapping decorator keeps its
+declared name. Any value that is not a function or method raises.
+
+```gb
+import io;
+import reflect;
+
+func handler(int id): string {
+    return "${id}";
+}
+
+callable held = handler;
+io.println(reflect.functionName(held));                        # handler
+io.println(reflect.functionName(io.println));                  # println
+io.println(reflect.functionName(func(int x): int { return x; }));   # null
+```
+
 ### Parameter metadata
 
 `reflect.parameters(function)` returns one dict per parameter. Each entry has

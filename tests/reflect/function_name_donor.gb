@@ -1,0 +1,24 @@
+module function_name_donor;
+import reflect;
+
+export func shared(string s): string {
+    return s;
+}
+
+export class Base {
+    func inherited(): string {
+        return "base";
+    }
+
+    static func build(): Base {
+        return Base();
+    }
+}
+
+export func anonymous(): callable {
+    return func(int x): int { return x; };
+}
+
+export func ownNames(): list<any> {
+    return [reflect.functionName(shared), reflect.functionName(Base().inherited)];
+}

@@ -1,0 +1,127 @@
+module llm.scripted;
+import llm.contract;
+
+/** A `Client` that replies with scripted turns and records every request. */
+export class FakeClient implements contract.Client {
+    list<any> turns;
+    list<dict<string, any>> requests = [];
+    int next = 0;
+    int callIds = 0;
+
+    func FakeClient(list<any> turns) {
+        this.turns = turns.copy();
+    }
+
+    func chat(list<dict<string, any>> messages, dict<string, any> opts): dict<string, any> {
+        return this._reply("chat", messages, opts);
+    }
+
+    func chatStream(list<dict<string, any>> messages, dict<string, any> opts, callable callback): dict<string, any> {
+        let result = this._reply("chatStream", messages, opts);
+        let onEvent = opts["onEvent"] ?? null;
+        string text = (result["content"] ?? "") as string;
+        if (!text.isEmpty()) {
+            callback(text);
+            if (onEvent != null) {
+                (onEvent as callable)({"type": "text", "text": text});
+            }
+        }
+        if (onEvent != null) {
+            (onEvent as callable)({"type": "usage", "usage": result["usage"]});
+        }
+        return result;
+    }
+
+    func embed(string text, dict<string, any> opts): dict<string, any> {
+        throw RuntimeError("llm.fake: embed is not scripted");
+    }
+
+    func analyzeImage(bytes image, string prompt, dict<string, any> opts): dict<string, any> {
+        throw RuntimeError("llm.fake: analyzeImage is not scripted");
+    }
+
+    func generateImage(string prompt, dict<string, any> opts): dict<string, any> {
+        throw RuntimeError("llm.fake: generateImage is not scripted");
+    }
+
+    /** Scripted turns not yet used. */
+    func remaining(): int {
+        return this.turns.length() - this.next;
+    }
+
+    func _reply(string method, list<dict<string, any>> messages, dict<string, any> opts): dict<string, any> {
+        this.requests.push({"method": method, "messages": messages.copy(), "opts": opts.copy()});
+        if (this.next >= this.turns.length()) {
+            throw RuntimeError("llm.fake: no scripted turn left for request ${this.requests.length()}");
+        }
+        let turn = this.turns[this.next];
+        this.next += 1;
+        if (turn instanceof Error) {
+            throw turn as Error;
+        }
+        let result = (turn as dict<string, any>).copy();
+        if (result.contains("toolCalls")) {
+            list<any> calls = [];
+            for (c in result["toolCalls"] as list<any>) {
+                let call = (c as dict<string, any>).copy();
+                if (!call.contains("id")) {
+                    this.callIds += 1;
+                    call["id"] = "call_${this.callIds}";
+                }
+                calls.push(call);
+            }
+            result["toolCalls"] = calls;
+        }
+        return result;
+    }
+}
+
+/** A scripted reply with text; `opts` may set `stopReason`, `usage`, `model` and `blocks`. */
+export func textTurn(string text, dict<string, any> opts = {}): dict<string, any> {
+    return turn(text, (opts["stopReason"] ?? "end_turn") as string, opts);
+}
+
+/** A scripted reply that calls one tool. */
+export func toolTurn(string name, dict<string, any> arguments, dict<string, any> opts = {}): dict<string, any> {
+    return toolTurn([{"name": name, "arguments": arguments}], opts);
+}
+
+/** A scripted reply that calls several tools, each `{name, arguments}`. */
+export func toolTurn(list<dict<string, any>> calls, dict<string, any> opts = {}): dict<string, any> {
+    let result = turn(
+        (opts["content"] ?? "") as string,
+        (opts["stopReason"] ?? "tool_use") as string,
+        opts
+    );
+    list<any> copied = [];
+    for (c in calls) {
+        copied.push(c.copy());
+    }
+    result["toolCalls"] = copied;
+    return result;
+}
+
+func turn(string text, string stopReason, dict<string, any> opts): dict<string, any> {
+    dict<string, any> usage = {
+        "inputTokens":      0,
+        "outputTokens":     0,
+        "cacheReadTokens":  0,
+        "cacheWriteTokens": 0,
+        "reasoningTokens":  0,
+        "totalTokens":      0,
+    };
+    let given = (opts["usage"] ?? {}) as dict<string, any>;
+    for (key in given.keys()) {
+        usage[key] = given[key];
+    }
+    dict<string, any> result = {
+        "content":    text,
+        "model":      (opts["model"] ?? "fake") as string,
+        "stopReason": stopReason,
+        "usage":      usage,
+    };
+    if (opts.contains("blocks")) {
+        result["blocks"] = opts["blocks"];
+    }
+    return result;
+}

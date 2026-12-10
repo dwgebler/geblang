@@ -1,0 +1,315 @@
+module llm.geminiformat;
+import json;
+import llm.contract;
+import llm.shared;
+
+const string SYNTHETIC_ID = "gemini_call_";
+
+/** A generateContent request body for the neutral messages and options. */
+export func payload(list<dict<string, any>> messages, dict<string, any> opts, string label): dict<string, any> {
+    list<any> system = [];
+    if (opts.contains("system")) {
+        system.push({"text": opts["system"] as string});
+    }
+    for (m in messages) {
+        if (((m["role"] ?? "") as string) == "system") {
+            system.push({"text": (m["content"] ?? "") as string});
+        }
+    }
+    dict<string, any> body = {"contents": contents(messages)};
+    if (system.length() > 0) {
+        body["systemInstruction"] = {"parts": system};
+    }
+    if (opts.contains("tools")) {
+        list<any> declarations = [];
+        list<any> tools = [];
+        for (t in opts["tools"] as list<any>) {
+            let tool = t as dict<string, any>;
+            if (tool.contains("type")) {
+                shared.unsupported(
+                    label,
+                    "tools",
+                    "a tool with a type belongs to another provider; Gemini's own tools such as {\"googleSearch\": {}} pass unchanged"
+                );
+            }
+            if (!tool.contains("name")) {
+                tools.push(tool);
+                continue;
+            }
+            declarations.push({
+                "name":                 tool["name"],
+                "description":          (tool["description"] ?? "") as string,
+                "parametersJsonSchema": tool["parameters"] ?? {"type": "object"},
+            });
+        }
+        if (declarations.length() > 0) {
+            tools.push({"functionDeclarations": declarations});
+        }
+        body["tools"] = tools;
+    }
+    if (opts.contains("toolChoice")) {
+        body["toolConfig"] = {"functionCallingConfig": toolChoice(opts["toolChoice"])};
+    }
+    if (opts.contains("cache") && !(opts["cache"] as bool)) {
+        shared.unsupported(
+            label,
+            "cache",
+            "Gemini caches repeated prefixes automatically; false cannot turn that off"
+        );
+    }
+    dict<string, any> generation = {};
+    if (opts.contains("maxTokens")) {
+        generation["maxOutputTokens"] = opts["maxTokens"];
+    }
+    if (opts.contains("temperature")) {
+        generation["temperature"] = opts["temperature"];
+    }
+    if (opts.contains("topP")) {
+        generation["topP"] = opts["topP"];
+    }
+    if (opts.contains("stop")) {
+        generation["stopSequences"] = opts["stop"];
+    }
+    if (opts.contains("responseFormat")) {
+        generation["responseMimeType"] = "application/json";
+        generation["responseJsonSchema"] = opts["responseFormat"];
+    }
+    dict<string, any> thinkingConfig = {};
+    let effort = shared.effort(opts, label);
+    if (effort != null) {
+        if (effort == "max") {
+            shared.unsupported(label, "effort", "Gemini's highest thinking level is \"xhigh\"");
+        }
+        thinkingConfig["thinkingLevel"] = (effort as string).upper();
+    }
+    let thinking = shared.thinking(opts, label);
+    if (thinking == "adaptive") {
+        thinkingConfig["includeThoughts"] = true;
+    } else if (thinking == "off") {
+        thinkingConfig["thinkingBudget"] = 0;
+    }
+    if (thinkingConfig.length() > 0) {
+        generation["thinkingConfig"] = thinkingConfig;
+    }
+    if (generation.length() > 0) {
+        body["generationConfig"] = generation;
+    }
+    return body;
+}
+
+func toolChoice(any choice): dict<string, any> {
+    string c = choice as string;
+    if (c == "auto" || c == "any" || c == "none") {
+        return {"mode": c.upper()};
+    }
+    return {"mode": "ANY", "allowedFunctionNames": [c]};
+}
+
+/** Neutral messages as Gemini contents: consecutive turns of one role merge, tool results become functionResponse parts. */
+func contents(list<dict<string, any>> messages): list<any> {
+    list<any> out = [];
+    dict<string, string> callNames = {};
+    for (m in messages) {
+        string role = (m["role"] ?? "") as string;
+        if (role == "system") {
+            continue;
+        }
+        list<any> parts = [];
+        string wireRole = role == "assistant" ? "model" : "user";
+        if (m.contains("blocks")) {
+            wireRole = role == "user" ? "user" : "model";
+            for (p in m["blocks"] as list<any>) {
+                parts.push(p);
+            }
+            int k = 0;
+            for (p in parts) {
+                let part = p as dict<string, any>;
+                if (part.contains("functionCall")) {
+                    let fc = part["functionCall"] as dict<string, any>;
+                    callNames[callId(fc, k)] = fc["name"] as string;
+                    k += 1;
+                }
+            }
+        } else if (role == "tool") {
+            string id = (m["toolCallId"] ?? "") as string;
+            dict<string, any> response = {"name": callNames[id] ?? id};
+            if (!id.startsWith(SYNTHETIC_ID)) {
+                response["id"] = id;
+            }
+            string key = ((m["isError"] ?? false) as bool) ? "error" : "content";
+            response["response"] = {key: (m["content"] ?? "") as string};
+            parts.push({"functionResponse": response});
+        } else {
+            let body = m["content"] ?? "";
+            if (body instanceof list) {
+                for (part in body as list<any>) {
+                    parts.push(contentPart(part));
+                }
+            } else if (!(body as string).isEmpty()) {
+                parts.push({"text": body as string});
+            }
+            for (tc in (m["toolCalls"] ?? []) as list<any>) {
+                let call = tc as dict<string, any>;
+                string id = (call["id"] ?? "") as string;
+                callNames[id] = call["name"] as string;
+                dict<string, any> fc = {"name": call["name"], "args": call["arguments"] ?? {}};
+                if (!id.isEmpty() && !id.startsWith(SYNTHETIC_ID)) {
+                    fc["id"] = id;
+                }
+                parts.push({"functionCall": fc});
+            }
+        }
+        if (out.length() > 0 && (out[out.length() - 1] as dict<string, any>)["role"] == wireRole) {
+            ((out[out.length() - 1] as dict<string, any>)["parts"] as list<any>).extend(parts);
+        } else {
+            out.push({"role": wireRole, "parts": parts});
+        }
+    }
+    return out;
+}
+
+func contentPart(any part): any {
+    if (!(part instanceof dict)) {
+        return {"text": part as string};
+    }
+    let p = part as dict<string, any>;
+    string kind = (p["type"] ?? "") as string;
+    if (kind == "text") {
+        return {"text": p["text"]};
+    }
+    if (kind == "image") {
+        let source = (p["source"] ?? {}) as dict<string, any>;
+        return {
+            "inlineData": {
+                "mimeType": (source["media_type"] ?? "image/png") as string,
+                "data": source["data"],
+            },
+        };
+    }
+    return p;
+}
+
+/** Gemini may omit function call ids; a stand-in keeps results matched to calls within a reply. */
+func callId(dict<string, any> fc, int index): string {
+    return (fc["id"] ?? SYNTHETIC_ID + (index as string)) as string;
+}
+
+/** The neutral chat result for a generateContent response. */
+export func result(dict<string, any> resp, string model): dict<string, any> {
+    let candidates = (resp["candidates"] ?? []) as list<any>;
+    list<any> parts = [];
+    string stopReason = "";
+    if (candidates.length() > 0) {
+        let candidate = candidates[0] as dict<string, any>;
+        parts = (((candidate["content"] ?? {}) as dict<string, any>)["parts"] ?? []) as list<any>;
+        stopReason = (candidate["finishReason"] ?? "") as string;
+    } else {
+        let feedback = (resp["promptFeedback"] ?? {}) as dict<string, any>;
+        stopReason = (feedback["blockReason"] ?? "") as string;
+    }
+    return assemble(
+        parts,
+        stopReason,
+        (resp["modelVersion"] ?? model) as string,
+        (resp["usageMetadata"] ?? {}) as dict<string, any>
+    );
+}
+
+func assemble(list<any> parts, string stopReason, string model, dict<string, any> usageMetadata): dict<string, any> {
+    string text = "";
+    list<any> calls = [];
+    int k = 0;
+    for (p in parts) {
+        let part = p as dict<string, any>;
+        if (part.contains("functionCall")) {
+            let fc = part["functionCall"] as dict<string, any>;
+            calls.push({"id": callId(fc, k), "name": fc["name"], "arguments": fc["args"] ?? {}});
+            k += 1;
+        } else if (part.contains("text") && !((part["thought"] ?? false) as bool)) {
+            text = text + (part["text"] as string);
+        }
+    }
+    dict<string, any> out = {
+        "content":    text,
+        "model":      model,
+        "stopReason": stopReason,
+        "usage":      usage(usageMetadata),
+        "blocks":     parts,
+    };
+    if (calls.length() > 0) {
+        out["toolCalls"] = calls;
+    }
+    return out;
+}
+
+/** Usage in the neutral shape: cached prompt tokens apart from input, thoughts inside output. */
+export func usage(dict<string, any> raw): dict<string, any> {
+    int prompt = ((raw["promptTokenCount"] ?? 0) as int) + ((raw["toolUsePromptTokenCount"] ?? 0) as int);
+    int cached = (raw["cachedContentTokenCount"] ?? 0) as int;
+    int thoughts = (raw["thoughtsTokenCount"] ?? 0) as int;
+    int output = ((raw["candidatesTokenCount"] ?? 0) as int) + thoughts;
+    return shared.usage(prompt - cached, output, cached, 0, thoughts, raw);
+}
+
+/** Assembles a streamGenerateContent (alt=sse) stream into the chat result, emitting events as parts arrive. */
+export class GeminiStream {
+    list<any> parts = [];
+    string stopReason = "";
+    string model;
+    string label;
+    dict<string, any> usageMetadata = {};
+
+    func GeminiStream(string model, string label) {
+        this.model = model;
+        this.label = label;
+    }
+
+    func handle(dict<string, any> chunk, callable callback, dict<string, any> opts): void {
+        if (chunk.contains("error")) {
+            let error = chunk["error"] as dict<string, any>;
+            string body = json.stringify(chunk);
+            throw contract.LlmError(this.label + " failed mid-stream: " + body, 0, (error["status"] ?? "") as string, false, 0, "", body);
+        }
+        this.model = (chunk["modelVersion"] ?? this.model) as string;
+        let candidates = (chunk["candidates"] ?? []) as list<any>;
+        if (candidates.length() > 0) {
+            this._handleCandidate(candidates[0] as dict<string, any>, callback, opts);
+        }
+        if (chunk["usageMetadata"] instanceof dict) {
+            this.usageMetadata = chunk["usageMetadata"] as dict<string, any>;
+            shared.emit(callback, opts, {"type": "usage", "usage": usage(this.usageMetadata)});
+        }
+    }
+
+    func _handleCandidate(dict<string, any> candidate, callable callback, dict<string, any> opts): void {
+        if (candidate["finishReason"] != null) {
+            this.stopReason = candidate["finishReason"] as string;
+        }
+        for (p in (((candidate["content"] ?? {}) as dict<string, any>)["parts"] ?? []) as list<any>) {
+            let part = p as dict<string, any>;
+            int index = this.parts.length();
+            this.parts.push(part);
+            if (part.contains("functionCall")) {
+                let fc = part["functionCall"] as dict<string, any>;
+                shared.emit(callback, opts, {"type": "block_start", "index": index, "block": part});
+                shared.emit(callback, opts, {
+                    "type": "tool_input",
+                    "index": index,
+                    "partialJson": json.stringify(fc["args"] ?? {}),
+                });
+                shared.emit(callback, opts, {"type": "block_stop", "index": index});
+            } else if (part.contains("text")) {
+                string text = part["text"] as string;
+                if ((part["thought"] ?? false) as bool) {
+                    shared.emit(callback, opts, {"type": "thinking", "text": text});
+                } else if (!text.isEmpty()) {
+                    shared.emit(callback, opts, {"type": "text", "text": text});
+                }
+            }
+        }
+    }
+
+    func result(): dict<string, any> {
+        return assemble(this.parts, this.stopReason, this.model, this.usageMetadata);
+    }
+}

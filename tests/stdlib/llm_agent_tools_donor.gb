@@ -1,0 +1,27 @@
+module llm_agent_tools_donor;
+import llm;
+
+export enum Priority: int {
+    Low = 1,
+    High = 2
+}
+
+/**
+ * File a ticket.
+ * @param title Short summary.
+ */
+export func fileTicket(string title, Priority priority = Priority.Low): string {
+    return "${title}:${priority.value}";
+}
+
+export class Desk {
+    string prefix = "desk";
+
+    /** Look up a ticket. */
+    @llm.tool("lookup_ticket")
+    func lookup(int id): string {
+        return "${this.prefix}-${id}";
+    }
+}
+
+export class FrontDesk extends Desk {}

@@ -1,0 +1,219 @@
+module llm.gcpauth;
+import crypt;
+import datetime;
+import encoding;
+import http;
+import io;
+import json;
+import path;
+import sys;
+
+const string SCOPE = "https://www.googleapis.com/auth/cloud-platform";
+const string TOKEN_URI = "https://oauth2.googleapis.com/token";
+
+/** A Google access token, where it came from and the project it names; expiresAt is 0 when it never expires. */
+export class Token {
+    string value;
+    int expiresAt;
+    string source;
+    ?string project;
+
+    func Token(string value, int expiresAt, string source, ?string project) {
+        this.value = value;
+        this.expiresAt = expiresAt;
+        this.source = source;
+        this.project = project;
+    }
+
+    /** Tokens are renewed five minutes before they expire. */
+    func stale(): bool {
+        return this.expiresAt > 0 && datetime.nowUnix() >= this.expiresAt - 300;
+    }
+}
+
+/**
+ * Resolves an access token in the Application Default Credentials order:
+ * opts.accessToken, opts.credentialsFile, GOOGLE_APPLICATION_CREDENTIALS,
+ * the gcloud application_default_credentials.json, then the metadata server.
+ */
+export func resolve(dict<string, any> opts, string label): Token {
+    if (opts.contains("accessToken")) {
+        return Token(opts["accessToken"] as string, 0, "opts", null);
+    }
+    if (opts.contains("credentialsFile")) {
+        return fromFile(opts["credentialsFile"] as string, label);
+    }
+    let explicit = env("GOOGLE_APPLICATION_CREDENTIALS");
+    if (explicit != null) {
+        return fromFile(explicit as string, label);
+    }
+    string wellKnown = gcloudCredentialsPath();
+    if (io.exists(wellKnown)) {
+        return fromFile(wellKnown, label);
+    }
+    let metadata = fromMetadataServer(label);
+    if (metadata != null) {
+        return metadata as Token;
+    }
+    throw RuntimeError(label + ": no Google credentials found; pass accessToken or credentialsFile, set GOOGLE_APPLICATION_CREDENTIALS, run `gcloud auth application-default login`, or run on Google Cloud with a service account");
+}
+
+/** The project from opts, GOOGLE_CLOUD_PROJECT, the credentials, or the metadata server. */
+export func project(dict<string, any> opts, Token token): ?string {
+    if (opts.contains("project")) {
+        return opts["project"] as string;
+    }
+    let fromEnv = env("GOOGLE_CLOUD_PROJECT") ?? env("GCLOUD_PROJECT");
+    if (fromEnv != null) {
+        return fromEnv;
+    }
+    if (token.project != null) {
+        return token.project;
+    }
+    if (token.source == "metadata") {
+        try {
+            let resp = http.requestWithOptions({
+                "method":    "GET",
+                "url":       metadataBase() + "/computeMetadata/v1/project/project-id",
+                "headers":   {"Metadata-Flavor": "Google"},
+                "timeoutMs": 1000,
+            });
+            if (resp.status() == 200) {
+                return resp.text().trim();
+            }
+        } catch (IOError unreachable) {
+            return null;
+        }
+    }
+    return null;
+}
+
+/** The location from opts, GOOGLE_CLOUD_LOCATION or CLOUD_ML_REGION, else "global". */
+export func region(dict<string, any> opts): string {
+    if (opts.contains("region")) {
+        return opts["region"] as string;
+    }
+    return (env("GOOGLE_CLOUD_LOCATION") ?? env("CLOUD_ML_REGION") ?? "global") as string;
+}
+
+func env(string name): ?string {
+    let value = sys.getenv(name);
+    if (value == null || (value as string).isEmpty()) {
+        return null;
+    }
+    return value as string;
+}
+
+func gcloudCredentialsPath(): string {
+    let config = env("CLOUDSDK_CONFIG");
+    if (config != null) {
+        return path.join(config as string, "application_default_credentials.json");
+    }
+    let appData = env("APPDATA");
+    if (sys.platform() == "windows" && appData != null) {
+        return path.join(appData as string, "gcloud", "application_default_credentials.json");
+    }
+    return path.join(
+        (env("HOME") ?? "") as string,
+        ".config",
+        "gcloud",
+        "application_default_credentials.json"
+    );
+}
+
+func fromFile(string file, string label): Token {
+    if (!io.exists(file)) {
+        throw RuntimeError(label + ": Google credentials file " + file + " does not exist");
+    }
+    let doc = json.parse(io.readText(file)) as dict<string, any>;
+    string kind = (doc["type"] ?? "") as string;
+    string tokenUri = (doc["token_uri"] ?? TOKEN_URI) as string;
+    ?string projectId = (doc["project_id"] ?? doc["quota_project_id"]) as ?string;
+    if (kind == "service_account") {
+        int now = datetime.nowUnix();
+        string assertion = crypt.jwtSign(
+            {
+                "iss":   doc["client_email"],
+                "scope": SCOPE,
+                "aud":   tokenUri,
+                "iat":   now,
+                "exp":   now + 3600,
+            },
+            doc["private_key"],
+            {"alg": "RS256"}
+        );
+        return exchange(
+            tokenUri,
+            {
+                "grant_type": "urn:ietf:params:oauth:grant-type:jwt-bearer",
+                "assertion":  assertion,
+            },
+            "service_account",
+            projectId,
+            label
+        );
+    }
+    if (kind == "authorized_user") {
+        return exchange(
+            tokenUri,
+            {
+                "grant_type":    "refresh_token",
+                "client_id":     (doc["client_id"] ?? "") as string,
+                "client_secret": (doc["client_secret"] ?? "") as string,
+                "refresh_token": (doc["refresh_token"] ?? "") as string,
+            },
+            "authorized_user",
+            projectId,
+            label
+        );
+    }
+    throw RuntimeError(label + ": Google credentials of type \"" + kind + "\" in " + file + " are not supported; use a service_account key, authorized_user credentials or accessToken");
+}
+
+func exchange(string tokenUri, dict<string, string> form, string source, ?string projectId, string label): Token {
+    list<string> fields = [];
+    for (key in form.keys()) {
+        fields.push(key + "=" + encoding.urlEncode(form[key]));
+    }
+    let resp = http.requestWithOptions({
+        "method":    "POST",
+        "url":       tokenUri,
+        "headers":   {"Content-Type": "application/x-www-form-urlencoded"},
+        "body":      fields.join("&"),
+        "timeoutMs": 30000,
+    });
+    if (resp.status() != 200) {
+        throw RuntimeError(label + ": Google token request failed: " + (resp.status() as string) + " " + resp.text());
+    }
+    return issued(json.parse(resp.text()) as dict<string, any>, source, projectId);
+}
+
+func metadataBase(): string {
+    return "http://" + ((env("GCE_METADATA_HOST") ?? "metadata.google.internal") as string);
+}
+
+func fromMetadataServer(string label): ?Token {
+    try {
+        let resp = http.requestWithOptions({
+            "method":    "GET",
+            "url":       metadataBase() + "/computeMetadata/v1/instance/service-accounts/default/token",
+            "headers":   {"Metadata-Flavor": "Google"},
+            "timeoutMs": 1000,
+        });
+        if (resp.status() != 200) {
+            return null;
+        }
+        return issued(json.parse(resp.text()) as dict<string, any>, "metadata", null);
+    } catch (IOError notOnGoogleCloud) {
+        return null;
+    }
+}
+
+func issued(dict<string, any> doc, string source, ?string projectId): Token {
+    return Token(
+        (doc["access_token"] ?? "") as string,
+        datetime.nowUnix() + ((doc["expires_in"] ?? 3600) as int),
+        source,
+        projectId
+    );
+}

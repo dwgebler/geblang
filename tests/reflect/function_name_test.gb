@@ -1,0 +1,101 @@
+/**
+ * @title reflect.functionName
+ * @summary reflect.functionName returns the declared name of a function,
+ * method or static method, local or imported, own or inherited, and null for
+ * an anonymous function; a wrapping decorator keeps the declared name; other
+ * values raise.
+ */
+import test;
+import io;
+import reflect;
+import function_name_donor as donor;
+from function_name_donor import shared, Base;
+
+func local(int x): int {
+    return x;
+}
+
+func overloaded(int x): int {
+    return x;
+}
+
+func overloaded(string x): string {
+    return x;
+}
+
+func wrap(callable fn): callable {
+    return func(any ... args): any { return fn(...args); };
+}
+
+@wrap
+func wrapped(int x): int {
+    return x;
+}
+
+class Child extends Base {
+    func own(): string {
+        return "child";
+    }
+}
+
+func raised(callable call): string {
+    try {
+        call();
+        return "no error";
+    } catch (Error e) {
+        return e.message;
+    }
+}
+
+class FunctionNameTest extends test.Test {
+    @test
+    func topLevelFunctions(): void {
+        this.assertEquals("local", reflect.functionName(local));
+        this.assertEquals("overloaded", reflect.functionName(overloaded));
+        callable held = local;
+        this.assertEquals("local", reflect.functionName(held));
+    }
+
+    @test
+    func importedFunctions(): void {
+        this.assertEquals("shared", reflect.functionName(shared));
+        this.assertEquals("shared", reflect.functionName(donor.shared));
+        this.assertEquals("println", reflect.functionName(io.println));
+        this.assertEquals(["shared", "inherited"], donor.ownNames());
+    }
+
+    @test
+    func methods(): void {
+        let c = Child();
+        this.assertEquals("own", reflect.functionName(c.own));
+        this.assertEquals("inherited", reflect.functionName(c.inherited));
+        this.assertEquals("inherited", reflect.functionName(reflect.method(Child, "inherited")));
+        this.assertEquals("build", reflect.functionName(reflect.staticMethod(Base, "build")));
+        this.assertEquals("methods", reflect.functionName(this.methods));
+    }
+
+    @test
+    func anonymousFunctionsGiveNull(): void {
+        let lam = func(int x): int { return x; };
+        this.assertNull(reflect.functionName(lam));
+        this.assertNull(reflect.functionName(donor.anonymous()));
+    }
+
+    @test
+    func decoratedFunctionsKeepTheirName(): void {
+        this.assertEquals("wrapped", reflect.functionName(wrapped));
+        this.assertEquals(42, wrapped(42));
+    }
+
+    @test
+    func nonFunctionsRaise(): void {
+        this.assertEquals(
+            "reflect.functionName expects function or method, got class",
+            raised(func(): any { return reflect.functionName(Base); })
+        );
+        this.assertEquals(
+            "reflect.functionName expects function or method, got string",
+            raised(func(): any { return reflect.functionName("local"); })
+        );
+    }
+}

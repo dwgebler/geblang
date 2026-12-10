@@ -1,5 +1,8 @@
 module llm.bedrock;
+import llm.awscreds;
 import llm.contract;
+import llm.converse;
+import llm.shared;
 import bytes;
 import crypt;
 import datetime;
@@ -9,18 +12,10 @@ import json;
 import url;
 
 /**
- * AWS Bedrock Runtime client. Speaks the InvokeModel REST API at
- * `https://bedrock-runtime.<region>.amazonaws.com/model/<modelId>/
- * invoke` and signs each request with AWS Signature V4.
- *
- * Bedrock hosts many model families and each accepts its own
- * request schema. This client emits the Anthropic Messages
- * schema (`anthropic_version` + `messages` + `max_tokens`) for
- * chat and image analysis, which covers every Claude model
- * available through Bedrock. Other model families (Titan, Llama,
- * Mistral, Stable Diffusion) are not handled by this v1; callers
- * needing them can use the raw `invoke()` helper to POST a
- * provider-specific payload to InvokeModel directly.
+ * AWS Bedrock Runtime client, signing each request with AWS Signature V4.
+ * Chat with Claude models uses the Anthropic Messages schema through
+ * InvokeModel; every other model uses the Converse API. The raw `invoke()`
+ * helper POSTs a provider-specific payload to InvokeModel directly.
  */
 export class BedrockClient implements contract.Client {
     string region;
@@ -29,14 +24,136 @@ export class BedrockClient implements contract.Client {
     string sessionToken = "";
     string endpoint;
     int timeoutMs;
+    int maxRetries;
     string controlEndpoint;
+    awscreds.Credentials creds;
+    dict<string, any> credOpts = {};
 
     func chat(list<dict<string, any>> messages, dict<string, any> opts): dict<string, any> {
-        return this.runMessages(filterSystem(messages), opts);
+        if (this._api(opts, "llm.bedrock") == "converse") {
+            return this.runConverse(messages, opts);
+        }
+        return this.runMessages(messages, opts);
+    }
+
+    /** Claude models keep the Messages schema for its Claude-only features; `api` overrides. */
+    func _api(dict<string, any> opts, string label): string {
+        if (opts.contains("api")) {
+            string api = opts["api"] as string;
+            if (api != "messages" && api != "converse") {
+                throw RuntimeError(label + ": opts.api must be \"messages\" or \"converse\", got \"" + api + "\"");
+            }
+            return api;
+        }
+        return isClaude(requireString(opts, "model", label)) ? "messages" : "converse";
+    }
+
+    func runConverse(list<dict<string, any>> messages, dict<string, any> opts): dict<string, any> {
+        string model = requireString(opts, "model", "llm.bedrock");
+        let payload = converse.payload(messages, opts, "llm.bedrock");
+        string path = "/model/" + encoding.urlEncode(model) + "/converse";
+        try {
+            let resp = this.request(
+                "POST",
+                path,
+                json.stringify(shared.mergeExtra(payload, opts)),
+                opts
+            );
+            return converse.result(resp, model);
+        } catch (contract.LlmError e) {
+            throw profileHint(e, model);
+        }
     }
 
     func chatStream(list<dict<string, any>> messages, dict<string, any> opts, callable callback): dict<string, any> {
-        throw RuntimeError("llm.bedrock.chatStream: streaming is not supported for Bedrock yet (its event-stream protocol differs from SSE); use chat for a single response.");
+        string label = "llm.bedrock.chatStream";
+        if (this._api(opts, label) == "converse") {
+            return this._converseStream(messages, opts, callback);
+        }
+        string model = requireString(opts, "model", label);
+        let payload = shared.messagesPayload(messages, opts, label);
+        payload["anthropic_version"] = "bedrock-2023-05-31";
+        string path = "/model/" + encoding.urlEncode(model) + "/invoke-with-response-stream";
+        let stream = this._openEventStream(
+            label,
+            model,
+            path,
+            json.stringify(shared.mergeExtra(payload, opts)),
+            opts
+        );
+        let assembler = shared.MessagesStream(label, model);
+        try {
+            let msg = stream.nextAwsEvent();
+            while (msg != null) {
+                let m = msg as dict<string, any>;
+                let headers = m["headers"] as dict<string, any>;
+                string body = (m["payload"] as bytes).toString();
+                if (((headers[":message-type"] ?? "") as string) != "event") {
+                    converse.streamException(label, headers, body);
+                }
+                let chunk = json.parse(body) as dict<string, any>;
+                if (chunk.contains("bytes")) {
+                    let ev = json.parse(encoding.base64Decode(chunk["bytes"] as string)) as dict<string, any>;
+                    assembler.handle(ev, callback, opts);
+                }
+                msg = stream.nextAwsEvent();
+            }
+        } finally {
+            stream.close();
+        }
+        let result = assembler.result();
+        result["model"] = model;
+        return result;
+    }
+
+    func _converseStream(list<dict<string, any>> messages, dict<string, any> opts, callable callback): dict<string, any> {
+        string label = "llm.bedrock.chatStream";
+        string model = requireString(opts, "model", label);
+        let payload = converse.payload(messages, opts, label);
+        string path = "/model/" + encoding.urlEncode(model) + "/converse-stream";
+        let stream = this._openEventStream(
+            label,
+            model,
+            path,
+            json.stringify(shared.mergeExtra(payload, opts)),
+            opts
+        );
+        let assembler = converse.ConverseStream(label, model);
+        try {
+            let msg = stream.nextAwsEvent();
+            while (msg != null) {
+                let m = msg as dict<string, any>;
+                let headers = m["headers"] as dict<string, any>;
+                string body = (m["payload"] as bytes).toString();
+                if (((headers[":message-type"] ?? "") as string) != "event") {
+                    converse.streamException(label, headers, body);
+                }
+                assembler.handle(
+                    (headers[":event-type"] ?? "") as string,
+                    json.parse(body) as dict<string, any>,
+                    callback,
+                    opts
+                );
+                msg = stream.nextAwsEvent();
+            }
+        } finally {
+            stream.close();
+        }
+        return assembler.result();
+    }
+
+    func _openEventStream(string label, string model, string path, string body, dict<string, any> opts): http.StreamResponse {
+        dict<string, any> callOpts = {
+            "headers": shared.withHeaders({"Accept": "application/vnd.amazon.eventstream"}, opts),
+        };
+        let request = this._signed("POST", path, body, callOpts);
+        /* A whole-request timeout would cut off long streams, as on the other providers. */
+        request.remove("timeoutMs");
+        try {
+            return shared.openStream(label, request, this.maxRetries);
+        } catch (contract.LlmError e) {
+            throw profileHint(e, model);
+        }
     }
 
     func embed(string text, dict<string, any> opts): dict<string, any> {
@@ -65,7 +182,7 @@ export class BedrockClient implements contract.Client {
         return {
             "vectors": vectors,
             "model":   model,
-            "usage":   {"inputTokens": totalIn, "outputTokens": 0, "totalTokens": totalIn},
+            "usage":   shared.usage(totalIn, 0, 0, 0, 0, {}),
         };
     }
 
@@ -78,11 +195,7 @@ export class BedrockClient implements contract.Client {
         return {
             "vector": vec,
             "model":  model,
-            "usage": {
-                "inputTokens":  inTok,
-                "outputTokens": 0,
-                "totalTokens":  inTok,
-            },
+            "usage":  shared.usage(inTok, 0, 0, 0, 0, {"inputTextTokenCount": inTok}),
         };
     }
 
@@ -102,11 +215,7 @@ export class BedrockClient implements contract.Client {
         return {
             "vector": vec,
             "model":  model,
-            "usage": {
-                "inputTokens":  0,
-                "outputTokens": 0,
-                "totalTokens":  0,
-            },
+            "usage":  shared.usage(0, 0, 0, 0, 0, {}),
         };
     }
 
@@ -118,7 +227,7 @@ export class BedrockClient implements contract.Client {
             {"type": "text", "text": prompt},
         ];
         list<dict<string, any>> messages = [{"role": "user", "content": content}];
-        return this.runMessages(messages, opts);
+        return this.chat(messages, opts);
     }
 
     func generateImage(string prompt, dict<string, any> opts): dict<string, any> {
@@ -197,72 +306,43 @@ export class BedrockClient implements contract.Client {
 
     func runMessages(list<dict<string, any>> messages, dict<string, any> opts): dict<string, any> {
         string model = requireString(opts, "model", "llm.bedrock");
-        int maxTokens = opts.contains("maxTokens") ? (opts["maxTokens"] as int) : 1024;
-        dict<string, any> payload = {
-            "anthropic_version": "bedrock-2023-05-31",
-            "messages":          messages,
-            "max_tokens":        maxTokens,
-        };
-        if (opts.contains("system")) {
-            payload["system"] = opts["system"];
+        let payload = shared.messagesPayload(messages, opts, "llm.bedrock");
+        payload["anthropic_version"] = "bedrock-2023-05-31";
+        dict<string, any> resp = {};
+        try {
+            resp = this.invoke(model, shared.mergeExtra(payload, opts), opts);
+        } catch (contract.LlmError e) {
+            throw profileHint(e, model);
         }
-        if (opts.contains("temperature")) {
-            payload["temperature"] = opts["temperature"];
-        }
-        if (opts.contains("topP")) {
-            payload["top_p"] = opts["topP"];
-        }
-        if (opts.contains("tools")) {
-            payload["tools"] = bedrockTools(opts["tools"] as list<any>);
-        }
-        let resp = this.invoke(model, payload);
-        let blocks = (resp["content"] ?? []) as list<any>;
-        string text = "";
-        list<any> toolCalls = [];
-        for (b in blocks) {
-            let block = b as dict<string, any>;
-            let bt = (block["type"] ?? "") as string;
-            if (bt == "text") {
-                text = text + ((block["text"] ?? "") as string);
-            }
-            if (bt == "tool_use") {
-                toolCalls = toolCalls.push({
-                    "id": block["id"],
-                    "name": block["name"],
-                    "arguments": block["input"] ?? {},
-                });
-            }
-        }
-        let usage = (resp["usage"] ?? {}) as dict<string, any>;
-        int inTok = (usage["input_tokens"] ?? 0) as int;
-        int outTok = (usage["output_tokens"] ?? 0) as int;
-        dict<string, any> result = {
-            "content":    text,
-            "model":      model,
-            "stopReason": (resp["stop_reason"] ?? "") as string,
-            "usage": {
-                "inputTokens":  inTok,
-                "outputTokens": outTok,
-                "totalTokens":  inTok + outTok,
-            },
-        };
-        if (toolCalls.length() > 0) {
-            result["toolCalls"] = toolCalls;
-        }
+        let result = shared.messagesResult(resp, model);
+        result["model"] = model;
         return result;
     }
 
     /** Escape hatch: send any payload to InvokeModel directly.
      *  Returns the parsed response body. Useful when the caller
      *  needs a Bedrock model family this v1 doesn't fold into the
-     *  common shape (Titan, Llama, Stable Diffusion, etc.). */
-    func invoke(string model, dict<string, any> payload): dict<string, any> {
+     *  common shape (Titan, Llama, Stable Diffusion, etc.).
+     *  callOpts may carry `headers` and `timeoutMs` for this call. */
+    func invoke(string model, dict<string, any> payload, dict<string, any> callOpts = {}): dict<string, any> {
         string path = "/model/" + encoding.urlEncode(model) + "/invoke";
         string body = json.stringify(payload);
-        return this.request("POST", path, body);
+        return this.request("POST", path, body, callOpts);
     }
 
-    func request(string method, string path, string body): dict<string, any> {
+    func request(string method, string path, string body, dict<string, any> callOpts = {}): dict<string, any> {
+        let resp = shared.send(
+            "llm.bedrock " + method + " " + path,
+            this._signed(method, path, body, callOpts),
+            this.maxRetries
+        );
+        return json.parse(resp.text()) as dict<string, any>;
+    }
+
+    /** A SigV4-signed http request dict for the runtime endpoint. */
+    func _signed(string method, string path, string body, dict<string, any> callOpts): dict<string, any> {
+        this._refreshCredentials();
+        let extraHeaders = (callOpts["headers"] ?? {}) as dict<string, any>;
         string host = hostFromUrl(this.endpoint);
         let now = datetime.nowUnix();
         string amzDate = datetime.format(now, "20060102T150405Z");
@@ -277,7 +357,16 @@ export class BedrockClient implements contract.Client {
         if (!this.sessionToken.isEmpty()) {
             headers["x-amz-security-token"] = this.sessionToken;
         }
-        let canonical = canonicalRequest(method, basePath(this.endpoint) + path, "", headers, payloadHash);
+        for (name, value in extraHeaders) {
+            headers[name.lower()] = value as string;
+        }
+        let canonical = canonicalRequest(
+            method,
+            canonicalUri(basePath(this.endpoint) + path),
+            "",
+            headers,
+            payloadHash
+        );
         let scope = dateStamp + "/" + this.region + "/bedrock/aws4_request";
         let stringToSign = "AWS4-HMAC-SHA256\n" + amzDate + "\n" + scope + "\n" + crypt.sha256(canonical);
         let key = signingKey(this.secretKey, dateStamp, this.region, "bedrock");
@@ -301,25 +390,85 @@ export class BedrockClient implements contract.Client {
         if (!this.sessionToken.isEmpty()) {
             sent["X-Amz-Security-Token"] = this.sessionToken;
         }
-        let resp = http.requestWithOptions({
-            "timeoutMs": this.timeoutMs,
-            "method":  method,
-            "url":     this.endpoint + path,
-            "headers": sent,
-            "body": body,
-        });
-        let status = resp["status"] as int;
-        if (status < 200 || status >= 300) {
-            throw RuntimeError("llm.bedrock "
-                + method
-                + " "
-                + path
-                + " failed: "
-                + (status as string)
-                + " "
-                + (resp["body"] as string));
+        for (name, value in extraHeaders) {
+            sent[name] = value as string;
         }
-        return json.parse(resp["body"] as string) as dict<string, any>;
+        return {
+            "timeoutMs": (callOpts["timeoutMs"] ?? this.timeoutMs) as int,
+            "method":    method,
+            "url":       this.endpoint + path,
+            "headers":   sent,
+            "body":      body,
+        };
+    }
+
+    /** Exact input token count for a Claude chat request (Bedrock CountTokens). */
+    func countTokens(list<dict<string, any>> messages, dict<string, any> opts): int {
+        string label = "llm.bedrock.countTokens";
+        string model = requireString(opts, "model", label);
+        if (!isClaude(model)) {
+            throw RuntimeError(label + ": token counting is supported for Claude models only, got " + model);
+        }
+        let payload = shared.messagesPayload(messages, opts, label);
+        payload["anthropic_version"] = "bedrock-2023-05-31";
+        let body = {
+            "input": {"invokeModel": {"body": json.stringify(shared.mergeExtra(payload, opts))}},
+        };
+        try {
+            let resp = this.request(
+                "POST",
+                "/model/" + encoding.urlEncode(model) + "/count-tokens",
+                json.stringify(body),
+                opts
+            );
+            return (resp["inputTokens"] ?? 0) as int;
+        } catch (contract.LlmError e) {
+            throw profileHint(e, model);
+        }
+    }
+
+    func _refreshCredentials(): void {
+        if (this.creds.stale()) {
+            this._useCredentials(awscreds.resolve(this.credOpts, "llm.bedrock"));
+        }
+    }
+
+    func _useCredentials(awscreds.Credentials creds): void {
+        this.creds = creds;
+        this.accessKey = creds.accessKey;
+        this.secretKey = creds.secretKey;
+        this.sessionToken = creds.sessionToken;
+    }
+
+    /** Lists inference profiles (ListInferenceProfiles); their ids are what current models are called by. */
+    func inferenceProfiles(): list<dict<string, any>> {
+        list<dict<string, any>> out = [];
+        string next = "";
+        while (true) {
+            string query = "maxResults=1000" + (next.isEmpty() ? "" : "&nextToken=" + awsEncode(next));
+            let resp = this.controlRequest("GET", "/inference-profiles", query);
+            for (entry in (resp["inferenceProfileSummaries"] ?? []) as list<any>) {
+                let item = entry as dict<string, any>;
+                list<string> models = [];
+                for (m in (item["models"] ?? []) as list<any>) {
+                    string arn = ((m as dict<string, any>)["modelArn"] ?? "") as string;
+                    models.push(arn.substring(arn.lastIndexOf("/") + 1));
+                }
+                out.push({
+                    "id":     (item["inferenceProfileId"] ?? "") as string,
+                    "name":   (item["inferenceProfileName"] ?? "") as string,
+                    "arn":    (item["inferenceProfileArn"] ?? "") as string,
+                    "type":   (item["type"] ?? "") as string,
+                    "status": (item["status"] ?? "") as string,
+                    "models": models,
+                });
+            }
+            next = (resp["nextToken"] ?? "") as string;
+            if (next.isEmpty()) {
+                break;
+            }
+        }
+        return out;
     }
 
     func models(): list<dict<string, any>> {
@@ -338,7 +487,8 @@ export class BedrockClient implements contract.Client {
     }
 
     /* ListFoundationModels is on the bedrock control plane, not bedrock-runtime, so it signs a GET against that host. */
-    func controlRequest(string method, string path): dict<string, any> {
+    func controlRequest(string method, string path, string query = ""): dict<string, any> {
+        this._refreshCredentials();
         string host = hostFromUrl(this.controlEndpoint);
         let now = datetime.nowUnix();
         string amzDate = datetime.format(now, "20060102T150405Z");
@@ -352,7 +502,13 @@ export class BedrockClient implements contract.Client {
         if (!this.sessionToken.isEmpty()) {
             headers["x-amz-security-token"] = this.sessionToken;
         }
-        let canonical = canonicalRequest(method, basePath(this.controlEndpoint) + path, "", headers, payloadHash);
+        let canonical = canonicalRequest(
+            method,
+            canonicalUri(basePath(this.controlEndpoint) + path),
+            query,
+            headers,
+            payloadHash
+        );
         let scope = dateStamp + "/" + this.region + "/bedrock/aws4_request";
         let stringToSign = "AWS4-HMAC-SHA256\n" + amzDate + "\n" + scope + "\n" + crypt.sha256(canonical);
         let key = signingKey(this.secretKey, dateStamp, this.region, "bedrock");
@@ -375,54 +531,75 @@ export class BedrockClient implements contract.Client {
         if (!this.sessionToken.isEmpty()) {
             sent["X-Amz-Security-Token"] = this.sessionToken;
         }
-        let resp = http.requestWithOptions({
-            "timeoutMs": this.timeoutMs,
-            "method":  method,
-            "url":     this.controlEndpoint + path,
-            "headers": sent,
-        });
-        let status = resp["status"] as int;
-        if (status < 200 || status >= 300) {
-            throw RuntimeError("llm.bedrock "
-                + method
-                + " "
-                + path
-                + " failed: "
-                + (status as string)
-                + " "
-                + (resp["body"] as string));
-        }
-        return json.parse(resp["body"] as string) as dict<string, any>;
+        let resp = shared.send(
+            "llm.bedrock " + method + " " + path,
+            {
+                "timeoutMs": this.timeoutMs,
+                "method":    method,
+                "url":       this.controlEndpoint + path + (query.isEmpty() ? "" : "?" + query),
+                "headers":   sent,
+            },
+            this.maxRetries
+        );
+        return json.parse(resp.text()) as dict<string, any>;
     }
 }
 
 /**
  * Build a BedrockClient. Required: `region`, `accessKey`,
  * `secretKey`. Optional: `sessionToken` (temporary credentials),
- * `endpoint` (default https://bedrock-runtime.<region>.amazonaws.com).
+ * `endpoint` (default https://bedrock-runtime.<region>.amazonaws.com),
+ * `timeoutMs`, `maxRetries` (default 2).
  */
 export func connect(dict<string, any> opts): BedrockClient {
-    if (!opts.contains("region")) {
-        throw RuntimeError("llm.bedrock: opts.region is required");
-    }
-    if (!opts.contains("accessKey")) {
-        throw RuntimeError("llm.bedrock: opts.accessKey is required");
-    }
-    if (!opts.contains("secretKey")) {
-        throw RuntimeError("llm.bedrock: opts.secretKey is required");
+    let region = awscreds.region(opts);
+    if (region == null) {
+        throw RuntimeError("llm.bedrock: no region; pass opts.region, set AWS_REGION, or set region in the AWS profile");
     }
     let c = BedrockClient();
-    c.region = opts["region"] as string;
-    c.accessKey = opts["accessKey"] as string;
-    c.secretKey = opts["secretKey"] as string;
-    c.sessionToken = (opts["sessionToken"] ?? "") as string;
+    c.region = region as string;
+    c.credOpts = opts;
+    c._useCredentials(awscreds.resolve(opts, "llm.bedrock"));
     c.endpoint = opts.contains("endpoint") ? (opts["endpoint"] as string) : ("https://bedrock-runtime." + c.region + ".amazonaws.com");
     c.controlEndpoint = opts.contains("controlEndpoint") ? (opts["controlEndpoint"] as string) : ("https://bedrock." + c.region + ".amazonaws.com");
     c.timeoutMs = opts.contains("timeoutMs") ? (opts["timeoutMs"] as int) : 600000;
+    c.maxRetries = shared.maxRetries(opts);
     return c;
 }
 
 /* --- helpers --- */
+
+/** Matches bare Claude ids, inference-profile ids (global., us., ...) and foundation-model ARNs. */
+func isClaude(string model): bool {
+    return model.contains("anthropic.claude");
+}
+
+/** SigV4 query values use RFC 3986 encoding: %20 for spaces. */
+func awsEncode(string value): string {
+    return encoding.urlEncode(value).replace("+", "%20");
+}
+
+/** Bedrock refuses bare ids of models served only through inference profiles; name the profile id to use. */
+func profileHint(contract.LlmError e, string model): contract.LlmError {
+    if (e.status != 400 || !e.body.contains("inference profile") || model.startsWith("arn:")) {
+        return e;
+    }
+    for (prefix in ["global.", "us.", "eu.", "apac.", "jp.", "au.", "ca.", "us-gov."]) {
+        if (model.startsWith(prefix as string)) {
+            return e;
+        }
+    }
+    string message = e.message + "; call the model through an inference profile id such as global." + model + " or us." + model + " (see inferenceProfiles())";
+    return contract.LlmError(
+        message,
+        e.status,
+        e.errorType,
+        e.retryable,
+        e.retryAfterMs,
+        e.requestId,
+        e.body
+    );
+}
 
 func hostFromUrl(string endpoint): string {
     let parts = url.parse(endpoint);
@@ -460,67 +637,20 @@ func decodeBase64Images(list<any> b64s, string format): list<dict<string, any>> 
     return images;
 }
 
-func filterSystem(list<dict<string, any>> messages): list<dict<string, any>> {
-    list<dict<string, any>> out = [];
-    for (m in messages) {
-        if ((m["role"] as string) != "system") {
-            out = out.push(bedrockToolMessage(m));
-        }
-    }
-    return out;
-}
-
-func bedrockTools(list<any> tools): list<any> {
-    list<any> out = [];
-    for (t in tools) {
-        let tool = t as dict<string, any>;
-        out = out.push({
-            "name": tool["name"],
-            "description": (tool["description"] ?? "") as string,
-            "input_schema": tool["parameters"] ?? {},
-        });
-    }
-    return out;
-}
-
-func bedrockToolMessage(dict<string, any> m): dict<string, any> {
-    if (m.contains("toolCalls")) {
-        list<any> content = [];
-        string text = (m["content"] ?? "") as string;
-        if (!text.isEmpty()) {
-            content = content.push({"type": "text", "text": text});
-        }
-        for (tc in m["toolCalls"] as list<any>) {
-            let call = tc as dict<string, any>;
-            content = content.push({
-                "type": "tool_use",
-                "id": call["id"],
-                "name": call["name"],
-                "input": call["arguments"] ?? {},
-            });
-        }
-        return {"role": "assistant", "content": content};
-    }
-    if (((m["role"] ?? "") as string) == "tool") {
-        return {
-            "role": "user",
-            "content": [
-                {
-                    "type": "tool_result",
-                    "tool_use_id": m["toolCallId"],
-                    "content": (m["content"] ?? "") as string,
-                },
-            ],
-        };
-    }
-    return m;
-}
-
 func signingKey(string secretKey, string dateStamp, string region, string service): bytes {
     let kDate = crypt.hmacSha256Bytes("AWS4" + secretKey, dateStamp);
     let kRegion = crypt.hmacSha256Bytes(kDate, region);
     let kService = crypt.hmacSha256Bytes(kRegion, service);
     return crypt.hmacSha256Bytes(kService, "aws4_request");
+}
+
+/** SigV4 encodes each segment of the already-encoded path again for every service but S3. */
+func canonicalUri(string requestPath): string {
+    list<string> segments = [];
+    for (segment in requestPath.split("/")) {
+        segments.push(awsEncode(segment as string));
+    }
+    return joinSlice(segments, "/");
 }
 
 func canonicalRequest(string method, string canonicalUri, string canonicalQuery, dict<string, string> headers, string payloadHash): string {

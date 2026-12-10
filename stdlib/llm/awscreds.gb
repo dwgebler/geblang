@@ -1,0 +1,278 @@
+module llm.awscreds;
+import datetime;
+import http;
+import io;
+import json;
+import path;
+import sys;
+
+/** AWS credentials and where they came from; expiresAt is 0 for long-lived keys. */
+export class Credentials {
+    string accessKey;
+    string secretKey;
+    string sessionToken;
+    int expiresAt;
+    string source;
+
+    func Credentials(string accessKey, string secretKey, string sessionToken, int expiresAt, string source) {
+        this.accessKey = accessKey;
+        this.secretKey = secretKey;
+        this.sessionToken = sessionToken;
+        this.expiresAt = expiresAt;
+        this.source = source;
+    }
+
+    /** Temporary credentials are renewed five minutes before they expire. */
+    func stale(): bool {
+        return this.expiresAt > 0 && datetime.nowUnix() >= this.expiresAt - 300;
+    }
+}
+
+/**
+ * Resolves credentials in the standard AWS order: explicit opts, environment
+ * variables, the shared credentials and config files, ECS container
+ * credentials, then EC2 instance metadata (IMDSv2).
+ */
+export func resolve(dict<string, any> opts, string label): Credentials {
+    if (opts.contains("accessKey") || opts.contains("secretKey")) {
+        if (!opts.contains("accessKey") || !opts.contains("secretKey")) {
+            throw RuntimeError(label + ": opts.accessKey and opts.secretKey must be given together");
+        }
+        return Credentials(
+            opts["accessKey"] as string,
+            opts["secretKey"] as string,
+            (opts["sessionToken"] ?? "") as string,
+            0,
+            "opts"
+        );
+    }
+    if (opts.contains("profile")) {
+        return fromProfile(opts["profile"] as string, true, label) as Credentials;
+    }
+    let environment = fromEnvironment();
+    if (environment != null) {
+        return environment as Credentials;
+    }
+    let profileName = env("AWS_PROFILE");
+    let fromFiles = fromProfile(profileName ?? "default", profileName != null, label);
+    if (fromFiles != null) {
+        return fromFiles as Credentials;
+    }
+    let ecs = fromContainer(label);
+    if (ecs != null) {
+        return ecs as Credentials;
+    }
+    let ec2 = fromInstanceMetadata(label);
+    if (ec2 != null) {
+        return ec2 as Credentials;
+    }
+    throw RuntimeError(label + ": no AWS credentials found; pass accessKey and secretKey, set AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY, configure a profile in ~/.aws/credentials, or run with an ECS task role or EC2 instance role");
+}
+
+/** The region from opts, AWS_REGION, AWS_DEFAULT_REGION, or the profile's config entry. */
+export func region(dict<string, any> opts): ?string {
+    if (opts.contains("region")) {
+        return opts["region"] as string;
+    }
+    let fromEnv = env("AWS_REGION") ?? env("AWS_DEFAULT_REGION");
+    if (fromEnv != null) {
+        return fromEnv;
+    }
+    string profile = (opts["profile"] ?? env("AWS_PROFILE") ?? "default") as string;
+    let section = configSection(profile);
+    if (section != null && (section as dict<string, string>).contains("region")) {
+        return (section as dict<string, string>)["region"];
+    }
+    return null;
+}
+
+/** An unset or empty variable both count as absent, as in the AWS tools. */
+func env(string name): ?string {
+    let value = sys.getenv(name);
+    return value == null || (value as string).isEmpty() ? null : value;
+}
+
+func fromEnvironment(): ?Credentials {
+    let key = env("AWS_ACCESS_KEY_ID");
+    let secret = env("AWS_SECRET_ACCESS_KEY");
+    if (key == null || secret == null) {
+        return null;
+    }
+    return Credentials(
+        key as string,
+        secret as string,
+        (env("AWS_SESSION_TOKEN") ?? "") as string,
+        0,
+        "environment"
+    );
+}
+
+func fromProfile(string name, bool required, string label): ?Credentials {
+    dict<string, string> merged = {};
+    let config = configSection(name);
+    if (config != null) {
+        for (k, v in config as dict<string, string>) {
+            merged[k] = v;
+        }
+    }
+    let creds = iniFile(credentialsPath())[name] ?? null;
+    if (creds != null) {
+        for (k, v in creds as dict<string, string>) {
+            merged[k] = v;
+        }
+    }
+    if (merged.contains("aws_access_key_id") && merged.contains("aws_secret_access_key")) {
+        return Credentials(
+            merged["aws_access_key_id"],
+            merged["aws_secret_access_key"],
+            merged["aws_session_token"] ?? "",
+            0,
+            "profile " + name
+        );
+    }
+    for (key in ["sso_session", "sso_start_url", "role_arn", "credential_process", "web_identity_token_file"]) {
+        if (merged.contains(key)) {
+            throw RuntimeError(label + ": profile " + name + " uses " + key + ", which is not supported yet; use a profile with aws_access_key_id and aws_secret_access_key, or export temporary keys into the environment");
+        }
+    }
+    if (required) {
+        throw RuntimeError(label + ": AWS profile " + name + " has no aws_access_key_id and aws_secret_access_key");
+    }
+    return null;
+}
+
+func configSection(string profile): ?dict<string, string> {
+    let sections = iniFile(configPath());
+    return sections[profile == "default" ? "default" : "profile " + profile] ?? null;
+}
+
+func credentialsPath(): string {
+    return env("AWS_SHARED_CREDENTIALS_FILE") ?? path.join(homeDir(), ".aws", "credentials");
+}
+
+func configPath(): string {
+    return env("AWS_CONFIG_FILE") ?? path.join(homeDir(), ".aws", "config");
+}
+
+func homeDir(): string {
+    return (env("HOME") ?? env("USERPROFILE") ?? "") as string;
+}
+
+/** Parses the INI dialect of the AWS shared files: [section] headers, key = value lines, # and ; comments. */
+func iniFile(string file): dict<string, dict<string, string>> {
+    dict<string, dict<string, string>> sections = {};
+    if (!io.exists(file)) {
+        return sections;
+    }
+    string current = "";
+    for (raw in io.readText(file).split("\n")) {
+        string line = (raw as string).trim();
+        if (line.isEmpty() || line.startsWith("#") || line.startsWith(";")) {
+            continue;
+        }
+        if (line.startsWith("[") && line.endsWith("]")) {
+            current = line.substring(1, line.length() - 1).trim();
+            if (!sections.contains(current)) {
+                sections[current] = {};
+            }
+            continue;
+        }
+        int eq = line.indexOf("=");
+        if (eq > 0 && !current.isEmpty()) {
+            sections[current][line.substring(0, eq).trim().lower()] = line.substring(eq + 1).trim();
+        }
+    }
+    return sections;
+}
+
+func fromContainer(string label): ?Credentials {
+    let relative = env("AWS_CONTAINER_CREDENTIALS_RELATIVE_URI");
+    let full = env("AWS_CONTAINER_CREDENTIALS_FULL_URI");
+    string target = "";
+    if (relative != null) {
+        target = "http://169.254.170.2" + (relative as string);
+    } else if (full != null) {
+        target = full as string;
+    } else {
+        return null;
+    }
+    dict<string, string> headers = {};
+    let tokenFile = env("AWS_CONTAINER_AUTHORIZATION_TOKEN_FILE");
+    if (tokenFile != null) {
+        headers["Authorization"] = io.readText(tokenFile as string).trim();
+    } else if (env("AWS_CONTAINER_AUTHORIZATION_TOKEN") != null) {
+        headers["Authorization"] = env("AWS_CONTAINER_AUTHORIZATION_TOKEN") as string;
+    }
+    let resp = http.requestWithOptions({
+        "method": "GET",
+        "url": target,
+        "headers": headers,
+        "timeoutMs": 2000,
+    });
+    if (resp.status() != 200) {
+        throw RuntimeError(label + ": ECS container credentials request failed: " + (resp.status() as string) + " " + resp.text());
+    }
+    return temporary(json.parse(resp.text()) as dict<string, any>, "ecs");
+}
+
+func fromInstanceMetadata(string label): ?Credentials {
+    if (((env("AWS_EC2_METADATA_DISABLED") ?? "") as string).lower() == "true") {
+        return null;
+    }
+    string base = (env("AWS_EC2_METADATA_SERVICE_ENDPOINT") ?? "http://169.254.169.254") as string;
+    if (base.endsWith("/")) {
+        base = base.substring(0, base.length() - 1);
+    }
+    string token = "";
+    try {
+        let resp = http.requestWithOptions({
+            "method":    "PUT",
+            "url":       base + "/latest/api/token",
+            "headers":   {"X-aws-ec2-metadata-token-ttl-seconds": "21600"},
+            "timeoutMs": 1000,
+        });
+        if (resp.status() != 200) {
+            return null;
+        }
+        token = resp.text();
+    } catch (IOError notOnEc2) {
+        return null;
+    }
+    dict<string, string> headers = {"X-aws-ec2-metadata-token": token};
+    string listUrl = base + "/latest/meta-data/iam/security-credentials/";
+    let roles = http.requestWithOptions({
+        "method": "GET",
+        "url": listUrl,
+        "headers": headers,
+        "timeoutMs": 1000,
+    });
+    if (roles.status() != 200) {
+        return null;
+    }
+    string role = (roles.text().trim().split("\n")[0] as string).trim();
+    if (role.isEmpty()) {
+        return null;
+    }
+    let resp = http.requestWithOptions({
+        "method": "GET",
+        "url": listUrl + role,
+        "headers": headers,
+        "timeoutMs": 1000,
+    });
+    if (resp.status() != 200) {
+        throw RuntimeError(label + ": EC2 instance credentials request failed: " + (resp.status() as string) + " " + resp.text());
+    }
+    return temporary(json.parse(resp.text()) as dict<string, any>, "ec2");
+}
+
+func temporary(dict<string, any> doc, string source): Credentials {
+    string expiration = (doc["Expiration"] ?? "") as string;
+    int expiresAt = expiration.isEmpty() ? 0 : datetime.parse(expiration);
+    return Credentials(
+        (doc["AccessKeyId"] ?? "") as string,
+        (doc["SecretAccessKey"] ?? "") as string,
+        (doc["Token"] ?? "") as string,
+        expiresAt,
+        source
+    );
+}

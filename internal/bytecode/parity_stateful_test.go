@@ -1195,10 +1195,10 @@ import sys;
 import llm;
 let server = http.listen("127.0.0.1:0", func(dict<string, any> req): dict<string, any> {
     return {"status": 200, "headers": {"Content-Type": "text/event-stream"}, "body":
-        "data: {\"model\":\"gpt-5\",\"choices\":[{\"delta\":{\"content\":\"Hello\"}}]}\n" +
-        "data: {\"choices\":[{\"delta\":{\"content\":\" world\"}}]}\n" +
-        "data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}]}\n" +
-        "data: [DONE]\n"};
+        "data: {\"model\":\"gpt-5\",\"choices\":[{\"delta\":{\"content\":\"Hello\"}}]}\n\n" +
+        "data: {\"choices\":[{\"delta\":{\"content\":\" world\"}}]}\n\n" +
+        "data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n" +
+        "data: [DONE]\n\n"};
 });
 sys.sleep(20);
 let port = http.serverAddr(server).split(":")[1] as string;

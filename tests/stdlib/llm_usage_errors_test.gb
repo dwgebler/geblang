@@ -1,0 +1,433 @@
+/**
+ * @title llm usage, errors and retries
+ * @summary Usage reports cache, reasoning and raw counts (streams too); HTTP errors raise llm.LlmError with status, type, retry hints and request ID; transient failures retry with backoff up to maxRetries; network errors keep their IOError classes and timeouts are not retried.
+ */
+import test;
+import http;
+import io;
+import json;
+import path;
+import sys;
+import llm;
+
+const string ANTHROPIC_OK = "{\"model\":\"claude-opus-5-5\",\"stop_reason\":\"end_turn\","
+    + "\"content\":[{\"type\":\"text\",\"text\":\"ok\"}],"
+    + "\"usage\":{\"input_tokens\":10,\"output_tokens\":4,\"cache_read_input_tokens\":300,\"cache_creation_input_tokens\":50}}";
+
+func reply(int status, dict<string, any> headers, string body): dict<string, any> {
+    return {"status": status, "headers": headers, "body": body};
+}
+
+/** Serves replies in order (repeating the last) and records each request's body. */
+func scripted(list<dict<string, any>> replies): dict<string, any> {
+    let dir = io.tempDir("llmerr_");
+    let server = http.listen("127.0.0.1:0", func(dict<string, any> req): dict<string, any> {
+        string log = path.join(dir, "requests");
+        int seen = io.exists(log) ? io.readText(log).split("\n").length() - 1 : 0;
+        io.appendText(log, "x\n");
+        io.writeText(path.join(dir, "body"), req["body"] as string);
+        let next = replies[seen < replies.length() ? seen : replies.length() - 1] as dict<string, any>;
+        if (next.contains("sleepMs")) {
+            sys.sleep(next["sleepMs"] as int);
+        }
+        return next;
+    });
+    let port = (http.serverAddr(server).split(":")[1] as string) as int;
+    sys.sleep(20);
+    return {"server": server, "dir": dir, "endpoint": "http://127.0.0.1:" + (port as string)};
+}
+
+func requests(dict<string, any> mock): int {
+    string log = path.join(mock["dir"] as string, "requests");
+    return io.exists(log) ? io.readText(log).split("\n").length() - 1 : 0;
+}
+
+func sent(dict<string, any> mock): dict<string, any> {
+    return json.parse(io.readText(path.join(mock["dir"] as string, "body"))) as dict<string, any>;
+}
+
+func client(string provider, dict<string, any> mock, dict<string, any> extra): llm.Client {
+    dict<string, any> opts = {
+        "provider": provider,
+        "apiKey": "k",
+        "region": "us-east-1",
+        "accessKey": "AK",
+        "secretKey": "SK",
+        "endpoint": mock["endpoint"],
+    };
+    for (k, v in extra) {
+        opts[k] = v;
+    }
+    return llm.client(opts);
+}
+
+func chatError(llm.Client c, dict<string, any> opts): ?llm.LlmError {
+    try {
+        c.chat([{"role": "user", "content": "Hi"}], opts);
+    } catch (llm.LlmError e) {
+        return e;
+    }
+    return null;
+}
+
+class UsageTest extends test.Test {
+    @test
+    func anthropicUsageReportsCacheReadsAndWritesAndRaw(): void {
+        let mock = scripted([reply(200, {}, ANTHROPIC_OK)]);
+        defer io.remove(mock["dir"] as string);
+
+        let r = client("anthropic", mock, {}).chat([{"role": "user", "content": "Hi"}], {
+            "model": "m",
+        });
+        http.shutdown(mock["server"]);
+
+        let u = r["usage"] as dict<string, any>;
+        this.assertEquals(10, u["inputTokens"]);
+        this.assertEquals(4, u["outputTokens"]);
+        this.assertEquals(300, u["cacheReadTokens"]);
+        this.assertEquals(50, u["cacheWriteTokens"]);
+        this.assertEquals(0, u["reasoningTokens"]);
+        this.assertEquals(364, u["totalTokens"]);
+        this.assertEquals(300, (u["raw"] as dict<string, any>)["cache_read_input_tokens"]);
+    }
+
+    @test
+    func openaiUsageReportsReasoningTokensOnBothApis(): void {
+        let mock = scripted([
+            reply(200, {}, "{\"choices\":[{\"message\":{\"content\":\"ok\"},\"finish_reason\":\"stop\"}],"
+                + "\"usage\":{\"prompt_tokens\":100,\"completion_tokens\":40,\"prompt_tokens_details\":{\"cached_tokens\":60},"
+                + "\"completion_tokens_details\":{\"reasoning_tokens\":25}}}"),
+            reply(
+                200,
+                {},
+                "{\"status\":\"completed\",\"output\":[]," + "\"usage\":{\"input_tokens\":80,\"output_tokens\":30,\"output_tokens_details\":{\"reasoning_tokens\":12}}}"
+            ),
+        ]);
+        defer io.remove(mock["dir"] as string);
+        let c = client("openai", mock, {});
+
+        let chat = c.chat([{"role": "user", "content": "Hi"}], {"model": "m", "api": "chat"});
+        let responses = c.chat([{"role": "user", "content": "Hi"}], {
+            "model": "m",
+            "api": "responses",
+        });
+        http.shutdown(mock["server"]);
+
+        this.assertEquals(
+            {
+                "inputTokens": 40,
+                "outputTokens": 40,
+                "cacheReadTokens": 60,
+                "cacheWriteTokens": 0,
+                "reasoningTokens": 25,
+                "totalTokens": 140,
+            },
+            withoutRaw(chat["usage"] as dict<string, any>)
+        );
+        this.assertEquals(
+            {
+                "inputTokens": 80,
+                "outputTokens": 30,
+                "cacheReadTokens": 0,
+                "cacheWriteTokens": 0,
+                "reasoningTokens": 12,
+                "totalTokens": 110,
+            },
+            withoutRaw(responses["usage"] as dict<string, any>)
+        );
+    }
+
+    @test
+    func embeddingUsageHasEveryKey(): void {
+        let mock = scripted([
+            reply(
+                200,
+                {},
+                "{\"data\":[{\"embedding\":[0.5]}],\"usage\":{\"prompt_tokens\":7,\"total_tokens\":7}}"
+            ),
+        ]);
+        defer io.remove(mock["dir"] as string);
+
+        let r = client("openai", mock, {}).embed("hello", {"model": "m"});
+        http.shutdown(mock["server"]);
+
+        this.assertEquals(
+            {
+                "inputTokens": 7,
+                "outputTokens": 0,
+                "cacheReadTokens": 0,
+                "cacheWriteTokens": 0,
+                "reasoningTokens": 0,
+                "totalTokens": 7,
+            },
+            withoutRaw(r["usage"] as dict<string, any>)
+        );
+    }
+
+    @test
+    func anthropicStreamUsageComesFromStartAndDeltaEvents(): void {
+        string sse = "data: {\"type\":\"message_start\",\"message\":{\"usage\":{\"input_tokens\":12,\"cache_read_input_tokens\":200,\"output_tokens\":1}}}\n\n"
+            + "data: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n\n"
+            + "data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"Hi\"}}\n\n"
+            + "data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"},\"usage\":{\"output_tokens\":9}}\n\n";
+        let mock = scripted([reply(200, {"Content-Type": "text/event-stream"}, sse)]);
+        defer io.remove(mock["dir"] as string);
+
+        let r = client("anthropic", mock, {}).chatStream(
+            [{"role": "user", "content": "Hi"}],
+            {"model": "m"},
+            func(string _): void {}
+        );
+        http.shutdown(mock["server"]);
+
+        this.assertEquals("Hi", r["content"]);
+        this.assertEquals(
+            {
+                "inputTokens": 12,
+                "outputTokens": 9,
+                "cacheReadTokens": 200,
+                "cacheWriteTokens": 0,
+                "reasoningTokens": 0,
+                "totalTokens": 221,
+            },
+            withoutRaw(r["usage"] as dict<string, any>)
+        );
+    }
+
+    @test
+    func openaiStreamOnACustomEndpointOmitsStreamOptionsButReadsAUsageChunk(): void {
+        string sse = "data: {\"choices\":[{\"delta\":{\"content\":\"Hi\"}}]}\n\n"
+            + "data: {\"choices\":[],\"usage\":{\"prompt_tokens\":5,\"completion_tokens\":2}}\n\n"
+            + "data: [DONE]\n\n";
+        let mock = scripted([reply(200, {"Content-Type": "text/event-stream"}, sse)]);
+        defer io.remove(mock["dir"] as string);
+
+        let r = client("openai", mock, {}).chatStream(
+            [{"role": "user", "content": "Hi"}],
+            {"model": "m"},
+            func(string _): void {}
+        );
+        http.shutdown(mock["server"]);
+
+        this.assertFalse(sent(mock).contains("stream_options"));
+        this.assertEquals(5, (r["usage"] as dict<string, any>)["inputTokens"]);
+        this.assertEquals(7, (r["usage"] as dict<string, any>)["totalTokens"]);
+    }
+}
+
+func withoutRaw(dict<string, any> u): dict<string, any> {
+    let out = u.copy();
+    out.remove("raw");
+    return out;
+}
+
+class LlmErrorTest extends test.Test {
+    @test
+    func aBadRequestRaisesLlmErrorWithoutRetrying(): void {
+        let mock = scripted([
+            reply(
+                400,
+                {"request-id": "req_abc"},
+                "{\"type\":\"error\",\"error\":{\"type\":\"invalid_request_error\",\"message\":\"bad\"}}"
+            ),
+        ]);
+        defer io.remove(mock["dir"] as string);
+
+        let e = chatError(client("anthropic", mock, {}), {"model": "m"});
+        http.shutdown(mock["server"]);
+
+        this.assertNotNull(e);
+        let err = e as llm.LlmError;
+        this.assertEquals(400, err.status);
+        this.assertEquals("invalid_request_error", err.errorType);
+        this.assertFalse(err.retryable);
+        this.assertEquals("req_abc", err.requestId);
+        this.assertTrue(err.body.contains("bad"));
+        this.assertTrue(err.message.startsWith("llm.anthropic POST /v1/messages failed: 400 "));
+        this.assertTrue(err instanceof RuntimeError);
+        this.assertEquals(1, requests(mock));
+    }
+
+    @test
+    func openaiAndBedrockErrorsCarryTheirTypeAndRequestId(): void {
+        let openaiMock = scripted([
+            reply(
+                404,
+                {"x-request-id": "req_oa"},
+                "{\"error\":{\"type\":\"invalid_request_error\",\"code\":\"model_not_found\"}}"
+            ),
+        ]);
+        defer io.remove(openaiMock["dir"] as string);
+        let bedrockMock = scripted([
+            reply(
+                400,
+                {
+                    "x-amzn-RequestId": "aws-1",
+                    "x-amzn-ErrorType": "ValidationException:http://internal",
+                },
+                "{\"message\":\"bad model\"}"
+            ),
+        ]);
+        defer io.remove(bedrockMock["dir"] as string);
+
+        let oa = chatError(client("openai", openaiMock, {}), {"model": "m"}) as llm.LlmError;
+        let br = chatError(client("bedrock", bedrockMock, {}), {"model": "m"}) as llm.LlmError;
+        http.shutdown(openaiMock["server"]);
+        http.shutdown(bedrockMock["server"]);
+
+        this.assertEquals("invalid_request_error", oa.errorType);
+        this.assertEquals("req_oa", oa.requestId);
+        this.assertEquals("ValidationException", br.errorType);
+        this.assertEquals("aws-1", br.requestId);
+        this.assertEquals("{\"message\":\"bad model\"}", br.body);
+    }
+}
+
+class RetryTest extends test.Test {
+    @test
+    func aRateLimitIsRetriedAfterTheServersRequestedWait(): void {
+        let mock = scripted([
+            reply(429, {"retry-after-ms": "5"}, "{\"error\":{\"type\":\"rate_limit_error\"}}"),
+            reply(529, {"retry-after": "0.005"}, "{\"error\":{\"type\":\"overloaded_error\"}}"),
+            reply(200, {}, ANTHROPIC_OK),
+        ]);
+        defer io.remove(mock["dir"] as string);
+
+        let r = client("anthropic", mock, {}).chat([{"role": "user", "content": "Hi"}], {
+            "model": "m",
+        });
+        http.shutdown(mock["server"]);
+
+        this.assertEquals("ok", r["content"]);
+        this.assertEquals(3, requests(mock));
+    }
+
+    @test
+    func retriesStopAtMaxRetriesWithTheLastError(): void {
+        let mock = scripted([
+            reply(503, {"retry-after-ms": "1"}, "{\"error\":{\"type\":\"api_error\"}}"),
+        ]);
+        defer io.remove(mock["dir"] as string);
+
+        let e = chatError(client("openai", mock, {"maxRetries": 1}), {"model": "m"}) as llm.LlmError;
+        http.shutdown(mock["server"]);
+
+        this.assertEquals(503, e.status);
+        this.assertTrue(e.retryable);
+        this.assertEquals(1, e.retryAfterMs);
+        this.assertEquals(2, requests(mock));
+    }
+
+    @test
+    func maxRetriesZeroSendsOnce(): void {
+        let mock = scripted([reply(500, {}, "oops")]);
+        defer io.remove(mock["dir"] as string);
+
+        let e = chatError(client("bedrock", mock, {"maxRetries": 0}), {"model": "m"}) as llm.LlmError;
+        http.shutdown(mock["server"]);
+
+        this.assertEquals("", e.errorType);
+        this.assertEquals(1, requests(mock));
+    }
+
+    @test
+    func aStreamIsRetriedBeforeItsFirstEvent(): void {
+        string sse = "data: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n\n" + "data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"Hi\"}}\n\n";
+        let mock = scripted([
+            reply(429, {"retry-after-ms": "1"}, "slow down"),
+            reply(200, {"Content-Type": "text/event-stream"}, sse),
+        ]);
+        defer io.remove(mock["dir"] as string);
+
+        let r = client("anthropic", mock, {}).chatStream(
+            [{"role": "user", "content": "Hi"}],
+            {"model": "m"},
+            func(string _): void {}
+        );
+        http.shutdown(mock["server"]);
+
+        this.assertEquals("Hi", r["content"]);
+        this.assertEquals(2, requests(mock));
+    }
+
+    @test
+    func aStreamErrorIsAnLlmErrorWithItsBody(): void {
+        let mock = scripted([reply(401, {}, "{\"error\":{\"type\":\"authentication_error\"}}")]);
+        defer io.remove(mock["dir"] as string);
+
+        string errorType = "";
+        try {
+            client("openai", mock, {}).chatStream(
+                [{"role": "user", "content": "Hi"}],
+                {"model": "m"},
+                func(string _): void {}
+            );
+        } catch (llm.LlmError e) {
+            errorType = e.errorType;
+        }
+        http.shutdown(mock["server"]);
+
+        this.assertEquals("authentication_error", errorType);
+        this.assertEquals(1, requests(mock));
+    }
+
+    @tag("integration")
+    @test
+    func aPerCallTimeoutRaisesTimeoutErrorWithoutRetrying(): void {
+        let mock = scripted([{"status": 200, "headers": {}, "body": ANTHROPIC_OK, "sleepMs": 600}]);
+        defer io.remove(mock["dir"] as string);
+
+        string outcome = "returned";
+        try {
+            client("anthropic", mock, {}).chat([{"role": "user", "content": "Hi"}], {
+                "model": "m",
+                "timeoutMs": 150,
+            });
+        } catch (TimeoutError e) {
+            outcome = "TimeoutError";
+        }
+        sys.sleep(700);
+        http.shutdown(mock["server"]);
+
+        this.assertEquals("TimeoutError", outcome);
+        this.assertEquals(1, requests(mock));
+    }
+
+    @tag("integration")
+    @test
+    func aRefusedConnectionIsRetriedThenRaisedAsIOError(): void {
+        let mock = scripted([reply(200, {}, ANTHROPIC_OK)]);
+        string endpoint = mock["endpoint"] as string;
+        http.shutdown(mock["server"]);
+        io.remove(mock["dir"] as string);
+        let c = llm.client({
+            "provider": "anthropic",
+            "apiKey": "k",
+            "endpoint": endpoint,
+            "maxRetries": 1,
+        });
+
+        string outcome = "returned";
+        try {
+            c.chat([{"role": "user", "content": "Hi"}], {"model": "m"});
+        } catch (llm.LlmError e) {
+            outcome = "LlmError";
+        } catch (IOError e) {
+            outcome = "IOError";
+        }
+
+        this.assertEquals("IOError", outcome);
+    }
+
+    @test
+    func aNegativeMaxRetriesIsRejected(): void {
+        string message = "";
+        try {
+            llm.client({"provider": "openai", "apiKey": "k", "maxRetries": -1});
+        } catch (Error e) {
+            message = e.message;
+        }
+
+        this.assertEquals("llm: maxRetries must be 0 or more, got -1", message);
+    }
+}

@@ -1,0 +1,562 @@
+/**
+ * @title llm tools, conversations and the fake client
+ * @summary llm.tools derives JSON Schema tool definitions from function signatures and doc comments; llm.conversation runs the model and its tools with validation, error results, stop conditions and usage totals; llm.fake scripts replies and records requests.
+ */
+import test;
+import llm;
+from llm_agent_tools_donor import fileTicket, FrontDesk;
+
+enum Mode: string {
+    Fast = "fast",
+    Slow = "slow"
+}
+
+enum Level {
+    Low,
+    High
+}
+
+enum Shape {
+    Circle(float),
+    Dot
+}
+
+class Point {
+    int x = 0;
+}
+
+/**
+ * Read a file from the repository.
+ * Lines are 1-based.
+ * @param path Repository-relative path.
+ * @param startLine First line to read.
+ */
+func readFile(string path, int startLine = 1, ?int endLine = null, list<string> tags = [], dict<string, int> limits = {}, Mode mode = Mode.Fast, Level level = Level.Low, decimal ratio = 1.0, float weight = 0.5f, bool verbose = false): string {
+    return "${path}:${startLine}:${endLine}:${tags}:${limits}:${mode}:${level}:${ratio}:${weight}:${verbose}";
+}
+
+@llm.tool("submit_answer", "Submit the final answer.")
+func submit(string answer): string {
+    return "accepted";
+}
+
+@llm.tool(name: "add_numbers")
+func add(int a, int b): int {
+    return a + b;
+}
+
+func failing(string reason): string {
+    throw RuntimeError("cannot do it: ${reason}");
+}
+
+func structured(int n): dict<string, any> {
+    return {"n": n, "even": n % 2 == 0};
+}
+
+func nothing(): ?string {
+    return null;
+}
+
+func withClass(Point p): string {
+    return "";
+}
+
+func withUnion(int | string v): string {
+    return "";
+}
+
+func withAny(any v): string {
+    return "";
+}
+
+func withVariadic(string ... parts): string {
+    return "";
+}
+
+func withPayloadEnum(Shape s): string {
+    return "";
+}
+
+func withIntKeys(dict<int, string> m): string {
+    return "";
+}
+
+func raised(callable call): string {
+    try {
+        call();
+        return "no error";
+    } catch (Error e) {
+        return e.message;
+    }
+}
+
+func tool(list<dict<string, any>> tools, string name): dict<string, any> {
+    for (t in tools) {
+        if (t["name"] == name) {
+            return t;
+        }
+    }
+    return {};
+}
+
+class ToolsTest extends test.Test {
+    @test
+    func schemaComesFromTheSignatureAndDocComment(): void {
+        let t = llm.tools([readFile])[0];
+
+        this.assertEquals("readFile", t["name"]);
+        this.assertEquals("Read a file from the repository.\nLines are 1-based.", t["description"]);
+        this.assertEquals(
+            {
+                "type": "object",
+                "properties": {
+                    "path": {"type": "string", "description": "Repository-relative path."},
+                    "startLine": {"type": "integer", "description": "First line to read."},
+                    "endLine": {"type": ["integer", "null"]},
+                    "tags": {"type": "array", "items": {"type": "string"}},
+                    "limits": {"type": "object", "additionalProperties": {"type": "integer"}},
+                    "mode": {"type": "string", "enum": ["fast", "slow"]},
+                    "level": {"type": "string", "enum": ["Low", "High"]},
+                    "ratio": {"type": "number"},
+                    "weight": {"type": "number"},
+                    "verbose": {"type": "boolean"},
+                },
+                "required": ["path"],
+                "additionalProperties": false,
+            },
+            t["parameters"]
+        );
+        this.assertTrue(t["function"] == readFile);
+    }
+
+    @test
+    func decoratorSetsNameAndDescription(): void {
+        let tools = llm.tools([submit, add]);
+
+        this.assertEquals("submit_answer", tools[0]["name"]);
+        this.assertEquals("Submit the final answer.", tools[0]["description"]);
+        this.assertEquals("add_numbers", tools[1]["name"]);
+        this.assertEquals("", tools[1]["description"]);
+        this.assertEquals(["a", "b"], tools[1]["parameters"]["required"]);
+    }
+
+    @test
+    func importedFunctionsAndInheritedMethodsBecomeTools(): void {
+        let tools = llm.tools([fileTicket, FrontDesk().lookup]);
+
+        this.assertEquals("fileTicket", tools[0]["name"]);
+        this.assertEquals("File a ticket.", tools[0]["description"]);
+        this.assertEquals(
+            {"type": "integer", "enum": [1, 2]},
+            tools[0]["parameters"]["properties"]["priority"]
+        );
+        this.assertEquals("lookup_ticket", tools[1]["name"]);
+        this.assertEquals("Look up a ticket.", tools[1]["description"]);
+    }
+
+    @test
+    func toolDictsPassThroughUnchanged(): void {
+        dict<string, any> search = {"type": "web_search_20260318", "name": "web_search"};
+        dict<string, any> manual = {
+            "name": "ping",
+            "description": "Ping.",
+            "parameters": {"type": "object"},
+        };
+
+        let tools = llm.tools([search, manual, add]);
+
+        this.assertEquals(search, tools[0]);
+        this.assertEquals(manual, tools[1]);
+        this.assertEquals("add_numbers", tools[2]["name"]);
+    }
+
+    @test
+    func unsupportedSignaturesThrow(): void {
+        this.assertEquals(
+            "llm.tools: withClass parameter p has class type Point; tool parameters take string, int, decimal, float, bool, lists, dicts and enums",
+            raised(func(): any { return llm.tools([withClass]); })
+        );
+        this.assertEquals(
+            "llm.tools: withUnion parameter v has union type int | string; tool parameters need a single type",
+            raised(func(): any { return llm.tools([withUnion]); })
+        );
+        this.assertEquals(
+            "llm.tools: withAny parameter v has type any; give it a concrete type",
+            raised(func(): any { return llm.tools([withAny]); })
+        );
+        this.assertEquals(
+            "llm.tools: withVariadic parameter parts is variadic; tool parameters must be named",
+            raised(func(): any { return llm.tools([withVariadic]); })
+        );
+        this.assertEquals(
+            "llm.tools: withPayloadEnum parameter s is an enum with data-carrying case Circle",
+            raised(func(): any { return llm.tools([withPayloadEnum]); })
+        );
+        this.assertEquals(
+            "llm.tools: withIntKeys parameter m has type dict<int, string>; tool dicts need string keys",
+            raised(func(): any { return llm.tools([withIntKeys]); })
+        );
+        this.assertEquals(
+            "llm.tools: an anonymous function has no tool name; pass a declared function",
+            raised(func(): any { return llm.tools([func(int x): int { return x; }]); })
+        );
+    }
+}
+
+class ConversationTest extends test.Test {
+    @test
+    func runsRequestedToolsUntilTheModelAnswers(): void {
+        let fake = llm.fake([
+            llm.toolTurn(
+                "readFile",
+                {
+                    "path": "a.gb",
+                    "startLine": 3,
+                    "tags": ["x"],
+                    "limits": {"max": 2},
+                    "mode": "slow",
+                    "level": "High",
+                    "ratio": 2,
+                    "weight": 1.5,
+                    "verbose": true,
+                },
+                {"usage": {"inputTokens": 10, "outputTokens": 2, "totalTokens": 12}}
+            ),
+            llm.textTurn("It reads fine.", {
+                "usage": {"inputTokens": 20, "outputTokens": 4, "totalTokens": 24},
+            }),
+        ]);
+        let convo = llm.conversation(fake, {
+            "model": "m",
+            "system": "Be brief.",
+            "tools": llm.tools([readFile]),
+        });
+
+        let r = convo.run("Check a.gb");
+
+        this.assertEquals("It reads fine.", r["content"]);
+        this.assertEquals("end_turn", r["stopReason"]);
+        this.assertEquals(2, r["turns"]);
+        this.assertEquals(30, r["usage"]["inputTokens"]);
+        this.assertEquals(36, r["usage"]["totalTokens"]);
+        let messages = r["messages"] as list<any>;
+        this.assertEquals(4, messages.length());
+        this.assertEquals({"role": "user", "content": "Check a.gb"}, messages[0]);
+        this.assertEquals("call_1", messages[1]["toolCalls"][0]["id"]);
+        this.assertEquals(
+            {
+                "role": "tool",
+                "toolCallId": "call_1",
+                "content": "a.gb:3:null:[\"x\"]:{\"max\": 2}:Mode.Slow:Level.High:2.0:1.5:true",
+            },
+            messages[2]
+        );
+        this.assertEquals("Be brief.", fake.requests[0]["opts"]["system"]);
+        this.assertEquals(1, fake.requests[0]["messages"].length());
+        this.assertEquals(3, fake.requests[1]["messages"].length());
+    }
+
+    @test
+    func badCallsBecomeErrorResultsAndTheLoopContinues(): void {
+        let fake = llm.fake([
+            llm.toolTurn([
+                {"name": "readFile", "arguments": {"startLine": 2}},
+                {"name": "readFile", "arguments": {"path": "a", "startLine": "two"}},
+                {"name": "readFile", "arguments": {"path": "a", "mode": "medium"}},
+                {"name": "readFile", "arguments": {"path": "a", "colour": "red"}},
+                {"name": "readFile", "arguments": {"path": "a", "tags": ["ok", 3]}},
+                {"name": "lookup", "arguments": {}},
+                {"name": "failing", "arguments": {"reason": "disk full"}},
+                {"name": "ping", "arguments": {}},
+            ]),
+            llm.textTurn("Sorry."),
+        ]);
+        let tools = llm.tools([
+            readFile,
+            failing,
+            {"name": "ping", "parameters": {"type": "object"}},
+        ]);
+        let convo = llm.conversation(fake, {"model": "m", "tools": tools});
+
+        let r = convo.run("Go");
+
+        list<any> results = [];
+        for (m in r["messages"] as list<any>) {
+            if (m["role"] == "tool") {
+                this.assertTrue(m["isError"] as bool);
+                results.push(m["content"]);
+            }
+        }
+        this.assertEquals(
+            [
+                "invalid arguments for readFile: path is required",
+                "invalid arguments for readFile: startLine must be integer, got string",
+                "invalid arguments for readFile: mode must be one of [\"fast\",\"slow\"]",
+                "invalid arguments for readFile: colour is not a parameter",
+                "invalid arguments for readFile: tags[1] must be string, got integer",
+                "unknown tool lookup",
+                "cannot do it: disk full",
+                "tool ping has no function to run",
+            ],
+            results
+        );
+        this.assertEquals("Sorry.", r["content"]);
+    }
+
+    @test
+    func resultsAreRenderedAsText(): void {
+        let fake = llm.fake([
+            llm.toolTurn([
+                {"name": "structured", "arguments": {"n": 4}},
+                {"name": "nothing", "arguments": {}},
+                {"name": "add_numbers", "arguments": {"a": 2, "b": 3.0}},
+            ]),
+            llm.textTurn("Done."),
+        ]);
+        let convo = llm.conversation(fake, {"tools": llm.tools([structured, nothing, add])});
+
+        let messages = convo.run("Go")["messages"] as list<any>;
+
+        this.assertEquals("{\"n\":4,\"even\":true}", messages[2]["content"]);
+        this.assertEquals("", messages[3]["content"]);
+        this.assertEquals("5", messages[4]["content"]);
+        this.assertFalse((messages[2] as dict<string, any>).contains("isError"));
+    }
+
+    @test
+    func stopWhenEndsTheRunAfterThatCallRuns(): void {
+        let fake = llm.fake([
+            llm.toolTurn("submit_answer", {"answer": "42"}),
+            llm.textTurn("never sent"),
+        ]);
+        let convo = llm.conversation(fake, {"tools": llm.tools([submit])});
+
+        let r = convo.run("Answer", {
+            "stopWhen": func(dict<string, any> call): bool { return call["name"] == "submit_answer"; },
+        });
+
+        this.assertEquals("stop_when", r["stopReason"]);
+        this.assertEquals({"answer": "42"}, r["stoppedBy"]["arguments"]);
+        this.assertEquals("accepted", (r["messages"] as list<any>)[2]["content"]);
+        this.assertEquals(1, fake.remaining());
+    }
+
+    @test
+    func maxTurnsLimitsModelCalls(): void {
+        let fake = llm.fake([
+            llm.toolTurn("add_numbers", {"a": 1, "b": 1}),
+            llm.toolTurn("add_numbers", {"a": 1, "b": 2}),
+            llm.textTurn("never sent"),
+        ]);
+        let convo = llm.conversation(fake, {"tools": llm.tools([add])});
+
+        let r = convo.run("Add", {"maxTurns": 2});
+
+        this.assertEquals("max_turns", r["stopReason"]);
+        this.assertEquals(2, r["turns"]);
+        this.assertEquals("tool", (r["messages"] as list<any>)[4]["role"]);
+        this.assertEquals(1, fake.remaining());
+    }
+
+    @test
+    func maxCostStopsOnceThePriceExceedsIt(): void {
+        dict<string, any> usage = {"inputTokens": 1000, "outputTokens": 100, "totalTokens": 1100};
+        let fake = llm.fake([
+            llm.toolTurn("add_numbers", {"a": 1, "b": 1}, {"usage": usage}),
+            llm.toolTurn("add_numbers", {"a": 1, "b": 2}, {"usage": usage}),
+            llm.textTurn("never sent"),
+        ]);
+        let convo = llm.conversation(fake, {"tools": llm.tools([add])});
+        let price = func(dict<string, any> u): decimal {
+            return (u["inputTokens"] as int) * 0.001 + (u["outputTokens"] as int) * 0.01;
+        };
+
+        let r = convo.run("Add", {"price": price, "maxCost": 3});
+
+        this.assertEquals("max_cost", r["stopReason"]);
+        this.assertEquals(2, r["turns"]);
+        this.assertEquals(4.000, r["cost"]);
+        this.assertEquals(
+            "llm.conversation: maxCost needs a price callable",
+            raised(func(): any { return convo.run("Again", {"maxCost": 1}); })
+        );
+    }
+
+    @test
+    func costCoversEveryTurnIncludingTheLast(): void {
+        let fake = llm.fake([
+            llm.toolTurn("add_numbers", {"a": 1, "b": 1}, {"usage": {"inputTokens": 100}}),
+            llm.textTurn("2", {"usage": {"inputTokens": 50}}),
+        ]);
+        let convo = llm.conversation(fake, {"tools": llm.tools([add])});
+
+        let r = convo.run("Add", {
+            "price": func(dict<string, any> u): decimal { return (u["inputTokens"] as int) * 0.01; },
+        });
+
+        this.assertEquals("end_turn", r["stopReason"]);
+        this.assertEquals(1.50, r["cost"]);
+    }
+
+    @test
+    func historyAndUsageCarryAcrossRuns(): void {
+        let fake = llm.fake([
+            llm.textTurn("First.", {"usage": {"totalTokens": 5}}),
+            llm.textTurn("Second.", {"usage": {"totalTokens": 7}}),
+        ]);
+        let convo = llm.conversation(fake, {"model": "m"});
+
+        convo.run("One");
+        let r = convo.run({"role": "user", "content": "Two"});
+
+        this.assertEquals(7, r["usage"]["totalTokens"]);
+        this.assertEquals(12, convo.usage["totalTokens"]);
+        this.assertEquals(4, convo.messages.length());
+        this.assertEquals(
+            [
+                {"role": "user", "content": "One"},
+                {"role": "assistant", "content": "First."},
+                {"role": "user", "content": "Two"},
+            ],
+            fake.requests[1]["messages"]
+        );
+    }
+
+    @test
+    func blocksAreSentBackAndPausedTurnsResumeWithTheContainer(): void {
+        let paused = llm.textTurn("", {
+            "stopReason": "pause_turn",
+            "blocks": [{"type": "server_tool_use", "id": "s1"}],
+        });
+        paused["container"] = "cntr_1";
+        let fake = llm.fake([paused, llm.textTurn("Found it.")]);
+        let convo = llm.conversation(fake, {"model": "m"});
+
+        let r = convo.run([{"role": "user", "content": "Search"}]);
+
+        this.assertEquals("Found it.", r["content"]);
+        this.assertEquals(2, r["turns"]);
+        this.assertEquals(
+            {"role": "assistant", "blocks": [{"type": "server_tool_use", "id": "s1"}]},
+            fake.requests[1]["messages"][1]
+        );
+        this.assertEquals("cntr_1", fake.requests[1]["opts"]["container"]);
+        this.assertFalse((fake.requests[0]["opts"] as dict<string, any>).contains("container"));
+    }
+
+    @test
+    func onEventReportsTurnsCallsResultsAndUsage(): void {
+        let fake = llm.fake([
+            llm.toolTurn("add_numbers", {"a": 1, "b": 1}, {"usage": {"totalTokens": 3}}),
+            llm.textTurn("2", {"usage": {"totalTokens": 4}}),
+        ]);
+        let convo = llm.conversation(fake, {"tools": llm.tools([add])});
+        list<string> seen = [];
+
+        convo.run("Add", {"onEvent": func(dict<string, any> e): void {
+            string extra = match (e["type"] as string) {
+                case "turn" => "${e["turn"]}";
+                case "usage" => "${e["usage"]["totalTokens"]}";
+                case "tool_call" => e["call"]["name"] as string;
+                default => e["content"] as string;
+            };
+            seen.push("${e["type"]}:${extra}");
+        }});
+
+        this.assertEquals(
+            ["turn:1", "usage:3", "tool_call:add_numbers", "tool_result:2", "turn:2", "usage:7"],
+            seen
+        );
+    }
+}
+
+class FakeClientTest extends test.Test {
+    @test
+    func recordsRequestsAndNumbersToolCalls(): void {
+        let fake = llm.fake([
+            llm.toolTurn([
+                {"name": "a", "arguments": {}},
+                {"name": "b", "arguments": {}, "id": "mine"},
+            ]),
+            llm.toolTurn("c", {"x": 1}),
+        ]);
+        list<dict<string, any>> messages = [{"role": "user", "content": "Hi"}];
+
+        let first = fake.chat(messages, {"model": "m"});
+        messages.push({"role": "user", "content": "Again"});
+        let second = fake.chat(messages, {"model": "m"});
+
+        this.assertEquals(["call_1", "mine"], [
+            first["toolCalls"][0]["id"],
+            first["toolCalls"][1]["id"],
+        ]);
+        this.assertEquals("call_2", second["toolCalls"][0]["id"]);
+        this.assertEquals("tool_use", second["stopReason"]);
+        this.assertEquals("fake", second["model"]);
+        this.assertEquals(1, fake.requests[0]["messages"].length());
+        this.assertEquals("chat", fake.requests[1]["method"]);
+        this.assertEquals(0, fake.remaining());
+    }
+
+    @test
+    func runningOutOrScriptedErrorsThrow(): void {
+        let fake = llm.fake([
+            llm.LlmError("overloaded", 529, "overloaded_error", true, 0, "req_1", "{}"),
+        ]);
+
+        string first = "";
+        try {
+            fake.chat([], {});
+        } catch (llm.LlmError e) {
+            first = "${e.status} ${e.errorType}";
+        }
+
+        this.assertEquals("529 overloaded_error", first);
+        this.assertEquals(
+            "llm.fake: no scripted turn left for request 2",
+            raised(func(): any { return fake.chat([], {}); })
+        );
+        this.assertEquals(
+            "llm.fake: embed is not scripted",
+            raised(func(): any { return fake.embed("x", {}); })
+        );
+    }
+
+    @test
+    func chatStreamDeliversTheScriptedText(): void {
+        let fake = llm.fake([llm.textTurn("Hello.", {"usage": {"outputTokens": 2}})]);
+        list<string> pieces = [];
+        list<string> events = [];
+
+        let r = fake.chatStream([], {"onEvent": func(dict<string, any> e): void {
+            events.push(e["type"] as string);
+        }}, func(string delta): void {
+            pieces.push(delta);
+        });
+
+        this.assertEquals(["Hello."], pieces);
+        this.assertEquals(["text", "usage"], events);
+        this.assertEquals(2, r["usage"]["outputTokens"]);
+        this.assertEquals("chatStream", fake.requests[0]["method"]);
+    }
+
+    @test
+    func emptyRepliesAreNotKeptInTheHistory(): void {
+        let fake = llm.fake([
+            llm.textTurn("", {"blocks": []}),
+            llm.textTurn("Hello again."),
+        ]);
+        let convo = llm.conversation(fake, {"model": "m"});
+
+        let first = convo.run("Hi");
+        let second = convo.run("Still there?");
+
+        this.assertEquals(["", "end_turn"], [first["content"], first["stopReason"]]);
+        this.assertEquals("Hello again.", second["content"]);
+        this.assertEquals(
+            [{"role": "user", "content": "Hi"}, {"role": "user", "content": "Still there?"}],
+            fake.requests[1]["messages"]
+        );
+        this.assertEquals(3, convo.messages.length());
+    }
+}

@@ -1,0 +1,544 @@
+/**
+ * @title llm Gemini provider
+ * @summary The gemini provider maps the portable options to generateContent, keeps thought signatures in blocks, streams over SSE, embeds, lists models with their limits, and reports Google errors as LlmError.
+ */
+import test;
+import http;
+import io;
+import json;
+import path;
+import sys;
+import llm;
+
+const string MODEL = "gemini-3-pro";
+
+/** Replies per path in order (repeating the last) and logs each request. */
+func serve(dict<string, list<any>> routes): dict<string, any> {
+    let dir = io.tempDir("llmgemini_");
+    let server = http.listen("127.0.0.1:0", func(dict<string, any> req): dict<string, any> {
+        string logFile = path.join(dir, "log");
+        string p = req["path"] as string;
+        int seen = 0;
+        if (io.exists(logFile)) {
+            for (line in io.readText(logFile).split("\n")) {
+                if (!(line as string).isEmpty() && (json.parse(line as string) as dict<string, any>)["path"] == p) {
+                    seen += 1;
+                }
+            }
+        }
+        let headers = req["headers"] as dict<string, any>;
+        io.appendText(logFile, json.stringify({
+            "path": p,
+            "query": req["query"],
+            "key": headers["X-Goog-Api-Key"] ?? "",
+            "body": req["body"],
+        }) + "\n");
+        let replies = routes[p] ?? [{"status": 404, "body": "no route " + p}];
+        let reply = replies[seen < replies.length() ? seen : replies.length() - 1] as dict<string, any>;
+        return {
+            "status": reply["status"] ?? 200,
+            "headers": {"Content-Type": reply["type"] ?? "application/json"},
+            "body": reply["body"],
+        };
+    });
+    let port = (http.serverAddr(server).split(":")[1] as string) as int;
+    sys.sleep(20);
+    return {"server": server, "dir": dir, "endpoint": "http://127.0.0.1:" + (port as string)};
+}
+
+func requests(dict<string, any> mock): list<dict<string, any>> {
+    list<dict<string, any>> out = [];
+    for (line in io.readText(path.join(mock["dir"] as string, "log")).split("\n")) {
+        if (!(line as string).isEmpty()) {
+            out.push(json.parse(line as string) as dict<string, any>);
+        }
+    }
+    return out;
+}
+
+func body(dict<string, any> entry): dict<string, any> {
+    return json.parse(entry["body"] as string) as dict<string, any>;
+}
+
+func stop(dict<string, any> mock): void {
+    http.shutdown(mock["server"]);
+    io.remove(mock["dir"] as string);
+}
+
+func client(dict<string, any> mock): llm.Client {
+    return llm.client({
+        "provider": "gemini",
+        "apiKey": "g-key",
+        "endpoint": mock["endpoint"],
+        "maxRetries": 0,
+    });
+}
+
+func generate(): string {
+    return "/v1beta/models/" + MODEL + ":generateContent";
+}
+
+func reply(list<any> parts, string finish, dict<string, any> usage): dict<string, any> {
+    return {
+        "body": json.stringify({
+            "candidates": [{"content": {"role": "model", "parts": parts}, "finishReason": finish}],
+            "usageMetadata": usage,
+            "modelVersion": MODEL + "-001",
+        }),
+    };
+}
+
+func raised(callable call): string {
+    try {
+        call();
+        return "no error";
+    } catch (Error e) {
+        return e.message;
+    }
+}
+
+func add(int a, int b): int {
+    return a + b;
+}
+
+const list<dict<string, any>> HI = [{"role": "user", "content": "Hi"}];
+
+class GeminiTest extends test.Test {
+    dict<string, ?string> saved = {};
+
+    func setUp(): void {
+        this.saved = {};
+        for (name in ["GEMINI_API_KEY", "GOOGLE_API_KEY"]) {
+            this.saved[name] = sys.getenv(name);
+            sys.unsetenv(name);
+        }
+    }
+
+    func tearDown(): void {
+        for (name, value in this.saved) {
+            if (value == null) {
+                sys.unsetenv(name);
+            } else {
+                sys.setenv(name, value as string);
+            }
+        }
+    }
+
+    @test
+    func portableOptionsBecomeGenerateContentFields(): void {
+        let mock = serve({
+            generate(): [
+                reply(
+                    [{"text": "Planning.", "thought": true}, {"text": "Hello "}, {"text": "there."}],
+                    "STOP",
+                    {
+                        "promptTokenCount": 10,
+                        "cachedContentTokenCount": 4,
+                        "candidatesTokenCount": 5,
+                        "thoughtsTokenCount": 3,
+                    }
+                ),
+            ],
+        });
+        let tools = [
+            {
+                "name": "lookup",
+                "description": "Find a record",
+                "parameters": {"type": "object", "properties": {"id": {"type": "string"}}},
+            },
+        ];
+
+        let r = client(mock).chat(
+            [{"role": "system", "content": "Be brief."}, {"role": "user", "content": "Hi"}],
+            {
+                "model": MODEL,
+                "system": "Answer in English.",
+                "tools": tools,
+                "toolChoice": "lookup",
+                "maxTokens": 200,
+                "stop": ["END"],
+                "responseFormat": {"type": "object"},
+                "effort": "high",
+                "thinking": "adaptive",
+                "extra": {"safetySettings": []},
+            }
+        );
+
+        let sent = requests(mock);
+        stop(mock);
+        this.assertEquals(generate(), sent[0]["path"]);
+        this.assertEquals("g-key", sent[0]["key"]);
+        let b = body(sent[0]);
+        this.assertEquals(
+            {"parts": [{"text": "Answer in English."}, {"text": "Be brief."}]},
+            b["systemInstruction"]
+        );
+        this.assertEquals([{"role": "user", "parts": [{"text": "Hi"}]}], b["contents"]);
+        this.assertEquals(
+            [
+                {
+                    "functionDeclarations": [
+                        {
+                            "name": "lookup",
+                            "description": "Find a record",
+                            "parametersJsonSchema": tools[0]["parameters"],
+                        },
+                    ],
+                },
+            ],
+            b["tools"]
+        );
+        this.assertEquals(
+            {"functionCallingConfig": {"mode": "ANY", "allowedFunctionNames": ["lookup"]}},
+            b["toolConfig"]
+        );
+        this.assertEquals(
+            {
+                "maxOutputTokens": 200,
+                "stopSequences": ["END"],
+                "responseMimeType": "application/json",
+                "responseJsonSchema": {"type": "object"},
+                "thinkingConfig": {"thinkingLevel": "HIGH", "includeThoughts": true},
+            },
+            b["generationConfig"]
+        );
+        this.assertEquals([], b["safetySettings"]);
+        this.assertEquals("Hello there.", r["content"]);
+        this.assertEquals("STOP", r["stopReason"]);
+        this.assertEquals(MODEL + "-001", r["model"]);
+        let usage = r["usage"] as dict<string, any>;
+        this.assertEquals([6, 8, 4, 3, 18], [
+            usage["inputTokens"],
+            usage["outputTokens"],
+            usage["cacheReadTokens"],
+            usage["reasoningTokens"],
+            usage["totalTokens"],
+        ]);
+        this.assertEquals(3, (r["blocks"] as list<any>).length());
+    }
+
+    @test
+    func toolCallsKeepThoughtSignaturesAcrossTurns(): void {
+        let call = {
+            "functionCall": {"name": "getWeather", "args": {"city": "Leeds"}},
+            "thoughtSignature": "sig-1",
+        };
+        let mock = serve({
+            generate(): [
+                reply([call], "STOP", {"promptTokenCount": 5}),
+                reply([{"text": "Rainy."}], "STOP", {"promptTokenCount": 9}),
+            ],
+        });
+        let c = client(mock);
+
+        let first = c.chat([{"role": "user", "content": "Weather in Leeds?"}], {"model": MODEL});
+        let calls = first["toolCalls"] as list<any>;
+        let id = (calls[0] as dict<string, any>)["id"] as string;
+        c.chat(
+            [
+                {"role": "user", "content": "Weather in Leeds?"},
+                {"role": "assistant", "content": first["content"], "blocks": first["blocks"]},
+                {"role": "tool", "toolCallId": id, "content": "rain"},
+            ],
+            {"model": MODEL}
+        );
+
+        let sent = requests(mock);
+        stop(mock);
+        this.assertEquals(
+            {"id": "gemini_call_0", "name": "getWeather", "arguments": {"city": "Leeds"}},
+            calls[0]
+        );
+        this.assertEquals(
+            [
+                {"role": "user", "parts": [{"text": "Weather in Leeds?"}]},
+                {"role": "model", "parts": [call]},
+                {
+                    "role": "user",
+                    "parts": [
+                        {
+                            "functionResponse": {
+                                "name": "getWeather",
+                                "response": {"content": "rain"},
+                            },
+                        },
+                    ],
+                },
+            ],
+            body(sent[1])["contents"]
+        );
+    }
+
+    @test
+    func legacyToolCallMessagesKeepGeminiIdsAndMarkErrors(): void {
+        let mock = serve({generate(): [reply([{"text": "Sorry."}], "STOP", {})]});
+
+        client(mock).chat(
+            [
+                {"role": "user", "content": "Weather?"},
+                {
+                    "role": "assistant",
+                    "content": "",
+                    "toolCalls": [{"id": "fc-9", "name": "getWeather", "arguments": {}}],
+                },
+                {"role": "tool", "toolCallId": "fc-9", "content": "service down", "isError": true},
+            ],
+            {"model": MODEL}
+        );
+
+        let contents = body(requests(mock)[0])["contents"] as list<any>;
+        stop(mock);
+        this.assertEquals(
+            {
+                "role": "model",
+                "parts": [{"functionCall": {"name": "getWeather", "args": {}, "id": "fc-9"}}],
+            },
+            contents[1]
+        );
+        this.assertEquals(
+            {
+                "role": "user",
+                "parts": [
+                    {
+                        "functionResponse": {
+                            "name": "getWeather",
+                            "id": "fc-9",
+                            "response": {"error": "service down"},
+                        },
+                    },
+                ],
+            },
+            contents[2]
+        );
+    }
+
+    @test
+    func conversationsRunGeminiToolCalls(): void {
+        let mock = serve({
+            generate(): [
+                reply(
+                    [
+                        {
+                            "functionCall": {"name": "add", "args": {"a": 2, "b": 3}},
+                            "thoughtSignature": "s",
+                        },
+                    ],
+                    "STOP",
+                    {"promptTokenCount": 4}
+                ),
+                reply([{"text": "5"}], "STOP", {"promptTokenCount": 6}),
+            ],
+        });
+        let result = llm.conversation(client(mock), {"model": MODEL, "tools": llm.tools([add])}).run(
+            "2 + 3?"
+        );
+
+        let contents = body(requests(mock)[1])["contents"] as list<any>;
+        stop(mock);
+        this.assertEquals("5", result["content"]);
+        this.assertEquals(
+            {"functionResponse": {"name": "add", "response": {"content": "5"}}},
+            (contents[2] as dict<string, any>)["parts"][0]
+        );
+    }
+
+    @test
+    func streamsTextThoughtsAndToolCallsOverSse(): void {
+        string events = "data: {\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"Hmm.\",\"thought\":true}]}}]}\n\n"
+            + "data: {\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"Hel\"}]}}]}\n\n"
+            + "data: {\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"lo\"},{\"functionCall\":{\"name\":\"note\",\"args\":{\"x\":1}}}]},\"finishReason\":\"STOP\"}],\"usageMetadata\":{\"promptTokenCount\":3,\"candidatesTokenCount\":2},\"modelVersion\":\"gemini-3-pro-001\"}\n\n";
+        let mock = serve({
+            "/v1beta/models/" + MODEL + ":streamGenerateContent": [
+                {"type": "text/event-stream", "body": events},
+            ],
+        });
+        list<string> chunks = [];
+        list<string> kinds = [];
+
+        let r = client(mock).chatStream(
+            HI,
+            {
+                "model": MODEL,
+                "onEvent": func(dict<string, any> e): void {
+                    kinds.push(e["type"] as string);
+                },
+            },
+            func(string text): void {
+                chunks.push(text);
+            }
+        );
+
+        let sent = requests(mock);
+        stop(mock);
+        this.assertEquals("alt=sse", sent[0]["query"]);
+        this.assertEquals(["Hel", "lo"], chunks);
+        this.assertEquals(
+            ["thinking", "text", "text", "block_start", "tool_input", "block_stop", "usage"],
+            kinds
+        );
+        this.assertEquals("Hello", r["content"]);
+        this.assertEquals(
+            [{"id": "gemini_call_0", "name": "note", "arguments": {"x": 1}}],
+            r["toolCalls"]
+        );
+        this.assertEquals(5, (r["usage"] as dict<string, any>)["totalTokens"]);
+        this.assertEquals(4, (r["blocks"] as list<any>).length());
+    }
+
+    @test
+    func embedsOneOrManyTexts(): void {
+        let mock = serve({
+            "/v1beta/models/text-embedding-005:embedContent": [
+                {"body": "{\"embedding\":{\"values\":[0.1,0.2]}}"},
+            ],
+            "/v1beta/models/text-embedding-005:batchEmbedContents": [
+                {"body": "{\"embeddings\":[{\"values\":[1]},{\"values\":[2]}]}"},
+            ],
+        });
+        let c = client(mock);
+
+        let one = c.embed("hello", {
+            "model": "models/text-embedding-005",
+            "taskType": "RETRIEVAL_QUERY",
+            "dimensions": 2,
+        });
+        let many = c.embedBatch(["a", "b"], {"model": "text-embedding-005"});
+
+        let sent = requests(mock);
+        stop(mock);
+        this.assertEquals([0.1, 0.2], one["vector"]);
+        this.assertEquals(
+            {
+                "content": {"parts": [{"text": "hello"}]},
+                "embedContentConfig": {"taskType": "RETRIEVAL_QUERY", "outputDimensionality": 2},
+            },
+            body(sent[0])
+        );
+        this.assertEquals([[1], [2]], many["vectors"]);
+        this.assertEquals(
+            [
+                {"model": "models/text-embedding-005", "content": {"parts": [{"text": "a"}]}},
+                {"model": "models/text-embedding-005", "content": {"parts": [{"text": "b"}]}},
+            ],
+            body(sent[1])["requests"]
+        );
+    }
+
+    @test
+    func modelsFollowPagesAndReportLimits(): void {
+        let mock = serve({
+            "/v1beta/models": [
+                {
+                    "body": "{\"models\":[{\"name\":\"models/gemini-3-pro\",\"displayName\":\"Gemini 3 Pro\",\"inputTokenLimit\":1048576,\"outputTokenLimit\":65536,\"supportedGenerationMethods\":[\"generateContent\"]}],\"nextPageToken\":\"p2\"}",
+                },
+                {
+                    "body": "{\"models\":[{\"name\":\"models/text-embedding-005\",\"supportedGenerationMethods\":[\"embedContent\"]}]}",
+                },
+            ],
+        });
+
+        let models = (client(mock) as any).models() as list<dict<string, any>>;
+
+        let sent = requests(mock);
+        stop(mock);
+        this.assertEquals("pageSize=1000", sent[0]["query"]);
+        this.assertEquals("pageSize=1000&pageToken=p2", sent[1]["query"]);
+        this.assertEquals(
+            {
+                "id": "gemini-3-pro",
+                "displayName": "Gemini 3 Pro",
+                "methods": ["generateContent"],
+                "contextWindow": 1048576,
+                "maxOutputTokens": 65536,
+            },
+            models[0]
+        );
+        this.assertEquals("text-embedding-005", models[1]["id"]);
+        this.assertFalse(models[1].contains("contextWindow"));
+    }
+
+    @test
+    func errorsAndUnsupportedOptionsAreReported(): void {
+        let mock = serve({
+            generate(): [
+                {
+                    "status": 429,
+                    "body": "{\"error\":{\"code\":429,\"message\":\"Quota exceeded\",\"status\":\"RESOURCE_EXHAUSTED\"}}",
+                },
+            ],
+        });
+        let c = client(mock);
+        string failure = "";
+        try {
+            c.chat(HI, {"model": MODEL});
+        } catch (llm.LlmError e) {
+            failure = "${e.status} ${e.errorType} ${e.retryable}";
+        }
+
+        stop(mock);
+        this.assertEquals("429 RESOURCE_EXHAUSTED true", failure);
+        this.assertEquals(
+            "llm.gemini.chat: option effort is not supported (Gemini's highest thinking level is \"xhigh\")",
+            raised(func(): any { return c.chat(HI, {"model": MODEL, "effort": "max"}); })
+        );
+        this.assertTrue(
+            raised(func(): any { return c.chat(HI, {"model": MODEL, "cache": false}); }).startsWith(
+                "llm.gemini.chat: option cache is not supported"
+            )
+        );
+        this.assertEquals(
+            "llm.gemini.chat: opts.model is required",
+            raised(func(): any { return c.chat(HI, {}); })
+        );
+        this.assertTrue(
+            raised(func(): any { return c.generateImage("a cat", {}); }).startsWith(
+                "llm.gemini.generateImage: not supported"
+            )
+        );
+        this.assertEquals(
+            "llm.gemini: opts.apiKey, GEMINI_API_KEY or GOOGLE_API_KEY is required",
+            raised(func(): any { return llm.client({"provider": "gemini"}); })
+        );
+    }
+
+    @test
+    func theKeyComesFromTheEnvironment(): void {
+        let mock = serve({generate(): [reply([{"text": "ok"}], "STOP", {})]});
+        sys.setenv("GOOGLE_API_KEY", "google-key");
+
+        llm.client({"provider": "gemini", "endpoint": mock["endpoint"]}).chat(HI, {"model": MODEL});
+        sys.setenv("GEMINI_API_KEY", "gemini-key");
+        llm.client({"provider": "gemini", "endpoint": mock["endpoint"]}).chat(HI, {"model": MODEL});
+
+        let sent = requests(mock);
+        stop(mock);
+        this.assertEquals(["google-key", "gemini-key"], [sent[0]["key"], sent[1]["key"]]);
+    }
+
+    @test
+    func candidatesWithoutPartsGiveEmptyContent(): void {
+        let mock = serve({
+            generate(): [
+                {
+                    "body": "{\"candidates\":[{\"content\":{\"role\":\"model\"},\"finishReason\":\"MAX_TOKENS\"}]}",
+                },
+                {"body": "{\"candidates\":[{\"finishReason\":\"SAFETY\"}]}"},
+                {"body": "{\"promptFeedback\":{\"blockReason\":\"PROHIBITED_CONTENT\"}}"},
+            ],
+        });
+        let c = client(mock);
+
+        let truncated = c.chat(HI, {"model": MODEL});
+        let blocked = c.chat(HI, {"model": MODEL});
+        let refused = c.chat(HI, {"model": MODEL});
+
+        stop(mock);
+        this.assertEquals(["", "MAX_TOKENS", []], [
+            truncated["content"],
+            truncated["stopReason"],
+            truncated["blocks"],
+        ]);
+        this.assertEquals(["", "SAFETY"], [blocked["content"], blocked["stopReason"]]);
+        this.assertEquals(["", "PROHIBITED_CONTENT"], [refused["content"], refused["stopReason"]]);
+    }
+}

@@ -909,6 +909,8 @@ var stdlibCatalog = map[string]*lazyDoc[ModuleDoc]{
 			},
 			"StreamResponse": {
 				"read":         Fn([]string{}, "?string", "Returns the next line of the response body, or null at end of stream."),
+				"nextEvent":    Fn([]string{}, "?dict<string, string>", "Reads the next server-sent event as {event, data, id}, or null at end of stream. event defaults to \"message\"; data lines are joined with newlines."),
+				"nextAwsEvent": Fn([]string{}, "?dict<string, any>", "Reads the next AWS event-stream message as {headers, payload}, payload as bytes, verifying its checksums; null at end of stream."),
 				"status":       Fn([]string{}, "int", "The HTTP status code of the response."),
 				"headers":      Fn([]string{}, "dict<string, any>", "The response headers; repeated Set-Cookie headers are a list<string>."),
 				"headerValues": Fn([]string{"string name"}, "list<string>", "Returns every value of the named header, in order."),
@@ -1097,7 +1099,19 @@ var stdlibCatalog = map[string]*lazyDoc[ModuleDoc]{
 	}),
 	"llm": module(func() ModuleDoc {
 		return ModuleDoc{Functions: map[string]FunctionDoc{
-			"client": Fn([]string{"dict<string, any> opts"}, "Client", "Build a provider-agnostic LLM client. opts.provider picks the backend (\"openai\" / \"anthropic\" / \"bedrock\"); remaining keys are validated by the chosen provider."),
+			"client":       Fn([]string{"dict<string, any> opts"}, "Client", "Build a provider-agnostic LLM client. opts.provider picks the backend (\"openai\" / \"anthropic\" / \"bedrock\" / \"azure\" / \"gemini\" / \"vertex\"); remaining keys are validated by the chosen provider."),
+			"tools":        Fn([]string{"list<any> entries"}, "list<dict<string, any>>", "Tool definitions for opts.tools: a function becomes {name, description, parameters, function} with a JSON Schema derived from its signature and doc comment (@llm.tool(name, description) overrides); a tool dict passes unchanged (1.51.0)."),
+			"conversation": Fn([]string{"Client client", "dict<string, any> opts = {}"}, "Conversation", "A conversation whose run() calls the model and its tools until done; opts are chat options such as model, system and tools (1.51.0)."),
+			"fake":         Fn([]string{"list<any> turns"}, "FakeClient", "A test Client that replies with scripted turns (textTurn, toolTurn or an error to throw) and records every request (1.51.0)."),
+			"textTurn":     Fn([]string{"string text", "dict<string, any> opts = {}"}, "dict<string, any>", "A scripted text reply; opts may set stopReason, usage, model and blocks (1.51.0)."),
+			"toolTurn":     Fn([]string{"string name", "dict<string, any> arguments", "dict<string, any> opts = {}"}, "dict<string, any>", "A scripted reply calling one tool, or several given as a list of {name, arguments} (1.51.0).").Or("list<dict<string, any>> calls", "dict<string, any> opts = {}"),
+		}, Classes: map[string]string{
+			"LlmError":     "HTTP error response from a provider: status, errorType, retryable, retryAfterMs, requestId, body.",
+			"Conversation": "A conversation that runs tools; history and usage carry across run() calls.",
+			"FakeClient":   "A scripted Client for tests; requests lists every call made.",
+		}, ClassMethods: map[string]map[string]FunctionDoc{
+			"Conversation": conversationMethods,
+			"FakeClient":   fakeClientMethods,
 		}}
 	}),
 	"log": module(func() ModuleDoc {
@@ -1347,6 +1361,7 @@ var stdlibCatalog = map[string]*lazyDoc[ModuleDoc]{
 			"decorators":       Fn([]string{"any target"}, "list<dict<string, any>>", "Returns decorator metadata."),
 			"parameters":       Fn([]string{"any function"}, "list<dict<string, any>>", "Returns parameter metadata."),
 			"returnType":       Fn([]string{"any function"}, "Type", "Returns function return type."),
+			"functionName":     Fn([]string{"any function"}, "?string", "Returns the declared name of a function or method, or null for an anonymous function (1.51.0)."),
 			"returnClass":      Fn([]string{"any function"}, "dict<string, any>", "Returns {class, elementClass} for the declared return type, resolved in the function's module."),
 			"resolveClass":     Fn([]string{"any scope", "string typeName"}, "?Type", "Resolves a class name as written in the module that declares scope (function, method, class or instance), or null."),
 			"parentType":       Fn([]string{"any class"}, "?string", "Returns the extends clause of a class or instance's class as written, type arguments included, or null."),
@@ -3462,6 +3477,25 @@ var stdlibCatalog = map[string]*lazyDoc[ModuleDoc]{
 			"yamlStream": Fn([]string{"any source", "any handler"}, "Task<int>", "Streams YAML values from a source through a handler asynchronously."),
 		}}
 	}),
+	"llm.agent": module(func() ModuleDoc {
+		return ModuleDoc{Functions: map[string]FunctionDoc{
+			"tools": Fn([]string{"list<any> entries"}, "list<dict<string, any>>", "Tool definitions from functions and tool dicts; see llm.tools."),
+		}, Classes: map[string]string{
+			"Conversation": "A conversation that runs tools; see llm.conversation.",
+		}, ClassMethods: map[string]map[string]FunctionDoc{
+			"Conversation": conversationMethods,
+		}}
+	}),
+	"llm.scripted": module(func() ModuleDoc {
+		return ModuleDoc{Functions: map[string]FunctionDoc{
+			"textTurn": Fn([]string{"string text", "dict<string, any> opts = {}"}, "dict<string, any>", "A scripted text reply; see llm.textTurn."),
+			"toolTurn": Fn([]string{"string name", "dict<string, any> arguments", "dict<string, any> opts = {}"}, "dict<string, any>", "A scripted tool-calling reply; see llm.toolTurn.").Or("list<dict<string, any>> calls", "dict<string, any> opts = {}"),
+		}, Classes: map[string]string{
+			"FakeClient": "A scripted Client for tests; see llm.fake.",
+		}, ClassMethods: map[string]map[string]FunctionDoc{
+			"FakeClient": fakeClientMethods,
+		}}
+	}),
 	"llm.anthropic": module(func() ModuleDoc {
 		return ModuleDoc{Functions: map[string]FunctionDoc{
 			"connect": Fn([]string{"dict<string, any> opts"}, "AnthropicClient", "Connects using the given options and returns a client."),
@@ -3469,12 +3503,22 @@ var stdlibCatalog = map[string]*lazyDoc[ModuleDoc]{
 			"AnthropicClient": "Client for the Anthropic LLM API.",
 		}, ClassMethods: map[string]map[string]FunctionDoc{
 			"AnthropicClient": {
+				"countTokens":   Fn([]string{"list<dict<string, any>> messages", "dict<string, any> opts"}, "int", "Returns the exact input token count for a chat request (count_tokens)."),
+				"submitBatch":   Fn([]string{"list<dict<string, any>> requests"}, "dict<string, any>", "Submits {id, messages, opts} requests as a Message Batch, each translated like chat; returns the batch status."),
+				"batchStatus":   Fn([]string{"string id"}, "dict<string, any>", "Returns a batch's {id, status, counts, createdAt, endedAt, expiresAt}."),
+				"cancelBatch":   Fn([]string{"string id"}, "dict<string, any>", "Cancels a batch and returns its status."),
+				"batchResults":  Fn([]string{"string id"}, "list<dict<string, any>>", "Returns an ended batch's results as [{id, status, result | error}], results in chat's shape."),
+				"uploadFile":    Fn([]string{"bytes data", "string filename", "string mimeType", "dict<string, any> opts = {}"}, "dict<string, any>", "Uploads a file for use in messages; opts.expiresInSeconds sets an expiry. Returns its metadata."),
+				"fileInfo":      Fn([]string{"string id"}, "dict<string, any>", "Returns a file's {id, filename, mimeType, sizeBytes, createdAt, expiresAt, downloadable}."),
+				"listFiles":     Fn([]string{}, "list<dict<string, any>>", "Lists every uploaded file's metadata, following pages."),
+				"deleteFile":    Fn([]string{"string id"}, "void", "Deletes a file."),
+				"downloadFile":  Fn([]string{"string id"}, "bytes", "Downloads a file the API created, such as code execution output."),
 				"analyzeImage":  Fn([]string{"bytes image", "string prompt", "dict<string, any> opts"}, "dict<string, any>", "Analyzes an image with a prompt and returns the response."),
 				"chat":          Fn([]string{"list<dict<string, any>> messages", "dict<string, any> opts"}, "dict<string, any>", "Runs a chat completion and returns the response."),
-				"chatStream":    Fn([]string{"list<dict<string, any>> messages", "dict<string, any> opts", "callable callback"}, "dict<string, any>", "Streams a chat completion, invoking callback with each content delta; returns the assembled result."),
+				"chatStream":    Fn([]string{"list<dict<string, any>> messages", "dict<string, any> opts", "callable callback"}, "dict<string, any>", "Streams a chat completion, invoking callback with each text delta and opts.onEvent with each typed event; returns the same result as chat."),
 				"embed":         Fn([]string{"string text", "dict<string, any> opts"}, "dict<string, any>", "Returns an embedding for the text."),
 				"generateImage": Fn([]string{"string prompt", "dict<string, any> opts"}, "dict<string, any>", "Generates an image from a prompt and returns the response."),
-				"post":          Fn([]string{"string path", "dict<string, any> payload"}, "dict<string, any>", "Sends a POST request and returns the response."),
+				"post":          Fn([]string{"string path", "dict<string, any> payload", "dict<string, any> callOpts = {}"}, "dict<string, any>", "Sends a POST request with retries and returns the parsed response. callOpts may set headers and timeoutMs."),
 				"models":        Fn([]string{}, "list<dict<string, any>>", "Lists the models available to the account."),
 				"embedBatch":    Fn([]string{"list<string> texts", "dict<string, any> opts"}, "dict<string, any>", "Throws; Anthropic has no embeddings API."),
 				"get":           Fn([]string{"string path"}, "dict<string, any>", "Sends a GET request and returns the response."),
@@ -3491,19 +3535,22 @@ var stdlibCatalog = map[string]*lazyDoc[ModuleDoc]{
 			"BedrockClient": {
 				"analyzeImage":           Fn([]string{"bytes image", "string prompt", "dict<string, any> opts"}, "dict<string, any>", "Analyzes an image with a prompt and returns the response."),
 				"chat":                   Fn([]string{"list<dict<string, any>> messages", "dict<string, any> opts"}, "dict<string, any>", "Runs a chat completion and returns the response."),
-				"chatStream":             Fn([]string{"list<dict<string, any>> messages", "dict<string, any> opts", "callable callback"}, "dict<string, any>", "Streams a chat completion, invoking callback with each content delta; returns the assembled result."),
+				"chatStream":             Fn([]string{"list<dict<string, any>> messages", "dict<string, any> opts", "callable callback"}, "dict<string, any>", "Streams a chat completion, invoking callback with each text delta and opts.onEvent with each typed event; returns the same result as chat."),
 				"embed":                  Fn([]string{"string text", "dict<string, any> opts"}, "dict<string, any>", "Returns an embedding for the text."),
 				"embedCohere":            Fn([]string{"string text", "string model", "dict<string, any> opts"}, "dict<string, any>", "Returns a Cohere embedding for the text."),
 				"embedTitan":             Fn([]string{"string text", "string model"}, "dict<string, any>", "Returns a Titan embedding for the text."),
 				"generateImage":          Fn([]string{"string prompt", "dict<string, any> opts"}, "dict<string, any>", "Generates an image from a prompt and returns the response."),
 				"generateImageStability": Fn([]string{"string prompt", "string model", "dict<string, any> opts"}, "dict<string, any>", "Generates an image with a Stability model."),
 				"generateImageTitan":     Fn([]string{"string prompt", "string model", "dict<string, any> opts"}, "dict<string, any>", "Generates an image with a Titan model."),
-				"invoke":                 Fn([]string{"string model", "dict<string, any> payload"}, "dict<string, any>", "Invokes the model and returns the response."),
-				"request":                Fn([]string{"string method", "string path", "string body"}, "dict<string, any>", "Sends a request and returns the response."),
-				"models":                 Fn([]string{}, "list<dict<string, any>>", "Lists the foundation models available in the region."),
+				"invoke":                 Fn([]string{"string model", "dict<string, any> payload", "dict<string, any> callOpts = {}"}, "dict<string, any>", "Invokes the model with retries and returns the response. callOpts may set headers (signed) and timeoutMs."),
+				"request":                Fn([]string{"string method", "string path", "string body", "dict<string, any> callOpts = {}"}, "dict<string, any>", "Sends a signed request with retries and returns the response. callOpts may set headers (signed) and timeoutMs."),
+				"models":                 Fn([]string{}, "list<dict<string, any>>", "Lists the foundation models available in the region (bare model ids)."),
 				"embedBatch":             Fn([]string{"list<string> texts", "dict<string, any> opts"}, "dict<string, any>", "Embeds several texts (one call per text); returns {vectors, model, usage}."),
-				"controlRequest":         Fn([]string{"string method", "string path"}, "dict<string, any>", "Sends a signed request to the bedrock control plane."),
-				"runMessages":            Fn([]string{"list<dict<string, any>> messages", "dict<string, any> opts"}, "dict<string, any>", "Runs a message exchange and returns the response."),
+				"controlRequest":         Fn([]string{"string method", "string path", "string query = \"\""}, "dict<string, any>", "Sends a signed request to the bedrock control plane."),
+				"runMessages":            Fn([]string{"list<dict<string, any>> messages", "dict<string, any> opts"}, "dict<string, any>", "Runs a chat through InvokeModel in the Anthropic Messages schema (Claude models)."),
+				"runConverse":            Fn([]string{"list<dict<string, any>> messages", "dict<string, any> opts"}, "dict<string, any>", "Runs a chat through the Converse API (any Bedrock chat model)."),
+				"countTokens":            Fn([]string{"list<dict<string, any>> messages", "dict<string, any> opts"}, "int", "Returns the exact input token count for a Claude chat request (Bedrock CountTokens)."),
+				"inferenceProfiles":      Fn([]string{}, "list<dict<string, any>>", "Lists inference profiles as {id, name, arn, type, status, models}; current models are called by profile id."),
 			},
 		}}
 	}),
@@ -3516,13 +3563,68 @@ var stdlibCatalog = map[string]*lazyDoc[ModuleDoc]{
 			"OpenaiClient": {
 				"analyzeImage":  Fn([]string{"bytes image", "string prompt", "dict<string, any> opts"}, "dict<string, any>", "Analyzes an image with a prompt and returns the response."),
 				"chat":          Fn([]string{"list<dict<string, any>> messages", "dict<string, any> opts"}, "dict<string, any>", "Runs a chat completion and returns the response."),
-				"chatStream":    Fn([]string{"list<dict<string, any>> messages", "dict<string, any> opts", "callable callback"}, "dict<string, any>", "Streams a chat completion, invoking callback with each content delta; returns the assembled result."),
+				"chatStream":    Fn([]string{"list<dict<string, any>> messages", "dict<string, any> opts", "callable callback"}, "dict<string, any>", "Streams a chat completion, invoking callback with each text delta and opts.onEvent with each typed event; returns the same result as chat."),
 				"embed":         Fn([]string{"string text", "dict<string, any> opts"}, "dict<string, any>", "Returns an embedding for the text."),
 				"generateImage": Fn([]string{"string prompt", "dict<string, any> opts"}, "dict<string, any>", "Generates an image from a prompt and returns the response."),
-				"post":          Fn([]string{"string path", "dict<string, any> payload"}, "dict<string, any>", "Sends a POST request and returns the response."),
+				"post":          Fn([]string{"string path", "dict<string, any> payload", "dict<string, any> callOpts = {}"}, "dict<string, any>", "Sends a POST request with retries and returns the parsed response. callOpts may set headers and timeoutMs."),
 				"models":        Fn([]string{}, "list<dict<string, any>>", "Lists the models available to the account."),
 				"embedBatch":    Fn([]string{"list<string> texts", "dict<string, any> opts"}, "dict<string, any>", "Embeds several texts in one call; returns {vectors, model, usage}."),
 				"get":           Fn([]string{"string path"}, "dict<string, any>", "Sends a GET request and returns the response."),
+			},
+		}}
+	}),
+	"llm.azure": module(func() ModuleDoc {
+		return ModuleDoc{Functions: map[string]FunctionDoc{
+			"connect": Fn([]string{"dict<string, any> opts"}, "AzureClient", "Connects to an Azure OpenAI resource (v1 API, or deployment paths with opts.apiVersion) and returns a client (1.51.0)."),
+		}, Classes: map[string]string{
+			"AzureClient": "Client for Azure OpenAI; the OpenaiClient surface with Azure URLs and api-key or Entra ID token auth.",
+		}, ClassMethods: map[string]map[string]FunctionDoc{
+			"AzureClient": {
+				"chat":          Fn([]string{"list<dict<string, any>> messages", "dict<string, any> opts"}, "dict<string, any>", "Runs a chat completion and returns the response."),
+				"chatStream":    Fn([]string{"list<dict<string, any>> messages", "dict<string, any> opts", "callable callback"}, "dict<string, any>", "Streams a chat completion, invoking callback with each text delta and opts.onEvent with typed events; returns the assembled result."),
+				"analyzeImage":  Fn([]string{"bytes image", "string prompt", "dict<string, any> opts"}, "dict<string, any>", "Analyzes an image with a prompt and returns the response."),
+				"embed":         Fn([]string{"string text", "dict<string, any> opts"}, "dict<string, any>", "Returns an embedding for the text; opts.model is the deployment name."),
+				"embedBatch":    Fn([]string{"list<string> texts", "dict<string, any> opts"}, "dict<string, any>", "Embeds several texts in one call; returns {vectors, model, usage}."),
+				"generateImage": Fn([]string{"string prompt", "dict<string, any> opts"}, "dict<string, any>", "Generates an image from a prompt and returns the response."),
+				"models":        Fn([]string{}, "list<dict<string, any>>", "Lists the models available to the resource."),
+				"post":          Fn([]string{"string path", "dict<string, any> payload", "dict<string, any> callOpts = {}"}, "dict<string, any>", "Sends a POST request with retries and returns the parsed response. callOpts may set headers and timeoutMs."),
+				"get":           Fn([]string{"string path"}, "dict<string, any>", "Sends a GET request and returns the response."),
+			},
+		}}
+	}),
+	"llm.gemini": module(func() ModuleDoc {
+		return ModuleDoc{Functions: map[string]FunctionDoc{
+			"connect": Fn([]string{"dict<string, any> opts"}, "GeminiClient", "Connects to the Gemini API with opts.apiKey, GEMINI_API_KEY or GOOGLE_API_KEY and returns a client (1.51.0)."),
+		}, Classes: map[string]string{
+			"GeminiClient": "Client for the Gemini API (generateContent, embeddings, models).",
+		}, ClassMethods: map[string]map[string]FunctionDoc{
+			"GeminiClient": {
+				"chat":          Fn([]string{"list<dict<string, any>> messages", "dict<string, any> opts"}, "dict<string, any>", "Runs a chat completion and returns the response."),
+				"chatStream":    Fn([]string{"list<dict<string, any>> messages", "dict<string, any> opts", "callable callback"}, "dict<string, any>", "Streams a chat completion, invoking callback with each text delta and opts.onEvent with typed events; returns the assembled result."),
+				"analyzeImage":  Fn([]string{"bytes image", "string prompt", "dict<string, any> opts"}, "dict<string, any>", "Analyzes an image with a prompt and returns the response."),
+				"embed":         Fn([]string{"string text", "dict<string, any> opts"}, "dict<string, any>", "Returns an embedding for the text; opts may set taskType and dimensions."),
+				"embedBatch":    Fn([]string{"list<string> texts", "dict<string, any> opts"}, "dict<string, any>", "Embeds several texts in one call; returns {vectors, model, usage}."),
+				"generateImage": Fn([]string{"string prompt", "dict<string, any> opts"}, "dict<string, any>", "Throws; image generation is not supported."),
+				"models":        Fn([]string{}, "list<dict<string, any>>", "Lists models with contextWindow and maxOutputTokens, following pages."),
+				"post":          Fn([]string{"string path", "dict<string, any> payload", "dict<string, any> callOpts = {}"}, "dict<string, any>", "Sends a POST request with retries and returns the parsed response. callOpts may set headers and timeoutMs."),
+				"get":           Fn([]string{"string path"}, "dict<string, any>", "Sends a GET request and returns the response."),
+			},
+		}}
+	}),
+	"llm.vertex": module(func() ModuleDoc {
+		return ModuleDoc{Functions: map[string]FunctionDoc{
+			"connect": Fn([]string{"dict<string, any> opts"}, "VertexClient", "Connects to Vertex AI with Application Default Credentials and returns a client (1.51.0)."),
+		}, Classes: map[string]string{
+			"VertexClient": "Client for Google Vertex AI: Claude models via rawPredict, other models via generateContent.",
+		}, ClassMethods: map[string]map[string]FunctionDoc{
+			"VertexClient": {
+				"chat":          Fn([]string{"list<dict<string, any>> messages", "dict<string, any> opts"}, "dict<string, any>", "Runs a chat completion and returns the response."),
+				"chatStream":    Fn([]string{"list<dict<string, any>> messages", "dict<string, any> opts", "callable callback"}, "dict<string, any>", "Streams a chat completion, invoking callback with each text delta and opts.onEvent with typed events; returns the assembled result."),
+				"analyzeImage":  Fn([]string{"bytes image", "string prompt", "dict<string, any> opts"}, "dict<string, any>", "Analyzes an image with a prompt and returns the response."),
+				"countTokens":   Fn([]string{"list<dict<string, any>> messages", "dict<string, any> opts"}, "int", "Returns the exact input token count for a Claude chat request."),
+				"embed":         Fn([]string{"string text", "dict<string, any> opts"}, "dict<string, any>", "Throws; use the gemini provider for embeddings."),
+				"generateImage": Fn([]string{"string prompt", "dict<string, any> opts"}, "dict<string, any>", "Throws; image generation is not supported."),
+				"post":          Fn([]string{"string url", "dict<string, any> payload", "dict<string, any> callOpts = {}"}, "dict<string, any>", "Sends an authenticated POST with retries and returns the parsed response. callOpts may set headers and timeoutMs."),
 			},
 		}}
 	}),
@@ -4387,4 +4489,17 @@ func nativeSignature(function string, params []string) argbinding.Signature {
 		}
 	}
 	return sig
+}
+
+var conversationMethods = map[string]FunctionDoc{
+	"run": Fn([]string{"any input", "dict<string, any> runOpts = {}"}, "dict<string, any>", "Sends input (a string, message or list of messages) and runs requested tools until the model stops; runOpts: maxTurns (default 20), stopWhen(call), onEvent(event), price(usage) and maxCost. Returns {content, stopReason, turns, usage, messages} plus stoppedBy and cost when set."),
+}
+
+var fakeClientMethods = map[string]FunctionDoc{
+	"chat":          Fn([]string{"list<dict<string, any>> messages", "dict<string, any> opts"}, "dict<string, any>", "Returns the next scripted turn and records the request."),
+	"chatStream":    Fn([]string{"list<dict<string, any>> messages", "dict<string, any> opts", "callable callback"}, "dict<string, any>", "Returns the next scripted turn, passing its text to callback and opts.onEvent."),
+	"embed":         Fn([]string{"string text", "dict<string, any> opts"}, "dict<string, any>", "Throws: not scripted."),
+	"analyzeImage":  Fn([]string{"bytes image", "string prompt", "dict<string, any> opts"}, "dict<string, any>", "Throws: not scripted."),
+	"generateImage": Fn([]string{"string prompt", "dict<string, any> opts"}, "dict<string, any>", "Throws: not scripted."),
+	"remaining":     Fn([]string{}, "int", "Scripted turns not yet used."),
 }

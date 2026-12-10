@@ -5,7 +5,7 @@
 Import `reflect` for runtime metadata:
 
 - decorators: `decorators`, `hasDecorator`, `decorator`
-- functions: `function`, `parameters`, `returnType`, `returnClass`, `doc`, `docs`
+- functions: `function`, `functionName`, `parameters`, `returnType`, `returnClass`, `doc`, `docs`
 - type names: `resolveClass`, `resolveEnum`
 - classes: `class`, `fields`, `methods`, `staticMethods`, `parent`,
   `parentClass`, `isBuiltin`, `interfaces`, `constructors`, `typeBindings`

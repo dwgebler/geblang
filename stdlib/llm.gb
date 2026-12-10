@@ -1,19 +1,68 @@
 module llm;
-
 import llm.contract;
 import llm.openai as openai;
 import llm.anthropic as anthropic;
 import llm.bedrock as bedrock;
+import llm.azure as azure;
+import llm.gemini as gemini;
+import llm.vertex as vertex;
+import llm.agent as agent;
+import llm.scripted as scripted;
 
 /** Provider-agnostic LLM client interface; see `llm.contract.Client`. */
 export type Client = contract.Client;
+
+/** An HTTP error response from a provider; see `llm.contract.LlmError`. */
+export type LlmError = contract.LlmError;
+
+/** A conversation that runs tools; see `llm.conversation`. */
+export type Conversation = agent.Conversation;
+
+/** A scripted `Client` for tests; see `llm.fake`. */
+export type FakeClient = scripted.FakeClient;
+
+/**
+ * Tool definitions for `opts.tools`. A function becomes
+ * `{name, description, parameters, function}`, with the JSON Schema derived
+ * from its signature and doc comment; `@llm.tool(name, description)`
+ * overrides the name and description. A tool dict passes unchanged.
+ */
+export func tools(list<any> entries): list<dict<string, any>> {
+    return agent.tools(entries);
+}
+
+/** A conversation over `client` whose `run` calls the model and its tools until it is done. */
+export func conversation(Client client, dict<string, any> opts = {}): Conversation {
+    return agent.Conversation(client, opts);
+}
+
+/** A test client that replies with `turns` in order (`textTurn`, `toolTurn` or an error to throw). */
+export func fake(list<any> turns): FakeClient {
+    return scripted.FakeClient(turns);
+}
+
+/** A scripted text reply. */
+export func textTurn(string text, dict<string, any> opts = {}): dict<string, any> {
+    return scripted.textTurn(text, opts);
+}
+
+/** A scripted reply calling one tool. */
+export func toolTurn(string name, dict<string, any> arguments, dict<string, any> opts = {}): dict<string, any> {
+    return scripted.toolTurn(name, arguments, opts);
+}
+
+/** A scripted reply calling several tools, each `{name, arguments}`. */
+export func toolTurn(list<dict<string, any>> calls, dict<string, any> opts = {}): dict<string, any> {
+    return scripted.toolTurn(calls, opts);
+}
 
 /**
  * Build a provider client from a backend-agnostic options dict.
  * The dict's `provider` key picks the implementation; remaining
  * keys are validated by the chosen backend.
  *
- * Supported providers: "openai", "anthropic", "bedrock".
+ * Supported providers: "openai", "anthropic", "bedrock", "azure",
+ * "gemini", "vertex".
  */
 export func client(dict<string, any> opts): Client {
     if (!opts.contains("provider")) {
@@ -29,6 +78,16 @@ export func client(dict<string, any> opts): Client {
     if (provider == "bedrock") {
         return bedrock.connect(opts);
     }
-    throw RuntimeError("llm.client: unknown provider " + provider +
-        " (supported: openai, anthropic, bedrock)");
+    if (provider == "azure") {
+        return azure.connect(opts);
+    }
+    if (provider == "gemini") {
+        return gemini.connect(opts);
+    }
+    if (provider == "vertex") {
+        return vertex.connect(opts);
+    }
+    throw RuntimeError("llm.client: unknown provider "
+        + provider
+        + " (supported: openai, anthropic, bedrock, azure, gemini, vertex)");
 }

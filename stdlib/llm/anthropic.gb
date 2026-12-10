@@ -1,6 +1,8 @@
 module llm.anthropic;
 import llm.contract;
+import llm.shared;
 import bytes;
+import crypt;
 import encoding;
 import http;
 import json;
@@ -15,84 +17,47 @@ import json;
  * abstraction can fail fast and let callers route around the
  * limitation (e.g. embed via OpenAI, then chat via Anthropic).
  */
+const string DEFAULT_API_VERSION = "2026-10-21";
+const string SAMPLING_REMOVED_VERSION = "2026-10-21";
+
 export class AnthropicClient implements contract.Client {
     string apiKey;
     string endpoint;
     int timeoutMs;
+    int maxRetries;
     string apiVersion;
 
     func chat(list<dict<string, any>> messages, dict<string, any> opts): dict<string, any> {
-        return this.runMessages(textMessages(messages), opts);
+        return this.runMessages(messages, opts);
     }
 
     func chatStream(list<dict<string, any>> messages, dict<string, any> opts, callable callback): dict<string, any> {
         string model = requireString(opts, "model", "llm.anthropic.chatStream");
-        int maxTokens = opts.contains("maxTokens") ? (opts["maxTokens"] as int) : 1024;
-        dict<string, any> payload = {
-            "model": model,
-            "messages": textMessages(messages),
-            "max_tokens": maxTokens,
-            "stream": true,
-        };
-        if (opts.contains("system")) {
-            payload["system"] = opts["system"];
-        }
-        if (opts.contains("temperature")) {
-            payload["temperature"] = opts["temperature"];
-        }
-        if (opts.contains("topP")) {
-            payload["top_p"] = opts["topP"];
-        }
-        if (opts.contains("tools")) {
-            payload["tools"] = anthropicTools(opts["tools"] as list<any>);
-        }
-        let stream = http.requestStream({
-            "method":  "POST",
-            "url":     this.endpoint + "/v1/messages",
-            "headers": {
-                "Content-Type": "application/json",
-                "x-api-key": this.apiKey,
-                "anthropic-version": this.apiVersion,
+        let payload = this._payload(messages, opts, "llm.anthropic.chatStream", true);
+        let stream = shared.openStream(
+            "llm.anthropic.chatStream",
+            {
+                "method":  "POST",
+                "url":     this.endpoint + "/v1/messages",
+                "headers": shared.withHeaders(this._headers(), opts),
+                "body":    json.stringify(payload),
             },
-            "body":    json.stringify(payload),
-        });
-        let status = stream.status();
-        if (status < 200 || status >= 300) {
-            stream.close();
-            throw RuntimeError("llm.anthropic.chatStream: request failed with status " + (status as string));
-        }
-        string content = "";
-        string stopReason = "";
-        let line = stream.read();
-        while (line != null) {
-            string l = line as string;
-            if (l.startsWith("data: ")) {
-                let ev = json.parse(l.substring(6)) as dict<string, any>;
-                string t = (ev["type"] ?? "") as string;
-                if (t == "content_block_delta") {
-                    let delta = (ev["delta"] ?? {}) as dict<string, any>;
-                    if (((delta["type"] ?? "") as string) == "text_delta") {
-                        string piece = (delta["text"] ?? "") as string;
-                        content = content + piece;
-                        callback(piece);
-                    }
+            this.maxRetries
+        );
+        let assembler = shared.MessagesStream("llm.anthropic.chatStream", model);
+        try {
+            let ev = stream.nextEvent();
+            while (ev != null) {
+                string data = (ev as dict<string, string>)["data"];
+                if (data.startsWith("{")) {
+                    assembler.handle(json.parse(data) as dict<string, any>, callback, opts);
                 }
-                if (t == "message_delta") {
-                    let d = (ev["delta"] ?? {}) as dict<string, any>;
-                    if (d.contains("stop_reason") && d["stop_reason"] != null) {
-                        stopReason = d["stop_reason"] as string;
-                    }
-                }
+                ev = stream.nextEvent();
             }
-            line = stream.read();
+        } finally {
+            stream.close();
         }
-        stream.close();
-        return {
-            "content": content,
-            "model": model,
-            "stopReason": stopReason,
-            "usage": {"inputTokens": 0, "outputTokens": 0, "totalTokens": 0},
-        };
+        return assembler.result();
     }
 
     func embed(string text, dict<string, any> opts): dict<string, any> {
@@ -120,80 +85,184 @@ export class AnthropicClient implements contract.Client {
 
     func runMessages(list<dict<string, any>> messages, dict<string, any> opts): dict<string, any> {
         string model = requireString(opts, "model", "llm.anthropic");
-        int maxTokens = opts.contains("maxTokens") ? (opts["maxTokens"] as int) : 1024;
-        dict<string, any> payload = {"model": model, "messages": messages, "max_tokens": maxTokens};
-        if (opts.contains("system")) {
-            payload["system"] = opts["system"];
-        }
-        if (opts.contains("temperature")) {
-            payload["temperature"] = opts["temperature"];
-        }
-        if (opts.contains("topP")) {
-            payload["top_p"] = opts["topP"];
-        }
-        if (opts.contains("tools")) {
-            payload["tools"] = anthropicTools(opts["tools"] as list<any>);
-        }
-        let resp = this.post("/v1/messages", payload);
-        let blocks = (resp["content"] ?? []) as list<any>;
-        string text = "";
-        list<any> toolCalls = [];
-        for (b in blocks) {
-            let block = b as dict<string, any>;
-            let bt = (block["type"] ?? "") as string;
-            if (bt == "text") {
-                text = text + ((block["text"] ?? "") as string);
-            }
-            if (bt == "tool_use") {
-                toolCalls = toolCalls.push({
-                    "id": block["id"],
-                    "name": block["name"],
-                    "arguments": block["input"] ?? {},
-                });
-            }
-        }
-        let usage = (resp["usage"] ?? {}) as dict<string, any>;
-        int inTok = (usage["input_tokens"] ?? 0) as int;
-        int outTok = (usage["output_tokens"] ?? 0) as int;
-        dict<string, any> result = {
-            "content":    text,
-            "model":      (resp["model"] ?? model) as string,
-            "stopReason": (resp["stop_reason"] ?? "") as string,
-            "usage": {
-                "inputTokens":  inTok,
-                "outputTokens": outTok,
-                "totalTokens":  inTok + outTok,
-            },
-        };
-        if (toolCalls.length() > 0) {
-            result["toolCalls"] = toolCalls;
-        }
-        return result;
+        let resp = this.post(
+            "/v1/messages",
+            this._payload(messages, opts, "llm.anthropic", false),
+            opts
+        );
+        return shared.messagesResult(resp, model);
     }
 
-    func post(string path, dict<string, any> payload): dict<string, any> {
-        string body = json.stringify(payload);
-        let resp = http.requestWithOptions({
-            "timeoutMs": this.timeoutMs,
-            "method":  "POST",
-            "url":     this.endpoint + path,
-            "headers": {
-                "Content-Type":      "application/json",
-                "x-api-key":         this.apiKey,
-                "anthropic-version": this.apiVersion,
-            },
-            "body": body,
-        });
-        let status = resp["status"] as int;
-        if (status < 200 || status >= 300) {
-            throw RuntimeError("llm.anthropic POST "
-                + path
-                + " failed: "
-                + (status as string)
-                + " "
-                + (resp["body"] as string));
+    func _payload(list<dict<string, any>> messages, dict<string, any> opts, string label, bool stream): dict<string, any> {
+        if (this.apiVersion >= SAMPLING_REMOVED_VERSION && (opts.contains("temperature") || opts.contains("topP"))) {
+            throw RuntimeError(label
+                + ": temperature and topP are not accepted on anthropic-version "
+                + this.apiVersion
+                + "; leave them out, or set apiVersion to 2023-06-01");
         }
-        return json.parse(resp["body"] as string) as dict<string, any>;
+        let payload = shared.messagesPayload(messages, opts, label);
+        payload["model"] = requireString(opts, "model", label);
+        if (stream) {
+            payload["stream"] = true;
+        }
+        return shared.mergeExtra(payload, opts);
+    }
+
+    func _headers(): dict<string, any> {
+        return {
+            "Content-Type":      "application/json",
+            "x-api-key":         this.apiKey,
+            "anthropic-version": this.apiVersion,
+        };
+    }
+
+    /** POST to the API; callOpts may carry `headers` and `timeoutMs` for this call. */
+    func post(string path, dict<string, any> payload, dict<string, any> callOpts = {}): dict<string, any> {
+        let resp = shared.send(
+            "llm.anthropic POST " + path,
+            {
+                "timeoutMs": (callOpts["timeoutMs"] ?? this.timeoutMs) as int,
+                "method":    "POST",
+                "url":       this.endpoint + path,
+                "headers":   shared.withHeaders(this._headers(), callOpts),
+                "body":      json.stringify(payload),
+            },
+            this.maxRetries
+        );
+        return json.parse(resp.text()) as dict<string, any>;
+    }
+
+    /** Exact input token count for a chat request (POST /v1/messages/count_tokens). */
+    func countTokens(list<dict<string, any>> messages, dict<string, any> opts): int {
+        let full = this._payload(messages, opts, "llm.anthropic.countTokens", false);
+        dict<string, any> payload = {};
+        for (key in ["model", "messages", "system", "tools", "tool_choice", "thinking"]) {
+            if (full.contains(key)) {
+                payload[key] = full[key];
+            }
+        }
+        let resp = this.post("/v1/messages/count_tokens", payload, opts);
+        return (resp["input_tokens"] ?? 0) as int;
+    }
+
+    /** Submits {id, messages, opts} requests as one Message Batch, each translated as chat would. */
+    func submitBatch(list<dict<string, any>> requests): dict<string, any> {
+        list<any> items = [];
+        for (r in requests) {
+            if (!r.contains("id")) {
+                throw RuntimeError("llm.anthropic.submitBatch: every request needs an id");
+            }
+            let opts = (r["opts"] ?? {}) as dict<string, any>;
+            let messages = (r["messages"] ?? []) as list<dict<string, any>>;
+            items.push({
+                "custom_id": r["id"],
+                "params": this._payload(messages, opts, "llm.anthropic.submitBatch", false),
+            });
+        }
+        return batchStatus(this.post("/v1/messages/batches", {"requests": items}));
+    }
+
+    func batchStatus(string id): dict<string, any> {
+        return batchStatus(this.get("/v1/messages/batches/" + encoding.urlEncode(id)));
+    }
+
+    func cancelBatch(string id): dict<string, any> {
+        return batchStatus(
+            this.post("/v1/messages/batches/" + encoding.urlEncode(id) + "/cancel", {})
+        );
+    }
+
+    /** Results of an ended batch as [{id, status, result | error}], results in chat's shape. */
+    func batchResults(string id): list<dict<string, any>> {
+        let batch = this.get("/v1/messages/batches/" + encoding.urlEncode(id));
+        if (batch["processing_status"] != "ended") {
+            throw RuntimeError("llm.anthropic.batchResults: batch " + id + " has not ended (status " + (batch["processing_status"] ?? "") + ")");
+        }
+        let resp = this._send("GET", batch["results_url"] as string, null, {});
+        list<dict<string, any>> out = [];
+        for (line in resp.text().split("\n")) {
+            string text = (line as string).trim();
+            if (text.isEmpty()) {
+                continue;
+            }
+            let entry = json.parse(text) as dict<string, any>;
+            let result = (entry["result"] ?? {}) as dict<string, any>;
+            string status = (result["type"] ?? "") as string;
+            dict<string, any> item = {"id": entry["custom_id"], "status": status};
+            if (status == "succeeded") {
+                let message = result["message"] as dict<string, any>;
+                item["result"] = shared.messagesResult(message, (message["model"] ?? "") as string);
+            } else if (result.contains("error")) {
+                item["error"] = ((result["error"] as dict<string, any>)["error"] ?? result["error"]);
+            }
+            out.push(item);
+        }
+        return out;
+    }
+
+    /** Uploads a file for use in messages; opts.expiresInSeconds sets an expiry. */
+    func uploadFile(bytes data, string filename, string mimeType, dict<string, any> opts = {}): dict<string, any> {
+        string boundary = "geblang-" + crypt.randomHex(12);
+        string head = "--" + boundary + "\r\nContent-Disposition: form-data; name=\"file\"; filename=\"" + filename.replace("\"", "%22") + "\"\r\nContent-Type: " + mimeType + "\r\n\r\n";
+        string tail = "\r\n";
+        if (opts.contains("expiresInSeconds")) {
+            tail = tail + "--" + boundary + "\r\nContent-Disposition: form-data; name=\"expires_in_seconds\"\r\n\r\n" + ((opts["expiresInSeconds"] as int) as string) + "\r\n";
+        }
+        tail = tail + "--" + boundary + "--\r\n";
+        let body = bytes.concat(bytes.concat(bytes.fromString(head), data), bytes.fromString(tail));
+        let resp = this._send("POST", this.endpoint + "/v1/files", body, {
+            "Content-Type": "multipart/form-data; boundary=" + boundary,
+        });
+        return fileInfo(json.parse(resp.text()) as dict<string, any>);
+    }
+
+    func fileInfo(string id): dict<string, any> {
+        return fileInfo(this.get("/v1/files/" + encoding.urlEncode(id)));
+    }
+
+    func listFiles(): list<dict<string, any>> {
+        list<dict<string, any>> out = [];
+        string after = "";
+        while (true) {
+            let page = this.get(
+                "/v1/files?limit=1000" + (after.isEmpty() ? "" : "&after_id=" + encoding.urlEncode(after))
+            );
+            for (f in (page["data"] ?? []) as list<any>) {
+                out.push(fileInfo(f as dict<string, any>));
+            }
+            if (!((page["has_more"] ?? false) as bool)) {
+                break;
+            }
+            after = (page["last_id"] ?? "") as string;
+        }
+        return out;
+    }
+
+    func deleteFile(string id): void {
+        this._send("DELETE", this.endpoint + "/v1/files/" + encoding.urlEncode(id), null, {});
+    }
+
+    /** Only files the API created (code execution output) can be downloaded. */
+    func downloadFile(string id): bytes {
+        return this._send("GET", this.endpoint + "/v1/files/" + encoding.urlEncode(id) + "/content", null, {}).bytes();
+    }
+
+    func _send(string method, string url, any body, dict<string, any> headers): http.Response {
+        dict<string, any> all = {"x-api-key": this.apiKey, "anthropic-version": this.apiVersion};
+        for (k, v in headers) {
+            all[k] = v;
+        }
+        return shared.send(
+            "llm.anthropic " + method + " " + (url.startsWith(this.endpoint) ? url.substring(this.endpoint.length()) : url),
+            {
+                "timeoutMs": this.timeoutMs,
+                "method": method,
+                "url": url,
+                "headers": all,
+                "body": body,
+            },
+            this.maxRetries
+        );
     }
 
     func models(): list<dict<string, any>> {
@@ -202,41 +271,40 @@ export class AnthropicClient implements contract.Client {
         list<dict<string, any>> out = [];
         for (entry in data) {
             let item = entry as dict<string, any>;
-            out = out.push({
+            dict<string, any> model = {
                 "id":          (item["id"] ?? "") as string,
                 "displayName": (item["display_name"] ?? "") as string,
-            });
+            };
+            if (item["max_input_tokens"] != null) {
+                model["contextWindow"] = item["max_input_tokens"];
+            }
+            if (item["max_tokens"] != null) {
+                model["maxOutputTokens"] = item["max_tokens"];
+            }
+            out.push(model);
         }
         return out;
     }
 
     func get(string path): dict<string, any> {
-        let resp = http.requestWithOptions({
-            "timeoutMs": this.timeoutMs,
-            "method":  "GET",
-            "url":     this.endpoint + path,
-            "headers": {
-                "x-api-key":         this.apiKey,
-                "anthropic-version": this.apiVersion,
+        let resp = shared.send(
+            "llm.anthropic GET " + path,
+            {
+                "timeoutMs": this.timeoutMs,
+                "method":    "GET",
+                "url":       this.endpoint + path,
+                "headers":   {"x-api-key": this.apiKey, "anthropic-version": this.apiVersion},
             },
-        });
-        let status = resp["status"] as int;
-        if (status < 200 || status >= 300) {
-            throw RuntimeError("llm.anthropic GET "
-                + path
-                + " failed: "
-                + (status as string)
-                + " "
-                + (resp["body"] as string));
-        }
-        return json.parse(resp["body"] as string) as dict<string, any>;
+            this.maxRetries
+        );
+        return json.parse(resp.text()) as dict<string, any>;
     }
 }
 
 /**
  * Build an AnthropicClient. Required: `apiKey`. Optional:
  * `endpoint` (default https://api.anthropic.com), `apiVersion`
- * (default 2023-06-01, the stable Messages API release).
+ * (default 2026-10-21), `timeoutMs`, `maxRetries` (default 2).
  */
 export func connect(dict<string, any> opts): AnthropicClient {
     if (!opts.contains("apiKey")) {
@@ -245,73 +313,33 @@ export func connect(dict<string, any> opts): AnthropicClient {
     let c = AnthropicClient();
     c.apiKey = opts["apiKey"] as string;
     c.endpoint = opts.contains("endpoint") ? (opts["endpoint"] as string) : "https://api.anthropic.com";
-    c.apiVersion = opts.contains("apiVersion") ? (opts["apiVersion"] as string) : "2023-06-01";
+    c.apiVersion = opts.contains("apiVersion") ? (opts["apiVersion"] as string) : DEFAULT_API_VERSION;
     c.timeoutMs = opts.contains("timeoutMs") ? (opts["timeoutMs"] as int) : 600000;
+    c.maxRetries = shared.maxRetries(opts);
     return c;
 }
 
-/* --- helpers --- */
-
-func textMessages(list<dict<string, any>> messages): list<dict<string, any>> {
-    /* Anthropic's Messages API rejects `role: "system"` inside the
-     * messages array; system prompts go on the top-level `system`
-     * field. Filter them out and let `runMessages` route them via
-     * opts.system when provided. The caller is responsible for
-     * folding any system message into opts; we just defensively
-     * drop them here. */
-    list<dict<string, any>> out = [];
-    for (m in messages) {
-        if ((m["role"] as string) != "system") {
-            out = out.push(anthropicToolMessage(m));
-        }
-    }
-    return out;
+func batchStatus(dict<string, any> b): dict<string, any> {
+    return {
+        "id":        b["id"] ?? "",
+        "status":    b["processing_status"] ?? "",
+        "counts":    b["request_counts"] ?? {},
+        "createdAt": b["created_at"] ?? null,
+        "endedAt":   b["ended_at"] ?? null,
+        "expiresAt": b["expires_at"] ?? null,
+    };
 }
 
-func anthropicTools(list<any> tools): list<any> {
-    list<any> out = [];
-    for (t in tools) {
-        let tool = t as dict<string, any>;
-        out = out.push({
-            "name": tool["name"],
-            "description": (tool["description"] ?? "") as string,
-            "input_schema": tool["parameters"] ?? {},
-        });
-    }
-    return out;
-}
-
-func anthropicToolMessage(dict<string, any> m): dict<string, any> {
-    if (m.contains("toolCalls")) {
-        list<any> content = [];
-        string text = (m["content"] ?? "") as string;
-        if (!text.isEmpty()) {
-            content = content.push({"type": "text", "text": text});
-        }
-        for (tc in m["toolCalls"] as list<any>) {
-            let call = tc as dict<string, any>;
-            content = content.push({
-                "type": "tool_use",
-                "id": call["id"],
-                "name": call["name"],
-                "input": call["arguments"] ?? {},
-            });
-        }
-        return {"role": "assistant", "content": content};
-    }
-    if (((m["role"] ?? "") as string) == "tool") {
-        return {
-            "role": "user",
-            "content": [
-                {
-                    "type": "tool_result",
-                    "tool_use_id": m["toolCallId"],
-                    "content": (m["content"] ?? "") as string,
-                },
-            ],
-        };
-    }
-    return m;
+func fileInfo(dict<string, any> f): dict<string, any> {
+    return {
+        "id":           f["id"] ?? "",
+        "filename":     f["filename"] ?? "",
+        "mimeType":     f["mime_type"] ?? "",
+        "sizeBytes":    f["size_bytes"] ?? 0,
+        "createdAt":    f["created_at"] ?? null,
+        "expiresAt":    f["expires_at"] ?? null,
+        "downloadable": f["downloadable"] ?? false,
+    };
 }
 
 func requireString(dict<string, any> opts, string key, string label): string {

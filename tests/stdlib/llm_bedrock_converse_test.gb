@@ -1,0 +1,511 @@
+/**
+ * @title llm Bedrock Converse
+ * @summary Bedrock chat sends non-Claude models through the Converse API and Claude models (bare or inference-profile ids) through the Messages schema; `api` overrides the choice. Converse covers tools, cache points, images and ConverseStream; inferenceProfiles lists profile ids, and a refused bare id names the profile to use.
+ */
+import test;
+import bytes;
+import http;
+import io;
+import json;
+import path;
+import sys;
+import llm;
+
+const string CONVERSE_STREAM = "000000760000005296d5fade0b3a6576656e742d7479706507000c6d65737361676553746172740d3a636f6e74656e742d747970650700106170706c69636174696f6e2f6a736f6e0d3a6d6573736167652d747970650700056576656e747b22726f6c65223a22617373697374616e74227d6fa8c599000000ac0000005725fa69a90b3a6576656e742d74797065070011636f6e74656e74426c6f636b44656c74610d3a636f6e74656e742d747970650700106170706c69636174696f6e2f6a736f6e0d3a6d6573736167652d747970650700056576656e747b22636f6e74656e74426c6f636b496e646578223a302c2264656c7461223a7b22726561736f6e696e67436f6e74656e74223a7b2274657874223a22506c616e2e227d7d7d89c17fc8000000ae000000575f3a3ac90b3a6576656e742d74797065070011636f6e74656e74426c6f636b44656c74610d3a636f6e74656e742d747970650700106170706c69636174696f6e2f6a736f6e0d3a6d6573736167652d747970650700056576656e747b22636f6e74656e74426c6f636b496e646578223a302c2264656c7461223a7b22726561736f6e696e67436f6e74656e74223a7b227369676e6174757265223a227367227d7d7d2e2f9ee70000007d00000056e6680fd60b3a6576656e742d74797065070010636f6e74656e74426c6f636b53746f700d3a636f6e74656e742d747970650700106170706c69636174696f6e2f6a736f6e0d3a6d6573736167652d747970650700056576656e747b22636f6e74656e74426c6f636b496e646578223a307db32e4d34000000950000005789cbb35e0b3a6576656e742d74797065070011636f6e74656e74426c6f636b44656c74610d3a636f6e74656e742d747970650700106170706c69636174696f6e2f6a736f6e0d3a6d6573736167652d747970650700056576656e747b22636f6e74656e74426c6f636b496e646578223a312c2264656c7461223a7b2274657874223a224f6e20227d7d7a8fd154000000950000005789cbb35e0b3a6576656e742d74797065070011636f6e74656e74426c6f636b44656c74610d3a636f6e74656e742d747970650700106170706c69636174696f6e2f6a736f6e0d3a6d6573736167652d747970650700056576656e747b22636f6e74656e74426c6f636b496e646578223a312c2264656c7461223a7b2274657874223a2269742e227d7d61f5cf6f0000007d00000056e6680fd60b3a6576656e742d74797065070010636f6e74656e74426c6f636b53746f700d3a636f6e74656e742d747970650700106170706c69636174696f6e2f6a736f6e0d3a6d6573736167652d747970650700056576656e747b22636f6e74656e74426c6f636b496e646578223a317daa357c75000000b70000005732cacf3a0b3a6576656e742d74797065070011636f6e74656e74426c6f636b53746172740d3a636f6e74656e742d747970650700106170706c69636174696f6e2f6a736f6e0d3a6d6573736167652d747970650700056576656e747b22636f6e74656e74426c6f636b496e646578223a322c227374617274223a7b22746f6f6c557365223a7b22746f6f6c5573654964223a22747531222c226e616d65223a2277656174686572227d7d7daf750e3b000000a900000057ed1ae6d90b3a6576656e742d74797065070011636f6e74656e74426c6f636b44656c74610d3a636f6e74656e742d747970650700106170706c69636174696f6e2f6a736f6e0d3a6d6573736167652d747970650700056576656e747b22636f6e74656e74426c6f636b496e646578223a322c2264656c7461223a7b22746f6f6c557365223a7b22696e707574223a227b5c22636974795c223a227d7d7d3040db92000000a800000057d07acf690b3a6576656e742d74797065070011636f6e74656e74426c6f636b44656c74610d3a636f6e74656e742d747970650700106170706c69636174696f6e2f6a736f6e0d3a6d6573736167652d747970650700056576656e747b22636f6e74656e74426c6f636b496e646578223a322c2264656c7461223a7b22746f6f6c557365223a7b22696e707574223a225c224c696d615c227d227d7d7dc1c4e7b30000007d00000056e6680fd60b3a6576656e742d74797065070010636f6e74656e74426c6f636b53746f700d3a636f6e74656e742d747970650700106170706c69636174696f6e2f6a736f6e0d3a6d6573736167652d747970650700056576656e747b22636f6e74656e74426c6f636b496e646578223a327d81182fb60000007a00000051ca2c46650b3a6576656e742d7479706507000b6d65737361676553746f700d3a636f6e74656e742d747970650700106170706c69636174696f6e2f6a736f6e0d3a6d6573736167652d747970650700056576656e747b2273746f70526561736f6e223a22746f6f6c5f757365227d9dcb2981000000b60000004e6bc14e4a0b3a6576656e742d747970650700086d657461646174610d3a636f6e74656e742d747970650700106170706c69636174696f6e2f6a736f6e0d3a6d6573736167652d747970650700056576656e747b227573616765223a7b22696e707574546f6b656e73223a31312c226f7574707574546f6b656e73223a372c22746f74616c546f6b656e73223a31387d2c226d657472696373223a7b226c6174656e63794d73223a357d7db56f648d";
+
+/** A local Bedrock stand-in: each path replays its responses in order and every request is logged. */
+func serve(dict<string, list<any>> routes): dict<string, any> {
+    let dir = io.tempDir("llmconverse_");
+    let server = http.listen("127.0.0.1:0", func(dict<string, any> req): dict<string, any> {
+        string log = path.join(dir, "log");
+        string p = req["path"] as string;
+        int seen = 0;
+        if (io.exists(log)) {
+            for (line in io.readText(log).split("\n")) {
+                if (!(line as string).isEmpty() && (json.parse(line as string) as dict<string, any>)["path"] == p) {
+                    seen += 1;
+                }
+            }
+        }
+        let headers = req["headers"] as dict<string, any>;
+        io.appendText(log, json.stringify({
+            "method": req["method"],
+            "path": p,
+            "query": req["query"],
+            "body": req["body"],
+            "accept": headers["Accept"] ?? "",
+            "auth": headers["Authorization"] ?? "",
+        }) + "\n");
+        let replies = routes[p] ?? [{"status": 404, "body": "{\"message\":\"no route " + p + "\"}"}];
+        let reply = replies[seen < replies.length() ? seen : replies.length() - 1] as dict<string, any>;
+        return {
+            "status":  reply["status"] ?? 200,
+            "headers": {"Content-Type": reply["contentType"] ?? "application/json"},
+            "body":    reply["body"],
+        };
+    });
+    let port = (http.serverAddr(server).split(":")[1] as string) as int;
+    sys.sleep(20);
+    return {"server": server, "dir": dir, "endpoint": "http://127.0.0.1:" + (port as string)};
+}
+
+func requests(dict<string, any> mock): list<dict<string, any>> {
+    list<dict<string, any>> out = [];
+    for (line in io.readText(path.join(mock["dir"] as string, "log")).split("\n")) {
+        if (!(line as string).isEmpty()) {
+            out.push(json.parse(line as string) as dict<string, any>);
+        }
+    }
+    return out;
+}
+
+func lastBody(dict<string, any> mock): dict<string, any> {
+    let all = requests(mock);
+    return json.parse(all[all.length() - 1]["body"] as string) as dict<string, any>;
+}
+
+func stop(dict<string, any> mock): void {
+    http.shutdown(mock["server"]);
+    io.remove(mock["dir"] as string);
+}
+
+func client(dict<string, any> mock): llm.Client {
+    return llm.client({
+        "provider": "bedrock",
+        "region": "us-east-1",
+        "accessKey": "AK",
+        "secretKey": "SK",
+        "endpoint": mock["endpoint"],
+        "controlEndpoint": mock["endpoint"],
+        "maxRetries": 0,
+    });
+}
+
+func reply(list<any> content, string stopReason, dict<string, any> usage): dict<string, any> {
+    return {
+        "body": json.stringify({
+            "output": {"message": {"role": "assistant", "content": content}},
+            "stopReason": stopReason,
+            "usage": usage,
+        }),
+    };
+}
+
+const string NOVA = "amazon.nova-pro-v1";
+
+class ConverseChatTest extends test.Test {
+    @test
+    func aNonClaudeModelChatsThroughConverse(): void {
+        let mock = serve({
+            "/model/" + NOVA + "/converse": [
+                reply(
+                    [
+                        {
+                            "reasoningContent": {
+                                "reasoningText": {"text": "Need data.", "signature": "sig"},
+                            },
+                        },
+                        {"text": "Checking."},
+                        {
+                            "toolUse": {
+                                "toolUseId": "tu2",
+                                "name": "weather",
+                                "input": {"city": "Lima"},
+                            },
+                        },
+                    ],
+                    "tool_use",
+                    {
+                        "inputTokens": 40,
+                        "outputTokens": 12,
+                        "totalTokens": 52,
+                        "cacheReadInputTokens": 8,
+                    }
+                ),
+            ],
+        });
+
+        let r = client(mock).chat(
+            [
+                {"role": "system", "content": "Be brief."},
+                {"role": "user", "content": "Weather in Quito?"},
+                {
+                    "role": "assistant",
+                    "content": "",
+                    "toolCalls": [{"id": "t0", "name": "weather", "arguments": {"city": "Quito"}}],
+                },
+                {"role": "tool", "toolCallId": "t0", "content": "sunny"},
+                {"role": "user", "content": "And Lima?"},
+            ],
+            {
+                "model": NOVA,
+                "maxTokens": 200,
+                "temperature": 0.5,
+                "stop": ["END"],
+                "tools": [
+                    {
+                        "name": "weather",
+                        "description": "Current weather.",
+                        "parameters": {"type": "object"},
+                    },
+                ],
+                "toolChoice": "weather",
+            }
+        );
+        let body = lastBody(mock);
+        stop(mock);
+
+        this.assertEquals([{"text": "Be brief."}], body["system"]);
+        this.assertEquals(
+            {"maxTokens": 200, "temperature": 0.5, "stopSequences": ["END"]},
+            body["inferenceConfig"]
+        );
+        this.assertEquals(
+            {
+                "tools": [
+                    {
+                        "toolSpec": {
+                            "name": "weather",
+                            "description": "Current weather.",
+                            "inputSchema": {"json": {"type": "object"}},
+                        },
+                    },
+                ],
+                "toolChoice": {"tool": {"name": "weather"}},
+            },
+            body["toolConfig"]
+        );
+        this.assertEquals(
+            [
+                {"role": "user", "content": [{"text": "Weather in Quito?"}]},
+                {
+                    "role": "assistant",
+                    "content": [
+                        {
+                            "toolUse": {
+                                "toolUseId": "t0",
+                                "name": "weather",
+                                "input": {"city": "Quito"},
+                            },
+                        },
+                    ],
+                },
+                {
+                    "role": "user",
+                    "content": [
+                        {"toolResult": {"toolUseId": "t0", "content": [{"text": "sunny"}]}},
+                        {"text": "And Lima?"},
+                    ],
+                },
+            ],
+            body["messages"]
+        );
+        this.assertEquals("Checking.", r["content"]);
+        this.assertEquals(
+            [{"id": "tu2", "name": "weather", "arguments": {"city": "Lima"}}],
+            r["toolCalls"]
+        );
+        this.assertEquals("tool_use", r["stopReason"]);
+        this.assertEquals(NOVA, r["model"]);
+        let usage = r["usage"] as dict<string, any>;
+        this.assertEquals(40, usage["inputTokens"]);
+        this.assertEquals(8, usage["cacheReadTokens"]);
+        this.assertEquals(60, usage["totalTokens"]);
+        this.assertEquals(3, (r["blocks"] as list<any>).length());
+    }
+
+    @test
+    func converseBlocksGoBackUnchanged(): void {
+        list<any> blocks = [
+            {"reasoningContent": {"reasoningText": {"text": "r", "signature": "s"}}},
+            {"text": "Hi"},
+        ];
+        let mock = serve({"/model/" + NOVA + "/converse": [reply(blocks, "end_turn", {})]});
+        let c = client(mock);
+
+        let first = c.chat([{"role": "user", "content": "Hi"}], {"model": NOVA});
+        c.chat(
+            [
+                {"role": "user", "content": "Hi"},
+                {"role": "assistant", "blocks": first["blocks"]},
+                {"role": "user", "content": "Again"},
+            ],
+            {"model": NOVA}
+        );
+        let body = lastBody(mock);
+        stop(mock);
+
+        this.assertEquals(
+            {"role": "assistant", "content": blocks},
+            (body["messages"] as list<any>)[1]
+        );
+    }
+
+    @test
+    func cacheAddsCachePointsAfterTheSystemPromptAndLastMessage(): void {
+        let mock = serve({"/model/" + NOVA + "/converse": [reply([{"text": "ok"}], "end_turn", {})]});
+
+        client(mock).chat([{"role": "user", "content": "Hi"}], {
+            "model": NOVA,
+            "system": "Long prompt.",
+            "cache": true,
+        });
+        let body = lastBody(mock);
+        stop(mock);
+
+        this.assertEquals(
+            [{"text": "Long prompt."}, {"cachePoint": {"type": "default"}}],
+            body["system"]
+        );
+        this.assertEquals(
+            [{"text": "Hi"}, {"cachePoint": {"type": "default"}}],
+            (body["messages"] as list<any>)[0]["content"]
+        );
+    }
+
+    @test
+    func analyzeImageOnANonClaudeModelSendsAConverseImageBlock(): void {
+        let mock = serve({
+            "/model/" + NOVA + "/converse": [reply([{"text": "A cat."}], "end_turn", {})],
+        });
+
+        let r = client(mock).analyzeImage(bytes.fromHex("ffd8ff"), "What is it?", {
+            "model": NOVA,
+            "mimeType": "image/jpeg",
+        });
+        let body = lastBody(mock);
+        stop(mock);
+
+        this.assertEquals("A cat.", r["content"]);
+        this.assertEquals(
+            [
+                {"image": {"format": "jpeg", "source": {"bytes": "/9j/"}}},
+                {"text": "What is it?"},
+            ],
+            (body["messages"] as list<any>)[0]["content"]
+        );
+    }
+
+    @test
+    func optionsConverseCannotHonourThrowBeforeSending(): void {
+        let c = llm.client({
+            "provider": "bedrock",
+            "region": "us-east-1",
+            "accessKey": "AK",
+            "secretKey": "SK",
+            "endpoint": "http://127.0.0.1:1",
+        });
+        list<string> messages = [];
+        for (opts in [
+            {"model": NOVA, "effort": "high"},
+            {"model": NOVA, "tools": [{"name": "t"}], "toolChoice": "none"},
+            {"model": NOVA, "toolChoice": "auto"},
+            {"model": NOVA, "api": "invoke"},
+        ]) {
+            try {
+                c.chat([{"role": "user", "content": "Hi"}], opts as dict<string, any>);
+            } catch (RuntimeError e) {
+                messages.push(e.message);
+            }
+        }
+
+        this.assertEquals(
+            [
+                "llm.bedrock: option effort is not supported (Bedrock Converse has no portable form; pass model-specific fields through extra.additionalModelRequestFields)",
+                "llm.bedrock: option toolChoice \"none\" is not supported (Bedrock Converse cannot forbid tool use; leave tools out instead)",
+                "llm.bedrock: option toolChoice is not supported (Bedrock Converse needs tools alongside toolChoice)",
+                "llm.bedrock: opts.api must be \"messages\" or \"converse\", got \"invoke\"",
+            ],
+            messages
+        );
+    }
+}
+
+class ConverseRoutingTest extends test.Test {
+    @test
+    func claudeInferenceProfileIdsUseTheMessagesSchema(): void {
+        string model = "global.anthropic.claude-opus-5-5";
+        let mock = serve({
+            "/model/" + model + "/invoke": [
+                {
+                    "body": "{\"content\":[{\"type\":\"text\",\"text\":\"Hi\"}],\"stop_reason\":\"end_turn\"}",
+                },
+            ],
+        });
+
+        let r = client(mock).chat([{"role": "user", "content": "Hi"}], {"model": model});
+        let body = lastBody(mock);
+        stop(mock);
+
+        this.assertEquals("Hi", r["content"]);
+        this.assertEquals("bedrock-2023-05-31", body["anthropic_version"]);
+    }
+
+    @test
+    func apiConverseSendsAClaudeModelThroughConverse(): void {
+        string model = "us.anthropic.claude-opus-5-5";
+        let mock = serve({
+            "/model/" + model + "/converse": [reply([{"text": "Hi"}], "end_turn", {})],
+        });
+
+        let r = client(mock).chat([{"role": "user", "content": "Hi"}], {
+            "model": model,
+            "api": "converse",
+        });
+        stop(mock);
+
+        this.assertEquals("Hi", r["content"]);
+    }
+
+    @test
+    func aRefusedBareIdNamesTheInferenceProfileToUse(): void {
+        string refusal = "{\"message\":\"Invocation of model ID anthropic.claude-opus-5-5 with on-demand throughput isn't supported. Retry your request with the ID or ARN of an inference profile that contains this model.\"}";
+        let mock = serve({
+            "/model/anthropic.claude-opus-5-5/invoke": [{"status": 400, "body": refusal}],
+            "/model/us.anthropic.claude-opus-5-5/invoke": [{"status": 400, "body": refusal}],
+        });
+        let c = client(mock);
+        string bare = "";
+        string prefixed = "";
+
+        try {
+            c.chat([{"role": "user", "content": "Hi"}], {"model": "anthropic.claude-opus-5-5"});
+        } catch (llm.LlmError e) {
+            bare = e.message;
+        }
+        try {
+            c.chat([{"role": "user", "content": "Hi"}], {"model": "us.anthropic.claude-opus-5-5"});
+        } catch (llm.LlmError e) {
+            prefixed = e.message;
+        }
+        stop(mock);
+
+        this.assertTrue(
+            bare.endsWith(
+                "; call the model through an inference profile id such as global.anthropic.claude-opus-5-5 or us.anthropic.claude-opus-5-5 (see inferenceProfiles())"
+            )
+        );
+        this.assertFalse(prefixed.contains("call the model through"));
+    }
+
+    @test
+    func inferenceProfilesFollowsNextToken(): void {
+        let mock = serve({
+            "/inference-profiles": [
+                {
+                    "body": json.stringify({
+                        "nextToken": "tok/1 2",
+                        "inferenceProfileSummaries": [
+                            {
+                                "inferenceProfileId": "global.anthropic.claude-opus-5-5",
+                                "inferenceProfileName": "Global Claude Opus 5.5",
+                                "inferenceProfileArn": "arn:aws:bedrock:us-east-1::inference-profile/global.anthropic.claude-opus-5-5",
+                                "type": "SYSTEM_DEFINED",
+                                "status": "ACTIVE",
+                                "models": [
+                                    {
+                                        "modelArn": "arn:aws:bedrock:us-east-1::foundation-model/anthropic.claude-opus-5-5",
+                                    },
+                                ],
+                            },
+                        ],
+                    }),
+                },
+                {
+                    "body": json.stringify({
+                        "inferenceProfileSummaries": [
+                            {"inferenceProfileId": "us.amazon.nova-pro-v1", "models": []},
+                        ],
+                    }),
+                },
+            ],
+        });
+        let c = client(mock) as llm.bedrock.BedrockClient;
+
+        let profiles = c.inferenceProfiles();
+        let sent = requests(mock);
+        stop(mock);
+
+        this.assertEquals(2, profiles.length());
+        this.assertEquals(
+            {
+                "id": "global.anthropic.claude-opus-5-5",
+                "name": "Global Claude Opus 5.5",
+                "arn": "arn:aws:bedrock:us-east-1::inference-profile/global.anthropic.claude-opus-5-5",
+                "type": "SYSTEM_DEFINED",
+                "status": "ACTIVE",
+                "models": ["anthropic.claude-opus-5-5"],
+            },
+            profiles[0]
+        );
+        this.assertEquals("us.amazon.nova-pro-v1", profiles[1]["id"]);
+        this.assertEquals("maxResults=1000", sent[0]["query"]);
+        this.assertEquals("maxResults=1000&nextToken=tok%2F1%202", sent[1]["query"]);
+    }
+}
+
+class ConverseStreamTest extends test.Test {
+    @test
+    func converseStreamAssemblesReasoningTextAndToolInput(): void {
+        let mock = serve({
+            "/model/" + NOVA + "/converse-stream": [
+                {
+                    "body": bytes.fromHex(CONVERSE_STREAM),
+                    "contentType": "application/vnd.amazon.eventstream",
+                },
+            ],
+        });
+        list<string> texts = [];
+        list<string> kinds = [];
+
+        let r = client(mock).chatStream(
+            [{"role": "user", "content": "Weather?"}],
+            {
+                "model": NOVA,
+                "onEvent": func(dict<string, any> e): void {
+                    kinds.push(e["type"] as string);
+                },
+            },
+            func(string t): void {
+                texts.push(t);
+            }
+        );
+        let sent = requests(mock);
+        stop(mock);
+
+        this.assertEquals("On it.", r["content"]);
+        this.assertEquals("tool_use", r["stopReason"]);
+        this.assertEquals(
+            [{"id": "tu1", "name": "weather", "arguments": {"city": "Lima"}}],
+            r["toolCalls"]
+        );
+        this.assertEquals(
+            [
+                {"reasoningContent": {"reasoningText": {"text": "Plan.", "signature": "sg"}}},
+                {"text": "On it."},
+                {"toolUse": {"toolUseId": "tu1", "name": "weather", "input": {"city": "Lima"}}},
+            ],
+            r["blocks"]
+        );
+        this.assertEquals(18, (r["usage"] as dict<string, any>)["totalTokens"]);
+        this.assertEquals(["On ", "it."], texts);
+        this.assertEquals(
+            [
+                "block_start",
+                "thinking",
+                "block_stop",
+                "block_start",
+                "text",
+                "text",
+                "block_stop",
+                "block_start",
+                "tool_input",
+                "tool_input",
+                "block_stop",
+                "usage",
+            ],
+            kinds
+        );
+        this.assertEquals("application/vnd.amazon.eventstream", sent[0]["accept"]);
+    }
+}

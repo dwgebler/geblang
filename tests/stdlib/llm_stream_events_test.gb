@@ -1,0 +1,426 @@
+/**
+ * @title llm stream events
+ * @summary chatStream returns the same assembled result as chat (text, thinking and tool-call blocks, usage), passes typed events to opts.onEvent while the callback keeps receiving text, and streams from the Responses API, Chat Completions and Bedrock's event stream.
+ */
+import test;
+import bytes;
+import http;
+import io;
+import json;
+import path;
+import sys;
+import llm;
+
+const string BEDROCK_TEXT = "000000b20000002ad49e4dcb0b3a6576656e742d747970650700056368756e6b0d3a6d6573736167652d747970650700056576656e747b226279746573223a2265794a306558426c496a6f696257567a6332466e5a56397a6447467964434973496d316c63334e685a3255694f6e736964584e685a3255694f6e73696157357764585266644739725a57357a496a6f354c434a766458527764585266644739725a57357a496a6f7866583139227d95a77fd2000000b60000002a211eeb0b0b3a6576656e742d747970650700056368756e6b0d3a6d6573736167652d747970650700056576656e747b226279746573223a2265794a306558426c496a6f695932397564475675644639696247396a6131397a6447467964434973496d6c755a475634496a6f774c434a6a623235305a57353058324a7362324e72496a7037496e5235634755694f694a305a58683049697769644756346443493649694a3966513d3d227de7065db3000000be0000002a116ea0ca0b3a6576656e742d747970650700056368756e6b0d3a6d6573736167652d747970650700056576656e747b226279746573223a2265794a306558426c496a6f695932397564475675644639696247396a6131396b5a57783059534973496d6c755a475634496a6f774c434a6b5a5778305953493665794a306558426c496a6f69644756346446396b5a57783059534973496e526c654851694f694a4961534230614756795a534a3966513d3d227d0ba29b2f0000007a0000002a0dfbeed10b3a6576656e742d747970650700056368756e6b0d3a6d6573736167652d747970650700056576656e747b226279746573223a2265794a306558426c496a6f695932397564475675644639696247396a6131397a64473977496977696157356b5a5867694f6a4239227dde4fcb83000000ba0000002ae4ee060a0b3a6576656e742d747970650700056368756e6b0d3a6d6573736167652d747970650700056576656e747b226279746573223a2265794a306558426c496a6f696257567a6332466e5a56396b5a57783059534973496d526c62485268496a7037496e4e3062334266636d566863323975496a6f695a57356b58335231636d34696653776964584e685a3255694f6e736962335630634856305833527661325675637949364d333139227df051a800000000660000002aa8eb94520b3a6576656e742d747970650700056368756e6b0d3a6d6573736167652d747970650700056576656e747b226279746573223a2265794a306558426c496a6f696257567a6332466e5a56397a64473977496e303d227dc96a4a44";
+const string BEDROCK_TOOL = "000000d60000002ab82c9c460b3a6576656e742d747970650700056368756e6b0d3a6d6573736167652d747970650700056576656e747b226279746573223a2265794a306558426c496a6f696257567a6332466e5a56397a6447467964434973496d316c63334e685a3255694f6e73696257396b5a5777694f694a6a624746315a47557462334231637930314c5455694c434a316332466e5a53493665794a70626e4231644639306232746c626e4d694f6a4d774c434a766458527764585266644739725a57357a496a6f7866583139227d514e8af5000000e60000002a190d24c00b3a6576656e742d747970650700056368756e6b0d3a6d6573736167652d747970650700056576656e747b226279746573223a2265794a306558426c496a6f695932397564475675644639696247396a6131397a6447467964434973496d6c755a475634496a6f774c434a6a623235305a57353058324a7362324e72496a7037496e5235634755694f694a30623239735833567a5a534973496d6c6b496a6f6964473976624856664f534973496d3568625755694f694a7362323972645841694c434a70626e4231644349366533313966513d3d227d1e532fef000000d20000002a4dac3a860b3a6576656e742d747970650700056368756e6b0d3a6d6573736167652d747970650700056576656e747b226279746573223a2265794a306558426c496a6f695932397564475675644639696247396a6131396b5a57783059534973496d6c755a475634496a6f774c434a6b5a5778305953493665794a306558426c496a6f696157357764585266616e4e76626c396b5a57783059534973496e4268636e527059577866616e4e7662694936496e7463496d4e7064486c63496a6f67496e3139227da40f86f1000000d20000002a4dac3a860b3a6576656e742d747970650700056368756e6b0d3a6d6573736167652d747970650700056576656e747b226279746573223a2265794a306558426c496a6f695932397564475675644639696247396a6131396b5a57783059534973496d6c755a475634496a6f774c434a6b5a5778305953493665794a306558426c496a6f696157357764585266616e4e76626c396b5a57783059534973496e4268636e527059577866616e4e7662694936496c77695547467961584e63496e30696658303d227d9b96e2340000007a0000002a0dfbeed10b3a6576656e742d747970650700056368756e6b0d3a6d6573736167652d747970650700056576656e747b226279746573223a2265794a306558426c496a6f695932397564475675644639696247396a6131397a64473977496977696157356b5a5867694f6a4239227dde4fcb83000000be0000002a116ea0ca0b3a6576656e742d747970650700056368756e6b0d3a6d6573736167652d747970650700056576656e747b226279746573223a2265794a306558426c496a6f696257567a6332466e5a56396b5a57783059534973496d526c62485268496a7037496e4e3062334266636d566863323975496a6f696447397662463931633255696653776964584e685a3255694f6e736962335630634856305833527661325675637949364d544a3966513d3d227dd3ce7349";
+const string BEDROCK_EXCEPTION = "0000009a0000002a252f290e0b3a6576656e742d747970650700056368756e6b0d3a6d6573736167652d747970650700056576656e747b226279746573223a2265794a306558426c496a6f696257567a6332466e5a56397a6447467964434973496d316c63334e685a3255694f6e736964584e685a3255694f6e73696157357764585266644739725a57357a496a6f7866583139227d96eea7510000006f00000040089c7e650d3a6d6573736167652d74797065070009657863657074696f6e0f3a657863657074696f6e2d747970650700137468726f74746c696e67457863657074696f6e7b226d657373616765223a22546f6f206d616e79207265717565737473227db78d522d";
+
+func sse(list<string> events): string {
+    string out = "";
+    for (e in events) {
+        out = out + "data: " + e + "\n\n";
+    }
+    return out;
+}
+
+const list<string> ANTHROPIC_EVENTS = [
+    "{\"type\":\"message_start\",\"message\":{\"model\":\"claude-opus-5-5\",\"usage\":{\"input_tokens\":20,\"output_tokens\":1}}}",
+    "{\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"thinking\",\"thinking\":\"\"}}",
+    "{\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"thinking_delta\",\"thinking\":\"Check the \"}}",
+    "{\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"thinking_delta\",\"thinking\":\"weather.\"}}",
+    "{\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"signature_delta\",\"signature\":\"sig-1\"}}",
+    "{\"type\":\"content_block_stop\",\"index\":0}",
+    "{\"type\":\"content_block_start\",\"index\":1,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}",
+    "{\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"text_delta\",\"text\":\"Looking \"}}",
+    "{\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"text_delta\",\"text\":\"it up.\"}}",
+    "{\"type\":\"content_block_stop\",\"index\":1}",
+    "{\"type\":\"content_block_start\",\"index\":2,\"content_block\":{\"type\":\"tool_use\",\"id\":\"toolu_1\",\"name\":\"weather\",\"input\":{}}}",
+    "{\"type\":\"content_block_delta\",\"index\":2,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"{\\\"city\\\":\"}}",
+    "{\"type\":\"content_block_delta\",\"index\":2,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\" \\\"Paris\\\"}\"}}",
+    "{\"type\":\"content_block_stop\",\"index\":2}",
+    "{\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"tool_use\"},\"usage\":{\"output_tokens\":15}}",
+    "{\"type\":\"message_stop\"}",
+];
+
+func serve(list<any> bodies, string contentType): dict<string, any> {
+    let dir = io.tempDir("llmstream_");
+    let server = http.listen("127.0.0.1:0", func(dict<string, any> req): dict<string, any> {
+        string log = path.join(dir, "requests");
+        int seen = io.exists(log) ? io.readText(log).split("\n").length() - 1 : 0;
+        io.appendText(log, "x\n");
+        let headers = req["headers"] as dict<string, any>;
+        io.writeText(path.join(dir, "path"), req["path"] as string);
+        io.writeText(path.join(dir, "body"), req["body"] as string);
+        io.writeText(path.join(dir, "auth"), (headers["Authorization"] ?? "") as string);
+        io.writeText(path.join(dir, "accept"), (headers["Accept"] ?? "") as string);
+        let body = bodies[seen < bodies.length() ? seen : bodies.length() - 1];
+        return {"status": 200, "headers": {"Content-Type": contentType}, "body": body};
+    });
+    let port = (http.serverAddr(server).split(":")[1] as string) as int;
+    sys.sleep(20);
+    return {"server": server, "dir": dir, "endpoint": "http://127.0.0.1:" + (port as string)};
+}
+
+func seen(dict<string, any> mock, string name): string {
+    return io.readText(path.join(mock["dir"] as string, name));
+}
+
+func client(string provider, dict<string, any> mock, dict<string, any> extra): llm.Client {
+    dict<string, any> opts = {
+        "provider": provider,
+        "apiKey": "k",
+        "region": "us-east-1",
+        "accessKey": "AK",
+        "secretKey": "SK",
+        "endpoint": mock["endpoint"],
+    };
+    for (k, v in extra) {
+        opts[k] = v;
+    }
+    return llm.client(opts);
+}
+
+class Recorder {
+    list<string> texts = [];
+    list<string> kinds = [];
+    list<dict<string, any>> events = [];
+
+    func text(): callable {
+        return func(string delta): void {
+            this.texts.push(delta);
+        };
+    }
+
+    func onEvent(): callable {
+        return func(dict<string, any> event): void {
+            this.kinds.push(event["type"] as string);
+            this.events.push(event);
+        };
+    }
+
+    func ofType(string kind): list<dict<string, any>> {
+        list<dict<string, any>> out = [];
+        for (e in this.events) {
+            if (e["type"] == kind) {
+                out.push(e);
+            }
+        }
+        return out;
+    }
+}
+
+class AnthropicStreamTest extends test.Test {
+    @test
+    func theStreamAssemblesThinkingTextAndToolCallsLikeChat(): void {
+        let mock = serve([sse(ANTHROPIC_EVENTS)], "text/event-stream");
+        defer io.remove(mock["dir"] as string);
+        let rec = Recorder();
+
+        let r = client("anthropic", mock, {}).chatStream(
+            [{"role": "user", "content": "Weather?"}],
+            {"model": "claude-opus-5-5", "onEvent": rec.onEvent()},
+            rec.text()
+        );
+        http.shutdown(mock["server"]);
+
+        this.assertEquals("Looking it up.", r["content"]);
+        this.assertEquals("tool_use", r["stopReason"]);
+        this.assertEquals("claude-opus-5-5", r["model"]);
+        this.assertEquals(
+            [{"id": "toolu_1", "name": "weather", "arguments": {"city": "Paris"}}],
+            r["toolCalls"]
+        );
+        let blocks = r["blocks"] as list<any>;
+        this.assertEquals(
+            {"type": "thinking", "thinking": "Check the weather.", "signature": "sig-1"},
+            blocks[0]
+        );
+        this.assertEquals({"type": "text", "text": "Looking it up."}, blocks[1]);
+        this.assertEquals(
+            {"type": "tool_use", "id": "toolu_1", "name": "weather", "input": {"city": "Paris"}},
+            blocks[2]
+        );
+        this.assertEquals(15, (r["usage"] as dict<string, any>)["outputTokens"]);
+        this.assertEquals(["Looking ", "it up."], rec.texts);
+        this.assertEquals(
+            [
+                "usage",
+                "block_start",
+                "thinking",
+                "thinking",
+                "block_stop",
+                "block_start",
+                "text",
+                "text",
+                "block_stop",
+                "block_start",
+                "tool_input",
+                "tool_input",
+                "block_stop",
+                "usage",
+            ],
+            rec.kinds
+        );
+        this.assertEquals("{\"city\":", rec.ofType("tool_input")[0]["partialJson"]);
+        this.assertEquals(2, rec.ofType("tool_input")[0]["index"]);
+        this.assertTrue(json.parse(seen(mock, "body"))["stream"] as bool);
+    }
+
+    @test
+    func streamedBlocksGoBackUnchangedOnTheNextTurn(): void {
+        let mock = serve([sse(ANTHROPIC_EVENTS)], "text/event-stream");
+        defer io.remove(mock["dir"] as string);
+        let c = client("anthropic", mock, {});
+        let opts = {"model": "claude-opus-5-5"};
+
+        let first = c.chatStream(
+            [{"role": "user", "content": "Weather?"}],
+            opts,
+            func(string _): void {}
+        );
+        c.chatStream(
+            [
+                {"role": "user", "content": "Weather?"},
+                {"role": "assistant", "blocks": first["blocks"]},
+                {"role": "tool", "toolCallId": "toolu_1", "content": "sunny"},
+            ],
+            opts,
+            func(string _): void {}
+        );
+        http.shutdown(mock["server"]);
+
+        let sent = json.parse(seen(mock, "body")) as dict<string, any>;
+        let assistant = (sent["messages"] as list<any>)[1] as dict<string, any>;
+        this.assertEquals(first["blocks"], assistant["content"]);
+    }
+
+    @test
+    func anErrorEventMidStreamRaisesLlmError(): void {
+        let mock = serve(
+            [
+                sse([
+                    "{\"type\":\"message_start\",\"message\":{\"usage\":{\"input_tokens\":1}}}",
+                    "{\"type\":\"error\",\"error\":{\"type\":\"overloaded_error\",\"message\":\"Overloaded\"}}",
+                ]),
+            ],
+            "text/event-stream"
+        );
+        defer io.remove(mock["dir"] as string);
+
+        string errorType = "";
+        int status = -1;
+        try {
+            client("anthropic", mock, {}).chatStream(
+                [{"role": "user", "content": "Hi"}],
+                {"model": "m"},
+                func(string _): void {}
+            );
+        } catch (llm.LlmError e) {
+            errorType = e.errorType;
+            status = e.status;
+        }
+        http.shutdown(mock["server"]);
+
+        this.assertEquals("overloaded_error", errorType);
+        this.assertEquals(0, status);
+    }
+}
+
+class OpenaiStreamTest extends test.Test {
+    @test
+    func theResponsesApiStreamReturnsTheCompletedResponse(): void {
+        string completed = "{\"model\":\"gpt-6.2-sol\",\"status\":\"completed\",\"output\":["
+            + "{\"type\":\"reasoning\",\"id\":\"rs_1\",\"encrypted_content\":\"enc\",\"summary\":[]},"
+            + "{\"type\":\"function_call\",\"id\":\"fc_1\",\"call_id\":\"call_1\",\"name\":\"weather\",\"arguments\":\"{\\\"city\\\":\\\"Paris\\\"}\"}],"
+            + "\"usage\":{\"input_tokens\":50,\"output_tokens\":9,\"output_tokens_details\":{\"reasoning_tokens\":4}}}";
+        let mock = serve(
+            [
+                sse([
+                    "{\"type\":\"response.created\",\"response\":{}}",
+                    "{\"type\":\"response.output_item.added\",\"output_index\":0,\"item\":{\"type\":\"reasoning\",\"id\":\"rs_1\"}}",
+                    "{\"type\":\"response.reasoning_summary_text.delta\",\"output_index\":0,\"delta\":\"Need weather.\"}",
+                    "{\"type\":\"response.output_item.done\",\"output_index\":0,\"item\":{}}",
+                    "{\"type\":\"response.output_item.added\",\"output_index\":1,\"item\":{\"type\":\"function_call\",\"name\":\"weather\"}}",
+                    "{\"type\":\"response.function_call_arguments.delta\",\"output_index\":1,\"delta\":\"{\\\"city\\\":\"}",
+                    "{\"type\":\"response.function_call_arguments.delta\",\"output_index\":1,\"delta\":\"\\\"Paris\\\"}\"}",
+                    "{\"type\":\"response.output_item.done\",\"output_index\":1,\"item\":{}}",
+                    "{\"type\":\"response.completed\",\"response\":" + completed + "}",
+                ]),
+            ],
+            "text/event-stream"
+        );
+        defer io.remove(mock["dir"] as string);
+        let rec = Recorder();
+
+        let r = client("openai", mock, {"api": "responses"}).chatStream(
+            [{"role": "user", "content": "Weather?"}],
+            {
+                "model": "gpt-6.2-sol",
+                "tools": [{"name": "weather", "parameters": {"type": "object"}}],
+                "onEvent": rec.onEvent(),
+            },
+            rec.text()
+        );
+        http.shutdown(mock["server"]);
+
+        this.assertEquals("/v1/responses", seen(mock, "path"));
+        this.assertTrue(json.parse(seen(mock, "body"))["stream"] as bool);
+        this.assertEquals("tool_calls", r["stopReason"]);
+        this.assertEquals(
+            [{"id": "call_1", "name": "weather", "arguments": {"city": "Paris"}}],
+            r["toolCalls"]
+        );
+        this.assertEquals(
+            "enc",
+            ((r["blocks"] as list<any>)[0] as dict<string, any>)["encrypted_content"]
+        );
+        this.assertEquals(4, (r["usage"] as dict<string, any>)["reasoningTokens"]);
+        this.assertEquals(
+            [
+                "block_start",
+                "thinking",
+                "block_stop",
+                "block_start",
+                "tool_input",
+                "tool_input",
+                "block_stop",
+                "usage",
+            ],
+            rec.kinds
+        );
+        this.assertEquals(0, rec.texts.length());
+    }
+
+    @test
+    func aResponsesStreamThatNeverCompletesRaises(): void {
+        let mock = serve(
+            [sse(["{\"type\":\"response.output_text.delta\",\"output_index\":0,\"delta\":\"Hi\"}"])],
+            "text/event-stream"
+        );
+        defer io.remove(mock["dir"] as string);
+
+        string message = "";
+        try {
+            client("openai", mock, {"api": "responses"}).chatStream(
+                [{"role": "user", "content": "Hi"}],
+                {"model": "m"},
+                func(string _): void {}
+            );
+        } catch (Error e) {
+            message = e.message;
+        }
+        http.shutdown(mock["server"]);
+
+        this.assertEquals(
+            "llm.openai.chatStream: the stream ended before the response completed",
+            message
+        );
+    }
+
+    @test
+    func chatCompletionsStreamAssemblesSplitToolCallDeltas(): void {
+        let mock = serve(
+            [
+                sse([
+                    "{\"model\":\"llama3\",\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"c1\",\"function\":{\"name\":\"weather\",\"arguments\":\"{\\\"ci\"}}]}}]}",
+                    "{\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"function\":{\"arguments\":\"ty\\\": \\\"Oslo\\\"}\"}}]}}]}",
+                    "{\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":1,\"id\":\"c2\",\"function\":{\"name\":\"time\",\"arguments\":\"\"}}]}}]}",
+                    "{\"choices\":[{\"delta\":{},\"finish_reason\":\"tool_calls\"}]}",
+                    "[DONE]",
+                ]),
+            ],
+            "text/event-stream"
+        );
+        defer io.remove(mock["dir"] as string);
+        let rec = Recorder();
+
+        let r = client("openai", mock, {}).chatStream(
+            [{"role": "user", "content": "Hi"}],
+            {"model": "llama3", "onEvent": rec.onEvent()},
+            rec.text()
+        );
+        http.shutdown(mock["server"]);
+
+        this.assertEquals("/v1/chat/completions", seen(mock, "path"));
+        this.assertEquals("tool_calls", r["stopReason"]);
+        this.assertEquals(
+            [
+                {"id": "c1", "name": "weather", "arguments": {"city": "Oslo"}},
+                {"id": "c2", "name": "time", "arguments": {}},
+            ],
+            r["toolCalls"]
+        );
+        this.assertEquals(["tool_input", "tool_input", "tool_input"], rec.kinds);
+    }
+}
+
+class BedrockStreamTest extends test.Test {
+    @test
+    func bedrockStreamsTheEventStreamFromInvokeWithResponseStream(): void {
+        let mock = serve([bytes.fromHex(BEDROCK_TEXT)], "application/vnd.amazon.eventstream");
+        defer io.remove(mock["dir"] as string);
+        let rec = Recorder();
+
+        let r = client("bedrock", mock, {}).chatStream(
+            [{"role": "user", "content": "Hi"}],
+            {"model": "anthropic.claude-opus-5-5", "onEvent": rec.onEvent()},
+            rec.text()
+        );
+        http.shutdown(mock["server"]);
+
+        this.assertEquals("Hi there", r["content"]);
+        this.assertEquals("end_turn", r["stopReason"]);
+        this.assertEquals("anthropic.claude-opus-5-5", r["model"]);
+        this.assertEquals(9, (r["usage"] as dict<string, any>)["inputTokens"]);
+        this.assertEquals(3, (r["usage"] as dict<string, any>)["outputTokens"]);
+        this.assertEquals(["Hi there"], rec.texts);
+        this.assertEquals(
+            "/model/anthropic.claude-opus-5-5/invoke-with-response-stream",
+            seen(mock, "path")
+        );
+        this.assertEquals("application/vnd.amazon.eventstream", seen(mock, "accept"));
+        this.assertTrue(seen(mock, "auth").contains("accept"));
+    }
+
+    @test
+    func bedrockAssemblesStreamedToolInput(): void {
+        let mock = serve([bytes.fromHex(BEDROCK_TOOL)], "application/vnd.amazon.eventstream");
+        defer io.remove(mock["dir"] as string);
+
+        let r = client("bedrock", mock, {}).chatStream(
+            [{"role": "user", "content": "Hi"}],
+            {"model": "anthropic.claude-opus-5-5"},
+            func(string _): void {}
+        );
+        http.shutdown(mock["server"]);
+
+        this.assertEquals(
+            [{"id": "toolu_9", "name": "lookup", "arguments": {"city": "Paris"}}],
+            r["toolCalls"]
+        );
+        this.assertEquals("tool_use", r["stopReason"]);
+    }
+
+    @test
+    func aBedrockExceptionMessageRaisesLlmError(): void {
+        let mock = serve([bytes.fromHex(BEDROCK_EXCEPTION)], "application/vnd.amazon.eventstream");
+        defer io.remove(mock["dir"] as string);
+
+        string errorType = "";
+        string body = "";
+        try {
+            client("bedrock", mock, {}).chatStream(
+                [{"role": "user", "content": "Hi"}],
+                {"model": "m"},
+                func(string _): void {}
+            );
+        } catch (llm.LlmError e) {
+            errorType = e.errorType;
+            body = e.body;
+        }
+        http.shutdown(mock["server"]);
+
+        this.assertEquals("throttlingException", errorType);
+        this.assertEquals("{\"message\":\"Too many requests\"}", body);
+    }
+}

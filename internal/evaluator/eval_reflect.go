@@ -711,6 +711,17 @@ func (e *Evaluator) reflectReturnType(call *ast.CallExpression, args []runtime.V
 	return runtime.String{Value: fn.ReturnType}, nil
 }
 
+func (e *Evaluator) reflectFunctionName(call *ast.CallExpression, args []runtime.Value) (runtime.Value, error) {
+	if len(args) != 1 {
+		return nil, fmt.Errorf("%s expects value", call.Callee.String())
+	}
+	fn, ok := e.reflectFunctionMetadataValue(args[0])
+	if !ok {
+		return nil, fmt.Errorf("%s expects function or method, got %s", call.Callee.String(), args[0].TypeName())
+	}
+	return runtime.DeclaredFunctionName(fn.Name), nil
+}
+
 func (e *Evaluator) reflectDoc(call *ast.CallExpression, args []runtime.Value) (runtime.Value, error) {
 	doc, ok, err := e.reflectDocText(call, args)
 	if err != nil || !ok {

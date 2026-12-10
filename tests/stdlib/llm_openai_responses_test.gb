@@ -1,0 +1,288 @@
+/**
+ * @title llm.openai Responses API
+ * @summary chat() on the Responses API sends stateless requests, returns the reply's output items as blocks, sends blocks back unchanged, converts the older toolCalls message shapes, and reports cached input apart from uncached input.
+ */
+import test;
+import http;
+import io;
+import json;
+import path;
+import sys;
+import llm;
+
+const string TOOL_REPLY = "{\"model\":\"gpt-6.2-sol\",\"status\":\"completed\",\"output\":["
+    + "{\"type\":\"reasoning\",\"id\":\"rs_1\",\"encrypted_content\":\"enc-abc\",\"summary\":[]},"
+    + "{\"type\":\"function_call\",\"id\":\"fc_1\",\"call_id\":\"call_1\",\"name\":\"read_file\",\"arguments\":\"{\\\"path\\\":\\\"app.py\\\"}\"}],"
+    + "\"usage\":{\"input_tokens\":120,\"input_tokens_details\":{\"cached_tokens\":100},\"output_tokens\":30,\"total_tokens\":150}}";
+
+const string TEXT_REPLY = "{\"model\":\"gpt-6.2-sol\",\"status\":\"completed\",\"output\":["
+    + "{\"type\":\"message\",\"role\":\"assistant\",\"content\":[{\"type\":\"output_text\",\"text\":\"Done\"},{\"type\":\"output_text\",\"text\":\".\"}]}],"
+    + "\"usage\":{\"input_tokens\":10,\"output_tokens\":2,\"total_tokens\":12}}";
+
+func mockServer(string reply): dict<string, any> {
+    let dir = io.tempDir("llmresp_");
+    let server = http.listen("127.0.0.1:0", func(dict<string, any> req): dict<string, any> {
+        io.writeText(path.join(dir, "path"), req["path"] as string);
+        io.writeText(path.join(dir, "body"), req["body"] as string);
+        return {"status": 200, "headers": {"Content-Type": "application/json"}, "body": reply};
+    });
+    let port = (http.serverAddr(server).split(":")[1] as string) as int;
+    sys.sleep(20);
+    return {"server": server, "dir": dir, "endpoint": "http://127.0.0.1:" + (port as string)};
+}
+
+func sent(dict<string, any> mock): dict<string, any> {
+    return json.parse(io.readText(path.join(mock["dir"] as string, "body"))) as dict<string, any>;
+}
+
+func sentPath(dict<string, any> mock): string {
+    return io.readText(path.join(mock["dir"] as string, "path"));
+}
+
+func client(dict<string, any> mock, dict<string, any> extra): llm.Client {
+    dict<string, any> opts = {
+        "provider": "openai",
+        "apiKey": "sk-test",
+        "endpoint": mock["endpoint"],
+    };
+    for (k, v in extra) {
+        opts[k] = v;
+    }
+    return llm.client(opts);
+}
+
+class OpenaiResponsesTest extends test.Test {
+    @test
+    func aToolCallReplyKeepsItsOutputItemsAsBlocks(): void {
+        let mock = mockServer(TOOL_REPLY);
+        defer io.remove(mock["dir"] as string);
+        let c = client(mock, {"api": "responses"});
+        list<any> tools = [
+            {"name": "read_file", "description": "Read a file", "parameters": {"type": "object"}},
+        ];
+
+        let r = c.chat([{"role": "user", "content": "Review"}], {
+            "model": "gpt-6.2-sol",
+            "system": "Be brief",
+            "tools": tools,
+            "maxTokens": 500,
+            "toolChoice": {"type": "function", "function": {"name": "read_file"}},
+        });
+        http.shutdown(mock["server"]);
+
+        this.assertEquals("tool_calls", r["stopReason"]);
+        let calls = r["toolCalls"] as list<any>;
+        this.assertEquals(1, calls.length());
+        let call = calls[0] as dict<string, any>;
+        this.assertEquals("call_1", call["id"]);
+        this.assertEquals("read_file", call["name"]);
+        this.assertEquals("app.py", (call["arguments"] as dict<string, any>)["path"]);
+        let blocks = r["blocks"] as list<any>;
+        this.assertEquals(2, blocks.length());
+        this.assertEquals("enc-abc", (blocks[0] as dict<string, any>)["encrypted_content"]);
+        this.assertEquals("/v1/responses", sentPath(mock));
+        let body = sent(mock);
+        this.assertEquals(false, body["store"]);
+        this.assertEquals(["reasoning.encrypted_content"], body["include"]);
+        this.assertEquals("Be brief", body["instructions"]);
+        this.assertEquals(500, body["max_output_tokens"]);
+        this.assertFalse(body.contains("max_tokens"));
+        this.assertEquals({"type": "function", "name": "read_file"}, body["tool_choice"]);
+        let tool = (body["tools"] as list<any>)[0] as dict<string, any>;
+        this.assertEquals("read_file", tool["name"]);
+        this.assertEquals("function", tool["type"]);
+        this.assertFalse(tool.contains("function"));
+    }
+
+    @test
+    func cachedInputIsReportedApartFromUncachedInput(): void {
+        let mock = mockServer(TOOL_REPLY);
+        defer io.remove(mock["dir"] as string);
+
+        let usage = client(mock, {"api": "responses"}).chat([{"role": "user", "content": "x"}], {"model": "m"})["usage"] as dict<string, any>;
+        http.shutdown(mock["server"]);
+
+        this.assertEquals(20, usage["inputTokens"]);
+        this.assertEquals(100, usage["cacheReadTokens"]);
+        this.assertEquals(30, usage["outputTokens"]);
+        this.assertEquals(150, usage["totalTokens"]);
+    }
+
+    @test
+    func anAssistantMessageWithBlocksIsSentBackUnchanged(): void {
+        let first = mockServer(TOOL_REPLY);
+        defer io.remove(first["dir"] as string);
+        let r = client(first, {"api": "responses"}).chat([{"role": "user", "content": "Review"}], {
+            "model": "m",
+        });
+        http.shutdown(first["server"]);
+        let second = mockServer(TEXT_REPLY);
+        defer io.remove(second["dir"] as string);
+
+        let done = client(second, {"api": "responses"}).chat(
+            [
+                {"role": "user", "content": "Review"},
+                {"role": "assistant", "blocks": r["blocks"]},
+                {"role": "tool", "toolCallId": "call_1", "content": "print(1)"},
+            ],
+            {"model": "m"}
+        );
+        http.shutdown(second["server"]);
+
+        this.assertEquals("Done.", done["content"]);
+        this.assertEquals("stop", done["stopReason"]);
+        let input = sent(second)["input"] as list<any>;
+        this.assertEquals(4, input.length());
+        this.assertEquals({"role": "user", "content": "Review"}, input[0]);
+        this.assertEquals((r["blocks"] as list<any>)[0], input[1]);
+        this.assertEquals((r["blocks"] as list<any>)[1], input[2]);
+        this.assertEquals(
+            {"type": "function_call_output", "call_id": "call_1", "output": "print(1)"},
+            input[3]
+        );
+    }
+
+    @test
+    func anAssistantMessageWithToolCallsBecomesFunctionCallItems(): void {
+        let mock = mockServer(TEXT_REPLY);
+        defer io.remove(mock["dir"] as string);
+
+        client(mock, {"api": "responses"}).chat(
+            [
+                {"role": "user", "content": "Review"},
+                {
+                    "role": "assistant",
+                    "content": "Looking",
+                    "toolCalls": [{"id": "call_9", "name": "read_file", "arguments": {"path": "a"}}],
+                },
+                {"role": "tool", "toolCallId": "call_9", "content": "ok"},
+            ],
+            {"model": "m"}
+        );
+        http.shutdown(mock["server"]);
+
+        let input = sent(mock)["input"] as list<any>;
+        this.assertEquals({"role": "assistant", "content": "Looking"}, input[1]);
+        this.assertEquals(
+            {
+                "type": "function_call",
+                "call_id": "call_9",
+                "name": "read_file",
+                "arguments": "{\"path\":\"a\"}",
+            },
+            input[2]
+        );
+        this.assertEquals(
+            {"type": "function_call_output", "call_id": "call_9", "output": "ok"},
+            input[3]
+        );
+    }
+
+    @test
+    func contentPartsUseResponsesPartTypes(): void {
+        let mock = mockServer(TEXT_REPLY);
+        defer io.remove(mock["dir"] as string);
+
+        client(mock, {"api": "responses"}).chat(
+            [
+                {
+                    "role": "user",
+                    "content": [
+                        {"type": "text", "text": "What is this?"},
+                        {"type": "image_url", "image_url": {"url": "data:image/png;base64,AA=="}},
+                    ],
+                },
+            ],
+            {"model": "m"}
+        );
+        http.shutdown(mock["server"]);
+
+        let parts = ((sent(mock)["input"] as list<any>)[0] as dict<string, any>)["content"] as list<any>;
+        this.assertEquals({"type": "input_text", "text": "What is this?"}, parts[0]);
+        this.assertEquals(
+            {"type": "input_image", "image_url": "data:image/png;base64,AA=="},
+            parts[1]
+        );
+    }
+
+    @test
+    func anIncompleteReplyAtTheTokenLimitStopsWithLength(): void {
+        let mock = mockServer(
+            "{\"status\":\"incomplete\",\"incomplete_details\":{\"reason\":\"max_output_tokens\"},\"output\":[]}"
+        );
+        defer io.remove(mock["dir"] as string);
+
+        let r = client(mock, {"api": "responses"}).chat([{"role": "user", "content": "x"}], {
+            "model": "m",
+        });
+        http.shutdown(mock["server"]);
+
+        this.assertEquals("length", r["stopReason"]);
+        this.assertEquals("", r["content"]);
+    }
+
+    @test
+    func aRefusalIsReportedSeparately(): void {
+        let mock = mockServer(
+            "{\"status\":\"completed\",\"output\":[{\"type\":\"message\",\"content\":[{\"type\":\"refusal\",\"refusal\":\"No.\"}]}]}"
+        );
+        defer io.remove(mock["dir"] as string);
+
+        let r = client(mock, {"api": "responses"}).chat([{"role": "user", "content": "x"}], {
+            "model": "m",
+        });
+        http.shutdown(mock["server"]);
+
+        this.assertEquals("No.", r["refusal"]);
+        this.assertEquals("", r["content"]);
+    }
+
+    @test
+    func aPerCallApiOverridesTheClient(): void {
+        let mock = mockServer(TEXT_REPLY);
+        defer io.remove(mock["dir"] as string);
+
+        client(mock, {}).chat([{"role": "user", "content": "x"}], {
+            "model": "m",
+            "api": "responses",
+        });
+        http.shutdown(mock["server"]);
+
+        this.assertEquals("/v1/responses", sentPath(mock));
+    }
+
+    @test
+    func aCustomEndpointUsesChatCompletionsWithMaxTokens(): void {
+        let mock = mockServer(
+            "{\"model\":\"llama\",\"choices\":[{\"finish_reason\":\"stop\",\"message\":{\"content\":\"hi\"}}]," + "\"usage\":{\"prompt_tokens\":50,\"prompt_tokens_details\":{\"cached_tokens\":40},\"completion_tokens\":5,\"total_tokens\":55}}"
+        );
+        defer io.remove(mock["dir"] as string);
+
+        let r = client(mock, {}).chat([{"role": "user", "content": "x"}], {
+            "model": "llama",
+            "maxTokens": 64,
+        });
+        http.shutdown(mock["server"]);
+
+        this.assertEquals("/v1/chat/completions", sentPath(mock));
+        this.assertEquals(64, sent(mock)["max_tokens"]);
+        let usage = r["usage"] as dict<string, any>;
+        this.assertEquals(10, usage["inputTokens"]);
+        this.assertEquals(40, usage["cacheReadTokens"]);
+        this.assertEquals(55, usage["totalTokens"]);
+    }
+
+    @test
+    func anUnknownApiIsRejected(): void {
+        let c = llm.client({
+            "provider": "openai",
+            "apiKey": "sk",
+            "endpoint": "http://127.0.0.1:1",
+            "api": "completions",
+        });
+
+        this.assertThrows(func(): void {
+            c.chat([{"role": "user", "content": "x"}], {"model": "m"});
+        }, "llm.openai: api must be \"responses\" or \"chat\", got \"completions\"");
+    }
+}

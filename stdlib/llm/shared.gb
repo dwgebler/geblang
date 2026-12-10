@@ -1,0 +1,541 @@
+module llm.shared;
+import llm.contract;
+import http;
+import json;
+import random;
+import sys;
+
+/**
+ * Request and reply translation shared by the llm providers: the
+ * portable options, the `extra` / `headers` pass-through, and the
+ * Anthropic Messages format that both the Anthropic and Bedrock
+ * clients speak.
+ */
+
+const list<string> EFFORTS = ["low", "medium", "high", "xhigh", "max"];
+const list<string> ERROR_HEADERS = [
+    "retry-after-ms",
+    "retry-after",
+    "request-id",
+    "x-request-id",
+    "x-amzn-requestid",
+    "x-amzn-errortype",
+];
+const int BACKOFF_BASE_MS = 500;
+const int BACKOFF_CAP_MS = 8000;
+const int RETRY_AFTER_CAP_MS = 60000;
+
+/** The normalised usage dict; inputTokens is uncached input and totalTokens counts everything. */
+export func usage(int input, int output, int cacheRead, int cacheWrite, int reasoning, dict<string, any> raw): dict<string, any> {
+    return {
+        "inputTokens":      input,
+        "outputTokens":     output,
+        "cacheReadTokens":  cacheRead,
+        "cacheWriteTokens": cacheWrite,
+        "reasoningTokens":  reasoning,
+        "totalTokens":      input + output + cacheRead + cacheWrite,
+        "raw":              raw,
+    };
+}
+
+/** The `maxRetries` client option (default 2). */
+export func maxRetries(dict<string, any> opts): int {
+    int n = (opts["maxRetries"] ?? 2) as int;
+    if (n < 0) {
+        throw RuntimeError("llm: maxRetries must be 0 or more, got " + (n as string));
+    }
+    return n;
+}
+
+/** Usage from a Messages-format usage object. */
+export func messagesUsage(dict<string, any> raw): dict<string, any> {
+    return usage(
+        (raw["input_tokens"] ?? 0) as int,
+        (raw["output_tokens"] ?? 0) as int,
+        (raw["cache_read_input_tokens"] ?? 0) as int,
+        (raw["cache_creation_input_tokens"] ?? 0) as int,
+        0,
+        raw
+    );
+}
+
+/** Sends request, retrying transient failures up to maxRetries times; returns the 2xx response. */
+export func send(string label, dict<string, any> request, int maxRetries): http.Response {
+    int attempt = 0;
+    while (true) {
+        try {
+            let resp = http.requestWithOptions(request);
+            int status = resp.status();
+            if (status >= 200 && status < 300) {
+                return resp;
+            }
+            dict<string, string> headers = {};
+            for (name in ERROR_HEADERS) {
+                headers[name] = (resp.header(name) ?? "") as string;
+            }
+            let err = httpError(label, status, resp.text(), headers);
+            if (!err.retryable || attempt >= maxRetries) {
+                throw err;
+            }
+            sys.sleep(retryDelayMs(attempt, err.retryAfterMs));
+        } catch (IOError e) {
+            if (!retryableIo(e) || attempt >= maxRetries) {
+                throw e;
+            }
+            sys.sleep(retryDelayMs(attempt, 0));
+        }
+        attempt += 1;
+    }
+}
+
+/** Opens a streaming request with the same retry policy; retries happen only before any data is read. */
+export func openStream(string label, dict<string, any> request, int maxRetries): http.StreamResponse {
+    int attempt = 0;
+    while (true) {
+        try {
+            let stream = http.requestStream(request);
+            int status = stream.status();
+            if (status >= 200 && status < 300) {
+                return stream;
+            }
+            dict<string, string> headers = {};
+            for (name in ERROR_HEADERS) {
+                let values = stream.headerValues(name);
+                headers[name] = values.length() > 0 ? (values[0] as string) : "";
+            }
+            string body = "";
+            let line = stream.read();
+            while (line != null) {
+                body = body + (body.isEmpty() ? "" : "\n") + (line as string);
+                line = stream.read();
+            }
+            stream.close();
+            let err = httpError(label, status, body, headers);
+            if (!err.retryable || attempt >= maxRetries) {
+                throw err;
+            }
+            sys.sleep(retryDelayMs(attempt, err.retryAfterMs));
+        } catch (IOError e) {
+            if (!retryableIo(e) || attempt >= maxRetries) {
+                throw e;
+            }
+            sys.sleep(retryDelayMs(attempt, 0));
+        }
+        attempt += 1;
+    }
+}
+
+/** Timeouts may have run (and been billed) for minutes, and a certificate failure will not clear on retry. */
+func retryableIo(IOError e): bool {
+    return !(e instanceof TimeoutError) && !(e instanceof TlsError);
+}
+
+func retryDelayMs(int attempt, int retryAfterMs): int {
+    if (retryAfterMs > 0) {
+        return retryAfterMs < RETRY_AFTER_CAP_MS ? retryAfterMs : RETRY_AFTER_CAP_MS;
+    }
+    int delay = BACKOFF_BASE_MS;
+    for (_ in zrange(attempt)) {
+        delay = delay * 2;
+    }
+    if (delay > BACKOFF_CAP_MS) {
+        delay = BACKOFF_CAP_MS;
+    }
+    return delay - random.intRange(0, delay // 4 + 1);
+}
+
+func httpError(string label, int status, string body, dict<string, string> headers): contract.LlmError {
+    string errorType = "";
+    try {
+        let parsed = json.parse(body);
+        if (parsed instanceof dict) {
+            let error = (parsed as dict<string, any>)["error"] ?? null;
+            if (error instanceof dict) {
+                let e = error as dict<string, any>;
+                errorType = (e["type"] ?? e["status"] ?? e["code"] ?? "") as string;
+            }
+        }
+    } catch (Error ignored) {
+        errorType = "";
+    }
+    if (errorType.isEmpty() && !headers["x-amzn-errortype"].isEmpty()) {
+        errorType = headers["x-amzn-errortype"].split(":")[0] as string;
+    }
+    string requestId = headers["request-id"];
+    if (requestId.isEmpty()) {
+        requestId = headers["x-request-id"];
+    }
+    if (requestId.isEmpty()) {
+        requestId = headers["x-amzn-requestid"];
+    }
+    bool retryable = status == 408 || status == 409 || status == 429 || status >= 500;
+    string message = label + " failed: " + (status as string) + " " + body;
+    return contract.LlmError(
+        message,
+        status,
+        errorType,
+        retryable,
+        retryAfterMs(headers),
+        requestId,
+        body
+    );
+}
+
+func retryAfterMs(dict<string, string> headers): int {
+    try {
+        if (!headers["retry-after-ms"].isEmpty()) {
+            return (headers["retry-after-ms"] as decimal) as int;
+        }
+        if (!headers["retry-after"].isEmpty()) {
+            return ((headers["retry-after"] as decimal) * 1000) as int;
+        }
+    } catch (Error ignored) {
+        return 0;
+    }
+    return 0;
+}
+
+/** Throws the error for a portable option the provider cannot honour. */
+export func unsupported(string label, string option, string reason): void {
+    throw RuntimeError(label + ": option " + option + " is not supported" + (reason.isEmpty() ? "" : " (" + reason + ")"));
+}
+
+/** The validated `effort` option, or null when absent. */
+export func effort(dict<string, any> opts, string label): ?string {
+    if (!opts.contains("effort")) {
+        return null;
+    }
+    string level = opts["effort"] as string;
+    if (!EFFORTS.contains(level)) {
+        throw RuntimeError(label + ": effort must be one of low, medium, high, xhigh, max, got \"" + level + "\"");
+    }
+    return level;
+}
+
+/** The validated `thinking` option ("adaptive" or "off"), or null when absent. */
+export func thinking(dict<string, any> opts, string label): ?string {
+    if (!opts.contains("thinking")) {
+        return null;
+    }
+    string mode = opts["thinking"] as string;
+    if (mode != "adaptive" && mode != "off") {
+        throw RuntimeError(label + ": thinking must be \"adaptive\" or \"off\", got \"" + mode + "\"");
+    }
+    return mode;
+}
+
+/** Deep-merges opts.extra into body: dicts merge key by key, any other value replaces. */
+export func mergeExtra(dict<string, any> body, dict<string, any> opts): dict<string, any> {
+    if (opts.contains("extra")) {
+        deepMerge(body, opts["extra"] as dict<string, any>);
+    }
+    return body;
+}
+
+func deepMerge(dict<string, any> base, dict<string, any> extra): void {
+    for (k, v in extra) {
+        if (v instanceof dict && base.contains(k) && base[k] instanceof dict) {
+            deepMerge(base[k] as dict<string, any>, v as dict<string, any>);
+        } else {
+            base[k] = v;
+        }
+    }
+}
+
+/** base plus opts.headers; caller headers win. */
+export func withHeaders(dict<string, any> base, dict<string, any> opts): dict<string, any> {
+    dict<string, any> out = {};
+    for (k, v in base) {
+        out[k] = v;
+    }
+    if (opts.contains("headers")) {
+        for (k, v in opts["headers"] as dict<string, any>) {
+            out[k] = v;
+        }
+    }
+    return out;
+}
+
+/** Messages-format request fields (without model or version) for the portable and common options. */
+export func messagesPayload(list<dict<string, any>> messages, dict<string, any> opts, string label): dict<string, any> {
+    dict<string, any> payload = {
+        "messages":   messagesInput(messages),
+        "max_tokens": opts.contains("maxTokens") ? (opts["maxTokens"] as int) : 1024,
+    };
+    if (opts.contains("system")) {
+        payload["system"] = opts["system"];
+    }
+    if (opts.contains("temperature")) {
+        payload["temperature"] = opts["temperature"];
+    }
+    if (opts.contains("topP")) {
+        payload["top_p"] = opts["topP"];
+    }
+    if (opts.contains("tools")) {
+        payload["tools"] = messagesTools(opts["tools"] as list<any>);
+    }
+    if (opts.contains("toolChoice")) {
+        payload["tool_choice"] = messagesToolChoice(opts["toolChoice"]);
+    }
+    if (opts.contains("stop")) {
+        payload["stop_sequences"] = opts["stop"];
+    }
+    let mode = thinking(opts, label);
+    if (mode != null) {
+        payload["thinking"] = {"type": mode == "adaptive" ? "adaptive" : "disabled"};
+    }
+    if (((opts["cache"] ?? false) as bool)) {
+        payload["cache_control"] = {"type": "ephemeral"};
+    }
+    if (opts["container"] != null) {
+        payload["container"] = opts["container"];
+    }
+    dict<string, any> outputConfig = {};
+    let level = effort(opts, label);
+    if (level != null) {
+        outputConfig["effort"] = level;
+    }
+    if (opts.contains("responseFormat")) {
+        outputConfig["format"] = {"type": "json_schema", "schema": opts["responseFormat"]};
+    }
+    if (outputConfig.length() > 0) {
+        payload["output_config"] = outputConfig;
+    }
+    return payload;
+}
+
+/** Messages-format messages: system messages dropped, blocks sent unchanged, toolCalls and tool results converted. */
+func messagesInput(list<dict<string, any>> messages): list<dict<string, any>> {
+    list<dict<string, any>> out = [];
+    for (m in messages) {
+        string role = (m["role"] ?? "") as string;
+        if (role == "system") {
+            continue;
+        }
+        if (m.contains("blocks")) {
+            out.push({"role": role.isEmpty() ? "assistant" : role, "content": m["blocks"]});
+        } else if (m.contains("toolCalls")) {
+            list<any> content = [];
+            string text = (m["content"] ?? "") as string;
+            if (!text.isEmpty()) {
+                content.push({"type": "text", "text": text});
+            }
+            for (tc in m["toolCalls"] as list<any>) {
+                let call = tc as dict<string, any>;
+                content.push({
+                    "type": "tool_use",
+                    "id": call["id"],
+                    "name": call["name"],
+                    "input": call["arguments"] ?? {},
+                });
+            }
+            out.push({"role": "assistant", "content": content});
+        } else if (role == "tool") {
+            dict<string, any> toolResult = {
+                "type": "tool_result",
+                "tool_use_id": m["toolCallId"],
+                "content": (m["content"] ?? "") as string,
+            };
+            if ((m["isError"] ?? false) as bool) {
+                toolResult["is_error"] = true;
+            }
+            out.push({"role": "user", "content": [toolResult]});
+        } else {
+            out.push(m);
+        }
+    }
+    return out;
+}
+
+/** A tool with a `type` (a server tool such as web search) is the provider's own definition and passes unchanged. */
+func messagesTools(list<any> tools): list<any> {
+    list<any> out = [];
+    for (t in tools) {
+        let tool = t as dict<string, any>;
+        if (tool.contains("type")) {
+            out.push(tool);
+            continue;
+        }
+        out.push({
+            "name":         tool["name"],
+            "description":  (tool["description"] ?? "") as string,
+            "input_schema": tool["parameters"] ?? {},
+        });
+    }
+    return out;
+}
+
+/** "auto", "any" (alias "required"), "none" or a tool name; a dict passes through. */
+func messagesToolChoice(any choice): any {
+    if (choice instanceof dict) {
+        return choice;
+    }
+    string c = choice as string;
+    if (c == "auto" || c == "any" || c == "none") {
+        return {"type": c};
+    }
+    if (c == "required") {
+        return {"type": "any"};
+    }
+    return {"type": "tool", "name": c};
+}
+
+/** A Messages-format reply as the llm result shape; `blocks` is the reply's content, unchanged. */
+export func messagesResult(dict<string, any> resp, string model): dict<string, any> {
+    let blocks = (resp["content"] ?? []) as list<any>;
+    string text = "";
+    list<any> toolCalls = [];
+    for (b in blocks) {
+        let block = b as dict<string, any>;
+        string kind = (block["type"] ?? "") as string;
+        if (kind == "text") {
+            text = text + ((block["text"] ?? "") as string);
+        } else if (kind == "tool_use") {
+            toolCalls.push({
+                "id": block["id"],
+                "name": block["name"],
+                "arguments": block["input"] ?? {},
+            });
+        }
+    }
+    dict<string, any> result = {
+        "content":    text,
+        "model":      (resp["model"] ?? model) as string,
+        "stopReason": (resp["stop_reason"] ?? "") as string,
+        "usage":      messagesUsage((resp["usage"] ?? {}) as dict<string, any>),
+        "blocks":     blocks,
+    };
+    if (toolCalls.length() > 0) {
+        result["toolCalls"] = toolCalls;
+    }
+    let container = resp["container"] ?? null;
+    if (container instanceof dict) {
+        result["container"] = (container as dict<string, any>)["id"];
+    }
+    return result;
+}
+
+/** Passes a typed stream event to opts.onEvent, and text deltas to the chatStream callback. */
+export func emit(callable callback, dict<string, any> opts, dict<string, any> event): void {
+    if (event["type"] == "text") {
+        callback(event["text"] as string);
+    }
+    if (opts.contains("onEvent")) {
+        let onEvent = opts["onEvent"] as callable;
+        onEvent(event);
+    }
+}
+
+/** Assembles Messages-format stream events into the same result chat returns. */
+export class MessagesStream {
+    string label;
+    string model;
+    list<any> blocks = [];
+    dict<int, string> toolInput = {};
+    dict<string, any> usage = {};
+    string stopReason = "";
+    any container = null;
+
+    func MessagesStream(string label, string model) {
+        this.label = label;
+        this.model = model;
+    }
+
+    func handle(dict<string, any> ev, callable callback, dict<string, any> opts): void {
+        string kind = (ev["type"] ?? "") as string;
+        if (kind == "message_start") {
+            let message = (ev["message"] ?? {}) as dict<string, any>;
+            this.model = (message["model"] ?? this.model) as string;
+            this.container = message["container"] ?? this.container;
+            this._usage((message["usage"] ?? {}) as dict<string, any>, callback, opts);
+        } else if (kind == "content_block_start") {
+            int index = ev["index"] as int;
+            let block = ((ev["content_block"] ?? {}) as dict<string, any>).copy();
+            this._block(index);
+            this.blocks[index] = block;
+            emit(callback, opts, {"type": "block_start", "index": index, "block": block});
+        } else if (kind == "content_block_delta") {
+            this._delta(
+                ev["index"] as int,
+                (ev["delta"] ?? {}) as dict<string, any>,
+                callback,
+                opts
+            );
+        } else if (kind == "content_block_stop") {
+            int index = ev["index"] as int;
+            if (this.toolInput.contains(index)) {
+                string raw = this.toolInput[index];
+                (this.blocks[index] as dict<string, any>)["input"] = raw.isEmpty() ? {} : json.parse(raw);
+            }
+            emit(callback, opts, {"type": "block_stop", "index": index});
+        } else if (kind == "message_delta") {
+            let delta = (ev["delta"] ?? {}) as dict<string, any>;
+            if (delta["stop_reason"] != null) {
+                this.stopReason = delta["stop_reason"] as string;
+            }
+            this.container = delta["container"] ?? this.container;
+            this._usage((ev["usage"] ?? {}) as dict<string, any>, callback, opts);
+        } else if (kind == "error") {
+            let error = (ev["error"] ?? {}) as dict<string, any>;
+            string body = json.stringify(ev);
+            throw contract.LlmError(this.label + " failed mid-stream: " + body, 0, (error["type"] ?? "") as string, false, 0, "", body);
+        }
+    }
+
+    func _delta(int index, dict<string, any> delta, callable callback, dict<string, any> opts): void {
+        let block = this._block(index);
+        string kind = (delta["type"] ?? "") as string;
+        if (kind == "text_delta") {
+            string text = (delta["text"] ?? "") as string;
+            block["text"] = ((block["text"] ?? "") as string) + text;
+            emit(callback, opts, {"type": "text", "text": text});
+        } else if (kind == "thinking_delta") {
+            string text = (delta["thinking"] ?? "") as string;
+            block["thinking"] = ((block["thinking"] ?? "") as string) + text;
+            emit(callback, opts, {"type": "thinking", "text": text});
+        } else if (kind == "signature_delta") {
+            block["signature"] = ((block["signature"] ?? "") as string) + ((delta["signature"] ?? "") as string);
+        } else if (kind == "input_json_delta") {
+            string part = (delta["partial_json"] ?? "") as string;
+            this.toolInput[index] = (this.toolInput[index] ?? "") + part;
+            emit(callback, opts, {"type": "tool_input", "index": index, "partialJson": part});
+        } else if (kind == "citations_delta") {
+            let citations = (block["citations"] ?? []) as list<any>;
+            citations.push(delta["citation"]);
+            block["citations"] = citations;
+        }
+    }
+
+    func _block(int index): dict<string, any> {
+        while (this.blocks.length() <= index) {
+            this.blocks.push({});
+        }
+        return this.blocks[index] as dict<string, any>;
+    }
+
+    /** Stream usage arrives in message_start and message_delta; later counts replace earlier ones. */
+    func _usage(dict<string, any> raw, callable callback, dict<string, any> opts): void {
+        if (raw.length() == 0) {
+            return;
+        }
+        for (k, v in raw) {
+            if (v != null) {
+                this.usage[k] = v;
+            }
+        }
+        emit(callback, opts, {"type": "usage", "usage": messagesUsage(this.usage)});
+    }
+
+    func result(): dict<string, any> {
+        return messagesResult(
+            {
+                "content":     this.blocks,
+                "model":       this.model,
+                "stop_reason": this.stopReason,
+                "usage":       this.usage,
+                "container":   this.container,
+            },
+            this.model
+        );
+    }
+}

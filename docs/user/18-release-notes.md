@@ -1,5 +1,128 @@
 # Release Notes
 
+## 1.51.0
+
+### Changed
+
+- `llm.openai`: `chat` against `https://api.openai.com` uses the Responses
+  API, the only way current OpenAI models accept tools. Requests are stateless
+  (`store: false`). A custom `endpoint` keeps Chat Completions; the `api`
+  option (`"responses"` or `"chat"`) chooses explicitly.
+- Responses API results include `blocks`, the reply's output items. Send them
+  back as `{role: "assistant", blocks}` to carry the model's reasoning into
+  the next turn; `toolCalls` and `{role: "tool"}` messages still work.
+- OpenAI `usage.inputTokens` counts uncached input only; cached input is
+  reported as `cacheReadTokens`, and `totalTokens` includes it.
+- `llm.anthropic` defaults to API version `2026-10-21`. That version rejects
+  `temperature` and `topP`, so the client throws if either is set; set
+  `apiVersion: "2023-06-01"` to keep using them.
+- Anthropic and Bedrock `chat` results include `blocks`, the reply's content
+  blocks. Sending them back as `{role: "assistant", blocks}` keeps signed
+  thinking blocks intact across tool turns.
+- `llm` HTTP errors raise `llm.LlmError`, a `RuntimeError` subclass with
+  `status`, `errorType`, `retryable`, `retryAfterMs`, `requestId` and `body`.
+  `catch (RuntimeError e)` still catches them.
+- `llm` clients retry 408, 409, 429, 5xx and refused or reset connections,
+  twice by default, with exponential backoff that honours `retry-after`. Set
+  `maxRetries: 0` to turn this off. Timeouts are not retried.
+- `llm` usage always has `inputTokens`, `outputTokens`, `cacheReadTokens`,
+  `cacheWriteTokens`, `reasoningTokens`, `totalTokens` and `raw` (the
+  provider's usage object). Anthropic cache reads and writes, and OpenAI
+  reasoning tokens, are now reported.
+- `llm` `chatStream` reads streams as standard server-sent events, with a
+  blank line ending each event. A server that separates events with single
+  newlines is no longer understood.
+
+### Added
+
+- `reflect.functionName(fn)` returns the declared name of a function or
+  method, and `null` for an anonymous function.
+- `llm` request options translated per provider: `effort`, `thinking`,
+  `cache`, `toolChoice`, `stop` and `responseFormat`. An option a provider
+  cannot honour throws before the request is sent.
+- `llm` `extra` (deep-merged into the request body) and `headers` (extra
+  request headers, signed on Bedrock) reach the provider unchanged.
+- `llm` `timeoutMs` can be set per call, overriding the client's.
+- `llm` `chatStream` returns the same result as `chat` (`toolCalls`, `blocks`,
+  thinking, usage), so streaming works with tools. The callback still receives
+  text; the new `onEvent` option receives typed events (`text`, `thinking`,
+  `tool_input`, `block_start`, `block_stop`, `usage`).
+- `llm.bedrock` `chatStream` streams Claude models through
+  `InvokeModelWithResponseStream`.
+- `llm.bedrock` chats with every Bedrock chat model: Claude models keep the
+  Anthropic Messages schema, and other models (Nova, Llama, Mistral, Cohere
+  and others) use the Converse API, including tools, cache points, images
+  and streaming. The `api` option (`"messages"` or `"converse"`) chooses
+  explicitly.
+- `llm.bedrock` finds AWS credentials without `accessKey` and `secretKey`:
+  environment variables, the shared `~/.aws` files (`AWS_PROFILE` or the
+  `profile` option), ECS container credentials and EC2 instance metadata
+  (IMDSv2). Temporary credentials are renewed before they expire, and
+  `region` falls back to `AWS_REGION`, `AWS_DEFAULT_REGION` and the profile.
+- `llm.bedrock` `inferenceProfiles()` lists inference profiles, and an error
+  for a bare model id that needs one names the profile ids to use.
+- `llm.openai` accepts no `apiKey` with a custom `endpoint`, for local
+  OpenAI-compatible servers; no `Authorization` header is sent then.
+- `llm.anthropic` `countTokens`, Message Batches (`submitBatch`,
+  `batchStatus`, `batchResults`, `cancelBatch`) and the Files API
+  (`uploadFile`, `fileInfo`, `listFiles`, `deleteFile`, `downloadFile`).
+  Batch requests are translated like `chat`, and batch results come back
+  in `chat`'s shape. `llm.bedrock` `countTokens` counts Claude requests.
+- `llm` tools with a `type` (server tools such as web search, web fetch and
+  code execution, or OpenAI's hosted tools) are sent unchanged. Results
+  carry the code execution `container` id, and the `container` option sends
+  it back when resuming a `"pause_turn"` reply.
+- `llm.tools` derives tool definitions from functions: a JSON Schema from the
+  parameter types and defaults, descriptions from the doc comment and its
+  `@param` lines, and `@llm.tool(name, description)` to override them (also
+  under an import alias).
+- `llm.conversation(client, opts).run(input)` runs the model and the tools
+  it calls until it is done: arguments are validated and converted to the
+  declared types, failures go back to the model as error tool results, and
+  `maxTurns`, `stopWhen`, `onEvent` and a `price`/`maxCost` budget control
+  the loop. History and usage carry across runs.
+- `llm.fake` is a scripted `Client` for tests (`llm.textTurn`,
+  `llm.toolTurn`) that records every request.
+- A `{role: "tool"}` message with `isError: true` is sent as a failed tool
+  result (`is_error` on Anthropic, `status: "error"` on Converse).
+- `models()` includes `contextWindow` and `maxOutputTokens` where the
+  provider's listing has them (Anthropic, and the context window from
+  OpenAI-compatible servers that list it).
+- `llm` `azure` provider for Azure OpenAI: the v1 API by default, deployment
+  paths and Chat Completions with `apiVersion`, and an API key or a
+  Microsoft Entra ID token (a string, or a function called per request). Endpoint and key fall back to
+  `AZURE_OPENAI_ENDPOINT` and `AZURE_OPENAI_API_KEY`.
+- `llm` `gemini` provider for the Gemini API: chat and streaming, function
+  tools with thought signatures kept in `blocks`, `toolChoice`,
+  `responseFormat`, `effort` and `thinking`, image analysis, embeddings, and
+  `models()` with context and output limits.
+- `llm` `vertex` provider for Vertex AI: Claude models in the Anthropic
+  Messages format (with `countTokens`) and other models through
+  `generateContent`. Credentials follow Application Default Credentials
+  (service account keys, `authorized_user` files, the gcloud file and the
+  metadata server), renewed before they expire.
+- `llm.LlmError.errorType` holds Google's error status (such as
+  `RESOURCE_EXHAUSTED`).
+- `http` `StreamResponse.nextEvent()` reads server-sent events as
+  `{event, data, id}`, and `nextAwsEvent()` reads AWS event-stream messages as
+  `{headers, payload}`, verifying their checksums.
+
+### Fixed
+
+- `llm.bedrock` signs model ids containing `:` (such as
+  `meta.llama3-70b-instruct-v1:0`) and ARNs correctly; AWS rejected their
+  signatures.
+- `llm.openai` `chatStream` follows `chat`'s API choice: on
+  `https://api.openai.com` it streams from the Responses API, which current
+  models require for tools.
+- `llm.openai` sends `maxTokens` to `https://api.openai.com` as
+  `max_completion_tokens` (Chat Completions) or `max_output_tokens`
+  (Responses); `max_tokens` failed with HTTP 400 on current models. Custom
+  endpoints still receive `max_tokens`.
+- OpenAI `chat` results include `refusal` when the model declines.
+- `llm` `chatStream` reports usage: Anthropic from its stream events, OpenAI
+  on `https://api.openai.com`. It was always zero.
+
 ## 1.50.1
 
 ### Fixed

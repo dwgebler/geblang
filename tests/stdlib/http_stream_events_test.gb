@@ -1,0 +1,88 @@
+/**
+ * @title http stream event readers
+ * @summary StreamResponse.nextEvent reads server-sent events and nextAwsEvent reads AWS event-stream messages, each returning null at the end of the stream.
+ */
+import test;
+import bytes;
+import http;
+import sys;
+
+const string AWS_FRAME = "0000002f0000001adbd19ec60b3a6576656e742d747970650700056368756e6b04666c61670068656c6c6fdd90c5bb";
+
+func serve(any body, string contentType): dict<string, any> {
+    let server = http.listen("127.0.0.1:0", func(dict<string, any> _): dict<string, any> {
+        return {"status": 200, "headers": {"Content-Type": contentType}, "body": body};
+    });
+    sys.sleep(20);
+    return {"server": server, "url": "http://" + http.serverAddr(server) + "/"};
+}
+
+class NextEventTest extends test.Test {
+    @test
+    func serverSentEventsAreReadOneAtATime(): void {
+        let srv = serve(
+            ": keepalive\nevent: start\nid: 7\ndata: {\"a\":1}\n\ndata: one\ndata: two\n\n",
+            "text/event-stream"
+        );
+        let stream = http.requestStream({"url": srv["url"]});
+
+        let first = stream.nextEvent();
+        let second = stream.nextEvent();
+        let end = stream.nextEvent();
+        http.shutdown(srv["server"]);
+
+        this.assertEquals({"event": "start", "data": "{\"a\":1}", "id": "7"}, first);
+        this.assertEquals({"event": "message", "data": "one\ntwo", "id": "7"}, second);
+        this.assertNull(end);
+        this.assertTrue(stream.done());
+    }
+
+    @test
+    func readAndNextEventShareTheStream(): void {
+        let srv = serve("preamble\ndata: x\n\n", "text/event-stream");
+        let stream = http.requestStream({"url": srv["url"]});
+
+        let line = stream.read();
+        let ev = stream.nextEvent();
+        http.shutdown(srv["server"]);
+
+        this.assertEquals("preamble", line);
+        this.assertEquals("x", (ev as dict<string, string>)["data"]);
+    }
+}
+
+class NextAwsEventTest extends test.Test {
+    @test
+    func anEventStreamMessageDecodesToHeadersAndPayload(): void {
+        let srv = serve(bytes.fromHex(AWS_FRAME), "application/vnd.amazon.eventstream");
+        let stream = http.requestStream({"url": srv["url"]});
+
+        let msg = stream.nextAwsEvent() as dict<string, any>;
+        let end = stream.nextAwsEvent();
+        http.shutdown(srv["server"]);
+
+        this.assertEquals({":event-type": "chunk", "flag": true}, msg["headers"]);
+        this.assertEquals("hello", (msg["payload"] as bytes).toString());
+        this.assertNull(end);
+    }
+
+    @test
+    func aCorruptMessageRaisesAnError(): void {
+        let srv = serve(
+            bytes.fromHex(AWS_FRAME.substring(0, AWS_FRAME.length() - 2) + "00"),
+            "application/vnd.amazon.eventstream"
+        );
+        let stream = http.requestStream({"url": srv["url"]});
+
+        string message = "";
+        try {
+            stream.nextAwsEvent();
+        } catch (Error e) {
+            message = e.message;
+        }
+        http.shutdown(srv["server"]);
+
+        this.assertTrue(message.contains("message checksum mismatch"));
+        this.assertTrue(stream.done());
+    }
+}

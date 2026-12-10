@@ -972,6 +972,7 @@ func (e *Evaluator) builtinModuleTable() map[string]map[string]builtinFunc {
 			"decorator":        e.reflectDecorator,
 			"parameters":       e.reflectParameters,
 			"returnType":       e.reflectReturnType,
+			"functionName":     e.reflectFunctionName,
 			"returnClass":      e.reflectReturnClass,
 			"resolveClass":     e.reflectResolveClass,
 			"doc":              e.reflectDoc,

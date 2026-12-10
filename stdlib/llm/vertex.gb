@@ -1,0 +1,219 @@
+module llm.vertex;
+import llm.contract;
+import llm.gcpauth;
+import llm.geminiformat;
+import llm.shared;
+import encoding;
+import json;
+
+const string DEFAULT_API_VERSION = "2026-10-21";
+const string SAMPLING_REMOVED_VERSION = "2026-10-21";
+
+/**
+ * Google Vertex AI client. Claude models use the Anthropic Messages format
+ * (rawPredict); every other model uses Gemini's generateContent.
+ */
+export class VertexClient implements contract.Client {
+    string project;
+    string region;
+    string endpoint;
+    string apiVersion;
+    int timeoutMs;
+    int maxRetries;
+    any tokenSource;
+    dict<string, any> credOpts;
+    gcpauth.Token token;
+
+    func chat(list<dict<string, any>> messages, dict<string, any> opts): dict<string, any> {
+        string model = requireModel(opts, "llm.vertex.chat");
+        if (isClaude(model)) {
+            let resp = this.post(
+                this._url("anthropic", model, "rawPredict"),
+                this._claudePayload(messages, opts, "llm.vertex.chat", false),
+                opts
+            );
+            return shared.messagesResult(resp, model);
+        }
+        let body = shared.mergeExtra(geminiformat.payload(messages, opts, "llm.vertex.chat"), opts);
+        return geminiformat.result(
+            this.post(this._url("google", model, "generateContent"), body, opts),
+            model
+        );
+    }
+
+    func chatStream(list<dict<string, any>> messages, dict<string, any> opts, callable callback): dict<string, any> {
+        string label = "llm.vertex.chatStream";
+        string model = requireModel(opts, label);
+        bool claude = isClaude(model);
+        dict<string, any> body = claude ? this._claudePayload(messages, opts, label, true) : shared.mergeExtra(geminiformat.payload(messages, opts, label), opts);
+        string url = claude ? this._url("anthropic", model, "streamRawPredict") : this._url("google", model, "streamGenerateContent") + "?alt=sse";
+        let stream = shared.openStream(
+            label,
+            {
+                "method":  "POST",
+                "url":     url,
+                "headers": shared.withHeaders(this._headers(), opts),
+                "body":    json.stringify(body),
+            },
+            this.maxRetries
+        );
+        let messagesStream = shared.MessagesStream(label, model);
+        let geminiStream = geminiformat.GeminiStream(model, label);
+        try {
+            let ev = stream.nextEvent();
+            while (ev != null) {
+                string data = (ev as dict<string, string>)["data"];
+                if (data.startsWith("{")) {
+                    let event = json.parse(data) as dict<string, any>;
+                    if (claude) {
+                        messagesStream.handle(event, callback, opts);
+                    } else {
+                        geminiStream.handle(event, callback, opts);
+                    }
+                }
+                ev = stream.nextEvent();
+            }
+        } finally {
+            stream.close();
+        }
+        return claude ? messagesStream.result() : geminiStream.result();
+    }
+
+    /** Exact input token count for a Claude request (count-tokens:rawPredict). */
+    func countTokens(list<dict<string, any>> messages, dict<string, any> opts): int {
+        string model = requireModel(opts, "llm.vertex.countTokens");
+        if (!isClaude(model)) {
+            throw RuntimeError("llm.vertex.countTokens: only Claude models are supported, got " + model);
+        }
+        let full = this._claudePayload(messages, opts, "llm.vertex.countTokens", false);
+        dict<string, any> payload = {"model": model};
+        for (key in ["messages", "system", "tools", "tool_choice", "thinking"]) {
+            if (full.contains(key)) {
+                payload[key] = full[key];
+            }
+        }
+        let resp = this.post(this._url("anthropic", "count-tokens", "rawPredict"), payload, opts);
+        return (resp["input_tokens"] ?? 0) as int;
+    }
+
+    func analyzeImage(bytes image, string prompt, dict<string, any> opts): dict<string, any> {
+        string mime = (opts["mimeType"] ?? "image/png") as string;
+        list<dict<string, any>> messages = [
+            {
+                "role":    "user",
+                "content": [
+                    {
+                        "type": "image",
+                        "source": {
+                            "type": "base64",
+                            "media_type": mime,
+                            "data": encoding.base64Encode(image),
+                        },
+                    },
+                    {"type": "text", "text": prompt},
+                ],
+            },
+        ];
+        return this.chat(messages, opts);
+    }
+
+    func embed(string text, dict<string, any> opts): dict<string, any> {
+        throw RuntimeError("llm.vertex.embed: not supported; use the gemini provider for embeddings");
+    }
+
+    func generateImage(string prompt, dict<string, any> opts): dict<string, any> {
+        throw RuntimeError("llm.vertex.generateImage: not supported");
+    }
+
+    func _claudePayload(list<dict<string, any>> messages, dict<string, any> opts, string label, bool stream): dict<string, any> {
+        string versionDate = this.apiVersion.startsWith("vertex-") ? this.apiVersion.substring(7, this.apiVersion.length()) : this.apiVersion;
+        if (versionDate >= SAMPLING_REMOVED_VERSION && (opts.contains("temperature") || opts.contains("topP"))) {
+            throw RuntimeError(label
+                + ": temperature and topP are not accepted on anthropic_version "
+                + this.apiVersion
+                + "; leave them out, or set apiVersion to vertex-2023-10-16");
+        }
+        let payload = shared.messagesPayload(messages, opts, label);
+        payload["anthropic_version"] = this.apiVersion;
+        if (stream) {
+            payload["stream"] = true;
+        }
+        return shared.mergeExtra(payload, opts);
+    }
+
+    func _url(string publisher, string model, string method): string {
+        return this.endpoint + "/v1/projects/" + this.project + "/locations/" + this.region + "/publishers/" + publisher + "/models/" + model + ":" + method;
+    }
+
+    func _headers(): dict<string, any> {
+        string value = "";
+        if (this.tokenSource != null) {
+            value = (this.tokenSource as callable)() as string;
+        } else {
+            if (this.token.stale()) {
+                this.token = gcpauth.resolve(this.credOpts, "llm.vertex");
+            }
+            value = this.token.value;
+        }
+        return {"Content-Type": "application/json", "Authorization": "Bearer " + value};
+    }
+
+    /** POST to the API; callOpts may carry `headers` and `timeoutMs` for this call. */
+    func post(string url, dict<string, any> payload, dict<string, any> callOpts = {}): dict<string, any> {
+        let resp = shared.send(
+            "llm.vertex POST " + url.substring(this.endpoint.length(), url.length()),
+            {
+                "timeoutMs": (callOpts["timeoutMs"] ?? this.timeoutMs) as int,
+                "method":    "POST",
+                "url":       url,
+                "headers":   shared.withHeaders(this._headers(), callOpts),
+                "body":      json.stringify(payload),
+            },
+            this.maxRetries
+        );
+        return json.parse(resp.text()) as dict<string, any>;
+    }
+}
+
+/**
+ * Build a VertexClient. Credentials follow Application Default Credentials
+ * (see llm.gcpauth); `accessToken` may also be a callable returning a fresh
+ * token. `project` defaults to GOOGLE_CLOUD_PROJECT or the credentials'
+ * project; `region` to GOOGLE_CLOUD_LOCATION, CLOUD_ML_REGION, then
+ * "global". Optional: `endpoint`, `apiVersion` (Claude's anthropic_version,
+ * default 2026-10-21), `timeoutMs`, `maxRetries`.
+ */
+export func connect(dict<string, any> opts): VertexClient {
+    let c = VertexClient();
+    c.tokenSource = null;
+    dict<string, any> credOpts = opts.copy();
+    if (opts["accessToken"] instanceof callable) {
+        c.tokenSource = opts["accessToken"];
+        credOpts["accessToken"] = "";
+    }
+    c.credOpts = credOpts;
+    c.token = gcpauth.resolve(credOpts, "llm.vertex");
+    let projectId = gcpauth.project(opts, c.token);
+    if (projectId == null) {
+        throw RuntimeError("llm.vertex: opts.project or GOOGLE_CLOUD_PROJECT is required");
+    }
+    c.project = projectId as string;
+    c.region = gcpauth.region(opts);
+    string host = c.region == "global" ? "https://aiplatform.googleapis.com" : "https://" + c.region + "-aiplatform.googleapis.com";
+    c.endpoint = ((opts["endpoint"] ?? host) as string).trimEnd("/");
+    c.apiVersion = (opts["apiVersion"] ?? DEFAULT_API_VERSION) as string;
+    c.timeoutMs = (opts["timeoutMs"] ?? 600000) as int;
+    c.maxRetries = shared.maxRetries(opts);
+    return c;
+}
+
+func isClaude(string model): bool {
+    return model.startsWith("claude");
+}
+
+func requireModel(dict<string, any> opts, string label): string {
+    if (!opts.contains("model")) {
+        throw RuntimeError(label + ": opts.model is required");
+    }
+    return opts["model"] as string;
+}

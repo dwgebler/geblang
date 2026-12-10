@@ -322,11 +322,36 @@ goes quiet for longer than that.
 | Method | Description |
 |--------|-------------|
 | `read()` | The next line of the body (trailing newline stripped), or `null` at end of stream. |
+| `nextEvent()` | The next server-sent event as `{event, data, id}`, or `null` at end of stream. |
+| `nextAwsEvent()` | The next AWS event-stream message as `{headers, payload}`, or `null` at end of stream. |
 | `status()` | The HTTP status code. |
 | `headers()` | The response headers as a dict; repeated headers follow the convention in [Repeated headers](#repeated-headers). |
 | `headerValues(name)` | Every value of the named header as a `list<string>`. |
 | `done()` | `true` once the stream has been fully read or closed. |
 | `close()` | Closes the underlying connection (call it when you stop early). |
+
+`nextEvent()` reads the `text/event-stream` format: `event` defaults to
+`"message"`, several `data` lines are joined with newlines, comment lines
+(starting with `:`) are skipped, and `id` keeps the last ID the server sent.
+A final event without its closing blank line is still returned. `read()` and
+`nextEvent()` consume the same body, so a caller can read a few raw lines
+first.
+
+```gb
+let stream = http.requestStream({"url": "https://example.com/feed"});
+let ev = stream.nextEvent();
+while (ev != null) {
+    io.println("${ev["event"]}: ${ev["data"]}");
+    ev = stream.nextEvent();
+}
+```
+
+`nextAwsEvent()` decodes AWS's binary event-stream framing, used by streaming
+AWS APIs such as Bedrock's `InvokeModelWithResponseStream`. `headers` is a dict
+of the message headers (strings, bools, ints, bytes, timestamps as epoch
+milliseconds and UUIDs as strings) and `payload` is `bytes`. Both checksums
+are verified; a corrupt or truncated message raises a `RuntimeError` naming
+the problem and closes the stream.
 
 Each stream is read independently, so a stream waiting on a slow server
 does not hold up others. `close()` may be called from another task; a

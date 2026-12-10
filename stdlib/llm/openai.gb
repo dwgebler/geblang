@@ -1,23 +1,33 @@
 module llm.openai;
 import llm.contract;
+import llm.shared;
 import bytes;
 import encoding;
-import http;
 import json;
 
+const string OPENAI_ENDPOINT = "https://api.openai.com";
+
 /**
- * OpenAI Chat Completions / Embeddings / Image APIs.
- * Authenticates via `Authorization: Bearer <apiKey>` on every
- * request. Endpoint defaults to `https://api.openai.com`; override
- * for Azure OpenAI or compatible local stacks via opts.endpoint.
+ * OpenAI Responses / Chat Completions / Embeddings / Image APIs.
+ * Authenticates via `Authorization: Bearer <apiKey>`; without an
+ * apiKey (local compatible servers) no Authorization header is sent.
+ * Endpoint defaults to `https://api.openai.com`, where
+ * `chat` uses the Responses API; a custom opts.endpoint (Azure
+ * OpenAI or a compatible local server) uses Chat Completions.
+ * opts.api ("responses" or "chat") overrides the choice.
  */
 export class OpenaiClient implements contract.Client {
     string apiKey;
     string endpoint;
     int timeoutMs;
+    int maxRetries;
     ?string organization;
+    ?string api;
 
     func chat(list<dict<string, any>> messages, dict<string, any> opts): dict<string, any> {
+        if (this._chatApi(opts) == "responses") {
+            return this._respond(messages, opts);
+        }
         string model = requireString(opts, "model", "llm.openai.chat");
         list<dict<string, any>> body = [];
         if (opts.contains("system")) {
@@ -30,11 +40,11 @@ export class OpenaiClient implements contract.Client {
         if (opts.contains("tools")) {
             payload["tools"] = openaiTools(opts["tools"] as list<any>);
         }
-        copyOpt(opts, payload, "toolChoice", "tool_choice");
-        copyOpt(opts, payload, "maxTokens", "max_tokens");
+        copyOpt(opts, payload, "maxTokens", this._maxTokensKey());
         copyOpt(opts, payload, "temperature", "temperature");
         copyOpt(opts, payload, "topP", "top_p");
-        let resp = this.post("/v1/chat/completions", payload);
+        this._portable(payload, opts, "chat", "llm.openai.chat");
+        let resp = this.post("/v1/chat/completions", shared.mergeExtra(payload, opts), opts);
         let choices = (resp["choices"] ?? []) as list<any>;
         if (choices.length() == 0) {
             throw RuntimeError("llm.openai.chat: response had no choices: " + json.stringify(resp));
@@ -46,8 +56,11 @@ export class OpenaiClient implements contract.Client {
             "content":    (message["content"] ?? "") as string,
             "model":      (resp["model"] ?? model) as string,
             "stopReason": (choice["finish_reason"] ?? "") as string,
-            "usage":      usageDict(usage, "prompt_tokens", "completion_tokens", "total_tokens"),
+            "usage":      chatUsage(usage),
         };
+        if (message["refusal"] != null) {
+            result["refusal"] = message["refusal"] as string;
+        }
         if (message.contains("tool_calls") && message["tool_calls"] != null) {
             result["toolCalls"] = parseOpenaiToolCalls(message["tool_calls"] as list<any>);
         }
@@ -55,6 +68,9 @@ export class OpenaiClient implements contract.Client {
     }
 
     func chatStream(list<dict<string, any>> messages, dict<string, any> opts, callable callback): dict<string, any> {
+        if (this._chatApi(opts) == "responses") {
+            return this._respondStream(messages, opts, callback);
+        }
         string model = requireString(opts, "model", "llm.openai.chatStream");
         list<dict<string, any>> body = [];
         if (opts.contains("system")) {
@@ -67,61 +83,257 @@ export class OpenaiClient implements contract.Client {
         if (opts.contains("tools")) {
             payload["tools"] = openaiTools(opts["tools"] as list<any>);
         }
-        copyOpt(opts, payload, "maxTokens", "max_tokens");
+        copyOpt(opts, payload, "maxTokens", this._maxTokensKey());
         copyOpt(opts, payload, "temperature", "temperature");
         copyOpt(opts, payload, "topP", "top_p");
-        let stream = http.requestStream({
-            "method":  "POST",
-            "url":     this.endpoint + "/v1/chat/completions",
-            "headers": {
-                "Content-Type": "application/json",
-                "Authorization": "Bearer " + this.apiKey,
-            },
-            "body":    json.stringify(payload),
-        });
-        let status = stream.status();
-        if (status < 200 || status >= 300) {
-            stream.close();
-            throw RuntimeError("llm.openai.chatStream: request failed with status " + (status as string));
+        this._portable(payload, opts, "chat", "llm.openai.chatStream");
+        if (this._isOpenaiEndpoint()) {
+            payload["stream_options"] = {"include_usage": true};
         }
+        let stream = shared.openStream(
+            "llm.openai.chatStream",
+            {
+                "method":  "POST",
+                "url":     this._url("/v1/chat/completions", payload),
+                "headers": shared.withHeaders(this._headers(), opts),
+                "body":    json.stringify(shared.mergeExtra(payload, opts)),
+            },
+            this.maxRetries
+        );
+        dict<string, any> usage = {};
         string content = "";
+        string refusal = "";
         string finishReason = "";
         string respModel = model;
-        let line = stream.read();
-        while (line != null) {
-            string l = line as string;
-            if (l.startsWith("data: ")) {
-                string data = l.substring(6);
+        dict<int, dict<string, any>> calls = {};
+        try {
+            let ev = stream.nextEvent();
+            while (ev != null) {
+                string data = (ev as dict<string, string>)["data"];
                 if (data == "[DONE]") {
                     break;
                 }
-                let chunk = json.parse(data) as dict<string, any>;
-                if (chunk.contains("model")) {
-                    respModel = chunk["model"] as string;
-                }
-                let choices = (chunk["choices"] ?? []) as list<any>;
-                if (choices.length() > 0) {
-                    let choice = choices[0] as dict<string, any>;
-                    let delta = (choice["delta"] ?? {}) as dict<string, any>;
-                    if (delta.contains("content") && delta["content"] != null) {
-                        string piece = delta["content"] as string;
-                        content = content + piece;
-                        callback(piece);
+                if (data.startsWith("{")) {
+                    let chunk = json.parse(data) as dict<string, any>;
+                    respModel = (chunk["model"] ?? respModel) as string;
+                    if (chunk["usage"] instanceof dict) {
+                        usage = chunk["usage"] as dict<string, any>;
                     }
-                    if (choice.contains("finish_reason") && choice["finish_reason"] != null) {
-                        finishReason = choice["finish_reason"] as string;
+                    let choices = (chunk["choices"] ?? []) as list<any>;
+                    if (choices.length() > 0) {
+                        let choice = choices[0] as dict<string, any>;
+                        let delta = (choice["delta"] ?? {}) as dict<string, any>;
+                        if (delta["content"] != null) {
+                            string piece = delta["content"] as string;
+                            content = content + piece;
+                            shared.emit(callback, opts, {"type": "text", "text": piece});
+                        }
+                        if (delta["refusal"] != null) {
+                            refusal = refusal + (delta["refusal"] as string);
+                        }
+                        for (tc in (delta["tool_calls"] ?? []) as list<any>) {
+                            streamToolCall(calls, tc as dict<string, any>, callback, opts);
+                        }
+                        if (choice["finish_reason"] != null) {
+                            finishReason = choice["finish_reason"] as string;
+                        }
                     }
                 }
+                ev = stream.nextEvent();
             }
-            line = stream.read();
+        } finally {
+            stream.close();
         }
-        stream.close();
-        return {
-            "content": content,
-            "model": respModel,
+        dict<string, any> result = {
+            "content":    content,
+            "model":      respModel,
             "stopReason": finishReason,
-            "usage": usageDict({}, "", "", ""),
+            "usage":      chatUsage(usage),
         };
+        if (usage.length() > 0) {
+            shared.emit(callback, opts, {"type": "usage", "usage": result["usage"]});
+        }
+        if (!refusal.isEmpty()) {
+            result["refusal"] = refusal;
+        }
+        if (calls.length() > 0) {
+            list<any> toolCalls = [];
+            for (i in calls.keys().sorted()) {
+                let call = calls[i as int];
+                string args = call["arguments"] as string;
+                toolCalls.push({
+                    "id": call["id"],
+                    "name": call["name"],
+                    "arguments": args.isEmpty() ? {} : json.parse(args),
+                });
+            }
+            result["toolCalls"] = toolCalls;
+        }
+        return result;
+    }
+
+    func _chatApi(dict<string, any> opts): string {
+        string api = (opts["api"] ?? this.api ?? (this._isOpenaiEndpoint() ? "responses" : "chat")) as string;
+        if (api != "responses" && api != "chat") {
+            throw RuntimeError("llm.openai: api must be \"responses\" or \"chat\", got \"" + api + "\"");
+        }
+        return api;
+    }
+
+    func _url(string path, dict<string, any> payload): string {
+        return this.endpoint + path;
+    }
+
+    func _label(): string {
+        return "llm.openai";
+    }
+
+    func _isOpenaiEndpoint(): bool {
+        return this.endpoint.trimEnd("/") == OPENAI_ENDPOINT;
+    }
+
+    /* OpenAI's own Chat Completions rejects max_tokens for current models; compatible servers expect it. */
+    func _maxTokensKey(): string {
+        return this._isOpenaiEndpoint() ? "max_completion_tokens" : "max_tokens";
+    }
+
+    func _respond(list<dict<string, any>> messages, dict<string, any> opts): dict<string, any> {
+        string model = requireString(opts, "model", "llm.openai.chat");
+        let payload = this._responsesPayload(messages, opts, "llm.openai.chat");
+        let resp = this.post("/v1/responses", shared.mergeExtra(payload, opts), opts);
+        return responsesResult(resp, model);
+    }
+
+    func _respondStream(list<dict<string, any>> messages, dict<string, any> opts, callable callback): dict<string, any> {
+        string label = "llm.openai.chatStream";
+        string model = requireString(opts, "model", label);
+        let payload = this._responsesPayload(messages, opts, label);
+        payload["stream"] = true;
+        let stream = shared.openStream(
+            label,
+            {
+                "method":  "POST",
+                "url":     this._url("/v1/responses", payload),
+                "headers": shared.withHeaders(this._headers(), opts),
+                "body":    json.stringify(shared.mergeExtra(payload, opts)),
+            },
+            this.maxRetries
+        );
+        ?dict<string, any> final = null;
+        try {
+            let ev = stream.nextEvent();
+            while (ev != null) {
+                string data = (ev as dict<string, string>)["data"];
+                if (data.startsWith("{")) {
+                    let done = responsesStreamEvent(
+                        json.parse(data) as dict<string, any>,
+                        callback,
+                        opts,
+                        label
+                    );
+                    if (done != null) {
+                        final = done;
+                    }
+                }
+                ev = stream.nextEvent();
+            }
+        } finally {
+            stream.close();
+        }
+        if (final == null) {
+            throw RuntimeError(label + ": the stream ended before the response completed");
+        }
+        let result = responsesResult(final as dict<string, any>, model);
+        shared.emit(callback, opts, {"type": "usage", "usage": result["usage"]});
+        return result;
+    }
+
+    func _responsesPayload(list<dict<string, any>> messages, dict<string, any> opts, string label): dict<string, any> {
+        string model = requireString(opts, "model", label);
+        dict<string, any> payload = {
+            "model":   model,
+            "input":   responsesInput(messages),
+            "store":   false,
+            "include": ["reasoning.encrypted_content"],
+        };
+        if (opts.contains("system")) {
+            payload["instructions"] = opts["system"];
+        }
+        if (opts.contains("tools")) {
+            payload["tools"] = responsesTools(opts["tools"] as list<any>);
+        }
+        copyOpt(opts, payload, "maxTokens", "max_output_tokens");
+        copyOpt(opts, payload, "temperature", "temperature");
+        copyOpt(opts, payload, "topP", "top_p");
+        this._portable(payload, opts, "responses", label);
+        return payload;
+    }
+
+    func _portable(dict<string, any> payload, dict<string, any> opts, string api, string label): void {
+        if (opts.contains("toolChoice")) {
+            payload["tool_choice"] = openaiToolChoice(opts["toolChoice"], api);
+        }
+        let level = shared.effort(opts, label);
+        if (level == "max") {
+            throw RuntimeError(label + ": effort \"max\" is not supported by OpenAI; use \"xhigh\"");
+        }
+        if (level != null) {
+            if (api == "responses") {
+                payload["reasoning"] = {"effort": level};
+            } else {
+                payload["reasoning_effort"] = level;
+            }
+        }
+        if (shared.thinking(opts, label) != null) {
+            shared.unsupported(
+                label,
+                "thinking",
+                "OpenAI reasoning models always reason; use effort"
+            );
+        }
+        if (opts.contains("cache") && !(opts["cache"] as bool)) {
+            shared.unsupported(label, "cache: false", "OpenAI caches prompts automatically");
+        }
+        if (opts.contains("stop")) {
+            if (api == "responses") {
+                shared.unsupported(
+                    label,
+                    "stop",
+                    "the Responses API has no stop sequences; use api \"chat\""
+                );
+            }
+            payload["stop"] = opts["stop"];
+        }
+        if (opts.contains("responseFormat")) {
+            dict<string, any> format = {
+                "name":   (opts["responseFormatName"] ?? "response") as string,
+                "schema": opts["responseFormat"],
+                "strict": true,
+            };
+            if (api == "responses") {
+                format["type"] = "json_schema";
+                payload["text"] = {"format": format};
+            } else {
+                payload["response_format"] = {"type": "json_schema", "json_schema": format};
+            }
+        }
+    }
+
+    func _headers(): dict<string, any> {
+        let headers = this._authHeaders();
+        headers["Content-Type"] = "application/json";
+        return headers;
+    }
+
+    func _authHeaders(): dict<string, any> {
+        dict<string, any> headers = {};
+        if (!this.apiKey.isEmpty()) {
+            headers["Authorization"] = "Bearer " + this.apiKey;
+        }
+        if (this.organization != null) {
+            headers["OpenAI-Organization"] = this.organization as string;
+        }
+        return headers;
     }
 
     func embed(string text, dict<string, any> opts): dict<string, any> {
@@ -138,7 +350,7 @@ export class OpenaiClient implements contract.Client {
         return {
             "vector": first["embedding"],
             "model":  (resp["model"] ?? model) as string,
-            "usage":  usageDict(usage, "prompt_tokens", "", "total_tokens"),
+            "usage":  shared.usage((usage["prompt_tokens"] ?? 0) as int, 0, 0, 0, 0, usage),
         };
     }
 
@@ -156,7 +368,7 @@ export class OpenaiClient implements contract.Client {
         return {
             "vectors": vectors,
             "model":   (resp["model"] ?? model) as string,
-            "usage":   usageDict(usage, "prompt_tokens", "", "total_tokens"),
+            "usage":   shared.usage((usage["prompt_tokens"] ?? 0) as int, 0, 0, 0, 0, usage),
         };
     }
 
@@ -170,7 +382,7 @@ export class OpenaiClient implements contract.Client {
         ];
         list<dict<string, any>> messages = [{"role": "user", "content": content}];
         dict<string, any> payload = {"model": model, "messages": messages};
-        copyOpt(opts, payload, "maxTokens", "max_tokens");
+        copyOpt(opts, payload, "maxTokens", this._maxTokensKey());
         copyOpt(opts, payload, "temperature", "temperature");
         let resp = this.post("/v1/chat/completions", payload);
         let choices = (resp["choices"] ?? []) as list<any>;
@@ -184,7 +396,7 @@ export class OpenaiClient implements contract.Client {
             "content":    (message["content"] ?? "") as string,
             "model":      (resp["model"] ?? model) as string,
             "stopReason": (choice["finish_reason"] ?? "") as string,
-            "usage":      usageDict(usage, "prompt_tokens", "completion_tokens", "total_tokens"),
+            "usage":      chatUsage(usage),
         };
     }
 
@@ -215,32 +427,20 @@ export class OpenaiClient implements contract.Client {
         return {"images": images, "model": model};
     }
 
-    func post(string path, dict<string, any> payload): dict<string, any> {
-        string body = json.stringify(payload);
-        dict<string, any> headers = {
-            "Content-Type":  "application/json",
-            "Authorization": "Bearer " + this.apiKey,
-        };
-        if (this.organization != null) {
-            headers["OpenAI-Organization"] = this.organization as string;
-        }
-        let resp = http.requestWithOptions({
-            "timeoutMs": this.timeoutMs,
-            "method":  "POST",
-            "url":     this.endpoint + path,
-            "headers": headers,
-            "body":    body,
-        });
-        let status = resp["status"] as int;
-        if (status < 200 || status >= 300) {
-            throw RuntimeError("llm.openai POST "
-                + path
-                + " failed: "
-                + (status as string)
-                + " "
-                + (resp["body"] as string));
-        }
-        return json.parse(resp["body"] as string) as dict<string, any>;
+    /** POST to the API; callOpts may carry `headers` and `timeoutMs` for this call. */
+    func post(string path, dict<string, any> payload, dict<string, any> callOpts = {}): dict<string, any> {
+        let resp = shared.send(
+            this._label() + " POST " + path,
+            {
+                "timeoutMs": (callOpts["timeoutMs"] ?? this.timeoutMs) as int,
+                "method":    "POST",
+                "url":       this._url(path, payload),
+                "headers":   shared.withHeaders(this._headers(), callOpts),
+                "body":      json.stringify(payload),
+            },
+            this.maxRetries
+        );
+        return json.parse(resp.text()) as dict<string, any>;
     }
 
     func models(): list<dict<string, any>> {
@@ -249,57 +449,59 @@ export class OpenaiClient implements contract.Client {
         list<dict<string, any>> out = [];
         for (entry in data) {
             let item = entry as dict<string, any>;
-            out = out.push({
+            dict<string, any> model = {
                 "id":      (item["id"] ?? "") as string,
                 "ownedBy": (item["owned_by"] ?? "") as string,
                 "created": item["created"] ?? 0,
-            });
+            };
+            /* vLLM and OpenRouter list the context window; OpenAI does not. */
+            let window = item["max_model_len"] ?? item["context_length"];
+            if (window != null) {
+                model["contextWindow"] = window;
+            }
+            out.push(model);
         }
         return out;
     }
 
     func get(string path): dict<string, any> {
-        dict<string, any> headers = {"Authorization": "Bearer " + this.apiKey};
-        if (this.organization != null) {
-            headers["OpenAI-Organization"] = this.organization as string;
-        }
-        let resp = http.requestWithOptions({
-            "timeoutMs": this.timeoutMs,
-            "method": "GET",
-            "url": this.endpoint + path,
-            "headers": headers,
-        });
-        let status = resp["status"] as int;
-        if (status < 200 || status >= 300) {
-            throw RuntimeError("llm.openai GET "
-                + path
-                + " failed: "
-                + (status as string)
-                + " "
-                + (resp["body"] as string));
-        }
-        return json.parse(resp["body"] as string) as dict<string, any>;
+        let headers = this._authHeaders();
+        let resp = shared.send(
+            this._label() + " GET " + path,
+            {
+                "timeoutMs": this.timeoutMs,
+                "method":    "GET",
+                "url":       this._url(path, {}),
+                "headers":   headers,
+            },
+            this.maxRetries
+        );
+        return json.parse(resp.text()) as dict<string, any>;
     }
 }
 
 /**
  * Build an OpenaiClient from a llm.client options dict.
- * Required: `apiKey`. Optional: `endpoint` (default
- * https://api.openai.com), `organization`.
+ * Required: `apiKey`, unless a custom `endpoint` is set. Optional: `endpoint` (default
+ * https://api.openai.com), `organization`, `api` ("responses" or
+ * "chat"; defaults to "responses" on the OpenAI endpoint),
+ * `timeoutMs`, `maxRetries` (default 2).
  */
 export func connect(dict<string, any> opts): OpenaiClient {
-    if (!opts.contains("apiKey")) {
-        throw RuntimeError("llm.openai: opts.apiKey is required");
+    if (!opts.contains("apiKey") && !opts.contains("endpoint")) {
+        throw RuntimeError("llm.openai: opts.apiKey is required (it is optional only with a custom endpoint)");
     }
     let c = OpenaiClient();
-    c.apiKey = opts["apiKey"] as string;
-    c.endpoint = opts.contains("endpoint") ? (opts["endpoint"] as string) : "https://api.openai.com";
+    c.apiKey = (opts["apiKey"] ?? "") as string;
+    c.endpoint = opts.contains("endpoint") ? (opts["endpoint"] as string) : OPENAI_ENDPOINT;
     if (opts.contains("organization")) {
         c.organization = opts["organization"] as string;
     } else {
         c.organization = null;
     }
     c.timeoutMs = opts.contains("timeoutMs") ? (opts["timeoutMs"] as int) : 600000;
+    c.api = opts.contains("api") ? (opts["api"] as string) : null;
+    c.maxRetries = shared.maxRetries(opts);
     return c;
 }
 
@@ -320,21 +522,14 @@ func copyOpt(dict<string, any> src, dict<string, any> dst, string srcKey, string
     }
 }
 
-func usageDict(dict<string, any> raw, string inKey, string outKey, string totalKey): dict<string, any> {
-    int inputTokens = inKey.isEmpty() ? 0 : ((raw[inKey] ?? 0) as int);
-    int outputTokens = outKey.isEmpty() ? 0 : ((raw[outKey] ?? 0) as int);
-    int totalTokens = totalKey.isEmpty() ? 0 : ((raw[totalKey] ?? 0) as int);
-    return {
-        "inputTokens":  inputTokens,
-        "outputTokens": outputTokens,
-        "totalTokens":  totalTokens,
-    };
-}
-
 func openaiTools(list<any> tools): list<any> {
     list<any> out = [];
     for (t in tools) {
         let tool = t as dict<string, any>;
+        if (tool.contains("type")) {
+            out.push(tool);
+            continue;
+        }
         out = out.push({
             "type": "function",
             "function": {
@@ -377,6 +572,57 @@ func openaiToolMessage(dict<string, any> m): dict<string, any> {
     return m;
 }
 
+/** Accumulates one Chat Completions tool-call delta into calls, keyed by its index. */
+func streamToolCall(dict<int, dict<string, any>> calls, dict<string, any> tc, callable callback, dict<string, any> opts): void {
+    int index = (tc["index"] ?? 0) as int;
+    if (!calls.contains(index)) {
+        calls[index] = {"id": "", "name": "", "arguments": ""};
+    }
+    let call = calls[index];
+    if (tc["id"] != null) {
+        call["id"] = tc["id"];
+    }
+    let fn = (tc["function"] ?? {}) as dict<string, any>;
+    if (fn["name"] != null) {
+        call["name"] = fn["name"];
+    }
+    string part = (fn["arguments"] ?? "") as string;
+    call["arguments"] = (call["arguments"] as string) + part;
+    shared.emit(callback, opts, {"type": "tool_input", "index": index, "partialJson": part});
+}
+
+/** Emits the typed event for one Responses stream event; returns the final response once it completes. */
+func responsesStreamEvent(dict<string, any> event, callable callback, dict<string, any> opts, string label): ?dict<string, any> {
+    string kind = (event["type"] ?? "") as string;
+    if (kind == "response.output_item.added") {
+        shared.emit(callback, opts, {
+            "type": "block_start",
+            "index": event["output_index"],
+            "block": event["item"],
+        });
+    } else if (kind == "response.output_text.delta") {
+        shared.emit(callback, opts, {"type": "text", "text": event["delta"]});
+    } else if (kind == "response.reasoning_summary_text.delta" || kind == "response.reasoning_text.delta") {
+        shared.emit(callback, opts, {"type": "thinking", "text": event["delta"]});
+    } else if (kind == "response.function_call_arguments.delta") {
+        shared.emit(callback, opts, {
+            "type": "tool_input",
+            "index": event["output_index"],
+            "partialJson": event["delta"],
+        });
+    } else if (kind == "response.output_item.done") {
+        shared.emit(callback, opts, {"type": "block_stop", "index": event["output_index"]});
+    } else if (kind == "response.completed" || kind == "response.incomplete") {
+        return event["response"] as dict<string, any>;
+    } else if (kind == "response.failed" || kind == "error") {
+        let response = (event["response"] ?? {}) as dict<string, any>;
+        let error = (response["error"] ?? event) as dict<string, any>;
+        string body = json.stringify(event);
+        throw contract.LlmError(label + " failed mid-stream: " + body, 0, (error["code"] ?? error["type"] ?? "") as string, false, 0, "", body);
+    }
+    return null;
+}
+
 func parseOpenaiToolCalls(list<any> tcs): list<any> {
     list<any> out = [];
     for (tc in tcs) {
@@ -386,4 +632,183 @@ func parseOpenaiToolCalls(list<any> tcs): list<any> {
         out = out.push({"id": call["id"], "name": fn["name"], "arguments": json.parse(argsStr)});
     }
     return out;
+}
+
+/* OpenAI counts cached input inside input tokens; llm reports it apart, as Anthropic does. */
+func normalizedUsage(dict<string, any> raw, string inKey, string outKey, string inDetailsKey, string outDetailsKey): dict<string, any> {
+    let inDetails = (raw[inDetailsKey] ?? {}) as dict<string, any>;
+    let outDetails = (raw[outDetailsKey] ?? {}) as dict<string, any>;
+    int cached = (inDetails["cached_tokens"] ?? 0) as int;
+    return shared.usage(
+        ((raw[inKey] ?? 0) as int) - cached,
+        (raw[outKey] ?? 0) as int,
+        cached,
+        0,
+        (outDetails["reasoning_tokens"] ?? 0) as int,
+        raw
+    );
+}
+
+func chatUsage(dict<string, any> raw): dict<string, any> {
+    return normalizedUsage(
+        raw,
+        "prompt_tokens",
+        "completion_tokens",
+        "prompt_tokens_details",
+        "completion_tokens_details"
+    );
+}
+
+/** A tool with a `type` (a hosted tool such as web_search) is OpenAI's own definition and passes unchanged. */
+func responsesTools(list<any> tools): list<any> {
+    list<any> out = [];
+    for (t in tools) {
+        let tool = t as dict<string, any>;
+        if (tool.contains("type")) {
+            out.push(tool);
+            continue;
+        }
+        out.push({
+            "type":        "function",
+            "name":        tool["name"],
+            "description": (tool["description"] ?? "") as string,
+            "parameters":  tool["parameters"] ?? {},
+        });
+    }
+    return out;
+}
+
+/** Portable "auto", "any", "none" or a tool name; OpenAI's own strings and dicts pass through (dicts reshaped per api). */
+func openaiToolChoice(any choice, string api): any {
+    if (choice instanceof dict) {
+        let c = choice as dict<string, any>;
+        if (api == "responses" && c.contains("function")) {
+            return {"type": "function", "name": (c["function"] as dict<string, any>)["name"]};
+        }
+        return c;
+    }
+    string name = choice as string;
+    if (name == "auto" || name == "none" || name == "required") {
+        return name;
+    }
+    if (name == "any") {
+        return "required";
+    }
+    if (api == "responses") {
+        return {"type": "function", "name": name};
+    }
+    return {"type": "function", "function": {"name": name}};
+}
+
+func responsesInput(list<dict<string, any>> messages): list<any> {
+    list<any> input = [];
+    for (m in messages) {
+        string role = (m["role"] ?? "") as string;
+        if (m.contains("blocks")) {
+            input.extend(m["blocks"] as list<any>);
+        } else if (role == "tool") {
+            input.push({
+                "type": "function_call_output",
+                "call_id": m["toolCallId"],
+                "output": (m["content"] ?? "") as string,
+            });
+        } else if (m.contains("toolCalls")) {
+            string text = (m["content"] ?? "") as string;
+            if (!text.isEmpty()) {
+                input.push({"role": "assistant", "content": text});
+            }
+            for (tc in m["toolCalls"] as list<any>) {
+                let call = tc as dict<string, any>;
+                input.push({
+                    "type":      "function_call",
+                    "call_id":   call["id"],
+                    "name":      call["name"],
+                    "arguments": json.stringify(call["arguments"] ?? {}),
+                });
+            }
+        } else if (m["content"] instanceof list) {
+            input.push({"role": role, "content": responsesParts(m["content"] as list<any>, role)});
+        } else {
+            input.push(m);
+        }
+    }
+    return input;
+}
+
+func responsesParts(list<any> parts, string role): list<any> {
+    list<any> out = [];
+    for (p in parts) {
+        let part = p as dict<string, any>;
+        string kind = (part["type"] ?? "") as string;
+        if (kind == "text") {
+            out.push({
+                "type": role == "assistant" ? "output_text" : "input_text",
+                "text": part["text"],
+            });
+        } else if (kind == "image_url") {
+            let image = part["image_url"];
+            string url = image instanceof dict ? ((image as dict<string, any>)["url"] as string) : (image as string);
+            out.push({"type": "input_image", "image_url": url});
+        } else {
+            out.push(part);
+        }
+    }
+    return out;
+}
+
+func responsesResult(dict<string, any> resp, string model): dict<string, any> {
+    let output = (resp["output"] ?? []) as list<any>;
+    string text = "";
+    string refusal = "";
+    list<any> toolCalls = [];
+    for (raw in output) {
+        let item = raw as dict<string, any>;
+        string kind = (item["type"] ?? "") as string;
+        if (kind == "message") {
+            for (c in (item["content"] ?? []) as list<any>) {
+                let part = c as dict<string, any>;
+                string partType = (part["type"] ?? "") as string;
+                if (partType == "output_text") {
+                    text = text + ((part["text"] ?? "") as string);
+                } else if (partType == "refusal") {
+                    refusal = refusal + ((part["refusal"] ?? "") as string);
+                }
+            }
+        } else if (kind == "function_call") {
+            string args = (item["arguments"] ?? "") as string;
+            toolCalls.push({
+                "id": item["call_id"],
+                "name": item["name"],
+                "arguments": json.parse(args.isEmpty() ? "{}" : args),
+            });
+        }
+    }
+    let details = (resp["incomplete_details"] ?? {}) as dict<string, any>;
+    string stopReason = "stop";
+    if (resp["status"] == "incomplete") {
+        stopReason = details["reason"] == "max_output_tokens" ? "length" : ((details["reason"] ?? "incomplete") as string);
+    } else if (toolCalls.length() > 0) {
+        stopReason = "tool_calls";
+    }
+    let usage = (resp["usage"] ?? {}) as dict<string, any>;
+    dict<string, any> result = {
+        "content":    text,
+        "model":      (resp["model"] ?? model) as string,
+        "stopReason": stopReason,
+        "usage":      normalizedUsage(
+            usage,
+            "input_tokens",
+            "output_tokens",
+            "input_tokens_details",
+            "output_tokens_details"
+        ),
+        "blocks":     output,
+    };
+    if (!refusal.isEmpty()) {
+        result["refusal"] = refusal;
+    }
+    if (toolCalls.length() > 0) {
+        result["toolCalls"] = toolCalls;
+    }
+    return result;
 }

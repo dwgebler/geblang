@@ -1,0 +1,506 @@
+/**
+ * @title llm Anthropic features
+ * @summary Token counting (Anthropic and Bedrock Claude), Message Batches, the Files API, and server tools: a tool with a `type` passes through unchanged, and pause_turn results carry the container id for the next request.
+ */
+import test;
+import bytes;
+import http;
+import io;
+import json;
+import path;
+import sys;
+import web;
+import llm;
+
+/** Replays responses per "METHOD /path" in order, with @HOST@ replaced by the server's host, and logs every request. */
+func serve(dict<string, list<any>> routes): dict<string, any> {
+    let dir = io.tempDir("llmanthropicfeat_");
+    let server = http.listen("127.0.0.1:0", func(dict<string, any> req): dict<string, any> {
+        string logFile = path.join(dir, "log");
+        string key = (req["method"] as string) + " " + (req["path"] as string);
+        int seen = 0;
+        if (io.exists(logFile)) {
+            for (line in io.readText(logFile).split("\n")) {
+                if (!(line as string).isEmpty() && (json.parse(line as string) as dict<string, any>)["key"] == key) {
+                    seen += 1;
+                }
+            }
+        }
+        let headers = req["headers"] as dict<string, any>;
+        io.appendText(logFile, json.stringify({
+            "key": key,
+            "query": req["query"],
+            "body": req["body"],
+            "contentType": headers["Content-Type"] ?? "",
+            "apiKey": headers["X-Api-Key"] ?? "",
+        }) + "\n");
+        let replies = routes[key] ?? [{"status": 404, "body": "{\"error\":{\"type\":\"not_found_error\",\"message\":\"" + key + "\"}}"}];
+        let reply = replies[seen < replies.length() ? seen : replies.length() - 1] as dict<string, any>;
+        let replyBody = reply["body"];
+        if (replyBody instanceof string) {
+            replyBody = (replyBody as string).replace("@HOST@", req["host"] as string);
+        }
+        return {
+            "status": reply["status"] ?? 200,
+            "headers": {"Content-Type": reply["contentType"] ?? "application/json"},
+            "body": replyBody,
+        };
+    });
+    let port = (http.serverAddr(server).split(":")[1] as string) as int;
+    sys.sleep(20);
+    return {"server": server, "dir": dir, "endpoint": "http://127.0.0.1:" + (port as string)};
+}
+
+func requests(dict<string, any> mock, string key): list<dict<string, any>> {
+    list<dict<string, any>> out = [];
+    for (line in io.readText(path.join(mock["dir"] as string, "log")).split("\n")) {
+        if (!(line as string).isEmpty()) {
+            let entry = json.parse(line as string) as dict<string, any>;
+            if (entry["key"] == key) {
+                out.push(entry);
+            }
+        }
+    }
+    return out;
+}
+
+func body(dict<string, any> entry): dict<string, any> {
+    return json.parse(entry["body"] as string) as dict<string, any>;
+}
+
+func stop(dict<string, any> mock): void {
+    http.shutdown(mock["server"]);
+    io.remove(mock["dir"] as string);
+}
+
+func anthropic(dict<string, any> mock): llm.anthropic.AnthropicClient {
+    return llm.client({"provider": "anthropic", "apiKey": "k", "endpoint": mock["endpoint"], "maxRetries": 0}) as llm.anthropic.AnthropicClient;
+}
+
+const string BATCH = "{\"id\":\"msgbatch_1\",\"type\":\"message_batch\",\"processing_status\":\"in_progress\",\"request_counts\":{\"processing\":2,\"succeeded\":0,\"errored\":0,\"canceled\":0,\"expired\":0},\"created_at\":\"2026-12-10T10:00:00Z\",\"ended_at\":null,\"expires_at\":\"2026-12-11T10:00:00Z\"}";
+
+class TokenCountingTest extends test.Test {
+    @test
+    func anthropicCountsWithOnlyTheFieldsCountTokensAccepts(): void {
+        let mock = serve({"POST /v1/messages/count_tokens": [{"body": "{\"input_tokens\":42}"}]});
+
+        int n = anthropic(mock).countTokens([{"role": "user", "content": "Hi"}], {
+            "model": "claude-opus-5-5",
+            "system": "Be brief.",
+            "maxTokens": 500,
+            "stop": ["END"],
+            "tools": [{"name": "f", "parameters": {"type": "object"}}],
+        });
+        let sent = body(requests(mock, "POST /v1/messages/count_tokens")[0]);
+        stop(mock);
+
+        this.assertEquals(42, n);
+        this.assertEquals(["messages", "model", "system", "tools"], sent.keys().sorted());
+    }
+
+    @test
+    func bedrockCountsClaudeRequestsThroughCountTokens(): void {
+        string model = "anthropic.claude-opus-5-5";
+        let mock = serve({
+            "POST /model/" + model + "/count-tokens": [{"body": "{\"inputTokens\":17}"}],
+        });
+        let c = llm.client({"provider": "bedrock", "region": "us-east-1", "accessKey": "A", "secretKey": "S", "endpoint": mock["endpoint"]}) as llm.bedrock.BedrockClient;
+
+        int n = c.countTokens([{"role": "user", "content": "Hi"}], {"model": model});
+        let sent = body(requests(mock, "POST /model/" + model + "/count-tokens")[0]);
+        stop(mock);
+
+        this.assertEquals(17, n);
+        let invoke = json.parse(((sent["input"] as dict<string, any>)["invokeModel"] as dict<string, any>)["body"] as string) as dict<string, any>;
+        this.assertEquals("bedrock-2023-05-31", invoke["anthropic_version"]);
+        this.assertEquals([{"role": "user", "content": "Hi"}], invoke["messages"]);
+    }
+
+    @test
+    func bedrockCountTokensRejectsNonClaudeModels(): void {
+        let c = llm.client({"provider": "bedrock", "region": "us-east-1", "accessKey": "A", "secretKey": "S", "endpoint": "http://127.0.0.1:1"}) as llm.bedrock.BedrockClient;
+        string message = "";
+
+        try {
+            c.countTokens([{"role": "user", "content": "Hi"}], {"model": "amazon.nova-pro-v1"});
+        } catch (RuntimeError e) {
+            message = e.message;
+        }
+
+        this.assertEquals(
+            "llm.bedrock.countTokens: token counting is supported for Claude models only, got amazon.nova-pro-v1",
+            message
+        );
+    }
+}
+
+class BatchTest extends test.Test {
+    @test
+    func submitTranslatesEachRequestLikeChat(): void {
+        let mock = serve({"POST /v1/messages/batches": [{"body": BATCH}]});
+
+        let status = anthropic(mock).submitBatch([
+            {
+                "id": "first",
+                "messages": [{"role": "user", "content": "One"}],
+                "opts": {"model": "claude-opus-5-5", "system": "S", "effort": "low"},
+            },
+            {
+                "id": "second",
+                "messages": [{"role": "user", "content": "Two"}],
+                "opts": {"model": "claude-opus-5-5", "maxTokens": 99},
+            },
+        ]);
+        let sent = body(requests(mock, "POST /v1/messages/batches")[0]);
+        stop(mock);
+
+        let items = sent["requests"] as list<any>;
+        this.assertEquals("first", items[0]["custom_id"]);
+        this.assertEquals(
+            {
+                "messages": [{"role": "user", "content": "One"}],
+                "max_tokens": 1024,
+                "system": "S",
+                "output_config": {"effort": "low"},
+                "model": "claude-opus-5-5",
+            },
+            items[0]["params"]
+        );
+        this.assertEquals(99, (items[1]["params"] as dict<string, any>)["max_tokens"]);
+        this.assertEquals(
+            {
+                "id": "msgbatch_1",
+                "status": "in_progress",
+                "counts": {
+                    "processing": 2,
+                    "succeeded": 0,
+                    "errored": 0,
+                    "canceled": 0,
+                    "expired": 0,
+                },
+                "createdAt": "2026-12-10T10:00:00Z",
+                "endedAt": null,
+                "expiresAt": "2026-12-11T10:00:00Z",
+            },
+            status
+        );
+    }
+
+    @test
+    func aBatchRequestWithoutAnIdIsRejected(): void {
+        string message = "";
+
+        try {
+            llm.client({"provider": "anthropic", "apiKey": "k", "endpoint": "http://127.0.0.1:1"}).submitBatch([
+                {"messages": []},
+            ]);
+        } catch (RuntimeError e) {
+            message = e.message;
+        }
+
+        this.assertEquals("llm.anthropic.submitBatch: every request needs an id", message);
+    }
+
+    @test
+    func statusAndCancelUseTheBatchId(): void {
+        let mock = serve({
+            "GET /v1/messages/batches/msgbatch_1": [{"body": BATCH}],
+            "POST /v1/messages/batches/msgbatch_1/cancel": [
+                {"body": BATCH.replace("in_progress", "canceling")},
+            ],
+        });
+        let c = anthropic(mock);
+
+        let status = c.batchStatus("msgbatch_1");
+        let canceled = c.cancelBatch("msgbatch_1");
+        stop(mock);
+
+        this.assertEquals("in_progress", status["status"]);
+        this.assertEquals("canceling", canceled["status"]);
+    }
+
+    @test
+    func resultsOfAnEndedBatchComeBackInChatsShape(): void {
+        string results = json.stringify({
+            "custom_id": "first",
+            "result": {
+                "type": "succeeded",
+                "message": {
+                    "model": "claude-opus-5-5",
+                    "content": [{"type": "text", "text": "Uno"}],
+                    "stop_reason": "end_turn",
+                    "usage": {"input_tokens": 5, "output_tokens": 1},
+                },
+            },
+        })
+            + "\n"
+            + json.stringify({
+            "custom_id": "second",
+            "result": {
+                "type": "errored",
+                "error": {
+                    "type": "error",
+                    "error": {"type": "invalid_request_error", "message": "bad"},
+                },
+            },
+        })
+            + "\n"
+            + json.stringify({"custom_id": "third", "result": {"type": "expired"}})
+            + "\n";
+        string ended = BATCH.replace("in_progress", "ended").replace(
+            "\"ended_at\":null",
+            "\"ended_at\":\"x\",\"results_url\":\"http://@HOST@/results/msgbatch_1\""
+        );
+        let mock = serve({
+            "GET /v1/messages/batches/msgbatch_1": [{"body": ended}],
+            "GET /results/msgbatch_1": [{"body": results, "contentType": "application/x-jsonl"}],
+        });
+
+        let out = anthropic(mock).batchResults("msgbatch_1");
+        let fetched = requests(mock, "GET /results/msgbatch_1");
+        stop(mock);
+
+        this.assertEquals("k", fetched[0]["apiKey"]);
+        this.assertEquals(3, out.length());
+        this.assertEquals("first", out[0]["id"]);
+        this.assertEquals("succeeded", out[0]["status"]);
+        this.assertEquals("Uno", (out[0]["result"] as dict<string, any>)["content"]);
+        this.assertEquals(
+            6,
+            ((out[0]["result"] as dict<string, any>)["usage"] as dict<string, any>)["totalTokens"]
+        );
+        this.assertEquals(
+            {
+                "id": "second",
+                "status": "errored",
+                "error": {"type": "invalid_request_error", "message": "bad"},
+            },
+            out[1]
+        );
+        this.assertEquals({"id": "third", "status": "expired"}, out[2]);
+    }
+
+    @test
+    func resultsOfARunningBatchAreRefused(): void {
+        let mock = serve({"GET /v1/messages/batches/msgbatch_1": [{"body": BATCH}]});
+        string message = "";
+
+        try {
+            anthropic(mock).batchResults("msgbatch_1");
+        } catch (RuntimeError e) {
+            message = e.message;
+        }
+        stop(mock);
+
+        this.assertEquals(
+            "llm.anthropic.batchResults: batch msgbatch_1 has not ended (status in_progress)",
+            message
+        );
+    }
+}
+
+class FilesTest extends test.Test {
+    @test
+    func uploadSendsTheFileAsMultipartWithAnExpiry(): void {
+        let mock = serve({
+            "POST /v1/files": [
+                {
+                    "body": "{\"id\":\"file_1\",\"type\":\"file\",\"filename\":\"notes.txt\",\"mime_type\":\"text/plain\",\"size_bytes\":11,\"created_at\":\"2026-12-10T10:00:00Z\",\"expires_at\":\"2026-12-11T10:00:00Z\",\"downloadable\":false}",
+                },
+            ],
+        });
+
+        let info = anthropic(mock).uploadFile(
+            bytes.fromString("hello files"),
+            "notes.txt",
+            "text/plain",
+            {"expiresInSeconds": 86400}
+        );
+        let sent = requests(mock, "POST /v1/files")[0];
+        stop(mock);
+
+        let parsed = web.parseMultipart({"method": "POST", "path": "/v1/files", "headers": {"Content-Type": sent["contentType"]}, "body": sent["body"]}) as dict<string, any>;
+        let file = (parsed["files"] as dict<string, any>)["file"] as dict<string, any>;
+        this.assertEquals("notes.txt", file["filename"]);
+        this.assertEquals("text/plain", file["contentType"]);
+        this.assertEquals("hello files", (file["bytes"] as bytes).toString());
+        this.assertEquals("86400", (parsed["fields"] as dict<string, any>)["expires_in_seconds"]);
+        this.assertEquals("k", sent["apiKey"]);
+        this.assertEquals(
+            {
+                "id": "file_1",
+                "filename": "notes.txt",
+                "mimeType": "text/plain",
+                "sizeBytes": 11,
+                "createdAt": "2026-12-10T10:00:00Z",
+                "expiresAt": "2026-12-11T10:00:00Z",
+                "downloadable": false,
+            },
+            info
+        );
+    }
+
+    @test
+    func listFilesFollowsPages(): void {
+        let mock = serve({
+            "GET /v1/files": [
+                {
+                    "body": "{\"data\":[{\"id\":\"file_1\",\"filename\":\"a.pdf\"}],\"has_more\":true,\"last_id\":\"file_1\"}",
+                },
+                {
+                    "body": "{\"data\":[{\"id\":\"file_2\",\"filename\":\"b.pdf\"}],\"has_more\":false}",
+                },
+            ],
+        });
+
+        let files = anthropic(mock).listFiles();
+        let sent = requests(mock, "GET /v1/files");
+        stop(mock);
+
+        this.assertEquals(["file_1", "file_2"], [files[0]["id"], files[1]["id"]]);
+        this.assertEquals("limit=1000", sent[0]["query"]);
+        this.assertEquals("limit=1000&after_id=file_1", sent[1]["query"]);
+    }
+
+    @test
+    func infoDeleteAndDownloadAddressTheFile(): void {
+        let mock = serve({
+            "GET /v1/files/file_9": [
+                {
+                    "body": "{\"id\":\"file_9\",\"filename\":\"out.csv\",\"mime_type\":\"text/csv\",\"size_bytes\":3,\"downloadable\":true}",
+                },
+            ],
+            "GET /v1/files/file_9/content": [
+                {"body": bytes.fromHex("610a62"), "contentType": "text/csv"},
+            ],
+            "DELETE /v1/files/file_9": [{"body": "{\"id\":\"file_9\",\"type\":\"file_deleted\"}"}],
+        });
+        let c = anthropic(mock);
+
+        let info = c.fileInfo("file_9");
+        let data = c.downloadFile("file_9");
+        c.deleteFile("file_9");
+        let deleted = requests(mock, "DELETE /v1/files/file_9");
+        stop(mock);
+
+        this.assertTrue(info["downloadable"] as bool);
+        this.assertEquals("610a62", data.toHex());
+        this.assertEquals(1, deleted.length());
+    }
+}
+
+class ServerToolsTest extends test.Test {
+    @test
+    func typedToolsPassThroughAndPausedTurnsCarryTheContainer(): void {
+        string paused = json.stringify({
+            "model": "claude-opus-5-5",
+            "stop_reason": "pause_turn",
+            "container": {"id": "cntr_1", "expires_at": "x"},
+            "content": [
+                {"type": "text", "text": "Searching."},
+                {
+                    "type": "server_tool_use",
+                    "id": "srvtoolu_1",
+                    "name": "web_search",
+                    "input": {"query": "geblang"},
+                },
+                {"type": "web_search_tool_result", "tool_use_id": "srvtoolu_1", "content": []},
+            ],
+            "usage": {"input_tokens": 10, "output_tokens": 5},
+        });
+        let mock = serve({"POST /v1/messages": [{"body": paused}]});
+        let c = anthropic(mock);
+        list<any> tools = [
+            {"type": "web_search_20260318", "name": "web_search", "max_uses": 3},
+            {"name": "lookup", "parameters": {"type": "object"}},
+        ];
+
+        let first = c.chat([{"role": "user", "content": "Find geblang"}], {
+            "model": "claude-opus-5-5",
+            "tools": tools,
+            "container": null,
+        });
+        c.chat(
+            [
+                {"role": "user", "content": "Find geblang"},
+                {"role": "assistant", "blocks": first["blocks"]},
+            ],
+            {"model": "claude-opus-5-5", "tools": tools, "container": first["container"]}
+        );
+        let sent = requests(mock, "POST /v1/messages");
+        stop(mock);
+
+        let firstBody = body(sent[0]);
+        this.assertEquals(
+            {"type": "web_search_20260318", "name": "web_search", "max_uses": 3},
+            (firstBody["tools"] as list<any>)[0]
+        );
+        this.assertEquals(
+            {"name": "lookup", "description": "", "input_schema": {"type": "object"}},
+            (firstBody["tools"] as list<any>)[1]
+        );
+        this.assertEquals("pause_turn", first["stopReason"]);
+        this.assertEquals("cntr_1", first["container"]);
+        this.assertEquals("Searching.", first["content"]);
+        this.assertFalse(first.contains("toolCalls"));
+        this.assertEquals("cntr_1", body(sent[1])["container"]);
+        this.assertFalse(body(sent[0]).contains("container"));
+    }
+
+    @test
+    func openaiHostedToolsPassThroughToTheResponsesApi(): void {
+        let mock = serve({
+            "POST /v1/responses": [
+                {
+                    "body": "{\"status\":\"completed\",\"output\":[{\"type\":\"message\",\"content\":[{\"type\":\"output_text\",\"text\":\"ok\"}]}]}",
+                },
+            ],
+        });
+        let c = llm.client({
+            "provider": "openai",
+            "apiKey": "k",
+            "endpoint": mock["endpoint"],
+            "api": "responses",
+        });
+
+        c.chat([{"role": "user", "content": "Hi"}], {
+            "model": "gpt-6.2-sol",
+            "tools": [{"type": "web_search"}, {"name": "f"}],
+        });
+        let sent = body(requests(mock, "POST /v1/responses")[0]);
+        stop(mock);
+
+        this.assertEquals(
+            [
+                {"type": "web_search"},
+                {"type": "function", "name": "f", "description": "", "parameters": {}},
+            ],
+            sent["tools"]
+        );
+    }
+
+    @test
+    func aStreamedPausedTurnCarriesTheContainer(): void {
+        string sse = "data: {\"type\":\"message_start\",\"message\":{\"model\":\"claude-opus-5-5\",\"usage\":{\"input_tokens\":3}}}\n\n"
+            + "data: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"server_tool_use\",\"id\":\"s1\",\"name\":\"web_search\",\"input\":{}}}\n\n"
+            + "data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"{\\\"query\\\":\\\"x\\\"}\"}}\n\n"
+            + "data: {\"type\":\"content_block_stop\",\"index\":0}\n\n"
+            + "data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"pause_turn\",\"container\":{\"id\":\"cntr_2\"}},\"usage\":{\"output_tokens\":4}}\n\n";
+        let mock = serve({"POST /v1/messages": [{"body": sse, "contentType": "text/event-stream"}]});
+
+        let r = anthropic(mock).chatStream(
+            [{"role": "user", "content": "x"}],
+            {"model": "claude-opus-5-5"},
+            func(string _): void {}
+        );
+        stop(mock);
+
+        this.assertEquals("pause_turn", r["stopReason"]);
+        this.assertEquals("cntr_2", r["container"]);
+        this.assertEquals(
+            {"type": "server_tool_use", "id": "s1", "name": "web_search", "input": {"query": "x"}},
+            (r["blocks"] as list<any>)[0]
+        );
+        this.assertFalse(r.contains("toolCalls"));
+    }
+}

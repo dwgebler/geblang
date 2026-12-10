@@ -1,0 +1,229 @@
+module llm.gemini;
+import llm.contract;
+import llm.geminiformat;
+import llm.shared;
+import encoding;
+import json;
+import sys;
+
+const string GEMINI_ENDPOINT = "https://generativelanguage.googleapis.com";
+
+/** Gemini API client (generateContent, embeddings, models), authenticated with `x-goog-api-key`. */
+export class GeminiClient implements contract.Client {
+    string apiKey;
+    string endpoint;
+    int timeoutMs;
+    int maxRetries;
+
+    func chat(list<dict<string, any>> messages, dict<string, any> opts): dict<string, any> {
+        string model = modelId(opts, "llm.gemini.chat");
+        let body = shared.mergeExtra(geminiformat.payload(messages, opts, "llm.gemini.chat"), opts);
+        let resp = this.post("/v1beta/models/" + model + ":generateContent", body, opts);
+        return geminiformat.result(resp, model);
+    }
+
+    func chatStream(list<dict<string, any>> messages, dict<string, any> opts, callable callback): dict<string, any> {
+        string label = "llm.gemini.chatStream";
+        string model = modelId(opts, label);
+        let body = shared.mergeExtra(geminiformat.payload(messages, opts, label), opts);
+        let stream = shared.openStream(
+            label,
+            {
+                "method":  "POST",
+                "url":     this.endpoint + "/v1beta/models/" + model + ":streamGenerateContent?alt=sse",
+                "headers": shared.withHeaders(this._headers(), opts),
+                "body":    json.stringify(body),
+            },
+            this.maxRetries
+        );
+        let assembler = geminiformat.GeminiStream(model, label);
+        try {
+            let ev = stream.nextEvent();
+            while (ev != null) {
+                string data = (ev as dict<string, string>)["data"];
+                if (data.startsWith("{")) {
+                    assembler.handle(json.parse(data) as dict<string, any>, callback, opts);
+                }
+                ev = stream.nextEvent();
+            }
+        } finally {
+            stream.close();
+        }
+        return assembler.result();
+    }
+
+    func analyzeImage(bytes image, string prompt, dict<string, any> opts): dict<string, any> {
+        string mime = (opts["mimeType"] ?? "image/png") as string;
+        list<dict<string, any>> messages = [
+            {
+                "role":    "user",
+                "content": [
+                    {
+                        "type": "image",
+                        "source": {
+                            "type": "base64",
+                            "media_type": mime,
+                            "data": encoding.base64Encode(image),
+                        },
+                    },
+                    {"type": "text", "text": prompt},
+                ],
+            },
+        ];
+        return this.chat(messages, opts);
+    }
+
+    func embed(string text, dict<string, any> opts): dict<string, any> {
+        string model = modelId(opts, "llm.gemini.embed");
+        dict<string, any> body = {"content": {"parts": [{"text": text}]}};
+        let config = embedConfig(opts);
+        if (config.length() > 0) {
+            body["embedContentConfig"] = config;
+        }
+        let resp = this.post("/v1beta/models/" + model + ":embedContent", body);
+        let embedding = (resp["embedding"] ?? {}) as dict<string, any>;
+        return {"vector": embedding["values"] ?? [], "model": model, "usage": embedUsage(resp)};
+    }
+
+    func embedBatch(list<string> texts, dict<string, any> opts): dict<string, any> {
+        string model = modelId(opts, "llm.gemini.embedBatch");
+        let config = embedConfig(opts);
+        list<any> requests = [];
+        for (text in texts) {
+            dict<string, any> request = {
+                "model": "models/" + model,
+                "content": {"parts": [{"text": text}]},
+            };
+            if (config.length() > 0) {
+                request["embedContentConfig"] = config;
+            }
+            requests.push(request);
+        }
+        let resp = this.post("/v1beta/models/" + model + ":batchEmbedContents", {
+            "requests": requests,
+        });
+        list<any> vectors = [];
+        for (e in (resp["embeddings"] ?? []) as list<any>) {
+            vectors.push((e as dict<string, any>)["values"] ?? []);
+        }
+        return {"vectors": vectors, "model": model, "usage": embedUsage(resp)};
+    }
+
+    func generateImage(string prompt, dict<string, any> opts): dict<string, any> {
+        throw RuntimeError("llm.gemini.generateImage: not supported; image output is not part of the Gemini text API this client wraps.");
+    }
+
+    /** Lists models with their context and output limits (inputTokenLimit, outputTokenLimit). */
+    func models(): list<dict<string, any>> {
+        list<dict<string, any>> out = [];
+        string next = "";
+        while (true) {
+            string query = "?pageSize=1000" + (next.isEmpty() ? "" : "&pageToken=" + encoding.urlEncode(next));
+            let resp = this.get("/v1beta/models" + query);
+            for (entry in (resp["models"] ?? []) as list<any>) {
+                let item = entry as dict<string, any>;
+                string name = (item["name"] ?? "") as string;
+                dict<string, any> model = {
+                    "id":          name.startsWith("models/") ? name.substring(7, name.length()) : name,
+                    "displayName": (item["displayName"] ?? "") as string,
+                    "methods":     item["supportedGenerationMethods"] ?? [],
+                };
+                if (item["inputTokenLimit"] != null) {
+                    model["contextWindow"] = item["inputTokenLimit"];
+                }
+                if (item["outputTokenLimit"] != null) {
+                    model["maxOutputTokens"] = item["outputTokenLimit"];
+                }
+                out.push(model);
+            }
+            next = (resp["nextPageToken"] ?? "") as string;
+            if (next.isEmpty()) {
+                return out;
+            }
+        }
+        return out;
+    }
+
+    func _headers(): dict<string, any> {
+        return {"Content-Type": "application/json", "x-goog-api-key": this.apiKey};
+    }
+
+    /** POST to the API; callOpts may carry `headers` and `timeoutMs` for this call. */
+    func post(string path, dict<string, any> payload, dict<string, any> callOpts = {}): dict<string, any> {
+        let resp = shared.send(
+            "llm.gemini POST " + path,
+            {
+                "timeoutMs": (callOpts["timeoutMs"] ?? this.timeoutMs) as int,
+                "method":    "POST",
+                "url":       this.endpoint + path,
+                "headers":   shared.withHeaders(this._headers(), callOpts),
+                "body":      json.stringify(payload),
+            },
+            this.maxRetries
+        );
+        return json.parse(resp.text()) as dict<string, any>;
+    }
+
+    func get(string path): dict<string, any> {
+        let resp = shared.send(
+            "llm.gemini GET " + path,
+            {
+                "timeoutMs": this.timeoutMs,
+                "method":    "GET",
+                "url":       this.endpoint + path,
+                "headers":   {"x-goog-api-key": this.apiKey},
+            },
+            this.maxRetries
+        );
+        return json.parse(resp.text()) as dict<string, any>;
+    }
+}
+
+/**
+ * Build a GeminiClient. `apiKey` defaults to GEMINI_API_KEY, then
+ * GOOGLE_API_KEY. Optional: `endpoint`, `timeoutMs`, `maxRetries`.
+ */
+export func connect(dict<string, any> opts): GeminiClient {
+    string key = (opts["apiKey"] ?? env("GEMINI_API_KEY") ?? env("GOOGLE_API_KEY") ?? "") as string;
+    if (key.isEmpty()) {
+        throw RuntimeError("llm.gemini: opts.apiKey, GEMINI_API_KEY or GOOGLE_API_KEY is required");
+    }
+    let c = GeminiClient();
+    c.apiKey = key;
+    c.endpoint = ((opts["endpoint"] ?? GEMINI_ENDPOINT) as string).trimEnd("/");
+    c.timeoutMs = (opts["timeoutMs"] ?? 600000) as int;
+    c.maxRetries = shared.maxRetries(opts);
+    return c;
+}
+
+func modelId(dict<string, any> opts, string label): string {
+    if (!opts.contains("model")) {
+        throw RuntimeError(label + ": opts.model is required");
+    }
+    string model = opts["model"] as string;
+    return model.startsWith("models/") ? model.substring(7, model.length()) : model;
+}
+
+func embedConfig(dict<string, any> opts): dict<string, any> {
+    dict<string, any> config = {};
+    if (opts.contains("taskType")) {
+        config["taskType"] = opts["taskType"];
+    }
+    if (opts.contains("dimensions")) {
+        config["outputDimensionality"] = opts["dimensions"];
+    }
+    return config;
+}
+
+func embedUsage(dict<string, any> resp): dict<string, any> {
+    let raw = (resp["usageMetadata"] ?? {}) as dict<string, any>;
+    return shared.usage((raw["promptTokenCount"] ?? 0) as int, 0, 0, 0, 0, raw);
+}
+
+func env(string name): ?string {
+    let value = sys.getenv(name);
+    if (value == null || (value as string).isEmpty()) {
+        return null;
+    }
+    return value as string;
+}

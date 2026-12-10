@@ -1,0 +1,327 @@
+/**
+ * @title llm conversations against provider wire formats
+ * @summary A conversation's tool results reach each provider in its own format, with failed calls flagged (Anthropic is_error, Converse status error, plain output on OpenAI), and models() reports context and output limits where the listing includes them.
+ */
+import test;
+import http;
+import io;
+import json;
+import path;
+import sys;
+import llm;
+
+/** Replays responses per path in order and logs every request body. */
+func serve(dict<string, list<string>> routes): dict<string, any> {
+    let dir = io.tempDir("llmagentprov_");
+    let server = http.listen("127.0.0.1:0", func(dict<string, any> req): dict<string, any> {
+        string logFile = path.join(dir, "log");
+        string p = req["path"] as string;
+        int seen = 0;
+        if (io.exists(logFile)) {
+            for (line in io.readText(logFile).split("\n")) {
+                if (!(line as string).isEmpty() && (json.parse(line as string) as dict<string, any>)["path"] == p) {
+                    seen += 1;
+                }
+            }
+        }
+        io.appendText(logFile, json.stringify({"path": p, "body": req["body"]}) + "\n");
+        let replies = routes[p] ?? ["{\"error\":{\"type\":\"not_found_error\",\"message\":\"" + p + "\"}}"];
+        return {
+            "status": routes.contains(p) ? 200 : 404,
+            "headers": {"Content-Type": "application/json"},
+            "body": replies[seen < replies.length() ? seen : replies.length() - 1],
+        };
+    });
+    let port = (http.serverAddr(server).split(":")[1] as string) as int;
+    sys.sleep(20);
+    return {"server": server, "dir": dir, "endpoint": "http://127.0.0.1:" + (port as string)};
+}
+
+func lastBody(dict<string, any> mock): dict<string, any> {
+    let lines = io.readText(path.join(mock["dir"] as string, "log")).trim().split("\n");
+    let entry = json.parse(lines[lines.length() - 1] as string) as dict<string, any>;
+    return json.parse(entry["body"] as string) as dict<string, any>;
+}
+
+func stop(dict<string, any> mock): void {
+    http.shutdown(mock["server"]);
+    io.remove(mock["dir"] as string);
+}
+
+func lookup(string city): string {
+    if (city == "Atlantis") {
+        throw RuntimeError("no such city");
+    }
+    return "sunny in ${city}";
+}
+
+const string TWO_CALLS = "Paris and Atlantis";
+
+class ToolResultWireTest extends test.Test {
+    @test
+    func anthropicFlagsFailedCallsWithIsError(): void {
+        let mock = serve({
+            "/v1/messages": [
+                json.stringify({
+                    "id": "msg_1",
+                    "type": "message",
+                    "role": "assistant",
+                    "model": "claude-opus-5-5",
+                    "content": [
+                        {
+                            "type": "tool_use",
+                            "id": "toolu_1",
+                            "name": "lookup",
+                            "input": {"city": "Paris"},
+                        },
+                        {
+                            "type": "tool_use",
+                            "id": "toolu_2",
+                            "name": "lookup",
+                            "input": {"city": "Atlantis"},
+                        },
+                    ],
+                    "stop_reason": "tool_use",
+                    "usage": {"input_tokens": 10, "output_tokens": 5},
+                }),
+                json.stringify({
+                    "id": "msg_2",
+                    "type": "message",
+                    "role": "assistant",
+                    "model": "claude-opus-5-5",
+                    "content": [{"type": "text", "text": "Paris is sunny."}],
+                    "stop_reason": "end_turn",
+                    "usage": {"input_tokens": 30, "output_tokens": 6},
+                }),
+            ],
+        });
+        let c = llm.client({
+            "provider": "anthropic",
+            "apiKey": "k",
+            "endpoint": mock["endpoint"],
+            "maxRetries": 0,
+        });
+
+        let r = llm.conversation(c, {"model": "claude-opus-5-5", "maxTokens": 256, "tools": llm.tools([lookup])}).run(
+            TWO_CALLS
+        );
+
+        let sent = lastBody(mock)["messages"] as list<any>;
+        stop(mock);
+        this.assertEquals("Paris is sunny.", r["content"]);
+        this.assertEquals([40, 11], [r["usage"]["inputTokens"], r["usage"]["outputTokens"]]);
+        this.assertEquals("tool_use", sent[1]["content"][0]["type"]);
+        this.assertEquals(
+            {"type": "tool_result", "tool_use_id": "toolu_1", "content": "sunny in Paris"},
+            sent[2]["content"][0]
+        );
+        this.assertEquals(
+            {
+                "type": "tool_result",
+                "tool_use_id": "toolu_2",
+                "content": "no such city",
+                "is_error": true,
+            },
+            sent[3]["content"][0]
+        );
+    }
+
+    @test
+    func converseFlagsFailedCallsWithErrorStatus(): void {
+        string model = "amazon.nova-pro-v1";
+        let mock = serve({
+            "/model/" + model + "/converse": [
+                json.stringify({
+                    "output": {
+                        "message": {
+                            "role": "assistant",
+                            "content": [
+                                {
+                                    "toolUse": {
+                                        "toolUseId": "t1",
+                                        "name": "lookup",
+                                        "input": {"city": "Paris"},
+                                    },
+                                },
+                                {
+                                    "toolUse": {
+                                        "toolUseId": "t2",
+                                        "name": "lookup",
+                                        "input": {"city": "Atlantis"},
+                                    },
+                                },
+                            ],
+                        },
+                    },
+                    "stopReason": "tool_use",
+                    "usage": {"inputTokens": 10, "outputTokens": 5, "totalTokens": 15},
+                }),
+                json.stringify({
+                    "output": {
+                        "message": {"role": "assistant", "content": [{"text": "Paris is sunny."}]},
+                    },
+                    "stopReason": "end_turn",
+                    "usage": {"inputTokens": 30, "outputTokens": 6, "totalTokens": 36},
+                }),
+            ],
+        });
+        let c = llm.client({
+            "provider": "bedrock",
+            "region": "us-east-1",
+            "accessKey": "AK",
+            "secretKey": "SK",
+            "endpoint": mock["endpoint"],
+            "maxRetries": 0,
+        });
+
+        let r = llm.conversation(c, {"model": model, "tools": llm.tools([lookup])}).run(TWO_CALLS);
+
+        let sent = lastBody(mock)["messages"] as list<any>;
+        stop(mock);
+        this.assertEquals("Paris is sunny.", r["content"]);
+        this.assertEquals(3, sent.length());
+        this.assertEquals(
+            [
+                {"toolResult": {"toolUseId": "t1", "content": [{"text": "sunny in Paris"}]}},
+                {
+                    "toolResult": {
+                        "toolUseId": "t2",
+                        "content": [{"text": "no such city"}],
+                        "status": "error",
+                    },
+                },
+            ],
+            sent[2]["content"]
+        );
+    }
+
+    @test
+    func openaiSendsTheErrorTextAsTheOutput(): void {
+        let mock = serve({
+            "/v1/responses": [
+                json.stringify({
+                    "id": "resp_1",
+                    "object": "response",
+                    "status": "completed",
+                    "model": "gpt-5",
+                    "output": [
+                        {
+                            "type": "function_call",
+                            "id": "fc_1",
+                            "call_id": "call_1",
+                            "name": "lookup",
+                            "arguments": "{\"city\":\"Paris\"}",
+                        },
+                        {
+                            "type": "function_call",
+                            "id": "fc_2",
+                            "call_id": "call_2",
+                            "name": "lookup",
+                            "arguments": "{\"city\":\"Atlantis\"}",
+                        },
+                    ],
+                    "usage": {"input_tokens": 10, "output_tokens": 5, "total_tokens": 15},
+                }),
+                json.stringify({
+                    "id": "resp_2",
+                    "object": "response",
+                    "status": "completed",
+                    "model": "gpt-5",
+                    "output": [
+                        {
+                            "type": "message",
+                            "id": "m1",
+                            "role": "assistant",
+                            "content": [{"type": "output_text", "text": "Paris is sunny."}],
+                        },
+                    ],
+                    "usage": {"input_tokens": 30, "output_tokens": 6, "total_tokens": 36},
+                }),
+            ],
+        });
+        let c = llm.client({
+            "provider": "openai",
+            "apiKey": "k",
+            "endpoint": mock["endpoint"],
+            "api": "responses",
+            "maxRetries": 0,
+        });
+
+        let r = llm.conversation(c, {"model": "gpt-5", "tools": llm.tools([lookup])}).run(TWO_CALLS);
+
+        let input = lastBody(mock)["input"] as list<any>;
+        stop(mock);
+        this.assertEquals("Paris is sunny.", r["content"]);
+        this.assertEquals("function_call", input[1]["type"]);
+        this.assertEquals(
+            {"type": "function_call_output", "call_id": "call_1", "output": "sunny in Paris"},
+            input[3]
+        );
+        this.assertEquals(
+            {"type": "function_call_output", "call_id": "call_2", "output": "no such city"},
+            input[4]
+        );
+    }
+}
+
+class ModelLimitsTest extends test.Test {
+    @test
+    func anthropicListsContextWindowAndMaxOutput(): void {
+        let mock = serve({
+            "/v1/models": [
+                json.stringify({
+                    "data": [
+                        {
+                            "id": "claude-opus-5-5",
+                            "display_name": "Claude Opus 5.5",
+                            "max_input_tokens": 1000000,
+                            "max_tokens": 128000,
+                        },
+                        {"id": "claude-old", "display_name": "Old"},
+                    ],
+                }),
+            ],
+        });
+
+        let models = llm.client({"provider": "anthropic", "apiKey": "k", "endpoint": mock["endpoint"], "maxRetries": 0}).models();
+
+        stop(mock);
+        this.assertEquals(
+            {
+                "id": "claude-opus-5-5",
+                "displayName": "Claude Opus 5.5",
+                "contextWindow": 1000000,
+                "maxOutputTokens": 128000,
+            },
+            models[0]
+        );
+        this.assertEquals({"id": "claude-old", "displayName": "Old"}, models[1]);
+    }
+
+    @test
+    func compatibleServersListTheirContextWindow(): void {
+        let mock = serve({
+            "/v1/models": [
+                json.stringify({
+                    "data": [
+                        {"id": "llama", "owned_by": "vllm", "created": 1, "max_model_len": 32768},
+                        {
+                            "id": "router/model",
+                            "owned_by": "x",
+                            "created": 2,
+                            "context_length": 200000,
+                        },
+                        {"id": "plain", "owned_by": "y", "created": 3},
+                    ],
+                }),
+            ],
+        });
+
+        let models = llm.client({"provider": "openai", "endpoint": mock["endpoint"], "maxRetries": 0}).models();
+
+        stop(mock);
+        this.assertEquals(32768, models[0]["contextWindow"]);
+        this.assertEquals(200000, models[1]["contextWindow"]);
+        this.assertFalse(models[2].contains("contextWindow"));
+    }
+}

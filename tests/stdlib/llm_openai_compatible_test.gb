@@ -1,0 +1,114 @@
+/**
+ * @title llm OpenAI-compatible servers
+ * @summary provider "openai" with a custom endpoint talks Chat Completions to compatible servers (Ollama, vLLM, LM Studio, OpenRouter, LiteLLM); apiKey is optional there, and no Authorization header is sent without one.
+ */
+import test;
+import http;
+import io;
+import json;
+import path;
+import sys;
+import llm;
+
+func serve(string body): dict<string, any> {
+    let dir = io.tempDir("llmcompat_");
+    let server = http.listen("127.0.0.1:0", func(dict<string, any> req): dict<string, any> {
+        let headers = req["headers"] as dict<string, any>;
+        io.appendText(
+            path.join(dir, "log"),
+            json.stringify({"path": req["path"], "body": req["body"], "auth": headers["Authorization"] ?? null}) + "\n"
+        );
+        return {"status": 200, "headers": {"Content-Type": "application/json"}, "body": body};
+    });
+    let port = (http.serverAddr(server).split(":")[1] as string) as int;
+    sys.sleep(20);
+    return {"server": server, "dir": dir, "endpoint": "http://127.0.0.1:" + (port as string)};
+}
+
+func sent(dict<string, any> mock): list<dict<string, any>> {
+    list<dict<string, any>> out = [];
+    for (line in io.readText(path.join(mock["dir"] as string, "log")).split("\n")) {
+        if (!(line as string).isEmpty()) {
+            out.push(json.parse(line as string) as dict<string, any>);
+        }
+    }
+    return out;
+}
+
+func stop(dict<string, any> mock): void {
+    http.shutdown(mock["server"]);
+    io.remove(mock["dir"] as string);
+}
+
+class OpenaiCompatibleTest extends test.Test {
+    @test
+    func aLocalServerNeedsNoApiKey(): void {
+        let mock = serve(
+            "{\"model\":\"llama3.3\",\"choices\":[{\"message\":{\"role\":\"assistant\",\"content\":null,\"tool_calls\":[{\"id\":\"call_0\",\"type\":\"function\",\"function\":{\"name\":\"weather\",\"arguments\":\"{\\\"city\\\":\\\"Oslo\\\"}\"}}]},\"finish_reason\":\"tool_calls\"}],\"usage\":{\"prompt_tokens\":30,\"completion_tokens\":9}}"
+        );
+        let c = llm.client({"provider": "openai", "endpoint": mock["endpoint"]});
+
+        let r = c.chat([{"role": "user", "content": "Weather in Oslo?"}], {
+            "model": "llama3.3",
+            "maxTokens": 100,
+            "tools": [{"name": "weather", "parameters": {"type": "object"}}],
+        });
+        let request = sent(mock)[0];
+        stop(mock);
+
+        this.assertEquals("/v1/chat/completions", request["path"]);
+        this.assertEquals(null, request["auth"]);
+        this.assertEquals(
+            100,
+            (json.parse(request["body"] as string) as dict<string, any>)["max_tokens"]
+        );
+        this.assertEquals(
+            [{"id": "call_0", "name": "weather", "arguments": {"city": "Oslo"}}],
+            r["toolCalls"]
+        );
+        this.assertEquals(39, (r["usage"] as dict<string, any>)["totalTokens"]);
+    }
+
+    @test
+    func aHostedCompatibleServerGetsTheBearerKey(): void {
+        let mock = serve(
+            "{\"data\":[{\"id\":\"meta-llama/llama-4\",\"owned_by\":\"meta\",\"created\":1}]}"
+        );
+        let c = llm.client({"provider": "openai", "endpoint": mock["endpoint"], "apiKey": "or-key"});
+
+        let models = c.models();
+        let request = sent(mock)[0];
+        stop(mock);
+
+        this.assertEquals("Bearer or-key", request["auth"]);
+        this.assertEquals("meta-llama/llama-4", models[0]["id"]);
+    }
+
+    @test
+    func modelsOnALocalServerSendsNoAuthorization(): void {
+        let mock = serve("{\"data\":[{\"id\":\"qwen3\",\"owned_by\":\"library\",\"created\":1}]}");
+
+        llm.client({"provider": "openai", "endpoint": mock["endpoint"]}).models();
+        let request = sent(mock)[0];
+        stop(mock);
+
+        this.assertEquals("/v1/models", request["path"]);
+        this.assertEquals(null, request["auth"]);
+    }
+
+    @test
+    func theOpenaiEndpointStillRequiresAnApiKey(): void {
+        string message = "";
+
+        try {
+            llm.client({"provider": "openai"});
+        } catch (RuntimeError e) {
+            message = e.message;
+        }
+
+        this.assertEquals(
+            "llm.openai: opts.apiKey is required (it is optional only with a custom endpoint)",
+            message
+        );
+    }
+}

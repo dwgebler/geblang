@@ -1,0 +1,247 @@
+/**
+ * @title llm Azure OpenAI
+ * @summary The azure provider sends OpenAI requests to the v1 API with an api-key header or an Entra ID bearer token, switches to the deployment paths with apiVersion, and reads its endpoint and key from the environment.
+ */
+import test;
+import http;
+import io;
+import json;
+import path;
+import sys;
+import llm;
+
+const string RESPONSE = "{\"id\":\"resp_1\",\"status\":\"completed\",\"model\":\"prod-gpt\",\"output\":[{\"type\":\"message\",\"id\":\"m\",\"role\":\"assistant\",\"content\":[{\"type\":\"output_text\",\"text\":\"Hello.\"}]}],\"usage\":{\"input_tokens\":3,\"output_tokens\":2}}";
+const string COMPLETION = "{\"model\":\"prod-gpt\",\"choices\":[{\"message\":{\"content\":\"Hi.\"},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":3,\"completion_tokens\":1}}";
+const string EMBEDDING = "{\"model\":\"embedder\",\"data\":[{\"embedding\":[0.5,0.25]}],\"usage\":{\"prompt_tokens\":2}}";
+
+/** Replies by path suffix and logs every request line, query, auth headers and body. */
+func serve(): dict<string, any> {
+    let dir = io.tempDir("llmazure_");
+    let server = http.listen("127.0.0.1:0", func(dict<string, any> req): dict<string, any> {
+        let headers = req["headers"] as dict<string, any>;
+        string p = req["path"] as string;
+        io.appendText(path.join(dir, "log"), json.stringify({
+            "path": p,
+            "query": req["query"],
+            "apiKey": headers["Api-Key"] ?? "",
+            "auth": headers["Authorization"] ?? "",
+            "body": req["body"],
+        }) + "\n");
+        string body = p.endsWith("/responses") ? RESPONSE : (p.endsWith("/embeddings") ? EMBEDDING : COMPLETION);
+        if (p.contains("missing")) {
+            return {
+                "status": 404,
+                "headers": {"Content-Type": "application/json"},
+                "body": "{\"error\":{\"code\":\"DeploymentNotFound\",\"message\":\"no deployment\"}}",
+            };
+        }
+        return {"status": 200, "headers": {"Content-Type": "application/json"}, "body": body};
+    });
+    let port = (http.serverAddr(server).split(":")[1] as string) as int;
+    sys.sleep(20);
+    return {"server": server, "dir": dir, "endpoint": "http://127.0.0.1:" + (port as string)};
+}
+
+func requests(dict<string, any> mock): list<dict<string, any>> {
+    list<dict<string, any>> out = [];
+    for (line in io.readText(path.join(mock["dir"] as string, "log")).split("\n")) {
+        if (!(line as string).isEmpty()) {
+            out.push(json.parse(line as string) as dict<string, any>);
+        }
+    }
+    return out;
+}
+
+func stop(dict<string, any> mock): void {
+    http.shutdown(mock["server"]);
+    io.remove(mock["dir"] as string);
+}
+
+func raised(callable call): string {
+    try {
+        call();
+        return "no error";
+    } catch (Error e) {
+        return e.message;
+    }
+}
+
+const list<dict<string, any>> HI = [{"role": "user", "content": "Hi"}];
+
+class AzureTest extends test.Test {
+    dict<string, ?string> saved = {};
+
+    func setUp(): void {
+        this.saved = {};
+        for (name in ["AZURE_OPENAI_ENDPOINT", "AZURE_OPENAI_API_KEY"]) {
+            this.saved[name] = sys.getenv(name);
+            sys.unsetenv(name);
+        }
+    }
+
+    func tearDown(): void {
+        for (name, value in this.saved) {
+            if (value == null) {
+                sys.unsetenv(name);
+            } else {
+                sys.setenv(name, value as string);
+            }
+        }
+    }
+
+    @test
+    func v1ApiUsesResponsesWithAnApiKey(): void {
+        let mock = serve();
+        let c = llm.client({
+            "provider": "azure",
+            "endpoint": (mock["endpoint"] as string) + "/openai/v1/",
+            "apiKey": "az-key",
+        });
+
+        let r = c.chat(HI, {"model": "prod-gpt", "maxTokens": 50});
+        c.chat(HI, {"model": "prod-gpt", "maxTokens": 50, "api": "chat"});
+
+        let sent = requests(mock);
+        stop(mock);
+        this.assertEquals("Hello.", r["content"]);
+        this.assertEquals("/openai/v1/responses", sent[0]["path"]);
+        this.assertEquals("", sent[0]["query"]);
+        this.assertEquals("az-key", sent[0]["apiKey"]);
+        this.assertEquals("", sent[0]["auth"]);
+        let body = json.parse(sent[0]["body"] as string) as dict<string, any>;
+        this.assertEquals("prod-gpt", body["model"]);
+        this.assertEquals(50, body["max_output_tokens"]);
+        this.assertEquals(false, body["store"]);
+        this.assertEquals("/openai/v1/chat/completions", sent[1]["path"]);
+        this.assertEquals(
+            50,
+            (json.parse(sent[1]["body"] as string) as dict<string, any>)["max_completion_tokens"]
+        );
+    }
+
+    @test
+    func apiVersionUsesDeploymentPaths(): void {
+        let mock = serve();
+        let c = llm.client({
+            "provider": "azure",
+            "endpoint": mock["endpoint"],
+            "apiKey": "az-key",
+            "apiVersion": "2024-10-21",
+            "api": "chat",
+        });
+
+        c.chat(HI, {"model": "prod-gpt"});
+        let e = c.embed("two words", {"model": "embedder"});
+        c.chat(HI, {"model": "prod-gpt", "api": "responses"});
+
+        let sent = requests(mock);
+        stop(mock);
+        this.assertEquals("/openai/deployments/prod-gpt/chat/completions", sent[0]["path"]);
+        this.assertEquals("api-version=2024-10-21", sent[0]["query"]);
+        this.assertEquals("/openai/deployments/embedder/embeddings", sent[1]["path"]);
+        this.assertEquals([0.5, 0.25], e["vector"]);
+        this.assertEquals("/openai/responses", sent[2]["path"]);
+        this.assertEquals("api-version=2024-10-21", sent[2]["query"]);
+    }
+
+    @test
+    func entraTokensAreSentAsBearerAndCallablesAreAskedEachRequest(): void {
+        let mock = serve();
+        let fixed = llm.client({
+            "provider": "azure",
+            "endpoint": mock["endpoint"],
+            "token": "entra-1",
+        });
+        int n = 0;
+        let refreshing = llm.client({
+            "provider": "azure",
+            "endpoint": mock["endpoint"],
+            "token": func(): string {
+                n += 1;
+                return "fresh-${n}";
+            },
+        });
+
+        fixed.chat(HI, {"model": "prod-gpt"});
+        refreshing.chat(HI, {"model": "prod-gpt"});
+        refreshing.chat(HI, {"model": "prod-gpt"});
+
+        let sent = requests(mock);
+        stop(mock);
+        this.assertEquals(["Bearer entra-1", "Bearer fresh-1", "Bearer fresh-2"], [
+            sent[0]["auth"],
+            sent[1]["auth"],
+            sent[2]["auth"],
+        ]);
+        this.assertEquals("", sent[0]["apiKey"]);
+    }
+
+    @test
+    func endpointAndKeyComeFromTheEnvironment(): void {
+        let mock = serve();
+        sys.setenv("AZURE_OPENAI_ENDPOINT", mock["endpoint"] as string);
+        sys.setenv("AZURE_OPENAI_API_KEY", "env-key");
+
+        llm.client({"provider": "azure"}).chat(HI, {"model": "prod-gpt"});
+
+        let sent = requests(mock);
+        stop(mock);
+        this.assertEquals("env-key", sent[0]["apiKey"]);
+        this.assertEquals("/openai/v1/responses", sent[0]["path"]);
+    }
+
+    @test
+    func missingSettingsAndErrorsAreReported(): void {
+        let mock = serve();
+
+        this.assertEquals(
+            "llm.azure: opts.endpoint or AZURE_OPENAI_ENDPOINT is required",
+            raised(func(): any { return llm.client({"provider": "azure", "apiKey": "k"}); })
+        );
+        this.assertEquals("llm.azure: opts.apiKey, AZURE_OPENAI_API_KEY or opts.token is required", raised(func(): any {
+            return llm.client({"provider": "azure", "endpoint": "https://x.openai.azure.com"});
+        }));
+        this.assertEquals("llm.azure: opts.token must be a string or a callable returning one", raised(func(): any {
+            return llm.client({"provider": "azure", "endpoint": "https://x", "token": 5});
+        }));
+        let c = llm.client({
+            "provider": "azure",
+            "endpoint": mock["endpoint"],
+            "apiKey": "k",
+            "apiVersion": "2024-10-21",
+            "maxRetries": 0,
+        });
+        string errorType = "";
+        try {
+            c.chat(HI, {"model": "missing", "api": "chat"});
+        } catch (llm.LlmError e) {
+            errorType = "${e.status} ${e.errorType} ${e.message.startsWith("llm.azure POST /v1/chat/completions failed")}";
+        }
+
+        stop(mock);
+        this.assertEquals("404 DeploymentNotFound true", errorType);
+    }
+
+    @test
+    func apiVersionDefaultsChatToChatCompletions(): void {
+        let mock = serve();
+        let c = llm.client({
+            "provider": "azure",
+            "endpoint": mock["endpoint"],
+            "apiKey": "k",
+            "apiVersion": "2024-10-21",
+        });
+
+        c.chat(HI, {"model": "prod-gpt", "maxTokens": 20});
+        c.chat(HI, {"model": "prod-gpt", "api": "responses"});
+
+        let sent = requests(mock);
+        stop(mock);
+        this.assertEquals("/openai/deployments/prod-gpt/chat/completions", sent[0]["path"]);
+        this.assertEquals(
+            20,
+            (json.parse(sent[0]["body"] as string) as dict<string, any>)["max_completion_tokens"]
+        );
+        this.assertEquals("/openai/responses", sent[1]["path"]);
+    }
+}

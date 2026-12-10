@@ -437,6 +437,15 @@ func (vm *VM) reflectNativeCall(fn string, args []runtime.Value) (runtime.Value,
 			return nil, fmt.Errorf("reflect.typeOf expects value")
 		}
 		return runtime.Type{Name: args[0].TypeName()}, nil
+	case "functionName":
+		if len(args) != 1 {
+			return nil, fmt.Errorf("reflect.functionName expects value")
+		}
+		metadata, ok := vm.reflectFunctionMetadataValue(args[0])
+		if !ok {
+			return nil, fmt.Errorf("reflect.functionName expects function or method, got %s", args[0].TypeName())
+		}
+		return runtime.DeclaredFunctionName(metadata.Name), nil
 	case "location":
 		if len(args) != 1 {
 			return nil, fmt.Errorf("reflect.location expects value")

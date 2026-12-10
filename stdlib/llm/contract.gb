@@ -20,12 +20,40 @@ module llm.contract;
  * caller is responsible for picking a model the account has
  * access to.
  */
+/**
+ * An HTTP error response from a provider. `status` is the HTTP
+ * status, `errorType` the provider's error type (empty when it gives
+ * none), `retryable` whether a retry may succeed, `retryAfterMs`
+ * the server's requested wait (0 when absent), `requestId` the
+ * provider's request ID and `body` the raw response body.
+ */
+export class LlmError extends RuntimeError {
+    int status;
+    string errorType;
+    bool retryable;
+    int retryAfterMs;
+    string requestId;
+    string body;
+
+    func LlmError(string message, int status, string errorType, bool retryable, int retryAfterMs, string requestId, string body) {
+        parent(message);
+        this.status = status;
+        this.errorType = errorType;
+        this.retryable = retryable;
+        this.retryAfterMs = retryAfterMs;
+        this.requestId = requestId;
+        this.body = body;
+    }
+}
+
 export interface Client {
     /** Run a chat completion against `messages`. Each message is
      *  a dict with `role` (one of "user", "assistant", "system")
      *  and `content` (string). Returns
      *  `{content, model, stopReason, usage}` where usage has
-     *  `inputTokens`, `outputTokens`, `totalTokens`. */
+     *  `inputTokens`, `outputTokens`, `cacheReadTokens`,
+     *  `cacheWriteTokens`, `reasoningTokens`, `totalTokens` and
+     *  `raw`. HTTP errors throw `LlmError`. */
     func chat(list<dict<string, any>> messages, dict<string, any> opts): dict<string, any>;
 
     /** Embed a single text string into a dense vector.

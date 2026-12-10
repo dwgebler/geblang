@@ -1,0 +1,616 @@
+module llm.agent;
+import json;
+import reflect;
+import llm.contract;
+
+/** Tool definitions from functions (schema derived from the signature and doc comment) and tool dicts (passed unchanged). */
+export func tools(list<any> entries): list<dict<string, any>> {
+    list<dict<string, any>> out = [];
+    for (entry in entries) {
+        if (entry instanceof dict) {
+            out.push(entry as dict<string, any>);
+        } else {
+            out.push(fromFunction(entry as callable));
+        }
+    }
+    return out;
+}
+
+func fromFunction(callable fn): dict<string, any> {
+    string name = "";
+    string description = "";
+    for (d in reflect.decorators(fn)) {
+        let deco = d as dict<string, any>;
+        if (!isToolDecorator(deco)) {
+            continue;
+        }
+        let args = deco["args"] as list<any>;
+        let named = deco["namedArgs"] as dict<string, any>;
+        if (args.length() > 0) {
+            name = args[0] as string;
+        }
+        if (args.length() > 1) {
+            description = args[1] as string;
+        }
+        name = (named["name"] ?? name) as string;
+        description = (named["description"] ?? description) as string;
+    }
+    if (name.isEmpty()) {
+        let declared = reflect.functionName(fn);
+        if (declared == null) {
+            throw RuntimeError("llm.tools: an anonymous function has no tool name; pass a declared function");
+        }
+        name = declared as string;
+    }
+    dict<string, string> paramDocs = {};
+    list<string> summary = [];
+    let docs = reflect.docs(fn);
+    if (docs != null) {
+        for (l in (docs as dict<string, any>)["lines"] as list<any>) {
+            string line = (l as string).trim();
+            if (line.startsWith("@param ")) {
+                string rest = line.substring(7, line.length()).trim();
+                int space = rest.indexOf(" ");
+                if (space > 0) {
+                    paramDocs[rest.substring(0, space)] = rest.substring(space + 1, rest.length()).trim();
+                }
+            } else if (!line.startsWith("@")) {
+                summary.push(line);
+            }
+        }
+    }
+    if (description.isEmpty()) {
+        description = summary.join("\n").trim();
+    }
+    dict<string, any> properties = {};
+    list<string> required = [];
+    for (p in reflect.parameters(fn)) {
+        let param = p as dict<string, any>;
+        string pname = param["name"] as string;
+        string label = "llm.tools: ${name} parameter ${pname}";
+        if (param["variadic"] as bool) {
+            throw RuntimeError("${label} is variadic; tool parameters must be named");
+        }
+        let property = typeSchema(fn, param["type"] as string, label, true);
+        if (paramDocs.contains(pname)) {
+            property["description"] = paramDocs[pname];
+        }
+        properties[pname] = property;
+        if (!(param["hasDefault"] as bool)) {
+            required.push(pname);
+        }
+    }
+    return {
+        "name":        name,
+        "description": description,
+        "parameters":  {
+            "type":                 "object",
+            "properties":           properties,
+            "required":             required,
+            "additionalProperties": false,
+        },
+        "function":    fn,
+    };
+}
+
+func typeSchema(callable scope, string written, string label, bool top): dict<string, any> {
+    string t = written.trim();
+    if (t.startsWith("?")) {
+        return nullable(typeSchema(scope, t.substring(1, t.length()), label, false));
+    }
+    if (t.contains("|")) {
+        throw RuntimeError("${label} has union type ${written}; tool parameters need a single type");
+    }
+    if (t == "string") {
+        return {"type": "string"};
+    }
+    if (t == "int") {
+        return {"type": "integer"};
+    }
+    if (t == "decimal" || t == "float") {
+        return {"type": "number"};
+    }
+    if (t == "bool") {
+        return {"type": "boolean"};
+    }
+    if (t == "any") {
+        if (top) {
+            throw RuntimeError("${label} has type any; give it a concrete type");
+        }
+        return {};
+    }
+    if (t.endsWith("[]")) {
+        return {
+            "type": "array",
+            "items": typeSchema(scope, t.substring(0, t.length() - 2), label, false),
+        };
+    }
+    if (t.startsWith("list<") && t.endsWith(">")) {
+        return {
+            "type": "array",
+            "items": typeSchema(scope, t.substring(5, t.length() - 1), label, false),
+        };
+    }
+    if (t.startsWith("dict<") && t.endsWith(">")) {
+        let parts = typeArguments(t.substring(5, t.length() - 1));
+        if (parts.length() != 2 || parts[0] != "string") {
+            throw RuntimeError("${label} has type ${written}; tool dicts need string keys");
+        }
+        return {"type": "object", "additionalProperties": typeSchema(scope, parts[1], label, false)};
+    }
+    let found = reflect.resolveEnum(scope, t);
+    if (found != null) {
+        return enumSchema(found, label);
+    }
+    if (reflect.resolveClass(scope, t) != null) {
+        throw RuntimeError("${label} has class type ${written}; tool parameters take string, int, decimal, float, bool, lists, dicts and enums");
+    }
+    throw RuntimeError("${label} has unsupported type ${written}");
+}
+
+func typeArguments(string inner): list<string> {
+    list<string> out = [];
+    int depth = 0;
+    int start = 0;
+    for (i in 0..<inner.length()) {
+        string ch = inner.substring(i, i + 1);
+        if (ch == "<") {
+            depth += 1;
+        } else if (ch == ">") {
+            depth -= 1;
+        } else if (ch == "," && depth == 0) {
+            out.push(inner.substring(start, i).trim());
+            start = i + 1;
+        }
+    }
+    out.push(inner.substring(start, inner.length()).trim());
+    return out;
+}
+
+func enumSchema(any target, string label): dict<string, any> {
+    let backing = reflect.enumBacking(target);
+    list<any> values = [];
+    for (c in reflect.enumCases(target)) {
+        let variant = c as dict<string, any>;
+        if ((variant["fields"] as list<any>).length() > 0) {
+            throw RuntimeError("${label} is an enum with data-carrying case ${variant["name"]}");
+        }
+        values.push(backing == null ? variant["name"] : variant["value"]);
+    }
+    return {"type": backing == "int" ? "integer" : "string", "enum": values};
+}
+
+func nullable(dict<string, any> schema): dict<string, any> {
+    if (schema.contains("type") && schema["type"] instanceof string) {
+        let out = schema.copy();
+        out["type"] = [schema["type"], "null"];
+        if (out.contains("enum")) {
+            list<any> values = (out["enum"] as list<any>).copy();
+            values.push(null);
+            out["enum"] = values;
+        }
+        return out;
+    }
+    return {"anyOf": [schema, {"type": "null"}]};
+}
+
+/** The first way `value` breaks `schema` (a JSON Schema subset), or "" when it fits. */
+func validate(dict<string, any> schema, any value, string path = ""): string {
+    string where = path.isEmpty() ? "arguments" : path;
+    if (schema.contains("anyOf")) {
+        for (option in schema["anyOf"] as list<any>) {
+            if (validate(option as dict<string, any>, value, path).isEmpty()) {
+                return "";
+            }
+        }
+        return "${where} matches none of the allowed types";
+    }
+    if (schema.contains("type")) {
+        let wanted = schema["type"];
+        list<any> types = wanted instanceof list ? wanted as list<any> : [wanted];
+        bool matched = false;
+        for (t in types) {
+            if (isJsonType(value, t as string)) {
+                matched = true;
+            }
+        }
+        if (!matched) {
+            return "${where} must be ${types.join(" or ")}, got ${jsonTypeName(value)}";
+        }
+    }
+    if (schema.contains("enum") && !(schema["enum"] as list<any>).contains(value)) {
+        return "${where} must be one of ${json.stringify(schema["enum"])}";
+    }
+    if (value instanceof list && schema.contains("items")) {
+        let items = value as list<any>;
+        for (i in 0..<items.length()) {
+            string problem = validate(
+                schema["items"] as dict<string, any>,
+                items[i],
+                "${where}[${i}]"
+            );
+            if (!problem.isEmpty()) {
+                return problem;
+            }
+        }
+    }
+    if (value instanceof dict) {
+        let object = value as dict<string, any>;
+        let properties = (schema["properties"] ?? {}) as dict<string, any>;
+        for (r in (schema["required"] ?? []) as list<any>) {
+            if (!object.contains(r as string)) {
+                return "${field(path, r as string)} is required";
+            }
+        }
+        let extra = schema["additionalProperties"] ?? true;
+        for (key in object.keys()) {
+            string child = field(path, key);
+            if (properties.contains(key)) {
+                string problem = validate(properties[key] as dict<string, any>, object[key], child);
+                if (!problem.isEmpty()) {
+                    return problem;
+                }
+            } else if (extra == false) {
+                return path.isEmpty() ? "${key} is not a parameter" : "${child} is not allowed";
+            } else if (extra instanceof dict) {
+                string problem = validate(extra as dict<string, any>, object[key], child);
+                if (!problem.isEmpty()) {
+                    return problem;
+                }
+            }
+        }
+    }
+    return "";
+}
+
+func field(string path, string key): string {
+    return path.isEmpty() ? key : "${path}.${key}";
+}
+
+func isJsonType(any value, string t): bool {
+    string actual = "${typeof(value)}";
+    if (t == "string") {
+        return actual == "string";
+    }
+    if (t == "integer") {
+        return actual == "int" || (actual == "decimal" && (value as decimal) == (value as decimal).truncate());
+    }
+    if (t == "number") {
+        return actual == "int" || actual == "decimal" || actual == "float";
+    }
+    if (t == "boolean") {
+        return actual == "bool";
+    }
+    if (t == "array") {
+        return actual == "list";
+    }
+    if (t == "object") {
+        return actual == "dict";
+    }
+    if (t == "null") {
+        return actual == "null";
+    }
+    return false;
+}
+
+func jsonTypeName(any value): string {
+    string actual = "${typeof(value)}";
+    return match (actual) {
+        case "int" => "integer";
+        case "decimal" => "number";
+        case "float" => "number";
+        case "bool" => "boolean";
+        case "list" => "array";
+        case "dict" => "object";
+        default => actual;
+    };
+}
+
+/** Arguments converted to the function's declared types: numbers to decimal or float, enum values to variants. */
+func convertArguments(callable fn, dict<string, any> args): dict<string, any> {
+    dict<string, any> out = args.copy();
+    for (p in reflect.parameters(fn)) {
+        let param = p as dict<string, any>;
+        string pname = param["name"] as string;
+        if (out.contains(pname)) {
+            out[pname] = convert(fn, param["type"] as string, out[pname]);
+        }
+    }
+    return out;
+}
+
+func convert(callable scope, string written, any value): any {
+    string t = written.trim();
+    if (value == null) {
+        return null;
+    }
+    if (t.startsWith("?")) {
+        return convert(scope, t.substring(1, t.length()), value);
+    }
+    if (t == "int") {
+        return value as int;
+    }
+    if (t == "decimal") {
+        return value as decimal;
+    }
+    if (t == "float") {
+        return value as float;
+    }
+    string element = "";
+    if (t.endsWith("[]")) {
+        element = t.substring(0, t.length() - 2);
+    } else if (t.startsWith("list<") && t.endsWith(">")) {
+        element = t.substring(5, t.length() - 1);
+    }
+    if (!element.isEmpty()) {
+        list<any> items = [];
+        for (item in value as list<any>) {
+            items.push(convert(scope, element, item));
+        }
+        return items;
+    }
+    if (t.startsWith("dict<") && t.endsWith(">")) {
+        string valueType = typeArguments(t.substring(5, t.length() - 1))[1];
+        dict<string, any> entries = {};
+        let source = value as dict<string, any>;
+        for (key in source.keys()) {
+            entries[key] = convert(scope, valueType, source[key]);
+        }
+        return entries;
+    }
+    if (t == "string" || t == "bool" || t == "any") {
+        return value;
+    }
+    any found = reflect.resolveEnum(scope, t);
+    if (found == null) {
+        return value;
+    }
+    if (reflect.enumBacking(found) == null) {
+        return found.fromName(value as string);
+    }
+    if (reflect.enumBacking(found) == "int") {
+        return found.from(value as int);
+    }
+    return found.from(value);
+}
+
+/** A conversation with tool-running: history kept across `run` calls, usage added up. */
+export class Conversation {
+    contract.Client client;
+    dict<string, any> opts;
+    list<dict<string, any>> messages = [];
+    dict<string, any> usage = emptyUsage();
+    dict<string, dict<string, any>> toolsByName = {};
+
+    func Conversation(contract.Client client, dict<string, any> opts) {
+        this.client = client;
+        this.opts = opts.copy();
+        for (t in (opts["tools"] ?? []) as list<any>) {
+            let tool = t as dict<string, any>;
+            if (!tool.contains("type") && tool.contains("name")) {
+                this.toolsByName[tool["name"] as string] = tool;
+            }
+        }
+    }
+
+    /**
+     * Send `input` (a string, a message dict or a list of messages) and run
+     * requested tools until the model stops calling them. Returns
+     * `{content, stopReason, turns, usage, messages}`, plus `stoppedBy` and
+     * `cost` when set.
+     */
+    func run(any input, dict<string, any> runOpts = {}): dict<string, any> {
+        int maxTurns = (runOpts["maxTurns"] ?? 20) as int;
+        let onEvent = runOpts["onEvent"] ?? null;
+        let stopWhen = runOpts["stopWhen"] ?? null;
+        let price = runOpts["price"] ?? null;
+        if (runOpts.contains("maxCost") && price == null) {
+            throw RuntimeError("llm.conversation: maxCost needs a price callable");
+        }
+        for (m in toMessages(input)) {
+            this.messages.push(m);
+        }
+        dict<string, any> runUsage = emptyUsage();
+        dict<string, any> last = {};
+        string stopReason = "";
+        any stoppedBy = null;
+        any cost = null;
+        int turns = 0;
+        while (true) {
+            if (turns >= maxTurns) {
+                stopReason = "max_turns";
+                break;
+            }
+            last = this.client.chat(this.messages, this.opts);
+            turns += 1;
+            addUsage(runUsage, (last["usage"] ?? {}) as dict<string, any>);
+            addUsage(this.usage, (last["usage"] ?? {}) as dict<string, any>);
+            if (price != null) {
+                cost = (price as callable)(runUsage.copy());
+            }
+            emit(onEvent, {"type": "turn", "turn": turns, "result": last});
+            emit(onEvent, {"type": "usage", "usage": runUsage.copy()});
+            if (!isEmptyReply(last)) {
+                this.messages.push(assistantMessage(last));
+            }
+            if (last.contains("container") && last["container"] != null) {
+                this.opts["container"] = last["container"];
+            }
+            let calls = (last["toolCalls"] ?? []) as list<any>;
+            if (calls.length() == 0 && last["stopReason"] != "pause_turn") {
+                stopReason = (last["stopReason"] ?? "") as string;
+                break;
+            }
+            for (c in calls) {
+                let call = c as dict<string, any>;
+                emit(onEvent, {"type": "tool_call", "call": call});
+                let outcome = this._runTool(call);
+                dict<string, any> message = {
+                    "role":       "tool",
+                    "toolCallId": call["id"],
+                    "content":    outcome["content"],
+                };
+                if (outcome["isError"] as bool) {
+                    message["isError"] = true;
+                }
+                this.messages.push(message);
+                emit(onEvent, {
+                    "type":    "tool_result",
+                    "call":    call,
+                    "content": outcome["content"],
+                    "isError": outcome["isError"],
+                });
+                if (stoppedBy == null && stopWhen != null && (stopWhen as callable)(call) as bool) {
+                    stoppedBy = call;
+                }
+            }
+            if (stoppedBy != null) {
+                stopReason = "stop_when";
+                break;
+            }
+            if (runOpts.contains("maxCost") && (cost as decimal) > (runOpts["maxCost"] as decimal)) {
+                stopReason = "max_cost";
+                break;
+            }
+        }
+        dict<string, any> result = {
+            "content":    (last["content"] ?? "") as string,
+            "stopReason": stopReason,
+            "turns":      turns,
+            "usage":      runUsage,
+            "messages":   this.messages,
+        };
+        if (stoppedBy != null) {
+            result["stoppedBy"] = stoppedBy;
+        }
+        if (price != null) {
+            result["cost"] = cost;
+        }
+        return result;
+    }
+
+    func _runTool(dict<string, any> call): dict<string, any> {
+        string name = (call["name"] ?? "") as string;
+        if (!this.toolsByName.contains(name)) {
+            return failed("unknown tool ${name}");
+        }
+        let tool = this.toolsByName[name];
+        if (!tool.contains("function")) {
+            return failed("tool ${name} has no function to run");
+        }
+        let args = call["arguments"] ?? {};
+        if (!(args instanceof dict)) {
+            return failed("arguments for ${name} must be a JSON object");
+        }
+        string problem = validate((tool["parameters"] ?? {}) as dict<string, any>, args);
+        if (!problem.isEmpty()) {
+            return failed("invalid arguments for ${name}: ${problem}");
+        }
+        try {
+            callable fn = tool["function"] as callable;
+            let value = fn(...convertArguments(fn, args as dict<string, any>));
+            return {"content": render(value), "isError": false};
+        } catch (Error e) {
+            return failed(e.message);
+        }
+    }
+}
+
+func toMessages(any input): list<dict<string, any>> {
+    if (input instanceof string) {
+        return [{"role": "user", "content": input}];
+    }
+    if (input instanceof dict) {
+        return [input as dict<string, any>];
+    }
+    list<dict<string, any>> out = [];
+    for (m in input as list<any>) {
+        out.push(m as dict<string, any>);
+    }
+    return out;
+}
+
+/** An aliased import records the decorator as "<alias>.tool", so the shape identifies it. */
+func isToolDecorator(dict<string, any> deco): bool {
+    string name = deco["name"] as string;
+    if (name == "llm.tool") {
+        return true;
+    }
+    if (!name.endsWith(".tool")) {
+        return false;
+    }
+    let args = deco["args"] as list<any>;
+    let named = deco["namedArgs"] as dict<string, any>;
+    if (args.length() + named.length() == 0 || args.length() > 2) {
+        return false;
+    }
+    for (a in args) {
+        if (!(a instanceof string)) {
+            return false;
+        }
+    }
+    for (key, value in named) {
+        if ((key != "name" && key != "description") || !(value instanceof string)) {
+            return false;
+        }
+    }
+    return true;
+}
+
+/** Providers reject an empty assistant turn in later requests. */
+func isEmptyReply(dict<string, any> result): bool {
+    return ((result["content"] ?? "") as string).isEmpty()
+        && ((result["blocks"] ?? []) as list<any>).length() == 0
+        && ((result["toolCalls"] ?? []) as list<any>).length() == 0;
+}
+
+func assistantMessage(dict<string, any> result): dict<string, any> {
+    if (result.contains("blocks")) {
+        return {"role": "assistant", "blocks": result["blocks"]};
+    }
+    dict<string, any> message = {
+        "role": "assistant",
+        "content": (result["content"] ?? "") as string,
+    };
+    if (result.contains("toolCalls")) {
+        message["toolCalls"] = result["toolCalls"];
+    }
+    return message;
+}
+
+func failed(string message): dict<string, any> {
+    return {"content": message, "isError": true};
+}
+
+func render(any value): string {
+    if (value == null) {
+        return "";
+    }
+    if (value instanceof string) {
+        return value as string;
+    }
+    return json.stringify(value);
+}
+
+func emit(any onEvent, dict<string, any> event): void {
+    if (onEvent != null) {
+        (onEvent as callable)(event);
+    }
+}
+
+func emptyUsage(): dict<string, any> {
+    return {
+        "inputTokens":      0,
+        "outputTokens":     0,
+        "cacheReadTokens":  0,
+        "cacheWriteTokens": 0,
+        "reasoningTokens":  0,
+        "totalTokens":      0,
+    };
+}
+
+func addUsage(dict<string, any> total, dict<string, any> usage): void {
+    for (key in total.keys()) {
+        total[key] = (total[key] as int) + ((usage[key] ?? 0) as int);
+    }
+}

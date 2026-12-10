@@ -1,0 +1,69 @@
+/**
+ * @title llm.openai against the live API
+ * @summary Opt-in (GEBLANG_OPENAI_API_KEY): a plain chat with maxTokens and a two-turn tool loop that sends the reply's blocks back, against api.openai.com. GEBLANG_OPENAI_MODEL picks the model.
+ */
+import test;
+import sys;
+import llm;
+
+class OpenaiLiveTest extends test.Test {
+    func setting(string name, string fallback): string {
+        return sys.getenv(name) ?? fallback;
+    }
+
+    func live(): ?llm.Client {
+        string key = this.setting("GEBLANG_OPENAI_API_KEY", "");
+        if (key == "") {
+            return null;
+        }
+        return llm.client({"provider": "openai", "apiKey": key});
+    }
+
+    @test
+    func aChatWithMaxTokensSucceeds(): void {
+        let c = this.live();
+        if (c == null) {
+            this.skip("GEBLANG_OPENAI_API_KEY unset");
+            return;
+        }
+
+        let r = c.chat(
+            [{"role": "user", "content": "Reply with the single word: pong"}],
+            {"model": this.setting("GEBLANG_OPENAI_MODEL", "gpt-6.2-sol"), "maxTokens": 2000}
+        );
+
+        this.assertTrue((r["content"] as string).lower().contains("pong"));
+    }
+
+    @test
+    func aToolLoopSendsBlocksBack(): void {
+        let c = this.live();
+        if (c == null) {
+            this.skip("GEBLANG_OPENAI_API_KEY unset");
+            return;
+        }
+        dict<string, any> opts = {
+            "model": this.setting("GEBLANG_OPENAI_MODEL", "gpt-6.2-sol"),
+            "maxTokens": 4000,
+            "tools": [
+                {
+                    "name": "get_secret",
+                    "description": "Returns the secret word.",
+                    "parameters": {"type": "object", "properties": {}},
+                },
+            ],
+        };
+        list<dict<string, any>> messages = [
+            {"role": "user", "content": "Call get_secret, then tell me the secret word."},
+        ];
+
+        let first = c.chat(messages, opts);
+        let call = (first["toolCalls"] as list<any>)[0] as dict<string, any>;
+        messages.push({"role": "assistant", "blocks": first["blocks"]});
+        messages.push({"role": "tool", "toolCallId": call["id"], "content": "aubergine"});
+        let second = c.chat(messages, opts);
+
+        this.assertEquals("get_secret", call["name"]);
+        this.assertTrue((second["content"] as string).lower().contains("aubergine"));
+    }
+}
