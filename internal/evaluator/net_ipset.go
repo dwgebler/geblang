@@ -230,7 +230,7 @@ func ipSetFromValue(value runtime.Value) (*ipSet, bool) {
 	if !ok {
 		return nil, false
 	}
-	handle, ok := instance.Fields["__handle"].(runtime.NativeObject)
+	handle, ok := instance.Field("__handle").(runtime.NativeObject)
 	if !ok || handle.Kind != ipSetKind {
 		return nil, false
 	}
@@ -260,7 +260,7 @@ func netIPSet(call *ast.CallExpression, args []runtime.Value) (runtime.Value, er
 			set.add(p, 0)
 		}
 	}
-	return &runtime.Instance{Class: ipSetClass, Fields: map[string]runtime.Value{"__handle": runtime.NativeObject{Kind: ipSetKind, Payload: set}}}, nil
+	return runtime.NewInstance(ipSetClass, map[string]runtime.Value{"__handle": runtime.NativeObject{Kind: ipSetKind, Payload: set}}), nil
 }
 
 // parseIPBlocklist reads opts.ipBlocklist for http.serve/listen and net.serve.

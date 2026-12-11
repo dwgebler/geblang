@@ -14,6 +14,9 @@
   construct about 14% faster, and a list, dict or set field default the
   constructor replaces from its parameters before anything else runs is no
   longer copied first.
+- Objects store their declared fields in a fixed per-class layout on the VM,
+  so constructing an object is about 15-20% faster and reading or writing a
+  field is cheaper.
 - Malformed input to `parse` or `parseAs` in `json`, `yaml`, `toml` or
   `xml`, to `csv.parse` or `csv.parseDict`, to `dataframe.fromJson`, or to a
   request or response `json()` throws `ParseError` with `line`, `column` and `offset`.

@@ -4,7 +4,8 @@ import "testing"
 
 func TestFreezeShallowCopyKeepsInstanceState(t *testing.T) {
 	class := &Class{Name: "E"}
-	original := &Instance{Class: class, Fields: map[string]Value{"id": String{Value: "a"}}, TypeBindings: map[string]string{"T": "int"}}
+	original := NewInstance(class, map[string]Value{"id": String{Value: "a"}})
+	original.TypeBindings = map[string]string{"T": "int"}
 	original.LockField("id")
 	original.Err = &Error{Class: "E", Message: "boom", Parents: []string{"RuntimeError", "Error"}}
 	original.Err.Object = original

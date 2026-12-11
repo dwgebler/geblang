@@ -180,8 +180,8 @@ func TestHTTPHandlerReceivesRequestObjectWhenTyped(t *testing.T) {
 			if !ok || req.Class.Name != "Request" {
 				t.Fatalf("request arg: got %T, want Request instance", args[0])
 			}
-			if method, ok := req.Fields["method"].(gruntime.String); !ok || method.Value != "POST" {
-				t.Fatalf("method field: %#v", req.Fields["method"])
+			if method, ok := req.Field("method").(gruntime.String); !ok || method.Value != "POST" {
+				t.Fatalf("method field: %#v", req.Field("method"))
 			}
 			sawRequest = true
 			return gruntime.String{Value: "ok"}, nil

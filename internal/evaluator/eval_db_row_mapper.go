@@ -102,7 +102,7 @@ func (e *Evaluator) rowMapEnum(typeName string, declaring runtime.Value) *runtim
 }
 
 func (e *Evaluator) dbRowsMapper(instance *runtime.Instance) *native.RowMapper {
-	if obj, ok := instance.Fields["handle"].(runtime.NativeObject); ok {
+	if obj, ok := instance.Field("handle").(runtime.NativeObject); ok {
 		if view, ok := obj.Payload.(*dbMappedRows); ok {
 			return view.mapper
 		}
@@ -158,9 +158,9 @@ func (e *Evaluator) dbRowsAs(label string, instance *runtime.Instance, args []ru
 		_, _ = e.dbRowsClose(instance)
 		return nil, err
 	}
-	obj := instance.Fields["handle"].(runtime.NativeObject)
+	obj := instance.Field("handle").(runtime.NativeObject)
 	obj.Payload = &dbMappedRows{handle: h, mapper: mapper}
-	return &runtime.Instance{Class: instance.Class, Fields: map[string]runtime.Value{"handle": obj}}, nil
+	return runtime.NewInstance(instance.Class, map[string]runtime.Value{"handle": obj}), nil
 }
 
 // dbQueryOneRows reads the first row of rows and closes it, mapped onto class when one is given.

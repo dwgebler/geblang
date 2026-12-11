@@ -1,0 +1,14 @@
+module slot_fields_donor;
+
+export class Base {
+    int x;
+    string tag = "base";
+
+    func Base(int x) {
+        this.x = x;
+    }
+
+    func describe(): string {
+        return "${this.tag}:${this.x}";
+    }
+}

@@ -18,7 +18,7 @@ const (
 )
 
 func patternPayload(this *runtime.Instance, kind string) (any, bool) {
-	handle, ok := this.Fields["__handle"].(runtime.NativeObject)
+	handle, ok := this.Field("__handle").(runtime.NativeObject)
 	if !ok || handle.Kind != kind {
 		return nil, false
 	}
@@ -185,13 +185,10 @@ func registerRegexCompile(r *Registry) {
 		if err != nil {
 			return nil, fmt.Errorf("re.compile: invalid pattern: %v", err)
 		}
-		return &runtime.Instance{
-			Class: reClass,
-			Fields: map[string]runtime.Value{
-				"source":   pattern,
-				"__handle": runtime.NativeObject{Kind: rePatternKind, Payload: &reCompiled{r: compiled}},
-			},
-		}, nil
+		return runtime.NewInstance(reClass, map[string]runtime.Value{
+			"source":   pattern,
+			"__handle": runtime.NativeObject{Kind: rePatternKind, Payload: &reCompiled{r: compiled}},
+		}), nil
 	})
 
 	r.Register("pcre", "compile", func(args []runtime.Value) (runtime.Value, error) {
@@ -214,13 +211,10 @@ func registerRegexCompile(r *Registry) {
 		if err != nil {
 			return nil, fmt.Errorf("pcre.compile: %v", err)
 		}
-		return &runtime.Instance{
-			Class: pcreClass,
-			Fields: map[string]runtime.Value{
-				"source":   pattern,
-				"flags":    flags,
-				"__handle": runtime.NativeObject{Kind: pcrePatternKind, Payload: compiled},
-			},
-		}, nil
+		return runtime.NewInstance(pcreClass, map[string]runtime.Value{
+			"source":   pattern,
+			"flags":    flags,
+			"__handle": runtime.NativeObject{Kind: pcrePatternKind, Payload: compiled},
+		}), nil
 	})
 }

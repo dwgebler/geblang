@@ -39,7 +39,7 @@ func (e *Evaluator) httpClientObjectClasses() []*runtime.Class {
 	}
 
 	getClientHandle := func(this *runtime.Instance) (*httpClientHandle, error) {
-		id, ok := this.Fields["handle"].(runtime.Int)
+		id, ok := this.Field("handle").(runtime.Int)
 		if !ok {
 			return nil, fmt.Errorf("invalid client handle")
 		}
@@ -53,10 +53,7 @@ func (e *Evaluator) httpClientObjectClasses() []*runtime.Class {
 	}
 
 	newJarInst := func(id int64) *runtime.Instance {
-		return &runtime.Instance{
-			Class:  e.httpCookieJarClass,
-			Fields: map[string]runtime.Value{"handle": runtime.NewInt64(id)},
-		}
+		return runtime.NewInstance(e.httpCookieJarClass, map[string]runtime.Value{"handle": runtime.NewInt64(id)})
 	}
 
 	// CookieJar class
@@ -73,7 +70,7 @@ func (e *Evaluator) httpClientObjectClasses() []*runtime.Class {
 		if !ok {
 			return nil, fmt.Errorf("CookieJar.cookies url must be string")
 		}
-		id, ok := this.Fields["handle"].(runtime.Int)
+		id, ok := this.Field("handle").(runtime.Int)
 		if !ok {
 			return nil, fmt.Errorf("invalid jar handle")
 		}
@@ -113,7 +110,7 @@ func (e *Evaluator) httpClientObjectClasses() []*runtime.Class {
 		if !ok {
 			return nil, fmt.Errorf("CookieJar.setCookies expects a list of cookies")
 		}
-		id, ok := this.Fields["handle"].(runtime.Int)
+		id, ok := this.Field("handle").(runtime.Int)
 		if !ok {
 			return nil, fmt.Errorf("invalid jar handle")
 		}
@@ -212,7 +209,7 @@ func (e *Evaluator) httpClientObjectClasses() []*runtime.Class {
 		return runtime.Null{}, nil
 	}}}
 	cookieJarClass.Methods["clear"] = []runtime.Function{{Name: "clear", Native: func(this *runtime.Instance, _ []runtime.Value) (runtime.Value, error) {
-		id, ok := this.Fields["handle"].(runtime.Int)
+		id, ok := this.Field("handle").(runtime.Int)
 		if !ok {
 			return nil, fmt.Errorf("invalid jar handle")
 		}
@@ -396,7 +393,7 @@ func (e *Evaluator) httpClientObjectClasses() []*runtime.Class {
 		if !ok {
 			return nil, fmt.Errorf("Client.attachCookieJar argument must be a CookieJar instance")
 		}
-		jarIDVal, ok := jarInst.Fields["handle"].(runtime.Int)
+		jarIDVal, ok := jarInst.Field("handle").(runtime.Int)
 		if !ok {
 			return nil, fmt.Errorf("Client.attachCookieJar invalid jar instance")
 		}
@@ -569,7 +566,7 @@ func (e *Evaluator) httpClientObjectClasses() []*runtime.Class {
 	}
 
 	getFetchStreamHandle := func(this *runtime.Instance) (*httpFetchStreamHandle, error) {
-		id, ok := this.Fields["handle"].(runtime.Int)
+		id, ok := this.Field("handle").(runtime.Int)
 		if !ok {
 			return nil, fmt.Errorf("invalid fetch stream handle")
 		}
@@ -583,7 +580,7 @@ func (e *Evaluator) httpClientObjectClasses() []*runtime.Class {
 	}
 
 	releaseFetchStream := func(this *runtime.Instance) {
-		if id, ok := this.Fields["handle"].(runtime.Int); ok {
+		if id, ok := this.Field("handle").(runtime.Int); ok {
 			e.httpFetchStreamMu.Lock()
 			delete(e.httpFetchStreams, id.Value.Int64())
 			e.releaseHandle(id.Value.Int64())
@@ -685,7 +682,7 @@ func (e *Evaluator) httpClientObjectClasses() []*runtime.Class {
 				ch <- httpStreamResult(result, idx, resolvedURL)
 			}(i, specVal)
 		}
-		return &runtime.Instance{Class: fetchStreamClass, Fields: map[string]runtime.Value{"handle": runtime.NewInt64(id)}}, nil
+		return runtime.NewInstance(fetchStreamClass, map[string]runtime.Value{"handle": runtime.NewInt64(id)}), nil
 	}
 
 	clientClass.Methods["fetchall"] = []runtime.Function{{Name: "fetchAll", Native: func(this *runtime.Instance, args []runtime.Value) (runtime.Value, error) {
@@ -747,7 +744,7 @@ func (e *Evaluator) httpClientObjectClasses() []*runtime.Class {
 		if !ok {
 			return nil, fmt.Errorf("Builder.method argument must be string")
 		}
-		this.Fields["_method"] = m
+		this.SetField("_method", m)
 		return this, nil
 	}}}
 	builderClass.Methods["header"] = []runtime.Function{{Name: "header", Native: func(this *runtime.Instance, args []runtime.Value) (runtime.Value, error) {
@@ -763,13 +760,13 @@ func (e *Evaluator) httpClientObjectClasses() []*runtime.Class {
 			return nil, fmt.Errorf("Builder.header value must be string")
 		}
 		var hdrs runtime.HTTPHeaders
-		if existing, ok := this.Fields["_headers"].(runtime.HTTPHeaders); ok {
+		if existing, ok := this.Field("_headers").(runtime.HTTPHeaders); ok {
 			hdrs = existing
 		} else {
 			hdrs = runtime.HTTPHeaders{Values: map[string][]string{}}
 		}
 		hdrs.Values[http.CanonicalHeaderKey(name.Value)] = []string{val.Value}
-		this.Fields["_headers"] = hdrs
+		this.SetField("_headers", hdrs)
 		return this, nil
 	}}}
 	builderClass.Methods["body"] = []runtime.Function{{Name: "body", Native: func(this *runtime.Instance, args []runtime.Value) (runtime.Value, error) {
@@ -780,7 +777,7 @@ func (e *Evaluator) httpClientObjectClasses() []*runtime.Class {
 		if !ok {
 			return nil, fmt.Errorf("Builder.body argument must be string")
 		}
-		this.Fields["_body"] = b
+		this.SetField("_body", b)
 		return this, nil
 	}}}
 	builderClass.Methods["timeout"] = []runtime.Function{{Name: "timeout", Native: func(this *runtime.Instance, args []runtime.Value) (runtime.Value, error) {
@@ -790,7 +787,7 @@ func (e *Evaluator) httpClientObjectClasses() []*runtime.Class {
 		if !native.IsInt(args[0]) {
 			return nil, fmt.Errorf("Builder.timeout argument must be int")
 		}
-		this.Fields["_timeoutMs"] = args[0]
+		this.SetField("_timeoutMs", args[0])
 		return this, nil
 	}}}
 	builderClass.Methods["send"] = []runtime.Function{{Name: "send", Native: func(this *runtime.Instance, _ []runtime.Value) (runtime.Value, error) {
@@ -802,27 +799,27 @@ func (e *Evaluator) httpClientObjectClasses() []*runtime.Class {
 	}}}
 
 	cloneBuilder := func(this *runtime.Instance) *runtime.Instance {
-		fields := make(map[string]runtime.Value, len(this.Fields))
-		for k, v := range this.Fields {
+		fields := make(map[string]runtime.Value, this.FieldCount())
+		for k, v := range this.Fields() {
 			fields[k] = v
 		}
-		if h, ok := this.Fields["_headers"].(runtime.HTTPHeaders); ok {
+		if h, ok := this.Field("_headers").(runtime.HTTPHeaders); ok {
 			nh := runtime.HTTPHeaders{Values: map[string][]string{}}
 			for k, vs := range h.Values {
 				nh.Values[k] = append([]string(nil), vs...)
 			}
 			fields["_headers"] = nh
 		}
-		if q, ok := this.Fields["_query"].(*runtime.List); ok {
+		if q, ok := this.Field("_query").(*runtime.List); ok {
 			fields["_query"] = &runtime.List{Elements: append([]runtime.Value(nil), q.Elements...)}
 		}
-		return &runtime.Instance{Class: this.Class, Fields: fields}
+		return runtime.NewInstance(this.Class, fields)
 	}
 	setBuilderHeader := func(this *runtime.Instance, name, value string) {
-		hdrs, ok := this.Fields["_headers"].(runtime.HTTPHeaders)
+		hdrs, ok := this.Field("_headers").(runtime.HTTPHeaders)
 		if !ok {
 			hdrs = runtime.HTTPHeaders{Values: map[string][]string{}}
-			this.Fields["_headers"] = hdrs
+			this.SetField("_headers", hdrs)
 		}
 		hdrs.Values[http.CanonicalHeaderKey(name)] = []string{value}
 	}
@@ -836,7 +833,7 @@ func (e *Evaluator) httpClientObjectClasses() []*runtime.Class {
 			return nil, fmt.Errorf("Builder.withMethod argument must be string")
 		}
 		next := cloneBuilder(this)
-		next.Fields["_method"] = m
+		next.SetField("_method", m)
 		return next, nil
 	}}}
 	builderClass.Methods["withheader"] = []runtime.Function{{Name: "withHeader", Native: func(this *runtime.Instance, args []runtime.Value) (runtime.Value, error) {
@@ -891,12 +888,12 @@ func (e *Evaluator) httpClientObjectClasses() []*runtime.Class {
 			return nil, fmt.Errorf("Builder.withQuery value must be string")
 		}
 		next := cloneBuilder(this)
-		list, ok := next.Fields["_query"].(*runtime.List)
+		list, ok := next.Field("_query").(*runtime.List)
 		if !ok {
 			list = &runtime.List{}
 		}
 		pair := &runtime.List{Elements: []runtime.Value{name, val}}
-		next.Fields["_query"] = &runtime.List{Elements: append(append([]runtime.Value(nil), list.Elements...), pair)}
+		next.SetField("_query", &runtime.List{Elements: append(append([]runtime.Value(nil), list.Elements...), pair)})
 		return next, nil
 	}}}
 	builderClass.Methods["withbody"] = []runtime.Function{{Name: "withBody", Native: func(this *runtime.Instance, args []runtime.Value) (runtime.Value, error) {
@@ -908,8 +905,8 @@ func (e *Evaluator) httpClientObjectClasses() []*runtime.Class {
 			return nil, fmt.Errorf("Builder.withBody argument must be string")
 		}
 		next := cloneBuilder(this)
-		next.Fields["_body"] = b
-		delete(next.Fields, "_bodyFile")
+		next.SetField("_body", b)
+		next.DeleteField("_bodyFile")
 		return next, nil
 	}}}
 	builderClass.Methods["withbodyfile"] = []runtime.Function{{Name: "withBodyFile", Native: func(this *runtime.Instance, args []runtime.Value) (runtime.Value, error) {
@@ -921,8 +918,8 @@ func (e *Evaluator) httpClientObjectClasses() []*runtime.Class {
 			return nil, fmt.Errorf("Builder.withBodyFile argument must be a path string")
 		}
 		next := cloneBuilder(this)
-		next.Fields["_bodyFile"] = p
-		delete(next.Fields, "_body")
+		next.SetField("_bodyFile", p)
+		next.DeleteField("_body")
 		return next, nil
 	}}}
 	builderClass.Methods["withjson"] = []runtime.Function{{Name: "withJson", Native: func(this *runtime.Instance, args []runtime.Value) (runtime.Value, error) {
@@ -934,8 +931,8 @@ func (e *Evaluator) httpClientObjectClasses() []*runtime.Class {
 			return nil, err
 		}
 		next := cloneBuilder(this)
-		next.Fields["_body"] = runtime.String{Value: encoded}
-		delete(next.Fields, "_bodyFile")
+		next.SetField("_body", runtime.String{Value: encoded})
+		next.DeleteField("_bodyFile")
 		setBuilderHeader(next, "Content-Type", "application/json")
 		return next, nil
 	}}}
@@ -976,7 +973,7 @@ func (e *Evaluator) httpClientObjectClasses() []*runtime.Class {
 			return nil, fmt.Errorf("Builder.withTimeout argument must be int")
 		}
 		next := cloneBuilder(this)
-		next.Fields["_timeoutMs"] = args[0]
+		next.SetField("_timeoutMs", args[0])
 		return next, nil
 	}}}
 

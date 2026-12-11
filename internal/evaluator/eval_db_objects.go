@@ -210,14 +210,14 @@ func (e *Evaluator) dbObjectClasses(env *runtime.Environment) []*runtime.Class {
 		Env:     env.MarkShared(),
 	}
 	transactionClass.Methods["exec"] = []runtime.Function{{Name: "exec", Native: func(this *runtime.Instance, args []runtime.Value) (runtime.Value, error) {
-		return e.dbTxExecStandard(syntheticCall("db.Transaction.exec"), append([]runtime.Value{this.Fields["handle"]}, args...))
+		return e.dbTxExecStandard(syntheticCall("db.Transaction.exec"), append([]runtime.Value{this.Field("handle")}, args...))
 	}}}
 	transactionClass.Methods["query"] = []runtime.Function{{Name: "query", Native: func(this *runtime.Instance, args []runtime.Value) (runtime.Value, error) {
-		return e.dbTxQueryRows(syntheticCall("db.Transaction.query"), append([]runtime.Value{this.Fields["handle"]}, args...))
+		return e.dbTxQueryRows(syntheticCall("db.Transaction.query"), append([]runtime.Value{this.Field("handle")}, args...))
 	}}}
 	transactionClass.Methods["queryone"] = []runtime.Function{{Name: "queryOne", Native: func(this *runtime.Instance, args []runtime.Value) (runtime.Value, error) {
 		class, rest := splitQueryOneClass(args)
-		rows, err := e.dbTxQueryRows(syntheticCall("db.Transaction.queryOne"), append([]runtime.Value{this.Fields["handle"]}, rest...))
+		rows, err := e.dbTxQueryRows(syntheticCall("db.Transaction.queryOne"), append([]runtime.Value{this.Field("handle")}, rest...))
 		if err != nil {
 			return nil, err
 		}
@@ -227,13 +227,13 @@ func (e *Evaluator) dbObjectClasses(env *runtime.Environment) []*runtime.Class {
 		if len(args) != 0 {
 			return nil, fmt.Errorf("Transaction.commit expects no arguments")
 		}
-		return e.dbCommit(syntheticCall("db.Transaction.commit"), []runtime.Value{this.Fields["handle"]})
+		return e.dbCommit(syntheticCall("db.Transaction.commit"), []runtime.Value{this.Field("handle")})
 	}}}
 	transactionClass.Methods["rollback"] = []runtime.Function{{Name: "rollback", Native: func(this *runtime.Instance, args []runtime.Value) (runtime.Value, error) {
 		if len(args) != 0 {
 			return nil, fmt.Errorf("Transaction.rollback expects no arguments")
 		}
-		return e.dbRollback(syntheticCall("db.Transaction.rollback"), []runtime.Value{this.Fields["handle"]})
+		return e.dbRollback(syntheticCall("db.Transaction.rollback"), []runtime.Value{this.Field("handle")})
 	}}}
 
 	statementClass := &runtime.Class{
@@ -244,14 +244,14 @@ func (e *Evaluator) dbObjectClasses(env *runtime.Environment) []*runtime.Class {
 		Env:     env.MarkShared(),
 	}
 	statementClass.Methods["exec"] = []runtime.Function{{Name: "exec", Native: func(this *runtime.Instance, args []runtime.Value) (runtime.Value, error) {
-		return e.dbStmtExecStandard(syntheticCall("db.Statement.exec"), append([]runtime.Value{this.Fields["handle"]}, args...))
+		return e.dbStmtExecStandard(syntheticCall("db.Statement.exec"), append([]runtime.Value{this.Field("handle")}, args...))
 	}}}
 	statementClass.Methods["query"] = []runtime.Function{{Name: "query", Native: func(this *runtime.Instance, args []runtime.Value) (runtime.Value, error) {
-		return e.dbStmtQueryRows(syntheticCall("db.Statement.query"), append([]runtime.Value{this.Fields["handle"]}, args...))
+		return e.dbStmtQueryRows(syntheticCall("db.Statement.query"), append([]runtime.Value{this.Field("handle")}, args...))
 	}}}
 	statementClass.Methods["queryone"] = []runtime.Function{{Name: "queryOne", Native: func(this *runtime.Instance, args []runtime.Value) (runtime.Value, error) {
 		class, rest := splitQueryOneClass(args)
-		rows, err := e.dbStmtQueryRows(syntheticCall("db.Statement.queryOne"), append([]runtime.Value{this.Fields["handle"]}, rest...))
+		rows, err := e.dbStmtQueryRows(syntheticCall("db.Statement.queryOne"), append([]runtime.Value{this.Field("handle")}, rest...))
 		if err != nil {
 			return nil, err
 		}
@@ -261,7 +261,7 @@ func (e *Evaluator) dbObjectClasses(env *runtime.Environment) []*runtime.Class {
 		if len(args) != 0 {
 			return nil, fmt.Errorf("Statement.close expects no arguments")
 		}
-		return e.dbStmtClose(syntheticCall("db.Statement.close"), []runtime.Value{this.Fields["handle"]})
+		return e.dbStmtClose(syntheticCall("db.Statement.close"), []runtime.Value{this.Field("handle")})
 	}}}
 
 	connectionClass := &runtime.Class{
@@ -274,7 +274,7 @@ func (e *Evaluator) dbObjectClasses(env *runtime.Environment) []*runtime.Class {
 			if err != nil {
 				return nil, err
 			}
-			this.Fields["handle"] = handle
+			this.SetField("handle", handle)
 			return runtime.Null{}, nil
 		}}},
 		Env: env.MarkShared(),
@@ -283,7 +283,7 @@ func (e *Evaluator) dbObjectClasses(env *runtime.Environment) []*runtime.Class {
 		if len(args) != 0 {
 			return nil, fmt.Errorf("Connection.driver expects no arguments")
 		}
-		driver, err := e.dbDriverFromValue(this.Fields["handle"])
+		driver, err := e.dbDriverFromValue(this.Field("handle"))
 		if err != nil {
 			return nil, err
 		}
@@ -293,66 +293,66 @@ func (e *Evaluator) dbObjectClasses(env *runtime.Environment) []*runtime.Class {
 		return runtime.String{Value: driver}, nil
 	}}}
 	connectionClass.Methods["exec"] = []runtime.Function{{Name: "exec", Native: func(this *runtime.Instance, args []runtime.Value) (runtime.Value, error) {
-		return e.dbExecStandard(syntheticCall("db.Connection.exec"), append([]runtime.Value{this.Fields["handle"]}, args...))
+		return e.dbExecStandard(syntheticCall("db.Connection.exec"), append([]runtime.Value{this.Field("handle")}, args...))
 	}}}
 	connectionClass.Methods["query"] = []runtime.Function{{Name: "query", Native: func(this *runtime.Instance, args []runtime.Value) (runtime.Value, error) {
-		return e.dbQueryRows(syntheticCall("db.Connection.query"), append([]runtime.Value{this.Fields["handle"]}, args...))
+		return e.dbQueryRows(syntheticCall("db.Connection.query"), append([]runtime.Value{this.Field("handle")}, args...))
 	}}}
 	connectionClass.Methods["queryone"] = []runtime.Function{{Name: "queryOne", Native: func(this *runtime.Instance, args []runtime.Value) (runtime.Value, error) {
 		class, rest := splitQueryOneClass(args)
-		rows, err := e.dbQueryRows(syntheticCall("db.Connection.queryOne"), append([]runtime.Value{this.Fields["handle"]}, rest...))
+		rows, err := e.dbQueryRows(syntheticCall("db.Connection.queryOne"), append([]runtime.Value{this.Field("handle")}, rest...))
 		if err != nil {
 			return nil, err
 		}
 		return e.dbQueryOneRows("Connection.queryOne", rows, class)
 	}}}
 	connectionClass.Methods["execwithtimeout"] = []runtime.Function{{Name: "execWithTimeout", Native: func(this *runtime.Instance, args []runtime.Value) (runtime.Value, error) {
-		return e.dbTimedOperation(this.Fields["handle"], args, false)
+		return e.dbTimedOperation(this.Field("handle"), args, false)
 	}}}
 	connectionClass.Methods["querywithtimeout"] = []runtime.Function{{Name: "queryWithTimeout", Native: func(this *runtime.Instance, args []runtime.Value) (runtime.Value, error) {
-		return e.dbTimedOperation(this.Fields["handle"], args, true)
+		return e.dbTimedOperation(this.Field("handle"), args, true)
 	}}}
 
 	connectionClass.Methods["begin"] = []runtime.Function{{Name: "begin", Native: func(this *runtime.Instance, args []runtime.Value) (runtime.Value, error) {
 		if len(args) > 2 {
 			return nil, fmt.Errorf("Connection.begin expects optional timeoutMs and transaction options")
 		}
-		handle, err := e.dbBegin(syntheticCall("db.Connection.begin"), append([]runtime.Value{this.Fields["handle"]}, args...))
+		handle, err := e.dbBegin(syntheticCall("db.Connection.begin"), append([]runtime.Value{this.Field("handle")}, args...))
 		if err != nil {
 			return nil, err
 		}
-		return &runtime.Instance{Class: transactionClass, Fields: map[string]runtime.Value{"handle": handle, "_connection": this}}, nil
+		return runtime.NewInstance(transactionClass, map[string]runtime.Value{"handle": handle, "_connection": this}), nil
 	}}}
 	connectionClass.Methods["prepare"] = []runtime.Function{{Name: "prepare", Native: func(this *runtime.Instance, args []runtime.Value) (runtime.Value, error) {
-		handle, err := e.dbPrepare(syntheticCall("db.Connection.prepare"), append([]runtime.Value{this.Fields["handle"]}, args...))
+		handle, err := e.dbPrepare(syntheticCall("db.Connection.prepare"), append([]runtime.Value{this.Field("handle")}, args...))
 		if err != nil {
 			return nil, err
 		}
-		return &runtime.Instance{Class: statementClass, Fields: map[string]runtime.Value{"handle": handle}}, nil
+		return runtime.NewInstance(statementClass, map[string]runtime.Value{"handle": handle}), nil
 	}}}
 	connectionClass.Methods["configure"] = []runtime.Function{{Name: "configure", Native: func(this *runtime.Instance, args []runtime.Value) (runtime.Value, error) {
-		return e.dbConfigure(syntheticCall("db.Connection.configure"), append([]runtime.Value{this.Fields["handle"]}, args...))
+		return e.dbConfigure(syntheticCall("db.Connection.configure"), append([]runtime.Value{this.Field("handle")}, args...))
 	}}}
 	connectionClass.Methods["stats"] = []runtime.Function{{Name: "stats", Native: func(this *runtime.Instance, args []runtime.Value) (runtime.Value, error) {
 		if len(args) != 0 {
 			return nil, fmt.Errorf("Connection.stats expects no arguments")
 		}
-		return e.dbStats(syntheticCall("db.Connection.stats"), []runtime.Value{this.Fields["handle"]})
+		return e.dbStats(syntheticCall("db.Connection.stats"), []runtime.Value{this.Field("handle")})
 	}}}
 	connectionClass.Methods["optimize"] = []runtime.Function{{Name: "optimize", Native: func(this *runtime.Instance, args []runtime.Value) (runtime.Value, error) {
 		if len(args) != 0 {
 			return nil, fmt.Errorf("Connection.optimize expects no arguments")
 		}
-		return e.dbOptimize(syntheticCall("db.Connection.optimize"), []runtime.Value{this.Fields["handle"]})
+		return e.dbOptimize(syntheticCall("db.Connection.optimize"), []runtime.Value{this.Field("handle")})
 	}}}
 	connectionClass.Methods["migrate"] = []runtime.Function{{Name: "migrate", Native: func(this *runtime.Instance, args []runtime.Value) (runtime.Value, error) {
-		return e.dbMigrate(syntheticCall("db.Connection.migrate"), append([]runtime.Value{this.Fields["handle"]}, args...))
+		return e.dbMigrate(syntheticCall("db.Connection.migrate"), append([]runtime.Value{this.Field("handle")}, args...))
 	}}}
 	connectionClass.Methods["close"] = []runtime.Function{{Name: "close", Native: func(this *runtime.Instance, args []runtime.Value) (runtime.Value, error) {
 		if len(args) != 0 {
 			return nil, fmt.Errorf("Connection.close expects no arguments")
 		}
-		return e.dbClose(syntheticCall("db.Connection.close"), []runtime.Value{this.Fields["handle"]})
+		return e.dbClose(syntheticCall("db.Connection.close"), []runtime.Value{this.Field("handle")})
 	}}}
 
 	return []*runtime.Class{connectionClass, transactionClass, statementClass, rowsClass}
@@ -388,11 +388,11 @@ func (e *Evaluator) registerDBRowsContext(owner *Evaluator, rows *sql.Rows, canc
 	ensureMap(&e.dbRows)[h.id] = weak.Make(h)
 	e.dbMu.Unlock()
 	goruntime.AddCleanup(h, releaseAbandonedDBRows, dbRowsCleanup{owner: e, id: h.id, rows: rows, cancel: cancel})
-	return &runtime.Instance{Class: class, Fields: map[string]runtime.Value{"handle": runtime.NativeObject{Kind: dbRowsKind, ID: h.id, Payload: h}}}, nil
+	return runtime.NewInstance(class, map[string]runtime.Value{"handle": runtime.NativeObject{Kind: dbRowsKind, ID: h.id, Payload: h}}), nil
 }
 
 func (e *Evaluator) dbRowsHandle(instance *runtime.Instance) (*dbRowsHandle, error) {
-	obj, ok := instance.Fields["handle"].(runtime.NativeObject)
+	obj, ok := instance.Field("handle").(runtime.NativeObject)
 	if !ok || obj.Kind != dbRowsKind {
 		return nil, fmt.Errorf("Rows has invalid backing handle")
 	}

@@ -15,6 +15,7 @@ type constructPlan struct {
 	abstractReason string
 	extendsError   bool
 	fieldHint      int
+	shape          *runtime.FieldShape
 	segments       []fieldSegment
 	foreignRoot    *ClassInfo
 	ctor           int64
@@ -97,6 +98,10 @@ func (vm *VM) buildConstructPlan(classIndex int64) (*constructPlan, bool) {
 	if root := &classes[chain[len(chain)-1]]; root.ParentIndex < 0 && strings.Contains(root.ParentName, ".") {
 		plan.foreignRoot = root
 	}
+	// Error state aliases an error instance's field map, so error classes stay map-backed.
+	if !extendsError {
+		plan.shape = vm.planFieldShape(plan)
+	}
 	if len(classInfo.ConstructorIndices) == 1 {
 		vm.planSingleConstructor(plan, classInfo.ConstructorIndices[0])
 	}
@@ -104,6 +109,25 @@ func (vm *VM) buildConstructPlan(classIndex int64) (*constructPlan, bool) {
 		vm.planOverwrittenDefaults(plan)
 	}
 	return plan, settled
+}
+
+// planFieldShape lays out the declared and interface fields in construction order.
+func (vm *VM) planFieldShape(plan *constructPlan) *runtime.FieldShape {
+	names := make([]string, 0, plan.fieldHint)
+	for _, segment := range plan.segments {
+		for _, step := range segment.steps {
+			names = append(names, step.name)
+		}
+		if segment.hasImplements {
+			for _, extra := range vm.interfaceExtraFields[segment.index] {
+				names = append(names, extra.name)
+			}
+		}
+	}
+	if len(names) == 0 {
+		return nil
+	}
+	return runtime.NewFieldShape(names)
 }
 
 // planOverwrittenDefaults marks constant defaults the constructor replaces before any code can read them.
@@ -247,11 +271,11 @@ func (vm *VM) initializeFields(instruction Instruction, instance *runtime.Instan
 		for k := range segment.steps {
 			step := &segment.steps[k]
 			if step.placeholder {
-				instance.Fields[step.name] = runtime.Null{}
+				instance.SetField(step.name, runtime.Null{})
 				continue
 			}
 			if step.template != nil {
-				instance.Fields[step.name] = copyFieldTemplate(step.template)
+				instance.SetField(step.name, copyFieldTemplate(step.template))
 				continue
 			}
 			value := runtime.Value(runtime.Null{})
@@ -282,12 +306,12 @@ func (vm *VM) initializeFields(instruction Instruction, instance *runtime.Instan
 			if step.defaultConst >= 0 && !step.decorated {
 				step.template = vm.fieldTemplate(instance, step.name, value)
 			}
-			instance.Fields[step.name] = value
+			instance.SetField(step.name, value)
 		}
 		if segment.hasImplements {
 			for _, extra := range vm.interfaceExtraFields[segment.index] {
-				if _, exists := instance.Fields[extra.name]; !exists {
-					instance.Fields[extra.name] = runtime.Null{}
+				if _, exists := instance.GetField(extra.name); !exists {
+					instance.SetField(extra.name, runtime.Null{})
 				}
 			}
 		}

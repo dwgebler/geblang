@@ -230,7 +230,7 @@ func (e *Evaluator) builtinModuleTable() map[string]map[string]builtinFunc {
 				if err != nil {
 					return nil, err
 				}
-				return &runtime.Instance{Class: e.processClass, Fields: map[string]runtime.Value{"handle": handle}}, nil
+				return runtime.NewInstance(e.processClass, map[string]runtime.Value{"handle": handle}), nil
 			},
 			"startWithOptions": func(call *ast.CallExpression, args []runtime.Value) (runtime.Value, error) {
 				spec, err := processSpecFromOptions(call, args)
@@ -241,7 +241,7 @@ func (e *Evaluator) builtinModuleTable() map[string]map[string]builtinFunc {
 				if err != nil {
 					return nil, err
 				}
-				return &runtime.Instance{Class: e.processClass, Fields: map[string]runtime.Value{"handle": handle}}, nil
+				return runtime.NewInstance(e.processClass, map[string]runtime.Value{"handle": handle}), nil
 			},
 			"pid":    e.registryBuiltin("process", "pid"),
 			"ppid":   e.registryBuiltin("process", "ppid"),

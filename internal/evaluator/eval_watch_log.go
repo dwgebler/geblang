@@ -316,7 +316,7 @@ func (e *Evaluator) logToStream(call *ast.CallExpression, args []runtime.Value) 
 	if inst, ok := streamValue.(*runtime.Instance); ok {
 		// Unwrap a streams.IOStream class instance by reading its
 		// `handle` field.
-		if h, ok := inst.Fields["handle"]; ok {
+		if h, ok := inst.GetField("handle"); ok {
 			streamValue = h
 		}
 	}

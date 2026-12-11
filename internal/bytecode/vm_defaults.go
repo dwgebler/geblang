@@ -164,7 +164,7 @@ func (vm *VM) initializeForeignFieldDefaults(instance *runtime.Instance, class *
 				return runtime.ClassifiedError{Class: "TypeError", Message: msg}
 			}
 		}
-		instance.Fields[field.Name] = value
+		instance.SetField(field.Name, value)
 	}
 	return nil
 }

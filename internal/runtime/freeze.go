@@ -33,7 +33,9 @@ func FreezeShallowCopy(v Value) Value {
 		if val == nil {
 			return v
 		}
-		frozen := &Instance{Class: val.Class, Fields: val.SnapshotFields(), Frozen: true, ExtraTypeNames: append([]string(nil), val.ExtraTypeNames...)}
+		frozen := NewInstance(val.Class, val.SnapshotFields())
+		frozen.Frozen = true
+		frozen.ExtraTypeNames = append([]string(nil), val.ExtraTypeNames...)
 		if len(val.TypeBindings) > 0 {
 			frozen.TypeBindings = make(map[string]string, len(val.TypeBindings))
 			for name, bound := range val.TypeBindings {
@@ -191,11 +193,7 @@ func isDeepFrozen(v Value, seen map[any]bool) bool {
 			return true
 		}
 		seen[val] = true
-		fields := val.Fields
-		if asyncActive() {
-			fields = val.SnapshotFields()
-		}
-		for _, fv := range fields {
+		for _, fv := range val.Fields() {
 			if !isDeepFrozen(fv, seen) {
 				return false
 			}

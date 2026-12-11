@@ -48,8 +48,8 @@ func instanceHeaderValues(this *runtime.Instance, method string, args []runtime.
 		return nil, fmt.Errorf("%s name must be string", method)
 	}
 	canonical := http.CanonicalHeaderKey(name.Value)
-	source := this.Fields["headers"]
-	if raw, ok := this.Fields["_headerValues"].(runtime.Dict); ok {
+	source := this.Field("headers")
+	if raw, ok := this.Field("_headerValues").(runtime.Dict); ok {
 		source = raw
 	}
 	if headers, ok := httpHeaderValue(source); ok {
@@ -393,7 +393,7 @@ func nativeRequestConstructor(this *runtime.Instance, args []runtime.Value) (run
 		return nil, fmt.Errorf("Request constructor expects dict")
 	}
 	for key, value := range fieldsFromDict(dict) {
-		this.Fields[key] = value
+		this.SetField(key, value)
 	}
 	return runtime.Null{}, nil
 }
@@ -406,7 +406,7 @@ func nativeRequestHeader(this *runtime.Instance, args []runtime.Value) (runtime.
 	if !ok {
 		return nil, fmt.Errorf("Request.header name must be string")
 	}
-	headers, ok := httpHeaderValue(this.Fields["headers"])
+	headers, ok := httpHeaderValue(this.Field("headers"))
 	if !ok {
 		return runtime.Null{}, nil
 	}
@@ -447,7 +447,7 @@ func nativeRequestBodyBytes(this *runtime.Instance, args []runtime.Value) (runti
 	if len(args) != 0 {
 		return nil, fmt.Errorf("Request.bodyBytes expects no arguments")
 	}
-	switch body := this.Fields["body"].(type) {
+	switch body := this.Field("body").(type) {
 	case runtime.String:
 		return runtime.Bytes{Value: []byte(body.Value)}, nil
 	case runtime.Bytes:
@@ -460,7 +460,7 @@ func nativeRequestBodyBytes(this *runtime.Instance, args []runtime.Value) (runti
 }
 
 func requestBodyText(this *runtime.Instance) (string, error) {
-	switch body := this.Fields["body"].(type) {
+	switch body := this.Field("body").(type) {
 	case runtime.String:
 		return body.Value, nil
 	case runtime.Bytes:
@@ -478,7 +478,7 @@ func nativeRequestToDict(this *runtime.Instance, args []runtime.Value) (runtime.
 	}
 	entries := map[string]runtime.DictEntry{}
 	for _, name := range []string{"method", "path", "query", "remoteAddr", "body", "headers"} {
-		value, ok := this.Fields[name]
+		value, ok := this.GetField(name)
 		if !ok {
 			value = runtime.Null{}
 		}
@@ -489,7 +489,7 @@ func nativeRequestToDict(this *runtime.Instance, args []runtime.Value) (runtime.
 		}
 		putDict(entries, name, value)
 	}
-	if params, ok := this.Fields["params"].(runtime.Dict); ok {
+	if params, ok := this.Field("params").(runtime.Dict); ok {
 		putDict(entries, "params", params)
 	}
 	return runtime.DictFromEntries(entries, nil), nil
@@ -499,8 +499,8 @@ func nativeRequestInspect(this *runtime.Instance, args []runtime.Value) (runtime
 	if len(args) != 0 {
 		return nil, fmt.Errorf("Request.inspect expects no arguments")
 	}
-	method, _ := this.Fields["method"].(runtime.String)
-	path, _ := this.Fields["path"].(runtime.String)
+	method, _ := this.Field("method").(runtime.String)
+	path, _ := this.Field("path").(runtime.String)
 	return runtime.String{Value: method.Value + " " + path.Value}, nil
 }
 
@@ -510,7 +510,7 @@ func nativeResponseConstructor(this *runtime.Instance, args []runtime.Value) (ru
 		return nil, err
 	}
 	instance := value.(*runtime.Instance)
-	this.Fields = instance.Fields
+	this.ReplaceFields(instance.SharedFieldMap())
 	return runtime.Null{}, nil
 }
 
@@ -524,7 +524,7 @@ func nativeResponseWithHeader(this *runtime.Instance, args []runtime.Value) (run
 		return nil, fmt.Errorf("Response.withHeader expects string name and value")
 	}
 	headers := runtime.HTTPHeaders{Values: map[string][]string{}}
-	if existing, ok := httpHeaderValue(this.Fields["headers"]); ok {
+	if existing, ok := httpHeaderValue(this.Field("headers")); ok {
 		headers = copyHTTPHeaders(existing)
 	}
 	key := http.CanonicalHeaderKey(name.Value)
@@ -533,14 +533,14 @@ func nativeResponseWithHeader(this *runtime.Instance, args []runtime.Value) (run
 	} else {
 		headers.Values[key] = []string{value.Value}
 	}
-	spellings := headerSpellings(this.Fields["headers"])
+	spellings := headerSpellings(this.Field("headers"))
 	spellings[key] = name.Value
-	return newResponseInstance(this.Class, this.Fields["status"], this.Fields["body"], httpHeadersToSpelledDict(headers, spellings), this.Fields["url"]), nil
+	return newResponseInstance(this.Class, this.Field("status"), this.Field("body"), httpHeadersToSpelledDict(headers, spellings), this.Field("url")), nil
 }
 
 func withRawHeaderValues(from, to *runtime.Instance) *runtime.Instance {
-	if raw, ok := from.Fields["_headerValues"]; ok {
-		to.Fields["_headerValues"] = raw
+	if raw, ok := from.GetField("_headerValues"); ok {
+		to.SetField("_headerValues", raw)
 	}
 	return to
 }
@@ -557,7 +557,7 @@ func nativeResponseWithBody(this *runtime.Instance, args []runtime.Value) (runti
 	if len(args) != 1 {
 		return nil, fmt.Errorf("Response.withBody expects one argument")
 	}
-	return withRawHeaderValues(this, newResponseInstance(this.Class, this.Fields["status"], args[0], this.Fields["headers"], this.Fields["url"])), nil
+	return withRawHeaderValues(this, newResponseInstance(this.Class, this.Field("status"), args[0], this.Field("headers"), this.Field("url"))), nil
 }
 
 func nativeResponseWithStatus(this *runtime.Instance, args []runtime.Value) (runtime.Value, error) {
@@ -567,7 +567,7 @@ func nativeResponseWithStatus(this *runtime.Instance, args []runtime.Value) (run
 	if _, ok := toInt64(args[0]); !ok {
 		return nil, fmt.Errorf("Response.withStatus status must be int")
 	}
-	return withRawHeaderValues(this, newResponseInstance(this.Class, args[0], this.Fields["body"], this.Fields["headers"], this.Fields["url"])), nil
+	return withRawHeaderValues(this, newResponseInstance(this.Class, args[0], this.Field("body"), this.Field("headers"), this.Field("url"))), nil
 }
 
 func nativeResponseToDict(this *runtime.Instance, args []runtime.Value) (runtime.Value, error) {
@@ -578,7 +578,7 @@ func nativeResponseToDict(this *runtime.Instance, args []runtime.Value) (runtime
 }
 
 func responseStatusInt64(this *runtime.Instance) int64 {
-	if v, ok := toInt64(this.Fields["status"]); ok {
+	if v, ok := toInt64(this.Field("status")); ok {
 		return v
 	}
 	return 0
@@ -596,7 +596,7 @@ func nativeResponseURL(this *runtime.Instance, args []runtime.Value) (runtime.Va
 	if len(args) != 0 {
 		return nil, fmt.Errorf("Response.url expects no arguments")
 	}
-	if v, ok := this.Fields["url"].(runtime.String); ok {
+	if v, ok := this.Field("url").(runtime.String); ok {
 		return v, nil
 	}
 	return runtime.String{}, nil
@@ -620,7 +620,7 @@ func nativeResponseIsNotFound(this *runtime.Instance, args []runtime.Value) (run
 }
 
 func responseBodyText(this *runtime.Instance) string {
-	switch v := this.Fields["body"].(type) {
+	switch v := this.Field("body").(type) {
 	case runtime.String:
 		return v.Value
 	case *runtime.Bytes:
@@ -642,7 +642,7 @@ func nativeResponseBody(this *runtime.Instance, args []runtime.Value) (runtime.V
 	if len(args) != 0 {
 		return nil, fmt.Errorf("Response.body expects no arguments")
 	}
-	if v := this.Fields["body"]; v != nil {
+	if v := this.Field("body"); v != nil {
 		return v, nil
 	}
 	return runtime.Null{}, nil
@@ -652,7 +652,7 @@ func nativeResponseBytes(this *runtime.Instance, args []runtime.Value) (runtime.
 	if len(args) != 0 {
 		return nil, fmt.Errorf("Response.bytes expects no arguments")
 	}
-	switch body := this.Fields["body"].(type) {
+	switch body := this.Field("body").(type) {
 	case runtime.Bytes:
 		return body, nil
 	case *runtime.Bytes:
@@ -676,7 +676,7 @@ func nativeResponseHeaders(this *runtime.Instance, args []runtime.Value) (runtim
 	if len(args) != 0 {
 		return nil, fmt.Errorf("Response.headers expects no arguments")
 	}
-	if headers := this.Fields["headers"]; headers != nil {
+	if headers := this.Field("headers"); headers != nil {
 		return headers, nil
 	}
 	return runtime.DictFromEntries(map[string]runtime.DictEntry{}, nil), nil
@@ -690,14 +690,14 @@ func nativeResponseHeader(this *runtime.Instance, args []runtime.Value) (runtime
 	if !ok {
 		return nil, fmt.Errorf("Response.header name must be string")
 	}
-	if headers, ok := httpHeaderValue(this.Fields["headers"]); ok {
+	if headers, ok := httpHeaderValue(this.Field("headers")); ok {
 		values := headers.Values[http.CanonicalHeaderKey(name.Value)]
 		if len(values) == 0 {
 			return runtime.Null{}, nil
 		}
 		return runtime.String{Value: values[0]}, nil
 	}
-	if dict, ok := this.Fields["headers"].(runtime.Dict); ok {
+	if dict, ok := this.Field("headers").(runtime.Dict); ok {
 		canonical := http.CanonicalHeaderKey(name.Value)
 		var found runtime.Value
 		dict.ForEachEntry(func(_ string, entry runtime.DictEntry) bool {
@@ -724,26 +724,26 @@ func nativeResponseIndex(this *runtime.Instance, args []runtime.Value) (runtime.
 	}
 	switch key.Value {
 	case "status", "body", "headers":
-		if v := this.Fields[key.Value]; v != nil {
+		if v := this.Field(key.Value); v != nil {
 			return v, nil
 		}
 		return runtime.Null{}, nil
 	case "error":
-		if v := this.Fields["_error"]; v != nil {
+		if v := this.Field("_error"); v != nil {
 			return v, nil
 		}
 		return runtime.Null{}, nil
 	case "url":
 		// Real client responses carry the post-redirect URL; fetchStream sets _url for input correlation.
-		if v := this.Fields["url"]; v != nil {
+		if v := this.Field("url"); v != nil {
 			return v, nil
 		}
-		if v := this.Fields["_url"]; v != nil {
+		if v := this.Field("_url"); v != nil {
 			return v, nil
 		}
 		return runtime.Null{}, nil
 	case "index":
-		if v := this.Fields["_index"]; v != nil {
+		if v := this.Field("_index"); v != nil {
 			return v, nil
 		}
 		return runtime.Null{}, nil
@@ -755,7 +755,7 @@ func nativeResponseIsError(this *runtime.Instance, args []runtime.Value) (runtim
 	if len(args) != 0 {
 		return nil, fmt.Errorf("Response.isError expects no arguments")
 	}
-	_, ok := this.Fields["_error"].(runtime.String)
+	_, ok := this.Field("_error").(runtime.String)
 	return runtime.Bool{Value: ok}, nil
 }
 
@@ -763,7 +763,7 @@ func nativeResponseError(this *runtime.Instance, args []runtime.Value) (runtime.
 	if len(args) != 0 {
 		return nil, fmt.Errorf("Response.error expects no arguments")
 	}
-	if v, ok := this.Fields["_error"].(runtime.String); ok {
+	if v, ok := this.Field("_error").(runtime.String); ok {
 		return v, nil
 	}
 	return runtime.Null{}, nil
@@ -773,13 +773,13 @@ func nativeResponseError(this *runtime.Instance, args []runtime.Value) (runtime.
 // never completed a round trip. isError() is true and error() carries the
 // message; status() is 0 and ok() is false.
 func newErrorResponseInstance(class *runtime.Class, message string) *runtime.Instance {
-	return &runtime.Instance{Class: class, Fields: map[string]runtime.Value{
+	return runtime.NewInstance(class, map[string]runtime.Value{
 		"status":  runtime.NewInt64(0),
 		"body":    runtime.String{},
 		"headers": runtime.DictFromEntries(map[string]runtime.DictEntry{}, nil),
 		"url":     runtime.String{},
 		"_error":  runtime.String{Value: message},
-	}}
+	})
 }
 
 func nativeResponseInspect(this *runtime.Instance, args []runtime.Value) (runtime.Value, error) {
@@ -787,7 +787,7 @@ func nativeResponseInspect(this *runtime.Instance, args []runtime.Value) (runtim
 		return nil, fmt.Errorf("Response.inspect expects no arguments")
 	}
 	status := "200"
-	if value, ok := native.IntValueToBigInt(this.Fields["status"]); ok {
+	if value, ok := native.IntValueToBigInt(this.Field("status")); ok {
 		status = value.String()
 	}
 	return runtime.String{Value: "HTTP " + status}, nil
@@ -820,15 +820,15 @@ func fieldsFromEntries(entries map[string]runtime.DictEntry) map[string]runtime.
 
 func responseInstanceDict(instance *runtime.Instance) runtime.Dict {
 	entries := map[string]runtime.DictEntry{}
-	status, ok := instance.Fields["status"]
+	status, ok := instance.GetField("status")
 	if !ok {
 		status = runtime.NewInt64(http.StatusOK)
 	}
-	body, ok := instance.Fields["body"]
+	body, ok := instance.GetField("body")
 	if !ok {
 		body = runtime.String{}
 	}
-	headers, ok := instance.Fields["headers"]
+	headers, ok := instance.GetField("headers")
 	if !ok {
 		headers = runtime.DictFromEntries(map[string]runtime.DictEntry{}, nil)
 	}
@@ -838,7 +838,7 @@ func responseInstanceDict(instance *runtime.Instance) runtime.Dict {
 	putDict(entries, "status", status)
 	putDict(entries, "body", body)
 	putDict(entries, "headers", headers)
-	if url, ok := instance.Fields["url"].(runtime.String); ok && url.Value != "" {
+	if url, ok := instance.Field("url").(runtime.String); ok && url.Value != "" {
 		putDict(entries, "url", url)
 	}
 	return runtime.DictFromEntries(entries, nil)
@@ -864,12 +864,12 @@ func newResponseInstance(class *runtime.Class, status runtime.Value, body runtim
 	if url == nil {
 		url = runtime.String{}
 	}
-	return &runtime.Instance{Class: class, Fields: map[string]runtime.Value{
+	return runtime.NewInstance(class, map[string]runtime.Value{
 		"status":  status,
 		"body":    body,
 		"headers": headers,
 		"url":     url,
-	}}
+	})
 }
 
 func (e *Evaluator) httpResponseObject(call *ast.CallExpression, args []runtime.Value) (runtime.Value, error) {

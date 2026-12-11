@@ -1092,7 +1092,7 @@ func isErrorDerived(class *runtime.Class) bool {
 
 // newClassInstance starts an instance; one of a user error class carries its error state.
 func newClassInstance(class *runtime.Class) *runtime.Instance {
-	instance := &runtime.Instance{Class: class, Fields: map[string]runtime.Value{}}
+	instance := runtime.NewInstance(class, map[string]runtime.Value{})
 	if isErrorDerived(class) {
 		instance.Err = &runtime.Error{Class: class.Name, Parents: declaredErrorParents(class), Declared: true, Module: class.DefinitionModule}
 	}
@@ -1526,7 +1526,8 @@ func (e *Evaluator) applyAncestorAutoParent(instance *runtime.Instance, ancestor
 		instance.LockedFields = map[string]bool{}
 	}
 	// Share LockedFields with the throwaway so grandparent locks land on the real instance.
-	throwaway := &runtime.Instance{Class: ancestor, Fields: instance.Fields, LockedFields: instance.LockedFields, TypeBindings: instance.TypeBindings}
+	throwaway := runtime.NewInstance(ancestor, instance.SharedFieldMap())
+	throwaway.LockedFields, throwaway.TypeBindings = instance.LockedFields, instance.TypeBindings
 	return e.applyAutoParentConstructor(throwaway, constructor)
 }
 
@@ -1818,7 +1819,7 @@ func (e *Evaluator) initializeFields(instance *runtime.Instance, class *runtime.
 				}
 			}
 		}
-		instance.Fields[field.Name] = value
+		instance.SetField(field.Name, value)
 	}
 	return nil
 }

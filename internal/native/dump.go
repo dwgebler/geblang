@@ -53,8 +53,8 @@ func dumpValue(value runtime.Value, path *runtime.ValuePath) string {
 			return value.Class.Name + "{...}"
 		}
 		defer path.Leave()
-		parts := make([]string, 0, len(value.Fields))
-		for name, field := range value.Fields {
+		parts := make([]string, 0, value.FieldCount())
+		for name, field := range value.Fields() {
 			parts = append(parts, name+": "+dumpValue(field, path))
 		}
 		sort.Strings(parts)

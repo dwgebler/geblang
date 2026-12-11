@@ -24,8 +24,8 @@ func TestJSONRejectsCyclesAndAllowsSiblingAliases(t *testing.T) {
 	list.Elements = []runtime.Value{list}
 	dict := runtime.NewDict()
 	dict.PutEntry("sself", runtime.DictEntry{Key: runtime.String{Value: "self"}, Value: dict})
-	instance := &runtime.Instance{Fields: map[string]runtime.Value{}}
-	instance.Fields["self"] = instance
+	instance := runtime.NewInstance(nil, map[string]runtime.Value{})
+	instance.SetField("self", instance)
 	literal := runtime.DictFromEntries(map[string]runtime.DictEntry{}, &[]string{"sself"})
 	literal.Entries["sself"] = runtime.DictEntry{Key: runtime.String{Value: "self"}, Value: literal}
 	for _, value := range []runtime.Value{list, dict, instance, literal} {

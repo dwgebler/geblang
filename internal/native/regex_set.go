@@ -120,9 +120,9 @@ func registerRegexSet(r *Registry) {
 		if err != nil {
 			return nil, runtime.ClassifiedError{Class: "ValueError", Message: fmt.Sprintf("re.set: invalid pattern: %v", err)}
 		}
-		return &runtime.Instance{Class: class, Fields: map[string]runtime.Value{
+		return runtime.NewInstance(class, map[string]runtime.Value{
 			"patterns": &runtime.List{Elements: append([]runtime.Value(nil), list.Elements...)},
 			"__handle": runtime.NativeObject{Kind: reSetKind, Payload: set},
-		}}, nil
+		}), nil
 	})
 }

@@ -1643,11 +1643,11 @@ func valuesEqualIn(left runtime.Value, right runtime.Value, guard *runtime.Equal
 		return true
 	case *runtime.Instance:
 		rightValue, ok := right.(*runtime.Instance)
-		if !ok || !runtime.SameClassDecl(leftValue.Class, rightValue.Class) || len(leftValue.Fields) != len(rightValue.Fields) {
+		if !ok || !runtime.SameClassDecl(leftValue.Class, rightValue.Class) || leftValue.FieldCount() != rightValue.FieldCount() {
 			return false
 		}
-		for name, value := range leftValue.Fields {
-			other, ok := rightValue.Fields[name]
+		for name, value := range leftValue.Fields() {
+			other, ok := rightValue.GetField(name)
 			if !ok || !valuesEqualIn(value, other, guard, depth+1) {
 				return false
 			}

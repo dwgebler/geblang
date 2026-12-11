@@ -919,11 +919,11 @@ func replFormatInstance(v *runtime.Instance, depth int, path *runtime.ValuePath)
 	if v == nil {
 		return "null"
 	}
-	if len(v.Fields) == 0 {
+	if v.FieldCount() == 0 {
 		return "<" + v.Class.Name + " {}>"
 	}
-	parts := make([]string, 0, len(v.Fields))
-	for name, field := range v.Fields {
+	parts := make([]string, 0, v.FieldCount())
+	for name, field := range v.Fields() {
 		parts = append(parts, name+": "+replNested(field, depth+1, path))
 	}
 	sort.Strings(parts)

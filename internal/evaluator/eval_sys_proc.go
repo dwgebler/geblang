@@ -51,23 +51,23 @@ func (e *Evaluator) processObjectClasses() []*runtime.Class {
 		Methods: map[string][]runtime.Function{},
 	}
 	resultClass.Methods["isok"] = []runtime.Function{{Name: "isOk", Native: func(this *runtime.Instance, _ []runtime.Value) (runtime.Value, error) {
-		code, ok := native.IntValueToBigInt(this.Fields["code"])
+		code, ok := native.IntValueToBigInt(this.Field("code"))
 		if !ok {
 			return runtime.Bool{Value: false}, nil
 		}
 		return runtime.Bool{Value: code.Sign() == 0}, nil
 	}}}
 	resultClass.Methods["code"] = []runtime.Function{{Name: "code", Native: func(this *runtime.Instance, _ []runtime.Value) (runtime.Value, error) {
-		return this.Fields["code"], nil
+		return this.Field("code"), nil
 	}}}
 	resultClass.Methods["stdout"] = []runtime.Function{{Name: "stdout", Native: func(this *runtime.Instance, _ []runtime.Value) (runtime.Value, error) {
-		return this.Fields["stdout"], nil
+		return this.Field("stdout"), nil
 	}}}
 	resultClass.Methods["stderr"] = []runtime.Function{{Name: "stderr", Native: func(this *runtime.Instance, _ []runtime.Value) (runtime.Value, error) {
-		return this.Fields["stderr"], nil
+		return this.Field("stderr"), nil
 	}}}
 	resultClass.Methods["timedout"] = []runtime.Function{{Name: "timedOut", Native: func(this *runtime.Instance, _ []runtime.Value) (runtime.Value, error) {
-		return this.Fields["timedOut"], nil
+		return this.Field("timedOut"), nil
 	}}}
 
 	processClass := &runtime.Class{
@@ -77,7 +77,7 @@ func (e *Evaluator) processObjectClasses() []*runtime.Class {
 		Methods: map[string][]runtime.Function{},
 	}
 	getHandle := func(this *runtime.Instance) (*processHandle, error) {
-		return e.processHandle(this.Fields["handle"])
+		return e.processHandle(this.Field("handle"))
 	}
 	processClass.Methods["write"] = []runtime.Function{{Name: "write", Native: func(this *runtime.Instance, args []runtime.Value) (runtime.Value, error) {
 		if len(args) != 1 {
@@ -159,7 +159,7 @@ func (e *Evaluator) processObjectClasses() []*runtime.Class {
 		return runtime.String{Value: string(buf[:nr])}, nil
 	}}}
 	processClass.Methods["wait"] = []runtime.Function{{Name: "wait", Native: func(this *runtime.Instance, _ []runtime.Value) (runtime.Value, error) {
-		handle, err := processHandleID(this.Fields["handle"])
+		handle, err := processHandleID(this.Field("handle"))
 		if err != nil {
 			return nil, err
 		}
@@ -237,18 +237,18 @@ func (e *Evaluator) newProcessResult(raw runtime.Value) (runtime.Value, error) {
 	if !ok {
 		return raw, nil
 	}
-	inst := &runtime.Instance{Class: e.processResultClass, Fields: map[string]runtime.Value{}}
+	inst := runtime.NewInstance(e.processResultClass, map[string]runtime.Value{})
 	if v, ok := dictField(dict, "code"); ok {
-		inst.Fields["code"] = v
+		inst.SetField("code", v)
 	}
 	if v, ok := dictField(dict, "stdout"); ok {
-		inst.Fields["stdout"] = v
+		inst.SetField("stdout", v)
 	}
 	if v, ok := dictField(dict, "stderr"); ok {
-		inst.Fields["stderr"] = v
+		inst.SetField("stderr", v)
 	}
 	if v, ok := dictField(dict, "timedOut"); ok {
-		inst.Fields["timedOut"] = v
+		inst.SetField("timedOut", v)
 	}
 	return inst, nil
 }

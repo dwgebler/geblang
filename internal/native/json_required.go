@@ -36,7 +36,7 @@ func missingRequiredFields(result runtime.Value, source runtime.Value, path stri
 					}
 					continue
 				}
-				if value, ok := r.Fields[field.Name]; ok {
+				if value, ok := r.GetField(field.Name); ok {
 					missing = missingRequiredFields(value, entry.Value, fieldPath, missing)
 				}
 			}
@@ -66,7 +66,7 @@ func missingRequiredFields(result runtime.Value, source runtime.Value, path stri
 }
 
 func fieldUnset(instance *runtime.Instance, name string) bool {
-	value, ok := instance.Fields[name]
+	value, ok := instance.GetField(name)
 	if !ok {
 		return true
 	}

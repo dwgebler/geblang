@@ -388,8 +388,8 @@ func enumVariantKey(v runtime.EnumVariant, nested func(runtime.Value) string) st
 
 // instanceFieldsKey keys an instance by its declaring class and field values.
 func instanceFieldsKey(value *runtime.Instance, nested func(runtime.Value) string) string {
-	names := make([]string, 0, len(value.Fields))
-	for name := range value.Fields {
+	names := make([]string, 0, value.FieldCount())
+	for name := range value.Fields() {
 		names = append(names, name)
 	}
 	sort.Strings(names)
@@ -403,7 +403,7 @@ func instanceFieldsKey(value *runtime.Instance, nested func(runtime.Value) strin
 		}
 		writeKeyPart(&b, name)
 		b.WriteByte('=')
-		writeKeyPart(&b, nested(value.Fields[name]))
+		writeKeyPart(&b, nested(value.Field(name)))
 	}
 	b.WriteByte('}')
 	return b.String()

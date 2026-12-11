@@ -22,20 +22,20 @@ import (
 
 // batch helpers so a Builder can be passed directly to fetchAll.
 func httpRequestFromBuilder(this *runtime.Instance) (*http.Request, *http.Client, error) {
-	urlVal, ok := this.Fields["_url"].(runtime.String)
+	urlVal, ok := this.Field("_url").(runtime.String)
 	if !ok {
 		return nil, nil, fmt.Errorf("Builder: url is not set")
 	}
 	method := "GET"
-	if m, ok := this.Fields["_method"].(runtime.String); ok {
+	if m, ok := this.Field("_method").(runtime.String); ok {
 		method = m.Value
 	}
-	finalURL, err := applyBuilderQuery(urlVal.Value, this.Fields["_query"])
+	finalURL, err := applyBuilderQuery(urlVal.Value, this.Field("_query"))
 	if err != nil {
 		return nil, nil, err
 	}
 	var req *http.Request
-	if pathVal, ok := this.Fields["_bodyFile"].(runtime.String); ok {
+	if pathVal, ok := this.Field("_bodyFile").(runtime.String); ok {
 		// Stream the file as the body; the http client closes it after Do.
 		file, err := os.Open(pathVal.Value)
 		if err != nil {
@@ -54,7 +54,7 @@ func httpRequestFromBuilder(this *runtime.Instance) (*http.Request, *http.Client
 		req.ContentLength = info.Size()
 	} else {
 		body := ""
-		if b, ok := this.Fields["_body"].(runtime.String); ok {
+		if b, ok := this.Field("_body").(runtime.String); ok {
 			body = b.Value
 		}
 		req, err = http.NewRequest(method, finalURL, strings.NewReader(body))
@@ -62,7 +62,7 @@ func httpRequestFromBuilder(this *runtime.Instance) (*http.Request, *http.Client
 			return nil, nil, err
 		}
 	}
-	if hdrs, ok := this.Fields["_headers"].(runtime.HTTPHeaders); ok {
+	if hdrs, ok := this.Field("_headers").(runtime.HTTPHeaders); ok {
 		for key, vals := range hdrs.Values {
 			for i, v := range vals {
 				if i == 0 {
@@ -74,7 +74,7 @@ func httpRequestFromBuilder(this *runtime.Instance) (*http.Request, *http.Client
 		}
 	}
 	client := defaultHTTPClient
-	if msField, ok := this.Fields["_timeoutMs"]; ok {
+	if msField, ok := this.GetField("_timeoutMs"); ok {
 		if ms, ok := native.AsInt64(msField); ok {
 			client = newHTTPClient(time.Duration(ms) * time.Millisecond)
 		}
@@ -150,7 +150,7 @@ func (e *Evaluator) httpBodyReader(value runtime.Value, label string) (io.Reader
 		// in a `handle` field; recurse on that so the caller can
 		// pass the friendly OO wrapper directly.
 		if v != nil && v.Class != nil {
-			if inner, ok := v.Fields["handle"]; ok {
+			if inner, ok := v.GetField("handle"); ok {
 				return e.httpBodyReader(inner, label)
 			}
 		}
@@ -535,7 +535,7 @@ func doHTTPRequestWithRetries(client *http.Client, req *http.Request, opts httpR
 		urlVal := runtime.String{Value: finalURL}
 		if httpResponseResultClass != nil {
 			response := newResponseInstance(httpResponseResultClass, status, body, headerDict, urlVal)
-			response.Fields["_headerValues"] = rawHeaderValuesDict(resp.Header)
+			response.SetField("_headerValues", rawHeaderValuesDict(resp.Header))
 			return response, nil
 		}
 		entries := map[string]runtime.DictEntry{}
@@ -1157,7 +1157,7 @@ func (e *Evaluator) httpNewClient(call *ast.CallExpression, args []runtime.Value
 	if e.httpClientClass == nil {
 		return nil, fmt.Errorf("Client class is not initialized")
 	}
-	return &runtime.Instance{Class: e.httpClientClass, Fields: map[string]runtime.Value{"handle": runtime.NewInt64(id)}}, nil
+	return runtime.NewInstance(e.httpClientClass, map[string]runtime.Value{"handle": runtime.NewInt64(id)}), nil
 }
 
 // cookieJarFromValue resolves a cookieJar argument: either a CookieJar
@@ -1175,7 +1175,7 @@ func (e *Evaluator) cookieJarFromValue(v runtime.Value, label string) (http.Cook
 	if !ok || inst.Class == nil || inst.Class.Name != "CookieJar" {
 		return nil, fmt.Errorf("%s cookieJar must be an http.CookieJar instance or true", label)
 	}
-	id, ok := inst.Fields["handle"].(runtime.Int)
+	id, ok := inst.Field("handle").(runtime.Int)
 	if !ok {
 		return nil, fmt.Errorf("%s cookieJar handle invalid", label)
 	}
@@ -1197,7 +1197,7 @@ func (e *Evaluator) httpNewCookieJar(call *ast.CallExpression, _ []runtime.Value
 	if e.httpCookieJarClass == nil {
 		return nil, fmt.Errorf("CookieJar class is not initialized")
 	}
-	return &runtime.Instance{Class: e.httpCookieJarClass, Fields: map[string]runtime.Value{"handle": runtime.NewInt64(id)}}, nil
+	return runtime.NewInstance(e.httpCookieJarClass, map[string]runtime.Value{"handle": runtime.NewInt64(id)}), nil
 }
 
 func (e *Evaluator) httpBuild(call *ast.CallExpression, args []runtime.Value) (runtime.Value, error) {
@@ -1211,17 +1211,14 @@ func (e *Evaluator) httpBuild(call *ast.CallExpression, args []runtime.Value) (r
 	if e.httpBuilderClass == nil {
 		return nil, fmt.Errorf("Builder class is not initialized")
 	}
-	return &runtime.Instance{
-		Class: e.httpBuilderClass,
-		Fields: map[string]runtime.Value{
-			"_url":       urlStr,
-			"_method":    runtime.String{Value: "GET"},
-			"_body":      runtime.Null{},
-			"_timeoutMs": runtime.Null{},
-			"_headers":   runtime.Null{},
-			"_query":     runtime.Null{},
-		},
-	}, nil
+	return runtime.NewInstance(e.httpBuilderClass, map[string]runtime.Value{
+		"_url":       urlStr,
+		"_method":    runtime.String{Value: "GET"},
+		"_body":      runtime.Null{},
+		"_timeoutMs": runtime.Null{},
+		"_headers":   runtime.Null{},
+		"_query":     runtime.Null{},
+	}), nil
 }
 
 func httpBuildReqFromSpec(spec runtime.Dict) (*http.Request, string, error) {
@@ -1264,9 +1261,9 @@ func httpErrorResult(err error) runtime.Value {
 func httpStreamResult(result runtime.Value, idx int, url string) runtime.Value {
 	switch v := result.(type) {
 	case *runtime.Instance:
-		v.Fields["_index"] = runtime.NewInt64(int64(idx))
+		v.SetField("_index", runtime.NewInt64(int64(idx)))
 		if url != "" {
-			v.Fields["_url"] = runtime.String{Value: url}
+			v.SetField("_url", runtime.String{Value: url})
 		}
 	case runtime.Dict:
 		putDictV(v, "index", runtime.NewInt64(int64(idx)))
@@ -1414,10 +1411,7 @@ func (e *Evaluator) httpFetchStream(call *ast.CallExpression, args []runtime.Val
 			ch <- httpStreamResult(result, idx, resolvedURL)
 		}(i, specVal)
 	}
-	return &runtime.Instance{
-		Class:  e.httpFetchStreamClass,
-		Fields: map[string]runtime.Value{"handle": runtime.NewInt64(id)},
-	}, nil
+	return runtime.NewInstance(e.httpFetchStreamClass, map[string]runtime.Value{"handle": runtime.NewInt64(id)}), nil
 }
 
 func (e *Evaluator) jsonStringFromValue(value runtime.Value) (string, error) {

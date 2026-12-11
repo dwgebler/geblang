@@ -1,6 +1,9 @@
 package runtime
 
-import "sync/atomic"
+import (
+	"iter"
+	"sync/atomic"
+)
 
 // asyncDepth counts live async tasks; while nonzero, field access locks so
 // parallel goroutines can't trip Go's concurrent-map fatal. Zero (sequential)
@@ -13,38 +16,116 @@ func AsyncLeave() { asyncDepth.Add(-1) }
 
 func asyncActive() bool { return asyncDepth.Load() > 0 }
 
+// FieldShape is a fixed field layout shared by the instances of one class.
+type FieldShape struct {
+	names []string
+	index map[string]int
+}
+
+// shapeScanLimit is the field count up to which a linear scan beats hashing.
+const shapeScanLimit = 8
+
+// NewFieldShape lays out names in order, keeping the first of any duplicate.
+func NewFieldShape(names []string) *FieldShape {
+	shape := &FieldShape{}
+	seen := make(map[string]int, len(names))
+	for _, name := range names {
+		if _, dup := seen[name]; dup {
+			continue
+		}
+		seen[name] = len(shape.names)
+		shape.names = append(shape.names, name)
+	}
+	if len(shape.names) > shapeScanLimit {
+		shape.index = seen
+	}
+	return shape
+}
+
+// Index returns the slot of name, or -1.
+func (s *FieldShape) Index(name string) int {
+	if s.index != nil {
+		if k, ok := s.index[name]; ok {
+			return k
+		}
+		return -1
+	}
+	for k, n := range s.names {
+		if n == name {
+			return k
+		}
+	}
+	return -1
+}
+
+// NewShapedInstance returns an empty instance whose shape's fields live in slots.
+func NewShapedInstance(class *Class, shape *FieldShape) *Instance {
+	return &Instance{Class: class, shape: shape, slots: make([]Value, len(shape.names))}
+}
+
+// NewInstance returns an instance that owns fields; nil starts it empty.
+func NewInstance(class *Class, fields map[string]Value) *Instance {
+	if fields == nil {
+		fields = map[string]Value{}
+	}
+	return &Instance{Class: class, fields: fields}
+}
+
+func (i *Instance) getFieldLocked(name string) (Value, bool) {
+	if i.shape != nil {
+		if k := i.shape.Index(name); k >= 0 {
+			v := i.slots[k]
+			return v, v != nil
+		}
+	}
+	v, ok := i.fields[name]
+	return v, ok
+}
+
 // GetField reads a field, locking only while async tasks are live.
 func (i *Instance) GetField(name string) (Value, bool) {
 	if asyncActive() {
 		i.mu.Lock()
-		v, ok := i.Fields[name]
+		v, ok := i.getFieldLocked(name)
 		i.mu.Unlock()
 		return v, ok
 	}
-	v, ok := i.Fields[name]
-	return v, ok
+	return i.getFieldLocked(name)
+}
+
+// Field returns a field's value, or nil when absent.
+func (i *Instance) Field(name string) Value {
+	v, _ := i.GetField(name)
+	return v
 }
 
 // SetField writes a field, locking only while async tasks are live.
 func (i *Instance) SetField(name string, value Value) {
 	if asyncActive() {
 		i.mu.Lock()
-		i.Fields[name] = value
+		i.setFieldLocked(name, value)
 		i.mu.Unlock()
 		return
 	}
-	i.Fields[name] = value
+	i.setFieldLocked(name, value)
+}
+
+func (i *Instance) setFieldLocked(name string, value Value) {
+	if i.shape != nil {
+		if k := i.shape.Index(name); k >= 0 {
+			i.slots[k] = value
+			return
+		}
+	}
+	if i.fields == nil {
+		i.fields = map[string]Value{}
+	}
+	i.fields[name] = value
 }
 
 // HasField reports whether a field is present.
 func (i *Instance) HasField(name string) bool {
-	if asyncActive() {
-		i.mu.Lock()
-		_, ok := i.Fields[name]
-		i.mu.Unlock()
-		return ok
-	}
-	_, ok := i.Fields[name]
+	_, ok := i.GetField(name)
 	return ok
 }
 
@@ -52,34 +133,108 @@ func (i *Instance) HasField(name string) bool {
 func (i *Instance) DeleteField(name string) {
 	if asyncActive() {
 		i.mu.Lock()
-		delete(i.Fields, name)
-		i.mu.Unlock()
-		return
+		defer i.mu.Unlock()
 	}
-	delete(i.Fields, name)
+	if i.shape != nil {
+		if k := i.shape.Index(name); k >= 0 {
+			i.slots[k] = nil
+			return
+		}
+	}
+	delete(i.fields, name)
+}
+
+func (i *Instance) fieldCountLocked() int {
+	n := len(i.fields)
+	for _, v := range i.slots {
+		if v != nil {
+			n++
+		}
+	}
+	return n
 }
 
 // FieldCount returns the number of fields.
 func (i *Instance) FieldCount() int {
 	if asyncActive() {
 		i.mu.Lock()
-		n := len(i.Fields)
-		i.mu.Unlock()
-		return n
+		defer i.mu.Unlock()
 	}
-	return len(i.Fields)
+	return i.fieldCountLocked()
 }
 
-// SnapshotFields copies the field map under the lock, so callers can range it
+func (i *Instance) snapshotLocked() map[string]Value {
+	out := make(map[string]Value, i.fieldCountLocked())
+	for k, v := range i.slots {
+		if v != nil {
+			out[i.shape.names[k]] = v
+		}
+	}
+	for k, v := range i.fields {
+		out[k] = v
+	}
+	return out
+}
+
+// SnapshotFields copies the fields under the lock, so callers can range them
 // without racing a writer or holding the lock across an interpreter callback.
 func (i *Instance) SnapshotFields() map[string]Value {
 	if asyncActive() {
 		i.mu.Lock()
 		defer i.mu.Unlock()
 	}
-	out := make(map[string]Value, len(i.Fields))
-	for k, v := range i.Fields {
-		out[k] = v
+	return i.snapshotLocked()
+}
+
+// Fields iterates the fields, over a snapshot while async tasks are live.
+func (i *Instance) Fields() iter.Seq2[string, Value] {
+	return func(yield func(string, Value) bool) {
+		if asyncActive() {
+			for name, value := range i.SnapshotFields() {
+				if !yield(name, value) {
+					return
+				}
+			}
+			return
+		}
+		for k := 0; k < len(i.slots); k++ {
+			if v := i.slots[k]; v != nil && !yield(i.shape.names[k], v) {
+				return
+			}
+		}
+		for name, value := range i.fields {
+			if !yield(name, value) {
+				return
+			}
+		}
 	}
-	return out
+}
+
+// unshapeLocked moves slot fields into the map so the map alone holds the state.
+func (i *Instance) unshapeLocked() {
+	if i.shape == nil {
+		return
+	}
+	i.fields = i.snapshotLocked()
+	i.shape, i.slots = nil, nil
+}
+
+// ReplaceFields makes fields the instance's field map.
+func (i *Instance) ReplaceFields(fields map[string]Value) {
+	if asyncActive() {
+		i.mu.Lock()
+		defer i.mu.Unlock()
+	}
+	i.shape, i.slots = nil, nil
+	i.fields = fields
+}
+
+// SharedFieldMap returns the live field map, for state that must alias it.
+func (i *Instance) SharedFieldMap() map[string]Value {
+	if asyncActive() {
+		i.mu.Lock()
+		defer i.mu.Unlock()
+	}
+	i.unshapeLocked()
+	return i.fields
 }

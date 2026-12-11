@@ -1986,7 +1986,9 @@ func (v *Interface) Inspect() string  { return "<interface " + v.Name + ">" }
 
 type Instance struct {
 	Class        *Class
-	Fields       map[string]Value
+	fields       map[string]Value
+	shape        *FieldShape
+	slots        []Value
 	TypeBindings map[string]string
 	Frozen       bool
 	// LockedFields holds set-once `@immutable` field names locked once their
@@ -2002,7 +2004,7 @@ type Instance struct {
 	ExtraTypeNames []string
 	// Err is the error state of an instance of a user error class.
 	Err *Error
-	// mu guards Fields while async tasks are live (see AsyncEnter).
+	// mu guards fields and slots while async tasks are live (see AsyncEnter).
 	mu sync.Mutex
 }
 

@@ -45,7 +45,7 @@ func markerObject(path string) runtime.NativeObject {
 func TestVMNestedInstanceEqualityMatchesCanonical(t *testing.T) {
 	cls := &runtime.Class{Name: "Point"}
 	inst := func(x int64) *runtime.Instance {
-		return &runtime.Instance{Class: cls, Fields: map[string]runtime.Value{"x": runtime.SmallInt{Value: x}}}
+		return runtime.NewInstance(cls, map[string]runtime.Value{"x": runtime.SmallInt{Value: x}})
 	}
 	list := func(v runtime.Value) *runtime.List { return &runtime.List{Elements: []runtime.Value{v}} }
 	one, oneAgain, two := inst(1), inst(1), inst(2)

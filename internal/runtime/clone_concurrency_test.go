@@ -5,7 +5,7 @@ import "testing"
 func TestCopyAndFreezeWalksLockInstanceFields(t *testing.T) {
 	AsyncEnter()
 	defer AsyncLeave()
-	instance := &Instance{Class: &Class{Name: "C"}, Fields: map[string]Value{"a": String{Value: "x"}}}
+	instance := NewInstance(&Class{Name: "C"}, map[string]Value{"a": String{Value: "x"}})
 	done := make(chan struct{})
 	go func() {
 		defer close(done)

@@ -3141,7 +3141,7 @@ func (vm *VM) dispatchLoop(instructions []Instruction, inlineExitDepth int) erro
 					instance.TypeBindings[paramName.Value] = resolved
 				}
 				runtime.ResolveInheritedTypeBindings(instance)
-				for name, value := range instance.Fields {
+				for name, value := range instance.Fields() {
 					if !runtime.IsNull(value) {
 						if msg, ok := vm.fieldWriteMismatch(instance, name, value); !ok {
 							return vm.typedFault(*instruction, "TypeError", msg)
@@ -3621,14 +3621,14 @@ func (vm *VM) instanceDeepEqual(instance *runtime.Instance, right runtime.Value,
 		return true, nil
 	}
 	other, ok := right.(*runtime.Instance)
-	if !ok || !runtime.SameClassDecl(instance.Class, other.Class) || len(instance.Fields) != len(other.Fields) {
+	if !ok || !runtime.SameClassDecl(instance.Class, other.Class) || instance.FieldCount() != other.FieldCount() {
 		return false, nil
 	}
 	if guard.Seen(instance, other, depth) {
 		return true, nil
 	}
-	for name, value := range instance.Fields {
-		otherValue, ok := other.Fields[name]
+	for name, value := range instance.Fields() {
+		otherValue, ok := other.GetField(name)
 		if !ok {
 			return false, nil
 		}

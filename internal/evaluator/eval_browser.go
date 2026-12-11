@@ -318,7 +318,7 @@ func (e *Evaluator) browserLaunch(call *ast.CallExpression, args []runtime.Value
 	}
 	e.browserSetups[b] = setup
 	e.browserMu.Unlock()
-	return &runtime.Instance{Class: e.browserClass(), Fields: map[string]runtime.Value{"handle": runtime.NewInt64(id)}}, nil
+	return runtime.NewInstance(e.browserClass(), map[string]runtime.Value{"handle": runtime.NewInt64(id)}), nil
 }
 
 func imageArg(v runtime.Value, name string) ([]byte, error) {
@@ -395,7 +395,7 @@ func (e *Evaluator) browserCompareImages(call *ast.CallExpression, args []runtim
 }
 
 func handleOf(this *runtime.Instance) (int64, bool) {
-	return native.AsInt64(this.Fields["handle"])
+	return native.AsInt64(this.Field("handle"))
 }
 
 func nativeMethod(cls *runtime.Class, name string, fn func(this *runtime.Instance, args []runtime.Value) (runtime.Value, error)) {
@@ -417,12 +417,12 @@ func (e *Evaluator) pageInstance(owner *Evaluator, p *cdp.Page) runtime.Value {
 	defer e.browserMu.Unlock()
 	for pid, existing := range e.pages {
 		if existing == p {
-			return &runtime.Instance{Class: e.pageClass(), Fields: map[string]runtime.Value{"handle": runtime.NewInt64(pid)}}
+			return runtime.NewInstance(e.pageClass(), map[string]runtime.Value{"handle": runtime.NewInt64(pid)})
 		}
 	}
 	pid := e.newHandleIDFor(owner)
 	ensureMap(&e.pages)[pid] = p
-	return &runtime.Instance{Class: e.pageClass(), Fields: map[string]runtime.Value{"handle": runtime.NewInt64(pid)}}
+	return runtime.NewInstance(e.pageClass(), map[string]runtime.Value{"handle": runtime.NewInt64(pid)})
 }
 
 func (e *Evaluator) openPage(b *cdp.Browser, contextID string, setup pageSetup) (runtime.Value, error) {
@@ -531,7 +531,7 @@ func (e *Evaluator) browserClass() *runtime.Class {
 		id := e.newHandleID()
 		e.browserContexts[id] = &browserContext{browser: b, id: cid, setup: setup}
 		e.browserMu.Unlock()
-		return &runtime.Instance{Class: e.contextClass(), Fields: map[string]runtime.Value{"handle": runtime.NewInt64(id)}}, nil
+		return runtime.NewInstance(e.contextClass(), map[string]runtime.Value{"handle": runtime.NewInt64(id)}), nil
 	})
 	nativeMethod(cls, "version", func(this *runtime.Instance, args []runtime.Value) (runtime.Value, error) {
 		b, err := get(this)

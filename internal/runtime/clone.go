@@ -543,11 +543,13 @@ func (s *cloneState) cloneInstance(instance *Instance) *Instance {
 	if cloned, ok := s.instances[instance]; ok {
 		return cloned
 	}
-	cloned := &Instance{
-		Class:          s.cloneClass(instance.Class),
-		Fields:         map[string]Value{},
-		ExtraTypeNames: append([]string(nil), instance.ExtraTypeNames...),
+	var cloned *Instance
+	if shape := instance.shape; shape != nil {
+		cloned = NewShapedInstance(s.cloneClass(instance.Class), shape)
+	} else {
+		cloned = NewInstance(s.cloneClass(instance.Class), nil)
 	}
+	cloned.ExtraTypeNames = append([]string(nil), instance.ExtraTypeNames...)
 	if len(instance.TypeBindings) > 0 {
 		cloned.TypeBindings = make(map[string]string, len(instance.TypeBindings))
 		for name, bound := range instance.TypeBindings {
@@ -580,12 +582,8 @@ func (s *cloneState) cloneInstance(instance *Instance) *Instance {
 		}
 		cloned.Err = &state
 	}
-	fields := instance.Fields
-	if asyncActive() {
-		fields = instance.SnapshotFields()
-	}
-	for name, value := range fields {
-		cloned.Fields[name] = s.cloneValue(value)
+	for name, value := range instance.Fields() {
+		cloned.SetField(name, s.cloneValue(value))
 	}
 	return cloned
 }

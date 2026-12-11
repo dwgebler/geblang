@@ -45,7 +45,7 @@ func (e *Evaluator) onnxSession(call *ast.CallExpression, args []runtime.Value) 
 	id := e.newHandleIDFor(e.callOwner(call))
 	ensureMap(&e.onnxSessions)[id] = sess
 	e.onnxMu.Unlock()
-	return &runtime.Instance{Class: e.onnxSessionClass(), Fields: map[string]runtime.Value{"handle": runtime.NewInt64(id)}}, nil
+	return runtime.NewInstance(e.onnxSessionClass(), map[string]runtime.Value{"handle": runtime.NewInt64(id)}), nil
 }
 
 func (e *Evaluator) onnxSessionClass() *runtime.Class {
@@ -53,7 +53,7 @@ func (e *Evaluator) onnxSessionClass() *runtime.Class {
 		return e.onnxClass
 	}
 	get := func(this *runtime.Instance) (*native.ONNXSession, error) {
-		id, ok := this.Fields["handle"].(runtime.Int)
+		id, ok := this.Field("handle").(runtime.Int)
 		if !ok {
 			return nil, fmt.Errorf("invalid onnx session handle")
 		}
@@ -135,7 +135,7 @@ func (e *Evaluator) onnxSessionClass() *runtime.Class {
 		return onnxStringList(s.OutputNames()), nil
 	}}}
 	cls.Methods["close"] = []runtime.Function{{Name: "close", Native: func(this *runtime.Instance, _ []runtime.Value) (runtime.Value, error) {
-		id, ok := this.Fields["handle"].(runtime.Int)
+		id, ok := this.Field("handle").(runtime.Int)
 		if !ok {
 			return runtime.Null{}, nil
 		}

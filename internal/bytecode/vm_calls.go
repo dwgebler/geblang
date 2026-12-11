@@ -3665,7 +3665,7 @@ func (vm *VM) DeserializeIntoChunkClass(class runtime.BytecodeClass, value runti
 				if msg, ok := vm.fieldWriteMismatch(instance, fieldName, value); !ok {
 					return nil, runtime.ClassifiedError{Class: "TypeError", Message: msg}
 				}
-				instance.Fields[fieldName] = value
+				instance.SetField(fieldName, value)
 			}
 		}
 		for _, field := range inherited {
@@ -3677,7 +3677,7 @@ func (vm *VM) DeserializeIntoChunkClass(class runtime.BytecodeClass, value runti
 			if msg, ok := vm.fieldWriteMismatch(instance, field.Name, value); !ok {
 				return nil, runtime.ClassifiedError{Class: "TypeError", Message: msg}
 			}
-			instance.Fields[field.Name] = value
+			instance.SetField(field.Name, value)
 		}
 		return instance, nil
 	}

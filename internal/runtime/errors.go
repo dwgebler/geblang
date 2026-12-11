@@ -118,8 +118,8 @@ func AsError(v Value) (Error, bool) {
 			return Error{}, false
 		}
 		err := *value.Err
-		if len(value.Fields) > 0 {
-			err.Fields = value.Fields
+		if value.FieldCount() > 0 {
+			err.Fields = value.SharedFieldMap()
 		}
 		err.Object = value
 		return err, true
@@ -146,9 +146,10 @@ func WrapError(err Error, message string) Value {
 		return state
 	}
 	source := err.Object
-	wrapped := &Instance{Class: source.Class, Fields: make(map[string]Value, len(source.Fields)), TypeBindings: source.TypeBindings, Frozen: source.Frozen, ExtraTypeNames: source.ExtraTypeNames, Err: &state}
-	for name, value := range source.Fields {
-		wrapped.Fields[name] = value
+	wrapped := NewInstance(source.Class, make(map[string]Value, source.FieldCount()))
+	wrapped.TypeBindings, wrapped.Frozen, wrapped.ExtraTypeNames, wrapped.Err = source.TypeBindings, source.Frozen, source.ExtraTypeNames, &state
+	for name, value := range source.Fields() {
+		wrapped.SetField(name, value)
 	}
 	for name := range source.LockedFields {
 		wrapped.LockField(name)

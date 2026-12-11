@@ -159,7 +159,7 @@ func (e *Evaluator) webRequestArg(fn runtime.Value, request runtime.Dict) runtim
 	if class == nil {
 		return request
 	}
-	return &runtime.Instance{Class: class, Fields: fieldsFromDict(request)}
+	return runtime.NewInstance(class, fieldsFromDict(request))
 }
 
 // webResponseArg returns a rich Response instance when the callable's parameter

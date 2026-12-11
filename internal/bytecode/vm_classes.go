@@ -101,9 +101,11 @@ func (vm *VM) constructClassBuffered(instruction Instruction, ip int, classIndex
 		class = vm.RuntimeClassValue(classIndex)
 		freezes = runtime.FreezesInstances(class)
 	}
-	instance := &runtime.Instance{
-		Class:  class,
-		Fields: make(map[string]runtime.Value, plan.fieldHint),
+	var instance *runtime.Instance
+	if plan.shape != nil {
+		instance = runtime.NewShapedInstance(class, plan.shape)
+	} else {
+		instance = runtime.NewInstance(class, make(map[string]runtime.Value, plan.fieldHint))
 	}
 	// Cross-module constructions have no following OpSetTypeBindings.
 	if len(explicitBindings) > 0 {

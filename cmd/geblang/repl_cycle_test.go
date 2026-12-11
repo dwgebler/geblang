@@ -13,8 +13,8 @@ func TestREPLMarksValuesThatContainThemselves(t *testing.T) {
 		t.Fatalf("list: got %q, want %q", got, want)
 	}
 	class := &runtime.Class{Name: "Node"}
-	node := &runtime.Instance{Class: class, Fields: map[string]runtime.Value{}}
-	node.Fields["next"] = node
+	node := runtime.NewInstance(class, map[string]runtime.Value{})
+	node.SetField("next", node)
 	if got, want := formatREPLValue(node), "<Node {next: <Node {...}>}>"; got != want {
 		t.Fatalf("instance: got %q, want %q", got, want)
 	}

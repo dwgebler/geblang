@@ -463,7 +463,7 @@ func (vm *VM) reflectNativeCall(fn string, args []runtime.Value) (runtime.Value,
 		if !ok {
 			return nil, fmt.Errorf("reflect.getField field name must be string")
 		}
-		if v, hit := instance.Fields[name.Value]; hit {
+		if v, hit := instance.GetField(name.Value); hit {
 			return v, nil
 		}
 		return runtime.Null{}, nil
@@ -483,10 +483,7 @@ func (vm *VM) reflectNativeCall(fn string, args []runtime.Value) (runtime.Value,
 			return nil, runtime.ClassifiedError{Class: "TypeError", Message: msg}
 		}
 		locked := vm.lockProgramWrite()
-		if instance.Fields == nil {
-			instance.Fields = map[string]runtime.Value{}
-		}
-		instance.Fields[name.Value] = args[2]
+		instance.SetField(name.Value, args[2])
 		runtime.UnlockProgramWrite(locked)
 		return instance, nil
 	case "fields", "methods", "staticMethods", "parent", "interfaces", "className":
@@ -2110,7 +2107,7 @@ func (vm *VM) vmDirValue(value runtime.Value) runtime.Value {
 	case *runtime.Instance:
 		seen := map[string]bool{}
 		methods := map[string]string{}
-		for name := range v.Fields {
+		for name := range v.Fields() {
 			seen[name] = true
 		}
 		for class := v.Class; class != nil; class = class.Parent {

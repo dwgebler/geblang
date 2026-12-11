@@ -1038,20 +1038,20 @@ func clientIPFromForwarded(xff, fallback string, tp *trustedProxies) string {
 }
 
 func requestStringField(this *runtime.Instance, name string) string {
-	if v, ok := this.Fields[name].(runtime.String); ok {
+	if v, ok := this.Field(name).(runtime.String); ok {
 		return v.Value
 	}
 	return ""
 }
 
 func requestHeaderValue(this *runtime.Instance, name string) string {
-	if hv, ok := httpHeaderValue(this.Fields["headers"]); ok {
+	if hv, ok := httpHeaderValue(this.Field("headers")); ok {
 		if vals := hv.Values[http.CanonicalHeaderKey(name)]; len(vals) > 0 {
 			return vals[0]
 		}
 		return ""
 	}
-	if dict, ok := this.Fields["headers"].(runtime.Dict); ok {
+	if dict, ok := this.Field("headers").(runtime.Dict); ok {
 		canonical := http.CanonicalHeaderKey(name)
 		result := ""
 		dict.ForEachEntry(func(_ string, entry runtime.DictEntry) bool {
@@ -1114,7 +1114,7 @@ func nativeRequestClientCert(this *runtime.Instance, args []runtime.Value) (runt
 	if len(args) != 0 {
 		return nil, fmt.Errorf("Request.clientCert expects no arguments")
 	}
-	if v := this.Fields["_clientCert"]; v != nil {
+	if v := this.Field("_clientCert"); v != nil {
 		return v, nil
 	}
 	return runtime.Null{}, nil
@@ -1251,7 +1251,7 @@ func nativeRequestRouteParam(this *runtime.Instance, args []runtime.Value) (runt
 	if !ok {
 		return nil, fmt.Errorf("Request.routeParam name must be string")
 	}
-	params, ok := this.Fields["params"].(runtime.Dict)
+	params, ok := this.Field("params").(runtime.Dict)
 	if !ok {
 		return runtime.Null{}, nil
 	}
@@ -1266,7 +1266,7 @@ func nativeRequestRouteParams(this *runtime.Instance, args []runtime.Value) (run
 	if len(args) != 0 {
 		return nil, fmt.Errorf("Request.routeParams expects no arguments")
 	}
-	if params, ok := this.Fields["params"].(runtime.Dict); ok {
+	if params, ok := this.Field("params").(runtime.Dict); ok {
 		return params, nil
 	}
 	return runtime.DictFromEntries(map[string]runtime.DictEntry{}, nil), nil
@@ -1292,7 +1292,7 @@ func (e *Evaluator) httpRequestArgument(handler runtime.Function, request *http.
 	if request.TLS != nil && len(request.TLS.PeerCertificates) > 0 {
 		fields["_clientCert"] = clientCertDict(request.TLS.PeerCertificates[0])
 	}
-	return &runtime.Instance{Class: class, Fields: fields}, nil
+	return runtime.NewInstance(class, fields), nil
 }
 
 func handlerWantsRequestObject(handler runtime.Function) bool {

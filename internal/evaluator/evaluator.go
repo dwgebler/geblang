@@ -736,7 +736,7 @@ func (e *Evaluator) deserializeIntoClass(classValue runtime.Value, value runtime
 				if err := checkFieldWrite(instance, field.Name, value); err != nil {
 					return nil, err
 				}
-				instance.Fields[field.Name] = value
+				instance.SetField(field.Name, value)
 			}
 		}
 		return instance, nil
@@ -2385,7 +2385,7 @@ func selectChannelHandle(v runtime.Value) (*native.ChannelHandle, error) {
 	if !ok {
 		return nil, fmt.Errorf("select case channel must be a Channel instance")
 	}
-	handleValue, ok := instance.Fields["_h"]
+	handleValue, ok := instance.GetField("_h")
 	if !ok {
 		return nil, fmt.Errorf("select case channel is not a Channel (no _h field)")
 	}
@@ -7923,11 +7923,11 @@ func (e *Evaluator) valuesEqualIn(left runtime.Value, right runtime.Value, guard
 		if guard.Seen(instance, other, depth) {
 			return true, nil
 		}
-		if len(instance.Fields) != len(other.Fields) {
+		if instance.FieldCount() != other.FieldCount() {
 			return false, nil
 		}
-		for name, leftField := range instance.Fields {
-			rightField, ok := other.Fields[name]
+		for name, leftField := range instance.Fields() {
+			rightField, ok := other.GetField(name)
 			if !ok {
 				return false, nil
 			}

@@ -350,7 +350,7 @@ func dirValue(value runtime.Value) []string {
 	case *runtime.Instance:
 		seen := map[string]bool{}
 		methods := map[string]string{}
-		for name := range value.Fields {
+		for name := range value.Fields() {
 			seen[name] = true
 		}
 		for class := value.Class; class != nil; class = class.Parent {
@@ -1047,7 +1047,7 @@ func reflectGetField(call *ast.CallExpression, args []runtime.Value) (runtime.Va
 	if !ok {
 		return nil, fmt.Errorf("%s field name must be string", call.Callee.String())
 	}
-	if v, hit := instance.Fields[name.Value]; hit {
+	if v, hit := instance.GetField(name.Value); hit {
 		return v, nil
 	}
 	return runtime.Null{}, nil
@@ -1075,10 +1075,7 @@ func (e *Evaluator) reflectSetField(call *ast.CallExpression, args []runtime.Val
 		return nil, err
 	}
 	locked := e.lockProgramWrite()
-	if instance.Fields == nil {
-		instance.Fields = map[string]runtime.Value{}
-	}
-	instance.Fields[name.Value] = args[2]
+	instance.SetField(name.Value, args[2])
 	runtime.UnlockProgramWrite(locked)
 	return instance, nil
 }

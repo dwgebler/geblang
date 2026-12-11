@@ -93,7 +93,7 @@ func TestLeafValuesEqualDelegatesContainers(t *testing.T) {
 func TestValuesEqualNestedInstances(t *testing.T) {
 	cls := &Class{Name: "Point"}
 	inst := func(x int64) *Instance {
-		return &Instance{Class: cls, Fields: map[string]Value{"x": SmallInt{Value: x}}}
+		return NewInstance(cls, map[string]Value{"x": SmallInt{Value: x}})
 	}
 	one, oneAgain, two := inst(1), inst(1), inst(2)
 	if !ValuesEqual(one, oneAgain) {

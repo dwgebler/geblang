@@ -246,10 +246,7 @@ func TestHTTPServerWorkerPoolOverload(t *testing.T) {
 func TestServerHandlerStateIsolation(t *testing.T) {
 	e := New(io.Discard)
 	storeClass := &gruntime.Class{Name: "Store", Fields: []gruntime.Field{{Name: "n"}}}
-	shared := &gruntime.Instance{
-		Class:  storeClass,
-		Fields: map[string]gruntime.Value{"n": gruntime.NewInt64(0)},
-	}
+	shared := gruntime.NewInstance(storeClass, map[string]gruntime.Value{"n": gruntime.NewInt64(0)})
 	handler := buildServerHandler(t, e,
 		`func(any req) { shared.n = shared.n + 1; return {"status": 200, "body": "${shared.n}"}; }`,
 		map[string]gruntime.Value{"shared": shared})
