@@ -1,23 +1,23 @@
 /**
  * @title Exported test classes run
  * @summary geblang test runs a test class declared with export, including one
- * that extends a suite imported from another module.
+ * that extends a suite imported from another module. The run count is checked
+ * by TestRunnerRunsExportedTestClasses.
  */
 import test;
 import test_exported_class_donor as donor;
 
 export class ExportedDirect extends test.Test {
     @test
-    func runs(): void {
-        donor.Ran.names.push("direct");
+    func runsAsItsOwnClass(): void {
+        this.assertTrue(this instanceof ExportedDirect);
     }
 }
 
-export class ExportedShared extends donor.DonorSuite {}
-
-class ExportedClassesRanTest extends test.Test {
+export class ExportedShared extends donor.DonorSuite {
     @test
-    func exportedClassesRanBeforeThisOne(): void {
-        this.assertEquals(["direct", "donor"], donor.Ran.names);
+    func runsInheritedAndOwnTests(): void {
+        this.assertTrue(this instanceof ExportedShared);
+        this.assertTrue(this instanceof donor.DonorSuite);
     }
 }

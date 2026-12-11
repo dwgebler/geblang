@@ -1,13 +1,9 @@
 module test_exported_class_donor;
 import test;
 
-export class Ran {
-    static list<string> names = [];
-}
-
 export class DonorSuite extends test.Test {
     @test
     func fromDonor(): void {
-        Ran.names.push("donor");
+        this.assertTrue(this instanceof DonorSuite);
     }
 }
