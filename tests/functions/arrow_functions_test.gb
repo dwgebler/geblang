@@ -6,6 +6,7 @@
  * time like a written one.
  */
 import test;
+import arrow_named_partner_donor as donor;
 
 list<int> scores = [4, -2, 9];
 
@@ -67,6 +68,26 @@ class ArrowFunctionsTest extends test.Test {
         this.assertEquals([0, 3, 4, 6], xs.scan(0, (acc, x) => acc + x));
         this.assertEquals(["3a", "1b", "2c"], xs.zipWith(["a", "b", "c"], (n, s) => "${n}${s}"));
         this.assertEquals([2, 0, 1], xs.map((x) => xs.filter((y) => y < x).length()));
+    }
+
+    @test
+    func infersFromNamedPartnerArguments(): void {
+        let xs = [3, 1, 2];
+        this.assertEquals(16, xs.reduce(combine: (acc, x) => acc + x, initial: 10));
+        this.assertEquals(16, xs.reduce(initial: 10, combine: (acc, x) => acc + x));
+        this.assertEquals(6, xs.reduce((acc, x) => acc + x, initial: 0));
+        this.assertEquals("312", xs.reduce(combine: (acc, x) => acc + "${x}", initial: ""));
+        this.assertEquals([0, 3, 4, 6], xs.scan(initial: 0, combine: (acc, x) => acc + x));
+        this.assertEquals(
+            ["3a", "1b", "2c"],
+            xs.zipWith(other: ["a", "b", "c"], combine: (n, s) => "${n}${s}")
+        );
+        this.assertEquals(
+            ["a3", "b1", "c2"],
+            xs.zipWith(combine: (n, s) => s + "${n}", other: ["a", "b", "c"])
+        );
+        this.assertEquals(6, donor.Ledger([1, 2, 3]).balance());
+        this.assertEquals([0, 1, 3], donor.running([1, 2]));
     }
 
     @test

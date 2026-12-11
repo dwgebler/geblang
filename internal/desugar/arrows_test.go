@@ -1,6 +1,7 @@
 package desugar
 
 import (
+	"strings"
 	"testing"
 
 	"geblang/internal/ast"
@@ -43,5 +44,36 @@ func TestArrowsWithOuterBindings(t *testing.T) {
 	}
 	if got := firstArrowParamType(t, program); got.Inferred || got.String() != "string" {
 		t.Fatalf("parameter type = %s (inferred=%v), want string", got.String(), got.Inferred)
+	}
+}
+
+func TestArrowsTypeFromNamedPartnerArgument(t *testing.T) {
+	cases := map[string]string{
+		"xs.reduce(combine: (a, b) => a + b, initial: 0);\n":    "int,int",
+		"xs.reduce(initial: \"\", combine: (a, b) => a + b);\n": "string,int",
+		"xs.reduce((a, b) => a + b, initial: 0);\n":             "int,int",
+		"xs.scan(initial: 0, combine: (a, b) => a + b);\n":      "int,int",
+		"xs.zipWith(other: [\"a\"], combine: (n, s) => n);\n":   "int,string",
+	}
+	ref, err := parser.ParseTypeRef("list<int>")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for src, want := range cases {
+		program := parseProgram(t, src)
+		if err := ArrowsWith(program, map[string]*ast.TypeRef{"xs": ref}); err != nil {
+			t.Fatalf("%s: %v", src, err)
+		}
+		var got []string
+		ast.Inspect(program, func(node any) {
+			if fn, ok := node.(*ast.FunctionLiteral); ok && fn.Arrow {
+				for _, param := range fn.Parameters {
+					got = append(got, param.Type.String())
+				}
+			}
+		})
+		if strings.Join(got, ",") != want {
+			t.Fatalf("%s: parameter types = %v, want %s", src, got, want)
+		}
 	}
 }

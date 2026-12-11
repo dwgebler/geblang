@@ -1,0 +1,17 @@
+module arrow_named_partner_donor;
+
+export class Ledger {
+    list<int> amounts;
+
+    func Ledger(list<int> amounts) {
+        this.amounts = amounts;
+    }
+
+    func balance(): int {
+        return this.amounts.reduce(combine: (acc, a) => acc + a, initial: 0);
+    }
+}
+
+export func running(list<int> values): list<int> {
+    return values.scan(initial: 0, combine: (acc, v) => acc + v);
+}

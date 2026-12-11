@@ -2050,6 +2050,9 @@ func testClasses(program *ast.Program, scope *ast.Program, resolver *modules.Res
 	ancestry := &testAncestry{resolver: resolver, modules: map[string]*testProgramIndex{}}
 	classes := []string{}
 	for _, stmt := range program.Statements {
+		if exported, ok := stmt.(*ast.ExportStatement); ok {
+			stmt = exported.Statement
+		}
 		class, ok := stmt.(*ast.ClassStatement)
 		if ok && class.Extends != nil && ancestry.reachesTest(&index, class.Name.Value, 0) {
 			classes = append(classes, class.Name.Value)

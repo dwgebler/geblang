@@ -50,6 +50,12 @@
 - `llm` `chatStream` reads streams as standard server-sent events, with a
   blank line ending each event. A server that separates events with single
   newlines is no longer understood.
+- The bundled Claude Code skill and the single-page agent reference
+  (`AGENTS.md`) are rewritten for this release. They cover every
+  standard-library module, add signature cards for the most used modules and
+  recipes for common tasks, link each topic to its manual page, and correct
+  error classes and examples that did not work. Their examples now run on both
+  backends in the test suite.
 
 ### Added
 
@@ -127,6 +133,9 @@
 
 ### Fixed
 
+- An untyped arrow passed to `reduce`, `scan` or `zipWith` is typed when the
+  other argument is passed by name, in either order:
+  `xs.reduce(initial: 0, combine: (sum, x) => sum + x)` was rejected.
 - `llm` AWS credentials treat an empty `accessKey`, `secretKey` or
   `sessionToken` option as not set, so resolution goes on to the environment,
   shared files and instance roles instead of signing with empty keys.
@@ -158,6 +167,8 @@
 - OpenAI `chat` results include `refusal` when the model declines.
 - `llm` `chatStream` reports usage: Anthropic from its stream events, OpenAI
   on `https://api.openai.com`. It was always zero.
+- `geblang test` runs test classes declared with `export`. They were skipped
+  without a warning, so a file of exported test classes reported no tests.
 
 ## 1.50.1
 

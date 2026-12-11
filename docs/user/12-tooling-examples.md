@@ -655,7 +655,11 @@ The toolchain ships a Claude Code skill that equips Claude to author and operate
 Geblang: the language idioms and gotchas, the standard-library surface, and the
 `geblang` CLI (run, test, check, fmt, build, doc). It is bundled at
 `.claude/skills/geblang/` as a top-level `SKILL.md` plus reference files for the
-language, the stdlib, and the toolchain.
+language, the stdlib (every module, with signature cards for the most used),
+the toolchain, and complete recipes for common tasks. Every example in it runs
+on both backends in the toolchain's test suite, and it links each topic to its
+page in this manual. The same content on one page is
+[Geblang for AI agents](AGENTS.md).
 
 Claude Code discovers it automatically as a project skill when you open a
 checkout of the toolchain repository. To make it available in any project, copy
@@ -665,9 +669,9 @@ it into your user skills directory:
 cp -r .claude/skills/geblang ~/.claude/skills/geblang
 ```
 
-The skill directs Claude to confirm exact signatures with `geblang doc` and
-`geblang help` rather than guessing, so it stays accurate against your installed
-version.
+The skill directs Claude to check the installed toolchain first (`geblang
+--version`, `geblang help`, `geblang doc`, `dir(module)`) and this manual second,
+rather than guessing, so it stays accurate against your installed version.
 
 ## Worker entry points
 

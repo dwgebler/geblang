@@ -1,6 +1,7 @@
 package formatter_test
 
 import (
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -15,7 +16,22 @@ var gbFence = regexp.MustCompile("(?ms)^([ \t]*)```(?:gb|geblang)[ \t]*\n(.*?)^[
 
 // Code blocks that parse must already be in geblang fmt form; fragments that do not parse are skipped.
 func TestManualCodeBlocksAreFormatted(t *testing.T) {
-	root := filepath.Join("..", "..", "docs", "user")
+	for _, root := range []string{
+		filepath.Join("..", "..", "docs", "user"),
+		filepath.Join("..", "..", ".claude", "skills", "geblang"),
+	} {
+		problems, err := unformattedCodeBlocks(root)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, problem := range problems {
+			t.Errorf("%s", problem)
+		}
+	}
+}
+
+func unformattedCodeBlocks(root string) ([]string, error) {
+	var problems []string
 	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
@@ -38,14 +54,12 @@ func TestManualCodeBlocksAreFormatted(t *testing.T) {
 			}
 			if got := strings.TrimRight(string(out), "\n") + "\n"; got != code {
 				line := strings.Count(src[:m[0]], "\n") + 1
-				t.Errorf("%s:%d: code block is not geblang fmt formatted; want:\n%s", path, line, got)
+				problems = append(problems, fmt.Sprintf("%s:%d: code block is not geblang fmt formatted; want:\n%s", path, line, got))
 			}
 		}
 		return nil
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	return problems, err
 }
 
 func dedent(code, indent string) string {

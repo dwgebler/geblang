@@ -134,7 +134,7 @@ func inferArrowTypes(program *ast.Program, types map[ast.Expression]semantic.Exp
 
 func otherArgType(call *ast.CallExpression, skip int, types map[ast.Expression]semantic.ExprType) semantic.ExprType {
 	for i, arg := range call.Arguments {
-		if i != skip && !arg.Spread && arg.Name == nil {
+		if i != skip && !arg.Spread {
 			return types[arg.Value]
 		}
 	}

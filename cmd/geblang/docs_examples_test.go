@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -197,6 +198,94 @@ func TestUserDocExamples(t *testing.T) {
 	}
 	for _, path := range chapters {
 		r.verifyChapter(t, root, path)
+	}
+}
+
+func TestSkillExamples(t *testing.T) {
+	if testing.Short() {
+		t.Skip("skill examples run the toolchain; skipped in -short mode")
+	}
+	root, err := filepath.Abs("../../.claude/skills/geblang")
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := docRunner{bin: buildGeblangBinary(t, false), root: root}
+	files, err := filepath.Glob(filepath.Join(root, "*.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	refs, err := filepath.Glob(filepath.Join(root, "references", "*.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	files = append(files, refs...)
+	if len(files) == 0 {
+		t.Fatalf("no skill files under %s", root)
+	}
+	for _, path := range files {
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(raw), doctest.StrictMarker) {
+			rel, _ := filepath.Rel(root, path)
+			t.Errorf("%s: skill files must carry %s", rel, doctest.StrictMarker)
+		}
+		r.verifyChapter(t, root, path)
+	}
+}
+
+// manualPagePath mirrors cmd/docsite's naming: each path part drops its "NN-" prefix.
+func manualPagePath(rel string) string {
+	parts := strings.Split(filepath.ToSlash(strings.TrimSuffix(rel, ".md")), "/")
+	for i, part := range parts {
+		if idx := strings.Index(part, "-"); idx >= 0 && idx+1 < len(part) {
+			parts[i] = part[idx+1:]
+		}
+	}
+	return strings.Join(parts, "/") + ".html"
+}
+
+func TestSkillManualLinksResolve(t *testing.T) {
+	manual, err := filepath.Abs("../../docs/user")
+	if err != nil {
+		t.Fatal(err)
+	}
+	pages := map[string]bool{}
+	err = filepath.WalkDir(manual, func(path string, d os.DirEntry, err error) error {
+		if err != nil || d.IsDir() || !strings.HasSuffix(path, ".md") {
+			return err
+		}
+		rel, _ := filepath.Rel(manual, path)
+		pages[manualPagePath(rel)] = true
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	skill, err := filepath.Abs("../../.claude/skills/geblang")
+	if err != nil {
+		t.Fatal(err)
+	}
+	link := regexp.MustCompile(`https://geblang\.com/docs/([A-Za-z0-9_/.-]+\.html)`)
+	err = filepath.WalkDir(skill, func(path string, d os.DirEntry, err error) error {
+		if err != nil || d.IsDir() || !strings.HasSuffix(path, ".md") {
+			return err
+		}
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		rel, _ := filepath.Rel(skill, path)
+		for _, m := range link.FindAllStringSubmatch(string(raw), -1) {
+			if !pages[m[1]] {
+				t.Errorf("%s links %s, which no docs/user page produces", rel, m[0])
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
 	}
 }
 

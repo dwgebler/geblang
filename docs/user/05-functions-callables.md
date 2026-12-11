@@ -675,8 +675,11 @@ io.println(prices.reduce((sum, p) => sum + p, 0));   # 49
 
 `sort` and `sorted` comparators take two elements, `zipWith` takes an
 element of each list, and `reduce` and `scan` take the accumulator (typed
-from the initial value) and an element. The type is filled in before the
-program runs and is checked at run time exactly as if you had written it.
+from the initial value) and an element. The arrow and the other argument may
+be passed by name, in either order:
+`prices.reduce(initial: 0, combine: (sum, p) => sum + p)`. The type is filled
+in before the program runs and is checked at run time exactly as if you had
+written it.
 
 The checker also validates explicitly typed callbacks when their signatures
 and the receiver's element types are known. It rejects a callback with the

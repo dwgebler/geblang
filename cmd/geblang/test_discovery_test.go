@@ -89,3 +89,47 @@ func TestRunnerDiscoversEveryTestDescendant(t *testing.T) {
 		}
 	}
 }
+
+const exportedTestFile = `import test;
+import suites as s;
+export class ExportedDirect extends test.Test {
+    @test
+    func direct(): void {}
+}
+class LocalBase extends test.Test {
+    @test
+    func baseCase(): void {}
+}
+export class ExportedChild extends LocalBase {
+    @test
+    func childCase(): void {}
+}
+export class ExportedShared extends s.SharedSuite {}
+`
+
+func TestRunnerRunsExportedTestClasses(t *testing.T) {
+	bin := buildGeblangBinary(t, false)
+	dir := writeTestCorpus(t, map[string]string{"suites.gb": discoveryLibrary, "exported_test.gb": exportedTestFile})
+	want := []string{
+		"ExportedDirect\n  PASS direct\n",
+		"ExportedChild\n  PASS childCase\n  PASS baseCase\n",
+		"ExportedShared\n  PASS sharedFirst\n  PASS sharedSecond\n",
+	}
+	for _, runtimeName := range []string{"vm", "evaluator"} {
+		for _, pass := range []string{"first", "cached"} {
+			out, err := exec.Command(bin, "test", "--runtime", runtimeName, "--verbose", dir).CombinedOutput()
+			text := string(out)
+			if err != nil {
+				t.Fatalf("%s %s run: %v\n%s", runtimeName, pass, err, text)
+			}
+			for _, block := range want {
+				if !strings.Contains(text, block) {
+					t.Errorf("%s %s run: missing %q in:\n%s", runtimeName, pass, block, text)
+				}
+			}
+			if !strings.Contains(text, "total=6 failed=0 passed=6") {
+				t.Errorf("%s %s run: want 6 passing tests:\n%s", runtimeName, pass, text)
+			}
+		}
+	}
+}

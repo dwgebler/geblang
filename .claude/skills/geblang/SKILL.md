@@ -4,7 +4,7 @@ description: >-
   Authoring, running, testing, checking, formatting, building, and bundling
   Geblang (.gb) programs. Use this whenever you write or modify Geblang source,
   write or run Geblang tests, or operate the `geblang` CLI (run / test / check /
-  fmt / build / doc / install / bundle). Geblang is a statically-typed scripting
+  fmt / build / doc / install / bind). Geblang is a statically-typed scripting
   language implemented in Go with a tree-walking evaluator and a bytecode VM.
   Trigger it even when the user only says "this .gb file", mentions Geblang, or
   shows code with `func`, `import io;`, `: int` return types, or `${...}`
@@ -14,128 +14,142 @@ description: >-
   rely on priors from other languages - use this skill to stay correct.
 ---
 
+<!-- doctest:strict -->
+
 # Geblang
 
-Geblang is a statically-typed scripting language implemented in Go. Source
-files end in `.gb`. It runs on two backends that must produce identical output:
-a tree-walking evaluator (`geblang test --runtime evaluator`) and a bytecode VM
-(the default for `geblang run`, `geblang test` and `geblang build`). Geblang targets backend services, CLIs,
-scripts, and tests.
+Geblang is a statically-typed scripting language for backend services, CLIs,
+scripts and tests. Source files end in `.gb`. Two backends run every program
+and must print the same output: the bytecode VM (the default for `geblang run`,
+`geblang test` and `geblang build`) and a tree-walking evaluator
+(`--disable-vm`, `geblang test --runtime evaluator`). A difference between them
+is a bug to report, never something to work around.
 
-This skill keeps you accurate. Geblang borrows surface syntax from PHP, Python,
-and Go, but its semantics diverge in ways that silently break code written from
-memory. Read the gotchas below before writing, and ground exact APIs against the
-installed toolchain rather than guessing.
+Its surface syntax borrows from PHP, Python and Go, but the semantics differ in
+ways that silently break code written from memory. Read the gotchas below
+before writing, and look up any API you are not sure of.
 
-## Ground before you write
+## Looking things up
 
-The reference files here are a map, not the whole API. The installed `geblang`
-binary is the source of truth and always matches the user's version:
+Check in this order; never guess a name, dunder or convention from another
+language (the string-cast hook is `__string`, not `toString`).
 
-- `geblang doc <file-or-dir>` prints exact signatures from doc comments.
-- `geblang help <topic>` documents a CLI command (topics: `run`, `build`,
-  `test`, `check`, `fmt`, `init`, `install`, `doctor`, `doc`, `cache`, ...).
-- `dir(value)` lists a module's or value's members at runtime; `typeof(x)` and
-  `dump(x)` introspect a value.
-- Unsure whether something compiles? Write a five-line script and run
-  `geblang check file.gb` (static) or `geblang file.gb` (execute). Both backends
-  are fast on small programs and errors name the line and the missing piece.
+1. **The installed toolchain** always matches the user's version.
+   `geblang --version`; `geblang help <topic>` for a command; `geblang doc
+   <file-or-dir>` for signatures of Geblang source (the user's code and
+   packages); `dir(module)` lists a module's members; `typeof(x)` and `dump(x)`
+   inspect a value. To settle a question, write a five-line script and run
+   `geblang check --strict probe.gb` or `geblang probe.gb`.
+2. **The online manual at <https://geblang.com/docs/>** documents the latest
+   release: full signatures, options and examples for every module. If
+   `geblang --version` is older, a feature in the manual may not exist yet;
+   check the [release notes](https://geblang.com/docs/release-notes.html).
 
-Never assume a name, dunder, or convention from another language. The
-string-cast hook is `__string` (not `toString`); the parent call is `parent()`
-(not `super`). Verify the name first, then write.
-
-## Critical gotchas (these differ from other languages)
-
-1. **`//` is integer (floor) division, NOT a comment.** Comments are `#` (line)
-   and `/* ... */` (block). Writing `// note` is a silent bug.
-2. **`/` is true division and yields `decimal` (or `float`)**, even for
-   evenly-divisible integers. `int n = a / b;` is a COMPILE ERROR
-   (`cannot assign decimal to int`). Use `//` for an integer result, or
-   `(a / b) as int` to truncate.
-3. **Floating literals are `decimal` by default.** `let x = 1.0;` infers
-   `decimal`. Use the `f` suffix (`1.0f`) or `as float` for IEEE `float`. Mixed
-   `decimal`/`float` arithmetic does not coerce and is a `check` error when both
-   types are statically known - cast explicitly.
-4. **`parent(args)` calls the parent constructor; `parent.method(args)` calls a
-   parent method.** `super` is not a keyword.
-5. **List mutation is visible through aliases.** `push` returns the receiver;
-   do not assume every mutator does. Confirm each method's return type.
-   `let ys = xs.sort();` leaves `xs` AND `ys` as the same sorted list.
-   Use `sorted()` / `reversed()` / `copy()` / `deepCopy()` for copies.
-6. **`as` is a CHECKED cast that throws on mismatch, not a type test.** Test with
-   `instanceof`, then access with `as`:
-   `if (v instanceof Foo) { (v as Foo).m(); }`.
-7. **String interpolation only works inside double quotes:** `"hi ${name}"`.
-   Single quotes are raw (no `${}`, no escapes). Concatenation does not coerce:
-   `"n=" + 5` is an error - interpolate or cast.
-8. **`typeof(x)` needs parentheses.** Dict iteration is insertion order, not
-   sorted. A bare `{}` is a dict; `set<string> s = {};` (a set-typed variable,
-   parameter default or field) is an empty set.
-9. **Do not name a source file the same as a stdlib module it imports** - the
-   resolver picks the local file by filename.
-10. **`async.sleep(ms)` returns a Task and does not block on its own.** Write
-    `await async.sleep(ms);` (or `async.await(async.sleep(ms))`) to pause;
-    an un-awaited call returns immediately.
-11. **`type` is a keyword** (type aliases: `type UserId = string;`), so it
-    can't be a variable or parameter name.
-12. **Arrow functions need typed parameters** (`(int n) => n * 2`) except when
-    passed straight to a typed list's callback method (`xs.map((x) => x * 2)`).
-    Callback predicates (`filter`, `any`, `all`, `find`, ...) must return `bool`;
-    a truthy non-bool is a `TypeError`.
-13. **Decimals print short**: `12.5` prints `12.5` and `7 / 7` prints `1.0`.
-    Use `d.toString(2)` or `"${d:.2f}"` when output needs fixed places.
-14. **There is no `do { } while (...)` loop**; use `while (true) { ... if
-    (done) { break; } }`.
-
-## Application idioms
-
-Use explicit public signatures and concrete collection element types. Keep
-`any` at dynamic boundaries and validate before entering typed logic. Collection
-arguments are shared and `copy()` is shallow; PHP array copy-on-write does not
-apply. Choose decimal vs float deliberately and specify presentation rounding.
-
-Observe async results and failures. Give channel producers a close contract and
-consumers a drain/shutdown design; awaiting an unbuffered producer before
-receiving can deadlock. Prefer one owner for a mutable accumulator.
-
-`-m` invokes exported `main(list<string> args)`; a bundled build also accepts
-an argument-free main. Verify the actual entry mode, repeated VM execution,
-evaluator output and built path when distributing runnable examples.
-
-## CLI workflow
-
-| Command | Use |
+| Topic | Page |
 |---|---|
-| `geblang <script.gb> [args]` or `geblang run <script.gb> [args]` | Run a script (VM, evaluator fallback). |
-| `geblang test <path>` | Discover and run `*_test.gb` files (VM by default; `--runtime evaluator` for parity). |
-| `geblang check [--strict] <path>` | Parse + type-check + lint, no execution. Run on code you write. |
-| `geblang fmt <file.gb> ...` | Format in place. `--clean` = minimal form; `--strip-comments` drops comments. |
-| `geblang doc <path>` | Print exact API signatures. |
-| `geblang build --entry <module> --out <path> [--native] [--docker]` | Bundle a package into a self-contained binary. `--entry` is a MODULE name whose `export func main(...)`, not a file. |
-| `geblang init` / `geblang install [git-url[@ver]]` | Scaffold `geblang.yaml` / fetch dependencies. |
-| `geblang doctor` / `geblang cache clean` | Diagnose the install / purge the bytecode cache. |
-| `geblang repl` | Interactive session. |
+| Syntax, types, control flow | [syntax-basics](https://geblang.com/docs/syntax-basics.html), [types](https://geblang.com/docs/types.html), [control-flow](https://geblang.com/docs/control-flow.html) |
+| Functions, classes, modules | [functions-callables](https://geblang.com/docs/functions-callables.html), [classes-interfaces](https://geblang.com/docs/classes-interfaces.html), [modules-packages](https://geblang.com/docs/modules-packages.html) |
+| Errors, async, generators | [errors](https://geblang.com/docs/errors.html), [async-generators](https://geblang.com/docs/async-generators.html) |
+| Testing, tooling, building | [testing](https://geblang.com/docs/testing.html), [tooling-examples](https://geblang.com/docs/tooling-examples.html), [bundling](https://geblang.com/docs/bundling.html), [deployment](https://geblang.com/docs/deployment.html) |
+| Reflection | [reflection](https://geblang.com/docs/reflection.html) |
+| Standard library | [stdlib index](https://geblang.com/docs/stdlib/index.html), one page per module group |
+| Everything on one page | [AGENTS.html](https://geblang.com/docs/AGENTS.html) (the agent cheat sheet) |
 
-After writing or changing Geblang code: run `geblang check` on it, `geblang fmt`
-it, and run the relevant `geblang test` suite. If a change is subtle enough to
-behave differently on the two backends, run it under both - `geblang file.gb`
-(VM) and `geblang --disable-vm file.gb` (evaluator) - and confirm identical
-output. A divergence is a bug to report, not to work around.
+## Gotchas
+
+1. **`//` is integer (floor) division, NOT a comment.** Comments are `#` and
+   `/* ... */`; `/** ... */` is a doc block.
+2. **`/` always yields `decimal` (or `float`)**: `7 / 2` is `3.5`, and
+   `int n = a / b;` is a compile error. Use `a // b` or `(a / b) as int`.
+3. **Floating literals are `decimal`.** `1.5` is a decimal; `1.5f` or
+   `x as float` is an IEEE float. Decimal and float do not mix without a cast,
+   and a `float` field rejects `0.0` (write `0.0f`).
+4. **`parent(args)` calls the parent constructor, `parent.m(args)` a parent
+   method.** There is no `super`.
+5. **List mutators change the list in place and return it**: `push`, `pop`,
+   `shift`, `insert`, `remove`, `sort`, `sortBy`, `reverse` and friends.
+   `let ys = xs.sort();` makes `ys` the same list as `xs`, and `xs.pop()`
+   returns `xs`, not the element (use `takeLast()`). `sorted()`,
+   `reversed()`, `copy()` and `deepCopy()` copy.
+6. **Objects only have declared fields.** Assigning `obj.extra = 1` to an
+   undeclared field is an error. Declare every field in the class body.
+7. **`as` is a checked cast that throws, not a type test.** Test with
+   `instanceof`, then cast: `if (v instanceof Foo) { (v as Foo).m(); }`.
+8. **Only double quotes interpolate**: `"hi ${name}"`. Single quotes are raw.
+   `+` does not coerce: `"n=" + 5` is an error; interpolate or cast.
+9. **`is` is identity, `==` is value**: `[1] == [1]` is true, `[1] is [1]`
+   is false.
+10. **Import every module you use**, stdlib included (`import io;`). Never
+    name a source file after a stdlib module it imports: the local file wins.
+11. **`io.open` returns an int handle.** For an object with methods and `with`
+    auto-close, use `file.open(path, mode)`.
+12. **`async.sleep(ms)` returns a Task**; `await async.sleep(ms);` pauses.
+    Never mutate a plain list, dict or object from several tasks; use
+    `store.Store`, channels, or one owner.
+13. **Arrow parameters need types** (`(int n) => n * 2`) except when the arrow
+    is passed straight to a typed collection's callback (`xs.map((x) => x * 2)`).
+    Callback predicates (`filter`, `any`, `find`, ...) must return `bool`.
+14. **Catch clauses need a type**: `catch (Error e)`. `Error` is the base;
+    malformed `json`/`yaml`/`toml`/`xml`/`csv` input throws `ParseError`.
+15. **`type` is a keyword** (`type UserId = string;`) and cannot name a
+    variable. There is no `do`/`while` loop and no `public`/`private`: module
+    `export` is the visibility boundary.
+16. **Decimals print short** (`12.5`, `1.0`); floats print in shortest form
+    (`1.0f` prints `1`). For fixed places use `d.format(2)` (rounds half away
+    from zero) or `"${d:.2f}"`.
+17. **A descending range literal is empty**: `3..1` has step 1. Write
+    `3..1 by -1`; `range(3, 1)` (an eager list) does count down.
+
+<!-- doctest:run -->
+```gb
+import io;
+
+let xs = [3, 1, 2];
+let ys = xs.sort();               # same list, now sorted
+io.println(xs is ys);
+io.println(7 / 2);
+io.println(7 // 2);
+io.println(typeof(1.5));
+io.println(typeof(1.5f));
+io.println("${(2.345).format(2)} and ${[1] == [1]}");
+```
+
+```text
+true
+3.5
+3
+decimal
+float
+2.35 and true
+```
+
+## Workflow
+
+After writing or changing Geblang code:
+
+1. `geblang check --strict <path>` and fix every diagnostic, including
+   pre-existing ones in files you touched.
+2. `geblang fmt <path>` (`--check` to list unformatted files without writing).
+3. `geblang test <path>` runs `*_test.gb` files on the VM. For anything subtle
+   (casts, numeric types, closures, async, cross-module classes) also run
+   `geblang test --runtime evaluator <path>` or `geblang --disable-vm file.gb`
+   and confirm the output matches.
 
 ## Reference files
 
-Read the one that matches your task:
+Read the one that matches the task:
 
-- **`references/language.md`** - full syntax and semantics: types, collections,
-  control flow, functions (defaults / named / variadic / spread / partial
-  application), generics, classes, operator dunders, interfaces, enums, errors,
-  async, generators, reflection, decorators.
-- **`references/stdlib.md`** - the standard-library module surface and what each
-  module is for. Always confirm exact signatures with `geblang doc` /
-  `dir(module)`.
-- **`references/toolchain.md`** - the full CLI reference, the `geblang.yaml`
-  manifest, building and bundling (including `--native` and `--docker`), launch
-  capabilities (`--allow-ffi` and friends), writing tests in depth, and
-  profiling (`--profile` for Geblang code, `--go-profile` for the engine).
-  Read it before optimising anything slow.
+- **`references/language.md`** - the language: types and numbers, strings,
+  collections, control flow and `match`, functions (named / default /
+  variadic / spread / partial / arrows), generics, classes, dunders,
+  interfaces and enums, errors, generators, async, decorators, reflection.
+- **`references/stdlib.md`** - every standard-library module with a link to
+  its manual page, plus signature cards for `io`/`file`, `json`, `http`,
+  `db`, `datetime`, `async`, `re` and `sys`.
+- **`references/toolchain.md`** - the CLI in full: running, `check`, `fmt`,
+  `test` and the test framework, `geblang.yaml` and dependencies, `build`
+  (including `--native` and `--docker`), launch permissions, FFI binding,
+  profiling. Read it before optimising anything slow.
+- **`references/recipes.md`** - complete, tested programs for common tasks:
+  typed JSON input, database rows mapped to classes, a CLI tool with options,
+  a channel worker pool with clean shutdown, and error handling.

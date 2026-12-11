@@ -9,7 +9,8 @@ discovers `*_test.gb` files, instantiates each test class, and runs every
 ## Which classes and methods run
 
 `geblang test` runs every class declared in a test file that descends from
-`test.Test`, directly or through other classes. The parent can be in the same
+`test.Test`, directly or through other classes, whether or not it is declared
+with `export`. The parent can be in the same
 file or imported from another module (`import suites;` then
 `class OrderTest extends suites.DatabaseSuite`), so a shared base class can
 carry common tests and setup. A base class runs only where it is declared:

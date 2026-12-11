@@ -1,506 +1,983 @@
 # Geblang language reference
 
-Verified against Geblang 1.44.0. When a signature matters, confirm it with
-`geblang doc <file>` or a five-line `geblang check` probe rather than trusting
-memory.
+<!-- doctest:strict -->
 
-## Comments
+Every example here is run on both backends by the toolchain's test suite.
+Each section links its manual chapter for the full rules.
 
-```gb
-# line comment
-io.println(x);   # trailing comment
-/* block comment
-   over multiple lines */
+## Files, modules and imports
+
+```text
+# line comment            /* block comment */            /** doc block */
 ```
 
-`//` is integer division, never a comment. `/** ... */` is the conventional
-multi-line doc block (preferred over stacked `#` lines).
+`//` is integer division, never a comment. A module file declares its name and
+exports its public surface; everything else is private to the module. There
+are no `public`/`private` modifiers.
 
-## Imports and modules
+<!-- doctest:file shapes.gb -->
+```gb
+module shapes;
 
+func square(int n): int {
+    return n * n;
+}
+
+export const int SIDES = 4;
+
+export func area(int side): int {
+    return square(side);
+}
+```
+
+<!-- doctest:run -->
 ```gb
 import io;
-import datetime as dt;            # alias
-from crypt import passwordHash;   # selective
-from bytes import toHex as hex;   # selective + alias
+import shapes;
+import shapes as sh;
+from shapes import area as squareArea;
+
+io.println(shapes.area(3));
+io.println(sh.SIDES);
+io.println(squareArea(4));
 ```
 
-Imports go at the top of the file. Using a module as a selector base without
-importing it is a semantic error on both backends. Stdlib modules need no path;
-local modules resolve through the manifest's `paths` / `dependencies`.
+```text
+9
+4
+16
+```
 
-A module file declares its name and exports its public surface explicitly;
-everything else is private to the module:
+- Import every module you use, stdlib included. Using `json.parse` without
+  `import json;` is a compile error.
+- Stdlib modules need no path. Local modules resolve from the importing file's
+  directory and the manifest's `source` / `paths` / `dependencies`.
+- Never name a file after a stdlib module it imports: the local file wins.
+- `geblang -m app.main args` runs a module's exported
+  `main(list<string> args)`.
 
+Manual: [modules-packages](https://geblang.com/docs/modules-packages.html)
+
+## Variables, types and numbers
+
+Primitives: `int` (arbitrary precision), `decimal` (exact base 10), `float`
+(IEEE 754), `string` (UTF-8), `bool`, `bytes`, `null`, `any`. `?T` is
+nullable; `type Name = T;` declares an alias.
+
+<!-- doctest:run -->
 ```gb
-module app.users;
+import io;
 
-func normalizeId(string id): string { ... }      # private
-export func findUser(string id): ?User { ... }    # public
-export const int MAX_PAGE = 100;
-export class User { ... }
+let count = 3;                    # inferred int
+decimal price = 9.99;             # floating literals are decimal
+float ratio = 0.5f;               # f suffix for float
+?string nickname = null;
+const int LIMIT = 10;
+type UserId = string;
+UserId id = "u-1";
+
+io.println(10 ** 20 * 10);        # ints never overflow
+io.println(7 / 2);                # / always gives decimal
+io.println(7 // 2);               # integer (floor) division
+io.println((7 / 2) as int);       # cast truncates
+io.println(0.1 + 0.2);            # decimal arithmetic is exact
+io.println(0.1f + 0.2f == 0.3f);
+io.println(price * count);
+io.println(ratio * 2.0f);          # whole floats print without ".0"
+io.println(nickname ?? "anon");
+io.println("${id} ${LIMIT}");
 ```
 
-## Variables and primitive types
+```text
+1000000000000000000000
+3.5
+3
+3
+0.3
+false
+29.97
+1
+anon
+u-1 10
+```
 
+- Decimal and float never mix implicitly: `price * ratio` is an error; cast
+  one side with `as float` or `as decimal`. A `float` field rejects `0.0`;
+  write `0.0f`. Integer values convert to either.
+- Decimals print up to 10 places with trailing zeros dropped but keep one
+  (`1.0`, `12.5`). Floats print in Go's shortest form: `1.0f` prints `1` and
+  `1e8f` prints `1e+08`.
+  `d.format(n)` returns a string with exactly `n` places, rounding half away
+  from zero; `d.round(n)` and `d.truncate(n)` return decimals.
+- Casts: `as int`, `as string`, `as decimal`, `as float`, `as bool`. `as` is
+  CHECKED: a wrong runtime type throws. Test first with `instanceof`.
+- `typeof(x)` (parentheses required) returns the runtime type name.
+
+<!-- doctest:run -->
 ```gb
-let x = 1;              # inferred int
-int y = 2;             # explicit
-?string maybe = null;  # nullable
-const PI = 3.14;       # immutable; PI is decimal
+import io;
+
+decimal total = 1.245;
+io.println(total.format(2));
+io.println(total.round(1));
+io.println(total.truncate(2));
+io.println("${3.14159:.2f} ${42:04d}");
+io.println(typeof(1.5));
+io.println(typeof(1.5f));
+any v = "text";
+if (v instanceof string) {
+    io.println((v as string).upper());
+}
 ```
 
-Primitives: `int`, `float`, `decimal`, `string`, `bool`, `bytes`, `any`, `null`.
-Integers are arbitrary precision (no overflow). Strings are UTF-8.
+```text
+1.25
+1.2
+1.24
+3.14 0042
+decimal
+float
+TEXT
+```
 
-- `let x = 1.0;` infers **`decimal`**, not `float`. Use `1.0f` or `1.0 as float`
-  for IEEE `float`. `decimal` is the default because exact arithmetic (money) is
-  more common than fast binary math.
-- **`/` is true division** and produces `decimal` (or `float`), even when the
-  operands divide evenly. `int n = a / b;` is a compile error. Use `//` for the
-  integer (floor) quotient, or `(a / b) as int` to truncate.
-- Mixed `decimal`/`float` arithmetic does not coerce; `geblang check` reports it
-  when both operand types are known. Cast with `as float` (drops decimal
-  exactness) or `as decimal` (adopts the float's binary imprecision).
+Manual: [types](https://geblang.com/docs/types.html)
 
-Decimals print with up to 10 places, trailing zeros dropped and at least one
-kept (1.43.0): `12.5` prints `12.5`, `7 / 7` prints `1.0`, in `println`,
-interpolation, `as string`, `toString()` and JSON/YAML/CSV output.
-`d.toString(n)` and `d.format(n)` give exactly `n` places.
+## Strings
 
-`decimal.format(scale)` returns a string rounded to that many decimal places,
-with halfway values rounded away from zero: `(1.245).format(2)` is `"1.25"`
-and `(-1.245).format(2)` is `"-1.25"`. It does not mutate the decimal. Use
-`round(scale)` for a rounded decimal, or `truncate(scale).format(scale)` to
-render after cutting toward zero. A scale is digits after the decimal point:
-`(0.05).format(1)` is `"0.1"`, while `.format(2)` is `"0.05"`.
+Double quotes interpolate `${expr}` (with an optional format spec) and read
+escapes (`\n`, `\t`, `\e`, `\u{1F600}`). Single quotes are raw. `+` joins
+strings only: `"n=" + 5` is an error; interpolate or cast.
 
-Strings interpolate inside double quotes only:
-
+<!-- doctest:run -->
 ```gb
-io.println("hello ${name}");       # interpolated
-io.println('hello ${name}');       # raw (single quotes)
-io.println("${3.14159:.2f}");      # -> 3.14  (format spec)
-io.println("${42:04d}");           # -> 0042
+import io;
+
+let name = "geblang";
+io.println("hi ${name.upper(1)}");
+io.println('raw ${name}\n');
+io.println("a,b,,c".split(","));
+io.println("  pad ".trim() + "|" + "7".padStart(3, "0"));
+io.println("7".padStart(width: 3, pad: "0"));
+io.println("Hello World".snakeCase());
+io.println("x".repeat(3));
+io.println(name[0:3] + name[-4:]);
+io.println(name.contains("bla") && name.startsWith("geb"));
+io.println("42".isInt());
+io.println("42".toInt() + 1);
 ```
 
-`s.trim("/")`, `trimStart(chars)` and `trimEnd(chars)` strip the given
-characters instead of whitespace; `s.upper(n)` / `s.lower(n)` change the first
-`n` characters (the last `-n` when negative): `"geblang".upper(1)` is
-`"Geblang"`.
+```text
+hi Geblang
+raw ${name}\n
+["a", "b", "", "c"]
+pad|007
+007
+hello_world
+xxx
+geblang
+true
+true
+43
+```
 
-Numeric-check predicates test before converting: `s.isInt()`, `s.isDecimal()`,
-`s.isNumeric()` on strings; `f.isInt()` / `d.isInt()` on `float` / `decimal`
-(whole-number test).
+Built-in methods on strings, numbers, lists, dicts, sets and bytes accept
+named arguments by their documented parameter names. The full method list is
+in the text manual page.
 
-Validation predicates on strings (ASCII-only character classes; `false` for the
-empty string): `isDigits()`, `isAlpha()`, `isAlphanumeric()`, `isLower()`,
-`isUpper()`, `isAscii()`, `isHex()`, `isUuid()`, `isEmail()`, `isUrl()`
-(absolute, with scheme and host), `isUtf8()` (also on `bytes`).
-
-Layout and conversion helpers: strings `words()`, `snakeCase()`, `camelCase()`,
-`kebabCase()`, `slugify()`, `center(width[, pad])`, `wrap(width)` -> list of
-lines; `n.isBetween(lo, hi)` (inclusive) on all numbers; int `gcd`, `lcm`,
-`digits`, `isPowerOfTwo`, `bitCount`; float `isCloseTo(other, relTol, absTol)`
-(`x.isCloseTo(y, absTol: 1e-9)` keeps relTol's default); bytes `startsWith` / `endsWith` / `indexOf`; sets
-`isSubsetOf` / `isSupersetOf` / `isDisjointFrom` / `symmetricDifference`,
-`filter` / `map` / `any` / `all`; dicts `filter` / `any` / `all` with
-`(k, v) => bool`, `mapValues((v) => ...)`, `pick(keys)`, `omit(keys)`,
-`invert()` (throws on duplicate values).
+Manual: [text](https://geblang.com/docs/stdlib/text.html),
+[syntax-basics](https://geblang.com/docs/syntax-basics.html)
 
 ## Collections
 
+`list<T>` (`T[]` is an alias), `dict<K, V>` and `set<T>`. A brace literal with
+`key: value` pairs is a dict and without them a set; bare `{}` is an empty
+dict unless the target is typed `set<T>`. Dicts keep insertion order.
+
+<!-- doctest:run -->
 ```gb
-list<int>         xs = [1, 2, 3];     # int[] is an alias
-dict<string, int> d  = {"a": 1};
-set<int>          s  = {1, 2, 3};     # brace literal without ':' is a set
-```
+import io;
 
-- **List mutators work in place AND return the receiver** (chainable): `push`,
-  `pop`, `prepend`, `insert`, `removeAt`, `remove`, `reverse`, `sort`, `sortBy`,
-  `fill(value, count)`. `sorted()` / `reversed()` / `copy()` / `deepCopy()` are
-  the copy variants.
-- **Dicts iterate in insertion order**, including `.keys()`, `.values()`,
-  `.items()`, and `for (k, v in d)`. A bare `{}` is a dict; `set<int> s = {};`
-  (set-typed variable, parameter default or field) is an empty set.
-- `search` / `searchPattern` on lists, dicts, and strings return every matching
-  locator: `xs.search(value)` (equality), `xs.search(pred)` (predicate),
-  `s.searchPattern(regex)`.
-- Slicing is Python-style: `xs[1:3]`, `xs[:2]`, `s[-3:]`; negative indexes count
-  from the end.
-- Comprehensions: `[x * x for x in 1..5]`, `[x for x in xs if x > 0]`,
-  `{k: v * 2 for k, v in d}`. `(x * 2 for x in xs if x > 0)` is a lazy
-  `generator`: the first source is evaluated where it is written, the rest as
-  values are read.
-- Callback predicates (`filter`, `find`, `findLast`, `any`, `all`, `count`,
-  `partition`, `takeWhile`, `dropWhile`, `indexBy`, ...) must return `bool`; any
-  other result is a `TypeError`.
-- `instanceof list<T>` works at runtime (generics are reified).
+list<int> xs = [3, 1, 2];
+let ys = xs.sort();               # sorts in place and returns xs
+io.println(xs is ys);
+let zs = xs.sorted((a, b) => b - a);   # copy
+io.println("${xs} ${zs}");
+xs.push(4).push(5);               # mutators chain
+io.println(xs);
+io.println(xs.takeLast());         # pop() returns the list; takeLast() the element
+io.println(xs[1:3]);
+io.println(xs[-1]);
 
-## Ranges
-
-```gb
-for (i in 1..5)   { }     # inclusive: 1,2,3,4,5
-for (i in 0..<10) { }     # exclusive end
-range(1, 9, 2);           # builtin -> [1, 3, 5, 7, 9] (inclusive, eager)
-zrange(0, 5);             # exclusive, Python-style -> [0,1,2,3,4]; zrange(n) from 0
-let r = 1..5;
-r.length; r.first; r.last; r.contains(3); r.toList();
-```
-
-## Control flow
-
-```gb
-if (cond) { } else if (other) { } else { }
-for (x in xs) { }
-for (k, v in d) { }
-for (let int i = 0; i < n; i++) { }
-while (cond) { }                               # there is no do/while loop
-outer: for (i in 1..3) { continue outer; }     # labeled loops
-
-let grade = score >= 50 ? "pass" : "fail";     # ternary
-
-match (x) {
-    case int n if (n > 0) => handlePositive(n);  # type pattern + guard
-    case [first, second]  => handlePair(first, second);
-    case ["go", n]        => handleGo(n);        # literal elements pin positions
-    case string s         => handleString(s);
-    default               => handleOther();
+dict<string, int> ages = {"ada": 36, "alan": 41};
+ages["grace"] = 85;
+for (k, v in ages) {
+    io.println("${k}=${v}");
 }
+io.println(ages.get("bob") ?? 0);    # get returns null when absent
+io.println(ages.hasKey("ada"));
+
+set<string> tags = {};
+tags.add("a");
+tags.add("a");
+io.println(tags.length());
+io.println(typeof({}));
 ```
 
-`match` uses `=>`; guards are `if (cond)` after the pattern; patterns match by
-type, literal value, or list shape and bind names. As an expression each arm
-yields a value; an unmatched expression with no `default` throws `MatchError`.
-`geblang check` warns when a `match` over an enum omits a variant and has no
-`default`.
+```text
+true
+[1, 2, 3] [3, 2, 1]
+[1, 2, 3, 4, 5]
+5
+[2, 3]
+4
+ada=36
+alan=41
+grace=85
+0
+true
+1
+dict
+```
 
-`defer expr;` runs at function exit in LIFO order, like Go.
+- Mutators work in place and return the receiver: `push`, `pop`, `shift`,
+  `prepend`, `insert`, `removeAt`, `remove`, `reverse`, `sort`, `sortBy`,
+  `fill`, `clear`. To get the removed element use `takeLast()`,
+  `takeFirst()` or `takeAt(i)`. Copies: `sorted()`, `reversed()`, `copy()`
+  (shallow), `deepCopy()`.
+- Collections are shared by reference when passed or assigned (no PHP-style
+  copy-on-write).
+- An arrow passed straight to a list callback method may leave its parameter
+  types out; they come from the element type. Dict and set callbacks, and
+  arrows anywhere else, need typed parameters.
+- Callback predicates (`filter`, `find`, `any`, `all`, `count`, `partition`,
+  `takeWhile`, ...) must return `bool`; a truthy non-bool is a `TypeError`.
+
+<!-- doctest:run -->
+```gb
+import io;
+
+let words = ["pear", "fig", "apple"];
+io.println(words.map((w) => w.length()));
+io.println(words.filter((w) => w.length() > 3));
+io.println(words.sortBy((w) => w.length()));    # sorts words in place
+io.println(words.reduce((acc, w) => acc + w.length(), 0));
+io.println(words.reduce(initial: 0, combine: (acc, w) => acc + w.length()));
+io.println(words.groupBy((w) => w.length()));
+io.println([x * x for x in 1..5 if x % 2 == 1]);
+io.println({w: w.length() for w in words});
+
+dict<string, int> stock = {"fig": 0, "pear": 4};
+io.println(stock.filter((string k, int v) => v > 0));
+io.println(stock.mapValues((int v) => v * 10));
+```
+
+```text
+[4, 3, 5]
+["pear", "apple"]
+["fig", "pear", "apple"]
+12
+12
+{3: ["fig"], 4: ["pear"], 5: ["apple"]}
+[1, 9, 25]
+{"fig": 3, "pear": 4, "apple": 5}
+{"pear": 4}
+{"fig": 0, "pear": 40}
+```
+
+Manual: [collections](https://geblang.com/docs/stdlib/collections.html),
+[types](https://geblang.com/docs/types.html)
+
+## Control flow and match
+
+<!-- doctest:run -->
+```gb
+import io;
+
+for (i in 1..3) {                  # inclusive range
+    io.print(i);
+}
+for (i in 0..<3) {                 # exclusive end
+    io.print(i);
+}
+io.println("");
+for (let int i = 0; i < 2; i++) {
+    io.print(i);
+}
+io.println("");
+for (i in 3..1 by -1) {             # a descending literal needs a negative step
+    io.print(i);
+}
+io.println((3..1).toList());        # step defaults to 1, so this is empty
+let n = 0;
+while (true) {                     # no do/while: break out of a loop instead
+    n += 1;
+    if (n == 3) {
+        break;
+    }
+}
+io.println(n >= 3 ? "done" : "not yet");
+io.println(range(1, 9, 4));
+io.println(zrange(3));
+
+func describe(any x): string {
+    return match (x) {
+        case int i if (i > 0) => "positive ${i}";
+        case int i => "int ${i}";
+        case ["go", d] => "go ${d}";
+        case [a, b] => "pair ${a},${b}";
+        case string s => "string ${s}";
+        default => "other";
+    };
+}
+
+io.println([
+    describe(5),
+    describe(-1),
+    describe(["go", "north"]),
+    describe([1, 2]),
+    describe("x"),
+    describe(1.5),
+]);
+```
+
+```text
+123012
+01
+321[]
+done
+[1, 5, 9]
+[0, 1, 2]
+["positive 5", "int -1", "go north", "pair 1,2", "string x", "other"]
+```
+
+- `match` arms use `=>`; a guard is `if (cond)` after the pattern. Patterns
+  match a type (binding a name), a literal, a list shape or an enum variant.
+  A `match` expression with no matching arm and no `default` throws
+  `MatchError`.
+- There are no labelled loops; `break` and `continue` act on the innermost
+  loop.
+- `range(start, end, step?)` returns an eager inclusive list and counts down
+  when `start > end`; the literal `a..b` does not (write `by -1`).
+- `defer expr;` runs at function exit, last registered first.
+
+Manual: [control-flow](https://geblang.com/docs/control-flow.html)
 
 ## Null handling
 
+<!-- doctest:run -->
 ```gb
-?string name = lookup(id);
-if (name != null) { io.println(name.length()); }   # narrowed to string inside
-let display = name ?? "anonymous";                  # null coalesce
-let bio = user?.profile?.bio ?? "";                 # optional chaining
+import io;
+
+class Profile {
+    ?string bio = null;
+}
+
+class User {
+    ?Profile profile = null;
+}
+
+func lookup(string id): ?string {
+    return id == "1" ? "Ada" : null;
+}
+
+?string name = lookup("1");
+if (name != null) {
+    io.println(name.length());     # narrowed to string here
+}
+io.println(lookup("2") ?? "anonymous");
+let u = User();
+io.println(u.profile?.bio ?? "no bio");
 ```
+
+```text
+3
+anonymous
+no bio
+```
+
+Manual: [types](https://geblang.com/docs/types.html)
 
 ## Functions
 
+<!-- doctest:run -->
 ```gb
-func add(int a, int b): int { return a + b; }
-let inc = func(int n): int { return n + 1; };
-let twice = (int n) => n * 2;            # arrow function
-let total = (int a, int b) => { return a + b; };
-[1, 2, 3].map((x) => x * 10);            # x is typed int from the list
+import io;
 
-func greet(string name, string greeting = "Hello"): string { ... }
-greet("Ada", greeting: "Hi");            # named argument
-
-func sum(int start, int ...rest): int {  # variadic: rest is list<int>
-    return start + rest.reduce(func(int a, int b): int { return a + b; }, 0);
+func greet(string name, string greeting = "Hello"): string {
+    return "${greeting}, ${name}";
 }
-sum(1, 2, 3);
-sum(...[1, 2, 3]);                       # list spread
-greet(...{"name": "Ada"});               # dict spread -> named args (extra keys dropped)
+
+func sum(int first, int ... rest): int {
+    return rest.reduce((acc, n) => acc + n, first);
+}
+
+func add(int a, int b): int {
+    return a + b;
+}
+
+func add(string a, string b): string {    # overloads resolve by arity and type
+    return a + b;
+}
+
+io.println(greet("Ada"));
+io.println(greet("Ada", greeting: "Hi"));
+io.println(greet(...{"name": "Alan"}));    # dict spread to named arguments
+io.println(sum(1, 2, 3));
+io.println(sum(...[4, 5]));
+io.println(add("a", "b"));
+
+let add10 = add(_, 10);                    # partial application
+io.println(add10(5));
+io.println(5 |> add(1));                   # pipe: add(5, 1)
+
+let twice = (int n) => n * 2;
+let block = (int a, int b) => {
+    let s = a + b;
+    return s * 2;
+};
+io.println(twice(4) + block(1, 2));
+
+list<callable> counters = [];
+for (i in 1..3) {
+    counters.push(func(): int { return i; });   # the loop variable is one shared binding
+}
+io.println(counters.map((f) => f()));
+list<callable> fixed = [];
+for (i in 1..3) {
+    let n = i;
+    fixed.push(func(): int { return n; });
+}
+io.println(fixed.map((f) => f()));
 ```
 
-- Defaults, named args, variadics, and spread combine and work in every dispatch
-  context: functions, lambdas, methods, static methods, constructors, native
-  builtins, module functions, callable objects.
-- Built-in methods (string/number/list/dict/set/bytes/range) and native class
-  methods take named args by their documented parameter names
-  (`s.padStart(width: 5, pad: "0")`, `xs.reduce(combine: f, initial: 0)`,
-  `xs.sortBy(key: f)`, `xs.map(transform: f)`). Naming a later parameter fills
-  a skipped optional one with its documented default.
-- **Partial application**: a call with one or more `_` placeholders returns a new
-  callable with those positions open: `add(_, 10)`, `wrap(_, "-", _)`,
-  `open(mode: _)`. Non-hole arguments are captured once at creation. (Compiled
-  builds reject partials over multiple same-arity overloads - use a typed
-  wrapper there.)
-- Overloading resolves by argument count and type at the call site.
-- Closures capture by reference; captured variables can be reassigned through the
-  closure. A `for` loop variable is a single shared binding, so a closure that
-  captures it directly (e.g. spawning tasks in a loop and reading the loop variable
-  inside them) sees the final value; bind a fresh `let n = i;` per iteration first.
-- Pipe: `x |> f(y)` calls `f(x, y)`; chains read left to right.
-- Arrow functions (1.43.0): `(params) => expr`, `(params) => { ... }`,
-  `() => value`, `async (int n) => ...`. A parameter may omit its type only when
-  the arrow is passed straight to a callback method of a list with a known
-  element type (`map`, `filter`, `sortBy`, `reduce`, ...); elsewhere an untyped
-  parameter is an error. No defaults or variadics; the return value is
-  unchecked.
+```text
+Hello, Ada
+Hi, Ada
+Hello, Alan
+6
+9
+ab
+15
+6
+14
+[3, 3, 3]
+[1, 2, 3]
+```
+
+- Defaults, named arguments, variadics, spread and `_` partials work in every
+  call context: functions, closures, methods, static methods, constructors,
+  native module functions and built-in methods.
+- Closures capture variables by reference.
+- Arrow functions take no defaults or variadics. Use `func(...)` literals for
+  those.
+
+Manual: [functions-callables](https://geblang.com/docs/functions-callables.html)
 
 ## Generics
 
+<!-- doctest:run -->
 ```gb
-func head<T>(list<T> xs): T { return xs[0]; }
+import io;
+import reflect;
+
+interface Scored {
+    func score(): int;
+}
+
+class Player implements Scored {
+    string name;
+    int points;
+    func Player(string name, int points) {
+        this.name = name;
+        this.points = points;
+    }
+    func score(): int {
+        return this.points;
+    }
+}
 
 class Box<T> {
     T item;
-    func Box(T v) { this.item = v; }
-    func get(): T { return this.item; }
+    func Box(T item) {
+        this.item = item;
+    }
+    func get(): T {
+        return this.item;
+    }
 }
 
-func topBy<T implements Scored>(list<T> items): T { ... }
-```
-
-- Reified: `instanceof T`, `instanceof Box<string>`, `reflect.typeBindings(x)`,
-  and element-type enforcement on typed collections all work at runtime.
-- Explicit constructor type arguments are enforced: `Box<string>(42)` throws.
-  Method parameters typed with a class type parameter are checked against the
-  instance's bindings: `put(42)` on a `Box<string>` throws.
-- Constraints accept interface, class, and primitive leaves combined with `|`
-  and `&`: `<T implements string|int>`; the bare form drops the keyword
-  (`<T string|int>`). A class leaf is satisfied by the class or any subclass.
-- Typed-collection writes are covariant-safe: a `list<Dog>` received as
-  `list<Animal>` rejects a `Cat` write against its real element tag.
-
-## Generators
-
-```gb
-func counter(): generator<int> {
-    yield 1;
-    yield 2;
+func best<T implements Scored>(list<T> items): T {
+    return items.sortBy((T i) => -i.score())[0];
 }
-for (n in counter()) { io.println(n); }
+
+func head<T>(list<T> xs): T {
+    return xs[0];
+}
+
+let b = Box<string>("x");
+io.println(b.get());
+io.println(b instanceof Box<string>);
+io.println(reflect.typeBindings(b));
+io.println(head([7, 8]));
+io.println(best([Player("a", 3), Player("b", 9)]).name);
+any raw = 42;
+try {
+    Box<string>(raw);
+} catch (TypeError e) {
+    io.println("TypeError");
+}
 ```
 
-Return type is `generator<T>`, and every yielded value is checked against `T`
-(an `int` yield widens for `generator<decimal>` / `generator<float>`). A bare
-`return;` ends a generator early; returning a value is an error. Use
-`iterable<T>` for parameters accepting anything `for-in` accepts (generators,
-lists, sets, ranges, dicts, strings, classes with `__iter` or
-`__next`/`__done`). Manual stepping: `next()` advances
-(returns `null` once exhausted), `done()` peeks for exhaustion, `close()` ends
-early; these compose with `for-in`. An error thrown inside a generator keeps its
-class in the consuming loop's `catch`.
-
-## Async (true parallelism)
-
-```gb
-import async;
-
-let t1 = async.run(func(): int { return work(1); });
-let t2 = async.run(func(): int { return work(2); });
-io.println(await async.all([t1, t2]));   # [1, 4]; parallel on real cores
-
-import async.channel as ch;
-let c = ch.Channel<int>(8);
-c.send(1);
-io.println(c.recv());                    # channels also iterate: for (x in c)
+```text
+x
+true
+{"T": "string"}
+7
+b
+TypeError
 ```
 
-Tasks are goroutines: CPU-bound fan-out scales across cores (no GIL, no event
-loop). `async.await`, `async.all`, `async.race`, `async.timeout(task, ms)`,
-`async.cancel` compose tasks; channels and `select` coordinate them.
-`async.sleep(ms)` returns a Task: `await` it to pause. For
-higher-level orchestration, `import async.tasks as task` adds `map`/`forEach`
-(bounded parallel over a collection), `retry` (backoff), `settle` (await-all,
-no fail-fast), `any` (first success), and `parallel` (run a list/dict of
-callables), all built on the async core.
+Generics are reified: type arguments are checked at run time, and inside
+generic code `T` can be used wherever a class reference is accepted
+(`json.parseAs(text, T)`, `T(...)`). Constraints combine interface, class and
+primitive leaves with `|` and `&`: `<T implements string|int>`.
 
-Never mutate a plain `dict` / `list` / object from several tasks at once (a
-race can crash the process); share mutable state through `store.Store`. A
-value frozen with `freeze.deep` can never change, so tasks and server requests
-may read it concurrently, and `store.Store` hands it out without copying
-(1.37.5+): build a large read-only structure once, freeze it, and share it.
+Manual: [types](https://geblang.com/docs/types.html)
 
 ## Classes
 
+<!-- doctest:run -->
 ```gb
+import io;
+
 class Counter {
     int value;
+    list<string> log = [];
     static int created = 0;
-    const string KIND = "counter";
+    static const string KIND = "counter";
 
     func Counter(int start = 0) {
         this.value = start;
         Counter.created += 1;
     }
-    func bump(): int { this.value += 1; return this.value; }
-    static func total(): int { return Counter.created; }
+
+    func bump(): int {
+        this.value++;
+        return this.value;
+    }
+
+    static func total(): int {
+        return Counter.created;
+    }
 }
 
-class TaskCounter extends Counter {
+class LabelledCounter extends Counter {
     string label;
-    func TaskCounter(string label) {
-        parent(0);                  # parent CONSTRUCTOR
+
+    func LabelledCounter(string label) {
+        parent(10);                       # parent constructor
         this.label = label;
     }
-    func bump(): int { return parent.bump() + 100; }   # parent METHOD
+
+    func bump(): int {
+        return parent.bump() + 100;       # parent method
+    }
+
+    func ~LabelledCounter() {             # destructor
+        io.println("bye ${this.label}");
+    }
 }
+
+let c = Counter();
+c.bump();
+let l = LabelledCounter("L");
+io.println([c.value, l.bump(), Counter.total(), Counter.KIND]);
+io.println(l instanceof Counter);
 ```
 
-- `parent(args)` calls the parent constructor; `parent.method(args)` calls a
-  parent method. `super` is not a keyword.
-- `@abstract` on a class blocks instantiation; on a method forces an override.
-- `@immutable` on a class makes fields set-once (construction only).
-- No `public`/`private`/`protected`; module `export` is the visibility boundary.
+```text
+[1, 111, 2, "counter"]
+true
+bye L
+```
+
+- Instances have only their declared fields: assigning an undeclared field is
+  an error. Field defaults (`list<string> log = [];`) are fresh per instance.
+- `@abstract` on a class blocks instantiation; on a method it forces
+  subclasses to override. `@immutable` makes fields set-once in the
+  constructor.
+- `func __clone(): void` adjusts a copy made by `clone.deep` / `deepCopy()`.
+
+Manual: [classes-interfaces](https://geblang.com/docs/classes-interfaces.html)
 
 ## Operator overloading (dunders)
 
+<!-- doctest:run -->
 ```gb
+import io;
+
 class Money {
     int cents;
-    func Money(int c) { this.cents = c; }
-    func __add(Money o): Money { return Money(this.cents + o.cents); }
-    func __lt(Money o): bool { return this.cents < o.cents; }
-    func __eq(Money o): bool { return this.cents == o.cents; }
-    func __string(): string { return "$${this.cents / 100}"; }
+    func Money(int cents) {
+        this.cents = cents;
+    }
+    func __add(Money o): Money {
+        return Money(this.cents + o.cents);
+    }
+    func __lt(Money o): bool {
+        return this.cents < o.cents;
+    }
+    func __eq(Money o): bool {
+        return this.cents == o.cents;
+    }
+    func __string(): string {
+        return "GBP ${this.cents // 100}.${(this.cents % 100).toString().padStart(2, "0")}";
+    }
 }
+
+let a = Money(150) + Money(275);
+io.println(a);
+io.println("${a > Money(100)} ${a == Money(425)}");
+io.println(a as string);
+```
+
+```text
+GBP 4.25
+true true
+GBP 4.25
 ```
 
 Dunders: arithmetic `__add __sub __mul __div __intdiv __mod __pow`; ordering
-`__lt __lte __gt __gte` (defining ONE ordering dunder derives the other three
-operators); `__eq`; bitwise `__bitand __bitor __bitxor __lshift __rshift`;
-prefix `__not __neg __bitnot`; plus `__index`, `__contains` (for `in`),
-`__iter`/`__next`/`__done`, `__call`/`__invoke` (callable objects), and cast
-dunders `__string __int __float __bool __decimal __bytes` (these drive `as TYPE`,
-`println`, and interpolation - the string-cast hook is `__string`, NOT
-`toString`).
+`__lt __lte __gt __gte` (one derives the other three); `__eq`; bitwise
+`__bitand __bitor __bitxor __lshift __rshift`; prefix `__not __neg __bitnot`;
+`__index`, `__contains` (`in`), `__iter` or `__next`/`__done` (`for-in`),
+`__call`/`__invoke` (callable objects), `__clone`; casts `__string __int
+__float __bool __decimal __bytes` (driving `as T`, printing and
+interpolation). The string hook is `__string`, not `toString`.
+
+Manual: [classes-interfaces](https://geblang.com/docs/classes-interfaces.html)
 
 ## Interfaces and enums
 
+<!-- doctest:run -->
 ```gb
+import io;
+
 interface Notifier {
-    func send(string msg): void;
-    func sendAll(list<string> ms): void {     # default body allowed
-        for (m in ms) { this.send(m); }
+    func send(string msg): string;
+    func sendAll(list<string> msgs): list<string> {    # default method
+        return msgs.map((m) => this.send(m));
     }
 }
 
-enum Color { Red, Green, Blue }
-enum Shape { Circle(decimal), Rect(decimal, decimal) }   # tagged variants
-
-enum Planet {
-    Earth, Mars;
-    func greeting(): string {                 # enums can declare methods
-        return match (this) { case Planet.Earth => "hi"; default => "bonjour"; };
+class Console implements Notifier {
+    func send(string msg): string {
+        return "> ${msg}";
     }
 }
+
+enum Color {
+    Red,
+    Green,
+    Blue
+}
+
+enum Status: string {
+    Active = "active",
+    Closed = "closed"
+}
+
+enum Shape {
+    Circle(decimal),
+    Rect(decimal, decimal)
+}
+
+func area(Shape s): decimal {
+    return match (s) {
+        case Shape.Circle(decimal r) => 3.14 * r * r;
+        case Shape.Rect(decimal w, decimal h) => w * h;
+    };
+}
+
+io.println(Console().sendAll(["a", "b"]));
+io.println(Color.values());
+io.println(Color.fromName("Green"));
+io.println(Status.Active.value);
+io.println(Status.from("closed"));
+io.println(area(Shape.Rect(2.0, 3.5)));
 ```
 
-- `EnumName.values()` lists the simple (nullary) variants in declaration order;
-  `EnumName.fromName(s)` resolves a variant by exact name or returns `null`.
-  Tagged variants are excluded from both.
-- Enums may `implements` an interface; conformance is checked and interface
-  defaults apply. Enums stay immutable.
-
-```gb
-let area = match (shape) {
-    case Shape.Circle(decimal r)          => 3.14 * r * r;
-    case Shape.Rect(decimal w, decimal h) => w * h;
-};
+```text
+["> a", "> b"]
+[Color.Red, Color.Green, Color.Blue]
+Color.Green
+active
+Status.Closed
+7.0
 ```
+
+Enums can declare methods and implement interfaces. `geblang check` warns when
+a `match` over an enum misses a variant and has no `default`.
+
+Manual: [classes-interfaces](https://geblang.com/docs/classes-interfaces.html)
 
 ## Errors
 
+<!-- doctest:run -->
 ```gb
-try {
-    risky();
-} catch (ValueError e) {
-    io.println("${e.class}: ${e.message}");
-} finally {
-    cleanup();
+import io;
+import json;
+
+class InsufficientFunds extends ValueError {
+    int shortBy;
+    func InsufficientFunds(int shortBy) {
+        parent("short by ${shortBy}");
+        this.shortBy = shortBy;
+    }
 }
 
-class MyError extends ValueError { func MyError(string m) { parent(m); } }
-throw MyError("boom");
+func withdraw(int balance, int amount): int {
+    if (amount > balance) {
+        throw InsufficientFunds(amount - balance);
+    }
+    return balance - amount;
+}
+
+try {
+    withdraw(10, 25);
+} catch (InsufficientFunds e) {
+    io.println("${e.class}: ${e.message} (${e.shortBy})");
+} finally {
+    io.println("checked");
+}
+
+try {
+    json.parse('{"a": ');
+} catch (ParseError e) {
+    io.println("bad JSON at line ${e.line}");
+}
 ```
 
-Catches dispatch by class hierarchy (subclasses match a parent catch); a catch
-clause requires a type, and `Error` is the base. Built-in classes: `Error`,
-`RuntimeError`, `ValueError`, `TypeError`, `IOError`, `NetworkError`,
-`DatabaseError`, `NotFoundError`, `TimeoutError`, `TlsError`, `PermissionError`,
-`AssertionError` (`TimeoutError`/`TlsError` are `IOError` subclasses;
-`PermissionError` guards capability-gated ops). Helpers: `errors.wrap(inner,
-msg)`, `errors.is(e, cls)`, `errors.stackTrace(e)`, `errors.frames(e)`. Uncaught
-errors render identically on both backends (classed header + stack trace).
+```text
+InsufficientFunds: short by 15 (15)
+checked
+bad JSON at line 1
+```
 
-The `option`/`result` types model presence/failure without exceptions:
-`none()`, `some(v)`, `ok(v)`, `err(e)`, `ofNullable(x)`, `.unwrapOr(default)`,
-`.orNull()` keep their declared type on the absent/error path.
+- A catch clause needs a type; it matches that class and its subclasses.
+- The built-in classes are `Error`, `RuntimeError`, `ValueError`,
+  `TypeError`, `IOError`, `ParseError`, `MatchError`, `ImmutableError`,
+  `PermissionError`, `AssertionError`, `TimeoutError`, `TlsError`,
+  `CancelledError`, `MissingFieldError` and `FatalError` (`Error` is the
+  base; `TimeoutError` and `TlsError` extend `IOError`, `ParseError` and
+  `CancelledError` extend `RuntimeError`, and `MissingFieldError` extends
+  `ValueError`). `ParseError` carries `line`, `column` and `offset`.
+  `FatalError`, raised for example when the call depth is exceeded, is not an
+  `Error` and cannot be caught.
+- Network failures raise `IOError`; database failures raise `RuntimeError`.
+  Declare your own subclasses for finer catches.
+- `errors.wrap(inner, msg)`, `errors.is(e, "ClassName")` (walks the wrap
+  chain), `errors.stackTrace(e)`.
+- The `option` and `result` modules model absence and failure without
+  exceptions (`option.some(v)`, `option.none()`, `result.ok(v)`,
+  `result.err(e)`, `.unwrapOr(default)`).
+
+Manual: [errors](https://geblang.com/docs/errors.html)
+
+## Generators
+
+<!-- doctest:run -->
+```gb
+import io;
+
+func countdown(int from): generator<int> {
+    for (n in from..1 by -1) {
+        yield n;
+    }
+}
+
+for (n in countdown(3)) {
+    io.print(n);
+}
+io.println("");
+let g = countdown(2);
+io.println([g.next(), g.done(), g.next(), g.next()]);
+let lazy = (x * 10 for x in [1, 2, 3] if x > 1);
+for (v in lazy) {
+    io.print("${v} ");
+}
+io.println("");
+```
+
+```text
+321
+[2, false, 1, null]
+20 30 
+```
+
+Every yielded value is checked against `T`. `return;` ends a generator early.
+`iterable<T>` accepts anything `for-in` accepts.
+
+Manual: [async-generators](https://geblang.com/docs/async-generators.html)
+
+## Async and concurrency
+
+Tasks run on real threads (goroutines): CPU-bound work scales across cores,
+with no event loop and no global lock.
+
+<!-- doctest:run -->
+```gb
+import io;
+import async;
+import async.channel as ch;
+
+func square(int n): int {
+    return n * n;
+}
+
+async func slowDouble(int n): int {
+    await async.sleep(5);
+    return n * 2;
+}
+
+let t1 = async.run(func(): int { return square(3); });
+let t2 = slowDouble(4);                  # an async func starts at once
+io.println(await async.all([t1, t2]));
+
+let c = ch.Channel<int>(4);
+let producer = async.run(func(): void {
+    for (i in 1..3) {
+        c.send(i);
+    }
+    c.close();                           # ends the consumer's loop
+});
+let got = [];
+for (v in c) {
+    got.push(v);
+}
+await producer;
+io.println(got);
+```
+
+```text
+[9, 8]
+[1, 2, 3]
+```
+
+- `async.sleep(ms)` returns a Task: write `await async.sleep(ms);`.
+- `async.all`, `async.race`, `async.timeout(task, ms)` (throws
+  `TimeoutError`), `async.cancel`; `async.tasks` adds `map` (bounded
+  parallelism), `retry`, `settle`, `any` and `parallel`.
+- Never mutate a plain list, dict or object from several tasks: a race can
+  crash the process. Share state through `store.Store`, pass messages over
+  channels, or give each task its own data. A `freeze.deep` value is safe to
+  read from any task.
+- Give every channel one owner that closes it, and await the tasks you start
+  so their errors surface.
+
+Manual: [async-generators](https://geblang.com/docs/async-generators.html),
+[async](https://geblang.com/docs/stdlib/async.html)
 
 ## Context managers and decorators
 
+<!-- doctest:run -->
 ```gb
-with (f = io.open("data.txt")) { io.println(f.readAll()); }   # f does not escape
+import io;
+import file;
+
+io.writeText("notes.txt", "one\ntwo");
+with (f = file.open("notes.txt", "r")) {     # closed when the block ends
+    io.println(f.readAll().split("\n"));
+}
 
 @memoize
-func fib(int n): int { ... }                  # built-in caching decorator
-
-func logged(func f): func {                    # custom wrapping decorator
-    return func(int x): int { io.println("call ${x}"); return f(x); };
+func fib(int n): int {
+    return n < 2 ? n : fib(n - 1) + fib(n - 2);
 }
+
+func logged(callable f): callable {
+    return func(int x): int {
+        io.println("call ${x}");
+        return f(x);
+    };
+}
+
 @logged
-func double(int x): int { return x * 2; }
+func double(int x): int {
+    return x * 2;
+}
+
+io.println(fib(60));
+io.println(double(4));
 ```
 
-A decorator that resolves to a function is a callable wrapper; otherwise it is
-inspectable metadata (`reflect.decorators(target)`).
-
-Decorator arguments (1.44.0) are literals (including lists and dicts of
-literals), class / interface / enum references (bare, qualified or
-from-imported), or function literals and arrows:
-
-```gb
-@Route(schema: User, kinds: [Notifier, Color], retry: (int n) => n * 1000)
-func handle(): void {}
+```text
+["one", "two"]
+1548008755920
+call 4
+8
 ```
 
-They resolve in the declaring module. `reflect.decorators` returns the type
-value or callable (call it with `(d["namedArgs"]["retry"] as callable)(3)`), and
-a wrapping decorator receives them as ordinary arguments. Type and function
-arguments are allowed only on module-level declarations and their members, and
-not inside a set literal; a bare name that is not a type (such as a constant) is
-an error when the decorator is read.
+A decorator whose name resolves to a function wraps the target. Any other
+decorator is metadata that `reflect.decorators(target)` reads. Decorator
+arguments may be literals, lists and dicts of literals, class / interface /
+enum references, or function literals.
+
+Manual: [functions-callables](https://geblang.com/docs/functions-callables.html),
+[reflection](https://geblang.com/docs/reflection.html)
 
 ## Reflection
 
+<!-- doctest:run -->
 ```gb
+import io;
 import reflect;
 
-reflect.typeOf(value);              # "int", "list", a class name, ...
-reflect.class("module.ClassName");  # resolve a class by name
-reflect.classes();                  # every loaded class
-reflect.fields(cls);                # field metadata (each entry has a `doc` key)
-reflect.methods(cls);               # method names (declared case)
-reflect.parameters(fn);             # parameter metadata dicts
-reflect.decorators(target);         # [{name, args, namedArgs}]
-reflect.hasDecorator(target, "Get");
-reflect.typeBindings(value);        # {"T": "int"} for reified generics
-reflect.function("math.sqrt");      # resolve a function (native too)
-reflect.parent(cls);                # walk the chain
-reflect.interfaces(cls);            # DIRECT implements clause only
+class Route {
+    string path;
+    func Route(string path) {
+        this.path = path;
+    }
+}
+
+class Users {
+    int count = 0;
+
+    @Route("/users")
+    func list(): list<string> {
+        return [];
+    }
+}
+
+func helper(int n): int {
+    return n;
+}
+
+io.println(reflect.typeOf(Users()));
+io.println(reflect.fields(Users).map((dict<string, any> f) => f["name"]));
+io.println(reflect.methods(Users));
+let m = reflect.method(Users, "list");
+io.println(reflect.decorators(m)[0]["args"]);
+io.println(reflect.hasDecorator(m, "Route"));
+io.println(reflect.functionName(helper));
+io.println(reflect.parameters(helper).map((dict<string, any> p) => p["name"]));
 ```
 
-`typeof(x)` (parens required), `dir(value)`, and `dump(value)` are ambient
-introspection builtins.
+```text
+Users
+["count"]
+["list"]
+["/users"]
+true
+helper
+["n"]
+```
 
-## Idioms and anti-idioms
+Other entry points: `reflect.classes()` (every loaded class),
+`reflect.class("module.Name")`, `reflect.parent(cls)`,
+`reflect.interfaces(cls)` (the direct `implements` clause only),
+`reflect.enumCases(enum)`, `reflect.typeParameters(cls)`,
+`reflect.location(target)`. `dir(value)` lists members and `dump(value)`
+prints a value's structure.
 
-- Access after a checked cast: `(value as Foo).method()`; test first with
-  `instanceof`.
-- Stringify by interpolation (`"${n}"`), `n.toString()`, or `(n as string)` -
-  concatenation does not coerce.
-- Accumulate with `xs.push(item);` (in place). Hot-loop strings: `strbuilder` or
-  `+=` on a local; avoid rebuilding via `s = s + x` on a field.
-- Do NOT use `//` for comments, `super` for parent calls, or reassign a list
-  mutator result expecting a copy.
-- Do NOT name a source file the same as a stdlib module you import.
-
-## Pitfalls, in priority order
-
-1. `//` is integer division, not a comment.
-2. `/` yields `decimal`; `int n = a / b` is a compile error - use `//`.
-   Decimals print short (`12.5`, `1.0`); use `toString(n)` for fixed places.
-3. List mutators are in-place and return the receiver; `sorted()` copies.
-4. `as` is a checked cast, not a test; use `instanceof` to test.
-5. Floating literals are `decimal`; suffix `f` or cast for IEEE `float`.
-6. Mixed numeric arithmetic does not coerce; cast explicitly.
-7. String interpolation needs double quotes; single quotes are raw.
-8. `typeof` needs parentheses; dict iteration is insertion order.
-9. Do not shadow stdlib module filenames in your source files.
-10. `reflect.interfaces(cls)` is the direct clause only; walk `reflect.parent`.
+Manual: [reflection](https://geblang.com/docs/reflection.html)
