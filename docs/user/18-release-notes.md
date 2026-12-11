@@ -4,6 +4,21 @@
 
 ### Changed
 
+- Functions, closures that capture local variables, and bound methods passed
+  to list, set, dict and string methods such as `map`, `filter`, `reduce`,
+  `sortBy` and `search` run faster on the VM: a capturing closure about six
+  times faster, a bound method about twice as fast.
+- Calls to built-in methods on strings, lists, dicts and other primitive
+  values, such as `list.push`, are faster on the VM.
+- Constructing objects is faster on the VM: subclasses that call `parent(...)`
+  construct about 14% faster, and a list, dict or set field default the
+  constructor replaces from its parameters before anything else runs is no
+  longer copied first.
+- Malformed input to `parse` or `parseAs` in `json`, `yaml`, `toml` or
+  `xml`, to `csv.parse` or `csv.parseDict`, to `dataframe.fromJson`, or to a
+  request or response `json()` throws `ParseError` with `line`, `column` and `offset`.
+  `ParseError` now extends `RuntimeError`, so `catch (RuntimeError e)` still
+  catches these failures.
 - `llm.openai`: `chat` against `https://api.openai.com` uses the Responses
   API, the only way current OpenAI models accept tools. Requests are stateless
   (`store: false`). A custom `endpoint` keeps Chat Completions; the `api`
@@ -109,6 +124,24 @@
 
 ### Fixed
 
+- `llm` AWS credentials treat an empty `accessKey`, `secretKey` or
+  `sessionToken` option as not set, so resolution goes on to the environment,
+  shared files and instance roles instead of signing with empty keys.
+- On API version `2026-10-21`, Anthropic and Vertex AI clients also throw
+  before sending when `extra` sets `temperature`, `top_p` or `top_k`; the
+  API answered those with HTTP 400.
+- `llm.anthropic` `models()` reads every page of the listing; it returned
+  only the first 20 models. Entries now include `createdAt`.
+- `llm` no longer throws away a reply that stops partway through a tool call.
+  The reply keeps its text, usage and blocks; the call's `arguments` is `{}`
+  and `invalidArguments` holds the raw text. A conversation answers such a
+  call with an error result instead of running the tool.
+- On the VM, an error raised by a native class method kept its class but
+  lost fields such as `line` or `fields`.
+- A function or lambda passed to a list method such as `map`, `filter` or
+  `sortBy` ran several times slower than it should in any module that
+  declares a class with methods. It now takes the same fast path as in a
+  module without classes.
 - `llm.bedrock` signs model ids containing `:` (such as
   `meta.llama3-70b-instruct-v1:0`) and ARNs correctly; AWS rejected their
   signatures.

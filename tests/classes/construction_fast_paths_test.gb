@@ -1,0 +1,191 @@
+/**
+ * @title Construction shortcuts keep their semantics (1.51.0)
+ * @summary Field defaults the constructor overwrites first, parent constructor calls, and inherited generic bindings behave as before across subclasses, modules, overloads, named arguments and failed constructions.
+ */
+import test;
+import construction_fast_paths_donor as donor;
+
+class Item {
+    int id;
+    list<string> tags = [];
+    dict<string, int> counts = {};
+    string name = "unnamed";
+
+    func Item(int id, list<string> tags) {
+        this.id = id;
+        this.tags = tags;
+        this.counts[tags[0]] = id;
+    }
+}
+
+class Checked {
+    list<int> values = [9];
+    int size = 0;
+
+    func Checked(list<int> values) {
+        this.values = values;
+        this.size = values.length();
+    }
+}
+
+class Shape {
+    string name;
+    int sides = 0;
+    list<string> log = [];
+
+    func Shape(string name) {
+        this.log.push("shape ${this.sides}");
+        this.name = name;
+    }
+}
+
+class Square extends Shape {
+    float size;
+
+    func Square(float size) {
+        parent("square");
+        this.sides = 4;
+        this.size = size;
+    }
+}
+
+class Tile extends Square {
+    func Tile() {
+        parent(2);
+    }
+}
+
+class Scaled {
+    float factor;
+
+    func Scaled(float factor) {
+        this.factor = factor;
+    }
+
+    func Scaled(string text) {
+        this.factor = text.toFloat();
+    }
+}
+
+class Doubled extends Scaled {
+    func Doubled(string text) {
+        parent(text);
+        this.factor = this.factor * 2;
+    }
+}
+
+class Labeled {
+    string label;
+    int weight;
+
+    func Labeled(string label, int weight = 1) {
+        this.label = label;
+        this.weight = weight;
+    }
+}
+
+class Heavy extends Labeled {
+    func Heavy(string label) {
+        parent(weight: 10, label: label);
+    }
+}
+
+class Box<T> {
+    list<T> items = [];
+
+    func Box(list<T> items) {
+        this.items = items;
+    }
+}
+
+class IntBox extends Box<int> {
+    func IntBox() {
+        parent([1, 2]);
+    }
+}
+
+class Local extends donor.Remote {
+    func Local() {
+        parent("local");
+        this.seen.push("local");
+    }
+}
+
+class ConstructionFastPathsTest extends test.Test {
+    @test
+    func overwrittenDefaultsHoldTheConstructorsValues(): void {
+        let first = Item(1, ["a"]);
+        let second = Item(2, ["b"]);
+
+        first.tags.push("x");
+
+        this.assertEquals(["a", "x"], first.tags);
+        this.assertEquals(["b"], second.tags);
+        this.assertEquals({"a": 1}, first.counts);
+        this.assertEquals({"b": 2}, second.counts);
+        this.assertEquals("unnamed", second.name);
+    }
+
+    @test
+    func aWrongTypedAssignmentStillFails(): void {
+        list<any> mixed = ["no"];
+        string caught = "";
+
+        try {
+            Checked(mixed);
+        } catch (TypeError e) {
+            caught = e.message;
+        }
+        let ok = Checked([1, 2]);
+
+        this.assertTrue(caught.length() > 0);
+        this.assertEquals([1, 2], ok.values);
+        this.assertEquals(2, ok.size);
+    }
+
+    @test
+    func parentConstructorsRunInOrderAtEveryLevel(): void {
+        let square = Square(3);
+        let tile = Tile();
+
+        this.assertEquals(["shape 0"], square.log);
+        this.assertEquals(4, square.sides);
+        this.assertEquals(3.0f, square.size);
+        this.assertEquals("square", tile.name);
+        this.assertEquals(2.0f, tile.size);
+        this.assertEquals(["shape 0"], tile.log);
+    }
+
+    @test
+    func overloadedAndNamedParentCallsBind(): void {
+        let doubled = Doubled("1.5");
+        let heavy = Heavy("crate");
+
+        this.assertEquals(3.0f, doubled.factor);
+        this.assertEquals("crate", heavy.label);
+        this.assertEquals(10, heavy.weight);
+    }
+
+    @test
+    func genericParentsKeepTheirBindings(): void {
+        let box = IntBox();
+        string caught = "";
+
+        try {
+            box.items.push("three");
+        } catch (TypeError e) {
+            caught = e.message;
+        }
+
+        this.assertEquals([1, 2], box.items);
+        this.assertTrue(caught.length() > 0);
+    }
+
+    @test
+    func aParentFromAnotherModuleRunsFirst(): void {
+        let local = Local();
+
+        this.assertEquals("local", local.label);
+        this.assertEquals(["remote", "local"], local.seen);
+    }
+}

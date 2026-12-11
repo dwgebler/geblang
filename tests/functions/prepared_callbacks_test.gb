@@ -1,0 +1,172 @@
+/**
+ * @title Callbacks to collection methods (1.51.0)
+ * @summary Functions, closures that capture locals and bound methods passed to list, set, dict and string methods give the same results, errors and stack traces as before: per-call checks still apply, method patches take effect mid-loop, and callbacks with defaults, decorators, async or from another module keep working.
+ */
+import test;
+import prepared_callbacks_donor as donor;
+
+class Counter {
+    int n = 0;
+
+    func bump(int x): int {
+        this.n += x;
+        return this.n;
+    }
+
+    func failAt(int x): int {
+        if (x == 2) {
+            throw ValueError("failed at ${x}");
+        }
+        return x;
+    }
+
+    func withDefault(int x, int extra = 100): int {
+        return x + extra;
+    }
+}
+
+class Sub extends Counter {
+    func twice(int x): int {
+        return x * 2;
+    }
+}
+
+async func later(int x): int {
+    return x;
+}
+
+func traceOf(any action): string {
+    try {
+        action();
+    } catch (ValueError e) {
+        return e.stackTrace().toString().split("\n")[0];
+    }
+    return "";
+}
+
+class PreparedCallbacksTest extends test.Test {
+    @test
+    func capturedLocalsAreReadAndWritten(): void {
+        int k = 3;
+        int seen = 0;
+        list<int> a = [1, 2, 3];
+
+        let scaled = a.map(func(int x): int {
+            seen += 1;
+            return x * k;
+        });
+        let total = a.reduce(func(int acc, int x): int { return acc + x * k; }, 0);
+        let sorted = a.sorted(func(int l, int r): int { return (r - l) * k; });
+
+        this.assertEquals([3, 6, 9], scaled);
+        this.assertEquals(3, seen);
+        this.assertEquals(18, total);
+        this.assertEquals([3, 2, 1], sorted);
+    }
+
+    @test
+    func boundMethodsKeepTheirReceiverOnBaseAndSubclass(): void {
+        let c = Counter();
+        let s = Sub();
+
+        let running = [1, 2, 3].map(c.bump);
+        let inherited = [1, 2].map(s.bump);
+        let own = {1, 2}.map(s.twice);
+        let values = {"a": 1, "b": 2}.mapValues(s.twice);
+
+        this.assertEquals([1, 3, 6], running);
+        this.assertEquals(6, c.n);
+        this.assertEquals([1, 3], inherited);
+        this.assertEquals({2, 4}, own);
+        this.assertEquals({"a": 2, "b": 4}, values);
+    }
+
+    @test
+    func errorsKeepTheCallbackFrame(): void {
+        let c = Counter();
+        let s = Sub();
+        int k = 2;
+
+        let fromMethod = traceOf(func(): void {
+            [1, 2].map(c.failAt);
+        });
+        let fromInherited = traceOf(func(): void {
+            [1, 2].filter(func(int x): bool { return s.failAt(x) > 0; });
+        });
+        let fromClosure = traceOf(func(): void {
+            [1, 2].map(func(int x): int {
+                if (x == k) {
+                    throw ValueError("closure");
+                }
+                return x;
+            });
+        });
+
+        this.assertEquals("  at Counter.failAt (line 18)", fromMethod);
+        this.assertEquals("  at Counter.failAt (line 18)", fromInherited);
+        this.assertEquals("  at <closure> (line 99)", fromClosure);
+    }
+
+    @test
+    func argumentTypesAreStillChecked(): void {
+        int k = 1;
+        list<any> mixed = [1, "two"];
+        string caught = "";
+
+        try {
+            mixed.map(func(int x): int { return x + k; });
+        } catch (TypeError e) {
+            caught = e.message;
+        }
+
+        this.assertEquals("<closure> expects int for parameter 'x', got string", caught);
+    }
+
+    @test
+    func otherCallableShapesKeepWorking(): void {
+        let c = Counter();
+        let m = donor.Meter();
+
+        let defaults = [1, 2].map(c.withDefault);
+        let tasks = [1, 2].map(later);
+        let imported = [1, 2].map(donor.negate);
+        let importedClosure = [1, 2].map(donor.scaler(5));
+        let importedMethod = [1, 2].map(m.add);
+
+        this.assertEquals([101, 102], defaults);
+        this.assertEquals("Task", typeof(tasks[0]));
+        this.assertEquals([-1, -2], imported);
+        this.assertEquals([5, 10], importedClosure);
+        this.assertEquals([1, 3], importedMethod);
+    }
+
+    @test
+    func aPatchTakesEffectMidLoop(): void {
+        let c = Counter();
+        int calls = 0;
+
+        let results = [1, 2, 3].map(func(int x): int {
+            calls += 1;
+            if (x == 2) {
+                test.patch(Counter, "bump", func(Counter self, int y): int { return -y; });
+            }
+            return c.bump(x);
+        });
+        let viaBound = [4, 5].map(c.bump);
+
+        this.assertEquals([1, -2, -3], results);
+        this.assertEquals([-4, -5], viaBound);
+        this.assertEquals(3, calls);
+    }
+
+    @test
+    func stringAndDictSearchTakeCallbacks(): void {
+        string wanted = "b";
+
+        let positions = "abcb".search(func(string ch): bool { return ch == wanted; });
+        let keys = {"x": "a", "y": "b"}.search(func(string v): bool { return v == wanted; });
+
+        this.assertEquals([1, 3], positions);
+        this.assertEquals(["y"], keys);
+    }
+}

@@ -938,8 +938,8 @@ func (vm *VM) prepareFunctionTypeMetadata() {
 		}
 	}
 	if !hasCallSitePolymorphism {
-		for _, classInfo := range vm.chunk.Classes {
-			if len(classInfo.Decorators) > 0 || len(classInfo.MethodDecorators) > 0 {
+		for i := range vm.chunk.Classes {
+			if vm.chunk.Classes[i].hasDecorators() {
 				hasCallSitePolymorphism = true
 				break
 			}

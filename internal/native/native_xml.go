@@ -20,7 +20,7 @@ func registerXML(r *Registry) {
 		}
 		value, parseErr := ParseXML(text)
 		if parseErr != nil {
-			return nil, fmt.Errorf("%s", parseErr.Message)
+			return nil, ParseFailure(parseErr)
 		}
 		return value, nil
 	})
@@ -68,7 +68,7 @@ func xmlParseAsCtx(ctx ConversionContext, args []runtime.Value) (runtime.Value, 
 	}
 	value, parseErr := ParseXML(text)
 	if parseErr != nil {
-		return nil, fmt.Errorf("%s", parseErr.Message)
+		return nil, ParseFailure(parseErr)
 	}
 	element, ok := value.(runtime.Dict)
 	if !ok || ctx.ClassFields == nil {

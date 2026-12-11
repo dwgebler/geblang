@@ -1,0 +1,18 @@
+module prepared_callbacks_donor;
+
+export class Meter {
+    int total = 0;
+
+    func add(int x): int {
+        this.total += x;
+        return this.total;
+    }
+}
+
+export func negate(int x): int {
+    return 0 - x;
+}
+
+export func scaler(int k): any {
+    return func(int x): int { return x * k; };
+}

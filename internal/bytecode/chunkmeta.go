@@ -157,8 +157,8 @@ func (meta *chunkSharedMeta) prepare(chunk Chunk) {
 			}
 		}
 		if !hasPoly {
-			for _, classInfo := range chunk.Classes {
-				if len(classInfo.Decorators) > 0 || len(classInfo.MethodDecorators) > 0 {
+			for i := range chunk.Classes {
+				if chunk.Classes[i].hasDecorators() {
 					hasPoly = true
 					break
 				}

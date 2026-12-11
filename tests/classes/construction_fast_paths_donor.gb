@@ -1,0 +1,11 @@
+module construction_fast_paths_donor;
+
+export class Remote {
+    string label;
+    list<string> seen = [];
+
+    func Remote(string label) {
+        this.seen.push("remote");
+        this.label = label;
+    }
+}

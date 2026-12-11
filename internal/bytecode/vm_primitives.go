@@ -27,11 +27,50 @@ func primitiveMethod(receiver runtime.Value, name string, args []runtime.Value) 
 	return result, err
 }
 
+// primitiveSite records that a call site's receiver type has the method it calls.
+type primitiveSite struct {
+	ip       int
+	typeName string
+	name     string
+}
+
+type primitiveSiteCache [methodSiteCacheSize]primitiveSite
+
+// primitiveMethodAt is primitiveMethod with the method-name check cached per call site and receiver type.
+func (vm *VM) primitiveMethodAt(ip int, receiver runtime.Value, name string, args []runtime.Value) (runtime.Value, error) {
+	if _, isNull := receiver.(runtime.Null); isNull {
+		return nil, native.NullReceiverError(name)
+	}
+	if vm.primitiveSites == nil {
+		vm.primitiveSites = new(primitiveSiteCache)
+	}
+	site := &vm.primitiveSites[ip&(methodSiteCacheSize-1)]
+	typeName := receiver.TypeName()
+	if site.ip != ip || site.typeName != typeName || site.name != name {
+		if native.IsPrimitiveType(typeName) && !native.IsPrimitiveMethod(typeName, name) {
+			return primitiveMethod(receiver, name, args)
+		}
+		*site = primitiveSite{ip: ip, typeName: typeName, name: name}
+	}
+	result, err := checkedPrimitiveMethod(receiver, name, args)
+	if err != nil && native.IsUnknownMethod(err) {
+		if extended, ok, extErr := native.ExtendedMethod(receiver, name, args, nil); ok {
+			return extended, extErr
+		}
+	}
+	return result, err
+}
+
 func builtinPrimitiveMethod(receiver runtime.Value, name string, args []runtime.Value) (runtime.Value, error) {
 	// The cases below are shared across types and check arity first, so reject a foreign name up front.
 	if typeName := receiver.TypeName(); native.IsPrimitiveType(typeName) && !native.IsPrimitiveMethod(typeName, name) {
 		return nil, native.UnknownMethodError(typeName, name)
 	}
+	return checkedPrimitiveMethod(receiver, name, args)
+}
+
+// checkedPrimitiveMethod runs a method whose name is known to belong to the receiver's type.
+func checkedPrimitiveMethod(receiver runtime.Value, name string, args []runtime.Value) (runtime.Value, error) {
 	switch name {
 	case "toIntOrNull", "toDecimalOrNull", "toFloatOrNull":
 		if text, ok := receiver.(runtime.String); ok {

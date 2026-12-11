@@ -94,11 +94,8 @@ export class AnthropicClient implements contract.Client {
     }
 
     func _payload(list<dict<string, any>> messages, dict<string, any> opts, string label, bool stream): dict<string, any> {
-        if (this.apiVersion >= SAMPLING_REMOVED_VERSION && (opts.contains("temperature") || opts.contains("topP"))) {
-            throw RuntimeError(label
-                + ": temperature and topP are not accepted on anthropic-version "
-                + this.apiVersion
-                + "; leave them out, or set apiVersion to 2023-06-01");
+        if (this.apiVersion >= SAMPLING_REMOVED_VERSION) {
+            shared.rejectSampling(opts, label, "anthropic-version", this.apiVersion, "2023-06-01");
         }
         let payload = shared.messagesPayload(messages, opts, label);
         payload["model"] = requireString(opts, "model", label);
@@ -266,22 +263,31 @@ export class AnthropicClient implements contract.Client {
     }
 
     func models(): list<dict<string, any>> {
-        let resp = this.get("/v1/models");
-        let data = (resp["data"] ?? []) as list<any>;
         list<dict<string, any>> out = [];
-        for (entry in data) {
-            let item = entry as dict<string, any>;
-            dict<string, any> model = {
-                "id":          (item["id"] ?? "") as string,
-                "displayName": (item["display_name"] ?? "") as string,
-            };
-            if (item["max_input_tokens"] != null) {
-                model["contextWindow"] = item["max_input_tokens"];
+        string after = "";
+        while (true) {
+            let resp = this.get("/v1/models?limit=1000" + (after.isEmpty() ? "" : "&after_id=" + encoding.urlEncode(after)));
+            for (entry in (resp["data"] ?? []) as list<any>) {
+                let item = entry as dict<string, any>;
+                dict<string, any> model = {
+                    "id":          (item["id"] ?? "") as string,
+                    "displayName": (item["display_name"] ?? "") as string,
+                };
+                if (item["created_at"] != null) {
+                    model["createdAt"] = item["created_at"];
+                }
+                if (item["max_input_tokens"] != null) {
+                    model["contextWindow"] = item["max_input_tokens"];
+                }
+                if (item["max_tokens"] != null) {
+                    model["maxOutputTokens"] = item["max_tokens"];
+                }
+                out.push(model);
             }
-            if (item["max_tokens"] != null) {
-                model["maxOutputTokens"] = item["max_tokens"];
+            after = (resp["last_id"] ?? "") as string;
+            if (!((resp["has_more"] ?? false) as bool) || after.isEmpty()) {
+                break;
             }
-            out.push(model);
         }
         return out;
     }

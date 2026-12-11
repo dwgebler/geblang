@@ -37,6 +37,7 @@ type fieldStep struct {
 	defaultFunc  int64
 	defaultConst int64
 	decorated    bool
+	placeholder  bool
 	// template is the constant default already checked against the field type; each instance gets a copy.
 	template runtime.Value
 }
@@ -99,7 +100,71 @@ func (vm *VM) buildConstructPlan(classIndex int64) (*constructPlan, bool) {
 	if len(classInfo.ConstructorIndices) == 1 {
 		vm.planSingleConstructor(plan, classInfo.ConstructorIndices[0])
 	}
+	if plan.ctor >= 0 && plan.ctorMin == plan.ctorMax && !classInfo.hasDecorators() {
+		vm.planOverwrittenDefaults(plan)
+	}
 	return plan, settled
+}
+
+// planOverwrittenDefaults marks constant defaults the constructor replaces before any code can read them.
+func (vm *VM) planOverwrittenDefaults(plan *constructPlan) {
+	for _, segment := range plan.segments {
+		if len(segment.info.TypeParameters) > 0 {
+			return
+		}
+	}
+	assigned := ctorPrefixAssignments(&vm.curMod.Chunk, &vm.curMod.Chunk.Functions[plan.ctor])
+	if len(assigned) == 0 {
+		return
+	}
+	for s := range plan.segments {
+		for k := range plan.segments[s].steps {
+			step := &plan.segments[s].steps[k]
+			if step.defaultConst >= 0 && !step.decorated && assigned[step.name] {
+				step.placeholder = true
+			}
+		}
+	}
+}
+
+// ctorPrefixAssignments returns the fields set from parameters or constants by the constructor's opening statements.
+func ctorPrefixAssignments(chunk *Chunk, fn *FunctionInfo) map[string]bool {
+	if fn.ParameterEntry != fn.Entry || len(fn.ParamSlots) == 0 {
+		return nil
+	}
+	params := map[int64]bool{}
+	for _, slot := range fn.ParamSlots[1:] {
+		params[slot] = true
+	}
+	code := chunk.Instructions
+	ip := int(fn.Entry)
+	if ip < len(code) && code[ip].Op == OpBindCollectionParams {
+		ip++
+	}
+	var assigned map[string]bool
+	for ip+3 < len(code) {
+		this, value, set, pop := code[ip], code[ip+1], code[ip+2], code[ip+3]
+		if this.Op != OpGetLocal || len(this.Operands) != 1 || this.Operands[0] != fn.ParamSlots[0] || set.Op != OpSetField || len(set.Operands) == 0 || pop.Op != OpPop {
+			break
+		}
+		if !(value.Op == OpConstant || value.Op == OpGetLocal && len(value.Operands) == 1 && params[value.Operands[0]]) {
+			break
+		}
+		index := set.Operands[0]
+		if index < 0 || int(index) >= len(chunk.Constants) {
+			break
+		}
+		name, ok := chunk.Constants[index].(runtime.String)
+		if !ok {
+			break
+		}
+		if assigned == nil {
+			assigned = map[string]bool{}
+		}
+		assigned[name.Value] = true
+		ip += 4
+	}
+	return assigned
 }
 
 func (vm *VM) planSingleConstructor(plan *constructPlan, index int64) {
@@ -181,6 +246,10 @@ func (vm *VM) initializeFields(instruction Instruction, instance *runtime.Instan
 		segment := &plan.segments[s]
 		for k := range segment.steps {
 			step := &segment.steps[k]
+			if step.placeholder {
+				instance.Fields[step.name] = runtime.Null{}
+				continue
+			}
 			if step.template != nil {
 				instance.Fields[step.name] = copyFieldTemplate(step.template)
 				continue

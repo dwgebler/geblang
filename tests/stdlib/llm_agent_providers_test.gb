@@ -24,7 +24,10 @@ func serve(dict<string, list<string>> routes): dict<string, any> {
                 }
             }
         }
-        io.appendText(logFile, json.stringify({"path": p, "body": req["body"]}) + "\n");
+        io.appendText(
+            logFile,
+            json.stringify({"path": p, "query": req["query"], "body": req["body"]}) + "\n"
+        );
         let replies = routes[p] ?? ["{\"error\":{\"type\":\"not_found_error\",\"message\":\"" + p + "\"}}"];
         return {
             "status": routes.contains(p) ? 200 : 404,
@@ -296,6 +299,46 @@ class ModelLimitsTest extends test.Test {
             models[0]
         );
         this.assertEquals({"id": "claude-old", "displayName": "Old"}, models[1]);
+    }
+
+    @test
+    func anthropicModelsFollowsEveryPage(): void {
+        let mock = serve({
+            "/v1/models": [
+                json.stringify({
+                    "data": [
+                        {"id": "m1", "display_name": "One", "created_at": "2026-01-01T00:00:00Z"},
+                    ],
+                    "has_more": true,
+                    "last_id": "m1",
+                }),
+                json.stringify({
+                    "data": [
+                        {"id": "m2", "display_name": "Two", "created_at": "2026-02-01T00:00:00Z"},
+                    ],
+                    "has_more": false,
+                    "last_id": "m2",
+                }),
+            ],
+        });
+
+        let models = llm.client({"provider": "anthropic", "apiKey": "k", "endpoint": mock["endpoint"], "maxRetries": 0}).models();
+
+        list<string> queries = [];
+        for (line in io.readText(path.join(mock["dir"] as string, "log")).split("\n")) {
+            if (!(line as string).isEmpty()) {
+                queries.push((json.parse(line as string) as dict<string, any>)["query"] as string);
+            }
+        }
+        stop(mock);
+        this.assertEquals(
+            [
+                {"id": "m1", "displayName": "One", "createdAt": "2026-01-01T00:00:00Z"},
+                {"id": "m2", "displayName": "Two", "createdAt": "2026-02-01T00:00:00Z"},
+            ],
+            models
+        );
+        this.assertEquals(["limit=1000", "limit=1000&after_id=m1"], queries);
     }
 
     @test

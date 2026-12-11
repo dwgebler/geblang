@@ -380,6 +380,63 @@ func messagesToolChoice(any choice): any {
     return {"type": "tool", "name": c};
 }
 
+/** Throws when opts or opts.extra set a sampling control that a Messages API version without them rejects. */
+export func rejectSampling(dict<string, any> opts, string label, string versionField, string version, string fallback): void {
+    string subject = "";
+    if (opts.contains("temperature") || opts.contains("topP")) {
+        subject = "temperature and topP are";
+    } else if ((opts["extra"] ?? null) instanceof dict) {
+        let extra = opts["extra"] as dict<string, any>;
+        for (name in ["temperature", "top_p", "top_k"]) {
+            if (subject.isEmpty() && extra.contains(name as string)) {
+                subject = "extra.${name} is";
+            }
+        }
+    }
+    if (subject.isEmpty()) {
+        return;
+    }
+    string pronoun = subject.endsWith(" are") ? "them" : "it";
+    throw RuntimeError("${label}: ${subject} not accepted on ${versionField} ${version}; leave ${pronoun} out, or set apiVersion to ${fallback}");
+}
+
+/** Tool-call argument text as a dict, or null when it is not a JSON object, as when a reply is cut off mid-call. */
+export func toolArguments(string raw): ?dict<string, any> {
+    if (raw.isEmpty()) {
+        return {};
+    }
+    let parsed = json.tryParse(raw);
+    if (!(parsed["ok"] as bool) || !(parsed["value"] instanceof dict)) {
+        return null;
+    }
+    return parsed["value"] as dict<string, any>;
+}
+
+/** A tool call; argument text that does not parse becomes {} with the text kept as invalidArguments. */
+export func toolCall(any id, any name, string raw): dict<string, any> {
+    let args = toolArguments(raw);
+    dict<string, any> call = {"id": id, "name": name, "arguments": args ?? {}};
+    if (args == null) {
+        call["invalidArguments"] = raw;
+    }
+    return call;
+}
+
+/** Marks the tool calls whose streamed argument text did not parse. */
+export func markInvalidArguments(dict<string, any> result, dict<string, string> invalid): dict<string, any> {
+    if (invalid.isEmpty()) {
+        return result;
+    }
+    for (c in (result["toolCalls"] ?? []) as list<any>) {
+        let call = c as dict<string, any>;
+        string id = (call["id"] ?? "") as string;
+        if (invalid.contains(id)) {
+            call["invalidArguments"] = invalid[id];
+        }
+    }
+    return result;
+}
+
 /** A Messages-format reply as the llm result shape; `blocks` is the reply's content, unchanged. */
 export func messagesResult(dict<string, any> resp, string model): dict<string, any> {
     let blocks = (resp["content"] ?? []) as list<any>;
@@ -432,6 +489,7 @@ export class MessagesStream {
     string model;
     list<any> blocks = [];
     dict<int, string> toolInput = {};
+    dict<string, string> invalidInput = {};
     dict<string, any> usage = {};
     string stopReason = "";
     any container = null;
@@ -465,7 +523,12 @@ export class MessagesStream {
             int index = ev["index"] as int;
             if (this.toolInput.contains(index)) {
                 string raw = this.toolInput[index];
-                (this.blocks[index] as dict<string, any>)["input"] = raw.isEmpty() ? {} : json.parse(raw);
+                let block = this.blocks[index] as dict<string, any>;
+                let args = toolArguments(raw);
+                block["input"] = args ?? {};
+                if (args == null) {
+                    this.invalidInput[(block["id"] ?? "") as string] = raw;
+                }
             }
             emit(callback, opts, {"type": "block_stop", "index": index});
         } else if (kind == "message_delta") {
@@ -527,7 +590,7 @@ export class MessagesStream {
     }
 
     func result(): dict<string, any> {
-        return messagesResult(
+        let result = messagesResult(
             {
                 "content":     this.blocks,
                 "model":       this.model,
@@ -537,5 +600,6 @@ export class MessagesStream {
             },
             this.model
         );
+        return markInvalidArguments(result, this.invalidInput);
     }
 }

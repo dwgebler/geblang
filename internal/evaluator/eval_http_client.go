@@ -279,7 +279,7 @@ func httpParseJSON(call *ast.CallExpression, args []runtime.Value) (runtime.Valu
 	}
 	value, parseErr := native.ParseJSONText(body)
 	if parseErr != nil {
-		return nil, fmt.Errorf("%s", parseErr.Message)
+		return nil, native.ParseFailure(parseErr)
 	}
 	return value, nil
 }

@@ -312,7 +312,7 @@ func (e *Evaluator) serdeParse(call *ast.CallExpression, args []runtime.Value) (
 		return nil, fmt.Errorf("%s unsupported format %q", call.Callee.String(), format.Value)
 	}
 	if parseErr != nil {
-		return nil, fmt.Errorf("%s", parseErr.Message)
+		return nil, native.ParseFailure(parseErr)
 	}
 	return value, nil
 }

@@ -742,7 +742,7 @@ func (vm *VM) callParentConstructor(instruction Instruction, ip int) (int, error
 	vm.pendingLiteralArgs = nil
 	spread := len(instruction.Operands) > 2
 	var instance *runtime.Instance
-	var args []runtime.Value
+	var args, callBuf []runtime.Value
 	var names []string
 	var fromSpread []bool
 	hasNamed := false
@@ -757,8 +757,10 @@ func (vm *VM) callParentConstructor(instruction Instruction, ip int) (int, error
 		if instance, _, err = vm.popInstanceAndArgs(instruction, 0); err != nil {
 			return 0, err
 		}
-	} else if instance, args, err = vm.popInstanceAndArgs(instruction, argc); err != nil {
+	} else if callBuf, err = vm.popInstanceCallBuf(instruction, argc); err != nil {
 		return 0, err
+	} else {
+		instance, args = callBuf[0].(*runtime.Instance), callBuf[1:]
 	}
 	if !spread && argc == 0 && skipImplicitParentCall(instance) {
 		vm.push(runtime.Null{})
@@ -813,14 +815,14 @@ func (vm *VM) callParentConstructor(instruction Instruction, ip int) (int, error
 			return ip, nil
 		}
 	}
-	parent, err := vm.parentClassInfo(instruction, classIndex)
+	parent, parentIndex, err := vm.parentClassInfo(instruction, classIndex)
 	if err != nil {
 		return 0, err
 	}
 	if len(parent.ConstructorIndices) == 0 {
 		var message runtime.String
 		var given bool
-		if vm.classExtendsBuiltinError(&parent) {
+		if vm.classExtendsBuiltinError(parent) {
 			if err := runtime.ErrorMessageNames(parent.Name, names); err != nil {
 				return 0, vm.runtimeError(instruction, "%s", err.Error())
 			}
@@ -830,7 +832,7 @@ func (vm *VM) callParentConstructor(instruction Instruction, ip int) (int, error
 		} else if len(args) != 0 {
 			return 0, vm.runtimeError(instruction, "%s constructor expects no arguments", parent.Name)
 		}
-		if err := vm.constructAbove(&parent, instance, instruction.Line, true); err != nil {
+		if err := vm.constructAbove(parent, instance, instruction.Line, true); err != nil {
 			return 0, vm.callPropagate(instruction, err)
 		}
 		if given {
@@ -859,17 +861,19 @@ func (vm *VM) callParentConstructor(instruction Instruction, ip int) (int, error
 			}
 		}
 	}
-	functionIndex, err := vm.selectRuntimeFunctionLiterals(instruction, plainOverload(parent.Name), parent.ConstructorIndices, args, 1, literalArgs, instance.TypeBindings)
-	if err != nil {
+	var functionIndex int64
+	if plan := vm.constructPlanFor(parentIndex); !hasNamed && len(instance.TypeBindings) == 0 && (literalArgs == nil || plan.ctorInertLits) && vm.singleConstructorMatch(plan, args) {
+		functionIndex = plan.ctor
+	} else if functionIndex, err = vm.selectRuntimeFunctionLiterals(instruction, plainOverload(parent.Name), parent.ConstructorIndices, args, 1, literalArgs, instance.TypeBindings); err != nil {
 		return 0, err
 	}
-	if err := vm.checkClassConstraints(instruction, &parent, instance.TypeBindings); err != nil {
+	if err := vm.checkClassConstraints(instruction, parent, instance.TypeBindings); err != nil {
 		return 0, err
 	}
 	if decorated, ok, err := vm.decoratedConstructor(functionIndex); err != nil {
 		return 0, vm.callPropagate(instruction, err)
 	} else if ok {
-		if err := vm.runDecoratedConstructor(&parent, functionIndex, decorated, args, instance, instruction.Line); err != nil {
+		if err := vm.runDecoratedConstructor(parent, functionIndex, decorated, args, instance, instruction.Line); err != nil {
 			return vm.propagateDecoratedCallbackError(instruction, ip, err, vm.curMod.Chunk.Functions[functionIndex].Name)
 		}
 		for _, f := range parent.ImmutableFields {
@@ -878,8 +882,10 @@ func (vm *VM) callParentConstructor(instruction Instruction, ip int) (int, error
 		vm.push(runtime.Null{})
 		return ip, nil
 	}
-	callArgs := append([]runtime.Value{instance}, args...)
-	nextIP, err := vm.startPrevalidatedFunction(instruction, ip, &vm.curMod.Chunk.Functions[functionIndex], callArgs, runtime.Null{})
+	if callBuf == nil {
+		callBuf = append([]runtime.Value{instance}, args...)
+	}
+	nextIP, err := vm.startPrevalidatedFunction(instruction, ip, &vm.curMod.Chunk.Functions[functionIndex], callBuf, runtime.Null{})
 	if err == nil && len(parent.ImmutableFields) > 0 && len(vm.frames) > 0 {
 		vm.frames[len(vm.frames)-1].immutableFieldsToLock = parent.ImmutableFields
 		vm.frames[len(vm.frames)-1].lockInstance = instance
@@ -955,11 +961,11 @@ func (vm *VM) callParentMethod(instruction Instruction, ip int) (int, error) {
 			}
 		}
 	}
-	parent, err := vm.parentClassInfo(instruction, classIndex)
+	parent, _, err := vm.parentClassInfo(instruction, classIndex)
 	if err != nil {
 		return 0, err
 	}
-	indices, ok := vm.lookupMethod(&parent, name.Value)
+	indices, ok := vm.lookupMethod(parent, name.Value)
 	if !ok {
 		return 0, vm.runtimeError(instruction, "unknown parent method %s.%s", parent.Name, name.Value)
 	}
@@ -1070,6 +1076,22 @@ func (vm *VM) popInstanceAndArgs(instruction Instruction, argc int) (*runtime.In
 	return instance, args, nil
 }
 
+// popInstanceCallBuf pops an instance and its arguments into one slice with the instance first.
+func (vm *VM) popInstanceCallBuf(instruction Instruction, argc int) ([]runtime.Value, error) {
+	buf := make([]runtime.Value, argc+1)
+	for i := argc; i >= 0; i-- {
+		value, err := vm.pop()
+		if err != nil {
+			return nil, vm.callPropagate(instruction, err)
+		}
+		buf[i] = value
+	}
+	if _, ok := buf[0].(*runtime.Instance); !ok {
+		return nil, vm.runtimeError(instruction, "%s is not an instance", buf[0].TypeName())
+	}
+	return buf, nil
+}
+
 // splitQualifiedClassName separates a `module.path.Class` reference into
 // the canonical module path and the class name. Returns ok=false when
 // the input has no dot (and therefore isn't qualified).
@@ -1101,15 +1123,15 @@ func (vm *VM) crossModuleBoundary(classInfo *ClassInfo) (string, string, bool) {
 	return "", "", false
 }
 
-func (vm *VM) parentClassInfo(instruction Instruction, classIndex int64) (ClassInfo, error) {
+func (vm *VM) parentClassInfo(instruction Instruction, classIndex int64) (*ClassInfo, int64, error) {
 	if classIndex < 0 || int(classIndex) >= len(vm.curMod.Chunk.Classes) {
-		return ClassInfo{}, vm.runtimeError(instruction, "class index out of range")
+		return nil, -1, vm.runtimeError(instruction, "class index out of range")
 	}
 	parentIndex := vm.curMod.Chunk.Classes[classIndex].ParentIndex
 	if parentIndex < 0 || int(parentIndex) >= len(vm.curMod.Chunk.Classes) {
-		return ClassInfo{}, vm.runtimeError(instruction, "%s has no parent class", vm.curMod.Chunk.Classes[classIndex].Name)
+		return nil, -1, vm.runtimeError(instruction, "%s has no parent class", vm.curMod.Chunk.Classes[classIndex].Name)
 	}
-	return vm.curMod.Chunk.Classes[parentIndex], nil
+	return &vm.curMod.Chunk.Classes[parentIndex], parentIndex, nil
 }
 
 func (vm *VM) getStaticValue(instruction Instruction, ip int) (int, error) {

@@ -160,12 +160,7 @@ export class OpenaiClient implements contract.Client {
             list<any> toolCalls = [];
             for (i in calls.keys().sorted()) {
                 let call = calls[i as int];
-                string args = call["arguments"] as string;
-                toolCalls.push({
-                    "id": call["id"],
-                    "name": call["name"],
-                    "arguments": args.isEmpty() ? {} : json.parse(args),
-                });
+                toolCalls.push(shared.toolCall(call["id"], call["name"], call["arguments"] as string));
             }
             result["toolCalls"] = toolCalls;
         }
@@ -628,8 +623,7 @@ func parseOpenaiToolCalls(list<any> tcs): list<any> {
     for (tc in tcs) {
         let call = tc as dict<string, any>;
         let fn = call["function"] as dict<string, any>;
-        string argsStr = (fn["arguments"] ?? "{}") as string;
-        out = out.push({"id": call["id"], "name": fn["name"], "arguments": json.parse(argsStr)});
+        out = out.push(shared.toolCall(call["id"], fn["name"], (fn["arguments"] ?? "") as string));
     }
     return out;
 }
@@ -775,12 +769,7 @@ func responsesResult(dict<string, any> resp, string model): dict<string, any> {
                 }
             }
         } else if (kind == "function_call") {
-            string args = (item["arguments"] ?? "") as string;
-            toolCalls.push({
-                "id": item["call_id"],
-                "name": item["name"],
-                "arguments": json.parse(args.isEmpty() ? "{}" : args),
-            });
+            toolCalls.push(shared.toolCall(item["call_id"], item["name"], (item["arguments"] ?? "") as string));
         }
     }
     let details = (resp["incomplete_details"] ?? {}) as dict<string, any>;

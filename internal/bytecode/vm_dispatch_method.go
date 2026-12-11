@@ -357,7 +357,7 @@ func (vm *VM) callDeferredValueMethod(instruction Instruction, receiver runtime.
 		}
 	}
 	if set, ok := receiver.(runtime.Set); ok {
-		if result, handled, err := native.ExtendedMethod(set, name, args, vm.callCallable); handled {
+		if result, handled, err := native.ExtendedMethod(set, name, args, vm.extendedCallback()); handled {
 			return result, err
 		}
 	}
@@ -495,7 +495,7 @@ func (vm *VM) callGuardedMethod(instruction *Instruction, ip int) (int, error) {
 // error is rendered. Re-rendering a formed error would double its prefix.
 func (vm *VM) propagateCallbackError(instruction Instruction, ip int, err error) (int, error) {
 	if typed, ok := asVMTypedError(err); ok {
-		return vm.throwTyped(instruction, ip, typed.class, typed.message)
+		return vm.throwTypedError(instruction, ip, typed)
 	}
 	var bridged bridgedCallError
 	var rtErr *vmRuntimeError
@@ -1581,7 +1581,7 @@ func (vm *VM) dispatchPrimitiveMethod(instruction Instruction, ip int, receiver 
 			return ip, nil
 		}
 	case runtime.Set:
-		result, handled, err := native.ExtendedMethod(r, nameValue.Value, args, vm.callCallable)
+		result, handled, err := native.ExtendedMethod(r, nameValue.Value, args, vm.extendedCallback())
 		if err != nil {
 			return vm.propagateCallbackError(instruction, ip, err)
 		}
@@ -1610,11 +1610,11 @@ func (vm *VM) dispatchPrimitiveMethod(instruction Instruction, ip int, receiver 
 		}
 	}
 	locked := runtime.ProgramStateGuarded() && isContainerValue(receiver) && native.IsInPlaceMethod(nameValue.Value) && vm.lockProgramWrite()
-	value, err := primitiveMethod(receiver, nameValue.Value, args)
+	value, err := vm.primitiveMethodAt(ip, receiver, nameValue.Value, args)
 	runtime.UnlockProgramWrite(locked)
 	if err != nil {
 		if typed, ok := asVMTypedError(err); ok {
-			return vm.throwTyped(instruction, ip, typed.class, typed.message)
+			return vm.throwTypedError(instruction, ip, typed)
 		}
 		return 0, vm.callPropagate(instruction, err)
 	}

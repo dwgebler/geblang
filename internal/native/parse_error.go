@@ -102,3 +102,12 @@ func lineColumn(text string, offset int64) (int64, int64) {
 func dictKey(key string) string {
 	return "s" + key
 }
+
+// ParseFailure is the error a parser raises: a ParseError carrying line, column and offset.
+func ParseFailure(parseErr *ParseError) error {
+	return &runtime.ClassifiedFieldsError{Class: "ParseError", Message: parseErr.Message, Fields: map[string]runtime.Value{
+		"line":   runtime.NewInt64(parseErr.Line),
+		"column": runtime.NewInt64(parseErr.Column),
+		"offset": runtime.NewInt64(parseErr.Offset),
+	}}
+}

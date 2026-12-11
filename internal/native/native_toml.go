@@ -19,7 +19,7 @@ func registerTOML(r *Registry) {
 		}
 		value, parseErr := ParseTOMLText(text)
 		if parseErr != nil {
-			return nil, fmt.Errorf("%s", parseErr.Message)
+			return nil, ParseFailure(parseErr)
 		}
 		return value, nil
 	})
@@ -104,7 +104,7 @@ func tomlParseAsCtx(ctx ConversionContext, args []runtime.Value) (runtime.Value,
 	}
 	value, parseErr := ParseTOMLText(text)
 	if parseErr != nil {
-		return nil, fmt.Errorf("%s", parseErr.Message)
+		return nil, ParseFailure(parseErr)
 	}
 	return deserializeIntoClassCtx(ctx, class, value)
 }

@@ -427,7 +427,7 @@ func nativeRequestJSON(this *runtime.Instance, args []runtime.Value) (runtime.Va
 	}
 	value, parseErr := native.ParseJSONText(body)
 	if parseErr != nil {
-		return nil, fmt.Errorf("%s", parseErr.Message)
+		return nil, native.ParseFailure(parseErr)
 	}
 	return value, nil
 }
@@ -667,7 +667,7 @@ func nativeResponseJSON(this *runtime.Instance, args []runtime.Value) (runtime.V
 	}
 	value, parseErr := native.ParseJSONText(responseBodyText(this))
 	if parseErr != nil {
-		return nil, fmt.Errorf("%s", parseErr.Message)
+		return nil, native.ParseFailure(parseErr)
 	}
 	return value, nil
 }

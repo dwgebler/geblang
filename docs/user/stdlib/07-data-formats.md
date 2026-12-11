@@ -2,6 +2,28 @@
 
 Geblang includes native parsers and serializers for common data formats.
 
+### Parse errors
+
+When `parse` or `parseAs` in `json`, `yaml`, `toml` or `xml`, `csv.parse` or
+`csv.parseDict`, `dataframe.fromJson`, or a request's or response's `json()`
+method meets malformed input, it throws a `ParseError` (1.51.0). `ParseError`
+extends `RuntimeError`, so an existing `catch (RuntimeError e)` still catches
+it. The `reader` and `stream` functions report malformed input as error events
+instead of throwing. The error carries
+`e.line`, `e.column` and `e.offset`, the same position `tryParse` reports; a
+value the format does not report is `0` (`-1` for `offset`).
+
+```gb
+import io;
+import json;
+
+try {
+    json.parse('{"name": ');
+} catch (ParseError e) {
+    io.println("bad JSON at line ${e.line}, column ${e.column}: ${e.message}");
+}
+```
+
 ## JSON
 
 Import `json`:

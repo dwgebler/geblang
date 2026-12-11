@@ -218,7 +218,9 @@ func BuiltinErrorParent(class string) string {
 		return "RuntimeError"
 	case "MissingFieldError":
 		return "ValueError"
-	case "RuntimeError", "TypeError", "ValueError", "IOError", "ParseError", "MatchError", "ImmutableError", "PermissionError", "AssertionError":
+	case "ParseError":
+		return "RuntimeError"
+	case "RuntimeError", "TypeError", "ValueError", "IOError", "MatchError", "ImmutableError", "PermissionError", "AssertionError":
 		return "Error"
 	default:
 		return ""

@@ -237,6 +237,39 @@ class AnthropicOptionsTest extends test.Test {
     }
 
     @test
+    func samplingKeysInExtraThrowOnTheDefaultVersion(): void {
+        let mock = mockServer(THINKING_REPLY);
+        defer io.remove(mock["dir"] as string);
+        let current = anthropic(mock, {});
+        let pinned = anthropic(mock, {"apiVersion": "2023-06-01"});
+        list<string> messages = [];
+
+        for (key in ["top_k", "top_p", "temperature"]) {
+            messages.push(throwsMessage(func(): void {
+                current.chat([{"role": "user", "content": "Hi"}], {
+                    "model": "claude-opus-4-8",
+                    "extra": {key: 5},
+                });
+            }));
+        }
+        pinned.chat([{"role": "user", "content": "Hi"}], {
+            "model": "claude-opus-4-8",
+            "extra": {"top_k": 5},
+        });
+        http.shutdown(mock["server"]);
+
+        this.assertEquals(
+            [
+                "llm.anthropic: extra.top_k is not accepted on anthropic-version 2026-10-21; leave it out, or set apiVersion to 2023-06-01",
+                "llm.anthropic: extra.top_p is not accepted on anthropic-version 2026-10-21; leave it out, or set apiVersion to 2023-06-01",
+                "llm.anthropic: extra.temperature is not accepted on anthropic-version 2026-10-21; leave it out, or set apiVersion to 2023-06-01",
+            ],
+            messages
+        );
+        this.assertEquals(5, sent(mock)["top_k"]);
+    }
+
+    @test
     func invalidPortableValuesThrow(): void {
         let mock = mockServer(THINKING_REPLY);
         defer io.remove(mock["dir"] as string);

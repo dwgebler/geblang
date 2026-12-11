@@ -38,7 +38,7 @@ Every provider implements the `llm.Client` interface (an alias of
 | `embed(text, opts)` | Single-string text embedding. Returns `{vector, model, usage}`. |
 | `analyzeImage(image, prompt, opts)` | Multimodal vision call. `image` is the raw bytes; returns the same shape as `chat`. |
 | `generateImage(prompt, opts)` | Image generation. Returns `{images, model}` where `images` is a list of `{bytes, format}`. |
-| `models()` | List the models available to this account. Returns a list of dicts, each with at least `id`, plus `contextWindow` and `maxOutputTokens` (in tokens) where the provider's listing includes them. |
+| `models()` | List the models available to this account. Returns a list of dicts, each with at least `id`, plus `contextWindow` and `maxOutputTokens` (in tokens) where the provider's listing includes them. Anthropic entries also have `displayName` and `createdAt`. Listings that come in pages are read in full. |
 | `embedBatch(texts, opts)` | Embed many strings in one call. Returns `{vectors, model, usage}` with `vectors` aligned to `texts`. |
 
 `usage` is a dict with these keys, each `0` when the provider does
@@ -78,7 +78,8 @@ Other common opts: `maxTokens` (int), `temperature` (decimal /
 float), `topP` (decimal / float), `system` (string for system
 prompt). Anthropic API version `2026-10-21` (the default) accepts
 neither `temperature` nor `topP`; the client throws if either is
-set, unless `apiVersion` pins an older version. See
+set, or if `extra` sets `temperature`, `top_p` or `top_k`, unless
+`apiVersion` pins an older version. See
 [Request options](#request-options) for the options every provider
 translates.
 
@@ -184,7 +185,7 @@ server unchanged for server-specific fields.
 
 ### Bedrock: credentials, Converse and inference profiles
 
-Without `accessKey` and `secretKey`, the Bedrock client looks for
+Without `accessKey` and `secretKey` (an empty string counts as not set), the Bedrock client looks for
 credentials in the standard AWS order:
 
 1. the environment: `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` and
@@ -570,6 +571,12 @@ conversation: echo the assistant's call as a message with
 toolCallId, content}` message, with `isError: true` when the tool
 failed. The same neutral shape works on every provider.
 
+A reply that hits its output limit partway through a tool call ends with
+argument text that is not valid JSON. The reply is still returned, with its
+text, usage and blocks; that call's `arguments` is `{}` and
+`invalidArguments` holds the text as received. Do not run such a call: answer
+it with an error result so the model can try again.
+
 To keep the model's reasoning across turns, send the assistant turn
 back as `{role: "assistant", blocks: first["blocks"]}` instead. The
 blocks are sent exactly as received: on the OpenAI Responses API that
@@ -738,7 +745,8 @@ adds `input` (a string, a message dict or a list of messages) and repeats:
 
 Before a tool runs, its arguments are checked against its schema, then
 converted to the declared types (numbers to `decimal` or `float`, enum values
-to variants) and passed by name. Invalid arguments, an unknown tool, a tool
+to variants) and passed by name. Invalid arguments (including a call with
+`invalidArguments`, which is never run), an unknown tool, a tool
 dict without a `function`, or an error the tool throws become a tool result
 with `isError: true` and the error message as content, and the loop goes on
 so the model can correct itself. A tool that returns a string sends it as is;

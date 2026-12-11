@@ -127,11 +127,8 @@ export class VertexClient implements contract.Client {
 
     func _claudePayload(list<dict<string, any>> messages, dict<string, any> opts, string label, bool stream): dict<string, any> {
         string versionDate = this.apiVersion.startsWith("vertex-") ? this.apiVersion.substring(7, this.apiVersion.length()) : this.apiVersion;
-        if (versionDate >= SAMPLING_REMOVED_VERSION && (opts.contains("temperature") || opts.contains("topP"))) {
-            throw RuntimeError(label
-                + ": temperature and topP are not accepted on anthropic_version "
-                + this.apiVersion
-                + "; leave them out, or set apiVersion to vertex-2023-10-16");
+        if (versionDate >= SAMPLING_REMOVED_VERSION) {
+            shared.rejectSampling(opts, label, "anthropic_version", this.apiVersion, "vertex-2023-10-16");
         }
         let payload = shared.messagesPayload(messages, opts, label);
         payload["anthropic_version"] = this.apiVersion;

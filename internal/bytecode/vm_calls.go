@@ -2684,11 +2684,32 @@ func (vm *VM) callBytecodeInline(funcIndex int64, args []runtime.Value) (runtime
 			return vm.callCallable(replacement, args)
 		}
 	}
-	baseline := len(vm.frames)
 	stackArgs := make([]runtime.VMValue, len(args))
 	for i, a := range args {
 		stackArgs[i] = runtime.VMValueFromValue(a)
 	}
+	return vm.runInline(function, stackArgs, "")
+}
+
+// callClosureInline runs a same-module closure inline with its captured values as the leading arguments.
+func (vm *VM) callClosureInline(closure runtime.BytecodeClosure, args []runtime.Value) (runtime.Value, error) {
+	function := &vm.curMod.Chunk.Functions[closure.FunctionIndex]
+	stackArgs := make([]runtime.VMValue, 0, len(closure.Upvalues)+len(args))
+	for _, upvalue := range closure.Upvalues {
+		stackArgs = append(stackArgs, runtime.VMValueFromValue(upvalue))
+	}
+	for _, a := range args {
+		stackArgs = append(stackArgs, runtime.VMValueFromValue(a))
+	}
+	label := ""
+	if function.Name == "<closure>" && closure.Name != "<closure>" {
+		label = closure.Name
+	}
+	return vm.runInline(function, stackArgs, label)
+}
+
+func (vm *VM) runInline(function *FunctionInfo, stackArgs []runtime.VMValue, label string) (runtime.Value, error) {
+	baseline := len(vm.frames)
 	// The enclosing primitive HOF's call-site line stamps this callback frame so the caller frame's trace line is the HOF call site; reset it for the body so an inner inline call does not inherit it.
 	hofLine := vm.hofCallLine
 	// Isolate the handler/defer baselines so an uncaught callback throw unwinds out to the native HOF (which aborts), not into an enclosing try; enterDirectRun also drops the callback's leftover frames. traceFrameBaseline stays unset: an inline callback's caller chain belongs in its trace.
@@ -2698,6 +2719,9 @@ func (vm *VM) callBytecodeInline(funcIndex int64, args []runtime.Value) (runtime
 	nextIP, err := vm.startFunctionVMValue(Instruction{Line: int32(hofLine)}, 0, function, stackArgs, nil)
 	if err != nil {
 		return nil, err
+	}
+	if label != "" && len(vm.frames) > baseline {
+		vm.frames[len(vm.frames)-1].functionName = label
 	}
 	// startFunctionVMValue returns Entry-1 to compensate for the dispatch loop's ip++; we enter fresh, so step to the actual entry.
 	vm.runEntryIP = nextIP + 1
@@ -3096,8 +3120,13 @@ func (vm *VM) callCallableModeHostedSync(fn runtime.Value, args []runtime.Value,
 			res, err := vm.moduleLoader.CallModuleClosure(f, vm.wrapStatefulNativeArgs("", "", args), vm.receiverCaller(reentryHost))
 			return res, vm.stitchHostedError(reentryHost, err)
 		}
-		if allowInline && len(f.Upvalues) == 0 && f.TypeBindings == nil && !vm.requiresCallSitePolymorphism {
-			return vm.callBytecodeInline(f.FunctionIndex, args)
+		if allowInline && f.TypeBindings == nil && !vm.requiresCallSitePolymorphism && int(f.FunctionIndex) >= 0 && int(f.FunctionIndex) < len(vm.curMod.Chunk.Functions) {
+			if len(f.Upvalues) == 0 {
+				return vm.callBytecodeInline(f.FunctionIndex, args)
+			}
+			if fn := &vm.curMod.Chunk.Functions[f.FunctionIndex]; int(fn.UpvalueCount) == len(f.Upvalues) && !fn.IsGenerator && !fn.Async {
+				return vm.callClosureInline(f, args)
+			}
 		}
 		constants, wrapper := invokeWrapper(f, args)
 		res, err := vm.runWrapperWithRawCall(constants, wrapper, -1, false, reentryHost, nil, vm.linkIf(linked))

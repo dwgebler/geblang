@@ -692,6 +692,19 @@ type ClassInfo struct {
 	OwnFieldCount int64
 }
 
+// hasDecorators reports a class or method decorator; every method has a MethodDecorators key, usually empty.
+func (c *ClassInfo) hasDecorators() bool {
+	if len(c.Decorators) > 0 {
+		return true
+	}
+	for _, decorators := range c.MethodDecorators {
+		if len(decorators) > 0 {
+			return true
+		}
+	}
+	return false
+}
+
 type InterfaceInfo struct {
 	Name           string
 	Doc            string

@@ -470,13 +470,17 @@ func valuesCompare(left, right runtime.Value) (int, error) {
 // less/comparator callback in args.
 func (vm *VM) sortElements(elements []runtime.Value, args []runtime.Value) error {
 	args = native.WithoutNullComparator(args)
+	var cb *hofCallback
+	if len(args) == 1 {
+		cb = vm.prepareHofCallback(args[0])
+	}
 	var sortErr error
 	sort.SliceStable(elements, func(i, j int) bool {
 		if sortErr != nil {
 			return false
 		}
 		if len(args) == 1 {
-			result, err := vm.callCallable(args[0], []runtime.Value{elements[i], elements[j]})
+			result, err := cb.call2(vm, elements[i], elements[j])
 			if err != nil {
 				sortErr = err
 				return false
@@ -537,8 +541,9 @@ func (vm *VM) listHigherOrderMethod(instruction Instruction, list *runtime.List,
 			return nil, true, fmt.Errorf("list.map expects one argument (function)")
 		}
 		result := make([]runtime.Value, len(list.Elements))
+		cb := vm.prepareHofCallback(args[0])
 		for i, el := range list.Elements {
-			mapped, err := vm.callCallable(args[0], []runtime.Value{el})
+			mapped, err := cb.call1(vm, el)
 			if err != nil {
 				return nil, true, err
 			}
@@ -550,8 +555,9 @@ func (vm *VM) listHigherOrderMethod(instruction Instruction, list *runtime.List,
 			return nil, true, fmt.Errorf("list.filter expects one argument (function)")
 		}
 		var result []runtime.Value
+		cb := vm.prepareHofCallback(args[0])
 		for _, el := range list.Elements {
-			keep, err := vm.callCallable(args[0], []runtime.Value{el})
+			keep, err := cb.call1(vm, el)
 			if err != nil {
 				return nil, true, err
 			}
@@ -569,9 +575,10 @@ func (vm *VM) listHigherOrderMethod(instruction Instruction, list *runtime.List,
 			return nil, true, fmt.Errorf("list.search expects one argument")
 		}
 		matches := []runtime.Value{}
+		cb := vm.prepareHofCallback(args[0])
 		if vm.isCallableValue(args[0]) {
 			for i, el := range list.Elements {
-				keep, err := vm.callCallable(args[0], []runtime.Value{el})
+				keep, err := cb.call1(vm, el)
 				if err != nil {
 					return nil, true, err
 				}
@@ -619,8 +626,9 @@ func (vm *VM) listHigherOrderMethod(instruction Instruction, list *runtime.List,
 			return nil, true, fmt.Errorf("list.reduce expects two arguments (function, initial)")
 		}
 		acc := args[1]
+		cb := vm.prepareHofCallback(args[0])
 		for _, el := range list.Elements {
-			next, err := vm.callCallable(args[0], []runtime.Value{acc, el})
+			next, err := cb.call2(vm, acc, el)
 			if err != nil {
 				return nil, true, err
 			}
@@ -631,8 +639,9 @@ func (vm *VM) listHigherOrderMethod(instruction Instruction, list *runtime.List,
 		if len(args) != 1 {
 			return nil, true, fmt.Errorf("list.find expects one argument (function)")
 		}
+		cb := vm.prepareHofCallback(args[0])
 		for _, el := range list.Elements {
-			match, err := vm.callCallable(args[0], []runtime.Value{el})
+			match, err := cb.call1(vm, el)
 			if err != nil {
 				return nil, true, err
 			}
@@ -649,8 +658,9 @@ func (vm *VM) listHigherOrderMethod(instruction Instruction, list *runtime.List,
 		if len(args) != 1 {
 			return nil, true, fmt.Errorf("list.any expects one argument (function)")
 		}
+		cb := vm.prepareHofCallback(args[0])
 		for _, el := range list.Elements {
-			result, err := vm.callCallable(args[0], []runtime.Value{el})
+			result, err := cb.call1(vm, el)
 			if err != nil {
 				return nil, true, err
 			}
@@ -667,8 +677,9 @@ func (vm *VM) listHigherOrderMethod(instruction Instruction, list *runtime.List,
 		if len(args) != 1 {
 			return nil, true, fmt.Errorf("list.all expects one argument (function)")
 		}
+		cb := vm.prepareHofCallback(args[0])
 		for _, el := range list.Elements {
-			result, err := vm.callCallable(args[0], []runtime.Value{el})
+			result, err := cb.call1(vm, el)
 			if err != nil {
 				return nil, true, err
 			}
@@ -686,8 +697,9 @@ func (vm *VM) listHigherOrderMethod(instruction Instruction, list *runtime.List,
 			return nil, true, fmt.Errorf("list.count expects one argument (function)")
 		}
 		n := 0
+		cb := vm.prepareHofCallback(args[0])
 		for _, el := range list.Elements {
-			result, err := vm.callCallable(args[0], []runtime.Value{el})
+			result, err := cb.call1(vm, el)
 			if err != nil {
 				return nil, true, err
 			}
@@ -842,8 +854,9 @@ func (vm *VM) listHigherOrderMethod(instruction Instruction, list *runtime.List,
 		if len(args) != 1 {
 			return nil, true, fmt.Errorf("list.groupBy expects one argument (function)")
 		}
+		cb := vm.prepareHofCallback(args[0])
 		groups, err := native.GroupBy(list.Elements, func(el runtime.Value) (runtime.Value, error) {
-			return vm.callCallable(args[0], []runtime.Value{el})
+			return cb.call1(vm, el)
 		})
 		if err != nil {
 			return nil, true, err
@@ -875,8 +888,9 @@ func (vm *VM) listHigherOrderMethod(instruction Instruction, list *runtime.List,
 			return nil, true, fmt.Errorf("list.partition expects one argument (function)")
 		}
 		var yes, no []runtime.Value
+		cb := vm.prepareHofCallback(args[0])
 		for _, el := range list.Elements {
-			result, err := vm.callCallable(args[0], []runtime.Value{el})
+			result, err := cb.call1(vm, el)
 			if err != nil {
 				return nil, true, err
 			}
@@ -908,8 +922,9 @@ func (vm *VM) listHigherOrderMethod(instruction Instruction, list *runtime.List,
 			return nil, true, fmt.Errorf("list.flatMap expects one argument (function)")
 		}
 		var result []runtime.Value
+		cb := vm.prepareHofCallback(args[0])
 		for _, el := range list.Elements {
-			mapped, err := vm.callCallable(args[0], []runtime.Value{el})
+			mapped, err := cb.call1(vm, el)
 			if err != nil {
 				return nil, true, err
 			}
@@ -926,8 +941,9 @@ func (vm *VM) listHigherOrderMethod(instruction Instruction, list *runtime.List,
 		}
 		seenKeys := make([]runtime.Value, 0, len(list.Elements))
 		var result []runtime.Value
+		cb := vm.prepareHofCallback(args[0])
 		for _, el := range list.Elements {
-			key, err := vm.callCallable(args[0], []runtime.Value{el})
+			key, err := cb.call1(vm, el)
 			if err != nil {
 				return nil, true, err
 			}
@@ -953,8 +969,9 @@ func (vm *VM) listHigherOrderMethod(instruction Instruction, list *runtime.List,
 			return nil, true, fmt.Errorf("list.takeWhile expects one argument (function)")
 		}
 		var result []runtime.Value
+		cb := vm.prepareHofCallback(args[0])
 		for _, el := range list.Elements {
-			keep, err := vm.callCallable(args[0], []runtime.Value{el})
+			keep, err := cb.call1(vm, el)
 			if err != nil {
 				return nil, true, err
 			}
@@ -974,9 +991,10 @@ func (vm *VM) listHigherOrderMethod(instruction Instruction, list *runtime.List,
 		}
 		dropping := true
 		var result []runtime.Value
+		cb := vm.prepareHofCallback(args[0])
 		for _, el := range list.Elements {
 			if dropping {
-				keep, err := vm.callCallable(args[0], []runtime.Value{el})
+				keep, err := cb.call1(vm, el)
 				if err != nil {
 					return nil, true, err
 				}
@@ -1040,8 +1058,9 @@ func (vm *VM) listHigherOrderMethod(instruction Instruction, list *runtime.List,
 		}
 		acc := args[0]
 		result := []runtime.Value{acc}
+		cb := vm.prepareHofCallback(args[1])
 		for _, el := range list.Elements {
-			next, err := vm.callCallable(args[1], []runtime.Value{acc, el})
+			next, err := cb.call2(vm, acc, el)
 			if err != nil {
 				return nil, true, err
 			}
@@ -1053,8 +1072,9 @@ func (vm *VM) listHigherOrderMethod(instruction Instruction, list *runtime.List,
 		if len(args) != 1 {
 			return nil, true, fmt.Errorf("list.findLast expects one argument (function)")
 		}
+		cb := vm.prepareHofCallback(args[0])
 		for i := len(list.Elements) - 1; i >= 0; i-- {
-			result, err := vm.callCallable(args[0], []runtime.Value{list.Elements[i]})
+			result, err := cb.call1(vm, list.Elements[i])
 			if err != nil {
 				return nil, true, err
 			}
@@ -1072,8 +1092,9 @@ func (vm *VM) listHigherOrderMethod(instruction Instruction, list *runtime.List,
 			return nil, true, fmt.Errorf("list.containsBy expects two arguments (value, function)")
 		}
 		target, fn := args[0], args[1]
+		cb := vm.prepareHofCallback(fn)
 		for _, el := range list.Elements {
-			key, err := vm.callCallable(fn, []runtime.Value{el})
+			key, err := cb.call1(vm, el)
 			if err != nil {
 				return nil, true, err
 			}
@@ -1090,8 +1111,9 @@ func (vm *VM) listHigherOrderMethod(instruction Instruction, list *runtime.List,
 		if len(args) != 1 {
 			return nil, true, fmt.Errorf("list.indexBy expects one argument (function)")
 		}
+		cb := vm.prepareHofCallback(args[0])
 		for i, el := range list.Elements {
-			result, err := vm.callCallable(args[0], []runtime.Value{el})
+			result, err := cb.call1(vm, el)
 			if err != nil {
 				return nil, true, err
 			}
@@ -1131,9 +1153,10 @@ func (vm *VM) listHigherOrderMethod(instruction Instruction, list *runtime.List,
 		}
 		target := args[1]
 		lo, hi := 0, len(list.Elements)
+		cb := vm.prepareHofCallback(args[0])
 		for lo < hi {
 			mid := (lo + hi) / 2
-			key, err := vm.callCallable(args[0], []runtime.Value{list.Elements[mid]})
+			key, err := cb.call1(vm, list.Elements[mid])
 			if err != nil {
 				return nil, true, err
 			}
@@ -1196,12 +1219,13 @@ func (vm *VM) listHigherOrderMethod(instruction Instruction, list *runtime.List,
 			return runtime.Null{}, true, nil
 		}
 		best := list.Elements[0]
-		bestKey, err := vm.callCallable(args[0], []runtime.Value{best})
+		cb := vm.prepareHofCallback(args[0])
+		bestKey, err := cb.call1(vm, best)
 		if err != nil {
 			return nil, true, err
 		}
 		for _, el := range list.Elements[1:] {
-			key, err := vm.callCallable(args[0], []runtime.Value{el})
+			key, err := cb.call1(vm, el)
 			if err != nil {
 				return nil, true, err
 			}
@@ -1222,12 +1246,13 @@ func (vm *VM) listHigherOrderMethod(instruction Instruction, list *runtime.List,
 			return runtime.Null{}, true, nil
 		}
 		best := list.Elements[0]
-		bestKey, err := vm.callCallable(args[0], []runtime.Value{best})
+		cb := vm.prepareHofCallback(args[0])
+		bestKey, err := cb.call1(vm, best)
 		if err != nil {
 			return nil, true, err
 		}
 		for _, el := range list.Elements[1:] {
-			key, err := vm.callCallable(args[0], []runtime.Value{el})
+			key, err := cb.call1(vm, el)
 			if err != nil {
 				return nil, true, err
 			}
@@ -1260,8 +1285,9 @@ func (vm *VM) listHigherOrderMethod(instruction Instruction, list *runtime.List,
 			el  runtime.Value
 		}
 		pairs := make([]keyedEl, len(list.Elements))
+		cb := vm.prepareHofCallback(args[0])
 		for i, el := range list.Elements {
-			key, err := vm.callCallable(args[0], []runtime.Value{el})
+			key, err := cb.call1(vm, el)
 			if err != nil {
 				return nil, true, err
 			}
@@ -1305,8 +1331,9 @@ func (vm *VM) listHigherOrderMethod(instruction Instruction, list *runtime.List,
 			el  runtime.Value
 		}
 		pairs := make([]keyedEl, len(list.Elements))
+		cb := vm.prepareHofCallback(args[0])
 		for i, el := range list.Elements {
-			key, err := vm.callCallable(args[0], []runtime.Value{el})
+			key, err := cb.call1(vm, el)
 			if err != nil {
 				return nil, true, err
 			}
@@ -1345,8 +1372,9 @@ func (vm *VM) listHigherOrderMethod(instruction Instruction, list *runtime.List,
 		sum := new(big.Rat)
 		hasFloat := false
 		var floatSum float64
+		cb := vm.prepareHofCallback(args[0])
 		for _, el := range list.Elements {
-			key, err := vm.callCallable(args[0], []runtime.Value{el})
+			key, err := cb.call1(vm, el)
 			if err != nil {
 				return nil, true, err
 			}
@@ -1396,8 +1424,9 @@ func (vm *VM) listHigherOrderMethod(instruction Instruction, list *runtime.List,
 		if len(args) != 1 {
 			return nil, true, fmt.Errorf("list.averageBy expects one argument (function)")
 		}
+		cb := vm.prepareHofCallback(args[0])
 		mean, err := native.DecimalMean(len(list.Elements), func(i int) (runtime.Value, error) {
-			return vm.callCallable(args[0], []runtime.Value{list.Elements[i]})
+			return cb.call1(vm, list.Elements[i])
 		}, "list.averageBy")
 		return mean, true, err
 	case "topK":
@@ -1506,8 +1535,9 @@ func (vm *VM) listHigherOrderMethod(instruction Instruction, list *runtime.List,
 			return nil, true, fmt.Errorf("list.%s: second argument must be a list", name)
 		}
 		otherKeys := make([]runtime.Value, len(other.Elements))
+		cb := vm.prepareHofCallback(args[1])
 		for i, el := range other.Elements {
-			key, err := vm.callCallable(args[1], []runtime.Value{el})
+			key, err := cb.call1(vm, el)
 			if err != nil {
 				return nil, true, err
 			}
@@ -1515,7 +1545,7 @@ func (vm *VM) listHigherOrderMethod(instruction Instruction, list *runtime.List,
 		}
 		keys := make([]runtime.Value, len(list.Elements))
 		for i, el := range list.Elements {
-			key, err := vm.callCallable(args[1], []runtime.Value{el})
+			key, err := cb.call1(vm, el)
 			if err != nil {
 				return nil, true, err
 			}
@@ -1540,8 +1570,9 @@ func (vm *VM) listHigherOrderMethod(instruction Instruction, list *runtime.List,
 			n = len(other.Elements)
 		}
 		result := make([]runtime.Value, n)
+		cb := vm.prepareHofCallback(fn)
 		for i := 0; i < n; i++ {
-			combined, err := vm.callCallable(fn, []runtime.Value{list.Elements[i], other.Elements[i]})
+			combined, err := cb.call2(vm, list.Elements[i], other.Elements[i])
 			if err != nil {
 				return nil, true, err
 			}
@@ -1560,8 +1591,9 @@ func (vm *VM) stringSearchMethod(s runtime.String, name string, args []runtime.V
 		}
 		matches := []runtime.Value{}
 		if vm.isCallableValue(args[0]) {
+			cb := vm.prepareHofCallback(args[0])
 			for i, r := range []rune(s.Value) {
-				keep, err := vm.callCallable(args[0], []runtime.Value{runtime.String{Value: string(r)}})
+				keep, err := cb.call1(vm, runtime.String{Value: string(r)})
 				if err != nil {
 					return true, nil, err
 				}
@@ -1613,8 +1645,9 @@ func (vm *VM) dictCollectionsMethod(graph runtime.Dict, name string, args []runt
 		matches := []runtime.Value{}
 		var cbErr error
 		if vm.isCallableValue(args[0]) {
+			cb := vm.prepareHofCallback(args[0])
 			graph.ForEachEntry(func(_ string, entry runtime.DictEntry) bool {
-				keep, err := vm.callCallable(args[0], []runtime.Value{entry.Value})
+				keep, err := cb.call1(vm, entry.Value)
 				if err != nil {
 					cbErr = err
 					return false
@@ -1820,5 +1853,5 @@ func (vm *VM) dictCollectionsMethod(graph runtime.Dict, name string, args []runt
 		}
 		return &runtime.List{Elements: path}, true, nil
 	}
-	return native.ExtendedMethod(graph, name, args, vm.callCallable)
+	return native.ExtendedMethod(graph, name, args, vm.extendedCallback())
 }

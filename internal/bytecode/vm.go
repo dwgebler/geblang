@@ -228,6 +228,7 @@ type VM struct {
 	methodLookupIndices  []int64
 	methodLookupValid    bool
 	methodSites          *methodSiteCache
+	primitiveSites       *primitiveSiteCache
 	guardSites           *guardSiteCache
 	fieldWriteSites      *fieldWriteSiteCache
 	hostedMethods        *hostedMethodCache
@@ -610,6 +611,7 @@ func (e recoverableNativeError) Unwrap() error {
 type vmTypedError struct {
 	class   string
 	message string
+	fields  map[string]runtime.Value
 }
 
 func (e vmTypedError) Error() string { return e.class + ": " + e.message }
@@ -626,7 +628,7 @@ func asVMTypedError(err error) (vmTypedError, bool) {
 	}
 	var nativeErr runtime.TypedError
 	if errors.As(err, &nativeErr) {
-		return vmTypedError{class: nativeErr.ErrorClass(), message: nativeErr.Error()}, true
+		return vmTypedError{class: nativeErr.ErrorClass(), message: nativeErr.Error(), fields: runtime.NewRecoverableError(err).Fields}, true
 	}
 	return vmTypedError{}, false
 }
@@ -1360,7 +1362,7 @@ func (vm *VM) dispatchLoop(instructions []Instruction, inlineExitDepth int) erro
 			if err := vm.appendListSlot(*instruction); err != nil {
 				var typed vmTypedError
 				if errors.As(err, &typed) {
-					nextIP, throwErr := vm.throwTyped(*instruction, ip, typed.class, typed.message)
+					nextIP, throwErr := vm.throwTypedError(*instruction, ip, typed)
 					if throwErr != nil {
 						return throwErr
 					}
@@ -2280,7 +2282,7 @@ func (vm *VM) dispatchLoop(instructions []Instruction, inlineExitDepth int) erro
 			if err != nil {
 				var typed vmTypedError
 				if errors.As(err, &typed) {
-					nextIP, throwErr := vm.throwTyped(*instruction, ip, typed.class, typed.message)
+					nextIP, throwErr := vm.throwTypedError(*instruction, ip, typed)
 					if throwErr != nil {
 						return throwErr
 					}
@@ -4108,6 +4110,12 @@ func (vm *VM) throwTyped(instruction Instruction, ip int, class, message string)
 	return vm.jumpToExceptionHandler(instruction, ip)
 }
 
+func (vm *VM) throwTypedError(instruction Instruction, ip int, typed vmTypedError) (int, error) {
+	errValue := vm.withErrorStackTrace(runtime.Error{Class: typed.class, Message: typed.message, Fields: typed.fields}, int(instruction.Line))
+	vm.pendingThrow = &errValue
+	return vm.jumpToExceptionHandler(instruction, ip)
+}
+
 func (vm *VM) rethrow(instruction Instruction, ip int) (int, error) {
 	if vm.pendingThrow == nil {
 		return ip, nil
@@ -5276,7 +5284,7 @@ func (vm *VM) setIndex(instruction Instruction, ip int) (int, error) {
 		}
 		if err := vmCheckDictWriteTags(value, index, newValue); err != nil {
 			if typed, ok := err.(vmTypedError); ok {
-				return vm.throwTyped(instruction, ip, typed.class, typed.message)
+				return vm.throwTypedError(instruction, ip, typed)
 			}
 			return 0, vm.callPropagate(instruction, err)
 		}
@@ -7893,11 +7901,11 @@ func (vm *VM) callPropagate(instruction Instruction, err error) error {
 	}
 	var typed vmTypedError
 	if errors.As(err, &typed) {
-		return vm.typedFault(instruction, typed.class, typed.message)
+		return vmThrownError{err: vm.withErrorStackTrace(runtime.Error{Class: typed.class, Message: typed.message, Fields: typed.fields}, int(instruction.Line))}
 	}
 	var classified runtime.TypedError
 	if errors.As(err, &classified) {
-		return vm.typedFault(instruction, classified.ErrorClass(), runtime.NewRecoverableError(err).Message)
+		return vmThrownError{err: vm.withErrorStackTrace(runtime.NewRecoverableError(err), int(instruction.Line))}
 	}
 	// Untagged host errors (network, file) get the evaluator's classification so catch (IOError) matches on both backends.
 	if class := runtime.RecoverableErrorClass(err); class != "RuntimeError" {

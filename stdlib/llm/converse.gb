@@ -1,7 +1,6 @@
 module llm.converse;
 import llm.contract;
 import llm.shared;
-import json;
 
 /** A Bedrock Converse request body from the llm message and option shapes. */
 export func payload(list<dict<string, any>> messages, dict<string, any> opts, string label): dict<string, any> {
@@ -237,6 +236,7 @@ export class ConverseStream {
     string model;
     list<any> blocks = [];
     dict<int, string> toolInput = {};
+    dict<string, string> invalidInput = {};
     dict<string, any> rawUsage = {};
     string stopReason = "";
 
@@ -268,7 +268,12 @@ export class ConverseStream {
             int index = ev["contentBlockIndex"] as int;
             if (this.toolInput.contains(index)) {
                 string raw = this.toolInput[index];
-                ((this.blocks[index] as dict<string, any>)["toolUse"] as dict<string, any>)["input"] = raw.isEmpty() ? {} : json.parse(raw);
+                let use = (this.blocks[index] as dict<string, any>)["toolUse"] as dict<string, any>;
+                let args = shared.toolArguments(raw);
+                use["input"] = args ?? {};
+                if (args == null) {
+                    this.invalidInput[(use["toolUseId"] ?? "") as string] = raw;
+                }
             }
             shared.emit(callback, opts, {"type": "block_stop", "index": index});
         } else if (kind == "messageStop") {
@@ -325,7 +330,7 @@ export class ConverseStream {
                 blocks.push(b);
             }
         }
-        return assemble(blocks, this.stopReason, this.rawUsage, this.model);
+        return shared.markInvalidArguments(assemble(blocks, this.stopReason, this.rawUsage, this.model), this.invalidInput);
     }
 }
 

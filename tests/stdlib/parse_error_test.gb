@@ -1,0 +1,72 @@
+/**
+ * @title Data-format parsers throw ParseError (1.51.0)
+ * @summary Malformed input to json, yaml, toml, xml and csv parsers and to a request's json() throws ParseError with line, column and offset; ParseError extends RuntimeError.
+ */
+import test;
+import json;
+import yaml;
+import toml;
+import xml;
+import csv;
+import http;
+
+class Point {
+    int x = 0;
+}
+
+func failure(any parse): string {
+    try {
+        parse();
+    } catch (ParseError e) {
+        return "${e.line}:${e.column}";
+    }
+    return "no error";
+}
+
+class ParseErrorTest extends test.Test {
+    @test
+    func everyParserThrowsParseError(): void {
+        let jsonAt = failure(func(): any { return json.parse('{"a": '); });
+        let parseAsAt = failure(func(): any { return json.parseAs('{"x": ', Point); });
+        let yamlAt = failure(func(): any { return yaml.parse("a: [1"); });
+        let tomlAt = failure(func(): any { return toml.parse("a = "); });
+        let xmlAt = failure(func(): any { return xml.parse("<a><b></a>"); });
+        let csvAt = failure(func(): any { return csv.parse("a,\"b\nc"); });
+        let requestAt = failure(
+            func(): any {
+                return http.Request({"method": "POST", "path": "/", "body": "{"}).json();
+            }
+        );
+
+        this.assertEquals("1:6", jsonAt);
+        this.assertEquals("1:6", parseAsAt);
+        this.assertEquals("1:0", yamlAt);
+        this.assertEquals("1:4", tomlAt);
+        this.assertEquals("1:10", xmlAt);
+        this.assertEquals("2:2", csvAt);
+        this.assertEquals("1:1", requestAt);
+    }
+
+    @test
+    func parseErrorIsARuntimeError(): void {
+        string caught = "";
+
+        try {
+            json.parse("nope");
+        } catch (RuntimeError e) {
+            caught = "${typeof(e)} ${e instanceof ParseError} ${e.offset}";
+        }
+
+        this.assertEquals("ParseError true 1", caught);
+    }
+
+    @test
+    func tryParseStillReturnsTheSamePosition(): void {
+        let result = json.tryParse('{"a": ');
+        let error = result["error"] as dict<string, any>;
+
+        let thrownAt = failure(func(): any { return json.parse('{"a": '); });
+
+        this.assertEquals(thrownAt, "${error["line"]}:${error["column"]}");
+    }
+}

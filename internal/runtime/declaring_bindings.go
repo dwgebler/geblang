@@ -97,7 +97,7 @@ func substituteParams(arg string, params []string, bindings map[string]string) (
 
 // ResolveInheritedTypeBindings rebinds ancestors' type parameters through each extends clause from the instance's own bindings.
 func ResolveInheritedTypeBindings(instance *Instance) {
-	if instance == nil || instance.Class == nil || instance.Class.Parent == nil {
+	if instance == nil || instance.Class == nil || !hasGenericAncestor(instance.Class) {
 		return
 	}
 	owned := map[string]bool{}
@@ -127,6 +127,15 @@ func ResolveInheritedTypeBindings(instance *Instance) {
 		}
 		bindings = next
 	}
+}
+
+func hasGenericAncestor(class *Class) bool {
+	for parent := class.Parent; parent != nil; parent = parent.Parent {
+		if len(parent.TypeParameters) > 0 {
+			return true
+		}
+	}
+	return false
 }
 
 func isPlainIdentifier(s string) bool {

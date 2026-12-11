@@ -18,7 +18,7 @@ func registerJSON(r *Registry) {
 		}
 		value, parseErr := parseJSONDirect(text, opts.allowDuplicateKeys)
 		if parseErr != nil {
-			return nil, fmt.Errorf("%s", parseErr.Message)
+			return nil, ParseFailure(parseErr)
 		}
 		return value, nil
 	})
@@ -145,7 +145,7 @@ func jsonParseAsCtx(ctx ConversionContext, args []runtime.Value) (runtime.Value,
 	}
 	value, parseErr := parseJSONDirect(text, opts.allowDuplicateKeys)
 	if parseErr != nil {
-		return nil, fmt.Errorf("%s", parseErr.Message)
+		return nil, ParseFailure(parseErr)
 	}
 	result, err := deserializeIntoClassCtx(ctx, class, value)
 	if err != nil {

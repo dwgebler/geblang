@@ -1,0 +1,277 @@
+/**
+ * @title llm tool calls whose arguments were cut off
+ * @summary A reply that stops partway through a tool call keeps its text, usage and blocks; the call's arguments become {} with the raw text in invalidArguments, on the Responses API, Chat Completions, their streams and the Anthropic and Bedrock streams, and a conversation answers such a call with an error result instead of running the tool.
+ */
+import test;
+import bytes;
+import http;
+import io;
+import json;
+import sys;
+import llm;
+
+const string CUT_ARGS = "{\"path\": \"ap";
+
+const string CONVERSE_CUT = "000000760000005296d5fade0b3a6576656e742d7479706507000c6d65737361676553746172740d3a636f6e74656e742d747970650700106170706c69636174696f6e2f6a736f6e0d3a6d6573736167652d747970650700056576656e747b22726f6c65223a22617373697374616e74227d6fa8c599000000b70000005732cacf3a0b3a6576656e742d74797065070011636f6e74656e74426c6f636b53746172740d3a636f6e74656e742d747970650700106170706c69636174696f6e2f6a736f6e0d3a6d6573736167652d747970650700056576656e747b22636f6e74656e74426c6f636b496e646578223a302c227374617274223a7b22746f6f6c557365223a7b22746f6f6c5573654964223a22747531222c226e616d65223a2277656174686572227d7d7d7ded05d9000000ae000000575f3a3ac90b3a6576656e742d74797065070011636f6e74656e74426c6f636b44656c74610d3a636f6e74656e742d747970650700106170706c69636174696f6e2f6a736f6e0d3a6d6573736167652d747970650700056576656e747b22636f6e74656e74426c6f636b496e646578223a302c2264656c7461223a7b22746f6f6c557365223a7b22696e707574223a227b5c22636974795c223a205c224c69227d7d7dd1b48e460000007d00000056e6680fd60b3a6576656e742d74797065070010636f6e74656e74426c6f636b53746f700d3a636f6e74656e742d747970650700106170706c69636174696f6e2f6a736f6e0d3a6d6573736167652d747970650700056576656e747b22636f6e74656e74426c6f636b496e646578223a307db32e4d340000007c00000051456cb3c50b3a6576656e742d7479706507000b6d65737361676553746f700d3a636f6e74656e742d747970650700106170706c69636174696f6e2f6a736f6e0d3a6d6573736167652d747970650700056576656e747b2273746f70526561736f6e223a226d61785f746f6b656e73227d1dde1136000000b60000004e6bc14e4a0b3a6576656e742d747970650700086d657461646174610d3a636f6e74656e742d747970650700106170706c69636174696f6e2f6a736f6e0d3a6d6573736167652d747970650700056576656e747b227573616765223a7b22696e707574546f6b656e73223a31312c226f7574707574546f6b656e73223a372c22746f74616c546f6b656e73223a31387d2c226d657472696373223a7b226c6174656e63794d73223a357d7db56f648d";
+
+func serve(any body, string contentType): dict<string, any> {
+    let dir = io.tempDir("llmcut_");
+    let server = http.listen("127.0.0.1:0", func(dict<string, any> req): dict<string, any> {
+        return {"status": 200, "headers": {"Content-Type": contentType}, "body": body};
+    });
+    let port = (http.serverAddr(server).split(":")[1] as string) as int;
+    sys.sleep(20);
+    return {"server": server, "dir": dir, "endpoint": "http://127.0.0.1:" + (port as string)};
+}
+
+func stop(dict<string, any> mock): void {
+    http.shutdown(mock["server"]);
+    io.remove(mock["dir"] as string);
+}
+
+func client(string provider, dict<string, any> mock, dict<string, any> extra): llm.Client {
+    dict<string, any> opts = {
+        "provider": provider,
+        "apiKey": "k",
+        "region": "us-east-1",
+        "accessKey": "AK",
+        "secretKey": "SK",
+        "endpoint": mock["endpoint"],
+        "maxRetries": 0,
+    };
+    for (k, v in extra) {
+        opts[k] = v;
+    }
+    return llm.client(opts);
+}
+
+func sse(list<string> events): string {
+    string out = "";
+    for (e in events) {
+        out = out + "data: " + e + "\n\n";
+    }
+    return out;
+}
+
+func onlyCall(dict<string, any> result): dict<string, any> {
+    let calls = result["toolCalls"] as list<any>;
+    return calls[0] as dict<string, any>;
+}
+
+func noStream(): callable {
+    return func(string t): void {};
+}
+
+class CutOffToolArgumentsTest extends test.Test {
+    @test
+    func responsesApiKeepsTheReply(): void {
+        string reply = json.stringify({
+            "model": "gpt-6.2-sol",
+            "status": "incomplete",
+            "incomplete_details": {"reason": "max_output_tokens"},
+            "output": [
+                {
+                    "type": "message",
+                    "role": "assistant",
+                    "content": [{"type": "output_text", "text": "Reading."}],
+                },
+                {
+                    "type": "function_call",
+                    "call_id": "call_1",
+                    "name": "read_file",
+                    "arguments": CUT_ARGS,
+                },
+            ],
+            "usage": {"input_tokens": 10, "output_tokens": 50, "total_tokens": 60},
+        });
+        let mock = serve(reply, "application/json");
+
+        let r = client("openai", mock, {"api": "responses"}).chat(
+            [{"role": "user", "content": "Go"}],
+            {"model": "gpt-6.2-sol"}
+        );
+        stop(mock);
+
+        this.assertEquals("Reading.", r["content"]);
+        this.assertEquals("length", r["stopReason"]);
+        this.assertEquals(60, (r["usage"] as dict<string, any>)["totalTokens"]);
+        this.assertEquals(2, (r["blocks"] as list<any>).length());
+        this.assertEquals(
+            {"id": "call_1", "name": "read_file", "arguments": {}, "invalidArguments": CUT_ARGS},
+            onlyCall(r)
+        );
+    }
+
+    @test
+    func chatCompletionsKeepsTheReply(): void {
+        string reply = json.stringify({
+            "model": "m",
+            "choices": [
+                {
+                    "finish_reason": "length",
+                    "message": {
+                        "role": "assistant",
+                        "content": "",
+                        "tool_calls": [
+                            {
+                                "id": "call_1",
+                                "type": "function",
+                                "function": {"name": "read_file", "arguments": CUT_ARGS},
+                            },
+                        ],
+                    },
+                },
+            ],
+            "usage": {"prompt_tokens": 10, "completion_tokens": 50, "total_tokens": 60},
+        });
+        let mock = serve(reply, "application/json");
+
+        let r = client("openai", mock, {}).chat([{"role": "user", "content": "Go"}], {"model": "m"});
+        stop(mock);
+
+        this.assertEquals(60, (r["usage"] as dict<string, any>)["totalTokens"]);
+        this.assertEquals(
+            {"id": "call_1", "name": "read_file", "arguments": {}, "invalidArguments": CUT_ARGS},
+            onlyCall(r)
+        );
+    }
+
+    @test
+    func chatCompletionsStreamKeepsTheReply(): void {
+        let events = sse([
+            json.stringify({
+                "model": "m",
+                "choices": [
+                    {
+                        "index": 0,
+                        "delta": {
+                            "tool_calls": [
+                                {
+                                    "index": 0,
+                                    "id": "call_1",
+                                    "function": {"name": "read_file", "arguments": "{\"path\": "},
+                                },
+                            ],
+                        },
+                    },
+                ],
+            }),
+            json.stringify({
+                "model": "m",
+                "choices": [
+                    {
+                        "index": 0,
+                        "delta": {"tool_calls": [{"index": 0, "function": {"arguments": "\"ap"}}]},
+                        "finish_reason": "length",
+                    },
+                ],
+            }),
+            json.stringify({
+                "model": "m",
+                "choices": [],
+                "usage": {"prompt_tokens": 10, "completion_tokens": 50, "total_tokens": 60},
+            }),
+            "[DONE]",
+        ]);
+        let mock = serve(events, "text/event-stream");
+
+        let r = client("openai", mock, {}).chatStream(
+            [{"role": "user", "content": "Go"}],
+            {"model": "m"},
+            noStream()
+        );
+        stop(mock);
+
+        this.assertEquals(60, (r["usage"] as dict<string, any>)["totalTokens"]);
+        this.assertEquals(
+            {"id": "call_1", "name": "read_file", "arguments": {}, "invalidArguments": CUT_ARGS},
+            onlyCall(r)
+        );
+    }
+
+    @test
+    func anthropicStreamKeepsTheReply(): void {
+        let events = sse([
+            "{\"type\":\"message_start\",\"message\":{\"model\":\"claude-opus-5-5\",\"usage\":{\"input_tokens\":10,\"output_tokens\":1}}}",
+            "{\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"tool_use\",\"id\":\"toolu_1\",\"name\":\"read_file\",\"input\":{}}}",
+            "{\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"{\\\"path\\\": \\\"ap\"}}",
+            "{\"type\":\"content_block_stop\",\"index\":0}",
+            "{\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"max_tokens\"},\"usage\":{\"output_tokens\":50}}",
+            "{\"type\":\"message_stop\"}",
+        ]);
+        let mock = serve(events, "text/event-stream");
+
+        let r = client("anthropic", mock, {}).chatStream(
+            [{"role": "user", "content": "Go"}],
+            {"model": "claude-opus-5-5", "maxTokens": 50},
+            noStream()
+        );
+        stop(mock);
+
+        this.assertEquals("max_tokens", r["stopReason"]);
+        this.assertEquals(50, (r["usage"] as dict<string, any>)["outputTokens"]);
+        this.assertEquals(
+            {"id": "toolu_1", "name": "read_file", "arguments": {}, "invalidArguments": CUT_ARGS},
+            onlyCall(r)
+        );
+        this.assertEquals({}, ((r["blocks"] as list<any>)[0] as dict<string, any>)["input"]);
+    }
+
+    @test
+    func converseStreamKeepsTheReply(): void {
+        let mock = serve(bytes.fromHex(CONVERSE_CUT), "application/vnd.amazon.eventstream");
+
+        let r = client("bedrock", mock, {}).chatStream(
+            [{"role": "user", "content": "Go"}],
+            {"model": "amazon.nova-pro-v1"},
+            noStream()
+        );
+        stop(mock);
+
+        this.assertEquals("max_tokens", r["stopReason"]);
+        this.assertEquals(18, (r["usage"] as dict<string, any>)["totalTokens"]);
+        this.assertEquals(
+            {"id": "tu1", "name": "weather", "arguments": {}, "invalidArguments": "{\"city\": \"Li"},
+            onlyCall(r)
+        );
+        this.assertEquals(
+            [{"toolUse": {"toolUseId": "tu1", "name": "weather", "input": {}}}],
+            r["blocks"]
+        );
+    }
+
+    @test
+    func aConversationAnswersACutOffCallWithAnError(): void {
+        list<string> ran = [];
+        let fake = llm.fake([
+            llm.toolTurn([{"name": "ping", "arguments": {}, "invalidArguments": "{\"a\": "}], {
+                "usage": {"inputTokens": 5, "outputTokens": 7},
+            }),
+            llm.textTurn("Done."),
+        ]);
+        let tools = [
+            {
+                "name": "ping",
+                "parameters": {"type": "object"},
+                "function": func(): string {
+                    ran.push("ping");
+                    return "pong";
+                },
+            },
+        ];
+        let convo = llm.conversation(fake, {"model": "m", "tools": tools});
+
+        let r = convo.run("Go");
+
+        let toolMessage = (r["messages"] as list<any>)[2] as dict<string, any>;
+        this.assertEquals("tool", toolMessage["role"]);
+        this.assertTrue(toolMessage["isError"] as bool);
+        this.assertEquals(
+            "arguments for ping were not valid JSON; the call may have been cut off, so call ping again with complete arguments",
+            toolMessage["content"]
+        );
+        this.assertEquals([], ran);
+        this.assertEquals(7, (convo.usage as dict<string, any>)["outputTokens"]);
+        this.assertEquals("Done.", r["content"]);
+    }
+}

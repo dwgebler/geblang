@@ -351,7 +351,7 @@ io.println(ConfigError("app.yaml").message);   # cannot read app.yaml
 | `IOError` | `Error` | File, network and operating-system failures, including a process that cannot be started |
 | `TimeoutError` | `IOError` | An operation passed its time limit, such as an HTTP client call |
 | `TlsError` | `IOError` | A TLS handshake or certificate failure |
-| `ParseError` | `Error` | Parsing failures |
+| `ParseError` | `RuntimeError` | Malformed input to a data-format parser such as `json.parse`; `e.line`, `e.column` and `e.offset` give the position |
 | `MatchError` | `Error` | Non-exhaustive match |
 | `AssertionError` | `Error` | Failed `assert(...)` or `test.Test` assertion |
 | `ImmutableError` | `Error` | Mutation of a frozen value (whole-class `@immutable`, `@dataclass(frozen: true)`, or a set-once field after construction) |

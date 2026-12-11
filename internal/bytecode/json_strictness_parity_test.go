@@ -36,14 +36,14 @@ show("unknown", func(): any { return json.parse("{}", {"strict": true}); });
 show("badType", func(): any { return json.parse("{}", {"allowDuplicateKeys": "yes"}); });
 `
 	ev, vm := parityOutputs(t, source)
-	want := `parse: RuntimeError duplicate object key "a"
+	want := `parse: ParseError duplicate object key "a"
 allow: {"a": 2}
-off: RuntimeError duplicate object key "a"
-nested: RuntimeError duplicate object key "b"
+off: ParseError duplicate object key "a"
+nested: ParseError duplicate object key "b"
 siblings: {"a": {"a": 1}, "b": [{"a": 1}, {"a": 2}]}
-wide: RuntimeError duplicate object key "c"
-ninth: RuntimeError duplicate object key "a"
-escaped: RuntimeError duplicate object key "a"
+wide: ParseError duplicate object key "c"
+ninth: ParseError duplicate object key "a"
+escaped: ParseError duplicate object key "a"
 validate: false
 validateAllow: true
 detailed: {"error": {"column": 3, "line": 3, "message": "duplicate object key \"a\"", "offset": 15}, "valid": false}
@@ -104,7 +104,7 @@ nested: MissingFieldError Address.city is required (at home.city)
 list: MissingFieldError Address.city is required (at others[1].city)
 dict: MissingFieldError Address.city is required (at byName.k.city)
 ok: 1 n 3 null x null
-dup: RuntimeError duplicate object key "id"
+dup: ParseError duplicate object key "id"
 dupAllow: 2
 boundRequired: MissingFieldError Box.item is required
 boundNullable: null
@@ -190,10 +190,10 @@ show("frameOk", func(): any { return dataframe.fromJson("[{\"a\": 1}, {\"a\": 2}
 -0 true true 0 []
 0.5 true true 0.5 []
 0e1 true true 0.0 []
-parse: RuntimeError invalid number literal "01": leading zero
+parse: ParseError invalid number literal "01": leading zero
 stringifyUnknown: RuntimeError json.stringify options: unknown key "pretty"
 stringifyKnown: {"a":2,"b":1}
-frameDup: RuntimeError json records parse: duplicate object key "a"
+frameDup: ParseError json records parse: duplicate object key "a"
 frameOk: 2
 `
 	if ev != want {

@@ -665,7 +665,8 @@ func dfCsvText(frame *runtime.DataFrame) (string, error) {
 // absent fields.
 func dfJsonRecords(text string) (*runtime.DataFrame, error) {
 	if _, perr := ParseJSONText(text); perr != nil {
-		return nil, fmt.Errorf("json records parse: %s", perr.Message)
+		perr.Message = "json records parse: " + perr.Message
+		return nil, ParseFailure(perr)
 	}
 	var records []map[string]any
 	if err := json.Unmarshal([]byte(text), &records); err != nil {

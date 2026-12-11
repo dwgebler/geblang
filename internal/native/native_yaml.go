@@ -16,7 +16,7 @@ func registerYAML(r *Registry) {
 		}
 		value, parseErr := ParseYAMLText(text)
 		if parseErr != nil {
-			return nil, fmt.Errorf("%s", parseErr.Message)
+			return nil, ParseFailure(parseErr)
 		}
 		return value, nil
 	})
@@ -140,7 +140,7 @@ func yamlParseAsCtx(ctx ConversionContext, args []runtime.Value) (runtime.Value,
 	}
 	value, parseErr := ParseYAMLText(text)
 	if parseErr != nil {
-		return nil, fmt.Errorf("%s", parseErr.Message)
+		return nil, ParseFailure(parseErr)
 	}
 	return deserializeIntoClassCtx(ctx, class, value)
 }

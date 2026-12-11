@@ -34,17 +34,13 @@ export class Credentials {
  * credentials, then EC2 instance metadata (IMDSv2).
  */
 export func resolve(dict<string, any> opts, string label): Credentials {
-    if (opts.contains("accessKey") || opts.contains("secretKey")) {
-        if (!opts.contains("accessKey") || !opts.contains("secretKey")) {
+    let accessKey = optionText(opts, "accessKey");
+    let secretKey = optionText(opts, "secretKey");
+    if (accessKey != null || secretKey != null) {
+        if (accessKey == null || secretKey == null) {
             throw RuntimeError(label + ": opts.accessKey and opts.secretKey must be given together");
         }
-        return Credentials(
-            opts["accessKey"] as string,
-            opts["secretKey"] as string,
-            (opts["sessionToken"] ?? "") as string,
-            0,
-            "opts"
-        );
+        return Credentials(accessKey as string, secretKey as string, optionText(opts, "sessionToken") ?? "", 0, "opts");
     }
     if (opts.contains("profile")) {
         return fromProfile(opts["profile"] as string, true, label) as Credentials;
@@ -87,6 +83,12 @@ export func region(dict<string, any> opts): ?string {
 }
 
 /** An unset or empty variable both count as absent, as in the AWS tools. */
+/** An option's text, or null when it is missing, null or empty. */
+func optionText(dict<string, any> opts, string name): ?string {
+    let value = opts[name] ?? null;
+    return value == null || (value as string).isEmpty() ? null : value as string;
+}
+
 func env(string name): ?string {
     let value = sys.getenv(name);
     return value == null || (value as string).isEmpty() ? null : value;

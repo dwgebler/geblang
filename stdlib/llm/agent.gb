@@ -498,6 +498,9 @@ export class Conversation {
         if (!tool.contains("function")) {
             return failed("tool ${name} has no function to run");
         }
+        if (call.contains("invalidArguments")) {
+            return failed("arguments for ${name} were not valid JSON; the call may have been cut off, so call ${name} again with complete arguments");
+        }
         let args = call["arguments"] ?? {};
         if (!(args instanceof dict)) {
             return failed("arguments for ${name} must be a JSON object");

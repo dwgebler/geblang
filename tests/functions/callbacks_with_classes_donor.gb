@@ -1,0 +1,14 @@
+module callbacks_with_classes_donor;
+
+export class Tally {
+    int total = 0;
+
+    func add(int x): int {
+        this.total += x;
+        return this.total;
+    }
+}
+
+export func double(int x): int {
+    return x * 2;
+}

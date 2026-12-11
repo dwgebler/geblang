@@ -2,6 +2,7 @@ package native
 
 import (
 	"encoding/csv"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -216,7 +217,12 @@ func readCSVAll(text string, opts csvOptions) ([][]string, error) {
 	reader.TrimLeadingSpace = opts.trimSpace
 	rows, err := reader.ReadAll()
 	if err != nil {
-		return nil, fmt.Errorf("csv parse: %v", err)
+		parseErr := ParseError{Message: fmt.Sprintf("csv parse: %v", err), Offset: -1}
+		var csvErr *csv.ParseError
+		if errors.As(err, &csvErr) {
+			parseErr.Line, parseErr.Column = int64(csvErr.Line), int64(csvErr.Column)
+		}
+		return nil, ParseFailure(&parseErr)
 	}
 	return rows, nil
 }

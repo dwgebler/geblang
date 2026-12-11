@@ -492,5 +492,11 @@ class VertexTest extends test.Test {
                 "llm.vertex.chat: temperature and topP are not accepted"
             )
         );
+        this.assertEquals(
+            "llm.vertex.chat: extra.top_k is not accepted on anthropic_version vertex-2026-10-21; leave it out, or set apiVersion to vertex-2023-10-16",
+            raised(
+                func(): any { return current.chat(HI, {"model": CLAUDE, "extra": {"top_k": 5}}); }
+            )
+        );
     }
 }
