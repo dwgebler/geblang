@@ -1,7 +1,9 @@
 package main
 
 import (
+	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -129,6 +131,31 @@ func TestRunnerRunsExportedTestClasses(t *testing.T) {
 			}
 			if !strings.Contains(text, "total=6 failed=0 passed=6") {
 				t.Errorf("%s %s run: want 6 passing tests:\n%s", runtimeName, pass, text)
+			}
+		}
+	}
+}
+
+func TestRunnerRunsExportedClassesInLanguageCorpus(t *testing.T) {
+	bin := buildGeblangBinary(t, false)
+	files := map[string]string{}
+	for _, name := range []string{"test_exported_class_test.gb", "test_exported_class_donor.gb"} {
+		content, err := os.ReadFile(filepath.Join("..", "..", "tests", "stdlib", name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		files[name] = string(content)
+	}
+	dir := writeTestCorpus(t, files)
+	for _, runtimeName := range []string{"vm", "evaluator"} {
+		for _, pass := range []string{"first", "cached"} {
+			out, err := exec.Command(bin, "test", "--runtime", runtimeName, dir).CombinedOutput()
+			text := string(out)
+			if err != nil {
+				t.Fatalf("%s %s run: %v\n%s", runtimeName, pass, err, text)
+			}
+			if !strings.Contains(text, "total=3 failed=0 passed=3") {
+				t.Errorf("%s %s run: want 3 passing tests:\n%s", runtimeName, pass, text)
 			}
 		}
 	}

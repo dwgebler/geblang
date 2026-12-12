@@ -2,7 +2,7 @@
  * @title Exported test classes run
  * @summary geblang test runs a test class declared with export, including one
  * that extends a suite imported from another module. The run count is checked
- * by TestRunnerRunsExportedTestClasses.
+ * by TestRunnerRunsExportedClassesInLanguageCorpus.
  */
 import test;
 import test_exported_class_donor as donor;
