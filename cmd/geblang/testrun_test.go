@@ -276,7 +276,7 @@ func TestPrepareTestProgramRejectsModulesOnlyTheRunnerImports(t *testing.T) {
 		if err := os.WriteFile(path, []byte(src), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		_, err := prepareTestProgram(path, nil, "", nil, "summary")
+		_, err := prepareTestProgram(path, testSelection{}, "summary")
 		if err == nil || !strings.Contains(err.Error(), "module \""+module+"\" is used without an import") {
 			t.Fatalf("%s: want missing-import error, got %v", module, err)
 		}

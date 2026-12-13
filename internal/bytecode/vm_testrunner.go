@@ -350,15 +350,28 @@ func (vm *VM) invalidateNativeCache() {
 	}
 }
 
-// RunTestClass runs all @test-decorated methods on a bytecode class and returns a result dict.
-func (vm *VM) RunTestClass(class runtime.BytecodeClass, tagFilter []string, methodFilter []string) (runtime.Value, error) {
-	if class.Module != vm.moduleName && vm.moduleLoader != nil {
-		return vm.moduleLoader.RunModuleTestClass(class, tagFilter, methodFilter, vm)
+func emptyTestRunResult() runtime.Value {
+	entries := map[string]runtime.DictEntry{}
+	for _, key := range []string{"total", "passed", "failed", "skipped"} {
+		k := runtime.String{Value: key}
+		entries[native.DictKey(k)] = runtime.DictEntry{Key: k, Value: runtime.NewInt64(0)}
 	}
-	return vm.RunTestClassAt(class.Index, tagFilter, methodFilter)
+	for _, key := range []string{"failures", "tests"} {
+		k := runtime.String{Value: key}
+		entries[native.DictKey(k)] = runtime.DictEntry{Key: k, Value: &runtime.List{}}
+	}
+	return runtime.DictFromEntries(entries, nil)
 }
 
-func (vm *VM) RunTestClassAt(classIndex int64, tagFilter []string, methodFilter []string) (runtime.Value, error) {
+// RunTestClass runs all @test-decorated methods on a bytecode class and returns a result dict.
+func (vm *VM) RunTestClass(class runtime.BytecodeClass, tagFilter []string, methodFilter []string, nameFilter []string) (runtime.Value, error) {
+	if class.Module != vm.moduleName && vm.moduleLoader != nil {
+		return vm.moduleLoader.RunModuleTestClass(class, tagFilter, methodFilter, nameFilter, vm)
+	}
+	return vm.RunTestClassAt(class.Index, tagFilter, methodFilter, nameFilter)
+}
+
+func (vm *VM) RunTestClassAt(classIndex int64, tagFilter []string, methodFilter []string, nameFilter []string) (runtime.Value, error) {
 	if classIndex < 0 || int(classIndex) >= len(vm.chunk.Classes) {
 		return nil, fmt.Errorf("class index out of range")
 	}
@@ -370,10 +383,6 @@ func (vm *VM) RunTestClassAt(classIndex int64, tagFilter []string, methodFilter 
 	tagSet := map[string]bool{}
 	for _, t := range tagFilter {
 		tagSet[strings.ToLower(t)] = true
-	}
-	nameSet := map[string]bool{}
-	for _, n := range methodFilter {
-		nameSet[n] = true
 	}
 
 	// callKey is the lookup key; displayName is used in failure messages.
@@ -431,7 +440,7 @@ func (vm *VM) RunTestClassAt(classIndex int64, tagFilter []string, methodFilter 
 					}
 				}
 			}
-			if len(nameSet) > 0 && !nameSet[displayName] {
+			if !native.TestMethodSelected(methodFilter, nameFilter, classInfo.Name, displayName) {
 				continue
 			}
 			skip := false
@@ -455,6 +464,9 @@ func (vm *VM) RunTestClassAt(classIndex int64, tagFilter []string, methodFilter 
 		}
 	}
 	collectMethods(vm.chunk, classInfo)
+	if len(testMethods) == 0 && (len(tagFilter) > 0 || len(methodFilter) > 0 || len(nameFilter) > 0) {
+		return emptyTestRunResult(), nil
+	}
 
 	instanceValue, err := vm.ConstructClass(classIndex, nil)
 	instance, ok := instanceValue.(*runtime.Instance)

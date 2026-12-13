@@ -66,11 +66,12 @@ method-chain breaks; break a long chain yourself and `fmt` keeps it.
 ## geblang test and the test framework
 
 ```sh
-geblang test <file-or-dir>                     # finds *_test.gb recursively, runs on the VM
+geblang test <file-or-dir>...                  # finds *_test.gb recursively, runs on the VM
 geblang test --runtime evaluator <path>        # same suite on the evaluator
 geblang test --jobs 4 <path>                   # up to 4 files at once, each in its own process
 geblang test --tag integration <path>          # only @tag("integration") methods (repeatable)
 geblang test --class UserTest --method login <path>
+geblang test --filter 'User*.login*' <path>     # Class.method glob, case-insensitive (repeatable)
 geblang test --verbose <path>                  # PASS/FAIL per method
 geblang test --format teamcity <path>          # JetBrains service messages
 ```

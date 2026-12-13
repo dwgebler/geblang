@@ -31,7 +31,7 @@ func writeTestFileResult(path string, result testFileResult) error {
 	return os.WriteFile(path, data, 0o600)
 }
 
-func runParallelTestFiles(files []string, jobs int, args []string) ([]testFileResult, error) {
+func runParallelTestFiles(files []string, ledgerRoots map[string]string, jobs int, args []string) ([]testFileResult, error) {
 	executable, err := os.Executable()
 	if err != nil {
 		return nil, err
@@ -60,7 +60,7 @@ func runParallelTestFiles(files []string, jobs int, args []string) ([]testFileRe
 					return
 				}
 				resultPath := filepath.Join(dir, fmt.Sprintf("%d.json", index))
-				childArgs := append(append([]string(nil), args...), "--internal-test-result", resultPath, files[index])
+				childArgs := append(append([]string(nil), args...), "--internal-test-ledger-root", ledgerRoots[files[index]], "--internal-test-result", resultPath, files[index])
 				cmd := exec.CommandContext(ctx, executable, childArgs...)
 				cmd.WaitDelay = 2 * time.Second
 				// Each child gets its own result protocol; user output cannot forge totals.

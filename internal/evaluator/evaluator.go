@@ -192,7 +192,7 @@ type builtinFunc func(call *ast.CallExpression, args []runtime.Value) (runtime.V
 type MethodDispatcher interface {
 	HasInstanceMethod(instance *runtime.Instance, name string) bool
 	CallInstanceMethod(instance *runtime.Instance, name string, args []runtime.Value) (runtime.Value, error)
-	RunTestClass(class runtime.BytecodeClass, tagFilter []string, methodFilter []string) (runtime.Value, error)
+	RunTestClass(class runtime.BytecodeClass, tagFilter []string, methodFilter []string, nameFilter []string) (runtime.Value, error)
 	PatchNative(module, name string, fn native.Function)
 	UnpatchNative(module, name string)
 	NativeSnapshot() map[string]native.Function

@@ -28,7 +28,7 @@ type preparedTest struct {
 }
 
 // prepareTestProgram builds the merged runner program; a nil result (no error) means a class filter matched no test class in the file.
-func prepareTestProgram(path string, tags []string, classFilter string, methodFilters []string, format string) (*preparedTest, error) {
+func prepareTestProgram(path string, sel testSelection, format string) (*preparedTest, error) {
 	source, err := os.ReadFile(path)
 	if err != nil {
 		return nil, err
@@ -55,24 +55,22 @@ func prepareTestProgram(path string, tags []string, classFilter string, methodFi
 	}
 	classes := testClasses(parsed, base, resolver)
 	declared := len(classes)
-	if classFilter != "" {
-		filtered := classes[:0]
-		for _, name := range classes {
-			if name == classFilter {
-				filtered = append(filtered, name)
-			}
+	filtered := classes[:0]
+	for _, name := range classes {
+		if sel.classSelected(name) {
+			filtered = append(filtered, name)
 		}
-		classes = filtered
 	}
+	classes = filtered
 	// Analyze before appending the runner, whose imports would hide a missing import in the test file.
 	if err := analyzeCrossModule(path, base, resolver); err != nil {
 		return nil, err
 	}
 	// A file without test classes still runs its top-level code so a failure there is reported.
-	if len(classes) == 0 && (declared > 0 || classFilter != "") {
+	if len(classes) == 0 && (declared > 0 || len(sel.classes) > 0) {
 		return nil, nil
 	}
-	runnerProgram, err := parseOnly(buildTestRunner(classes, tags, methodFilters, format))
+	runnerProgram, err := parseOnly(buildTestRunner(classes, sel, format))
 	if err != nil {
 		return nil, err
 	}

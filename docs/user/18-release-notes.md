@@ -1,5 +1,21 @@
 # Release Notes
 
+## 1.51.1
+
+### Added
+
+- `geblang test` accepts several files and directories in one run. They run
+  in the order given, a file reached twice runs once, and each path finds its
+  own `KNOWN_DIVERGENCES.md`.
+- `geblang test --filter pattern` selects tests by `Class.method`, or by a
+  class or method name when the pattern has no dot. `--class` and `--method`
+  now take patterns too, and `--class` can repeat. Patterns are
+  case-insensitive globs with `*` and `?`. A run whose filters select no tests
+  fails with `no tests matched the filters`.
+- `test.run` takes a `filter` option of `Class.method` patterns, and its
+  `methods` option now takes case-insensitive patterns. A class with no
+  selected tests is not constructed, so its `setupClass` does not run.
+
 ## 1.51.0
 
 ### Changed

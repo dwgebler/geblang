@@ -324,7 +324,7 @@ type ModuleLoader interface {
 	// ModuleChunk returns a loaded module's chunk, so a caller can read a cross-module parent's class metadata.
 	ModuleChunk(module string) (*Chunk, bool)
 	// RunModuleTestClass runs test.run for a class on its home module's VM, where its class index is valid.
-	RunModuleTestClass(class runtime.BytecodeClass, tagFilter []string, methodFilter []string, caller *VM) (runtime.Value, error)
+	RunModuleTestClass(class runtime.BytecodeClass, tagFilter []string, methodFilter []string, nameFilter []string, caller *VM) (runtime.Value, error)
 	// ConstructModuleClassNamed selects the constructor overload and orders named/positional args in the class's home chunk (names[i] pairs with args[i], "" for positional).
 	ConstructModuleClassNamed(class runtime.BytecodeClass, args []runtime.Value, names []string, typeArgs []string, caller *VM) (runtime.Value, error)
 	// CallModuleOverloaded selects a positional overload of an exported overload set in its home chunk and calls it; displayName is the call-site-qualified name for selection errors.

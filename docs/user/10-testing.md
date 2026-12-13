@@ -56,8 +56,13 @@ Save as `tests/calculator_test.gb` and run:
 geblang test tests/calculator_test.gb
 ```
 
-You can pass either a single file or a directory. Directory paths are
-walked recursively for files matching `*_test.gb`.
+You can pass files, directories or a mix of both. Directory paths are
+walked recursively for files matching `*_test.gb`. Paths run in the order
+given, and a file reached through two paths runs once:
+
+```sh
+geblang test tests/core/ tests/stdlib/web_router_test.gb
+```
 
 Each test file is checked like a script before it runs: an error that
 `geblang check` or `geblang run` reports, such as a module used without an
@@ -65,8 +70,8 @@ import, fails the file.
 
 Every test file runs its top-level code, including a file that declares no
 test classes, so a top-level `assert`, throw or `sys.exit` there fails the
-file. Only `--class` skips a file: one with no class of that name does not
-run at all.
+file. Only `--class` skips a file: one with no class matching the pattern does
+not run at all.
 
 ## Parallel test files
 
@@ -464,14 +469,31 @@ geblang test --tag integration --tag slow tests/
 `geblang test` runs only methods that carry at least one of the supplied
 tags. Without `--tag` it runs every `@test` method.
 
-To narrow a run further, `--class ClassName` restricts to one test
-class and `--method methodName` restricts to one method (repeat
-`--method` for several). These combine with `--tag` and with each
-other:
+To narrow a run further, select tests by name. Name patterns are
+case-insensitive, accept `*` and `?` wildcards, and each flag can be
+repeated:
+
+- `--class pattern` runs only matching test classes.
+- `--method pattern` runs only matching methods.
+- `--filter pattern` matches `Class.method`, as in `--filter 'User*.login*'`.
+  A pattern without a dot matches either the class or the method name.
+  A test runs when any `--filter` matches it.
+
+A pattern without wildcards must match the whole name: `--filter user`
+does not select `UserTest`, but `--filter 'user*'` does. The flags combine
+with each other and with `--tag`: a test must satisfy each kind of flag
+given.
 
 ```sh
 geblang test --class UserTest --method login tests/user_test.gb
+geblang test --filter 'User*.login*' --filter '*.logout' tests/
 ```
+
+A class with no selected tests is not constructed, so its `setupClass` does
+not run. If the filters select no tests at all, the run fails with
+`no tests matched the filters`, so a mistyped pattern cannot pass
+unnoticed. A malformed pattern, such as `[`, is a usage error (exit
+code 2).
 
 ## Data-driven tests
 

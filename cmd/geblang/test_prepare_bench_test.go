@@ -13,7 +13,7 @@ func BenchmarkPrepareTestProgram(b *testing.B) {
 	}
 	b.ReportAllocs()
 	for b.Loop() {
-		prepared, err := prepareTestProgram(path, nil, "", nil, "summary")
+		prepared, err := prepareTestProgram(path, testSelection{}, "summary")
 		if err != nil || prepared == nil {
 			b.Fatalf("prepare: %v, %v", prepared, err)
 		}

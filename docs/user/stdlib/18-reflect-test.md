@@ -225,6 +225,21 @@ own instance and share state with the tests through `static` fields (see
 Use `@tag("name")` to group tests and pass `{"tags": ["name"]}` to `test.run`
 to run only matching methods.
 
+`test.run` also selects tests by name. Patterns are case-insensitive and
+accept `*` and `?` wildcards:
+
+- `"methods"`: method-name patterns, such as `["login*"]`.
+- `"filter"`: patterns matched against `Class.method`, such as
+  `["User*.login*"]`. A pattern without a dot matches the class name or the
+  method name. A test runs when any filter matches it.
+
+The options combine: a test must match a tag (when `tags` is given), a method
+pattern (when `methods` is given) and a filter (when `filter` is given). The
+class name is that of the class passed to `test.run`, including for
+inherited tests. When the options select nothing, the class is not
+constructed and `setupClass` does not run. A malformed pattern, such as
+`"["`, throws.
+
 ```gb
 import io;
 import test;

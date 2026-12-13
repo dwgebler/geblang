@@ -18,20 +18,15 @@ func (e *Evaluator) testRun(call *ast.CallExpression, args []runtime.Value) (run
 		if e.vmDispatcher == nil {
 			return nil, fmt.Errorf("%s requires VM dispatcher for bytecode class", call.Callee.String())
 		}
-		var tagFilter, methodFilter []string
-		if len(args) == 2 {
-			options, err := testRunOptionsFromArgs(call, args)
-			if err != nil {
-				return nil, err
-			}
-			for tag := range options.tags {
-				tagFilter = append(tagFilter, tag)
-			}
-			for name := range options.methods {
-				methodFilter = append(methodFilter, name)
-			}
+		var tagFilter []string
+		options, err := testRunOptionsFromArgs(call, args)
+		if err != nil {
+			return nil, err
 		}
-		return e.vmDispatcher.RunTestClass(bytecodeClass, tagFilter, methodFilter)
+		for tag := range options.tags {
+			tagFilter = append(tagFilter, tag)
+		}
+		return e.vmDispatcher.RunTestClass(bytecodeClass, tagFilter, options.methods, options.filters)
 	}
 	class, ok := args[0].(*runtime.Class)
 	if !ok {
@@ -40,6 +35,10 @@ func (e *Evaluator) testRun(call *ast.CallExpression, args []runtime.Value) (run
 	options, err := testRunOptionsFromArgs(call, args)
 	if err != nil {
 		return nil, err
+	}
+	methods := filterTestMethods(class.Name, decoratedMethods(class, "test"), options)
+	if len(methods) == 0 && options.filtering() {
+		return emptyTestRunResult(), nil
 	}
 	instanceValue, err := e.instantiateClass(class, nil)
 	constructFailure := testConstructorFailure(err)
@@ -51,7 +50,6 @@ func (e *Evaluator) testRun(call *ast.CallExpression, args []runtime.Value) (run
 	failures := []runtime.Value{}
 	tests := []runtime.Value{}
 	lastPassed, lastPassedName := -1, ""
-	methods := filterTestMethods(decoratedMethods(class, "test"), options.tags, options.methods)
 	if constructFailure != nil {
 		failed = int64(len(methods))
 		for _, method := range methods {
@@ -309,7 +307,22 @@ func testCaseSkipped(name string, reason string) runtime.Value {
 
 type testRunOptions struct {
 	tags    map[string]bool
-	methods map[string]bool
+	methods []string
+	filters []string
+}
+
+func (o testRunOptions) filtering() bool {
+	return len(o.tags) > 0 || len(o.methods) > 0 || len(o.filters) > 0
+}
+
+func emptyTestRunResult() runtime.Value {
+	entries := map[string]runtime.DictEntry{}
+	for _, key := range []string{"total", "passed", "failed", "skipped"} {
+		putDict(entries, key, runtime.NewInt64(0))
+	}
+	putDict(entries, "failures", &runtime.List{})
+	putDict(entries, "tests", &runtime.List{})
+	return runtime.DictFromEntries(entries, nil)
 }
 
 func testRunOptionsFromArgs(call *ast.CallExpression, args []runtime.Value) (testRunOptions, error) {
@@ -335,38 +348,58 @@ func testRunOptionsFromArgs(call *ast.CallExpression, args []runtime.Value) (tes
 			options.tags[strings.ToLower(tag.Value)] = true
 		}
 	}
-	if value, ok := dictField(dict, "methods"); ok {
-		list, ok := value.(*runtime.List)
+	for _, key := range []string{"methods", "filter"} {
+		value, ok := dictField(dict, key)
 		if !ok {
-			return options, fmt.Errorf("%s options.methods must be list<string>", call.Callee.String())
+			continue
 		}
-		options.methods = map[string]bool{}
-		for _, element := range list.Elements {
-			name, ok := element.(runtime.String)
-			if !ok {
-				return options, fmt.Errorf("%s options.methods must be list<string>", call.Callee.String())
-			}
-			options.methods[name.Value] = true
+		patterns, err := testPatternList(call, key, value)
+		if err != nil {
+			return options, err
+		}
+		if key == "methods" {
+			options.methods = patterns
+		} else {
+			options.filters = patterns
 		}
 	}
 	return options, nil
 }
 
-func filterTestMethods(methods []runtime.Function, tags map[string]bool, names map[string]bool) []runtime.Function {
-	if len(tags) == 0 && len(names) == 0 {
+func testPatternList(call *ast.CallExpression, key string, value runtime.Value) ([]string, error) {
+	list, ok := value.(*runtime.List)
+	if !ok {
+		return nil, fmt.Errorf("%s options.%s must be list<string>", call.Callee.String(), key)
+	}
+	patterns := make([]string, 0, len(list.Elements))
+	for _, element := range list.Elements {
+		pattern, ok := element.(runtime.String)
+		if !ok {
+			return nil, fmt.Errorf("%s options.%s must be list<string>", call.Callee.String(), key)
+		}
+		if err := native.ValidateTestPattern(pattern.Value); err != nil {
+			return nil, fmt.Errorf("%s options.%s: %v", call.Callee.String(), key, err)
+		}
+		patterns = append(patterns, pattern.Value)
+	}
+	return patterns, nil
+}
+
+func filterTestMethods(className string, methods []runtime.Function, options testRunOptions) []runtime.Function {
+	if !options.filtering() {
 		return methods
 	}
 	filtered := []runtime.Function{}
 	for _, method := range methods {
-		if len(names) > 0 && !names[method.Name] {
+		if !native.TestMethodSelected(options.methods, options.filters, className, method.Name) {
 			continue
 		}
-		if len(tags) == 0 {
+		if len(options.tags) == 0 {
 			filtered = append(filtered, method)
 			continue
 		}
 		for _, tag := range testMethodTags(method) {
-			if tags[strings.ToLower(tag)] {
+			if options.tags[strings.ToLower(tag)] {
 				filtered = append(filtered, method)
 				break
 			}

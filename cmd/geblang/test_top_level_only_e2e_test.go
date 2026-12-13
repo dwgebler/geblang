@@ -47,7 +47,8 @@ func TestTestFileWithoutClassesRunsTopLevelCode(t *testing.T) {
 		}
 	}
 	out, err := exec.Command(bin, "test", "--class", "Missing", fixture).CombinedOutput()
-	if err != nil || strings.Contains(string(out), "_test.gb:") {
-		t.Fatalf("a class filter must skip files without a matching class, got %v:\n%s", err, out)
+	exit, isExit := err.(*exec.ExitError)
+	if !isExit || exit.ExitCode() != 1 || strings.Contains(string(out), "_test.gb:") || !strings.Contains(string(out), "no tests matched the filters") {
+		t.Fatalf("a class filter must skip files without a matching class and report the empty selection, got %v:\n%s", err, out)
 	}
 }

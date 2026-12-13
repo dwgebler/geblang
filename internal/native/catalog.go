@@ -1435,7 +1435,7 @@ var stdlibCatalog = map[string]*lazyDoc[ModuleDoc]{
 	}),
 	"test": module(func() ModuleDoc {
 		return ModuleDoc{Functions: map[string]FunctionDoc{
-			"run":        Fn([]string{"Type testClass", "dict<string, any> options = {}"}, "dict<string, any>", "Runs tests for a class."),
+			"run":        Fn([]string{"Type testClass", "dict<string, any> options = {}"}, "dict<string, any>", "Runs tests for a class. Options: tags, methods (method-name globs) and filter (Class.method globs), case-insensitive."),
 			"mock":       Fn([]string{"string moduleName", "dict<string, callable> replacements"}, "void", "Patch stdlib functions with user-supplied callables for the duration of the current @test method. Auto-restored between methods."),
 			"patch":      Fn([]string{"any classOrObject", "string methodName", "callable replacement"}, "void", "Replace an instance method on a class or one object for the current @test method; the replacement receives the receiver then the call's arguments. Auto-restored between methods."),
 			"restore":    Fn([]string{"any moduleOrTarget", "string name"}, "void", "Remove a single test.mock patch (module name, function name) or test.patch replacement (class or object, method name)."),

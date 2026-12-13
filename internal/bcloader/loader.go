@@ -974,7 +974,7 @@ func (l *Loader) ConstructModuleClass(class runtime.BytecodeClass, args []runtim
 	return result, err
 }
 
-func (l *Loader) RunModuleTestClass(class runtime.BytecodeClass, tagFilter []string, methodFilter []string, caller *bytecode.VM) (runtime.Value, error) {
+func (l *Loader) RunModuleTestClass(class runtime.BytecodeClass, tagFilter []string, methodFilter []string, nameFilter []string, caller *bytecode.VM) (runtime.Value, error) {
 	host, chunk, ok := l.hostChunk(class.Module)
 	if !ok {
 		if class.Module == "" {
@@ -983,7 +983,7 @@ func (l *Loader) RunModuleTestClass(class runtime.BytecodeClass, tagFilter []str
 		return nil, fmt.Errorf("module %s is not loaded", class.Module)
 	}
 	vm, pool := l.hostedModuleVM(host, class.Module, chunk, caller)
-	result, err := vm.RunTestClassAt(class.Index, tagFilter, methodFilter)
+	result, err := vm.RunTestClassAt(class.Index, tagFilter, methodFilter, nameFilter)
 	l.adoptDestructibles(pool, vm, caller)
 	l.releaseModuleVM(pool, vm, err)
 	return result, err

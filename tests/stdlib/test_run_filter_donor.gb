@@ -1,0 +1,18 @@
+module test_run_filter_donor;
+import test;
+
+export class Calls {
+    static list<string> setups = [];
+}
+
+export class AccountSuite extends test.Test {
+    func setupClass(): void { Calls.setups.push("account"); }
+    @test func loginWorks(): void { this.assertTrue(true); }
+    @test func logoutWorks(): void { this.assertTrue(true); }
+    @test func resetPassword(): void { this.assertTrue(true); }
+}
+
+export class OrderSuite extends AccountSuite {
+    func setupClass(): void { Calls.setups.push("order"); }
+    @test func placeOrder(): void { this.assertTrue(true); }
+}

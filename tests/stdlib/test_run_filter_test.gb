@@ -1,0 +1,71 @@
+/**
+ * @title test.run method and name filters
+ * @summary test.run selects tests with case-insensitive globs: `methods`
+ * matches method names and `filter` matches Class.method, or a class or
+ * method name when the pattern has no dot. A class with nothing selected is
+ * not set up.
+ */
+import test;
+import test_run_filter_donor as donor;
+
+class TestRunFilterTest extends test.Test {
+    func names(dict<string, any> result): list<string> {
+        list<string> out = [];
+        for (c in result["tests"] as list<any>) {
+            out.push((c as dict<string, any>)["name"] as string);
+        }
+        return out;
+    }
+
+    @test
+    func methodGlobsIgnoreCase(): void {
+        let result = test.run(donor.AccountSuite, {"methods": ["LOG*"]});
+
+        this.assertEquals(["loginWorks", "logoutWorks"], this.names(result));
+    }
+
+    @test
+    func filterMatchesClassDotMethod(): void {
+        let result = test.run(donor.AccountSuite, {"filter": ["account*.*password"]});
+
+        this.assertEquals(["resetPassword"], this.names(result));
+    }
+
+    @test
+    func filterWithoutADotMatchesTheClassOrAMethod(): void {
+        let byClass = test.run(donor.AccountSuite, {"filter": ["accountsuite"]});
+        let byMethod = test.run(donor.AccountSuite, {"filter": ["?ogin*"]});
+
+        this.assertEquals(3, byClass["total"]);
+        this.assertEquals(["loginWorks"], this.names(byMethod));
+    }
+
+    @test
+    func filtersAreAlternativesAndMethodsNarrowThem(): void {
+        let result = test.run(donor.AccountSuite, {"filter": ["*.login*", "*.reset*"], "methods": ["*works"]});
+
+        this.assertEquals(["loginWorks"], this.names(result));
+    }
+
+    @test
+    func subclassFiltersCoverInheritedTests(): void {
+        let result = test.run(donor.OrderSuite, {"filter": ["ordersuite.log*"]});
+
+        this.assertEquals(["loginWorks", "logoutWorks"], this.names(result));
+    }
+
+    @test
+    func aClassWithNothingSelectedIsNotSetUp(): void {
+        donor.Calls.setups = [];
+
+        let result = test.run(donor.OrderSuite, {"filter": ["account*.*"]});
+
+        this.assertEquals(0, result["total"]);
+        this.assertEquals([], donor.Calls.setups);
+    }
+
+    @test
+    func malformedPatternThrows(): void {
+        this.assertThrows(func(): void { test.run(donor.AccountSuite, {"filter": ["["]}); }, "invalid test pattern");
+    }
+}

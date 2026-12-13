@@ -567,11 +567,12 @@ func printHelp(writer io.Writer, topic string) bool {
 		fmt.Fprintln(writer, "  geblang --vm-strict -m app.main --verbose")
 		return true
 	case "test":
-		fmt.Fprintln(writer, "usage: geblang test [--jobs N] [--tag name] [--class ClassName] [--method methodName]")
+		fmt.Fprintln(writer, "usage: geblang test [--jobs N] [--tag name] [--class pattern] [--method pattern] [--filter pattern]")
 		fmt.Fprintln(writer, "                    [--runtime vm|evaluator] [--verbose|-v|--format <summary|verbose|teamcity>]")
-		fmt.Fprintln(writer, "                    [--allow-ffi <glob>] [--allow-process-control] [--allow-onnx] [--allow-browser] <file-or-dir>")
+		fmt.Fprintln(writer, "                    [--allow-ffi <glob>] [--allow-process-control] [--allow-onnx] [--allow-browser] <file-or-dir>...")
 		fmt.Fprintln(writer)
 		fmt.Fprintln(writer, "Runs Geblang test files. Directory paths discover *_test.gb files recursively.")
+		fmt.Fprintln(writer, "Several paths run in the order given; a file named twice runs once.")
 		fmt.Fprintln(writer, "Tests run on the bytecode VM by default; a file the VM cannot compile fails loudly.")
 		fmt.Fprintln(writer, "--jobs N runs up to N files in isolated processes (default 1); methods remain sequential.")
 		fmt.Fprintln(writer, "Parallel output is buffered per file and printed in discovery order; failures are aggregated.")
@@ -580,8 +581,11 @@ func printHelp(writer io.Writer, topic string) bool {
 		fmt.Fprintln(writer, "A file with a '# @vm-divergence: <key>' comment and a matching KNOWN_DIVERGENCES.md row")
 		fmt.Fprintln(writer, "runs on the evaluator as an accepted divergence and is reported in the summary.")
 		fmt.Fprintln(writer, "--tag name runs only tests decorated with the given tag. Repeat to include multiple tags.")
-		fmt.Fprintln(writer, "--class ClassName restricts the run to that test class.")
-		fmt.Fprintln(writer, "--method methodName restricts the run to that method (repeat for multiple methods).")
+		fmt.Fprintln(writer, "Name patterns are case-insensitive and accept * and ? wildcards; each flag can repeat.")
+		fmt.Fprintln(writer, "--class pattern restricts the run to matching test classes; files with none are skipped.")
+		fmt.Fprintln(writer, "--method pattern restricts the run to matching methods.")
+		fmt.Fprintln(writer, "--filter pattern matches Class.method, or a class or method name when it has no dot.")
+		fmt.Fprintln(writer, "A run whose filters match no tests fails with 'no tests matched the filters'.")
 		fmt.Fprintln(writer, "--verbose / -v prints each test class and method with PASS/FAIL status (testdox-style).")
 		fmt.Fprintln(writer, "--format teamcity emits ##teamcity[...] service messages for JetBrains IDE test runners.")
 		fmt.Fprintln(writer, "--allow-ffi <glob> / --allow-process-control / --allow-onnx / --allow-browser grant the matching capability to the run (default-deny).")
@@ -594,6 +598,8 @@ func printHelp(writer io.Writer, topic string) bool {
 		fmt.Fprintln(writer, "  geblang test --verbose tests/")
 		fmt.Fprintln(writer, "  geblang test --format teamcity tests/")
 		fmt.Fprintln(writer, "  geblang test --class UserTest --method login tests/user_test.gb")
+		fmt.Fprintln(writer, "  geblang test tests/core/ tests/stdlib/web_router_test.gb")
+		fmt.Fprintln(writer, "  geblang test --filter 'User*.login*' tests/")
 		return true
 	case "check":
 		fmt.Fprintln(writer, "usage: geblang check [--json] [--no-lint] [--strict] <file-or-dir>")
@@ -1657,9 +1663,7 @@ func bytecodeCacheStats() (cacheStats, error) {
 }
 
 func runTests(args []string) {
-	tags := []string{}
-	classFilter := ""
-	methodFilters := []string{}
+	sel := testSelection{}
 	paths := []string{}
 	format := "summary"
 	allowFFI := []string{}
@@ -1729,21 +1733,28 @@ func runTests(args []string) {
 				fmt.Fprintln(os.Stderr, "geblang test --tag expects a name")
 				os.Exit(2)
 			}
-			tags = append(tags, args[i+1])
+			sel.tags = append(sel.tags, args[i+1])
 			i++
 		case "--class":
 			if i+1 >= len(args) {
-				fmt.Fprintln(os.Stderr, "geblang test --class expects a class name")
+				fmt.Fprintln(os.Stderr, "geblang test --class expects a class name or pattern")
 				os.Exit(2)
 			}
-			classFilter = args[i+1]
+			sel.classes = append(sel.classes, args[i+1])
 			i++
 		case "--method":
 			if i+1 >= len(args) {
-				fmt.Fprintln(os.Stderr, "geblang test --method expects a method name")
+				fmt.Fprintln(os.Stderr, "geblang test --method expects a method name or pattern")
 				os.Exit(2)
 			}
-			methodFilters = append(methodFilters, args[i+1])
+			sel.methods = append(sel.methods, args[i+1])
+			i++
+		case "--filter":
+			if i+1 >= len(args) {
+				fmt.Fprintln(os.Stderr, "geblang test --filter expects a pattern such as Class.method")
+				os.Exit(2)
+			}
+			sel.filters = append(sel.filters, args[i+1])
 			i++
 		case "--verbose", "-v":
 			format = "verbose"
@@ -1780,8 +1791,12 @@ func runTests(args []string) {
 		fmt.Fprintf(os.Stderr, "geblang test --format must be one of summary, verbose, teamcity (got %q)\n", format)
 		os.Exit(2)
 	}
-	if len(paths) != 1 {
-		fmt.Fprintln(os.Stderr, "usage: geblang test [--jobs N] [--tag name] [--verbose|--format <summary|verbose|teamcity>] <file-or-dir>")
+	if len(paths) == 0 {
+		fmt.Fprintln(os.Stderr, "usage: geblang test [--jobs N] [--tag name] [--class pattern] [--method pattern] [--filter pattern] [--verbose|--format <summary|verbose|teamcity>] <file-or-dir>...")
+		os.Exit(2)
+	}
+	if err := sel.validate(); err != nil {
+		fmt.Fprintln(os.Stderr, err)
 		os.Exit(2)
 	}
 	cleanupTemp := func() {}
@@ -1793,7 +1808,7 @@ func runTests(args []string) {
 		cleanupTemp()
 		os.Exit(code)
 	}
-	files, err := discoverTestFiles(paths[0])
+	files, ledgerRoots, err := discoverTestPaths(paths)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		exit(1)
@@ -1802,14 +1817,10 @@ func runTests(args []string) {
 		fmt.Fprintln(os.Stderr, "no test files found")
 		exit(1)
 	}
-	ledgerRoot := paths[0]
 	if workerResultPath != "" && workerLedgerRoot != "" {
-		ledgerRoot = workerLedgerRoot
-	}
-	ledger, err := loadDivergenceLedger(ledgerRoot)
-	if err != nil {
-		fmt.Fprintln(os.Stderr, err)
-		exit(1)
+		for _, file := range files {
+			ledgerRoots[file] = workerLedgerRoot
+		}
 	}
 	annotations := map[string]string{}
 	for _, file := range files {
@@ -1820,7 +1831,7 @@ func runTests(args []string) {
 		}
 		annotations[file] = key
 	}
-	if err := validateDivergences(files, annotations, ledger); err != nil {
+	if err := validateDivergencesByRoot(files, annotations, ledgerRoots); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		exit(1)
 	}
@@ -1830,7 +1841,7 @@ func runTests(args []string) {
 			exit(2)
 		}
 		file := files[0]
-		total, failed, skipped, runErr := runTestFile(file, tags, classFilter, methodFilters, format, allowFFI, evaluatorLane || annotations[file] != "")
+		total, failed, skipped, runErr := runTestFile(file, sel, format, allowFFI, evaluatorLane || annotations[file] != "")
 		result := testFileResult{Total: total, Failed: failed, Skipped: skipped}
 		if runErr != nil {
 			result.Error = runErr.Error()
@@ -1855,24 +1866,16 @@ func runTests(args []string) {
 		}
 	}
 	if jobs > 1 {
-		workerArgs := []string{"test", "--jobs", "1", "--format", format, "--internal-test-ledger-root", paths[0]}
+		workerArgs := []string{"test", "--jobs", "1", "--format", format}
 		if evaluatorLane {
 			workerArgs = append(workerArgs, "--runtime", "evaluator")
 		}
-		for _, tag := range tags {
-			workerArgs = append(workerArgs, "--tag", tag)
-		}
-		if classFilter != "" {
-			workerArgs = append(workerArgs, "--class", classFilter)
-		}
-		for _, method := range methodFilters {
-			workerArgs = append(workerArgs, "--method", method)
-		}
+		workerArgs = append(workerArgs, sel.args()...)
 		for _, path := range allowFFI {
 			workerArgs = append(workerArgs, "--allow-ffi", path)
 		}
 		workerArgs = append(workerArgs, capabilityArgs...)
-		results, err := runParallelTestFiles(files, jobs, workerArgs)
+		results, err := runParallelTestFiles(files, ledgerRoots, jobs, workerArgs)
 		if err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			exit(1)
@@ -1891,7 +1894,7 @@ func runTests(args []string) {
 	} else {
 		for _, file := range files {
 			useEval := evaluatorLane || annotations[file] != ""
-			fileTotal, fileFailed, fileSkipped, err := runTestFile(file, tags, classFilter, methodFilters, format, allowFFI, useEval)
+			fileTotal, fileFailed, fileSkipped, err := runTestFile(file, sel, format, allowFFI, useEval)
 			if err != nil {
 				reportTestFileFailure(file, err.Error(), format)
 				fileErrors++
@@ -1900,6 +1903,10 @@ func runTests(args []string) {
 			failed += fileFailed
 			skipped += fileSkipped
 		}
+	}
+	if total == 0 && fileErrors == 0 && sel.active() {
+		fmt.Fprintln(os.Stderr, "no tests matched the filters")
+		exit(1)
 	}
 	// A file that failed to load or run counts as one failed test.
 	total += int64(fileErrors)
@@ -1983,8 +1990,8 @@ func discoverTestFiles(path string) ([]string, error) {
 }
 
 // runTestFile runs one file on the VM (default) or the evaluator when useEval is set (whole-run evaluator lane or an accepted per-file divergence).
-func runTestFile(path string, tags []string, classFilter string, methodFilters []string, format string, allowFFI []string, useEval bool) (int64, int64, int64, error) {
-	prep, err := prepareTestProgram(path, tags, classFilter, methodFilters, format)
+func runTestFile(path string, sel testSelection, format string, allowFFI []string, useEval bool) (int64, int64, int64, error) {
+	prep, err := prepareTestProgram(path, sel, format)
 	if err != nil {
 		return 0, 0, 0, err
 	}
@@ -2061,7 +2068,7 @@ func testClasses(program *ast.Program, scope *ast.Program, resolver *modules.Res
 	return classes
 }
 
-func buildTestRunner(classes []string, tags []string, methodFilters []string, format string) string {
+func buildTestRunner(classes []string, sel testSelection, format string) string {
 	var b strings.Builder
 	b.WriteString("import io;\nimport sys;\nimport test;\n")
 	b.WriteString("let __geb_total = 0;\nlet __geb_failed = 0;\nlet __geb_skipped = 0;\n")
@@ -2086,25 +2093,12 @@ func buildTestRunner(classes []string, tags []string, methodFilters []string, fo
 		b.WriteString("    return out;\n")
 		b.WriteString("}\n")
 	}
-	tagList := "[]"
-	if len(tags) > 0 {
-		quoted := make([]string, 0, len(tags))
-		for _, tag := range tags {
-			quoted = append(quoted, strconvQuote(tag))
-		}
-		tagList = "[" + strings.Join(quoted, ", ") + "]"
-	}
-	methodList := "[]"
-	if len(methodFilters) > 0 {
-		quoted := make([]string, 0, len(methodFilters))
-		for _, name := range methodFilters {
-			quoted = append(quoted, strconvQuote(name))
-		}
-		methodList = "[" + strings.Join(quoted, ", ") + "]"
-	}
+	tagList := geblangStringList(sel.tags)
+	methodList := geblangStringList(sel.methods)
+	filterList := geblangStringList(sel.filters)
 	for i, className := range classes {
 		resultName := fmt.Sprintf("__geb_result_%d", i)
-		fmt.Fprintf(&b, "let %s = test.run(%s, {\"tags\": %s, \"methods\": %s});\n", resultName, className, tagList, methodList)
+		fmt.Fprintf(&b, "let %s = test.run(%s, {\"tags\": %s, \"methods\": %s, \"filter\": %s});\n", resultName, className, tagList, methodList, filterList)
 		fmt.Fprintf(&b, "__geb_total = __geb_total + %s[\"total\"];\n", resultName)
 		fmt.Fprintf(&b, "__geb_failed = __geb_failed + %s[\"failed\"];\n", resultName)
 		fmt.Fprintf(&b, "__geb_skipped = __geb_skipped + (%s[\"skipped\"] ?? 0);\n", resultName)
