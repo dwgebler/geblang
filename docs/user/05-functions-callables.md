@@ -662,7 +662,8 @@ outer variables by reference and can be stored, passed and returned.
 A parameter may leave out its type when the arrow is passed straight to a
 callback method of a list whose element type is known, such as `map`,
 `filter`, `find`, `any`, `all`, `sortBy`, `groupBy`, `sumBy` or `flatMap`.
-The parameter then takes the element type:
+The parameter then takes the element type, including one such as
+`dict<string, any>` or a union such as `int | string`:
 
 ```gb
 let prices = [12, 7, 30];
@@ -678,8 +679,8 @@ element of each list, and `reduce` and `scan` take the accumulator (typed
 from the initial value) and an element. The arrow and the other argument may
 be passed by name, in either order:
 `prices.reduce(initial: 0, combine: (sum, p) => sum + p)`. The type is filled
-in before the program runs and is checked at run time exactly as if you had
-written it.
+in before the program runs and is checked, statically and at run time,
+exactly as if you had written it.
 
 The checker also validates explicitly typed callbacks when their signatures
 and the receiver's element types are known. It rejects a callback with the
@@ -698,9 +699,55 @@ let g = (int x) => x * 2;
 ```
 
 The element type is known for a variable declared with a type or initialised
-from a literal, a class field, and the result of a string or list method;
-for anything else, such as the result of `json.parseAs`, write the type:
-`(Order o) => o.total`. In the REPL, a variable from an earlier line keeps the type it was
+from a literal, a class field, and the result of a string or list method
+(including a chain such as `xs.filter((n) => n > 1).map((n) => n * 2)`).
+It is also known for the result of a method of a class declared in the same
+module, and for a field of an instance of one, with the instance's type
+arguments filled in:
+
+```gb
+class Shelf<T> {
+    list<T> items = [];
+    func add(T item): Shelf<T> {
+        this.items.push(item);
+        return this;
+    }
+}
+
+let shelf = Shelf<string>();
+io.println(shelf.add("a").items.map((s) => s.upper()));   # ["A"]
+```
+
+An arrow also takes its parameter types from a function signature type such
+as `func(int x): bool` when it goes into a slot declared with one: an argument
+to a function, method or constructor, a variable or field declared with that
+type (at its declaration or a later assignment), a parameter default, a
+`return` from a function returning that type, a value stored by `push`,
+`insert`, `set`, `add` or an index assignment into a collection of that type,
+and an element of a collection literal in such a slot:
+
+```gb
+func apply(int n, func(int x): int f): int {
+    return f(n);
+}
+
+func(string s): string shout = (s) => s.upper();
+list<func(int x): bool> checks = [(x) => x > 0];
+checks.push((x) => x % 2 == 0);
+
+io.println(apply(4, (x) => x * x));    # 16
+io.println(shout("hi"));               # HI
+io.println(checks.map((c) => c(6)));   # [true, true]
+```
+
+The slot must be declared in the same module. An arrow passed to a function
+of another module, or stored in a field of a class imported from one, needs
+written parameter types, as does an arrow stored as `any` or plain `func`, or
+assigned to a variable declared without a type.
+
+For anything else, such as the result of `json.parseAs`, a class imported
+from another module, or a generic class written without its type arguments
+(`Shelf raw = ...`), write the type: `(Order o) => o.total`. In the REPL, a variable from an earlier line keeps the type it was
 declared with or inferred as, so `let xs = [1, 2, 3];` on one line lets
 `xs.map((x) => x * 2)` infer `x` on the next.
 
@@ -760,6 +807,9 @@ io.println(hello("Ada"));
 
 Use `callable` as a type hint when an API accepts a function literal, named
 function, decorated callable, or object implementing `__invoke`.
+A subclass inherits `__invoke`, and an interface can declare it, so a value
+typed as such a class or interface is accepted wherever `callable` is
+expected.
 
 ```gb
 func twice(callable fn, int value): int {
@@ -772,6 +822,213 @@ Calling a value that is not a function, class or object with `__invoke` (an
 `RuntimeError` naming the callee, such as `n is not callable`. The callee is
 checked first: none of the call's arguments are evaluated, so
 `n(record("x"))` never runs `record`.
+
+## Typed Callables
+
+A function type can spell out its signature: `func(int x, string sep): bool`
+takes an `int` and a `string` and returns a `bool`. Parameter names are
+optional and only document the type; `func(int, string): bool` is the same
+type. `function` and `callable` accept the same form, and without `: T` the
+return is not checked. A signature type works anywhere a type does: a
+parameter, a return, a variable, a field, a generic argument such as
+`list<func(int): bool>`, and a nullable callable written `?func(int): int`.
+
+<!-- doctest:run -->
+```gb
+import io;
+
+func apply(int n, func(int x): int f): int {
+    return f(n);
+}
+
+func double(int n): int {
+    return n * 2;
+}
+
+io.println(apply(4, double));
+io.println(apply(4, (x) => x + 1));
+io.println(apply(4, func(int x): int { return x * x; }));
+```
+
+```text
+8
+5
+16
+```
+
+Fields, collections and returns take the same types, and an untyped arrow
+stored in one is typed from it (see Arrow Functions):
+
+<!-- doctest:run -->
+```gb
+import io;
+
+class Button {
+    ?func(string label): void onClick = null;
+    list<func(string label): bool> guards = [];
+
+    func click(string label): void {
+        for (guard in this.guards) {
+            if (!guard(label)) {
+                return;
+            }
+        }
+        if (this.onClick != null) {
+            (this.onClick)(label);
+        }
+    }
+}
+
+func shouter(string suffix): func(string s): string {
+    return (s) => s.upper() + suffix;
+}
+
+let b = Button();
+b.guards.push((label) => label != "");
+b.onClick = (label) => io.println("clicked ${label}");
+b.click("ok");
+b.click("");
+
+func(string s): string loud = shouter("!");
+io.println(loud("hey"));
+```
+
+```text
+clicked ok
+HEY!
+```
+
+A value fits a signature type when it can be called with those arguments and
+its result fits the return:
+
+- it takes the same number of arguments. Extra trailing parameters are
+  allowed when they have defaults or are variadic, so
+  `func pad(int n, int width = 3)` fits `func(int): int`;
+- each parameter it declares accepts the signature's argument type, so a
+  function taking `any` fits `func(int): void`. A parameter written without a
+  type accepts anything. An `int` argument converts to a `decimal` or `float`
+  parameter as it does in a call, so `func(decimal d)` fits `func(int): void`;
+  a `float | decimal` parameter does not, and element types such as
+  `list<decimal>` against `list<int>` never convert;
+- its declared return fits the signature's return. A `void` return in the
+  signature means the result is ignored, so any return fits it, and a function
+  with no declared return fits any return type. Returns do not convert: a
+  function declared to return `int` does not fit `func(): decimal`.
+
+Named functions, function literals, arrows, bound methods, objects whose class
+(or a parent class) defines `__invoke`, stdlib functions and native built-ins
+are all checked this way. A native built-in without declared parameter types
+is checked on its number of arguments.
+
+<!-- doctest:run -->
+```gb
+import io;
+import math;
+
+class Scale {
+    int factor;
+
+    func Scale(int factor) {
+        this.factor = factor;
+    }
+
+    func __invoke(int n): int {
+        return n * this.factor;
+    }
+
+    func shift(int n): int {
+        return n + this.factor;
+    }
+}
+
+func apply(int n, func(int x): int f): int {
+    return f(n);
+}
+
+func pad(int n, int width = 3): int {
+    return n + width;
+}
+
+io.println(apply(2, Scale(10)));
+io.println(apply(2, Scale(10).shift));
+io.println(apply(2, pad));
+io.println(apply(-2, math.abs));
+```
+
+```text
+20
+12
+5
+2
+```
+
+The check runs once, when the function is passed, assigned, stored or
+returned, not on every call. A mismatch the checker can see is reported by
+`geblang check` and before the program runs. A value that arrives through
+`any` or plain `func` is checked at run time and raises `TypeError`. The
+message names the passed function's own signature:
+
+<!-- doctest:run -->
+```gb
+import io;
+
+func apply(int n, func(int x): int f): int {
+    return f(n);
+}
+
+func label(string s): int {
+    return s.length();
+}
+
+any handler = label;
+try {
+    apply(1, handler);
+} catch (TypeError e) {
+    io.println(e.message);
+}
+```
+
+```text
+apply expects func(int): int for parameter 'f', got func(string): int
+```
+
+`instanceof` and `as` test the same rule: `f instanceof func(int): int`.
+
+Type parameters can appear in a signature. They bind from the other arguments,
+and an untyped arrow gets the bound type:
+
+<!-- doctest:run -->
+```gb
+import io;
+
+func mapAll<T, U>(list<T> items, func(T item): U f): list<U> {
+    list<U> out = [];
+    for (T item in items) {
+        out.push(f(item));
+    }
+    return out;
+}
+
+func size(string s): int {
+    return s.length();
+}
+
+io.println(mapAll(["a", "bcd"], size));
+io.println(mapAll([1, 2], (n) => n * 10));
+```
+
+```text
+[1, 3]
+[10, 20]
+```
+
+A signature's return takes everything after the `:`, so
+`func(int): int | string` returns `int | string`. To make a function type one
+member of a union, group it, `(func(int): int) | string`, or name it with a
+type alias, `type IntFn = func(int): int;` and then `IntFn | string`. Error
+messages, reflection and editor hovers show the canonical form, without
+parameter names and spelled `func`: `func(int, string): bool`. `typeof`
+returns only the kind, `"func"`.
 
 ## Decorators
 

@@ -107,6 +107,7 @@ Import every module you use (`import io;`, `import async.channel as ch;`).
 | `stats`, `complex`, `physics`, `geo` | statistics; complex numbers; units and constants; geodesy | [stats](https://geblang.com/docs/stdlib/stats.html), [complex](https://geblang.com/docs/stdlib/complex.html), [physics](https://geblang.com/docs/stdlib/physics.html), [geo](https://geblang.com/docs/stdlib/geo.html) |
 | `image` | decode/encode PNG/JPEG/GIF/WebP, resize, crop, rotate | [image](https://geblang.com/docs/stdlib/image.html) |
 | `llm` | one client for OpenAI, Azure, Anthropic, Bedrock, Gemini, Vertex: `chat`, `chatStream`, tools, `llm.tools` from functions, `llm.conversation` tool loops, `llm.fake` for tests, embeddings | [llm](https://geblang.com/docs/stdlib/llm.html) |
+| `mcp` | Model Context Protocol servers (typed functions as tools, resources, prompts; stdio, Streamable HTTP, bearer auth) and clients (`mcp.connect`, `llmTools()`) | [mcp](https://geblang.com/docs/stdlib/mcp.html) |
 | `vecmath`, `vectorstore`, `rag`, `hnsw` | vector maths; vector indexes incl. pgvector; retrieval pipelines | [vectorstore-rag](https://geblang.com/docs/stdlib/vectorstore-rag.html) |
 | `transformers`, `onnx` | local model inference, behind `--allow-onnx` | [onnx-transformers](https://geblang.com/docs/stdlib/onnx-transformers.html) |
 | `browser` | headless Chrome automation (experimental), behind `--allow-browser` | [browser](https://geblang.com/docs/stdlib/browser.html) |

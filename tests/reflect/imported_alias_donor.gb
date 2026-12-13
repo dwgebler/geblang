@@ -1,0 +1,7 @@
+module imported_alias_donor;
+import imported_alias_kinds_donor as k;
+
+export type W = k.Widget;
+export type S = k.Shape;
+export type H = k.Hue;
+export type Num = int;

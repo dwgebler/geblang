@@ -58,13 +58,13 @@ export func csrfField(string token): string {
 }
 
 ## Adds a CSRF cookie to a response using web.auth.
-export func withCsrf(dict<string, any> response, string secret, dict<string, any> options): dict<string, any> {
-    return auth.withCsrf(response, secret, options);
+export func withCsrf(dict<string, any> response, string secret, dict<string, any> options, int ttl = 7200, string binding = ""): dict<string, any> {
+    return auth.withCsrf(response, secret, options, ttl, binding);
 }
 
 ## Returns true when a request passes web.auth CSRF verification.
-export func verifyCsrf(dict<string, any> request, string secret, string cookieName = "geb_csrf"): bool {
-    return auth.verifyCsrf(request, secret, cookieName);
+export func verifyCsrf(dict<string, any> request, string secret, string cookieName = "geb_csrf", string binding = ""): bool {
+    return auth.verifyCsrf(request, secret, cookieName, binding);
 }
 
 ## Creates a redirect response with a flash message saved to the session store.

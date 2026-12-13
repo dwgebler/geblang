@@ -24,7 +24,7 @@ func writeTree(t *testing.T, root string, files map[string]string) {
 func TestImportedModuleParseErrorsReportedOnEveryPath(t *testing.T) {
 	bin := buildGeblangBinary(t, false)
 	dir := t.TempDir()
-	brokenSignature := "module pedonor;\nexport func run(func(): void body): void { body(); }\n"
+	brokenSignature := "module pedonor;\nexport func run(list(): void body): void { body(); }\n"
 	brokenExpr := "module lib.bad;\nexport func g(): int { return 2 +; }\n"
 	writeTree(t, dir, map[string]string{
 		"pedonor.gb":           brokenSignature,

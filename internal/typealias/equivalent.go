@@ -13,7 +13,7 @@ func EquivalentNames(left, right string) bool {
 	if strings.EqualFold(left, right) {
 		return true
 	}
-	if !strings.ContainsAny(left+right, "<|&?[") {
+	if !strings.ContainsAny(left+right, "<|&?[(") {
 		return false
 	}
 	l, le := parser.ParseTypeRef(left)
@@ -61,6 +61,13 @@ func canonicalTypeShape(ref *ast.TypeRef) string {
 			return prefix + parts[0]
 		}
 		return prefix + "(" + strings.Join(parts, ref.Operator) + ")"
+	}
+	if ref.Signature {
+		params := make([]string, len(ref.Params))
+		for i, param := range ref.Params {
+			params[i] = canonicalTypeShape(param)
+		}
+		return prefix + "func(" + strings.Join(params, ",") + "):" + canonicalTypeShape(ref.Return)
 	}
 	result := prefix + strings.ToLower(ref.Name)
 	if len(ref.Arguments) > 0 {

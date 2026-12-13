@@ -21,7 +21,7 @@ func (vm *VM) paramMismatchMessage(function *FunctionInfo, i int, arg runtime.Va
 	} else {
 		matches = vm.matchValueToTypeStrWith(typeParams, inherited, arg, function.ParamTypes[i])
 	}
-	if matches {
+	if matches || intArgWidens(function, i, arg) || runtime.CanWidenInt(arg, vm.boundIntWiden(function.ParamTypes[i], inherited)) {
 		return "", true
 	}
 	written := function.ParamTypes[i]
@@ -99,6 +99,9 @@ func (vm *VM) storeDefaultArg(instruction Instruction) error {
 		if msg, ok := vm.paramMismatchMessage(function, paramIndex, value, function.matchTypeParams, inherited); !ok {
 			return vmTypedError{class: "TypeError", message: msg}
 		}
+		if to := paramWidenAt(function, paramIndex); to != "" {
+			value, _ = runtime.WidenInt(value, to)
+		}
 	}
 	return vm.setLocal(slot, value)
 }
@@ -107,7 +110,10 @@ func (vm *VM) storeDefaultArg(instruction Instruction) error {
 func (vm *VM) fieldDefaultValue(funcIndex int64, instance *runtime.Instance, line int32) (runtime.Value, error) {
 	saved := vm.hofCallLine
 	vm.hofCallLine = int(line)
-	defer func() { vm.hofCallLine = saved }()
+	prev := vm.pendingTypeBindings
+	// A closure or instanceof T in the default resolves T against the instance being built.
+	vm.pendingTypeBindings = instance.TypeBindings
+	defer func() { vm.hofCallLine, vm.pendingTypeBindings = saved, prev }()
 	return vm.callBytecodeInline(funcIndex, []runtime.Value{instance})
 }
 
@@ -122,7 +128,7 @@ func (vm *VM) checkFieldDefault(instruction Instruction) error {
 		return err
 	}
 	owner, _ := instance.(*runtime.Instance)
-	if msg, ok := vm.fieldWriteMismatch(owner, classInfo.FieldNames[instruction.Operands[1]], value); !ok {
+	if msg, ok := vm.checkFieldWrite(owner, classInfo.FieldNames[instruction.Operands[1]], &value); !ok {
 		return vmTypedError{class: "TypeError", message: msg}
 	}
 	return nil
@@ -160,7 +166,7 @@ func (vm *VM) initializeForeignFieldDefaults(instance *runtime.Instance, class *
 			value = transformed
 		}
 		if !runtime.IsNull(value) {
-			if msg, ok := vm.fieldWriteMismatch(instance, field.Name, value); !ok {
+			if msg, ok := vm.checkFieldWrite(instance, field.Name, &value); !ok {
 				return runtime.ClassifiedError{Class: "TypeError", Message: msg}
 			}
 		}
@@ -175,12 +181,14 @@ func (vm *VM) foreignFieldDefault(funcIndex int64) func(caller any, instance *ru
 		function := runtime.BytecodeFunction{Module: vm.moduleName, Index: funcIndex}
 		return func(caller any, instance *runtime.Instance) (runtime.Value, error) {
 			invoker, _ := caller.(*VM)
-			return loader.CallModuleFunction(function, []runtime.Value{instance}, invoker)
+			bound := function
+			bound.TypeBindings = instance.TypeBindings
+			return loader.CallModuleFunction(bound, []runtime.Value{instance}, invoker)
 		}
 	}
 	vm.noteEscape()
 	return func(caller any, instance *runtime.Instance) (runtime.Value, error) {
-		return vm.CallFunctionRaw(funcIndex, []runtime.Value{instance})
+		return vm.CallFunctionBound(funcIndex, []runtime.Value{instance}, instance.TypeBindings, true)
 	}
 }
 

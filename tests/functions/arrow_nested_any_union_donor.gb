@@ -1,0 +1,5 @@
+module arrow_nested_any_union_donor;
+
+export func rows(): list<dict<string, any>> {
+    return [{"name": "x", "n": 2}, {"name": "y", "n": 5}];
+}

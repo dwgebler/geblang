@@ -4,6 +4,24 @@
 
 ### Changed
 
+- An `int` value now converts to `float` or `decimal` wherever a single value
+  of that type is expected: parameters (including defaults and variadic
+  arguments), returns, typed variables, fields, and type parameters bound to
+  `float` or `decimal`. Previously only integer literals converted and an `int`
+  variable was a `TypeError`. Collection elements stay strict: an `int` pushed
+  into a `list<decimal>` is still a `TypeError`, and `list<int>` is still not a
+  `list<decimal>`. An overload taking the `int` as-is still wins, a
+  `float | decimal` target still needs a cast, and an `int` outside float range
+  is rejected rather than becoming infinity. Typed callables follow the same
+  rule for parameters: a function taking `decimal` fits `func(int): void`. A
+  function returning `int` still does not fit `func(): decimal`, and a method
+  returning `int` does not satisfy an interface method declared `float` or
+  `decimal`. `geblang build --native` reports a diagnostic for an `int` value
+  converted this way; integer literals still convert natively.
+- A local declared with a type parameter, such as `T held` or `?T held`, is
+  checked against the parameter's binding when it is assigned: in a
+  `Box<decimal>` method, `T held = "s";` is now a `TypeError`, and an `int`
+  converts to the bound `decimal` or `float`. Such locals were not checked.
 - Functions, closures that capture local variables, and bound methods passed
   to list, set, dict and string methods such as `map`, `filter`, `reduce`,
   `sortBy` and `search` run faster on the VM: a capturing closure about six
@@ -56,9 +74,38 @@
   recipes for common tasks, link each topic to its manual page, and correct
   error classes and examples that did not work. Their examples now run on both
   backends in the test suite.
+- `web.http` cookie helpers (`withCookie`, `withCookieOptions`, `deleteCookie`,
+  and the `Response` wrapper's `cookie` / `cookieOptions`) add `SameSite=Lax`
+  unless `sameSite` is set, and raise `ValueError` for a name that is not an
+  RFC 6265 token, a value containing `;`, `,`, whitespace, `"`, `\` or control
+  characters, a `path`, `domain` or `sameSite` containing `;` or control
+  characters, or a non-integer `maxAge`. Encode cookie values yourself.
+- `web.session.withSession` signs an expiry into the session token (`ttl`,
+  default 3600 seconds) and sets the cookie with `Path=/`, `Max-Age`,
+  `HttpOnly`, `SameSite=Lax`, and `Secure` when the optional `request` is
+  HTTPS. `session` reads an expired token, or one written by an earlier
+  release without an expiry, as no session.
+- `web.auth` CSRF tokens expire (`ttl`, default two hours) and can be bound to
+  a value such as the session id: `csrfToken`, `withCsrf` and `verifyCsrf`
+  (and the `web.forms` wrappers) take optional `ttl` and `binding` arguments.
+  `verifyCsrf` rejects tokens without an expiry, including ones issued by an
+  earlier release.
+- `web.middleware.cors` and `corsCredentials` take an optional `maxAge` sent
+  as `Access-Control-Max-Age` on preflight answers. `corsCredentials` raises
+  `ValueError` for origin `"*"`.
 
 ### Added
 
+- `mcp` module: Model Context Protocol servers and clients. A typed function
+  becomes a tool with its input schema, description and output schema taken
+  from its signature and doc comment; a parameter typed `mcp.Context` reports
+  progress, sends log messages and sees cancellation. Servers also offer
+  resources, URI templates and prompts, speak the `2026-07-28` and
+  `2025-11-25` protocol revisions, and serve over stdio (`serveStdio`) or
+  Streamable HTTP (`httpHandler` to mount on a route, `serveHttp`), with
+  bearer-token authentication and protected-resource metadata.
+  `mcp.connect` connects to a server as a child process or by URL, and
+  `client.llmTools()` hands its tools to an `llm` conversation.
 - `reflect.functionName(fn)` returns the declared name of a function or
   method, and `null` for an anonymous function.
 - `llm` request options translated per provider: `effort`, `thinking`,
@@ -105,6 +152,9 @@
   declared types, failures go back to the model as error tool results, and
   `maxTurns`, `stopWhen`, `onEvent` and a `price`/`maxCost` budget control
   the loop. History and usage carry across runs.
+- A conversation tool dict can carry a `handler`, a
+  `func(dict<string, any> args): any` that receives the validated arguments
+  dict unconverted, for tools described only by a JSON Schema.
 - `llm.fake` is a scripted `Client` for tests (`llm.textTurn`,
   `llm.toolTurn`) that records every request.
 - A `{role: "tool"}` message with `isError: true` is sent as a failed tool
@@ -131,11 +181,48 @@
   `{event, data, id}`, and `nextAwsEvent()` reads AWS event-stream messages as
   `{headers, payload}`, verifying their checksums.
 
+- Typed callables: a function type can spell out its signature,
+  `func(int x, string sep): bool`, anywhere a type goes. Functions, arrows,
+  bound methods, `__invoke` objects, stdlib functions and native built-ins
+  passed, assigned or returned there are checked against it statically and at
+  run time, with `instanceof` and `as` using the same rule. A mismatch names
+  the passed function's signature: `got func(string): int`.
+- An untyped arrow takes its parameter types from a signature-typed slot in
+  the same module: an argument, a typed variable or field, a parameter
+  default, a `return`, a collection write and an element of a collection
+  literal.
+- Parentheses group part of a type: `(func(int): int) | string`,
+  `A & (B | int)`, `(int | string)[]`, `?(int | string)[]`. An alias of a
+  function type can be a union member (`IntFn | string`); it was read as a
+  function returning `int | string`.
+
 ### Fixed
 
+- A typed declaration whose dict literal spreads another dict, such as
+  `dict<string, int> copy = {...counts};` or `list<dict<string, int>> l = [{...d}];`,
+  was rejected as if the spread source were a single value. Each spread source
+  is now checked against the declared dict type.
+- An untyped arrow passed to a list callback such as `map` or `filter` is
+  typed when the element type contains `any`, as in `list<dict<string, any>>`,
+  or is a union such as `list<int | string>`. These were rejected with
+  "arrow parameter needs a type here".
+- `reflect.parameters` and `reflect.returnType` resolve imported type aliases
+  the same way on the VM and the evaluator. The evaluator reported a
+  `from`-imported alias of a class, interface or enum by its local name, and
+  the VM reported an imported alias in a return type unresolved.
 - An untyped arrow passed to `reduce`, `scan` or `zipWith` is typed when the
   other argument is passed by name, in either order:
   `xs.reduce(initial: 0, combine: (sum, x) => sum + x)` was rejected.
+- The body of an arrow whose parameter types are inferred is now checked before
+  the program runs, as it is when the types are written: `geblang check`
+  accepted `[1].map((n) => n.upper())` and the error appeared only at run
+  time, after earlier statements had run.
+- An untyped arrow passed to a list method called on the result of another
+  list method is typed: `xs.sorted().map((n) => n * 2)` and
+  `xs.filter((n) => n > 1).map((n) => n + 1)` were rejected. List methods that
+  return the receiver's elements, such as `filter`, `sorted` and `push`, keep
+  the element type, so assigning the result to a list of another type is also
+  an error before the program runs.
 - `llm` AWS credentials treat an empty `accessKey`, `secretKey` or
   `sessionToken` option as not set, so resolution goes on to the environment,
   shared files and instance roles instead of signing with empty keys.
@@ -169,6 +256,55 @@
   on `https://api.openai.com`. It was always zero.
 - `geblang test` runs test classes declared with `export`. They were skipped
   without a warning, so a file of exported test classes reported no tests.
+- An object whose class, a parent class, or its interface type declares
+  `__invoke` is accepted as an argument for a `func`, `function` or `callable`
+  parameter. Passing one to a function, constructor or method was rejected at
+  compile time and by `geblang check`, though it worked as a variable or field.
+  On the VM an overload set with both a `func` parameter and the object's class
+  now reports the call as ambiguous, as the evaluator already did.
+- On the VM, a call to `io.println`, `io.print` or `io.stdoutWrite` used as a
+  value, such as an arrow body `(x) => io.println(x)` or
+  `return io.println(x)`, failed with "stack underflow" from its second
+  call. It now yields `null`, as on the evaluator.
+- An untyped arrow passed to a list method is typed when the list comes from
+  a method of a class declared in the same module, such as
+  `shelf.add("a").all().map((s) => s.upper())`, including through a `let`
+  holding the result and inherited methods. It was rejected.
+- An untyped arrow over a field of a generic class instance, such as
+  `box.items.map((s) => s.upper())` on a `Box<string>`, takes the field's type
+  with the instance's type arguments filled in; it failed at run time with
+  "expects T". On a generic class written without type arguments it is now
+  an error asking for the type.
+- A field initializer of a generic class resolves the class's type parameters
+  against the instance being built: a function such as
+  `func ident = (T item) => item;` checks its argument against `T`, and
+  `5 instanceof T` uses the binding, including in inherited and imported
+  ancestors. The evaluator rejected every argument with "expects T"; the VM
+  accepted any argument and treated `instanceof T` as true.
+- In a type that mixes `&` and `|`, `&` binds tighter on both runtimes, as
+  documented: `A & B | int` means `(A & B) | int` for parameters, returns,
+  fields, variables, collections, `instanceof`, `match` patterns, aliases and
+  generic constraints (`<T implements A & B | C>` now accepts a `C`). The
+  evaluator read it as `A & (B | int)`, and a call to such a function imported
+  from another module was rejected at compile time.
+- A union type at the start of a statement, such as `int | string v = 5;`,
+  declares a variable. It was a syntax error.
+- In a generic method that declares its own type parameter with the same name
+  as its class's, such as `func probe<T>(...)` in `class Holder<T>`, the body's
+  `list<T>` locals, `instanceof T`, `Wrap<T>(...)` and closures now use the
+  method's `T` under `geblang test --runtime=evaluator` and `--disable-vm`, as
+  they already did on the VM.
+- `web.middleware.cors` and `corsCredentials` answer a CORS preflight
+  (`OPTIONS` with `Access-Control-Request-Method`) with `204` and the CORS
+  headers; it got the router's `405` or `404` unless an `OPTIONS` route
+  existed.
+- `web.session.RedisSessionStore.load` rejects a session-id cookie that is not
+  a 64-character lowercase-hex id before building the Redis key, and reads a
+  stored value that is not a JSON object as no session instead of throwing.
+- The `web` router rewrites a trailing slash out of the request `path` (except
+  for `/`) before before-middleware and the handler run, so a middleware guard
+  on `/admin` also covers `/admin/`, which the router already matched to the
+  same route.
 
 ## 1.50.1
 

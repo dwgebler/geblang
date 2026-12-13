@@ -1,0 +1,110 @@
+/**
+ * @title Intersection binds tighter than union
+ * @summary A type such as A & B | int means (A & B) | int on both runtimes, in every position a type is written.
+ */
+import test;
+import intersection_precedence_donor as donor;
+
+interface A {
+    func a(): int;
+}
+
+interface B {
+    func b(): int;
+}
+
+class OnlyA implements A {
+    func a(): int {
+        return 1;
+    }
+}
+
+class AB implements A, B {
+    func a(): int {
+        return 1;
+    }
+
+    func b(): int {
+        return 2;
+    }
+}
+
+class SubAB extends AB {}
+
+type Mixed = A & B | int;
+
+class Holder {
+    Mixed v = 0;
+}
+
+class SubHolder extends Holder {}
+
+func param(A & B | int x): string {
+    return "ok";
+}
+
+func ret(any x): A & B | int {
+    return x;
+}
+
+func constrained<T implements A & B | int>(T item): string {
+    return "ok";
+}
+
+class IntersectionPrecedenceTest extends test.Test {
+    @test
+    func testParametersAndReturns(): void {
+        any five = 5;
+        this.assertEquals("ok", param(five));
+        this.assertEquals("ok", param(SubAB()));
+        this.assertEquals(5, ret(five));
+        this.assertThrowsOf(func(): void {
+            any onlyA = OnlyA();
+            param(onlyA);
+        }, TypeError, "A & B | int");
+    }
+
+    @test
+    func testFieldsAliasesAndCollections(): void {
+        SubHolder h = SubHolder();
+        h.v = 7;
+        this.assertEquals(7, h.v);
+        Mixed m = 3;
+        this.assertEquals(3, m);
+        list<A & B | int> xs = [1, AB()];
+        this.assertEquals(2, xs.length());
+        this.assertThrowsOf(func(): void {
+            any onlyA = OnlyA();
+            xs.push(onlyA);
+        }, TypeError, "list<A & B | int>");
+    }
+
+    @test
+    func testInstanceofAndMatch(): void {
+        any five = 5;
+        any onlyA = OnlyA();
+        this.assertTrue(five instanceof A & B | int);
+        this.assertFalse(onlyA instanceof A & B | int);
+        this.assertEquals("mixed", match (five) {
+            case Mixed x => "mixed";
+            default => "other";
+        });
+    }
+
+    @test
+    func testGenericConstraint(): void {
+        this.assertEquals("ok", constrained(5));
+        this.assertEquals("ok", constrained(SubAB()));
+        this.assertThrowsOf(func(): void {
+            any onlyA = OnlyA();
+            constrained(onlyA);
+        }, TypeError, "constraint");
+    }
+
+    @test
+    func testImportedFunctionAndAlias(): void {
+        this.assertEquals("ok", donor.take(5));
+        donor.Mixed pm = 9;
+        this.assertEquals(9, pm);
+    }
+}

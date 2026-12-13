@@ -149,7 +149,7 @@ export func verify(): void {
     let overloaded = preferInteger;
     require(overloaded(value: 5) == "int", "dynamic named int overload preference");
     let maskBoundary = nestedMask;
-    require(maskBoundary(value: 5), "outer literal metadata must not convert nested variables");
+    require(!maskBoundary(value: 5), "nested int variables widen to the single numeric arm");
     let unionRejected = false;
     let competingValue = competing;
     try {
@@ -167,15 +167,9 @@ export func verify(): void {
     }
     require(unionRejected, "two numeric alternatives require an explicit cast");
     require(ambiguousValue(5 as float) == "unexpected", "explicit numeric cast");
-    unionRejected = false;
     let integerVariable = 5;
     let floatingValue = floating;
-    try {
-        floatingValue(integerVariable);
-    } catch (Error error) {
-        unionRejected = true;
-    }
-    require(unionRejected, "integer variables retain their type");
+    require(floatingValue(integerVariable) == "float", "integer variables widen to the single numeric arm");
     let child = UnionChild();
     require(child.value(5) == "float", "inherited union method");
     require(child.own(5) == "decimal", "own union method");

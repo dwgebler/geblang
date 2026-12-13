@@ -56,11 +56,11 @@ export func main(list<string> args): int {
 			t.Fatalf("%s: got %q, want %q", label, got, want)
 		}
 	}
-	write("funds.gb", "module funds;\nexport type Cash = decimal;\n")
-	if got, want := run(), "rejected decimal decimal\n"; got != want {
+	write("funds.gb", "module funds;\nexport type Cash = float;\n")
+	if got, want := run(), "float rejected float\n"; got != want {
 		t.Fatalf("after alias change: got %q, want %q", got, want)
 	}
-	if got, want := run(), "rejected decimal decimal\n"; got != want {
+	if got, want := run(), "float rejected float\n"; got != want {
 		t.Fatalf("cached after alias change: got %q, want %q", got, want)
 	}
 }

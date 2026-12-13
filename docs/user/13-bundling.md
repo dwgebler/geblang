@@ -833,6 +833,8 @@ to `geblang build` if it reports something unsupported.
 - Decimal arithmetic and comparison operators (casts to and from `decimal` are
   supported), and `int / int`, whose result is an exact decimal: cast an
   operand to `float` instead.
+- An `int` value (not a literal) passed, returned, assigned or stored where a
+  `float` or `decimal` is declared: convert it with `as float` or `as decimal`.
 - Partial-application `_` placeholder arguments: use a typed wrapper function instead.
 - Set literals, set comprehensions and generator comprehensions: use a list
   comprehension, or a generator function for lazy production. A typed set used

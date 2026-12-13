@@ -1,0 +1,100 @@
+/**
+ * @title Arrows infer parameter types from typed slots
+ * @summary An untyped arrow stored in a slot with a function signature type takes its parameter types from that signature.
+ */
+import test;
+import arrow_slot_inference_donor as donor;
+
+class Hooks<T> {
+    func(T item): T map = (item) => item;
+    list<func(T item): string> watchers = [];
+
+    func pick(): func(T item): T {
+        return this.map;
+    }
+
+    func describe(): func(T item): string {
+        return (item) => "<${item}>";
+    }
+
+    func watch(): Hooks<T> {
+        this.watchers.push((item) => "saw ${item}");
+        return this;
+    }
+}
+
+class Named extends Hooks<string> {}
+
+class LocalRelay extends donor.Relay<int> {}
+
+func twice(func(int n): int f = (n) => n * 2): int {
+    return f(5);
+}
+
+func identity<T>(T seed): func(T x): T {
+    return (x) => x;
+}
+
+class ArrowSlotInferenceTest extends test.Test {
+    @test
+    func testDeclarationsAndReassignment(): void {
+        func(string s): string up = (s) => s.upper();
+        this.assertEquals("A", up("a"));
+        up = (s) => s + s;
+        this.assertEquals("bb", up("b"));
+        ?func(int x): int maybe = (x) => x * 3;
+        this.assertEquals(6, maybe(2));
+        bool flag = true;
+        func(int x): int choose = flag ? (x) => x + 100 : (x) => x;
+        this.assertEquals(101, choose(1));
+        this.assertThrowsOf(func(): void {
+            up(5);
+        }, TypeError, "expects string");
+    }
+
+    @test
+    func testFieldsOwnAndInherited(): void {
+        Hooks<string> h = Hooks<string>();
+        this.assertEquals("c", h.pick()("c"));
+        h.map = (s) => s.upper();
+        this.assertEquals("C", h.pick()("c"));
+        Named n = Named();
+        n.map = (s) => s + "?";
+        this.assertEquals("x?", n.pick()("x"));
+    }
+
+    @test
+    func testReturnsAndDefaults(): void {
+        this.assertEquals("<4>", Hooks<int>().describe()(4));
+        this.assertEquals(10, twice());
+        this.assertEquals("r", identity("q")("r"));
+    }
+
+    @test
+    func testCollectionOperationsAndLiterals(): void {
+        list<func(int x): int> fs = [(x) => x + 1, (x) => x * 10];
+        fs[0] = (x) => x - 1;
+        fs.push((x) => x * x);
+        fs.insert(0, (x) => -x);
+        this.assertEquals([-3, 2, 30, 9], fs.map((f) => f(3)));
+        dict<string, func(string s): int> d = {"len": (s) => s.length()};
+        d["up"] = (s) => s.upper().length();
+        d.set("count", (s) => s.count("a"));
+        this.assertEquals(3, d["count"]("banana"));
+        set<func(int x): bool> preds = {};
+        preds.add((x) => x > 1);
+        this.assertEquals(1, preds.length());
+    }
+
+    @test
+    func testInsideGenericClassMethods(): void {
+        this.assertEquals(["saw 9"], Hooks<int>().watch().watchers.map((w) => w(9)));
+    }
+
+    @test
+    func testLocalSubclassOfImportedClass(): void {
+        LocalRelay relay = LocalRelay();
+        relay.steps.push((int n) => "n=${n}");
+        this.assertEquals(["n=2"], relay.run(2));
+    }
+}

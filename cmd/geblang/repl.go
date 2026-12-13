@@ -1108,6 +1108,14 @@ func parseAnalyzeREPLSource(source string, errOut io.Writer, session *evaluator.
 		fmt.Fprintf(errOut, "%s:%d:%d: %s\n", sourcePath, d.Line, d.Column, d.Message)
 		return nil, false
 	}
+	var declared map[string]*ast.TypeRef
+	if session != nil {
+		declared = session.DeclaredTypes()
+	}
+	if err := desugar.ArrowsWith(program, declared); err != nil {
+		fmt.Fprintln(errOut, err)
+		return nil, false
+	}
 	analyzer := semantic.New()
 	if session != nil {
 		for name, typeName := range session.TypeBindings() {
@@ -1127,14 +1135,6 @@ func parseAnalyzeREPLSource(source string, errOut io.Writer, session *evaluator.
 		if blocked {
 			return nil, false
 		}
-	}
-	var declared map[string]*ast.TypeRef
-	if session != nil {
-		declared = session.DeclaredTypes()
-	}
-	if err := desugar.ArrowsWith(program, declared); err != nil {
-		fmt.Fprintln(errOut, err)
-		return nil, false
 	}
 	if session != nil {
 		session.RecordStaticTypes(desugar.InferredDeclTypes(program, declared))

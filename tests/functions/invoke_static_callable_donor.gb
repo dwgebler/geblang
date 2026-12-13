@@ -1,0 +1,11 @@
+module invoke_static_callable_donor;
+
+export class Doubler {
+    func __invoke(int n): int {
+        return n * 2;
+    }
+}
+
+export func apply(int a, func f): int {
+    return f(a);
+}

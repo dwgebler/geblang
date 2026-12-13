@@ -9,20 +9,34 @@ export class CorsMiddleware {
     string methods;
     string headers;
     bool credentials;
+    int maxAge;
 
-    func CorsMiddleware(string origin, string methods, string headers, bool credentials) {
+    func CorsMiddleware(string origin, string methods, string headers, bool credentials, int maxAge = 0) {
+        # Browsers refuse a credentialed response with a wildcard origin.
+        if (credentials && origin == "*") {
+            throw ValueError("cors: origin \"*\" cannot be combined with credentials; name the allowed origin");
+        }
         this.origin = origin;
         this.methods = methods;
         this.headers = headers;
         this.credentials = credentials;
+        this.maxAge = maxAge;
     }
 
     func __invoke(dict<string, any> request, dict<string, any> response): dict<string, any> {
+        let req = http.requestObject(request);
+        bool preflight = req.method().upper() == "OPTIONS" && !req.header("Access-Control-Request-Method").isEmpty();
+        if (preflight) {
+            response = {"status": 204, "headers": {}, "body": ""};
+        }
         response = http.withHeader(response, "Access-Control-Allow-Origin", this.origin);
         response = http.withHeader(response, "Access-Control-Allow-Methods", this.methods);
         response = http.withHeader(response, "Access-Control-Allow-Headers", this.headers);
         if (this.credentials) {
             response = http.withHeader(response, "Access-Control-Allow-Credentials", "true");
+        }
+        if (preflight && this.maxAge > 0) {
+            response = http.withHeader(response, "Access-Control-Max-Age", this.maxAge as string);
         }
         return response;
     }
@@ -78,14 +92,14 @@ export class AccessLogMiddleware {
     }
 }
 
-## Adds CORS response headers.
-export func cors(string origin, string methods, string headers): callable {
-    return CorsMiddleware(origin, methods, headers, false);
+## Adds CORS response headers and answers a preflight request with 204; maxAge > 0 adds Access-Control-Max-Age.
+export func cors(string origin, string methods, string headers, int maxAge = 0): callable {
+    return CorsMiddleware(origin, methods, headers, false, maxAge);
 }
 
-## Adds CORS response headers and allows credentials.
-export func corsCredentials(string origin, string methods, string headers): callable {
-    return CorsMiddleware(origin, methods, headers, true);
+## Like cors but allows credentials; throws ValueError for origin "*".
+export func corsCredentials(string origin, string methods, string headers, int maxAge = 0): callable {
+    return CorsMiddleware(origin, methods, headers, true, maxAge);
 }
 
 ## Adds a conservative set of browser security response headers.

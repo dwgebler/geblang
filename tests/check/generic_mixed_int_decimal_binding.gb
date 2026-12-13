@@ -1,0 +1,5 @@
+func pick<T>(T a, T b): T {
+    return b;
+}
+
+pick(1.5, 3);

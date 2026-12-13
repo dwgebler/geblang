@@ -1,0 +1,10 @@
+/**
+ * @category Tests
+ * @summary geblang check MUST reject an int variable written as a decimal
+ *          collection element; only scalar slots widen ints.
+ */
+func fill(list<decimal> ds, dict<string, float> rates, int i): void {
+    ds.push(i);
+    ds[0] = i;
+    rates["a"] = i;
+}

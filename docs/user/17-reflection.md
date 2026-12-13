@@ -641,7 +641,9 @@ io.println(reflect.functionName(func(int x): int { return x; }));   # null
 `name`, `type` (the type as written, with `type` aliases resolved), `hasDefault`, `variadic`, `class`,
 `elementClass` and `valueClass`, plus `decorators` when the parameter has any.
 `reflect.returnType(function)` returns the declared return type, including its
-type arguments (`list<int>`, `?Box<string>`):
+type arguments (`list<int>`, `?Box<string>`), with `type` aliases resolved the
+same way. An imported alias, whether `from`-imported, renamed or qualified by
+its module, reflects as its target:
 
 ```gb
 func handler(int id, string name = "anon"): string {
@@ -653,6 +655,22 @@ io.println(reflect.parameters(handler));
 # {"class": null, "elementClass": null, "hasDefault": true, "name": "name", "type": "string", "valueClass": null, "variadic": false}]
 
 io.println(reflect.returnType(handler));   # string
+```
+
+A function signature type reflects in its canonical form: parameter names are
+dropped and `function` or `callable` is spelled `func`. The same form appears
+in field types, interface method entries and nested types:
+
+```gb
+type Check = func(string text): bool;
+
+func register(Check check, list<function(int n): int> steps): ?callable(): void {
+    return null;
+}
+
+io.println(reflect.parameters(register).map((any p) => p["type"]));
+# ["func(string): bool", "list<func(int): int>"]
+io.println(reflect.returnType(register));   # ?func(): void
 ```
 
 `class`, `elementClass` and `valueClass` give the class the type names, resolved in

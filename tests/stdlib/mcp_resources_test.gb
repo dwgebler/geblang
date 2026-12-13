@@ -1,0 +1,214 @@
+/**
+ * @title mcp resources, URI templates and prompts
+ * @summary Fixed resources, template matching and decoding, contents by
+ * value type, not-found codes per revision, and prompts built from string
+ * parameters, including handlers declared in another module.
+ */
+import test;
+import mcp;
+import mcp_resources_donor as donor;
+
+func config(): dict<string, any> {
+    return {"debug": true};
+}
+
+func readme(): string {
+    return "# Readme";
+}
+
+func logo(): bytes {
+    return bytes.fromString("png");
+}
+
+func file(string path): string {
+    return "file ${path}";
+}
+
+func cell(string sheet, string ref): string {
+    return "${sheet}!${ref}";
+}
+
+/** Summarise a topic. */
+func summarise(string topic): string {
+    return "Summarise ${topic}.";
+}
+
+func newServer(): mcp.Server {
+    let server = mcp.server({"name": "res"});
+    server.resource("config://app", config, {"name": "App config", "description": "Settings"});
+    server.resource("docs://readme", readme, {"mimeType": "text/markdown"});
+    server.resource("img://logo", logo, {"mimeType": "image/png"});
+    server.resource("trace://now", donor.traced);
+    server.resourceTemplate("notes://{id}", donor.note);
+    server.resourceTemplate("file:///{+path}", file, {"mimeType": "text/plain"});
+    server.resourceTemplate("sheet://{sheet}/{ref}", cell);
+    server.resourceTemplate("traced://{id}", donor.tracedNote);
+    server.prompt(summarise).prompt(donor.review, {"title": "Code review"});
+    return server;
+}
+
+class McpResourcesTest extends test.Test {
+    @test
+    func listsResourcesTemplatesAndCapabilities(): void {
+        let client = mcp.connectTo(newServer());
+
+        this.assertEquals({"logging": {}, "prompts": {}, "resources": {}}, client.capabilities);
+        this.assertEquals(
+            [
+                {"uri": "config://app", "name": "App config", "description": "Settings"},
+                {"uri": "docs://readme", "name": "docs://readme", "mimeType": "text/markdown"},
+                {"uri": "img://logo", "name": "img://logo", "mimeType": "image/png"},
+                {"uri": "trace://now", "name": "trace://now"},
+            ],
+            client.resources()
+        );
+        this.assertEquals(
+            [
+                {"uriTemplate": "notes://{id}", "name": "note", "description": "A note by id."},
+                {"uriTemplate": "file:///{+path}", "name": "file", "mimeType": "text/plain"},
+                {"uriTemplate": "sheet://{sheet}/{ref}", "name": "cell"},
+                {"uriTemplate": "traced://{id}", "name": "tracedNote"},
+            ],
+            client.resourceTemplates()
+        );
+    }
+
+    @test
+    func anonymousHandlersGetNoDocDescription(): void {
+        let server = mcp.server({"name": "anon"})
+            .resource("anon://plain", func(): string { return "plain"; })
+            .resourceTemplate("anon://{id}", func(string id): string { return id; }, {"name": "anon"});
+
+        let client = mcp.connectTo(server);
+
+        this.assertEquals([{"uri": "anon://plain", "name": "anon://plain"}], client.resources());
+        this.assertEquals([{"uriTemplate": "anon://{id}", "name": "anon"}], client.resourceTemplates());
+        this.assertEquals("plain", client.readResource("anon://plain")[0]["text"]);
+    }
+
+    @test
+    func readsContentsByValueType(): void {
+        let client = mcp.connectTo(newServer());
+
+        this.assertEquals([{"uri": "config://app", "text": "{\"debug\":true}", "mimeType": "application/json"}], client.readResource("config://app"));
+        this.assertEquals([{"uri": "docs://readme", "text": "# Readme", "mimeType": "text/markdown"}], client.readResource("docs://readme"));
+        this.assertEquals([{"uri": "img://logo", "blob": "cG5n", "mimeType": "image/png"}], client.readResource("img://logo"));
+    }
+
+    @test
+    func templatesMatchAndDecodeVariables(): void {
+        let client = mcp.connectTo(newServer());
+
+        this.assertEquals("note a b+c", client.readResource("notes://a%20b+c")[0]["text"]);
+        this.assertEquals("file src/app/main.gb", client.readResource("file:///src/app/main.gb")[0]["text"]);
+        this.assertEquals("q1!B2", client.readResource("sheet://q1/B2")[0]["text"]);
+        this.assertThrows(func(): void { client.readResource("notes://a/b"); });
+    }
+
+    @test
+    func missingResourcesUseEachRevisionsCode(): void {
+        let modern = mcp.connectTo(newServer());
+        let legacy = mcp.connectTo(newServer(), {"protocolVersion": "2025-11-25"});
+
+        int modernCode = 0;
+        int legacyCode = 0;
+        try {
+            modern.readResource("nope://x");
+        } catch (mcp.McpError e) {
+            modernCode = e.code;
+        }
+        try {
+            legacy.readResource("nope://x");
+        } catch (mcp.McpError e) {
+            legacyCode = e.code;
+            this.assertEquals({"uri": "nope://x"}, e.data);
+        }
+
+        this.assertEquals(-32602, modernCode);
+        this.assertEquals(-32002, legacyCode);
+    }
+
+    @test
+    func resourceHandlersReceiveTheContext(): void {
+        let client = mcp.connectTo(newServer());
+        list<string> logs = [];
+
+        let text = client.readResource("trace://now", {"logLevel": "info", "onLog": func(dict<string, any> n): void { logs.push(n["data"] as string); }})[0]["text"];
+
+        let note = client.readResource("traced://n1", {"logLevel": "info", "onLog": func(dict<string, any> n): void { logs.push(n["data"] as string); }})[0]["text"];
+
+        this.assertEquals("traced", text);
+        this.assertEquals("traced n1", note);
+        this.assertEquals(["read", "note n1"], logs);
+    }
+
+    @test
+    func promptsListArgumentsFromParameters(): void {
+        let prompts = mcp.connectTo(newServer()).prompts();
+
+        this.assertEquals(
+            [
+                {"name": "summarise", "arguments": [{"name": "topic", "required": true}], "description": "Summarise a topic."},
+                {
+                    "name": "review",
+                    "arguments": [
+                        {"name": "path", "required": true, "description": "File to review."},
+                        {"name": "focus", "required": false, "description": "What to look at."},
+                    ],
+                    "description": "Review a file.",
+                    "title": "Code review",
+                },
+            ],
+            prompts
+        );
+    }
+
+    @test
+    func promptsBuildMessages(): void {
+        let client = mcp.connectTo(newServer());
+
+        let one = client.getPrompt("summarise", {"topic": "MCP"});
+        let two = client.getPrompt("review", {"path": "a.gb", "focus": "errors"});
+
+        this.assertEquals([{"role": "user", "content": {"type": "text", "text": "Summarise MCP."}}], one["messages"]);
+        this.assertEquals("Summarise a topic.", one["description"]);
+        this.assertEquals(
+            [
+                {"role": "user", "content": {"type": "text", "text": "Review a.gb for errors."}},
+                {"role": "assistant", "content": {"type": "text", "text": "Reading a.gb."}},
+            ],
+            two["messages"]
+        );
+    }
+
+    @test
+    func badPromptRequestsAreProtocolErrors(): void {
+        let client = mcp.connectTo(newServer());
+        list<string> failures = [];
+
+        for (attempt in [
+            func(): void { client.getPrompt("missing"); },
+            func(): void { client.getPrompt("summarise"); },
+        ]) {
+            try {
+                attempt();
+            } catch (mcp.McpError e) {
+                failures.push("${e.code} ${e.message}");
+            }
+        }
+
+        this.assertEquals(["-32602 unknown prompt missing", "-32602 invalid arguments for prompt summarise: topic is required"], failures);
+    }
+
+    @test
+    func registrationChecksHandlerShapes(): void {
+        let server = mcp.server({"name": "bad"});
+
+        this.assertThrows(func(): void { server.resourceTemplate("x://{id}", file); });
+        this.assertThrows(func(): void { server.resourceTemplate("x://{a b}", file); });
+        this.assertThrows(func(): void { server.resource("x://one", file); });
+        this.assertThrows(func(): void { server.prompt(func(int n): string { return ""; }, {"name": "p"}); });
+        server.resource("x://two", readme);
+        this.assertThrows(func(): void { server.resource("x://two", readme); });
+    }
+}

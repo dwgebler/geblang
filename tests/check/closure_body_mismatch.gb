@@ -4,7 +4,7 @@
  *          function literals, as it does in named functions.
  */
 let convert = func(): decimal {
-    int count = 3;
+    float count = 3f;
     decimal total = count;
     return total;
 };

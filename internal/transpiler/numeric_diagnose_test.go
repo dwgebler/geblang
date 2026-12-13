@@ -115,3 +115,36 @@ func TestStatsDescriptiveDiagnoseUnderNative(t *testing.T) {
 		t.Fatalf("expected stats calls to diagnose, got %v", diags)
 	}
 }
+
+func TestIntValueWideningDiagnosesUnderNative(t *testing.T) {
+	// Arrange
+	sources := map[string]string{
+		"parameter":  "import io;\nfunc half(decimal d): decimal { return d; }\nint n = 3;\nio.println(half(n));\n",
+		"return":     "import io;\nfunc f(int k): decimal { return k; }\nio.println(f(2));\n",
+		"local":      "import io;\nint n = 3;\nfloat f = n;\nio.println(f);\n",
+		"assignment": "import io;\nint n = 3;\nfloat f = 1.0f;\nf = n;\nio.println(f);\n",
+		"field":      "import io;\nclass C { decimal total = 0.0; func C() {} func add(int k): void { this.total = k; } }\nlet c = C();\nc.add(2);\nio.println(c.total);\n",
+	}
+	for name, src := range sources {
+		// Act
+		got := nativeDiagnostics(t, src, "converting an int value to float or decimal")
+
+		// Assert
+		if len(got) != 1 {
+			t.Errorf("%s: expected one widening diagnostic, got %v", name, got)
+		}
+	}
+}
+
+func TestIntLiteralWideningStillLowersUnderNative(t *testing.T) {
+	// Arrange
+	src := "import io;\nfunc half(decimal d): decimal { return d; }\nfloat f = 3;\ndecimal d = 2;\nio.println(half(4));\nio.println(f);\nio.println(d);\n"
+
+	// Act
+	got := nativeDiagnostics(t, src, "converting an int value")
+
+	// Assert
+	if len(got) != 0 {
+		t.Fatalf("integer literals must still lower: %v", got)
+	}
+}

@@ -1,0 +1,7 @@
+/**
+ * @category Tests
+ * @summary geblang check MUST flag an unknown type named inside a signature type.
+ */
+func apply(func(Missing): int f): int {
+    return 1;
+}

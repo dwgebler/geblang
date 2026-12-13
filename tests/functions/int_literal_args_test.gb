@@ -216,9 +216,11 @@ class IntLiteralArgsTest extends test.Test {
     }
 
     @test
-    func intVariableIsNotConverted(): void {
+    func intVariableWidensAndDecimalIsRejected(): void {
         any n = 3;
-        this.assertThrowsOf(func(): void { half(n); }, "TypeError", "half expects float for parameter 'x', got int");
+        any d = 1.5;
+        this.assertEquals(1.5f, half(n));
+        this.assertThrowsOf(func(): void { half(d); }, "TypeError", "half expects float for parameter 'x', got decimal");
     }
 
     @test

@@ -39,9 +39,9 @@ io.println("${attempt(5)} ${attempt(2.5)} ${till.ring(1)}");
 	})
 	p.expectOutput("cold", "main.gb", "int rejected int\n")
 	p.expectOutput("cached", "main.gb", "int rejected int\n")
-	p.write("funds.gb", "module funds;\nexport type Cash = decimal;\n")
-	p.expectOutput("after the edit", "main.gb", "rejected decimal decimal\n")
-	p.expectOutput("cached after the edit", "main.gb", "rejected decimal decimal\n")
+	p.write("funds.gb", "module funds;\nexport type Cash = float;\n")
+	p.expectOutput("after the edit", "main.gb", "float rejected float\n")
+	p.expectOutput("cached after the edit", "main.gb", "float rejected float\n")
 }
 
 // A module that appears earlier on the search path must be picked up by a warm run, not only an edit of the resolved file.
@@ -125,7 +125,7 @@ export func main(list<string> args): int {
 	if err != nil || len(extracted) != 1 {
 		t.Fatalf("extraction dir: %v %v", extracted, err)
 	}
-	write(filepath.Join(extracted[0], "src"), "funds.gb", "module funds;\nexport type Cash = decimal;\n")
-	run("after editing an extracted dependency", "rejected decimal\n")
-	run("cached after the edit", "rejected decimal\n")
+	write(filepath.Join(extracted[0], "src"), "funds.gb", "module funds;\nexport type Cash = float;\n")
+	run("after editing an extracted dependency", "float rejected\n")
+	run("cached after the edit", "float rejected\n")
 }

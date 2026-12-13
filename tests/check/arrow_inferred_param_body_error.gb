@@ -1,0 +1,8 @@
+/**
+ * @category Tests
+ * @summary geblang check MUST type-check the body of an arrow whose parameter
+ *          type is inferred from a list callback, as it does when written.
+ */
+import io;
+
+io.println([1, 2].map((n) => n.upper()));

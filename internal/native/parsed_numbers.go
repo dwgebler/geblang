@@ -127,25 +127,8 @@ func parsedNumberRat(value runtime.Value) (*big.Rat, bool) {
 
 func splitGenericType(typ string) (string, []string, bool) {
 	open := strings.IndexByte(typ, '<')
-	if open <= 0 || !strings.HasSuffix(typ, ">") {
+	if open <= 0 || !strings.HasSuffix(typ, ">") || runtime.IsSignatureTypeString(typ) {
 		return "", nil, false
 	}
-	inner := typ[open+1 : len(typ)-1]
-	var args []string
-	depth, start := 0, 0
-	for i, ch := range inner {
-		switch ch {
-		case '<':
-			depth++
-		case '>':
-			depth--
-		case ',':
-			if depth == 0 {
-				args = append(args, strings.TrimSpace(inner[start:i]))
-				start = i + 1
-			}
-		}
-	}
-	args = append(args, strings.TrimSpace(inner[start:]))
-	return strings.ToLower(strings.TrimSpace(typ[:open])), args, true
+	return strings.ToLower(strings.TrimSpace(typ[:open])), runtime.SplitTypeString(typ[open+1:len(typ)-1], ','), true
 }

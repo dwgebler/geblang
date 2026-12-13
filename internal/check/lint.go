@@ -68,7 +68,7 @@ func lintProgram(file, source string, program *ast.Program) []Diagnostic {
 			return
 		}
 		markUsed(ref.Name)
-		for _, arg := range ref.Arguments {
+		for _, arg := range ref.NestedTypes() {
 			markType(arg)
 		}
 		markType(ref.Left)

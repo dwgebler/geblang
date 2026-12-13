@@ -1,0 +1,15 @@
+module arrow_inferred_static_donor;
+
+export class Item {
+    string name;
+    int qty;
+
+    func Item(string name, int qty) {
+        this.name = name;
+        this.qty = qty;
+    }
+
+    func label(): string {
+        return this.name.upper();
+    }
+}

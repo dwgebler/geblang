@@ -14,10 +14,25 @@ type ExprType struct {
 	Nullable bool
 	Known    bool
 	Args     []ExprType
+	// CallResult marks a type known only from a method call's declared return; a let it initializes stays dynamic.
+	CallResult bool
+	// Operator is "|" or "&" for a union or intersection of Members, which stays Known=false.
+	Operator string
+	Members  []ExprType
 }
 
 func exprTypeFromInfo(t typeInfo) ExprType {
 	out := ExprType{Name: t.name, Nullable: t.nullable, Known: t.known}
+	members, operator := t.union, "|"
+	if len(members) == 0 {
+		members, operator = t.intersection, "&"
+	}
+	if len(members) > 0 {
+		out.Operator = operator
+		for _, member := range members {
+			out.Members = append(out.Members, exprTypeFromInfo(member))
+		}
+	}
 	if len(t.args) > 0 {
 		out.Args = make([]ExprType, 0, len(t.args))
 		for _, arg := range t.args {
@@ -33,12 +48,26 @@ func exprTypeFromInfo(t typeInfo) ExprType {
 // Diagnostics from this run are discarded - callers wanting diagnostics run
 // Analyze separately.
 func ResolveExpressionTypes(program *ast.Program) map[ast.Expression]ExprType {
-	return ResolveExpressionTypesWith(program, nil)
+	types, _ := resolveExpressionTypes(program, nil, false)
+	return types
 }
 
-// ResolveExpressionTypesWith is ResolveExpressionTypes with names already bound outside program, such as earlier REPL lines.
+// ResolveExpressionTypesWith is ResolveExpressionTypes with names already bound outside program, such as earlier REPL lines, that also types calls to methods of classes the program declares.
 func ResolveExpressionTypesWith(program *ast.Program, bound map[string]*ast.TypeRef) map[ast.Expression]ExprType {
+	types, _ := ResolveArrowContext(program, bound)
+	return types
+}
+
+// ResolveArrowContext is ResolveExpressionTypesWith plus the parameter types each untyped arrow argument takes from a signature-typed parameter in this module; a nil entry leaves that parameter untyped.
+func ResolveArrowContext(program *ast.Program, bound map[string]*ast.TypeRef) (map[ast.Expression]ExprType, map[*ast.FunctionLiteral][]*ast.TypeRef) {
+	return resolveExpressionTypes(program, bound, true)
+}
+
+func resolveExpressionTypes(program *ast.Program, bound map[string]*ast.TypeRef, callResults bool) (map[ast.Expression]ExprType, map[*ast.FunctionLiteral][]*ast.TypeRef) {
 	a := New()
+	if callResults {
+		a.arrowHints = map[*ast.FunctionLiteral][]*ast.TypeRef{}
+	}
 	for name, ref := range bound {
 		a.declare(name, a.typeInfoFromRef(ref))
 	}
@@ -57,8 +86,13 @@ func ResolveExpressionTypesWith(program *ast.Program, bound map[string]*ast.Type
 			return nil, false
 		}
 	}
+	a.boundFieldType = localBoundFieldType(program)
+	if callResults {
+		a.classMethodSigs = localMethodSignatures(program)
+		a.recordCallResults = true
+	}
 	a.Analyze(program)
-	return a.exprTypes
+	return a.exprTypes, a.arrowHints
 }
 
 // programFieldTypes maps className -> lowercased field name -> declared
@@ -95,7 +129,16 @@ func (a *Analyzer) recordExprType(expr ast.Expression) {
 	if expr == nil {
 		return
 	}
-	a.exprTypes[expr] = exprTypeFromInfo(a.expressionTypeName(expr))
+	t := a.expressionTypeName(expr)
+	if !t.known && a.recordCallResults {
+		if result := a.receiverTypeName(expr); result.known {
+			recorded := exprTypeFromInfo(result)
+			recorded.CallResult = true
+			a.exprTypes[expr] = recorded
+			return
+		}
+	}
+	a.exprTypes[expr] = exprTypeFromInfo(t)
 }
 
 // recordSkippedExpression visits child expressions the normal pass never

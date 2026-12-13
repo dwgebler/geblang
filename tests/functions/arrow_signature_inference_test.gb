@@ -1,0 +1,146 @@
+/**
+ * @title Arrows infer parameter types from signature types
+ * @summary An untyped arrow passed to a parameter with a function signature type takes its parameter types from the signature.
+ */
+import test;
+
+func apply(int a, func(int): int f): int {
+    return f(a);
+}
+
+func mapAll<T>(list<T> xs, func(T): T f): list<T> {
+    list<T> out = [];
+    for (T x in xs) {
+        out.push(f(x));
+    }
+    return out;
+}
+
+interface Shaper {
+    func shape(func(string): string f): string;
+}
+
+class Counter implements Shaper {
+    int start;
+
+    func Counter(int start, func(int): int adjust) {
+        this.start = adjust(start);
+    }
+
+    func step(func(int, int): int combine): int {
+        return combine(this.start, 1);
+    }
+
+    func shape(func(string): string f): string {
+        return f("n=${this.start}");
+    }
+
+    static func from(func(): int make): Counter {
+        return Counter(make(), (n) => n);
+    }
+
+    static func parse(string text, func(string): int read): Counter {
+        return Counter(read(text), (n) => n);
+    }
+}
+
+class DoubleCounter extends Counter {
+    func DoubleCounter(int start) {
+        parent(start, (n) => n * 2);
+    }
+}
+
+interface Each<T> {
+    func each(func(T item): void action): void;
+}
+
+class Stack<T> implements Each<T> {
+    list<T> items = [];
+    list<func(T item): void> watchers = [];
+
+    func push(T item): Stack<T> {
+        this.items.push(item);
+        return this;
+    }
+
+    func each(func(T item): void action): void {
+        for (T item in this.items) {
+            action(item);
+        }
+    }
+
+    func fold<A>(A seed, func(A acc, T item): A step): A {
+        A acc = seed;
+        for (T item in this.items) {
+            acc = step(acc, item);
+        }
+        return acc;
+    }
+}
+
+class ArrowSignatureInferenceTest extends test.Test {
+    @test
+    func testFunctionsAndNamedArguments(): void {
+        this.assertEquals(6, apply(3, (n) => n * 2));
+        this.assertEquals(6, apply(f: (n) => n + 5, a: 1));
+    }
+
+    @test
+    func testTypeParametersBoundFromOtherArguments(): void {
+        this.assertEquals([2, 3], mapAll([1, 2], (x) => x + 1));
+        this.assertEquals(["A"], mapAll(["a"], (x) => x.upper()));
+    }
+
+    @test
+    func testConstructorsMethodsAndStatics(): void {
+        Counter c = Counter(4, (n) => n - 1);
+        this.assertEquals(3, c.start);
+        this.assertEquals(4, c.step((a, b) => a + b));
+        this.assertEquals(7, Counter.from(() => 7).start);
+        this.assertEquals(3, Counter.parse("abc", (text) => text.length()).start);
+    }
+
+    @test
+    func testSubclassParentCallAndInheritedMethods(): void {
+        DoubleCounter d = DoubleCounter(5);
+        this.assertEquals(10, d.start);
+        this.assertEquals(9, d.step((a, b) => a - b));
+        this.assertEquals(2, DoubleCounter.parse("xy", (text) => text.length()).start);
+    }
+
+    @test
+    func testInterfaceReceiverAndSignatureVariable(): void {
+        Shaper s = Counter(2, (n) => n);
+        this.assertEquals("N=2", s.shape((text) => text.upper()));
+        func(int, func(int): int): int applier = apply;
+        this.assertEquals(12, applier(4, (n) => n * 3));
+        func(int a, func(int): int f): int named = apply;
+        this.assertEquals(9, named(f: (n) => n + 4, a: 5));
+    }
+
+    @test
+    func testGenericClassAndInterfaceReceivers(): void {
+        list<string> seen = [];
+        Stack<string> stack = Stack<string>();
+        stack.push("a").push("bb");
+        stack.each((item) => seen.push(item.upper()));
+        Each<string> each = stack;
+        each.each((item) => seen.push(item + item));
+        this.assertEquals(["A", "BB", "aa", "bbbb"], seen);
+    }
+
+    @test
+    func testMethodTypeParameterBoundThroughMethodResult(): void {
+        let stack = Stack<string>().push("abc");
+        this.assertEquals(3, stack.fold(0, (acc, item) => acc + item.length()));
+        let more = stack.push("de");
+        this.assertEquals("abcde", more.fold("", (acc, item) => acc + item));
+    }
+
+    @test
+    func testSignatureElementsOfBoundGenericField(): void {
+        Stack<int> stack = Stack<int>();
+        stack.watchers.push((int n) => n);
+        this.assertEquals(1, stack.watchers.filter((w) => w != null).length());
+    }
+}

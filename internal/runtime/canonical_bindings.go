@@ -19,7 +19,7 @@ func CanonicalBindingRef(ref *ast.TypeRef) *ast.TypeRef {
 			out.Arguments[i] = CanonicalBindingRef(arg)
 		}
 	}
-	return &out
+	return out.WithSignatureMapped(CanonicalBindingRef)
 }
 
 // CanonicalBindingNames collects the nominal names the binding values spell canonically.

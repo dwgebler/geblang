@@ -1,0 +1,68 @@
+import test;
+import generic_field_initializer_donor as donor;
+
+class Base<T> {
+    func ident = (T item) => item;
+    bool seeded = 5 instanceof T;
+}
+
+class Wrap<V> extends Base<V> {}
+
+class Names extends Base<string> {}
+
+class Local extends donor.Holder<string> {}
+
+class Inferred<T> {
+    T v;
+    func ident = (T x) => x;
+    bool seeded = 5 instanceof T;
+
+    func Inferred(T v) {
+        this.v = v;
+    }
+}
+
+/** Field initializers resolve class type parameters against the instance being built. */
+class GenericFieldInitializerTest extends test.Test {
+    @test
+    func closureFieldChecksBoundType(): void {
+        let ident = Base<int>().ident;
+        this.assertEqual(4, ident(4));
+        this.assertThrowsOf(func(): void {
+            ident("bad");
+        }, TypeError, "expects int");
+    }
+
+    @test
+    func instanceofInFieldUsesBinding(): void {
+        this.assertTrue(Base<int>().seeded);
+        this.assertFalse(Base<string>().seeded);
+    }
+
+    @test
+    func inheritedFieldsUseThreadedBindings(): void {
+        this.assertTrue(Wrap<int>().seeded);
+        this.assertFalse(Names().seeded);
+        let ident = Wrap<int>().ident;
+        this.assertThrowsOf(func(): void {
+            ident("bad");
+        }, TypeError, "expects int");
+    }
+
+    @test
+    func importedAncestorFieldsUseBindings(): void {
+        this.assertFalse(donor.Holder<string>().seeded);
+        this.assertTrue(donor.Holder<int>().seeded);
+        this.assertFalse(Local().seeded);
+        let ident = Local().ident;
+        this.assertEqual("x", ident("x"));
+    }
+
+    @test
+    func bindingInferredLaterReadsAsAny(): void {
+        let inferred = Inferred("s");
+        this.assertTrue(inferred.seeded);
+        let ident = inferred.ident;
+        this.assertEqual("t", ident("t"));
+    }
+}

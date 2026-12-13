@@ -103,7 +103,7 @@ func typeRefMentions(ref *ast.TypeRef, name string) bool {
 	if ref.Name == name || typeRefMentions(ref.Left, name) || typeRefMentions(ref.Right, name) {
 		return true
 	}
-	for _, arg := range ref.Arguments {
+	for _, arg := range ref.NestedTypes() {
 		if typeRefMentions(arg, name) {
 			return true
 		}

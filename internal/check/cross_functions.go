@@ -66,7 +66,7 @@ func moduleFunctionResolver(program *ast.Program, opts Options, cache *ModuleCac
 
 // portableModuleReturn rewrites a return type declared in another module as the checked file reads it, or nil when it cannot.
 func portableModuleReturn(prog *ast.Program, qualifier string, ref *ast.TypeRef, imported func(string) bool) *ast.TypeRef {
-	if ref == nil || ref.Left != nil || ref.Right != nil {
+	if ref == nil || ref.Left != nil || ref.Right != nil || ref.Signature {
 		return nil
 	}
 	if semantic.IsAmbientTypeName(ref.Name) {
@@ -117,7 +117,7 @@ func builtinTypeRef(ref *ast.TypeRef) bool {
 	if ref.Operator == "" && !ast.IsBuiltinTypeName(ref.Name) {
 		return false
 	}
-	for _, arg := range ref.Arguments {
+	for _, arg := range ref.NestedTypes() {
 		if !builtinTypeRef(arg) {
 			return false
 		}

@@ -108,7 +108,7 @@ func TestNestedUndefinedFunctionHasOneLocatedDiagnostic(t *testing.T) {
 func TestUnionLiteralContextRejectsAmbiguityAndFloatOverflow(t *testing.T) {
 	cases := []struct{ name, source, message string }{
 		{"ambiguous", `func f(float|decimal value): void {} f(1);`, "f"},
-		{"integer variable", `func f(float|string value): void {} let n=1; f(n);`, "f"},
+		{"ambiguous integer variable", `func f(float|decimal value): void {} let n=1; f(n);`, "f"},
 		{"float overflow", `func f(float|string value): void {} f(1` + strings.Repeat("0", 400) + `);`, "too large for float"},
 	}
 	for _, tc := range cases {

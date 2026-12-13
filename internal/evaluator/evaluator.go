@@ -733,6 +733,7 @@ func (e *Evaluator) deserializeIntoClass(classValue runtime.Value, value runtime
 				} else if field.TypeName != "" {
 					value = native.ConvertParsedNumbers(value, field.TypeName)
 				}
+				value = widenFieldValue(instance, field.Name, value)
 				if err := checkFieldWrite(instance, field.Name, value); err != nil {
 					return nil, err
 				}
@@ -2161,7 +2162,7 @@ func (e *Evaluator) evalExpressionWithExpectedType(expr ast.Expression, env *run
 				expanded := runtime.ExpandListAliasRef(target)
 				message := runtime.CastFailureMessage(converted, expanded.String(), expanded, matches, func(text string, value runtime.Value, got ...string) (string, []string) {
 					return qualifyMismatch(target, text, value, got...)
-				})
+				}, nil)
 				return nil, thrownError{value: e.withTrace(runtime.Error{Class: "TypeError", Message: message})}
 			}
 			return tagCollectionWithTypeRef(converted, target), nil
@@ -2170,7 +2171,7 @@ func (e *Evaluator) evalExpressionWithExpectedType(expr ast.Expression, env *run
 		if target.ListAlias {
 			baseTarget = "list"
 		}
-		if target.Operator != "" {
+		if target.Operator != "" || target.Signature {
 			return finish(value)
 		}
 		// Nullable cast: `null as ?T` is null; `value as ?T` for
@@ -5538,6 +5539,7 @@ func (e *Evaluator) assignSelector(expr *ast.SelectorExpression, evalValue func(
 			if intLiteral {
 				newValue = literalFieldValue(instance, expr.Name.Value, newValue)
 			}
+			newValue = widenFieldValue(instance, expr.Name.Value, newValue)
 			if err := checkFieldWrite(instance, expr.Name.Value, newValue); err != nil {
 				return nil, err
 			}
@@ -5572,6 +5574,7 @@ func (e *Evaluator) assignSelector(expr *ast.SelectorExpression, evalValue func(
 				if intLiteral {
 					newValue = literalStaticValue(cur, expr.Name.Value, newValue)
 				}
+				newValue = widenStaticValue(cur, expr.Name.Value, newValue)
 				if err := checkStaticWrite(cur, expr.Name.Value, newValue); err != nil {
 					return nil, err
 				}
@@ -5688,9 +5691,13 @@ func (e *Evaluator) checkTypedVariable(expected *ast.TypeRef, value runtime.Valu
 	if expected == nil {
 		return value, nil
 	}
+	value = widenIntFor(expected, value)
 	typeParams := e.declarationTypeParams()
 	if bound := e.boundDeclaredCollection(expected, env, typeParams); bound != nil {
 		return e.checkBoundTypedVariable(expected, bound, value)
+	}
+	if bound := e.boundDeclaredScalar(expected, env, typeParams); bound != nil {
+		return e.checkBoundScalarVariable(expected, bound, value)
 	}
 	if !isCollectionTypeRef(expected) && expected.Operator == "" {
 		if expected.Operator == "" && expected.Name == "any" {
@@ -6009,14 +6016,20 @@ func (e *Evaluator) applyOverloadedFunction(label string, overloads []runtime.Fu
 	var matches []runtime.Function
 	var matchedArgs [][]runtime.Value
 	var matchedDropped []int
-	for _, fn := range overloads {
-		args, dropped, ok := bindEvaluatedFunctionCallArgumentsDetail(fn, provided)
-		if !ok || !functionArgumentsMatch(fn, args) || !functionReturnMatchesExpected(fn, expected) {
-			continue
+	// An overload taking the int as-is wins; widening to decimal or float is the fallback.
+	for _, widen := range []bool{false, true} {
+		for _, fn := range overloads {
+			args, dropped, ok := bindEvaluatedFunctionCallArgumentsDetail(fn, provided)
+			if !ok || !functionArgumentsFit(fn, args, widen) || !functionReturnMatchesExpected(fn, expected) {
+				continue
+			}
+			matches = append(matches, fn)
+			matchedArgs = append(matchedArgs, args)
+			matchedDropped = append(matchedDropped, dropped)
 		}
-		matches = append(matches, fn)
-		matchedArgs = append(matchedArgs, args)
-		matchedDropped = append(matchedDropped, dropped)
+		if len(matches) > 0 {
+			break
+		}
 	}
 	// Explicit type args break ties only; single-candidate mismatches stay
 	// with construct-site validation for the precise per-parameter error.
@@ -6207,16 +6220,22 @@ func (e *Evaluator) evalDetailedCallArgumentsWithHints(call *ast.CallExpression,
 
 func selectOverload(label string, overloads []runtime.Function, args []runtime.Value) (runtime.Function, error) {
 	var matches []runtime.Function
-	for _, fn := range overloads {
-		if !functionAcceptsPositionalArgs(fn, len(args)) {
-			continue
+	// An overload taking the int as-is wins; widening to decimal or float is the fallback.
+	for _, widen := range []bool{false, true} {
+		for _, fn := range overloads {
+			if !functionAcceptsPositionalArgs(fn, len(args)) {
+				continue
+			}
+			bound := make([]runtime.Value, max(len(fn.CallParameters()), len(args)))
+			copy(bound, args)
+			if !functionArgumentsFit(fn, bound, widen) {
+				continue
+			}
+			matches = append(matches, fn)
 		}
-		bound := make([]runtime.Value, max(len(fn.CallParameters()), len(args)))
-		copy(bound, args)
-		if !functionArgumentsMatch(fn, bound) {
-			continue
+		if len(matches) > 0 {
+			break
 		}
-		matches = append(matches, fn)
 	}
 	if len(matches) == 0 {
 		return runtime.Function{}, fmt.Errorf("no matching overload for %s", label)
@@ -6378,6 +6397,10 @@ func bindEvaluatedFunctionCallArgumentsErr(fn runtime.Function, provided []evalu
 }
 
 func functionArgumentsMatch(fn runtime.Function, args []runtime.Value) bool {
+	return functionArgumentsFit(fn, args, true)
+}
+
+func functionArgumentsFit(fn runtime.Function, args []runtime.Value, widen bool) bool {
 	fn.Parameters = fn.CallParameters()
 	if fn.Native != nil && len(fn.Parameters) == 0 {
 		return true
@@ -6394,7 +6417,7 @@ func functionArgumentsMatch(fn runtime.Function, args []runtime.Value) bool {
 		} else if i >= len(fn.Parameters) {
 			return false
 		}
-		if !matchValueToTypeRef(typeParams, arg, fn.Parameters[paramIdx].Type) {
+		if !matchValueToTypeRef(typeParams, arg, runtime.CompleteSignatureNominals(fn.Parameters[paramIdx].Type, fn.Env)) && !(widen && intWidensFor(fn.Parameters[paramIdx].Type, arg)) {
 			return false
 		}
 	}
@@ -6533,7 +6556,10 @@ func methodOwnerLabel(fn runtime.Function) string {
 }
 
 func parameterMismatchError(fn runtime.Function, param ast.Parameter, arg runtime.Value, typeParams map[string]bool, inherited map[string]string) error {
-	if matchValueToTypeRefWith(typeParams, inherited, arg, param.Type) {
+	if matchValueToTypeRefWith(typeParams, inherited, arg, runtime.CompleteSignatureNominals(param.Type, fn.Env)) || intWidensFor(param.Type, arg) {
+		return nil
+	}
+	if _, ok := widenBoundInt(param.Type, arg, inherited, nil); ok {
 		return nil
 	}
 	expected, substituted := runtime.SubstituteTypeBindings(param.Type, inherited, boundTypeRefOrNil)
@@ -6998,7 +7024,7 @@ func (e *Evaluator) applyFunctionWithThisSync(fn runtime.Function, args []runtim
 	// that inferred own-param bindings below can override if needed, but class params win
 	// for methods since the instance binding was set at construction time).
 	if this != nil {
-		for name, typeName := range receiverTypeBindings(fn, this) {
+		for name, typeName := range withoutShadowedTypeParams(receiverTypeBindings(fn, this), fn.TypeParameters) {
 			callEnv.DefineTypeBinding(name, typeName)
 		}
 	}
@@ -7026,6 +7052,23 @@ func (e *Evaluator) applyFunctionWithThisSync(fn runtime.Function, args []runtim
 	e.pushFunction(&fn, callEnv)
 	defer e.popFunction()
 	var collectionArguments []runtime.CollectionBoundary
+	var checkBindings map[string]string
+	bindingsResolved := false
+	widenBound := func(typ *ast.TypeRef, v runtime.Value) runtime.Value {
+		switch v.(type) {
+		case runtime.SmallInt, runtime.Int:
+		default:
+			return v
+		}
+		if !mayNameTypeParameter(typ) {
+			return v
+		}
+		if !bindingsResolved {
+			checkBindings, bindingsResolved = functionCheckBindings(fn, this), true
+		}
+		widened, _ := widenBoundInt(typ, v, checkBindings, nil)
+		return widened
+	}
 	for i, param := range fn.Parameters {
 		var value runtime.Value
 		if param.Variadic {
@@ -7034,13 +7077,13 @@ func (e *Evaluator) applyFunctionWithThisSync(fn runtime.Function, args []runtim
 				// args may carry nil holes for unfilled default slots.
 				for _, v := range args[i:] {
 					if v != nil {
-						variadicElements = append(variadicElements, v)
+						variadicElements = append(variadicElements, widenBound(param.Type, widenIntFor(param.Type, v)))
 					}
 				}
 			}
 			value = &runtime.List{Elements: variadicElements}
 		} else if i < len(args) && args[i] != nil {
-			value = args[i]
+			value = widenBound(param.Type, widenIntFor(param.Type, args[i]))
 		} else if param.Default != nil {
 			e.currentLine = param.Name.Token.Line
 			evaluated, err := e.evalExpression(param.Default, callEnv)
@@ -7050,7 +7093,7 @@ func (e *Evaluator) applyFunctionWithThisSync(fn runtime.Function, args []runtim
 			if err := parameterMismatchError(fn, param, evaluated, functionTypeParameterSetOrNil(fn), functionCheckBindings(fn, this)); err != nil {
 				return nil, thrownError{value: e.withTrace(runtime.Error{Class: "TypeError", Message: err.(runtime.ClassifiedError).Message})}
 			}
-			value = evaluated
+			value = widenBound(param.Type, widenIntFor(param.Type, evaluated))
 		} else {
 			return nil, fmt.Errorf("%s missing argument %s", functionDisplayName(fn), param.Name.Value)
 		}
@@ -7113,7 +7156,13 @@ func (e *Evaluator) applyFunctionWithThisSync(fn runtime.Function, args []runtim
 	if sig.kind == "return" {
 		result = sig.value
 	}
-	if returnTypeChecked(fn) && !matchValueToTypeRefWith(functionTypeParameterSetOrNil(fn), functionCheckBindings(fn, this), result, fn.ReturnType) {
+	if returnTypeChecked(fn) {
+		result = widenIntFor(fn.ReturnType, result)
+		if mayNameTypeParameter(fn.ReturnType) {
+			result, _ = widenBoundInt(fn.ReturnType, result, functionCheckBindings(fn, this), nil)
+		}
+	}
+	if returnTypeChecked(fn) && !matchValueToTypeRefWith(functionTypeParameterSetOrNil(fn), functionCheckBindings(fn, this), result, runtime.CompleteSignatureNominals(fn.ReturnType, fn.Env)) {
 		name := fn.Name
 		if name == "" {
 			name = "<closure>"
@@ -8731,7 +8780,7 @@ func (e *Evaluator) nominalCollectionInstanceof(value runtime.Value, typeName st
 	if !ok {
 		return false, false
 	}
-	return runtime.CollectionInstanceof(value, pinned), true
+	return runtime.CollectionInstanceof(value, pinned, evalSignatureCheck), true
 }
 
 // instanceofCanonical decides instanceof against a target spelled with bound type arguments, reading each class name module-canonically as the VM does.
@@ -8761,7 +8810,7 @@ func (e *Evaluator) instanceofCanonical(value runtime.Value, target string) bool
 		return matched
 	}
 	if ref, ok := parsedBoundTypeRef(target); ok && runtime.NominalCollectionTarget(ref) {
-		return runtime.CollectionInstanceof(value, runtime.CanonicalBindingRef(ref))
+		return runtime.CollectionInstanceof(value, runtime.CanonicalBindingRef(ref), evalSignatureCheck)
 	}
 	base, args, isGeneric := splitGenericTypeName(target)
 	if !isGeneric || len(runtime.CollectionElementTypes(value)) >= len(args) || !slices.ContainsFunc(args, canonicalNominalArg) {

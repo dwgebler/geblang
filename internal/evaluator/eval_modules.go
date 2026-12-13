@@ -180,6 +180,10 @@ func (e *Evaluator) evalFromImportStatement(stmt *ast.FromImportStatement, env *
 		if err := env.DefineImported(local, value, canonical+"."+name); err != nil {
 			return signal{}, err
 		}
+		// An alias exported as its class, interface or enum is still an alias in type positions.
+		if _, isAlias := module.TypeAliases[name]; isAlias {
+			env.DefineTypeAlias(local, e.resolveTypeRef(&ast.TypeRef{Token: item.Name.Token, Name: canonical + "." + name}, env))
+		}
 	}
 	return signal{}, nil
 }
@@ -419,6 +423,8 @@ func (e *Evaluator) parseAnalyzedModule(canonical string, path string) (*ast.Pro
 	analyzer.SetTypeAliasLookup(typealias.ScopedLookup(program, canonical, e.sourceTypeAliasTargets().Target))
 	analyzer.SetModuleMemberResolver(e.moduleMemberExists)
 	analyzer.SetModuleNote(e.shadowNote)
+	// The analyzer checks inferred arrow bodies; an arrow left untyped is reported below.
+	_ = desugar.Arrows(program)
 	if diagnostics := analyzer.Analyze(program); len(diagnostics) > 0 {
 		errorMessages := make([]string, 0, len(diagnostics))
 		for _, diagnostic := range diagnostics {

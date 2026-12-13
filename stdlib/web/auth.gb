@@ -1,6 +1,7 @@
 module web.auth;
 
 import crypt;
+import datetime;
 import secrets;
 import web.http as http;
 import web.session as wsession;
@@ -116,14 +117,30 @@ export func requirePermission(any sessionStore, string permission): callable {
     return AuthGuard(sessionStore, "permission", permission);
 }
 
-## Creates a signed CSRF token payload.
-export func csrfToken(string secret): string {
-    return crypt.jwtSign({"csrf": secrets.randomHex(32)}, secret);
+# Binding is stored as an HMAC so a session id never appears in the readable token payload.
+func csrfBindingTag(string secret, string binding): string {
+    return binding.isEmpty() ? "" : crypt.hmacSha256(secret, "csrf-bind:" + binding);
 }
 
-## Writes a CSRF token cookie to a response.
-export func withCsrf(dict<string, any> response, string secret, dict<string, any> options): dict<string, any> {
-    return http.withCookieOptions(response, "geb_csrf", crypt.jwtSign({"csrf": secrets.randomHex(32)}, secret), options);
+func csrfClaims(string secret, int ttl, string binding): dict<string, any> {
+    if (ttl <= 0) {
+        throw ValueError("csrf ttl must be positive");
+    }
+    return {"csrf": secrets.randomHex(32), "exp": datetime.nowUnix() + ttl, "bind": csrfBindingTag(secret, binding)};
+}
+
+## Creates a signed CSRF token that expires after ttl seconds, optionally bound to a session value.
+export func csrfToken(string secret, int ttl = 7200, string binding = ""): string {
+    return crypt.jwtSign(csrfClaims(secret, ttl, binding), secret);
+}
+
+## Writes a CSRF token cookie to a response; the cookie's Max-Age defaults to ttl.
+export func withCsrf(dict<string, any> response, string secret, dict<string, any> options, int ttl = 7200, string binding = ""): dict<string, any> {
+    let cookieOptions = options.copy();
+    if (!cookieOptions.hasKey("maxAge")) {
+        cookieOptions["maxAge"] = ttl;
+    }
+    return http.withCookieOptions(response, "geb_csrf", crypt.jwtSign(csrfClaims(secret, ttl, binding), secret), cookieOptions);
 }
 
 ## Clears the CSRF cookie.
@@ -131,8 +148,8 @@ export func clearCsrf(dict<string, any> response): dict<string, any> {
     return http.deleteCookie(response, "geb_csrf");
 }
 
-## Verifies a CSRF cookie against a submitted header or form token.
-export func verifyCsrf(dict<string, any> request, string secret, string cookieName = "geb_csrf"): bool {
+## Verifies an unexpired CSRF cookie against a submitted header or form token and the binding it was issued for.
+export func verifyCsrf(dict<string, any> request, string secret, string cookieName = "geb_csrf", string binding = ""): bool {
     let req = http.requestObject(request);
     let token = req.cookie(cookieName);
     if (token.isEmpty()) {
@@ -140,6 +157,14 @@ export func verifyCsrf(dict<string, any> request, string secret, string cookieNa
     }
     let verified = crypt.jwtVerify(token, secret);
     if (verified == null || !(verified instanceof dict)) {
+        return false;
+    }
+    let claims = verified as dict<string, any>;
+    if (!claims.hasKey("exp")) {
+        return false;
+    }
+    string bound = claims.hasKey("bind") ? "${claims["bind"]}" : "";
+    if (!secrets.constantTimeEqual(bound, csrfBindingTag(secret, binding))) {
         return false;
     }
     string submitted = req.header("X-CSRF-Token");

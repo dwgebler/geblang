@@ -466,7 +466,7 @@ func (f *fmtr) stmt(s ast.Statement) {
 		f.write(f.pad() + "export ")
 		f.stmtInner(s.Statement)
 	case *ast.TypeAliasStatement:
-		f.writeln(f.pad() + "type " + s.Name.Value + " = " + s.Type.String() + ";")
+		f.writeln(f.pad() + "type " + s.Name.Value + " = " + s.Type.Source() + ";")
 	case *ast.DeclarationStatement:
 		f.fmtDeclaration(s)
 	case *ast.DestructuringStatement:
@@ -577,8 +577,7 @@ func (f *fmtr) stmtNoPrefix(s ast.Statement) {
 		}
 		f.writeln(line + ";")
 	case *ast.TypeAliasStatement:
-		// String() already ends the alias with its semicolon.
-		f.writeln(s.String())
+		f.writeln("type " + s.Name.Value + " = " + s.Type.Source() + ";")
 	default:
 		f.writeln(s.String() + ";")
 	}
@@ -600,7 +599,7 @@ func declPrefix(s *ast.DeclarationStatement) string {
 		parts = append(parts, s.Kind)
 	}
 	if s.Type != nil {
-		parts = append(parts, s.Type.String())
+		parts = append(parts, s.Type.Source())
 	}
 	if len(parts) == 0 {
 		parts = append(parts, "let")
@@ -649,7 +648,7 @@ func (f *fmtr) typeArgs(args []*ast.TypeRef) string {
 	}
 	parts := make([]string, len(args))
 	for i, a := range args {
-		parts[i] = a.String()
+		parts[i] = a.Source()
 	}
 	return "<" + strings.Join(parts, ", ") + ">"
 }
@@ -797,7 +796,7 @@ func (f *fmtr) fmtFor(s *ast.ForStatement) {
 			vars = strings.Join(parts, ", ")
 		} else {
 			if s.VarType != nil {
-				vars = s.VarType.String() + " "
+				vars = s.VarType.Source() + " "
 			}
 			vars += s.VarName.Value
 		}
@@ -848,7 +847,7 @@ func (f *fmtr) fmtFunctionHead(s *ast.FunctionStatement) {
 	}
 	prefix += "(" + f.params(s.Parameters) + ")"
 	if s.ReturnType != nil {
-		prefix += ": " + s.ReturnType.String()
+		prefix += ": " + s.ReturnType.Source()
 	}
 	prefix += " "
 	f.write(prefix)
@@ -870,12 +869,12 @@ func (f *fmtr) fmtClassHead(s *ast.ClassStatement) {
 		line += "<" + f.typeParams(s.Generics) + ">"
 	}
 	if s.Extends != nil {
-		line += " extends " + s.Extends.String()
+		line += " extends " + s.Extends.Source()
 	}
 	if len(s.Implements) > 0 {
 		parts := make([]string, 0, len(s.Implements))
 		for _, iface := range s.Implements {
-			parts = append(parts, iface.String())
+			parts = append(parts, iface.Source())
 		}
 		line += " implements " + strings.Join(parts, ", ")
 	}
@@ -929,7 +928,7 @@ func (f *fmtr) fmtDestructor(s *ast.FunctionStatement) {
 	f.writeDecorators(s.Decorators)
 	head := f.pad() + "func ~" + s.Name.Value + "()"
 	if s.ReturnType != nil {
-		head += ": " + s.ReturnType.String()
+		head += ": " + s.ReturnType.Source()
 	}
 	f.write(head + " ")
 	f.block(s.Body)
@@ -945,7 +944,7 @@ func (f *fmtr) fmtInterface(s *ast.InterfaceStatement) {
 	if len(s.Parents) > 0 {
 		parts := make([]string, 0, len(s.Parents))
 		for _, p := range s.Parents {
-			parts = append(parts, p.String())
+			parts = append(parts, p.Source())
 		}
 		line += " extends " + strings.Join(parts, ", ")
 	}
@@ -996,7 +995,7 @@ func (f *fmtr) fmtSignature(sig *ast.FunctionSignature) {
 	}
 	line += "(" + f.params(sig.Parameters) + ")"
 	if sig.ReturnType != nil {
-		line += ": " + sig.ReturnType.String()
+		line += ": " + sig.ReturnType.Source()
 	}
 	f.writeln(line + ";")
 }
@@ -1009,7 +1008,7 @@ func variantHead(v ast.EnumVariantDef) string {
 	}
 	parts := make([]string, 0, len(v.FieldTypes))
 	for _, ft := range v.FieldTypes {
-		parts = append(parts, ft.String())
+		parts = append(parts, ft.Source())
 	}
 	return v.Name.Value + "(" + strings.Join(parts, ", ") + ")"
 }
@@ -1017,12 +1016,12 @@ func variantHead(v ast.EnumVariantDef) string {
 func (f *fmtr) fmtEnum(s *ast.EnumStatement) {
 	header := "enum " + s.Name.Value
 	if s.BackingType != nil {
-		header += ": " + s.BackingType.String()
+		header += ": " + s.BackingType.Source()
 	}
 	if len(s.Implements) > 0 {
 		parts := make([]string, 0, len(s.Implements))
 		for _, iface := range s.Implements {
-			parts = append(parts, iface.String())
+			parts = append(parts, iface.Source())
 		}
 		header += " implements " + strings.Join(parts, ", ")
 	}
@@ -1078,7 +1077,7 @@ func (f *fmtr) fmtTry(s *ast.TryStatement) {
 			if catch.Type != nil || catch.Name != nil {
 				clause += " ("
 				if catch.Type != nil {
-					clause += catch.Type.String()
+					clause += catch.Type.Source()
 				}
 				if catch.Name != nil {
 					if catch.Type != nil {
@@ -1161,7 +1160,7 @@ func (f *fmtr) matchCasePattern(c ast.MatchCase) string {
 	case c.ListPattern != nil:
 		pat = f.listPattern(c.ListPattern)
 	case c.Type != nil:
-		pat = c.Type.String()
+		pat = c.Type.Source()
 		if c.Name != nil {
 			pat += " " + c.Name.Value
 		}
@@ -1184,7 +1183,7 @@ func (f *fmtr) enumVariantPattern(p *ast.EnumVariantPattern) string {
 		for i, pp := range p.Params {
 			seg := ""
 			if pp.Type != nil {
-				seg = pp.Type.String() + " "
+				seg = pp.Type.Source() + " "
 			}
 			if pp.Name != nil {
 				seg += pp.Name.Value
@@ -1205,7 +1204,7 @@ func (f *fmtr) listPattern(p *ast.ListPatternMatch) string {
 		}
 		seg := ""
 		if b.Type != nil {
-			seg = b.Type.String() + " "
+			seg = b.Type.Source() + " "
 		}
 		if b.Name != nil {
 			seg += b.Name.Value
@@ -1681,7 +1680,7 @@ func (f *fmtr) exprBare(e ast.Expression) string {
 		}
 		sig := prefix + "(" + f.params(e.Parameters) + ")"
 		if e.ReturnType != nil {
-			sig += ": " + e.ReturnType.String()
+			sig += ": " + e.ReturnType.Source()
 		}
 		if body, ok := f.inlineReturnBody(e.Body); ok && f.depth*4+len(sig)+1+len(body) <= fmtMaxWidth {
 			return sig + " " + body
@@ -1690,7 +1689,7 @@ func (f *fmtr) exprBare(e ast.Expression) string {
 	case *ast.AwaitExpression:
 		return "await " + f.expr(e.Value)
 	case *ast.CastExpression:
-		return f.exprChild(e.Value, fmtPrec(e.Value) < fpCompare) + " as " + e.Type.String()
+		return f.exprChild(e.Value, fmtPrec(e.Value) < fpCompare) + " as " + e.Type.Source()
 	case *ast.TernaryExpression:
 		cond := f.exprChild(e.Condition, fmtPrec(e.Condition) <= fpTernary)
 		then := f.exprChild(e.ThenExpr, fmtPrec(e.ThenExpr) < fpTernary)
@@ -2268,7 +2267,7 @@ func (f *fmtr) param(p ast.Parameter) string {
 		seg = append(seg, "const")
 	}
 	if p.Type != nil && !p.Type.Inferred {
-		seg = append(seg, p.Type.String())
+		seg = append(seg, p.Type.Source())
 	}
 	if p.Variadic {
 		seg = append(seg, "...")
@@ -2290,7 +2289,7 @@ func (f *fmtr) fmtComprehensionClauses(clauses []ast.ComprehensionClause) string
 		case *ast.ComprehensionFor:
 			sb.WriteString(" for ")
 			if c.VarType != nil {
-				sb.WriteString(c.VarType.String() + " ")
+				sb.WriteString(c.VarType.Source() + " ")
 			}
 			if len(c.VarNames) > 0 {
 				names := make([]string, 0, len(c.VarNames))
@@ -2314,7 +2313,7 @@ func (f *fmtr) typeParams(tps []*ast.TypeParam) string {
 	for _, tp := range tps {
 		s := tp.Name.Value
 		if tp.Constraint != nil {
-			s += " implements " + tp.Constraint.String()
+			s += " implements " + tp.Constraint.Source()
 		}
 		parts = append(parts, s)
 	}

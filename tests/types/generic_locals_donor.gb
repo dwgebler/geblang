@@ -1,0 +1,14 @@
+module generic_locals_donor;
+
+export class Box<T> {
+    T v;
+
+    func Box(T v) {
+        this.v = v;
+    }
+
+    func keep(any x): string {
+        T held = x;
+        return "${typeof(held)}";
+    }
+}

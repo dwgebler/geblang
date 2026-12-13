@@ -231,6 +231,7 @@ func (e *Evaluator) webHandle(call *ast.CallExpression, args []runtime.Value) (r
 	beforeMiddlewares := app.beforeMiddlewares
 	middlewares := app.middlewares
 	app.mu.Unlock()
+	request = normalizeWebRequestPath(request)
 	for _, middleware := range beforeMiddlewares {
 		result, err := e.callValue(middleware, []runtime.Value{e.webRequestArg(middleware, request)})
 		if err != nil {
@@ -606,6 +607,21 @@ func matchWebRouteParts(route webRoute, method string, pathParts []string) (runt
 		}
 	}
 	return params, true
+}
+
+// normalizeWebRequestPath trims slashes the way route matching does, so path guards agree with the router.
+func normalizeWebRequestPath(request runtime.Dict) runtime.Dict {
+	path, ok := dictStringField(request, "path")
+	if !ok || path == "" {
+		return request
+	}
+	normalized := "/" + strings.Trim(path, "/")
+	if normalized == path {
+		return request
+	}
+	out := copyDict(request)
+	putDictV(out, "path", runtime.String{Value: normalized})
+	return out
 }
 
 func splitWebPath(path string) []string {

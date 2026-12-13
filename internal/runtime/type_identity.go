@@ -113,10 +113,15 @@ func ElementTagFor(value Value, tag string) string {
 }
 
 func ElementValueName(value Value, tag string) string {
+	return ElementValueNameWith(value, tag, nil)
+}
+
+// ElementValueNameWith names a rejected collection element, reading function signatures through the backend's shapes.
+func ElementValueNameWith(value Value, tag string, shapes func(Value) ([]CallableShape, bool)) string {
 	if _, got, same := sameNamedTag(value, tag); same {
 		return got
 	}
-	return value.TypeName()
+	return CallableTypeName(value, shapes)
 }
 
 func sameNamedTag(value Value, tag string) (string, string, bool) {

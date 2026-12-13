@@ -80,7 +80,7 @@ func checkInstanceofTypes(file string, program *ast.Program, opts Options) []Dia
 			flagLeaf(ref.Right)
 			return
 		}
-		for _, arg := range ref.Arguments {
+		for _, arg := range ref.NestedTypes() {
 			flagLeaf(arg)
 		}
 		name := strings.TrimPrefix(ref.Name, "?")

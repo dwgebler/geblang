@@ -90,6 +90,7 @@ func (s *IsolationScope) Loaded(canonical string) (*runtime.Module, bool) {
 func (s *IsolationScope) addOwnerLocked(module string, globals []runtime.VMValue) *VM {
 	owner := &VM{moduleName: module, globals: globals, isolatedGlobals: true, requestCopy: true}
 	owner.curGlobals = owner.globals
+	owner.signatureFits = owner.signatureCheck
 	owner.bridgeActive.Store(true)
 	if s.owners == nil {
 		s.owners = map[string]*VM{}

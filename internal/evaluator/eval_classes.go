@@ -896,6 +896,7 @@ func (e *Evaluator) buildClass(stmt *ast.ClassStatement, env *runtime.Environmen
 								return err
 							}
 						}
+						value = widenStaticValue(class, member.Name.Value, value)
 						if err := checkStaticWrite(class, member.Name.Value, value); err != nil {
 							return err
 						}
@@ -1802,6 +1803,9 @@ func (e *Evaluator) initializeFields(instance *runtime.Instance, class *runtime.
 		}
 	}
 	fieldEnv := runtime.NewLocalEnclosedEnvironment(class.Env)
+	for name, typeName := range runtime.DeclaringClassBindings(instance, class) {
+		fieldEnv.DefineTypeBinding(name, typeName)
+	}
 	for _, field := range class.Fields {
 		value := runtime.Value(runtime.Null{})
 		if field.Default != nil {
@@ -1814,6 +1818,7 @@ func (e *Evaluator) initializeFields(instance *runtime.Instance, class *runtime.
 				if value, err = e.runFieldDecorators(field.Decorators, class.Env, value); err != nil {
 					return err
 				}
+				value = widenFieldValue(instance, field.Name, value)
 				if err := checkFieldWrite(instance, field.Name, value); err != nil {
 					return err
 				}
@@ -1831,15 +1836,19 @@ func (e *Evaluator) evalFieldDefault(instance *runtime.Instance, class *runtime.
 		if err != nil {
 			return nil, err
 		}
+		evaluated = widenFieldValue(instance, field.Name, evaluated)
 		return evaluated, checkFieldWrite(instance, field.Name, evaluated)
 	}
-	e.callStack = append(e.callStack, evalFrame{name: class.Name, callLine: e.currentLine, env: env, path: e.currentDebugPath()})
+	// The frame's function marks the class's type parameters as such, so an unbound one reads as any, as in a method.
+	scope := &runtime.Function{Name: class.Name, TypeParameters: class.TypeParameters, ClassTypeParameters: class.TypeParameters, OwnerClass: class}
+	e.callStack = append(e.callStack, evalFrame{name: class.Name, callLine: e.currentLine, env: env, path: e.currentDebugPath(), fn: scope})
 	defer e.popFunction()
 	e.currentLine = field.DefaultLine
 	evaluated, err := e.evalExpressionWithExpectedType(field.Default, env, field.CheckType)
 	if err != nil {
 		return nil, err
 	}
+	evaluated = widenFieldValue(instance, field.Name, evaluated)
 	if err := checkFieldWrite(instance, field.Name, evaluated); err != nil {
 		var classified runtime.ClassifiedError
 		if errors.As(err, &classified) {
@@ -2050,6 +2059,9 @@ func (e *Evaluator) resolveTypeRef(ref *ast.TypeRef, env *runtime.Environment) *
 		out.Right = e.resolveTypeRef(out.Right, env)
 		return out
 	}
+	if out.Signature {
+		return out.WithSignatureMapped(func(t *ast.TypeRef) *ast.TypeRef { return e.resolveTypeRef(t, env) })
+	}
 	resolved, ok := env.GetTypeAlias(out.Name)
 	if !ok {
 		if target, exported := e.exportedTypeAlias(out.Name, env); exported {
@@ -2164,7 +2176,7 @@ func cloneTypeRef(ref *ast.TypeRef) *ast.TypeRef {
 	}
 	out.Left = cloneTypeRef(ref.Left)
 	out.Right = cloneTypeRef(ref.Right)
-	return &out
+	return out.WithSignatureMapped(cloneTypeRef)
 }
 
 func typeParameterNames(params []*ast.TypeParam) []string {

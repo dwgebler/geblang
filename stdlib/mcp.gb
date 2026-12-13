@@ -1,0 +1,102 @@
+module mcp;
+import mcp.protocol as protocol;
+import mcp.server as srv;
+import mcp.session as sess;
+import mcp.client as cli;
+import mcp.transports as tr;
+
+/** An MCP server; see `mcp.server`. */
+export type Server = srv.Server;
+
+/** The per-request handle a tool receives by declaring a parameter of this type. */
+export type Context = sess.Context;
+
+/** One client connection's state, for custom transports. */
+export type Session = sess.Session;
+
+/** A custom tool result; see `mcp.result`. */
+export type ToolResult = srv.ToolResult;
+
+/** An MCP client; see `mcp.connect` and `mcp.connectTo`. */
+export type Client = cli.Client;
+
+/** Carries messages between a client and a server. */
+export type Transport = cli.Transport;
+
+/** A JSON-RPC error answer. */
+export type McpError = protocol.McpError;
+
+/** A server named by `opts.name`, with optional `version`, `title` and `instructions`. */
+export func server(dict<string, any> opts): Server {
+    return srv.Server(opts);
+}
+
+/**
+ * A client connected to `server` in this process. Messages still pass through
+ * JSON, so it behaves like a remote connection; use it to test servers.
+ */
+export func connectTo(Server server, dict<string, any> opts = {}): Client {
+    return cli.Client(cli.MemoryTransport(server), opts);
+}
+
+/**
+ * Connect to a server: `{"command": ..., "args": [...]}` runs it as a child process over stdio
+ * (`cwd` and `env` as `proc.spawn` takes them, `onStderr` receives its stderr lines); `{"url": ..., "token": ...}` speaks Streamable HTTP
+ * (`headers` adds request headers). `name`, `version` and `protocolVersion` are as for `connectTo`.
+ */
+export func connect(dict<string, any> opts): Client {
+    if ((opts["url"] ?? null) instanceof string) {
+        return cli.Client(tr.HttpTransport(opts["url"] as string, opts), opts);
+    }
+    if ((opts["command"] ?? null) instanceof string) {
+        list<string> args = [];
+        for (arg in (opts["args"] ?? []) as list<any>) {
+            args.push(arg as string);
+        }
+        dict<string, any> spawnOpts = {};
+        for (key in ["cwd", "env", "onStderr"]) {
+            if (opts.contains(key)) {
+                spawnOpts[key] = opts[key];
+            }
+        }
+        let transport = tr.StdioTransport(opts["command"] as string, args, spawnOpts);
+        try {
+            return cli.Client(transport, opts);
+        } catch (Error e) {
+            transport.process.kill();
+            throw e;
+        }
+    }
+    throw RuntimeError("mcp.connect: options need a url or a command");
+}
+
+/** A client over a custom transport. */
+export func connectWith(Transport transport, dict<string, any> opts = {}): Client {
+    return cli.Client(transport, opts);
+}
+
+/** A tool result with explicit content blocks, optional `structuredContent`, and `isError`. */
+export func result(list<dict<string, any>> content, dict<string, any> opts = {}): ToolResult {
+    return srv.ToolResult(content, opts["structuredContent"] ?? null, (opts["isError"] ?? false) as bool);
+}
+
+/** A text content block. */
+export func text(string value): dict<string, any> {
+    return {"type": "text", "text": value};
+}
+
+/** An image content block from raw bytes. */
+export func image(bytes data, string mimeType): dict<string, any> {
+    return {"type": "image", "data": data.toBase64(), "mimeType": mimeType};
+}
+
+/** A link to a resource the client can read. */
+export func resourceLink(string uri, string name, dict<string, any> opts = {}): dict<string, any> {
+    dict<string, any> out = {"type": "resource_link", "uri": uri, "name": name};
+    for (key in ["title", "description", "mimeType"]) {
+        if (opts.contains(key)) {
+            out[key] = opts[key];
+        }
+    }
+    return out;
+}

@@ -59,6 +59,8 @@ type VM struct {
 	// Cached bound-method closures re-registered every reset; taking the bound method per call allocates.
 	instanceInvokerFn   native.InstanceInvokerFunc
 	classDeserializerFn native.ClassDeserializerFunc
+	signatureFits       runtime.SignatureCheck
+	intWidenTargets     map[string]string
 	// classFieldsCache memoises conversion field metadata per "module.Class"; chunks are immutable once loaded.
 	classFieldsCache map[string][]native.ClassFieldInfo
 	conversionTypes  map[string]conversionType
@@ -346,6 +348,8 @@ type ModuleLoader interface {
 	// ModuleMethodParamNames exposes a cross-module method's declared
 	// parameter names so dict spread can order named args at the call site.
 	ModuleMethodParamNames(module string, className string, methodName string) ([]string, error)
+	// ModuleOwnMethodInfos returns the overloads of a method a class in another module declares itself, without its parents'.
+	ModuleOwnMethodInfos(module string, className string, methodName string) ([]FunctionInfo, error)
 	// ModuleFunctionParamNames exposes a cross-module free function's declared parameter names so named args can be ordered at the call site.
 	ModuleFunctionParamNames(module string, index int64) ([]string, error)
 	// OrderModuleFunctionNamedArgs binds named args to a cross-module function's parameters in its home chunk, filling the declared default of any skipped parameter (a default is a home-chunk constant).
@@ -368,7 +372,7 @@ type ModuleLoader interface {
 	CallInheritedConstructorInModule(module string, className string, instance *runtime.Instance, caller *VM) error
 	CallParentInModule(module string, className string, methodName string, instance *runtime.Instance, args []runtime.Value, caller *VM) (runtime.Value, error)
 	// MethodOverloadApplies reports whether a method (or static method) visible on className in module, including overloads it inherits across further modules, accepts args without literal conversion.
-	MethodOverloadApplies(module string, className string, methodName string, static bool, args []runtime.Value) bool
+	MethodOverloadApplies(module string, className string, methodName string, static bool, args []runtime.Value, widen bool) bool
 	// CallModuleReceiverOverloaded selects one of a module's receiver-taking overloads (interface defaults, enum methods) for args in its home chunk and calls it on receiver, naming label in frames and errors.
 	CallModuleReceiverOverloaded(module string, indices []int64, label, name string, receiver runtime.Value, args []runtime.Value, names []string, caller *VM) (runtime.Value, error)
 	// CallModuleOverloadedSpread selects and runs one of a module's overloads indices for a spread call, in its home chunk.
@@ -667,14 +671,29 @@ func (e vmFatalError) Error() string { return e.err.Error() }
 func (e vmFatalError) Unwrap() error { return e.err }
 
 type vmTypeSpec struct {
-	argTags       []string
-	collectionRef *ast.TypeRef
-	raw           string
-	base          string
-	baseLower     string
-	nullable      bool
-	kind          vmTypeKind
-	args          []vmTypeSpec
+	argTags []string
+	// ref is the parsed collection type, or the signature for a callable spec.
+	ref       *ast.TypeRef
+	raw       string
+	base      string
+	baseLower string
+	nullable  bool
+	kind      vmTypeKind
+	args      []vmTypeSpec
+}
+
+func (spec vmTypeSpec) collectionType() *ast.TypeRef {
+	if spec.kind == vmTypeCallable {
+		return nil
+	}
+	return spec.ref
+}
+
+func (spec vmTypeSpec) signatureType() *ast.TypeRef {
+	if spec.kind != vmTypeCallable {
+		return nil
+	}
+	return spec.ref
 }
 
 type vmTypeKind int8
@@ -2834,7 +2853,10 @@ func (vm *VM) dispatchLoop(instructions []Instruction, inlineExitDepth int) erro
 			// generator channel.
 			frameIdx := len(vm.frames) - 1
 			slot := &vm.frames[frameIdx]
-			if meta := slot.meta; meta != nil && meta.returnSpec != nil && !(meta.returnSpec.kind == vmTypeInt && valueVM.Kind == runtime.VMKindSmallInt) && (!vm.matchVMValueToTypeSpecWith(meta.typeParams, slot.returnCheckBindings(), valueVM, *meta.returnSpec) || !vm.bindVMCollection(valueVM, *meta.returnSpec, meta.typeParams, slot.typeBindings)) {
+			if slot.meta != nil && slot.meta.returnWiden != "" {
+				valueVM = widenVMValue(valueVM, slot.meta.returnWiden)
+			}
+			if meta := slot.meta; meta != nil && meta.returnSpec != nil && !(meta.returnSpec.kind == vmTypeInt && valueVM.Kind == runtime.VMKindSmallInt) && (!vm.matchVMValueToTypeSpecWith(meta.typeParams, slot.returnCheckBindings(), valueVM, *meta.returnSpec) || !vm.bindVMCollection(valueVM, *meta.returnSpec, meta.typeParams, slot.typeBindings)) && !vm.widenBoundReturn(&valueVM, meta, slot) {
 				result := valueVM.ToValue()
 				bindings := slot.returnCheckBindings()
 				declared, got := vm.qualifyBoundMismatch(vm.boundReturnTypeName(meta.returnSpec.raw, bindings), runtime.CanonicalBindingNames(bindings), result, vm.descriptiveRuntimeTypeName(result))
@@ -3143,7 +3165,7 @@ func (vm *VM) dispatchLoop(instructions []Instruction, inlineExitDepth int) erro
 				runtime.ResolveInheritedTypeBindings(instance)
 				for name, value := range instance.Fields() {
 					if !runtime.IsNull(value) {
-						if msg, ok := vm.fieldWriteMismatch(instance, name, value); !ok {
+						if msg, ok := vm.checkFieldWrite(instance, name, &value); !ok {
 							return vm.typedFault(*instruction, "TypeError", msg)
 						}
 					}
@@ -4744,8 +4766,8 @@ func (vm *VM) appendListSlot(instruction Instruction) error {
 	if list.Frozen {
 		return vmTypedError{class: "ImmutableError", message: "cannot modify frozen list"}
 	}
-	if len(runtime.CollectionElementTypes(list)) > 0 && !collectionWriteMatches(list, 0, value) {
-		return vmTypedError{class: "TypeError", message: fmt.Sprintf("cannot push %s to list<%s>", runtime.ElementValueName(value, runtime.CollectionElementTypes(list)[0]), runtime.ElementTagFor(value, runtime.CollectionElementTypes(list)[0]))}
+	if len(runtime.CollectionElementTypes(list)) > 0 && !vm.collectionWriteMatches(list, 0, value) {
+		return vmTypedError{class: "TypeError", message: fmt.Sprintf("cannot push %s to list<%s>", runtime.ElementValueNameWith(value, runtime.CollectionElementTypes(list)[0], vm.callableShapes), runtime.ElementTagFor(value, runtime.CollectionElementTypes(list)[0]))}
 	}
 	locked := vm.lockProgramWrite()
 	list.Elements = append(list.Elements, value)
@@ -5272,8 +5294,8 @@ func (vm *VM) setIndex(instruction Instruction, ip int) (int, error) {
 		if i < 0 || i >= len(value.Elements) {
 			return 0, vm.typedFault(instruction, "ValueError", "list index out of range")
 		}
-		if len(runtime.CollectionElementTypes(value)) > 0 && !collectionWriteMatches(value, 0, newValue) {
-			return vm.throwTyped(instruction, ip, "TypeError", fmt.Sprintf("cannot assign %s to list<%s>", runtime.ElementValueName(newValue, runtime.CollectionElementTypes(value)[0]), runtime.ElementTagFor(newValue, runtime.CollectionElementTypes(value)[0])))
+		if len(runtime.CollectionElementTypes(value)) > 0 && !vm.collectionWriteMatches(value, 0, newValue) {
+			return vm.throwTyped(instruction, ip, "TypeError", fmt.Sprintf("cannot assign %s to list<%s>", runtime.ElementValueNameWith(newValue, runtime.CollectionElementTypes(value)[0], vm.callableShapes), runtime.ElementTagFor(newValue, runtime.CollectionElementTypes(value)[0])))
 		}
 		locked := vm.lockProgramWrite()
 		value.Elements[i] = newValue
@@ -5282,7 +5304,7 @@ func (vm *VM) setIndex(instruction Instruction, ip int) (int, error) {
 		if value.Frozen {
 			return vm.throwTyped(instruction, ip, "ImmutableError", "cannot modify frozen dict")
 		}
-		if err := vmCheckDictWriteTags(value, index, newValue); err != nil {
+		if err := vm.vmCheckDictWriteTags(value, index, newValue); err != nil {
 			if typed, ok := err.(vmTypedError); ok {
 				return vm.throwTypedError(instruction, ip, typed)
 			}
@@ -6013,6 +6035,10 @@ func (vm *VM) typeAssert(instruction Instruction) error {
 	} else {
 		spec = vm.typeSpec(typeStr.Value)
 	}
+	if widened, ok := vm.widenIntTo(value, typeStr.Value); ok {
+		vm.stack[len(vm.stack)-1] = runtime.VMValueFromValue(widened)
+		return nil
+	}
 	typeParams := vm.declarationTypeParams()
 	if (spec.kind == vmTypeList || spec.kind == vmTypeDict || spec.kind == vmTypeSet) && !specMentionsTypeParam(spec, typeParams) && vm.bindCollection(value, spec, typeParams, nil) {
 		return nil
@@ -6044,10 +6070,24 @@ func (vm *VM) typeAssert(instruction Instruction) error {
 	return nil
 }
 
-// checkBoundDeclaration checks and tags a collection declared with type parameters against the frame's bindings.
+// checkBoundDeclaration checks a declaration naming type parameters against the frame's bindings.
 func (vm *VM) checkBoundDeclaration(instruction Instruction, value runtime.Value, spec vmTypeSpec, typeParams map[string]bool) error {
 	bindings := vm.frames[len(vm.frames)-1].typeBindings
-	if len(bindings) == 0 || vm.bindCollection(value, spec, typeParams, bindings) {
+	if len(bindings) == 0 {
+		return nil
+	}
+	if !specHasCollection(spec) {
+		if widened, ok := vm.widenBoundInt(value, spec.raw, bindings); ok {
+			vm.stack[len(vm.stack)-1] = runtime.VMValueFromValue(widened)
+			return nil
+		}
+		if vm.matchValueToTypeSpecWith(typeParams, bindings, value, spec) {
+			return nil
+		}
+		if _, ok := vm.boundCollectionText(spec.raw, typeParams, bindings); !ok {
+			return nil
+		}
+	} else if vm.bindCollection(value, spec, typeParams, bindings) {
 		return nil
 	}
 	bound, _ := vm.boundCollectionText(spec.raw, typeParams, bindings)
@@ -7098,9 +7138,9 @@ func cloneContainerDefault(v runtime.Value) runtime.Value {
 // `simpleTypeName` in the evaluator.
 func stripModulePrefix(typeName string) string {
 	head := typeName
-	// A dot inside type arguments (`box.Box<goods.Order>`) qualifies the argument, not the base.
-	if lt := strings.IndexByte(typeName, '<'); lt >= 0 {
-		head = typeName[:lt]
+	// A dot inside type arguments or a signature (`box.Box<goods.Order>`, `func(zoo.Dog)`) qualifies that part, not the base.
+	if open := strings.IndexAny(typeName, "<("); open >= 0 {
+		head = typeName[:open]
 	}
 	if dot := strings.LastIndexByte(head, '.'); dot >= 0 {
 		return typeName[dot+1:]

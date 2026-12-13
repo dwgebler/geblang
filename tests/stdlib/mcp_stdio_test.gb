@@ -1,0 +1,123 @@
+/**
+ * @title mcp stdio transport
+ * @summary Newline-delimited JSON-RPC over streams: concurrent requests,
+ * notifications written whole, malformed lines, and cancellation that
+ * suppresses the cancelled request's response.
+ */
+import test;
+import async;
+import io;
+import json;
+import mcp;
+
+/** Add two numbers. */
+func add(int a, int b): int {
+    return a + b;
+}
+
+/** Wait until cancelled. */
+func wait(mcp.Context ctx): string {
+    while (!ctx.cancelled()) {
+        await async.sleep(5);
+    }
+    return "stopped";
+}
+
+/** Report progress twice. */
+func work(mcp.Context ctx): string {
+    ctx.progress(1, 2);
+    ctx.progress(2, 2);
+    return "done";
+}
+
+func meta(): dict<string, any> {
+    return {"io.modelcontextprotocol/protocolVersion": "2026-07-28", "io.modelcontextprotocol/clientCapabilities": {}};
+}
+
+func request(int id, string method, dict<string, any> params): string {
+    params["_meta"] = {...meta(), ...((params["_meta"] ?? {}) as dict<string, any>)};
+    return json.stringify({"jsonrpc": "2.0", "id": id, "method": method, "params": params});
+}
+
+func serve(list<string> lines): list<dict<string, any>> {
+    let server = mcp.server({"name": "stdio"}).tool(add).tool(wait).tool(work);
+    let output = io.memory();
+    server.serveStdio({"input": io.memory(lines.join("\n") + "\n"), "output": output});
+    list<dict<string, any>> messages = [];
+    for (line in io.toString(output).trim().split("\n")) {
+        messages.push(json.parse(line) as dict<string, any>);
+    }
+    return messages;
+}
+
+func byId(list<dict<string, any>> messages): dict<string, dict<string, any>> {
+    dict<string, dict<string, any>> out = {};
+    for (message in messages) {
+        if (message.contains("id")) {
+            out["${message["id"]}"] = message;
+        }
+    }
+    return out;
+}
+
+class McpStdioTest extends test.Test {
+    @test
+    func answersEveryRequestOnItsOwnLine(): void {
+        let messages = serve([
+            request(1, "server/discover", {}),
+            request(2, "tools/call", {"name": "add", "arguments": {"a": 2, "b": 3}}),
+            "",
+            request(3, "tools/list", {}),
+        ]);
+
+        let answers = byId(messages);
+        this.assertEquals(3, messages.length());
+        this.assertEquals(["2026-07-28", "2025-11-25"], answers["1"]["result"]["supportedVersions"]);
+        this.assertEquals(5, answers["2"]["result"]["structuredContent"]);
+        this.assertEquals(3, (answers["3"]["result"]["tools"] as list<any>).length());
+    }
+
+    @test
+    func writesNotificationsBeforeTheirResponse(): void {
+        let messages = serve([request(7, "tools/call", {"name": "work", "arguments": {}, "_meta": {"progressToken": "t"}})]);
+
+        this.assertEquals(["notifications/progress", "notifications/progress"], [messages[0]["method"], messages[1]["method"]]);
+        this.assertEquals([1, 2], [messages[0]["params"]["progress"], messages[1]["params"]["progress"]]);
+        this.assertEquals(7, messages[2]["id"]);
+    }
+
+    @test
+    func malformedLinesGetErrorsWithoutStopping(): void {
+        let messages = serve(["{not json", "[1, 2]", request(4, "tools/call", {"name": "add", "arguments": {"a": 1, "b": 1}})]);
+
+        this.assertEquals(-32700, messages[0]["error"]["code"]);
+        this.assertNull(messages[0]["id"]);
+        this.assertEquals(-32600, messages[1]["error"]["code"]);
+        this.assertEquals(4, messages[2]["id"]);
+    }
+
+    @test
+    func cancelledRequestsSendNoResponse(): void {
+        let messages = serve([
+            request(1, "tools/call", {"name": "wait", "arguments": {}}),
+            json.stringify({"jsonrpc": "2.0", "method": "notifications/cancelled", "params": {"requestId": 1, "reason": "user"}}),
+            request(2, "tools/call", {"name": "add", "arguments": {"a": 4, "b": 4}}),
+        ]);
+
+        this.assertEquals(1, messages.length());
+        this.assertEquals(2, messages[0]["id"]);
+    }
+
+    @test
+    func legacyClientsHandshakeOverTheStream(): void {
+        let messages = serve([
+            json.stringify({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-11-25", "capabilities": {}, "clientInfo": {"name": "c", "version": "1"}}}),
+            json.stringify({"jsonrpc": "2.0", "method": "notifications/initialized"}),
+            json.stringify({"jsonrpc": "2.0", "id": 2, "method": "ping"}),
+        ]);
+
+        let answers = byId(messages);
+        this.assertEquals("2025-11-25", answers["1"]["result"]["protocolVersion"]);
+        this.assertEquals({}, answers["2"]["result"]);
+    }
+}

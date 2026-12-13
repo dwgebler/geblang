@@ -1,14 +1,26 @@
 /**
- * @title FileSessionStore session-id validation
+ * @title Session-id validation and signed session expiry
  * @summary A geb_sid cookie value must match secrets.randomHex(32)'s
- * 64-lowercase-hex shape before FileSessionStore.load/clear build a
- * filesystem path from it; a valid id still round-trips a session,
- * and a path-traversal or malformed id is rejected as "no session"
- * without any read or delete outside the session directory.
+ * 64-lowercase-hex shape before FileSessionStore or RedisSessionStore use
+ * it as a path or key; a malformed id or a non-dict stored value reads as
+ * "no session". The signed geb_session cookie carries an exp claim, expires
+ * after its ttl, and defaults to HttpOnly, SameSite=Lax and (on https) Secure.
  */
 import test;
+import crypt;
+import datetime;
 import io;
 import web.session as session;
+
+class KeyRecordingRedis {
+    dict<string, string> data = {};
+    list<string> reads = [];
+
+    func get(string key): any {
+        this.reads.push(key);
+        return this.data.contains(key) ? this.data[key] : null;
+    }
+}
 
 class FileSessionStoreValidationTest extends test.Test {
     string root;
@@ -87,5 +99,132 @@ class FileSessionStoreValidationTest extends test.Test {
     func emptyIdIsRejected(): void {
         let loaded = (this.store).load(this.requestWithSid(""));
         this.assertTrue(loaded.isEmpty());
+    }
+}
+
+class RedisSessionStoreValidationTest extends test.Test {
+    func requestWithSid(string id): dict<string, any> {
+        return {"headers": {"Cookie": "geb_sid=" + id}};
+    }
+
+    @test
+    func malformedIdNeverReachesRedis(): void {
+        let client = KeyRecordingRedis();
+        client.data["sess:../x"] = "{\"user\": \"eve\"}";
+        let store = session.redisSessionStore(client, "sess:", 3600);
+
+        let loaded = store.load(this.requestWithSid("../x"));
+
+        this.assertEquals({}, loaded);
+        this.assertEquals([], client.reads);
+    }
+
+    @test
+    func validIdStillLoads(): void {
+        let client = KeyRecordingRedis();
+        string id = "ab".repeat(32);
+        client.data["sess:" + id] = "{\"user\": \"ada\"}";
+        let store = session.redisSessionStore(client, "sess:", 3600);
+
+        let loaded = store.load(this.requestWithSid(id));
+
+        this.assertEquals({"user": "ada"}, loaded);
+    }
+
+    @test
+    func nonDictStoredValueReadsAsNoSession(): void {
+        let client = KeyRecordingRedis();
+        string id = "cd".repeat(32);
+        let store = session.redisSessionStore(client, "sess:", 3600);
+
+        client.data["sess:" + id] = "[1, 2]";
+        let fromList = store.load(this.requestWithSid(id));
+        client.data["sess:" + id] = "not json";
+        let fromGarbage = store.load(this.requestWithSid(id));
+
+        this.assertEquals({}, fromList);
+        this.assertEquals({}, fromGarbage);
+    }
+}
+
+class SignedSessionCookieTest extends test.Test {
+    func setCookie(dict<string, any> response): string {
+        return (response["headers"] as dict<string, any>)["Set-Cookie"] as string;
+    }
+
+    func requestWithCookie(string setCookie): dict<string, any> {
+        return {"headers": {"Cookie": setCookie.split(";")[0]}};
+    }
+
+    @test
+    func roundTripsDataWithinTtl(): void {
+        let response = session.withSession({}, {"user": "ada"}, "secret", {});
+
+        let loaded = session.session(this.requestWithCookie(this.setCookie(response)), "secret");
+
+        this.assertEquals({"user": "ada"}, loaded);
+    }
+
+    @test
+    func tokenCarriesExpiryFromTtl(): void {
+        let response = session.withSession({}, {"user": "ada"}, "secret", {}, 120);
+        let token = this.setCookie(response).split(";")[0].substring("geb_session=".length());
+
+        let claims = crypt.jwtVerify(token, "secret") as dict<string, any>;
+
+        let exp = claims["exp"] as int;
+        this.assertTrue(exp > datetime.nowUnix() + 100 && exp <= datetime.nowUnix() + 120);
+    }
+
+    @test
+    func expiredTokenReadsAsNoSession(): void {
+        let token = crypt.jwtSign(
+            {"session": {"user": "ada"}, "exp": datetime.nowUnix() - 10},
+            "secret"
+        );
+
+        let loaded = session.session({"headers": {"Cookie": "geb_session=" + token}}, "secret");
+
+        this.assertEquals({}, loaded);
+    }
+
+    @test
+    func tokenWithoutExpiryReadsAsNoSession(): void {
+        let token = crypt.jwtSign({"user": "ada"}, "secret");
+
+        let loaded = session.session({"headers": {"Cookie": "geb_session=" + token}}, "secret");
+
+        this.assertEquals({}, loaded);
+    }
+
+    @test
+    func cookieDefaultsToHttpOnlyLaxWithMaxAge(): void {
+        let header = this.setCookie(session.withSession({}, {"user": "ada"}, "secret", {}));
+
+        this.assertContains(header, "; Path=/");
+        this.assertContains(header, "; Max-Age=3600");
+        this.assertContains(header, "; SameSite=Lax");
+        this.assertContains(header, "; HttpOnly");
+        this.assertFalse(header.contains("Secure"));
+    }
+
+    @test
+    func cookieIsSecureOnHttpsRequestsUnlessOverridden(): void {
+        let https = {"scheme": "https", "headers": {}};
+
+        let secure = this.setCookie(session.withSession({}, {}, "secret", {}, 3600, https));
+        let optedOut = this.setCookie(
+            session.withSession({}, {}, "secret", {"secure": false}, 3600, https)
+        );
+
+        this.assertContains(secure, "; Secure");
+        this.assertFalse(optedOut.contains("Secure"));
+    }
+
+    @test
+    func nonPositiveTtlIsRejected(): void {
+        this.assertThrows(func(): void {
+            session.withSession({}, {}, "secret", {}, 0);
+        }, "session ttl must be positive");
     }
 }

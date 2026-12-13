@@ -1,0 +1,50 @@
+/**
+ * @title Inferred arrow bodies are type-checked
+ * @summary An arrow whose parameter types come from a list callback is checked with those types, so valid bodies still run.
+ */
+import test;
+import arrow_inferred_static_donor as donor;
+
+class Point {
+    int x;
+
+    func Point(int x) {
+        this.x = x;
+    }
+
+    func doubled(): int {
+        return this.x * 2;
+    }
+}
+
+class SubPoint extends Point {
+    func SubPoint(int x) {
+        parent(x);
+    }
+}
+
+class ArrowInferredStaticTest extends test.Test {
+    @test
+    func testLocalClassElements(): void {
+        list<Point> points = [Point(1), SubPoint(3)];
+        this.assertEquals([2, 6], points.map((p) => p.doubled()));
+        this.assertEquals(4, points.reduce((acc, p) => acc + p.x, 0));
+    }
+
+    @test
+    func testImportedClassElements(): void {
+        list<donor.Item> items = [donor.Item("a", 2), donor.Item("b", 0)];
+        this.assertEquals(["A"], items.filter((i) => i.qty > 0).map((i) => i.label()));
+    }
+
+    @test
+    func testAccumulatorOfAnotherType(): void {
+        this.assertEquals("1-2-", [1, 2].reduce((acc, n) => acc + n.toString() + "-", ""));
+    }
+
+    @test
+    func testNestedReceivers(): void {
+        list<list<string>> rows = [["a", "b"], ["c"]];
+        this.assertEquals([["A", "B"], ["C"]], rows.map((row) => row.map((cell) => cell.upper())));
+    }
+}

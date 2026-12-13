@@ -17,6 +17,8 @@ type methodSite struct {
 	index int64
 	// literalSafe: no parameter could widen an int literal argument.
 	literalSafe bool
+	// exact: a cross-module ancestor may hold an overload taking the int as-is.
+	exact bool
 	// closure and methodValue mark sites resolved for a closure or bound method value; index is then the function entered.
 	closure     bool
 	methodValue bool
@@ -82,6 +84,9 @@ func (vm *VM) fastMethodCall(instruction Instruction, ip int, name string, nameI
 		*site = methodSite{class: instance.Class, name: name, ip: ip, argc: argc, index: -1}
 		if index, ok := vm.resolveMethodSite(instance.Class.Name, name, nameIndex, argc); ok {
 			site.index, site.literalSafe = index, vm.literalsNeverWiden(&vm.curMod.Chunk.Functions[index])
+			if classInfo, ok := vm.classInfo(instance.Class.Name); ok {
+				site.exact = vm.hasForeignAncestor(classInfo)
+			}
 		}
 	}
 	if site.index < 0 {
@@ -99,7 +104,7 @@ func (vm *VM) fastMethodCall(instruction Instruction, ip int, name string, nameI
 			return 0, nil, false
 		}
 	}
-	if !vm.stackArgsMatch(function, vm.stack[base+1:]) {
+	if !vm.stackArgsFit(function, vm.stack[base+1:], 1, !site.exact) {
 		return 0, nil, false
 	}
 	stackArgs := vm.stack[base:]
@@ -115,7 +120,7 @@ func (vm *VM) fastMethodCall(instruction Instruction, ip int, name string, nameI
 	return next, nil, true
 }
 
-// resolveMethodSite picks the lone local overload a site may enter directly; once its arguments match, no cross-module ancestor overload can claim the call.
+// resolveMethodSite picks the lone local overload a site may enter directly; once its arguments match exactly, no cross-module ancestor overload can claim the call.
 func (vm *VM) resolveMethodSite(className, name string, nameIndex int64, argc int) (int64, bool) {
 	classInfo, ok := vm.classInfo(className)
 	if !ok {
@@ -151,6 +156,10 @@ func (vm *VM) stackArgsMatch(function *FunctionInfo, args []runtime.VMValue) boo
 }
 
 func (vm *VM) stackArgsMatchFrom(function *FunctionInfo, args []runtime.VMValue, first int) bool {
+	return vm.stackArgsFit(function, args, first, true)
+}
+
+func (vm *VM) stackArgsFit(function *FunctionInfo, args []runtime.VMValue, first int, widen bool) bool {
 	if len(function.ParamTypes) == 0 {
 		return true
 	}
@@ -173,7 +182,7 @@ func (vm *VM) stackArgsMatchFrom(function *FunctionInfo, args []runtime.VMValue,
 		if isPendingDefault(value) {
 			continue
 		}
-		if !vm.matchValueToTypeSpecWith(typeParams, nil, value, spec) {
+		if !vm.matchValueToTypeSpecWith(typeParams, nil, value, spec) && !(widen && intArgWidens(function, position, value)) {
 			return false
 		}
 	}

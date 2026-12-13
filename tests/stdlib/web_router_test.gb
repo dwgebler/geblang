@@ -3,8 +3,11 @@
  * @summary web.router handlers and middleware can opt into the rich Request
  * and Response objects by declaring those parameter types; plain func(dict)
  * handlers keep working and a returned Response is serialized, not mangled.
+ * The router normalizes a trailing slash in the request path before any
+ * middleware runs, and web.middleware cors answers a preflight with 204.
  */
 import test;
+import web.middleware as wmiddleware;
 import web.router as router;
 import http;
 import json;
@@ -99,5 +102,127 @@ class WebRouterObjectTest extends test.Test {
         this.assertEquals("hello", body["slug"] as string);
         this.assertTrue(body["missing"] as bool);
         this.assertEquals("42", (body["all"] as dict<string, any>)["id"] as string);
+    }
+}
+
+class WebRouterTrailingSlashTest extends test.Test {
+    @test
+    func beforeMiddlewareSeesTheNormalizedPath(): void {
+        let app = router.newRouter();
+        router.before(app, func(dict<string, any> req): ?dict<string, any> {
+            if ((req["path"] as string) == "/admin") {
+                return {"status": 403, "body": "guarded"};
+            }
+            return null;
+        });
+        router.get(app, "/admin", func(dict<string, any> req): dict<string, any> {
+            return {"status": 200, "body": "admin"};
+        });
+
+        let exact = router.handle(app, {"method": "GET", "path": "/admin", "headers": {}, "body": ""});
+        let slashed = router.handle(app, {"method": "GET", "path": "/admin/", "headers": {}, "body": ""});
+        let doubled = router.handle(app, {"method": "GET", "path": "/admin//", "headers": {}, "body": ""});
+
+        this.assertEquals(403, exact["status"]);
+        this.assertEquals(403, slashed["status"]);
+        this.assertEquals(403, doubled["status"]);
+    }
+
+    @test
+    func handlerSeesNormalizedPathAndUntouchedQuery(): void {
+        let app = router.newRouter();
+        router.get(app, "/items/:id", func(Request req): Response {
+            return http.jsonResponse({"path": req.path, "q": req.query("q")});
+        });
+
+        let r = router.handle(app, {"method": "GET", "path": "/items/7/", "query": "q=a%2Fb%2F", "headers": {}, "body": ""});
+
+        let body = json.parse(r["body"] as string) as dict<string, any>;
+        this.assertEquals("/items/7", body["path"] as string);
+        this.assertEquals("a/b/", body["q"] as string);
+    }
+
+    @test
+    func rootPathIsLeftAlone(): void {
+        let app = router.newRouter();
+        router.get(app, "/", func(dict<string, any> req): dict<string, any> {
+            return {"status": 200, "body": req["path"] as string};
+        });
+
+        let r = router.handle(app, {"method": "GET", "path": "/", "headers": {}, "body": ""});
+
+        this.assertEquals("/", r["body"] as string);
+    }
+}
+
+class WebCorsMiddlewareTest extends test.Test {
+    func preflight(string path): dict<string, any> {
+        return {
+            "method": "OPTIONS",
+            "path": path,
+            "headers": {"Origin": "https://app.example", "Access-Control-Request-Method": "POST"},
+            "body": "",
+        };
+    }
+
+    func appWith(callable middleware): dict<string, any> {
+        let app = router.newRouter();
+        router.use(app, middleware);
+        router.post(app, "/items", func(dict<string, any> req): dict<string, any> {
+            return {"status": 201, "body": "created"};
+        });
+        return app;
+    }
+
+    @test
+    func preflightIsAnsweredWithoutAnOptionsRoute(): void {
+        let app = this.appWith(wmiddleware.cors("https://app.example", "GET,POST", "Content-Type", 600));
+
+        let r = router.handle(app, this.preflight("/items"));
+
+        let headers = r["headers"] as dict<string, any>;
+        this.assertEquals(204, r["status"]);
+        this.assertEquals("", r["body"] as string);
+        this.assertEquals("https://app.example", headers["Access-Control-Allow-Origin"] as string);
+        this.assertEquals("GET,POST", headers["Access-Control-Allow-Methods"] as string);
+        this.assertEquals("Content-Type", headers["Access-Control-Allow-Headers"] as string);
+        this.assertEquals("600", headers["Access-Control-Max-Age"] as string);
+        this.assertFalse(headers.hasKey("Allow"));
+    }
+
+    @test
+    func plainOptionsRequestIsNotAPreflight(): void {
+        let app = this.appWith(wmiddleware.cors("https://app.example", "GET,POST", "Content-Type"));
+
+        let r = router.handle(app, {"method": "OPTIONS", "path": "/items", "headers": {}, "body": ""});
+
+        this.assertEquals(405, r["status"]);
+    }
+
+    @test
+    func simpleRequestKeepsHandlerResponseWithoutMaxAge(): void {
+        let app = this.appWith(wmiddleware.corsCredentials("https://app.example", "GET,POST", "Content-Type", 600));
+
+        let r = router.handle(app, {"method": "POST", "path": "/items", "headers": {"Origin": "https://app.example"}, "body": ""});
+
+        let headers = r["headers"] as dict<string, any>;
+        this.assertEquals(201, r["status"]);
+        this.assertEquals("true", headers["Access-Control-Allow-Credentials"] as string);
+        this.assertFalse(headers.hasKey("Access-Control-Max-Age"));
+    }
+
+    @test
+    func credentialedPreflightCarriesAllowCredentials(): void {
+        let app = this.appWith(wmiddleware.corsCredentials("https://app.example", "POST", "Content-Type"));
+
+        let r = router.handle(app, this.preflight("/items"));
+
+        this.assertEquals(204, r["status"]);
+        this.assertEquals("true", (r["headers"] as dict<string, any>)["Access-Control-Allow-Credentials"] as string);
+    }
+
+    @test
+    func wildcardOriginWithCredentialsIsRejected(): void {
+        this.assertThrows(func(): void { wmiddleware.corsCredentials("*", "GET", "Content-Type"); }, "cannot be combined with credentials");
     }
 }

@@ -296,11 +296,64 @@ class ConversationTest extends test.Test {
                 "invalid arguments for readFile: tags[1] must be string, got integer",
                 "unknown tool lookup",
                 "cannot do it: disk full",
-                "tool ping has no function to run",
+                "tool ping has no function or handler to run",
             ],
             results
         );
         this.assertEquals("Sorry.", r["content"]);
+    }
+
+    @test
+    func handlerReceivesTheValidatedArgumentsDict(): void {
+        list<any> seen = [];
+        let searchSchema = {
+            "type": "object",
+            "properties": {"query": {"type": "string"}, "limit": {"type": "number"}},
+            "required": ["query"],
+            "additionalProperties": false,
+        };
+        let search = {
+            "name": "search",
+            "parameters": searchSchema,
+            "handler": func(dict<string, any> args): any {
+                seen.push(args);
+                if (args["query"] == "boom") {
+                    throw RuntimeError("search is down");
+                }
+                return {"hits": 2, "limit": args["limit"]};
+            },
+        };
+        let both = {"name": "both", "parameters": {"type": "object"}, "function": nothing, "handler": search["handler"]};
+        let fake = llm.fake([
+            llm.toolTurn([
+                {"name": "search", "arguments": {"query": "geb", "limit": 3}},
+                {"name": "search", "arguments": {"limit": 1}},
+                {"name": "search", "arguments": {"query": "boom"}},
+                {"name": "both", "arguments": {}},
+            ]),
+            llm.textTurn("Done."),
+        ]);
+        let convo = llm.conversation(fake, {"tools": llm.tools([search, both])});
+
+        let r = convo.run("Go");
+
+        list<string> results = [];
+        for (m in r["messages"] as list<any>) {
+            if (m["role"] == "tool") {
+                results.push("${m["isError"] ?? false}: ${m["content"]}");
+            }
+        }
+        this.assertEquals(
+            [
+                "false: {\"hits\":2,\"limit\":3}",
+                "true: invalid arguments for search: query is required",
+                "true: search is down",
+                "true: tool both has both a function and a handler; give it one",
+            ],
+            results
+        );
+        this.assertEquals(2, seen.length());
+        this.assertEquals("int", "${typeof(seen[0]["limit"])}");
     }
 
     @test

@@ -1,0 +1,51 @@
+module int_widening_donor;
+
+export func half(decimal d): decimal {
+    return d / 2;
+}
+
+export func kind(float f): string {
+    return "${typeof(f)}";
+}
+
+export class Meter {
+    decimal reading = 0.0;
+
+    func Meter(decimal start) {
+        this.reading = start;
+    }
+
+    func add(decimal amount): decimal {
+        this.reading = this.reading + amount;
+        return this.reading;
+    }
+}
+
+export class Formatter {
+    func show(int n): string {
+        return "int";
+    }
+}
+
+export class Gauge {
+    func read(float f): string {
+        return "${typeof(f)}";
+    }
+}
+
+export class Holder<T> {
+    T value;
+
+    func Holder(T v) {
+        this.value = v;
+    }
+
+    func set(T v): string {
+        this.value = v;
+        return "${typeof(v)}";
+    }
+
+    func give(int i): T {
+        return i;
+    }
+}

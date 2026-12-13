@@ -1873,7 +1873,7 @@ func (c *Compiler) compileFunctionLiteralAt(expr *ast.FunctionLiteral, reserved 
 			defaultConstants = append(defaultConstants, -1)
 			continue
 		}
-		defaultIndex, isComputed := c.parameterDefaultConstant(param.Default)
+		defaultIndex, isComputed := c.parameterDefaultConstant(param.Default, param.Type)
 		if isComputed {
 			computed = append(computed, computedDefault{paramIndex: len(paramSlots) - 1, slot: slot, expr: param.Default})
 		}
@@ -2088,6 +2088,7 @@ func (c *Compiler) compileBuiltinCall(expr *ast.CallExpression, module, name str
 			return err
 		}
 		c.emitAt(OpPrintln, expr.Token.Line, expr.Token.Column)
+		c.emitDisplayResult(expr)
 		return nil
 	case module == "io" && (name == "print" || name == "stdoutWrite"):
 		args, err := c.singleBuiltinArgument(expr, module, name)
@@ -2099,9 +2100,10 @@ func (c *Compiler) compileBuiltinCall(expr *ast.CallExpression, module, name str
 		}
 		if name == "stdoutWrite" {
 			c.emitAt(OpPrint, expr.Token.Line, expr.Token.Column, c.addConstant(runtime.String{Value: expr.Callee.String() + " expects a string argument"}))
-			return nil
+		} else {
+			c.emitAt(OpPrint, expr.Token.Line, expr.Token.Column)
 		}
-		c.emitAt(OpPrint, expr.Token.Line, expr.Token.Column)
+		c.emitDisplayResult(expr)
 		return nil
 	case module == "sys" && name == "exit":
 		args, err := c.singleBuiltinArgument(expr, module, name)
@@ -2732,6 +2734,13 @@ func expressionLocation(expr ast.Expression) (int, int) {
 	}
 }
 
+// emitDisplayResult pushes the null a print call yields as a value; a statement drops it again.
+func (c *Compiler) emitDisplayResult(expr *ast.CallExpression) {
+	c.emitConstant(runtime.Null{}, expr.Token.Line, expr.Token.Column)
+	c.displayResultAt = len(c.chunk.Instructions) - 1
+	c.displayResultCall = expr
+}
+
 func isSingleArgumentOpcodeBuiltin(module, name string) bool {
 	return (module == "io" && (name == "println" || name == "print" || name == "stdoutWrite")) || (module == "sys" && name == "exit")
 }
@@ -3140,24 +3149,33 @@ func (c *Compiler) selectFunctionIndicesCallWithReturnFilter(name string, indice
 func (c *Compiler) selectFunctionIndicesCallBound(name string, indices []int64, args []ast.CallArgument, paramOffset int, filterReturn bool, bindings map[string]string) (int64, []ast.Expression, error) {
 	matches := []int64{}
 	orderedMatches := [][]ast.Expression{}
-	for _, index := range indices {
-		function := c.chunk.Functions[index]
-		if len(function.ParamNames) == 0 && len(args) > 0 {
-			continue
+	// An overload taking the int as-is wins; widening to decimal or float is the fallback.
+	saved := c.strictNumerics
+	for _, strict := range []bool{true, false} {
+		c.strictNumerics = strict
+		for _, index := range indices {
+			function := c.chunk.Functions[index]
+			if len(function.ParamNames) == 0 && len(args) > 0 {
+				continue
+			}
+			orderedArgs, err := c.orderFunctionArguments(function, args, paramOffset)
+			if err != nil {
+				continue
+			}
+			if !c.staticArgumentsMayMatch(function, orderedArgs, paramOffset) {
+				continue
+			}
+			if expected := c.currentExpectedType(); filterReturn && expected != "" && !c.staticFunctionReturnAssignable(function, expected) {
+				continue
+			}
+			matches = append(matches, index)
+			orderedMatches = append(orderedMatches, orderedArgs)
 		}
-		orderedArgs, err := c.orderFunctionArguments(function, args, paramOffset)
-		if err != nil {
-			continue
+		if len(matches) > 0 {
+			break
 		}
-		if !c.staticArgumentsMayMatch(function, orderedArgs, paramOffset) {
-			continue
-		}
-		if expected := c.currentExpectedType(); filterReturn && expected != "" && !c.staticFunctionReturnAssignable(function, expected) {
-			continue
-		}
-		matches = append(matches, index)
-		orderedMatches = append(orderedMatches, orderedArgs)
 	}
+	c.strictNumerics = saved
 	if len(matches) > 1 && len(bindings) > 0 {
 		kept := matches[:0]
 		keptOrdered := orderedMatches[:0]
@@ -3426,10 +3444,13 @@ func (c *Compiler) staticTypeAssignable(target string, actual string) bool {
 		}
 		return false
 	}
+	if actual == "int" && !c.strictNumerics && runtime.IntWidensToName(target) != "" {
+		return true
+	}
 	// Union target: value is assignable when it matches any branch.
 	if branches, ok := splitTopLevelTypeOp(target, '|'); ok {
 		for _, b := range branches {
-			if c.staticTypeAssignable(b, actual) {
+			if !intArmWidens(b, actual) && c.staticTypeAssignable(b, actual) {
 				return true
 			}
 		}
@@ -3445,6 +3466,9 @@ func (c *Compiler) staticTypeAssignable(target string, actual string) bool {
 			}
 		}
 		return true
+	}
+	if sig := runtime.ParseSignatureTypeString(target); sig != nil {
+		return c.signatureStaticallyAssignable(sig, actual)
 	}
 	target = normalizeCallableTypeName(target)
 	actual = normalizeCallableTypeName(actual)
@@ -3479,13 +3503,59 @@ func (c *Compiler) staticTypeAssignable(target string, actual string) bool {
 	if baseTarget == "iterable" && staticIterableSource(baseActual) {
 		return true
 	}
+	if baseTarget == "func" {
+		return c.staticTypeHasInvoke(baseActual, map[string]bool{})
+	}
 	return c.staticClassAssignable(baseTarget, baseActual)
+}
+
+// staticTypeHasInvoke reports whether a value of the named type may be called through __invoke; types this chunk cannot see are left to the runtime.
+func (c *Compiler) staticTypeHasInvoke(name string, seen map[string]bool) bool {
+	lower := strings.ToLower(name)
+	if seen[lower] {
+		return false
+	}
+	seen[lower] = true
+	if classIndex, ok := c.classes[lower]; ok {
+		for classIndex >= 0 && int(classIndex) < len(c.chunk.Classes) {
+			classInfo := c.chunk.Classes[classIndex]
+			if _, ok := classInfo.Methods["__invoke"]; ok {
+				return true
+			}
+			if classInfo.ParentIndex < 0 {
+				return classInfo.ParentName != ""
+			}
+			classIndex = classInfo.ParentIndex
+		}
+		return false
+	}
+	if ifaceIndex, ok := c.interfaces[lower]; ok && ifaceIndex >= 0 && int(ifaceIndex) < len(c.chunk.Interfaces) {
+		iface := c.chunk.Interfaces[ifaceIndex]
+		if len(iface.Defaults["__invoke"]) > 0 {
+			return true
+		}
+		for _, method := range iface.Methods {
+			if strings.EqualFold(method.Name, "__invoke") {
+				return true
+			}
+		}
+		for _, parent := range iface.Parents {
+			if c.staticTypeHasInvoke(parent, seen) {
+				return true
+			}
+		}
+		return false
+	}
+	return !runtime.IsBuiltinTypeName(name)
 }
 
 func (c *Compiler) staticFunctionParamAssignable(function FunctionInfo, target string, actual string) bool {
 	if branches, ok := splitTopLevelTypeOp(target, '|'); ok {
+		if actual == "int" && !c.strictNumerics && runtime.IntWidensToName(c.expandStaticAliases(target)) != "" {
+			return true
+		}
 		for _, branch := range branches {
-			if c.staticFunctionParamAssignable(function, branch, actual) {
+			if !intArmWidens(branch, actual) && c.staticFunctionParamAssignable(function, branch, actual) {
 				return true
 			}
 		}
@@ -3503,6 +3573,11 @@ func (c *Compiler) staticFunctionParamAssignable(function FunctionInfo, target s
 		return true
 	}
 	return c.staticTypeAssignable(target, actual)
+}
+
+// intArmWidens marks a union arm only an int widening could fit; the whole union decides that.
+func intArmWidens(arm, actual string) bool {
+	return actual == "int" && runtime.IntWidensToName(arm) != ""
 }
 
 func (c *Compiler) staticFunctionReturnAssignable(function FunctionInfo, expected string) bool {
@@ -4709,4 +4784,16 @@ func (c *Compiler) emitInstanceofTarget(typeName string, rightType *ast.TypeRef,
 		return
 	}
 	c.emitAt(OpInstanceOf, line, col)
+}
+
+// signatureStaticallyAssignable rejects only static types that can never be callable; the runtime compares signatures.
+func (c *Compiler) signatureStaticallyAssignable(sig *ast.TypeRef, actual string) bool {
+	if actual == "null" {
+		return sig.Nullable
+	}
+	bare := strings.TrimPrefix(actual, "?")
+	if runtime.IsSignatureTypeString(bare) || isCallableTypeName(bare) {
+		return true
+	}
+	return c.staticTypeHasInvoke(bare, map[string]bool{})
 }

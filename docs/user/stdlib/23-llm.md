@@ -747,10 +747,45 @@ Before a tool runs, its arguments are checked against its schema, then
 converted to the declared types (numbers to `decimal` or `float`, enum values
 to variants) and passed by name. Invalid arguments (including a call with
 `invalidArguments`, which is never run), an unknown tool, a tool
-dict without a `function`, or an error the tool throws become a tool result
+dict with neither a `function` nor a `handler` (or with both), or an error the tool throws become a tool result
 with `isError: true` and the error message as content, and the loop goes on
 so the model can correct itself. A tool that returns a string sends it as is;
 `null` sends `""`; anything else is sent as JSON.
+
+A tool dict can carry a `handler` instead of a `function`: a
+`func(dict<string, any> args): any` that receives the whole arguments dict
+once it has passed the schema check, without type conversion. Use it when the
+tool is described only by a JSON Schema, such as a tool proxied from another
+service. Like `function`, `handler` is never sent to the provider.
+
+<!-- doctest:run -->
+```gb
+import io;
+import llm;
+
+let lookup = {
+    "name": "lookup",
+    "description": "Look up a stock level.",
+    "parameters": {
+        "type": "object",
+        "properties": {"sku": {"type": "string"}},
+        "required": ["sku"],
+    },
+    "handler": func(dict<string, any> args): any { return {"sku": args["sku"], "inStock": 12}; },
+};
+let fake = llm.fake([
+    llm.toolTurn("lookup", {"sku": "A-1"}),
+    llm.textTurn("12 in stock."),
+]);
+let r = llm.conversation(fake, {"tools": llm.tools([lookup])}).run("Stock of A-1?");
+io.println(r["messages"][2]["content"]);
+io.println(r["content"]);
+```
+
+```text
+{"sku":"A-1","inStock":12}
+12 in stock.
+```
 
 | `runOpts` key | Meaning |
 |---------------|---------|

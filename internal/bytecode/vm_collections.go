@@ -767,8 +767,8 @@ func (vm *VM) listHigherOrderMethod(instruction Instruction, list *runtime.List,
 		if list.Frozen {
 			return nil, true, vmTypedError{class: "ImmutableError", message: "cannot modify frozen list"}
 		}
-		if len(runtime.CollectionElementTypes(list)) > 0 && !collectionWriteMatches(list, 0, args[0]) {
-			return nil, true, vmTypedError{class: "TypeError", message: fmt.Sprintf("cannot %s %s to list<%s>", name, runtime.ElementValueName(args[0], runtime.CollectionElementTypes(list)[0]), runtime.ElementTagFor(args[0], runtime.CollectionElementTypes(list)[0]))}
+		if len(runtime.CollectionElementTypes(list)) > 0 && !vm.collectionWriteMatches(list, 0, args[0]) {
+			return nil, true, vmTypedError{class: "TypeError", message: fmt.Sprintf("cannot %s %s to list<%s>", name, runtime.ElementValueNameWith(args[0], runtime.CollectionElementTypes(list)[0], vm.callableShapes), runtime.ElementTagFor(args[0], runtime.CollectionElementTypes(list)[0]))}
 		}
 		locked := vm.lockProgramWrite()
 		list.Elements = append(list.Elements, nil)

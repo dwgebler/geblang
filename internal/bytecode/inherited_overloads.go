@@ -217,8 +217,8 @@ func (c *Compiler) mergedClassOverloads(classInfo ClassInfo, lowered string, own
 	return own
 }
 
-// OverloadApplies reports whether className's visible overloads of name, across module boundaries, accept args as given.
-func (vm *VM) OverloadApplies(className, name string, static bool, args []runtime.Value) bool {
+// OverloadApplies reports whether className's visible overloads of name, across module boundaries, accept args as given or, with widen, after int widening.
+func (vm *VM) OverloadApplies(className, name string, static bool, args []runtime.Value, widen bool) bool {
 	classInfo, ok := vm.classInfo(className)
 	if !ok {
 		return false
@@ -228,11 +228,11 @@ func (vm *VM) OverloadApplies(className, name string, static bool, args []runtim
 	if static {
 		lookup, offset = vm.lookupStaticMethod, 0
 	}
-	if indices, found := lookup(classInfo, name); found && vm.localOverloadApplies(indices, args, offset) {
+	if indices, found := lookup(classInfo, name); found && vm.localOverloadApplies(indices, args, offset, widen) {
 		return true
 	}
 	module, parent, boundary := vm.crossModuleBoundary(classInfo)
-	return boundary && vm.moduleLoader != nil && vm.moduleLoader.MethodOverloadApplies(module, parent, name, static, args)
+	return boundary && vm.moduleLoader != nil && vm.moduleLoader.MethodOverloadApplies(module, parent, name, static, args, widen)
 }
 
 type staticNamedApplier interface {
@@ -268,14 +268,14 @@ func (vm *VM) foreignStaticNamedApplies(classInfo *ClassInfo, name string, args 
 	return ok && applier.StaticNamedOverloadApplies(module, parent, name, args, names)
 }
 
-func (vm *VM) localOverloadApplies(indices []int64, args []runtime.Value, paramOffset int) bool {
+func (vm *VM) localOverloadApplies(indices []int64, args []runtime.Value, paramOffset int, widen bool) bool {
 	for _, index := range indices {
 		if index < 0 || int(index) >= len(vm.curMod.Chunk.Functions) {
 			continue
 		}
 		fn := &vm.curMod.Chunk.Functions[index]
 		min, max, variadic := bytecodeFunctionArityRange(fn, paramOffset)
-		if len(args) >= min && (variadic || len(args) <= max) && vm.runtimeArgumentsMatch(fn, args, paramOffset) {
+		if len(args) >= min && (variadic || len(args) <= max) && vm.runtimeArgumentsFit(fn, args, paramOffset, nil, widen) {
 			return true
 		}
 	}
@@ -353,15 +353,23 @@ func (vm *VM) foreignOverloadOwner(classInfo *ClassInfo, indices []int64, name s
 	if static {
 		offset = 0
 	}
-	if vm.localOverloadApplies(indices, args, offset) {
+	if vm.localOverloadApplies(indices, args, offset, false) {
 		return "", "", foreignNone
 	}
 	module, parent, _ := vm.crossModuleBoundary(classInfo)
 	if _, err := vm.moduleLoader.LoadModule(module, module); err != nil {
 		return "", "", foreignNone
 	}
-	if vm.moduleLoader.MethodOverloadApplies(module, parent, name, static, args) {
+	if vm.moduleLoader.MethodOverloadApplies(module, parent, name, static, args, false) {
 		return module, parent, foreignRun
+	}
+	if literals == nil {
+		if vm.localOverloadApplies(indices, args, offset, true) {
+			return "", "", foreignNone
+		}
+		if vm.moduleLoader.MethodOverloadApplies(module, parent, name, static, args, true) {
+			return module, parent, foreignRun
+		}
 	}
 	if literals != nil {
 		// Fewest conversions wins across the inherited set; a tie goes to the more derived local overload.

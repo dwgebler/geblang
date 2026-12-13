@@ -529,7 +529,7 @@ Box<Cat> bad = Box(c);
 }
 
 func TestParityGenericConstraintPrecedenceMatchesEvaluator(t *testing.T) {
-	t.Helper()
+	// Arrange
 	source := `interface A {
     func a(): string;
 }
@@ -540,6 +540,10 @@ interface C {
     func c(): string;
 }
 
+class OnlyA implements A {
+    func a(): string { return "a"; }
+}
+
 class OnlyC implements C {
     func c(): string { return "c"; }
 }
@@ -547,29 +551,27 @@ class OnlyC implements C {
 func accept<T implements A & B | C>(T item): void {
 }
 
-OnlyC c = OnlyC();
-accept(c);
 `
-	p := parser.New(lexer.New(source))
-	program := p.ParseProgram()
-	if len(p.Errors()) != 0 {
-		t.Fatalf("parse errors: %v", p.Errors())
-	}
+	cases := map[string]bool{"accept(OnlyC());\n": true, "accept(OnlyA());\n": false}
+	for call, accepted := range cases {
+		p := parser.New(lexer.New(source + call))
+		program := p.ParseProgram()
+		if len(p.Errors()) != 0 {
+			t.Fatalf("parse errors: %v", p.Errors())
+		}
 
-	var evOut bytes.Buffer
-	_, evErr := evaluator.New(&evOut).Eval(program)
-	if evErr == nil {
-		t.Error("evaluator: expected precedence constraint error, got nil")
-	}
+		// Act
+		_, evErr := evaluator.New(&bytes.Buffer{}).Eval(program)
+		chunk, err := bytecode.Compile(program, []byte(source+call), "parity")
+		if err != nil {
+			t.Fatalf("compile error: %v", err)
+		}
+		vmErr := bytecode.NewVM(chunk, &bytes.Buffer{}).Run()
 
-	chunk, err := bytecode.Compile(program, []byte(source), "parity")
-	if err != nil {
-		t.Fatalf("compile error: %v", err)
-	}
-	var vmOut bytes.Buffer
-	vmErr := bytecode.NewVM(chunk, &vmOut).Run()
-	if vmErr == nil {
-		t.Error("vm: expected precedence constraint error, got nil")
+		// Assert
+		if (evErr == nil) != accepted || (vmErr == nil) != accepted {
+			t.Fatalf("%s: accepted=%v, evaluator error %v, vm error %v", call, accepted, evErr, vmErr)
+		}
 	}
 }
 

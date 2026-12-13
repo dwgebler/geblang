@@ -12,30 +12,67 @@ class HttpSetCookieTest extends test.Test {
     @test
     func responseWrapperKeepsEveryCookie(): void {
         let r = wh.Response(200, "").cookie("a", "1").cookie("b", "2");
-        this.assertEquals({"Set-Cookie": ["a=1", "b=2"]}, r.headers());
-        this.assertEquals("a=1", r.headerValue("set-cookie"));
+        this.assertEquals({"Set-Cookie": ["a=1; SameSite=Lax", "b=2; SameSite=Lax"]}, r.headers());
+        this.assertEquals("a=1; SameSite=Lax", r.headerValue("set-cookie"));
     }
 
     @test
     func sameCookieNameReplacesOnlyThatCookie(): void {
         let r = wh.Response(200, "").cookie("a", "1").cookie("b", "2").cookieOptions("a", "3", {"path": "/"});
-        this.assertEquals(["b=2", "a=3; Path=/"], r.headerValues("Set-Cookie"));
+        this.assertEquals(["b=2; SameSite=Lax", "a=3; Path=/; SameSite=Lax"], r.headerValues("Set-Cookie"));
     }
 
     @test
     func singleCookieStaysAString(): void {
         let r = wh.Response(200, "").cookie("a", "1");
-        this.assertEquals({"Set-Cookie": "a=1"}, r.headers());
-        this.assertEquals(["a=1"], r.headerValues("Set-Cookie"));
+        this.assertEquals({"Set-Cookie": "a=1; SameSite=Lax"}, r.headers());
+        this.assertEquals(["a=1; SameSite=Lax"], r.headerValues("Set-Cookie"));
     }
 
     @test
     func dictCookieHelpersAccumulate(): void {
         let d = wh.withCookie(wh.withCookieOptions({"status": 200, "body": ""}, "s", "x", {"httpOnly": true}), "t", "y");
-        this.assertEquals(["s=x; HttpOnly", "t=y"], wh.headerValues(d, "set-cookie"));
-        this.assertEquals("s=x; HttpOnly", wh.header(d, "Set-Cookie"));
+        this.assertEquals(["s=x; SameSite=Lax; HttpOnly", "t=y; SameSite=Lax"], wh.headerValues(d, "set-cookie"));
+        this.assertEquals("s=x; SameSite=Lax; HttpOnly", wh.header(d, "Set-Cookie"));
         let cleared = wh.deleteCookie(d, "s");
-        this.assertEquals(["t=y", "s=; Path=/; Max-Age=0"], wh.headerValues(cleared, "Set-Cookie"));
+        this.assertEquals(["t=y; SameSite=Lax", "s=; Path=/; Max-Age=0; SameSite=Lax"], wh.headerValues(cleared, "Set-Cookie"));
+    }
+
+    @test
+    func cookieHelpersRejectAttributeInjectionInValues(): void {
+        let base = {"status": 200, "body": ""};
+        for (bad in ["x; Domain=evil.example", "a,b", "a b", "a\"b", "a\\b", "a\tb", "a\u{7f}"]) {
+            this.assertThrows(func(): void { wh.withCookie(base, "s", bad); }, "invalid cookie value");
+            this.assertThrows(func(): void { wh.withCookieOptions(base, "s", bad, {}); }, "invalid cookie value");
+            this.assertThrows(func(): void { wh.Response(200, "").cookie("s", bad); }, "invalid cookie value");
+            this.assertThrows(func(): void { wh.Response(200, "").cookieOptions("s", bad, {}); }, "invalid cookie value");
+        }
+    }
+
+    @test
+    func cookieHelpersRejectNonTokenNames(): void {
+        let base = {"status": 200, "body": ""};
+        for (bad in ["", "a b", "a=b", "a;b", "a\"b", "a,b", "a/b"]) {
+            this.assertThrows(func(): void { wh.withCookie(base, bad, "v"); }, "must be an RFC 6265 token");
+            this.assertThrows(func(): void { wh.Response(200, "").cookie(bad, "v"); }, "must be an RFC 6265 token");
+        }
+    }
+
+    @test
+    func cookieOptionsRejectInjectedAttributes(): void {
+        let base = {"status": 200, "body": ""};
+        this.assertThrows(func(): void { wh.withCookieOptions(base, "s", "v", {"path": "/; Secure"}); }, "invalid cookie path");
+        this.assertThrows(func(): void { wh.withCookieOptions(base, "s", "v", {"domain": "a.example\nX: y"}); }, "invalid cookie domain");
+        this.assertThrows(func(): void { wh.withCookieOptions(base, "s", "v", {"sameSite": "None; Domain=evil"}); }, "invalid cookie sameSite");
+        this.assertThrows(func(): void { wh.withCookieOptions(base, "s", "v", {"maxAge": "1; Domain=evil"}); }, "invalid cookie maxAge");
+    }
+
+    @test
+    func cookieDefaultsToSameSiteLaxUnlessSet(): void {
+        let base = {"status": 200, "body": ""};
+        this.assertEquals("s=v; SameSite=Lax", wh.header(wh.withCookie(base, "s", "v"), "Set-Cookie"));
+        this.assertEquals("s=v; SameSite=Strict", wh.header(wh.withCookieOptions(base, "s", "v", {"sameSite": "Strict"}), "Set-Cookie"));
+        this.assertEquals("s=a=b==; Max-Age=60; SameSite=Lax", wh.header(wh.withCookieOptions(base, "s", "a=b==", {"maxAge": 60}), "Set-Cookie"));
     }
 
     @test
@@ -92,7 +129,7 @@ class HttpSetCookieTest extends test.Test {
         });
         let resp = http.get("http://" + http.serverAddr(server) + "/");
         http.close(server);
-        this.assertEquals(["c=3", "d=4"], resp.headerValues("Set-Cookie"));
+        this.assertEquals(["c=3; SameSite=Lax", "d=4; SameSite=Lax"], resp.headerValues("Set-Cookie"));
     }
 
     @tag("integration")

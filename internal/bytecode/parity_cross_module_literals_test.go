@@ -23,6 +23,8 @@ io.println(lits.scaled(3));
 io.println(lits.pick(5));
 io.println(lits.Amount(7).value.format(1));
 int n = 2;
-try { lits.asText(n); } catch (Error e) { io.println(e.message); }
-`, "4.00\n6\ndecimal\n7.0\nasText expects decimal for parameter 'd', got int\n")
+io.println(lits.asText(n));
+float r = 1.5f;
+try { lits.asText(r); } catch (Error e) { io.println(e.message); }
+`, "4.00\n6\ndecimal\n7.0\n2.00\nasText expects decimal for parameter 'd', got float\n")
 }

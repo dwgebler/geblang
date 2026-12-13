@@ -1388,13 +1388,13 @@ func (l *Loader) staticSlot(module, className, name string) (bytecode.Chunk, int
 	return bytecode.Chunk{}, 0, "", "", false
 }
 
-func (l *Loader) MethodOverloadApplies(module, className, methodName string, static bool, args []runtime.Value) bool {
+func (l *Loader) MethodOverloadApplies(module, className, methodName string, static bool, args []runtime.Value, widen bool) bool {
 	chunk, ok := l.chunkFor(module)
 	if !ok {
 		return false
 	}
 	vm, pool := l.moduleVM(module, chunk, nil)
-	applies := vm.OverloadApplies(className, methodName, static, args)
+	applies := vm.OverloadApplies(className, methodName, static, args, widen)
 	l.releaseModuleVM(pool, vm, nil)
 	return applies
 }
@@ -1630,6 +1630,20 @@ func (l *Loader) ModuleMethodParamNames(module string, className string, methodN
 		chunk = c
 	}
 	return chunk.MethodParamNames(className, methodName)
+}
+
+func (l *Loader) ModuleOwnMethodInfos(module string, className string, methodName string) ([]bytecode.FunctionInfo, error) {
+	if module == "" {
+		if !l.hasMainChunk {
+			return nil, fmt.Errorf("entry-script class %s referenced without a main chunk", className)
+		}
+		return l.mainChunk.OwnMethodInfos(className, methodName), nil
+	}
+	chunk, ok := l.chunkValue(module)
+	if !ok {
+		return nil, fmt.Errorf("module %s is not loaded", module)
+	}
+	return chunk.OwnMethodInfos(className, methodName), nil
 }
 
 func (l *Loader) ModuleConstructorParamNames(module string, className string) ([]string, error) {

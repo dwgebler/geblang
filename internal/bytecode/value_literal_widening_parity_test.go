@@ -48,9 +48,11 @@ io.println(vldonor.apply(Loc.stat));
 io.println(vldonor.apply(func(float x): float { return x; }));
 io.println(vldonor.applyTwo(localTwo));
 int n = 3;
-try { tw(n); } catch (Error e) { io.println(e.message); }
+io.println(tw(n));
+decimal dn = 1.5;
+try { tw(dn); } catch (Error e) { io.println(e.message); }
 `)
-	want := "6\n6\n1.5\n4\nfloat 3\n12\n6\n6\n6\nfloat 3\n10\nfloat 5\n10\n20\n5\nz5\ntwice expects float for parameter 'x', got int\n"
+	want := "6\n6\n1.5\n4\nfloat 3\n12\n6\n6\n6\nfloat 3\n10\nfloat 5\n10\n20\n5\nz5\n6\ntwice expects float for parameter 'x', got decimal\n"
 	if ev != vm || ev != want {
 		t.Fatalf("evaluator=%q\nvm=%q", ev, vm)
 	}

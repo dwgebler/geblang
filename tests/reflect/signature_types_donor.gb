@@ -1,0 +1,15 @@
+module signature_types_donor;
+
+export type Pred = func(string text): bool;
+
+export class Box<T> {
+    func(T item, int n): T map = (T item, int n) => item;
+
+    func each(func(T item): void action): ?func(T): bool {
+        return null;
+    }
+}
+
+export func filterWith(Pred p, list<func(int): int> fs): Pred {
+    return p;
+}

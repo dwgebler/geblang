@@ -36,7 +36,7 @@ func hasListSuffix(ref *ast.TypeRef) bool {
 	if ref.ListAlias || ref.ArrayForm || hasListSuffix(ref.Left) || hasListSuffix(ref.Right) {
 		return true
 	}
-	for _, arg := range ref.Arguments {
+	for _, arg := range ref.NestedTypes() {
 		if hasListSuffix(arg) {
 			return true
 		}
@@ -60,7 +60,7 @@ func expandListAliasRef(ref *ast.TypeRef) *ast.TypeRef {
 			out.Arguments[i] = expandListAliasRef(arg)
 		}
 	}
-	return out.ListForm()
+	return out.WithSignatureMapped(expandListAliasRef).ListForm()
 }
 
 // IntFitsFloat reports whether an int converts to a finite float.

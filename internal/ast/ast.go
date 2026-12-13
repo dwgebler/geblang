@@ -87,6 +87,12 @@ type TypeRef struct {
 	LooseArguments bool
 	// Inferred marks an arrow parameter written without a type; it reads as any until inference fills it in.
 	Inferred bool
+	// Signature marks a callable type written with a parameter list, such as func(int): bool.
+	Signature bool
+	Params    []*TypeRef
+	// ParamNames keeps the optional names as written, for the formatter; they carry no type meaning.
+	ParamNames []string
+	Return     *TypeRef
 }
 
 // GeneratorElementType is T in a generator<T> or iterable<T> annotation, or nil when yields are unchecked.
@@ -114,7 +120,83 @@ func (t *TypeRef) ListForm() *TypeRef {
 	return &TypeRef{Token: t.Token, Name: "list", Nullable: t.Nullable, Arguments: []*TypeRef{&elem}}
 }
 
-// NullableForm returns a copy of t that also accepts null; a union or intersection carries the `?` on each member because the type syntax has no grouping.
+func (t *TypeRef) SignatureTypes() []*TypeRef {
+	if t == nil || !t.Signature {
+		return nil
+	}
+	if t.Return == nil {
+		return t.Params
+	}
+	return append(append([]*TypeRef(nil), t.Params...), t.Return)
+}
+
+// Clone returns a deep copy of t.
+func (t *TypeRef) Clone() *TypeRef {
+	if t == nil {
+		return nil
+	}
+	out := *t
+	if len(t.Arguments) > 0 {
+		out.Arguments = make([]*TypeRef, len(t.Arguments))
+		for i, arg := range t.Arguments {
+			out.Arguments[i] = arg.Clone()
+		}
+	}
+	out.Left, out.Right = t.Left.Clone(), t.Right.Clone()
+	if t.Signature {
+		out.Params = make([]*TypeRef, len(t.Params))
+		for i, p := range t.Params {
+			out.Params[i] = p.Clone()
+		}
+		out.ParamNames = append([]string(nil), t.ParamNames...)
+		out.Return = t.Return.Clone()
+	}
+	return &out
+}
+
+// NestedTypes returns t's type arguments followed by its signature parameter and return types.
+func (t *TypeRef) NestedTypes() []*TypeRef {
+	if t == nil {
+		return nil
+	}
+	if !t.Signature {
+		return t.Arguments
+	}
+	return append(append([]*TypeRef(nil), t.Arguments...), t.SignatureTypes()...)
+}
+
+// WithSignatureMapped returns t with fn applied to its signature parameter and return types; t itself when nothing changes.
+func (t *TypeRef) WithSignatureMapped(fn func(*TypeRef) *TypeRef) *TypeRef {
+	if t == nil || !t.Signature {
+		return t
+	}
+	changed := false
+	params := make([]*TypeRef, len(t.Params))
+	for i, p := range t.Params {
+		params[i] = fn(p)
+		changed = changed || params[i] != p
+	}
+	ret := t.Return
+	if ret != nil {
+		ret = fn(ret)
+		changed = changed || ret != t.Return
+	}
+	if !changed {
+		return t
+	}
+	out := *t
+	out.Params, out.Return = params, ret
+	return &out
+}
+
+func (t *TypeRef) NullableFormIf(nullable bool) *TypeRef {
+	if !nullable {
+		return t
+	}
+	return t.NullableForm()
+}
+
+// NullableForm returns a copy of t that also accepts null; a union or intersection carries the `?` on each member.
 func (t *TypeRef) NullableForm() *TypeRef {
 	if t == nil {
 		return nil
@@ -129,31 +211,60 @@ func (t *TypeRef) NullableForm() *TypeRef {
 	return &out
 }
 
+// String renders the canonical form: a signature type is spelled func and drops parameter names.
 func (t *TypeRef) String() string {
+	return t.render(false)
+}
+
+// Source renders the type as written, keeping a signature's alias spelling and parameter names.
+func (t *TypeRef) Source() string {
+	return t.render(true)
+}
+
+func (t *TypeRef) render(source bool) string {
 	if t == nil {
 		return ""
 	}
 	if t.Operator != "" {
 		if t.Nullable {
-			return t.NullableForm().String()
+			return t.NullableForm().render(source)
 		}
-		return t.Left.String() + " " + t.Operator + " " + t.Right.String()
+		operands := t.FlattenOperands()
+		parts := make([]string, len(operands))
+		for i, operand := range operands {
+			if operand.GroupedIn(t.Operator, i == len(operands)-1) {
+				parts[i] = "(" + operand.render(source) + ")"
+			} else {
+				parts[i] = operand.render(source)
+			}
+		}
+		return strings.Join(parts, " "+t.Operator+" ")
 	}
 	if t.ArrayForm && len(t.Arguments) == 1 {
 		if t.Nullable {
-			return "?" + t.Arguments[0].String() + "[]"
+			return "?" + t.Arguments[0].renderGrouped(source) + "[]"
 		}
-		return t.Arguments[0].String() + "[]"
+		return t.Arguments[0].renderGrouped(source) + "[]"
+	}
+	if t.Signature && t.Return != nil && t.ListAlias {
+		return t.ListForm().render(source)
 	}
 	var out strings.Builder
 	if t.Nullable {
 		out.WriteByte('?')
 	}
+	if t.Signature {
+		t.renderSignature(&out, source)
+		if t.ListAlias {
+			out.WriteString("[]")
+		}
+		return out.String()
+	}
 	out.WriteString(t.Name)
 	if len(t.Arguments) > 0 {
 		args := make([]string, 0, len(t.Arguments))
 		for _, arg := range t.Arguments {
-			args = append(args, arg.String())
+			args = append(args, arg.render(source))
 		}
 		out.WriteString("<")
 		out.WriteString(strings.Join(args, ", "))
@@ -163,6 +274,74 @@ func (t *TypeRef) String() string {
 		out.WriteString("[]")
 	}
 	return out.String()
+}
+
+// NeedsGroup reports whether t must be parenthesized before more type text: a union, or a signature whose return type would absorb it.
+func (t *TypeRef) NeedsGroup() bool {
+	return t != nil && (t.Operator != "" || t.absorbsFollowing())
+}
+
+// GroupedIn reports whether t, as an operand of an op chain, must be parenthesized; `&` binds tighter than `|`.
+func (t *TypeRef) GroupedIn(op string, final bool) bool {
+	return t != nil && ((t.Operator == "|" && op == "&") || (!final && t.absorbsFollowing()))
+}
+
+func (t *TypeRef) absorbsFollowing() bool {
+	if t.Operator != "" {
+		operands := t.FlattenOperands()
+		return operands[len(operands)-1].absorbsFollowing()
+	}
+	return t.Signature && t.Return != nil && !t.ListAlias
+}
+
+// FlattenOperands lists the operands of t's operator chain, looking through nested uses of the same operator.
+func (t *TypeRef) FlattenOperands() []*TypeRef {
+	var out []*TypeRef
+	var walk func(*TypeRef)
+	walk = func(node *TypeRef) {
+		if node.Operator == t.Operator {
+			if node.Nullable {
+				node = node.NullableForm()
+			}
+			walk(node.Left)
+			walk(node.Right)
+			return
+		}
+		out = append(out, node)
+	}
+	walk(t)
+	return out
+}
+
+func (t *TypeRef) renderGrouped(source bool) string {
+	if t.NeedsGroup() {
+		return "(" + t.render(source) + ")"
+	}
+	return t.render(source)
+}
+
+func (t *TypeRef) renderSignature(out *strings.Builder, source bool) {
+	if source {
+		out.WriteString(t.Name)
+	} else {
+		out.WriteString("func")
+	}
+	out.WriteByte('(')
+	for i, param := range t.Params {
+		if i > 0 {
+			out.WriteString(", ")
+		}
+		out.WriteString(param.render(source))
+		if source && i < len(t.ParamNames) && t.ParamNames[i] != "" {
+			out.WriteByte(' ')
+			out.WriteString(t.ParamNames[i])
+		}
+	}
+	out.WriteByte(')')
+	if t.Return != nil {
+		out.WriteString(": ")
+		out.WriteString(t.Return.render(source))
+	}
 }
 
 type Parameter struct {

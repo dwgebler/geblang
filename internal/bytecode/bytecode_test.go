@@ -264,6 +264,10 @@ func (l fakeModuleLoader) CallModuleStaticMethod(class runtime.BytecodeClass, me
 	return runtime.Null{}, fmt.Errorf("unexpected module static method call %s.%s", class.Name, methodName)
 }
 
+func (l fakeModuleLoader) ModuleOwnMethodInfos(module string, className string, methodName string) ([]bytecode.FunctionInfo, error) {
+	return nil, fmt.Errorf("fake loader has no module method metadata")
+}
+
 func (l fakeModuleLoader) ModuleMethodParamNames(module string, className string, methodName string) ([]string, error) {
 	return nil, fmt.Errorf("fake loader has no module method metadata")
 }
@@ -398,7 +402,7 @@ func (l fakeModuleLoader) StaticValueForModuleClass(module, className, name stri
 	return nil, false
 }
 
-func (l fakeModuleLoader) MethodOverloadApplies(module, className, methodName string, static bool, args []runtime.Value) bool {
+func (l fakeModuleLoader) MethodOverloadApplies(module, className, methodName string, static bool, args []runtime.Value, widen bool) bool {
 	return false
 }
 

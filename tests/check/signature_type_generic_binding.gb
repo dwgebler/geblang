@@ -1,0 +1,9 @@
+/**
+ * @category Tests
+ * @summary geblang check MUST flag a callback whose parameter contradicts a type parameter bound by another argument.
+ */
+func keep<T>(T v, func(T): bool p): bool {
+    return p(v);
+}
+
+keep(3, (string s) => true);

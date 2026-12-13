@@ -585,6 +585,11 @@ ab
   call context: functions, closures, methods, static methods, constructors,
   native module functions and built-in methods.
 - Closures capture variables by reference.
+- `func(int x): bool` is a signature type, usable wherever a type goes
+  (parameters, returns, fields, `list<func(int): bool>`, `?func(int): int`).
+  Passed functions, arrows, bound methods and `__invoke` objects are checked
+  against it; an untyped arrow in such a slot takes its parameter types.
+  Group a callable union member: `(func(int): int) | string`.
 - Arrow functions take no defaults or variadics. Use `func(...)` literals for
   those.
 
@@ -1338,6 +1343,7 @@ geblang build --entry app.main --out build/app --native     # experimental
 | `stats`, `complex`, `physics`, `geo` | statistics; complex numbers; units and constants; geodesy | [stats](stdlib/32-stats.md), [complex](stdlib/34-complex.md), [physics](stdlib/33-physics.md), [geo](stdlib/35-geo.md) |
 | `image` | decode/encode PNG/JPEG/GIF/WebP, resize, crop, rotate | [image](stdlib/27-image.md) |
 | `llm` | one client for OpenAI, Azure, Anthropic, Bedrock, Gemini, Vertex: `chat`, `chatStream`, tools, `llm.tools` from functions, `llm.conversation` tool loops, `llm.fake` for tests, embeddings | [llm](stdlib/23-llm.md) |
+| `mcp` | Model Context Protocol servers (typed functions as tools, resources, prompts; stdio, Streamable HTTP, bearer auth) and clients (`mcp.connect`, `llmTools()`) | [mcp](stdlib/41-mcp.md) |
 | `vecmath`, `vectorstore`, `rag`, `hnsw` | vector maths; vector indexes incl. pgvector; retrieval pipelines | [vectorstore-rag](stdlib/24-vectorstore-rag.md) |
 | `transformers`, `onnx` | local model inference, behind `--allow-onnx` | [onnx-transformers](stdlib/25-onnx-transformers.md) |
 | `browser` | headless Chrome automation (experimental), behind `--allow-browser` | [browser](stdlib/26-browser.md) |

@@ -47,6 +47,11 @@ class Scheduler {
 }
 ```
 
+To say which arguments the callable takes and what it returns, write a
+signature type such as `func(int x, string sep): bool`; values passed or
+assigned to it are checked against it. See Typed Callables in Functions And
+Callables.
+
 Use concrete collection element types whenever possible:
 
 ```gb
@@ -183,23 +188,40 @@ exact types from silent precision loss:
   fast but drops the decimal's exactness; `as decimal` keeps an exact type but
   adopts the float's binary imprecision.
 
-An integer literal written where a `float` or `decimal` is expected takes that
-type: `float f = 3;` stores the `float` `3`, and `return 2;` in a function
-declared `decimal` returns the `decimal` `2.0`. Only literals convert this way;
-an `int` variable assigned or passed where a `float` is declared is a
-`TypeError`.
+An `int` written where a single `float` or `decimal` value is expected converts
+to that type, whether it is a literal or a variable: `float f = 3;` stores the
+`float` `3`, `return count;` in a function declared `decimal` returns a
+`decimal`, and passing an `int` variable to a `decimal` parameter passes its
+`decimal` value. The slots that convert are parameters (including defaults and
+variadic arguments), returns, typed variables, and instance, static and
+constructor-assigned fields, including a type parameter bound to `float` or
+`decimal` (`Box<float>`). Collections never convert: an `int` pushed into a
+`list<decimal>` is a `TypeError`, and a `list<int>` is not a `list<decimal>`.
+`decimal` and `float` never convert into each other, and an `int` outside float
+range is a `TypeError` rather than infinity.
 
-The details:
+```gb
+func half(decimal d): decimal {
+    return d / 2;
+}
+
+int count = 3;
+half(count);             # 1.5 - count arrives as the decimal 3.0
+float rate = count;      # float 3
+list<decimal> ds = [];
+ds.push(count);          # TypeError: cannot push int to list<decimal>
+```
+
+The details for literals, which follow the same rule with a few extra forms:
 
 | Situation | Behaviour |
 |-----------|-----------|
 | Where it applies | Declarations, `return`, field assignments and defaults (static fields too), and arguments to a `float`/`decimal` parameter, positional or named (`half(3)`, `half(k: 2, x: 3)`), including `parent(...)` and `parent.method(...)` |
 | Generic parameters | A `T` bound to `float` or `decimal` (`Box<float>(1)`, or through `extends Box<float>`) converts positional literals; a named argument to a `T` parameter does not |
 | What counts as a literal | `3`, a negated literal such as `-1`, and a conditional whose branches are both literals (`on ? 1 : 2`); a field default must be a plain or negated literal |
-| Mixed branches | Each branch of `?:`, `??` and a `match` expression's arms is typed on its own, in every context above and for any call target, including a method reached through `any` and overload selection: in `decimal total = paid ? amount : 0;` only the `0` converts, and an `int` variable branch is rejected |
-| Overloads | An `int` overload wins when present; otherwise the overload needing the fewest conversions wins. A named argument converts only when every overload agrees on its type |
-| Union parameters | Prefer `int` if accepted; otherwise an integer literal takes the sole compatible numeric type (`float` or `decimal`). A `float \| decimal` target requires an explicit cast to choose between them. Integer variables retain their type. |
-| Not converted | Variadic parameters and enum method parameters |
+| Mixed branches | Each branch of `?:`, `??` and a `match` expression's arms is typed on its own, in every context above and for any call target, including a method reached through `any` and overload selection: in `decimal total = paid ? amount : 0;` the `0` converts, and so does an `int` variable branch |
+| Overloads | An overload that takes the `int` as-is wins, including one inherited from another module; otherwise the overload needing the fewest conversions wins. A named argument converts only when every overload agrees on its type |
+| Union parameters | Prefer `int` if accepted; otherwise an `int` takes the sole compatible numeric type (`float` or `decimal`). A `float \| decimal` target requires an explicit cast to choose between them |
 | Dynamic call targets | Closures and cross-module functions, constructors, methods and `parent` calls convert literals the same way, including a call through a function value (`let f = mod.half; f(3)`), an overload set held in a variable, and a callback another module calls with a literal |
 
 A literal typed as `float` is rounded to the nearest float, so
@@ -442,17 +464,53 @@ true when `v` matches every member. `&` binds tighter than `|`
 `if (v instanceof Key)`, `geblang check` leaves `v` unchecked rather than
 narrowing it to one member, so using it as any of the members is accepted.
 
-A union can't be written directly in front of a local variable or field
-(`int | string x` is a syntax error), but a type alias can: the alias means
-its union everywhere, and every assignment is checked against the branches:
+A union can also type a local variable or field, written directly or through
+a type alias. Every assignment is checked against the branches:
 
 ```gb
 type IntOrString = int | string;
 
+int | string code = 5;
 IntOrString id = 5;
 id = "a-17";          # ok: string branch
 # id = 1.5;           # error: cannot assign decimal to int | string id
 ```
+
+Parentheses group part of a type. `&` binds tighter than `|`, so
+`A & B | int` already means `(A & B) | int`; write `A & (B | int)` for the
+other reading. A function type's return takes everything after the `:`, so
+`func(int): int | string` returns `int | string`. To make a function type one
+member of a union, group it or name it with an alias:
+
+<!-- doctest:run -->
+```gb
+import io;
+
+type IntFn = func(int): int;
+
+func describe((func(int): int) | string op): string {
+    return op instanceof string ? op : "a function";
+}
+
+func describeAlias(IntFn | string op): string {
+    return op instanceof string ? op : "a function";
+}
+
+io.println(describe((int n) => n + 1));
+io.println(describeAlias("label"));
+```
+
+```text
+a function
+label
+```
+
+Error messages and reflection add the parentheses only where they are
+needed, so `IntFn | string` shows as `(func(int): int) | string`, and
+`(int | string) | bool` as `int | string | bool`. A `[]` or `?` after or
+before a group applies to the whole group: `(int | string)[]` is a list whose
+elements are `int` or `string`, and `?(int | string)[]` is that list or
+`null`.
 
 Inside a function body, a union-typed value can be narrowed with
 `instanceof` and re-bound via `as`.
@@ -654,11 +712,11 @@ t = raw(5);                     # TypeError: type error: cannot assign int to st
 for (string n in raw([1])) {}   # TypeError: type error: cannot assign int to string
 ```
 
-An integer literal takes a `float` or `decimal` variable's type on
-reassignment as it does on declaration, so `float f = 1.0f; f = 5;` stores a
-`float`. An `int` value is still not a `float`: `float f = raw(5)` raises a
-`TypeError`. Untyped variables (`let x = ...`) and variadic parameters are not
-checked.
+An `int` takes a `float` or `decimal` variable's type on reassignment as it
+does on declaration, so `float f = 1.0f; f = 5;` stores a `float`, and so does
+`float f = raw(5)`. A `decimal` value is not a `float`: `float f = raw(1.5)`
+raises a `TypeError`. Untyped variables (`let x = ...`) and variadic parameters
+are not checked.
 
 `geblang check` reads each branch of a `?:` or `??` value on its own wherever
 the value is written: a reassignment (including `??=`, a field, a union or
@@ -677,12 +735,13 @@ func pick(bool on, ?string maybe): string {
 }
 ```
 
-A type parameter in a variable's declared type (`T x`, `list<T> xs`) is not
-checked against its binding at runtime, and such a collection carries no
-element tag; the compiler validates values flowing into it. The rest of the
-type is still checked, so `list<T> xs` must hold a list. Inside a closure or nested
-function, an enclosing function's or class's type parameter that has no
-binding accepts any value, as it does in the enclosing body.
+A type parameter in a variable's declared type (`T x`, `?T x`, `list<T> xs`)
+is checked against its binding whenever the variable is assigned: in a method
+of a `Box<decimal>`, `T held = "s";` is a `TypeError` and `T held = 2;` stores
+the `decimal` `2.0`. A method's own type parameter hides its class's parameter
+of the same name, and closures see the binding of the code that defines them.
+A type parameter with no binding accepts any value, and the rest of the type is
+still checked, so `list<T> xs` must hold a list.
 
 ## Casts And Type Checks
 
@@ -1158,9 +1217,9 @@ After `type Num = int | float;` and `type MaybeNum = ?Num;`, `MaybeNum` accepts
 `null`, an `int` or a `float` everywhere it is used: parameters, returns,
 fields, variables, casts, `instanceof`, match type patterns and generic
 arguments such as `list<MaybeNum>`, including through alias chains and
-imported or from-imported aliases. Because type syntax has no grouping, the
-expanded type is written with the `?` on each member, so error messages and
-reflection show `MaybeNum` as `?int | ?float`:
+imported or from-imported aliases. The expanded type is written with the `?`
+on each member, so error messages and reflection show `MaybeNum` as
+`?int | ?float`:
 
 <!-- doctest:run -->
 ```gb
@@ -1728,8 +1787,9 @@ countAny([1, 2, 3]);   # ok - any element type satisfies list<any>
 ```
 
 An *unrelated* element type is rejected, both by `geblang check`
-statically and at the runtime boundary. There is no numeric widening:
-a `list<int>` does not satisfy `list<float>` or `list<string>`.
+statically and at the runtime boundary. Element types never widen
+numerically, even though a single `int` value converts to `float`: a
+`list<int>` does not satisfy `list<float>` or `list<string>`.
 
 ```gb
 func countStrings(list<string> xs): int {
@@ -1761,7 +1821,7 @@ known statically, `geblang check` (and `run`/`test`, which run the same
 analysis) reports a mismatched index write before the program runs, with the
 runtime's wording. This covers typed variables, parameters, fields, nested
 elements, exported variables of another module, compound assignment, `??=`
-and each `?:`/`??` branch. Int literals do not widen into `float` or
+and each `?:`/`??` branch. Ints, literal or not, do not widen into `float` or
 `decimal` elements. A value typed `any`, or a collection held by an untyped
 `let`, is left to the runtime check:
 
@@ -1777,8 +1837,8 @@ rates[0] = 2;          # error: cannot assign int to list<float>
 The same static check covers the collection methods that write an element,
 key or value: `push`, `append`, `prepend`, `unshift`, `insert`, `list.set`,
 `fill`, `extend`, `set.add` and `dict.set`/`dict.insert`, on variables,
-fields and parameters alike. These follow the runtime too, so an int literal
-is not accepted for a `float` or `decimal` slot, including a `?float` or a
+fields and parameters alike. These follow the runtime too, so an int is not
+accepted for a `float` or `decimal` element slot, including a `?float` or a
 union such as `string | float` that has no `int` member:
 
 ```gb
@@ -1789,7 +1849,7 @@ list<int | float> mixed = [];
 mixed.push(2);         # ok - int is a member of the union
 ```
 
-A plain variable is different: `float f = 2;` widens the literal.
+A single value is different: `float f = 2;` widens the int.
 
 Writes that *honestly* satisfy the tag pass by hierarchy: a `Dog` or
 anything implementing a tagged interface goes into a `list<Animal>` or

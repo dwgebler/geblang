@@ -1,0 +1,33 @@
+module signature_class_params_donor;
+
+export interface Named {}
+
+export class Animal implements Named {}
+
+export class Dog extends Animal {}
+
+export class Rock {}
+
+export func onAnimal(Animal a): string {
+    return "animal";
+}
+
+export func onDog(Dog d): string {
+    return "dog";
+}
+
+export func onNamed(Named n): string {
+    return "named";
+}
+
+export func onRock(Rock r): string {
+    return "rock";
+}
+
+export func useDog(func(Dog): string f): string {
+    return f(Dog());
+}
+
+export func takeDogs(list<func(Dog): string> handlers): int {
+    return handlers.length();
+}

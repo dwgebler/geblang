@@ -1,0 +1,12 @@
+/**
+ * @category Tests
+ * @summary geblang check MUST reject a value that fits no member of a union
+ *          whose first member is a grouped function signature.
+ */
+import io;
+
+func direct((func(int): int) | string op): string {
+    return "ok";
+}
+
+io.println(direct(5));

@@ -1,0 +1,59 @@
+/**
+ * @title Spreads in typed dict literals
+ * @summary A typed declaration accepts a dict literal that spreads dicts of
+ * fitting key and value types, top-level and nested, including dicts from
+ * another module; an untyped source is checked at run time.
+ */
+import test;
+import typed_dict_spread_donor as donor;
+
+dict<string, int> base = {"a": 1};
+const dict<string, int> FIXED = {...base, "c": 3};
+
+class Holder {
+    dict<string, int> merged;
+
+    func Holder() {
+        dict<string, int> local = {...donor.SHARED, ...base};
+        this.merged = local;
+    }
+}
+
+class TypedDictSpreadTest extends test.Test {
+    @test
+    func spreadsFittingDictsIntoTypedDeclarations(): void {
+        dict<string, string> words = {"w": "x"};
+
+        dict<string, int> copy = {...base};
+        dict<string, int> more = {...base, "b": 2, ...donor.SHARED, ...donor.make()};
+        dict<string, int | string> mixed = {...base, ...words};
+        dict<string, any> loose = {...words};
+        copy["a"] = 9;
+
+        this.assertEquals({"a": 9}, copy);
+        this.assertEquals({"a": 1}, base);
+        this.assertEquals({"a": 1, "b": 2, "s": 7, "m": 8}, more);
+        this.assertEquals({"a": 1, "w": "x"}, mixed);
+        this.assertEquals({"w": "x"}, loose);
+        this.assertEquals({"a": 1, "c": 3}, FIXED);
+    }
+
+    @test
+    func spreadsInsideNestedTypedLiterals(): void {
+        list<dict<string, int>> nested = [{...base}, {...donor.SHARED}];
+        dict<string, dict<string, int>> deep = {"k": {...donor.make()}};
+
+        this.assertEquals([{"a": 1}, {"s": 7}], nested);
+        this.assertEquals({"k": {"m": 8}}, deep);
+        this.assertEquals({"s": 7, "a": 1}, Holder().merged);
+    }
+
+    @test
+    func untypedSourcesAreCheckedAtRunTime(): void {
+        any loose = {"k": "v"};
+
+        this.assertThrows(func(): void {
+            dict<string, int> bad = {...loose};
+        });
+    }
+}

@@ -42,7 +42,8 @@ func nested(): int {
 run("crossDecl", func(): any { string t = donor.ident(5); return t; });
 run("localDecl", func(): any { string u = raw(5); return u; });
 run("okDecl", func(): any { string u = raw("s"); return u; });
-run("floatDecl", func(): any { float f = raw(5); return f; });
+run("floatDecl", func(): any { float f = raw(5); return "${f} ${typeof(f)}"; });
+run("floatDecimal", func(): any { float f = raw(1.5); return f; });
 run("reassign", func(): any { string v = "a"; v = raw(5); return v; });
 run("global", func(): any { shared = raw(1); return shared; });
 run("reassignLit", func(): any { float f = 1.0f; f = 5; return typeof(f); });
@@ -80,7 +81,8 @@ run("inheritedMethod", func(): any { return Child().pick(1); });
 const typedVariablesWant = `crossDecl: rejected: type error: cannot assign int to string
 localDecl: rejected: type error: cannot assign int to string
 okDecl: s
-floatDecl: rejected: type error: cannot assign int to float
+floatDecl: 5 float
+floatDecimal: rejected: type error: cannot assign decimal to float
 reassign: rejected: type error: cannot assign int to string
 global: rejected: type error: cannot assign int to string
 reassignLit: float

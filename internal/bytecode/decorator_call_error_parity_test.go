@@ -86,8 +86,8 @@ func TestParityDeclarationDecoratorMismatchNamesFuncType(t *testing.T) {
 	}
 	for name, body := range targets {
 		ev, vm := decoratorCallErrors(t, decoratorCallErrorHelpers+body)
-		if ev != vm || !strings.Contains(ev, "got func\n") {
-			t.Fatalf("%s: evaluator %q, vm %q, want matching 'got func'", name, ev, vm)
+		if ev != vm || !strings.Contains(ev, "got func(): int\n") {
+			t.Fatalf("%s: evaluator %q, vm %q, want matching 'got func(): int'", name, ev, vm)
 		}
 	}
 }

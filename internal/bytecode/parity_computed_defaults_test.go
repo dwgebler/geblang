@@ -185,9 +185,9 @@ build();
 }
 class S {
     static const LIST = mk();
-    static float f = 1 + 1;
+    static float f = 1.5 + 1.5;
 }
-`, "uncaught TypeError: cannot assign int to float field S.f\n  at <top level> (line 6)"},
+`, "uncaught TypeError: cannot assign decimal to float field S.f\n  at <top level> (line 6)"},
 		{"CallerLineAfterReturn", `func g(): any {
     return "x";
 }

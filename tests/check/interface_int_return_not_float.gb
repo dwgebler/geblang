@@ -1,0 +1,9 @@
+interface Rated {
+    func rate(): float;
+}
+
+class Fixed implements Rated {
+    func rate(): int {
+        return 2;
+    }
+}

@@ -1,0 +1,120 @@
+/**
+ * @title Grouped types and callable unions
+ * @summary Parentheses group a type, so a function signature can be one member of a union, written directly or through an alias.
+ */
+import test;
+import grouped_types_donor as donor;
+
+type IntFn = func(int): int;
+type StrFn = func(string): string;
+
+class Holder {
+    IntFn | string value = "s";
+    (func(string s): bool) | int check = 1;
+}
+
+class Named extends Holder {}
+
+func direct((func(int): int) | string op): string {
+    return op instanceof string ? op : "fn";
+}
+
+interface Labelled {
+    func name(): string;
+}
+
+interface Aged {
+    func age(): int;
+}
+
+class Person implements Labelled {
+    func name(): string {
+        return "p";
+    }
+}
+
+class Pet implements Labelled, Aged {
+    func name(): string {
+        return "c";
+    }
+
+    func age(): int {
+        return 3;
+    }
+}
+
+func label(Labelled & (Aged | string) x): string {
+    return x.name();
+}
+
+func pick(IntFn | StrFn f): string {
+    return "ok";
+}
+
+class GroupedTypesTest extends test.Test {
+    @test
+    func testDirectGroupInParameter(): void {
+        this.assertEquals("x", direct("x"));
+        this.assertEquals("fn", direct((int n) => n));
+        this.assertThrowsOf(func(): void {
+            any bad = true;
+            direct(bad);
+        }, TypeError, "(func(int): int) | string");
+    }
+
+    @test
+    func testAliasedSignaturesInUnions(): void {
+        this.assertEquals("ok", pick((int n) => n));
+        this.assertEquals("ok", pick((string s) => s));
+        IntFn | string local = "y";
+        this.assertEquals("y", local);
+        list<IntFn | int> xs = [1, (int n) => n];
+        this.assertEquals(2, xs.length());
+    }
+
+    @test
+    func testFieldsOwnAndInherited(): void {
+        Named n = Named();
+        n.value = (int v) => v;
+        this.assertFalse(n.value instanceof string);
+        this.assertThrowsOf(func(): void {
+            any four = 4;
+            n.value = four;
+        }, TypeError, "(func(int): int) | string");
+    }
+
+    @test
+    func testGroupedListsAndNullables(): void {
+        (func(int): int)[] fs = [(int v) => v + 1];
+        this.assertEquals(2, fs[0](1));
+        ?(int | string)[] maybe = null;
+        this.assertNull(maybe);
+        (int | string)[] mixed = [1, "a"];
+        this.assertEquals(2, mixed.length());
+        int | string plain = "p";
+        this.assertEquals("p", plain);
+    }
+
+    @test
+    func testInstanceofWithGroup(): void {
+        any fn = (int v) => v;
+        this.assertTrue(fn instanceof (func(int): int) | string);
+        this.assertFalse(5 instanceof (func(int): int) | string);
+    }
+
+    @test
+    func testUnionGroupedInsideIntersection(): void {
+        this.assertEquals("c", label(Pet()));
+        this.assertFalse(Person() instanceof Labelled & (Aged | string));
+        this.assertThrowsOf(func(): void {
+            any person = Person();
+            label(person);
+        }, TypeError, "Labelled & (Aged | string)");
+    }
+
+    @test
+    func testImportedAliasInUnion(): void {
+        this.assertEquals("z", donor.take("z"));
+        this.assertEquals("fn", donor.take((int v) => v));
+    }
+}

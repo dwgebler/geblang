@@ -76,6 +76,10 @@ Route paths are segments separated by `/`; a segment starting with `:` is a
 parameter that matches any single segment and is available in
 `request["params"]`. A request path matches a route with the same number of
 segments, ignoring a trailing slash (`/users/7/` matches `/users/:id`).
+Before any middleware runs, the router rewrites the request's `path` the same
+way (`/admin/` and `/admin//` become `/admin`; `/` stays `/`), so a guard such
+as `path == "/admin"` sees the path the router matches. The query string is
+not changed.
 
 When several routes match, the most specific one wins, whatever order they
 were registered in: at the first segment where two routes differ, a fixed
@@ -119,7 +123,7 @@ Use `web.http` for request builders and response helpers such as `request`,
 | `forbidden(body)` | `403` with `body`. |
 | `notFound(body)` | `404` with `body`. |
 | `redirectStatus(location, status)` | A redirect with an explicit status, such as `301` or `307`; `redirect` uses `302`. |
-| `withCookie(response, name, value)` | `response` plus a simple `Set-Cookie` header; use `withCookieOptions` for attributes. |
+| `withCookie(response, name, value)` | `response` plus a `Set-Cookie` header with `SameSite=Lax`; use `withCookieOptions` for other attributes. |
 | `hasHeader(response, name)` | `true` when the response has the header; names match case-insensitively. |
 | `headerValues(response, name)` | Every value of the header as a `list<string>`, such as each `Set-Cookie` line. |
 | `validateForm(request, rules)` | Validates the request's form body against schema rules; see [Validation](#validation). |
@@ -141,9 +145,17 @@ import io;
 import web.http as wh;
 
 let r = wh.Response(200, "").cookie("a", "1").cookie("b", "2").cookie("a", "3");
-io.println(r.headers());                    # {"Set-Cookie": ["b=2", "a=3"]}
-io.println(r.headerValues("set-cookie"));   # ["b=2", "a=3"]
+io.println(r.headers());                    # {"Set-Cookie": ["b=2; SameSite=Lax", "a=3; SameSite=Lax"]}
+io.println(r.headerValues("set-cookie"));   # ["b=2; SameSite=Lax", "a=3; SameSite=Lax"]
 ```
+
+Cookie names must be RFC 6265 tokens, and a value must not contain `;`, `,`,
+whitespace, `"`, `\` or control characters; the `path`, `domain` and `sameSite`
+options must not contain `;` or control characters, and `maxAge` must be an
+integer. Anything else raises `ValueError` rather than letting a value inject
+cookie attributes, so encode arbitrary values yourself (for example with
+`url.encode` or base64). Every cookie gets `SameSite=Lax` unless the options set
+`sameSite`.
 
 The `Request` and `Context` wrappers also have `headerValues(name)`, and
 `cookies()` reads every `Cookie` header the request carries. Cookie pairs,
@@ -353,8 +365,14 @@ router.use(app, middleware.accessLog(log.stdout()));
 - `headers(values)` adds custom static headers.
 - `requestId()` propagates or creates `X-Request-ID`; `requestIdHeader(name)`
   uses a custom header name.
-- `cors(origin, methods, headers)` and `corsCredentials(...)` add CORS
-  response headers.
+- `cors(origin, methods, headers, maxAge = 0)` adds CORS response headers and
+  answers a preflight (an `OPTIONS` request with
+  `Access-Control-Request-Method`) with `204 No Content` and the CORS headers,
+  so no `OPTIONS` route is needed. A positive `maxAge` adds
+  `Access-Control-Max-Age` to the preflight answer.
+  `corsCredentials(origin, methods, headers, maxAge = 0)` also sends
+  `Access-Control-Allow-Credentials: true`; it raises `ValueError` for origin
+  `"*"`, which browsers reject for credentialed requests.
 - `accessLog(logger)` logs method, path, and status through the `log` module.
 
 ## Server-Sent Events
@@ -462,9 +480,11 @@ and encrypted cookies. Each factory (`redisSessionStore`, `fileSessionStore`,
 `databaseSessionStore`, `memorySessionStore`, `cookieSessionStore`) and store
 class takes a `cookieName` argument, `"geb_sid"` by default, naming the session-id cookie the store reads, writes and clears; the
 store exposes it as `store.cookieName`. The file
-store requires the session-id cookie to match the 64-character lowercase-hex id
-shape it generates before deriving a filesystem path from it; a cookie that
-doesn't match is treated as no session rather than read or deleted.
+and Redis stores require the session-id cookie to match the 64-character
+lowercase-hex id shape they generate before deriving a filesystem path or Redis
+key from it; a cookie that doesn't match is treated as no session rather than
+read or deleted. A Redis value that is not a JSON object also reads as no
+session.
 
 A session keeps one id until the signed-in identity changes:
 
@@ -597,11 +617,14 @@ Other session and auth helpers:
 |----------|---------|
 | `session.flashes(sessionStore, request)` | The queued flash messages, as a list. |
 | `session.clearFlashes(sessionStore, response, request, options)` | Removes the flash messages and saves the session; returns the response. |
-| `session.withSession(response, data, secret, options)` | Stores `data` in a signed cookie instead of a server-side store. |
+| `session.withSession(response, data, secret, options, ttl = 3600, request = {})` | Stores `data` in a signed `geb_session` cookie that expires after `ttl` seconds; the cookie uses the session cookie defaults above, plus `Secure` when `request["scheme"]` is `"https"`. |
+| `session.session(request, secret)` | Reads that signed cookie; an expired token, or one without an expiry, reads as `{}`. |
 | `session.clearSession(response)` | Clears that signed session cookie. |
 | `session.regenerate(sessionStore, response, data, options, request?)` | Saves `data` under a new session id and deletes the previous record. |
 | `auth.logout(sessionStore, response, request)` | Deletes the session record and clears its cookie. |
-| `auth.csrfToken(secret)` | A new signed CSRF token. |
+| `auth.csrfToken(secret, ttl = 7200, binding = "")` | A new signed CSRF token that expires after `ttl` seconds, optionally bound to a value such as the session id. |
+| `auth.withCsrf(response, secret, options, ttl = 7200, binding = "")` | Sets the `geb_csrf` cookie to a new token; `Max-Age` defaults to `ttl`. |
+| `auth.verifyCsrf(request, secret, cookieName = "geb_csrf", binding = "")` | `true` when the cookie token is unexpired, was issued for `binding`, and matches the `X-CSRF-Token` header or `_csrf` form field. |
 | `auth.clearCsrf(response)` | Clears the CSRF cookie. |
 
 ### Cache: `web.cache`

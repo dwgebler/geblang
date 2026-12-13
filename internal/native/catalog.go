@@ -3477,6 +3477,87 @@ var stdlibCatalog = map[string]*lazyDoc[ModuleDoc]{
 			"yamlStream": Fn([]string{"any source", "any handler"}, "Task<int>", "Streams YAML values from a source through a handler asynchronously."),
 		}}
 	}),
+	"mcp": module(func() ModuleDoc {
+		return ModuleDoc{Functions: map[string]FunctionDoc{
+			"server":       Fn([]string{"dict<string, any> opts"}, "Server", "An MCP server; opts: name (required), version, title, instructions, ttlMs, cacheScope (1.51.0)."),
+			"connectTo":    Fn([]string{"Server server", "dict<string, any> opts = {}"}, "Client", "A client connected to server in this process through JSON, for tests; opts.protocolVersion is \"auto\", \"2026-07-28\" or \"2025-11-25\" (1.51.0)."),
+			"connect":      Fn([]string{"dict<string, any> opts"}, "Client", "A client for a server: {command, args, cwd, env, onStderr} runs it as a child process over stdio; {url, token, headers} speaks Streamable HTTP; name, version and protocolVersion as for connectTo (1.51.0)."),
+			"connectWith":  Fn([]string{"Transport transport", "dict<string, any> opts = {}"}, "Client", "A client over a custom Transport (1.51.0)."),
+			"result":       Fn([]string{"list<dict<string, any>> content", "dict<string, any> opts = {}"}, "ToolResult", "A tool result with explicit content blocks; opts: structuredContent, isError (1.51.0)."),
+			"text":         Fn([]string{"string value"}, "dict<string, any>", "A text content block (1.51.0)."),
+			"image":        Fn([]string{"bytes data", "string mimeType"}, "dict<string, any>", "An image content block, base64-encoded (1.51.0)."),
+			"resourceLink": Fn([]string{"string uri", "string name", "dict<string, any> opts = {}"}, "dict<string, any>", "A resource_link content block; opts: title, description, mimeType (1.51.0)."),
+		}, Classes: mcpClasses, ClassMethods: mcpClassMethods}
+	}),
+	"mcp.server": module(func() ModuleDoc {
+		return ModuleDoc{Classes: map[string]string{
+			"Server":     mcpClasses["Server"],
+			"ToolResult": mcpClasses["ToolResult"],
+		}, ClassMethods: map[string]map[string]FunctionDoc{
+			"Server":     mcpClassMethods["Server"],
+			"ToolResult": mcpClassMethods["ToolResult"],
+		}}
+	}),
+	"mcp.session": module(func() ModuleDoc {
+		return ModuleDoc{Classes: map[string]string{
+			"Context": mcpClasses["Context"],
+			"Session": mcpClasses["Session"],
+		}, ClassMethods: map[string]map[string]FunctionDoc{
+			"Context": mcpClassMethods["Context"],
+			"Session": mcpClassMethods["Session"],
+		}}
+	}),
+	"mcp.streamable": module(func() ModuleDoc {
+		return ModuleDoc{Functions: map[string]FunctionDoc{
+			"handler": Fn([]string{"func handle", "dict<string, any> opts = {}"}, "func", "A Streamable HTTP request handler around handle(message, session, emit); see Server.httpHandler for opts (1.51.0)."),
+		}}
+	}),
+	"mcp.transports": module(func() ModuleDoc {
+		transportMethods := func(closeDoc string) map[string]FunctionDoc {
+			return map[string]FunctionDoc{
+				"send":  Fn([]string{"dict<string, any> message", "?func(dict<string, any>): void onNotification"}, "?dict<string, any>", "Sends one message and returns the response, or null for a notification; onNotification receives the request's notifications."),
+				"close": Fn([]string{}, "void", closeDoc),
+			}
+		}
+		return ModuleDoc{Classes: map[string]string{
+			"StdioTransport": "Runs a server as a child process (command, args, opts with cwd, env and onStderr) and speaks newline-delimited JSON-RPC over its stdin and stdout.",
+			"HttpTransport":  "Speaks Streamable HTTP to a url (opts: token, headers), reading SSE notifications as they arrive.",
+		}, ClassMethods: map[string]map[string]FunctionDoc{
+			"StdioTransport": transportMethods("Closes the server's stdin and waits for it to exit."),
+			"HttpTransport":  transportMethods("Ends a legacy session."),
+		}}
+	}),
+	"mcp.stdio": module(func() ModuleDoc {
+		return ModuleDoc{Functions: map[string]FunctionDoc{
+			"serve": Fn([]string{"func handler", "dict<string, any> opts = {}"}, "void", "Serves newline-delimited JSON-RPC to handler(message, session, emit) until the input ends; opts: input, output (default stdin/stdout). Requests run concurrently; with the default output the program's stdout goes to stderr (1.51.0)."),
+		}}
+	}),
+	"mcp.client": module(func() ModuleDoc {
+		return ModuleDoc{Classes: map[string]string{
+			"Client":          mcpClasses["Client"],
+			"MemoryTransport": "A Transport that runs a server in this process through JSON; see mcp.connectTo.",
+		}, ClassMethods: map[string]map[string]FunctionDoc{
+			"Client": mcpClassMethods["Client"],
+			"MemoryTransport": {
+				"send":  Fn([]string{"dict<string, any> message", "?func(dict<string, any>): void onNotification"}, "?dict<string, any>", "Sends one message and returns the response, or null for a notification."),
+				"close": Fn([]string{}, "void", "Does nothing; an in-process server needs no shutdown."),
+			},
+		}}
+	}),
+	"mcp.uritemplate": module(func() ModuleDoc {
+		return ModuleDoc{Classes: map[string]string{
+			"UriTemplate": "A URI template of {name} (one segment) and {+name} (may contain /) variables.",
+		}, ClassMethods: map[string]map[string]FunctionDoc{
+			"UriTemplate": {
+				"match": Fn([]string{"string uri"}, "?dict<string, string>", "The decoded variables in uri, or null when it does not match."),
+			},
+		}}
+	}),
+	"mcp.protocol": module(func() ModuleDoc {
+		return ModuleDoc{Classes: map[string]string{
+			"McpError": mcpClasses["McpError"],
+		}}
+	}),
 	"llm.agent": module(func() ModuleDoc {
 		return ModuleDoc{Functions: map[string]FunctionDoc{
 			"tools": Fn([]string{"list<any> entries"}, "list<dict<string, any>>", "Tool definitions from functions and tool dicts; see llm.tools."),
@@ -3813,7 +3894,7 @@ var stdlibCatalog = map[string]*lazyDoc[ModuleDoc]{
 	"web.auth": module(func() ModuleDoc {
 		return ModuleDoc{Functions: map[string]FunctionDoc{
 			"clearCsrf":         Fn([]string{"dict<string, any> response"}, "dict<string, any>", "Clears the CSRF cookie."),
-			"csrfToken":         Fn([]string{"string secret"}, "string", "Creates a signed CSRF token payload."),
+			"csrfToken":         Fn([]string{"string secret", "int ttl = 7200", "string binding = \"\""}, "string", "Creates a signed CSRF token that expires after ttl seconds, optionally bound to a session value."),
 			"currentUser":       Fn([]string{"any sessionStore", "dict<string, any> request"}, "dict<string, any>", "Loads the current user dictionary from the supplied session store."),
 			"isAuthenticated":   Fn([]string{"any sessionStore", "dict<string, any> request"}, "bool", "Returns true when the request has an authenticated user in the supplied session store."),
 			"login":             Fn([]string{"any sessionStore", "dict<string, any> response", "dict<string, any> user", "dict<string, any> options", "dict<string, any> request = {}"}, "dict<string, any>", "Saves a user dictionary under a new session id, deleting the request's pre-login session record."),
@@ -3824,8 +3905,8 @@ var stdlibCatalog = map[string]*lazyDoc[ModuleDoc]{
 			"requireRole":       Fn([]string{"any sessionStore", "string role"}, "callable", "Returns middleware that requires an authenticated user with the supplied role."),
 			"userHasPermission": Fn([]string{"dict<string, any> user", "string permission"}, "bool", "Returns true when a user dictionary contains a permission or permissions list entry."),
 			"userHasRole":       Fn([]string{"dict<string, any> user", "string role"}, "bool", "Returns true when a user dictionary contains a role or roles list entry."),
-			"verifyCsrf":        Fn([]string{"dict<string, any> request", "string secret", "string cookieName"}, "bool", "Verifies a CSRF cookie against a submitted header or form token."),
-			"withCsrf":          Fn([]string{"dict<string, any> response", "string secret", "dict<string, any> options"}, "dict<string, any>", "Writes a CSRF token cookie to a response."),
+			"verifyCsrf":        Fn([]string{"dict<string, any> request", "string secret", "string cookieName = \"geb_csrf\"", "string binding = \"\""}, "bool", "Verifies an unexpired CSRF cookie against a submitted header or form token and the binding it was issued for."),
+			"withCsrf":          Fn([]string{"dict<string, any> response", "string secret", "dict<string, any> options", "int ttl = 7200", "string binding = \"\""}, "dict<string, any>", "Writes a CSRF token cookie to a response; the cookie's Max-Age defaults to ttl."),
 		}, Classes: map[string]string{
 			"AuthGuard": "Callable middleware enforcing authentication, role, or permission.",
 		}}
@@ -3888,8 +3969,8 @@ var stdlibCatalog = map[string]*lazyDoc[ModuleDoc]{
 			"redirectSuccess":   Fn([]string{"any sessionStore", "dict<string, any> request", "string location", "string message", "dict<string, any> options"}, "dict<string, any>", "Creates a redirect response with a success flash message."),
 			"redirectWithFlash": Fn([]string{"any sessionStore", "dict<string, any> request", "string location", "string category", "string message", "dict<string, any> options"}, "dict<string, any>", "Creates a redirect response with a flash message saved to the session store."),
 			"validate":          Fn([]string{"dict<string, any> request", "dict<string, any> rules"}, "dict<string, any>", "Validates request form data and returns a result with valid, errors, and data keys."),
-			"verifyCsrf":        Fn([]string{"dict<string, any> request", "string secret", "string cookieName"}, "bool", "Returns true when a request passes web.auth CSRF verification."),
-			"withCsrf":          Fn([]string{"dict<string, any> response", "string secret", "dict<string, any> options"}, "dict<string, any>", "Adds a CSRF cookie to a response using web.auth."),
+			"verifyCsrf":        Fn([]string{"dict<string, any> request", "string secret", "string cookieName = \"geb_csrf\"", "string binding = \"\""}, "bool", "Returns true when a request passes web.auth CSRF verification."),
+			"withCsrf":          Fn([]string{"dict<string, any> response", "string secret", "dict<string, any> options", "int ttl = 7200", "string binding = \"\""}, "dict<string, any>", "Adds a CSRF cookie to a response using web.auth."),
 		}}
 	}),
 	"web.http": module(func() ModuleDoc {
@@ -3929,8 +4010,8 @@ var stdlibCatalog = map[string]*lazyDoc[ModuleDoc]{
 			"unauthorized":      Fn([]string{"any body"}, "dict<string, any>", "Creates a 401 Unauthorized response."),
 			"validate":          Fn([]string{"dict<string, any> request", "dict<string, any> rules"}, "dict<string, any>", "Validates a request JSON body against schema rules."),
 			"validateForm":      Fn([]string{"dict<string, any> request", "dict<string, any> rules"}, "dict<string, any>", "Validates a request form body against schema rules."),
-			"withCookie":        Fn([]string{"dict<string, any> response", "string name", "string value"}, "dict<string, any>", "Adds a simple Set-Cookie header to a response dictionary."),
-			"withCookieOptions": Fn([]string{"dict<string, any> response", "string name", "string value", "dict<string, any> options"}, "dict<string, any>", "Adds a Set-Cookie header using path, domain, maxAge, sameSite, secure, and httpOnly options."),
+			"withCookie":        Fn([]string{"dict<string, any> response", "string name", "string value"}, "dict<string, any>", "Adds a Set-Cookie header with SameSite=Lax; throws ValueError for an invalid cookie name or value."),
+			"withCookieOptions": Fn([]string{"dict<string, any> response", "string name", "string value", "dict<string, any> options"}, "dict<string, any>", "Adds a Set-Cookie header using path, domain, maxAge, sameSite (default Lax), secure, and httpOnly options."),
 			"withHeader":        Fn([]string{"dict<string, any> response", "string name", "string value"}, "dict<string, any>", "Adds or replaces a response header, matching names case-insensitively; Set-Cookie adds a cookie, replacing only an earlier cookie of the same name."),
 		}, Classes: map[string]string{
 			"Context":  "Per-request convenience object combining Request accessors with common response builders.",
@@ -4004,8 +4085,8 @@ var stdlibCatalog = map[string]*lazyDoc[ModuleDoc]{
 	"web.middleware": module(func() ModuleDoc {
 		return ModuleDoc{Functions: map[string]FunctionDoc{
 			"accessLog":       Fn([]string{"any logger"}, "callable", "Logs method, path, and status after a response is produced."),
-			"cors":            Fn([]string{"string origin", "string methods", "string headers"}, "callable", "Adds CORS response headers."),
-			"corsCredentials": Fn([]string{"string origin", "string methods", "string headers"}, "callable", "Adds CORS response headers and allows credentials."),
+			"cors":            Fn([]string{"string origin", "string methods", "string headers", "int maxAge = 0"}, "callable", "Adds CORS response headers and answers a preflight request with 204; maxAge > 0 adds Access-Control-Max-Age."),
+			"corsCredentials": Fn([]string{"string origin", "string methods", "string headers", "int maxAge = 0"}, "callable", "Like cors but allows credentials; throws ValueError for origin \"*\"."),
 			"headers":         Fn([]string{"dict<string, any> values"}, "callable", "Adds custom response headers."),
 			"requestId":       Fn([]string{}, "callable", "Adds or propagates an X-Request-ID response header."),
 			"requestIdHeader": Fn([]string{"string name"}, "callable", "Adds or propagates a response header for the supplied request ID header name."),
@@ -4049,10 +4130,10 @@ var stdlibCatalog = map[string]*lazyDoc[ModuleDoc]{
 			"memorySessionStore":   Fn([]string{"int ttl = 3600", "int maxSessions = 10000", "string cookieName = \"geb_sid\"", "int sweepIntervalSeconds = 60"}, "MemorySessionStore", "Creates a per-process memory session store with TTL sweeping and oldest-first eviction at maxSessions."),
 			"redisSessionStore":    Fn([]string{"any client", "string prefix", "int ttl", "string cookieName = \"geb_sid\""}, "RedisSessionStore", "Creates a Redis-backed session store."),
 			"regenerate":           Fn([]string{"any sessionStore", "dict<string, any> response", "dict<string, any> data", "dict<string, any> options", "dict<string, any> request = {}"}, "dict<string, any>", "Saves data under a new session id and deletes the previous record; use it whenever the signed-in identity changes."),
-			"session":              Fn([]string{"dict<string, any> request", "string secret"}, "dict<string, any>", "Reads a signed cookie-backed session dictionary from a request."),
+			"session":              Fn([]string{"dict<string, any> request", "string secret"}, "dict<string, any>", "Reads a signed cookie-backed session dictionary from a request; an expired or exp-less token reads as no session."),
 			"storeFromConfig":      Fn([]string{"dict<string, any> config"}, "SessionStore", "Builds a session store from {driver: file|memory|redis|database|cookie, ...options}; the redis driver's address connection takes tls and timeoutMs. Rejects unknown drivers and options."),
 			"withFlash":            Fn([]string{"any sessionStore", "dict<string, any> response", "dict<string, any> request", "string category", "string message", "dict<string, any> options"}, "dict<string, any>", "Appends a flash message to the current session and saves it."),
-			"withSession":          Fn([]string{"dict<string, any> response", "dict<string, any> data", "string secret", "dict<string, any> options"}, "dict<string, any>", "Writes a signed cookie-backed session dictionary to a response."),
+			"withSession":          Fn([]string{"dict<string, any> response", "dict<string, any> data", "string secret", "dict<string, any> options", "int ttl = 3600", "dict<string, any> request = {}"}, "dict<string, any>", "Writes a signed session cookie that expires after ttl seconds; HttpOnly, SameSite=Lax, and Secure on https requests by default."),
 		}, Classes: map[string]string{
 			"CookieSessionStore":   "Session store that keeps the whole session in an AES-256-GCM encrypted cookie.",
 			"DatabaseSessionStore": "Session store backed by a database table with id, data, and expiry columns.",
@@ -4489,6 +4570,55 @@ func nativeSignature(function string, params []string) argbinding.Signature {
 		}
 	}
 	return sig
+}
+
+var mcpClasses = map[string]string{
+	"Server":     "An MCP server: register tools with tool(fn, opts), answer messages with handle.",
+	"Context":    "Passed to a tool that declares a parameter of this type: progress, log, cancelled and the request meta.",
+	"Session":    "One client connection's handshake state and requests in flight, safe to share between tasks; for custom transports.",
+	"ToolResult": "A tool result with explicit content blocks; see mcp.result.",
+	"Client":     "An MCP client: tools, callTool, request, llmTools; version, serverInfo, capabilities and instructions describe the server.",
+	"McpError":   "A JSON-RPC error answer: code, message and data.",
+}
+
+var mcpClassMethods = map[string]map[string]FunctionDoc{
+	"Server": {
+		"tool":             Fn([]string{"callable fn", "dict<string, any> opts = {}"}, "Server", "Registers fn as a tool, its input schema derived from the typed parameters and doc comment; opts: name, title, description, annotations, icons, outputSchema."),
+		"handle":           Fn([]string{"dict<string, any> message", "?Session session = null", "?func(dict<string, any>): void emit = null"}, "?dict<string, any>", "Answers one JSON-RPC message; emit receives progress and log notifications. Returns null for a notification."),
+		"capabilities":     Fn([]string{}, "dict<string, any>", "The capabilities the server declares."),
+		"httpHandler":      Fn([]string{"dict<string, any> opts = {}"}, "func", "A Streamable HTTP handler (request dict in, response dict out) to mount on a route; opts: allowedHosts (default loopback only; \"*\" allows any), allowedOrigins, authenticate (func(string token, dict request): any, null or false rejects with 401), resourceMetadata (served at the /.well-known/oauth-protected-resource paths), sessionTtlMs (default 3600000), maxSessions (default 10000)."),
+		"serveHttp":        Fn([]string{"string addr", "dict<string, any> opts = {}"}, "void", "Serves Streamable HTTP on addr at opts.path (default \"/mcp\") until the process stops; opts.http goes to http.serve, the rest are the httpHandler options."),
+		"serveStdio":       Fn([]string{"dict<string, any> opts = {}"}, "void", "Serves over stdin and stdout until stdin closes; requests run concurrently, and the program's own stdout goes to stderr meanwhile."),
+		"resource":         Fn([]string{"string uri", "callable fn", "dict<string, any> opts = {}"}, "Server", "Registers a resource; fn returns text, bytes or a JSON value; opts: name, title, description, mimeType, annotations, icons."),
+		"resourceTemplate": Fn([]string{"string uriTemplate", "callable fn", "dict<string, any> opts = {}"}, "Server", "Registers resources matching a {name} / {+name} URI template; fn takes one string parameter per variable."),
+		"prompt":           Fn([]string{"callable fn", "dict<string, any> opts = {}"}, "Server", "Registers fn as a prompt; its string parameters are the arguments, and it returns one user message's text or a list of {role, content}."),
+	},
+	"Context": {
+		"progress":  Fn([]string{"decimal | float | int done", "?decimal | float | int total = null", "?string message = null"}, "void", "Reports progress when the client asked for it; done must grow with each call."),
+		"log":       Fn([]string{"string level", "any data", "?string logger = null"}, "void", "Sends a log message when the client asked for level or a less severe one."),
+		"cancelled": Fn([]string{}, "bool", "Whether the client cancelled this request."),
+	},
+	"Session": {
+		"cancel":        Fn([]string{"any id"}, "void", "Marks the request with id cancelled, if it is still running."),
+		"takeCancelled": Fn([]string{"any id"}, "bool", "Whether the request with id was cancelled, forgetting it; its response should not be sent."),
+		"legacyVersion": Fn([]string{}, "string", "The revision agreed by initialize, or an empty string before a legacy handshake."),
+		"initialized":   Fn([]string{}, "bool", "Whether a legacy client sent notifications/initialized."),
+	},
+	"ToolResult": {
+		"toDict": Fn([]string{}, "dict<string, any>", "The result as sent: content, structuredContent and isError."),
+	},
+	"Client": {
+		"tools":             Fn([]string{}, "list<dict<string, any>>", "Every tool the server offers."),
+		"callTool":          Fn([]string{"string name", "dict<string, any> arguments = {}", "dict<string, any> opts = {}"}, "dict<string, any>", "Calls a tool; opts: onProgress, onLog, logLevel. A failed call returns isError rather than throwing."),
+		"request":           Fn([]string{"string method", "dict<string, any> params = {}", "dict<string, any> opts = {}"}, "dict<string, any>", "Sends a request and returns its result; throws McpError on an error answer."),
+		"llmTools":          Fn([]string{}, "list<dict<string, any>>", "The server's tools as llm tool definitions whose handler calls the server."),
+		"resources":         Fn([]string{}, "list<dict<string, any>>", "Every fixed resource the server lists."),
+		"resourceTemplates": Fn([]string{}, "list<dict<string, any>>", "Every resource template the server lists."),
+		"readResource":      Fn([]string{"string uri", "dict<string, any> opts = {}"}, "list<dict<string, any>>", "The contents of the resource at uri: {uri, mimeType, text} or {uri, mimeType, blob}."),
+		"prompts":           Fn([]string{}, "list<dict<string, any>>", "Every prompt the server offers."),
+		"getPrompt":         Fn([]string{"string name", "dict<string, string> arguments = {}", "dict<string, any> opts = {}"}, "dict<string, any>", "The prompt filled in with arguments: {description, messages}."),
+		"close":             Fn([]string{}, "void", "Closes the transport."),
+	},
 }
 
 var conversationMethods = map[string]FunctionDoc{

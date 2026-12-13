@@ -88,15 +88,17 @@ class ValueLiteralWideningTest extends test.Test {
     }
 
     @test
-    func nonLiteralsAreNotWidened(): void {
+    func intVariablesWidenAndDecimalsReject(): void {
         let tw = donor.twice;
         int n = 3;
+        decimal d = 1.5;
         string caught = "";
         try {
-            tw(n);
+            tw(d);
         } catch (Error e) {
             caught = e.message;
         }
-        this.assertEquals("twice expects float for parameter 'x', got int", caught);
+        this.assertEquals(6.0f, tw(n));
+        this.assertEquals("twice expects float for parameter 'x', got decimal", caught);
     }
 }

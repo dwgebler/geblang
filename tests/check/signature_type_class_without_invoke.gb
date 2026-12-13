@@ -1,0 +1,11 @@
+/**
+ * @category Tests
+ * @summary geblang check MUST flag passing an instance of a class without __invoke as a signature type.
+ */
+class Plain {}
+
+func apply(int a, func(int): int f): int {
+    return f(a);
+}
+
+apply(1, Plain());

@@ -1,0 +1,620 @@
+module mcp.server;
+import json;
+import reflect;
+import llm.agent as agent;
+import mcp.protocol as p;
+from mcp.session import Context, Session;
+import http;
+import mcp.stdio as stdio;
+import mcp.streamable as streamable;
+import mcp.uritemplate as tpl;
+
+/** A custom tool result; see `mcp.result`. */
+export class ToolResult {
+    list<dict<string, any>> content;
+    any structured;
+    bool isError;
+
+    func ToolResult(list<dict<string, any>> content, any structured, bool isError) {
+        this.content = content;
+        this.structured = structured;
+        this.isError = isError;
+    }
+
+    func toDict(): dict<string, any> {
+        dict<string, any> out = {"content": this.content};
+        if (this.structured != null) {
+            out["structuredContent"] = this.structured;
+        }
+        if (this.isError) {
+            out["isError"] = true;
+        }
+        return out;
+    }
+}
+
+export class Server {
+    dict<string, any> info;
+    ?string instructions;
+    int ttlMs;
+    string cacheScope;
+    list<dict<string, any>> _tools;
+    dict<string, dict<string, any>> _toolsByName;
+    list<dict<string, any>> _resources;
+    dict<string, dict<string, any>> _resourcesByUri;
+    list<dict<string, any>> _templates;
+    list<dict<string, any>> _prompts;
+    dict<string, dict<string, any>> _promptsByName;
+
+    func Server(dict<string, any> opts) {
+        if (!((opts["name"] ?? null) instanceof string)) {
+            throw RuntimeError("mcp.server: options need a string name");
+        }
+        dict<string, any> info = {"name": opts["name"], "version": (opts["version"] ?? "0.0.0") as string};
+        if (opts.contains("title")) {
+            info["title"] = opts["title"];
+        }
+        this.info = info;
+        this.instructions = opts["instructions"] ?? null;
+        this.ttlMs = (opts["ttlMs"] ?? 300000) as int;
+        this.cacheScope = (opts["cacheScope"] ?? "public") as string;
+        this._tools = [];
+        this._toolsByName = {};
+        this._resources = [];
+        this._resourcesByUri = {};
+        this._templates = [];
+        this._prompts = [];
+        this._promptsByName = {};
+    }
+
+    /**
+     * Register `fn` as a tool. Its input schema comes from the typed parameters and doc
+     * comment; `opts` may set name, title, description, annotations and outputSchema.
+     */
+    func tool(callable fn, dict<string, any> opts = {}): Server {
+        string ctxParam = contextParam(fn);
+        let described = agent.describeFunction(fn, isContext, "mcp.tool");
+        string name = (opts["name"] ?? described["name"]) as string;
+        if (this._toolsByName.contains(name)) {
+            throw RuntimeError("mcp.tool: a tool named ${name} is already registered");
+        }
+        dict<string, any> definition = {"name": name, "inputSchema": described["parameters"]};
+        string description = (opts["description"] ?? described["description"]) as string;
+        if (!description.isEmpty()) {
+            definition["description"] = description;
+        }
+        copyKeys(opts, definition, ["title", "annotations", "icons"]);
+        let output = opts["outputSchema"] ?? outputSchema(fn);
+        if (output != null) {
+            definition["outputSchema"] = output;
+        }
+        this._tools.push(definition);
+        this._toolsByName[name] = {"definition": definition, "function": fn, "context": ctxParam};
+        return this;
+    }
+
+    /**
+     * Register a resource at `uri`. `fn` takes no arguments (or only an `mcp.Context`) and returns
+     * text, bytes or a JSON value; `opts` may set name, title, description and mimeType.
+     */
+    func resource(string uri, callable fn, dict<string, any> opts = {}): Server {
+        if (this._resourcesByUri.contains(uri)) {
+            throw RuntimeError("mcp.resource: a resource at ${uri} is already registered");
+        }
+        string ctxParam = contextParam(fn);
+        requireParams(fn, [], "mcp.resource ${uri}");
+        dict<string, any> definition = {"uri": uri, "name": (opts["name"] ?? uri) as string};
+        copyKeys(opts, definition, ["title"]);
+        describe(fn, opts, definition, "mcp.resource");
+        copyKeys(opts, definition, ["mimeType", "annotations", "icons"]);
+        this._resources.push(definition);
+        this._resourcesByUri[uri] = {"definition": definition, "function": fn, "context": ctxParam};
+        return this;
+    }
+
+    /**
+     * Register resources matching `uriTemplate`, such as `notes://{id}`. `fn` takes one string
+     * parameter per template variable, with the same names.
+     */
+    func resourceTemplate(string uriTemplate, callable fn, dict<string, any> opts = {}): Server {
+        let parsed = tpl.UriTemplate(uriTemplate);
+        string ctxParam = contextParam(fn);
+        requireParams(fn, parsed.names, "mcp.resourceTemplate ${uriTemplate}");
+        string name = (opts["name"] ?? reflect.functionName(fn) ?? uriTemplate) as string;
+        dict<string, any> definition = {"uriTemplate": uriTemplate, "name": name};
+        copyKeys(opts, definition, ["title"]);
+        describe(fn, opts, definition, "mcp.resourceTemplate");
+        copyKeys(opts, definition, ["mimeType", "annotations", "icons"]);
+        this._templates.push({"definition": definition, "template": parsed, "function": fn, "context": ctxParam});
+        return this;
+    }
+
+    /**
+     * Register `fn` as a prompt. Its string parameters become the prompt's arguments; it returns
+     * the text of one user message, or a list of `{role, content}` messages.
+     */
+    func prompt(callable fn, dict<string, any> opts = {}): Server {
+        let described = agent.describeFunction(fn, isContext, "mcp.prompt");
+        string name = (opts["name"] ?? described["name"]) as string;
+        if (this._promptsByName.contains(name)) {
+            throw RuntimeError("mcp.prompt: a prompt named ${name} is already registered");
+        }
+        let argSchema = described["parameters"] as dict<string, any>;
+        let required = argSchema["required"] as list<any>;
+        list<dict<string, any>> arguments = [];
+        for (argName, property in argSchema["properties"] as dict<string, any>) {
+            let kind = (property as dict<string, any>)["type"];
+            if (kind != "string" && kind != ["string", "null"]) {
+                throw RuntimeError("mcp.prompt: ${name} parameter ${argName} must be a string");
+            }
+            dict<string, any> argument = {"name": argName, "required": required.contains(argName)};
+            if ((property as dict<string, any>).contains("description")) {
+                argument["description"] = property["description"];
+            }
+            arguments.push(argument);
+        }
+        dict<string, any> definition = {"name": name, "arguments": arguments};
+        string description = (opts["description"] ?? described["description"]) as string;
+        if (!description.isEmpty()) {
+            definition["description"] = description;
+        }
+        copyKeys(opts, definition, ["title", "icons"]);
+        this._prompts.push(definition);
+        this._promptsByName[name] = {"definition": definition, "schema": argSchema, "function": fn, "context": contextParam(fn)};
+        return this;
+    }
+
+    /**
+     * Answer one JSON-RPC message. Returns the response, or null for a notification.
+     * `emit` receives the progress and log notifications sent while a request runs.
+     */
+    func handle(dict<string, any> message, ?Session session = null, ?func(dict<string, any>): void emit = null): ?dict<string, any> {
+        Session s = session ?? Session();
+        let method = message["method"] ?? null;
+        if (!message.contains("id")) {
+            if (method instanceof string) {
+                this._notify(method as string, (message["params"] ?? {}) as dict<string, any>, s);
+            }
+            return null;
+        }
+        let id = message["id"];
+        if (message["jsonrpc"] != "2.0" || !(method instanceof string)) {
+            return p.errorResponse(id, p.INVALID_REQUEST, "invalid JSON-RPC request");
+        }
+        let rawParams = message["params"] ?? {};
+        if (!(rawParams instanceof dict)) {
+            return p.errorResponse(id, p.INVALID_PARAMS, "params must be an object");
+        }
+        dict<string, any> params = rawParams as dict<string, any>;
+        try {
+            if (method == "initialize") {
+                return p.resultResponse(id, this._initialize(params, s));
+            }
+            bool modern = this._modern(params, s);
+            let result = this._dispatch(method as string, params, s, modern, id, emit);
+            if (modern) {
+                if (!result.contains("resultType")) {
+                    result["resultType"] = "complete";
+                }
+                result["_meta"] = {p.META_SERVER: this.info};
+            }
+            return p.resultResponse(id, result);
+        } catch (p.McpError e) {
+            return p.errorResponse(id, e.code, e.message, e.data);
+        } catch (Error e) {
+            return p.errorResponse(id, p.INTERNAL_ERROR, e.message);
+        }
+    }
+
+    /** Serve this server over stdin and stdout until stdin closes; see `mcp.stdio.serve` for `opts`. */
+    func serveStdio(dict<string, any> opts = {}): void {
+        stdio.serve(this.handle, opts);
+    }
+
+    /**
+     * A Streamable HTTP handler to mount on a route (and on the protected-resource metadata route when
+     * using auth); see `mcp.streamable.handler` for `opts`.
+     */
+    func httpHandler(dict<string, any> opts = {}): func(dict<string, any>): dict<string, any> {
+        return streamable.handler(this.handle, opts);
+    }
+
+    /**
+     * Serve Streamable HTTP on `addr` at `opts.path` (default "/mcp") until the process stops. `opts.http`
+     * is passed to `http.serve`; the other options are the `httpHandler` ones.
+     */
+    func serveHttp(string addr, dict<string, any> opts = {}): void {
+        string path = (opts["path"] ?? "/mcp") as string;
+        let mcpHandler = this.httpHandler(opts);
+        http.serve(addr, func(dict<string, any> request): dict<string, any> {
+            string requested = (request["path"] ?? "") as string;
+            if (requested == path || requested == streamable.WELL_KNOWN + path) {
+                return mcpHandler(request);
+            }
+            return {"status": 404, "body": ""};
+        }, (opts["http"] ?? {}) as dict<string, any>);
+    }
+
+    func capabilities(): dict<string, any> {
+        dict<string, any> caps = {"logging": {}};
+        if (this._tools.length() > 0) {
+            caps["tools"] = {};
+        }
+        if (this._resources.length() + this._templates.length() > 0) {
+            caps["resources"] = {};
+        }
+        if (this._prompts.length() > 0) {
+            caps["prompts"] = {};
+        }
+        return caps;
+    }
+
+    func _initialize(dict<string, any> params, Session s): dict<string, any> {
+        s._set("legacyVersion", p.LEGACY);
+        dict<string, any> result = {
+            "protocolVersion": p.LEGACY,
+            "capabilities": this.capabilities(),
+            "serverInfo": this.info,
+        };
+        if (this.instructions != null) {
+            result["instructions"] = this.instructions;
+        }
+        return result;
+    }
+
+    /** Whether the request uses the stateless revision; throws when it carries neither revision. */
+    func _modern(dict<string, any> params, Session s): bool {
+        let meta = params["_meta"] ?? {};
+        if (meta instanceof dict && (meta as dict<string, any>).contains(p.META_VERSION)) {
+            let m = meta as dict<string, any>;
+            let version = m[p.META_VERSION];
+            if (version != p.MODERN) {
+                throw p.McpError(p.UNSUPPORTED_VERSION, "Unsupported protocol version", {"supported": p.SUPPORTED, "requested": version});
+            }
+            if (!((m[p.META_CAPABILITIES] ?? null) instanceof dict)) {
+                throw p.McpError(p.INVALID_PARAMS, "missing ${p.META_CAPABILITIES} in _meta");
+            }
+            return true;
+        }
+        if (!s.legacyVersion().isEmpty()) {
+            return false;
+        }
+        throw p.McpError(p.INVALID_PARAMS, "missing ${p.META_VERSION} in _meta");
+    }
+
+    func _dispatch(string method, dict<string, any> params, Session s, bool modern, any id, ?func(dict<string, any>): void emit): dict<string, any> {
+        if (method == "server/discover" && modern) {
+            dict<string, any> result = {
+                "supportedVersions": p.SUPPORTED,
+                "capabilities": this.capabilities(),
+                "ttlMs": this.ttlMs,
+                "cacheScope": this.cacheScope,
+            };
+            if (this.instructions != null) {
+                result["instructions"] = this.instructions;
+            }
+            return result;
+        }
+        if (method == "ping" && !modern) {
+            return {};
+        }
+        if (method == "logging/setLevel" && !modern) {
+            int rank = p.logRank(params["level"] ?? null);
+            if (rank < 0) {
+                throw p.McpError(p.INVALID_PARAMS, "invalid log level");
+            }
+            s._set("logRank", rank);
+            return {};
+        }
+        if (method == "tools/list" && this._tools.length() > 0) {
+            noCursor(params);
+            return this._listed({"tools": this._tools}, modern);
+        }
+        if (method == "tools/call" && this._tools.length() > 0) {
+            return this._callTool(params, s, modern, id, emit);
+        }
+        bool hasResources = this._resources.length() + this._templates.length() > 0;
+        if (method == "resources/list" && hasResources) {
+            noCursor(params);
+            return this._listed({"resources": this._resources}, modern);
+        }
+        if (method == "resources/templates/list" && hasResources) {
+            noCursor(params);
+            return this._listed({"resourceTemplates": this._templates.map((any t) => t["definition"])}, modern);
+        }
+        if (method == "resources/read" && hasResources) {
+            return this._readResource(params, s, modern, id, emit);
+        }
+        if (method == "prompts/list" && this._prompts.length() > 0) {
+            noCursor(params);
+            return this._listed({"prompts": this._prompts}, modern);
+        }
+        if (method == "prompts/get" && this._prompts.length() > 0) {
+            return this._getPrompt(params, s, modern, id, emit);
+        }
+        throw p.McpError(p.METHOD_NOT_FOUND, "method not found: ${method}");
+    }
+
+    func _listed(dict<string, any> result, bool modern): dict<string, any> {
+        if (modern) {
+            result["ttlMs"] = this.ttlMs;
+            result["cacheScope"] = this.cacheScope;
+        }
+        return result;
+    }
+
+    func _logRankFor(dict<string, any> params, Session s, bool modern): int {
+        if (!modern) {
+            return s._currentLogRank();
+        }
+        let meta = (params["_meta"] ?? {}) as dict<string, any>;
+        if (!meta.contains(p.META_LOG_LEVEL)) {
+            return -1;
+        }
+        int rank = p.logRank(meta[p.META_LOG_LEVEL]);
+        if (rank < 0) {
+            throw p.McpError(p.INVALID_PARAMS, "invalid log level");
+        }
+        return rank;
+    }
+
+    func _callTool(dict<string, any> params, Session s, bool modern, any id, ?func(dict<string, any>): void emit): dict<string, any> {
+        let name = params["name"] ?? null;
+        if (!(name instanceof string) || !this._toolsByName.contains(name as string)) {
+            throw p.McpError(p.INVALID_PARAMS, "unknown tool ${name}");
+        }
+        let entry = this._toolsByName[name as string];
+        let definition = entry["definition"] as dict<string, any>;
+        let args = params["arguments"] ?? {};
+        if (!(args instanceof dict)) {
+            return failure("arguments for ${name} must be an object");
+        }
+        string problem = agent.validate(definition["inputSchema"] as dict<string, any>, args);
+        if (!problem.isEmpty()) {
+            return failure("invalid arguments for ${name}: ${problem}");
+        }
+        let ctx = this._context(params, s, modern, id, emit);
+        try {
+            return toolResult(invoke(entry, args as dict<string, any>, ctx), modern);
+        } catch (p.McpError e) {
+            throw e;
+        } catch (Error e) {
+            return failure(e.message);
+        } finally {
+            s._untrack(id);
+        }
+    }
+
+    func _readResource(dict<string, any> params, Session s, bool modern, any id, ?func(dict<string, any>): void emit): dict<string, any> {
+        let uri = params["uri"] ?? null;
+        if (!(uri instanceof string)) {
+            throw p.McpError(p.INVALID_PARAMS, "resources/read needs a string uri");
+        }
+        let ctx = this._context(params, s, modern, id, emit);
+        try {
+            if (this._resourcesByUri.contains(uri as string)) {
+                let entry = this._resourcesByUri[uri as string];
+                let value = invoke(entry, {}, ctx);
+                return this._listed({"contents": contents(uri as string, value, entry["definition"]["mimeType"] ?? null)}, modern);
+            }
+            for (entry in this._templates) {
+                let vars = (entry["template"] as tpl.UriTemplate).match(uri as string);
+                if (vars != null) {
+                    let value = invoke(entry, vars as dict<string, any>, ctx);
+                    return this._listed({"contents": contents(uri as string, value, entry["definition"]["mimeType"] ?? null)}, modern);
+                }
+            }
+        } finally {
+            s._untrack(id);
+        }
+        if (modern) {
+            throw p.McpError(p.INVALID_PARAMS, "resource not found: ${uri}");
+        }
+        throw p.McpError(p.LEGACY_RESOURCE_NOT_FOUND, "resource not found: ${uri}", {"uri": uri});
+    }
+
+    func _getPrompt(dict<string, any> params, Session s, bool modern, any id, ?func(dict<string, any>): void emit): dict<string, any> {
+        let name = params["name"] ?? null;
+        if (!(name instanceof string) || !this._promptsByName.contains(name as string)) {
+            throw p.McpError(p.INVALID_PARAMS, "unknown prompt ${name}");
+        }
+        let entry = this._promptsByName[name as string];
+        let args = params["arguments"] ?? {};
+        string problem = args instanceof dict ? agent.validate(entry["schema"] as dict<string, any>, args) : "arguments must be an object";
+        if (!problem.isEmpty()) {
+            throw p.McpError(p.INVALID_PARAMS, "invalid arguments for prompt ${name}: ${problem}");
+        }
+        let ctx = this._context(params, s, modern, id, emit);
+        try {
+            dict<string, any> result = {"messages": messages(invoke(entry, args as dict<string, any>, ctx))};
+            let definition = entry["definition"] as dict<string, any>;
+            if (definition.contains("description")) {
+                result["description"] = definition["description"];
+            }
+            return result;
+        } finally {
+            s._untrack(id);
+        }
+    }
+
+    func _context(dict<string, any> params, Session s, bool modern, any id, ?func(dict<string, any>): void emit): Context {
+        any probe = null;
+        if (s.cancelProbe != null) {
+            let check = s.cancelProbe as func(any): bool;
+            probe = func(): bool { return check(id); };
+        }
+        let ctx = Context((params["_meta"] ?? {}) as dict<string, any>, emit, this._logRankFor(params, s, modern), s.auth, probe);
+        s._track(id, ctx);
+        return ctx;
+    }
+
+    func _notify(string method, dict<string, any> params, Session s): void {
+        if (method == "notifications/initialized") {
+            s._set("initialized", true);
+        } else if (method == "notifications/cancelled") {
+            s.cancel(params["requestId"] ?? null);
+        }
+    }
+}
+
+func isContext(dict<string, any> param): bool {
+    return param["class"] == Context;
+}
+
+func contextParam(callable fn): string {
+    for (entry in reflect.parameters(fn)) {
+        if (isContext(entry as dict<string, any>)) {
+            return (entry as dict<string, any>)["name"] as string;
+        }
+    }
+    return "";
+}
+
+/** Throws unless `fn`'s parameters, other than an `mcp.Context`, are exactly `names`, each a string. */
+func requireParams(callable fn, list<string> names, string label): void {
+    list<string> seen = [];
+    for (entry in reflect.parameters(fn)) {
+        let param = entry as dict<string, any>;
+        if (isContext(param)) {
+            continue;
+        }
+        string name = param["name"] as string;
+        if (!names.contains(name)) {
+            throw RuntimeError("${label}: parameter ${name} is not a URI template variable");
+        }
+        if (param["type"] != "string") {
+            throw RuntimeError("${label}: parameter ${name} must be a string");
+        }
+        seen.push(name);
+    }
+    for (name in names) {
+        if (!seen.contains(name)) {
+            throw RuntimeError("${label}: no parameter for URI template variable ${name}");
+        }
+    }
+}
+
+/** Sets `description` from `opts`, or else from `fn`'s doc comment when it has one. */
+func describe(callable fn, dict<string, any> opts, dict<string, any> definition, string label): void {
+    any given = opts["description"] ?? (reflect.functionName(fn) == null ? "" : agent.describeFunction(fn, isContext, label)["description"]);
+    string description = given as string;
+    if (!description.isEmpty()) {
+        definition["description"] = description;
+    }
+}
+
+func copyKeys(dict<string, any> from, dict<string, any> to, list<string> keys): void {
+    for (key in keys) {
+        if (from.contains(key)) {
+            to[key] = from[key];
+        }
+    }
+}
+
+func noCursor(dict<string, any> params): void {
+    if (params.contains("cursor")) {
+        throw p.McpError(p.INVALID_PARAMS, "invalid cursor");
+    }
+}
+
+func invoke(dict<string, any> entry, dict<string, any> args, Context ctx): any {
+    callable fn = entry["function"] as callable;
+    dict<string, any> converted = {...agent.convertArguments(fn, args)};
+    string ctxParam = entry["context"] as string;
+    if (!ctxParam.isEmpty()) {
+        converted[ctxParam] = ctx;
+    }
+    return fn(...converted);
+}
+
+func contents(string uri, any value, any mimeType): list<dict<string, any>> {
+    dict<string, any> item = {"uri": uri};
+    if (value instanceof string) {
+        item["text"] = value;
+    } else if (value instanceof bytes) {
+        item["blob"] = (value as bytes).toBase64();
+        mimeType = mimeType ?? "application/octet-stream";
+    } else {
+        item["text"] = json.stringify(value);
+        mimeType = mimeType ?? "application/json";
+    }
+    if (mimeType != null) {
+        item["mimeType"] = mimeType;
+    }
+    return [item];
+}
+
+func messages(any value): list<dict<string, any>> {
+    if (value instanceof string) {
+        return [{"role": "user", "content": {"type": "text", "text": value}}];
+    }
+    list<dict<string, any>> out = [];
+    for (entry in value as list<any>) {
+        let message = entry as dict<string, any>;
+        let role = message["role"] ?? null;
+        if (role != "user" && role != "assistant") {
+            throw RuntimeError("mcp.prompt: a message role must be \"user\" or \"assistant\"");
+        }
+        let content = message["content"] ?? "";
+        out.push({"role": role, "content": content instanceof string ? {"type": "text", "text": content} : content});
+    }
+    return out;
+}
+
+func failure(string message): dict<string, any> {
+    return {"content": [{"type": "text", "text": message}], "isError": true};
+}
+
+func toolResult(any value, bool modern): dict<string, any> {
+    if (value instanceof ToolResult) {
+        return (value as ToolResult).toDict();
+    }
+    if (value == null) {
+        return {"content": []};
+    }
+    if (value instanceof string) {
+        return {"content": [{"type": "text", "text": value}]};
+    }
+    string text = json.stringify(value);
+    let structured = json.parse(text);
+    dict<string, any> out = {"content": [{"type": "text", "text": text}]};
+    if (modern || structured instanceof dict) {
+        out["structuredContent"] = structured;
+    }
+    return out;
+}
+
+/** The output schema of a tool returning a dict with string keys or a class, or null. */
+func outputSchema(callable fn): ?dict<string, any> {
+    string written = (reflect.returnType(fn) ?? "") as string;
+    try {
+        if (written.startsWith("dict<")) {
+            return agent.typeSchema(fn, written, "", false);
+        }
+        let cls = (reflect.returnClass(fn) as dict<string, any>)["class"];
+        if (cls != null && !written.startsWith("?") && !written.contains("<")) {
+            return classSchema(cls);
+        }
+    } catch (Error e) {
+        return null;
+    }
+    return null;
+}
+
+func classSchema(any cls): dict<string, any> {
+    dict<string, any> properties = {};
+    list<string> required = [];
+    for (entry in reflect.fields(cls)) {
+        let field = entry as dict<string, any>;
+        string name = field["name"] as string;
+        string written = field["type"] as string;
+        if (field["class"] != null) {
+            let nested = classSchema(field["class"]);
+            properties[name] = written.startsWith("?") ? {"anyOf": [nested, {"type": "null"}]} : nested;
+        } else {
+            properties[name] = agent.typeSchema(cls, written, "", false);
+        }
+        required.push(name);
+    }
+    return {"type": "object", "properties": properties, "required": required, "additionalProperties": false};
+}

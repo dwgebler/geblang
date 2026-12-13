@@ -1,0 +1,7 @@
+/**
+ * @category Tests
+ * @summary geblang check MUST type-check an inferred reduce accumulator.
+ */
+import io;
+
+io.println([1, 2].reduce((acc, n) => acc.length() + n, 0));

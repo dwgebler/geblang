@@ -10,6 +10,15 @@ export class Box<T> {
     func id<T>(T x): string {
         return typeof(x) as string;
     }
+
+    func listOf<T>(T seed, any x): string {
+        try {
+            list<T> xs = [x];
+            return "accepted";
+        } catch (TypeError e) {
+            return "rejected";
+        }
+    }
 }
 
 export class Pair<A> extends Box<A> {}

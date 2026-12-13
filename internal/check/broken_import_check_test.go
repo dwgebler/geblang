@@ -51,7 +51,7 @@ func TestNestedImportsDoNotCloseCycles(t *testing.T) {
 
 func TestBrokenImportReportsParseErrorsWithoutKnockOnErrors(t *testing.T) {
 	dir := t.TempDir()
-	writeModule(t, dir, "pb.gb", "module pb;\nexport class Base { int n = 1; }\nexport interface Shape { func area(): int; }\nexport func run(func(): void body): void { body(); }\nexport func ok(int x): int { return x; }\n")
+	writeModule(t, dir, "pb.gb", "module pb;\nexport class Base { int n = 1; }\nexport interface Shape { func area(): int; }\nexport func run(list(): void body): void { body(); }\nexport func ok(int x): int { return x; }\n")
 	main := "import io;\nimport pb;\nfrom pb import ok;\nclass K extends pb.Base implements pb.Shape { func area(): int { return 1; } }\npb.Base b = pb.Base();\npb.run(() => 1);\nio.println(b.n + ok(\"s\") + pb.missing());\nio.println(K() instanceof pb.Shape);\n"
 	path := filepath.Join(dir, "main.gb")
 	if err := os.WriteFile(path, []byte(main), 0o644); err != nil {

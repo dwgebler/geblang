@@ -468,6 +468,11 @@ ab
   call context: functions, closures, methods, static methods, constructors,
   native module functions and built-in methods.
 - Closures capture variables by reference.
+- `func(int x): bool` is a signature type, usable wherever a type goes
+  (parameters, returns, fields, `list<func(int): bool>`, `?func(int): int`).
+  Passed functions, arrows, bound methods and `__invoke` objects are checked
+  against it; an untyped arrow in such a slot takes its parameter types.
+  Group a callable union member: `(func(int): int) | string`.
 - Arrow functions take no defaults or variadics. Use `func(...)` literals for
   those.
 

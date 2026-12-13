@@ -78,12 +78,15 @@ class ConditionalLiteralTypingTest extends test.Test {
     }
 
     @test
-    func nonLiteralIntBranchIsStillRejected(): void {
+    func nonLiteralIntBranchWidensAndFloatBranchIsRejected(): void {
         let ledger = Ledger();
         any count = 3;
+        any ratio = 1.5f;
+        ledger.total = this.off ? 1.5 : count;
+        this.assertEquals("decimal", typeof(ledger.total) as string);
         this.assertThrows(
-            func(): void { ledger.total = this.off ? 1.5 : count; },
-            "cannot assign int to decimal field Ledger.total"
+            func(): void { ledger.total = this.off ? 1.5 : ratio; },
+            "cannot assign float to decimal field Ledger.total"
         );
     }
 }

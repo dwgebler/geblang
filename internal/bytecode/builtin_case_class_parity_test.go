@@ -72,7 +72,7 @@ callable instanceof: false true true false
 string instanceof: false true true false
 params: SetNullCallableIterableAnyString
 set param: TypeError takeSet expects Set for parameter 'v', got set<int>
-callable param: TypeError takeCallable expects Callable for parameter 'v', got func
+callable param: TypeError takeCallable expects Callable for parameter 'v', got func(): void
 iterable param: TypeError takeIterable expects Iterable for parameter 'v', got list<int>
 any param: TypeError takeAny expects Any for parameter 'v', got string
 string param: TypeError takeString expects String for parameter 'v', got string

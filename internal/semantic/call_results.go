@@ -148,13 +148,32 @@ func (a *Analyzer) methodResultType(call *ast.CallExpression, selector *ast.Sele
 
 // receiverFieldType is a field's declared type with a generic receiver's type arguments bound.
 func (a *Analyzer) receiverFieldType(recv typeInfo, fieldLower string) (*ast.TypeRef, bool) {
-	if len(recv.args) > 0 && a.boundFieldType != nil {
+	cls := a.classes[recv.name]
+	if (len(recv.args) > 0 || (a.recordCallResults && cls.parent != "")) && a.boundFieldType != nil {
 		ref, ok := a.boundFieldType(recv.name, fieldLower, a.methodReceiverArgs(recv))
 		if ok && a.nameableHere(a.typeInfoFromRef(ref)) {
 			return ref, true
 		}
 	}
-	return a.classFieldType(recv.name, fieldLower)
+	ref, ok := a.classFieldType(recv.name, fieldLower)
+	if ok && refNamesAny(ref, a.unboundClassParams(cls.typeParams, len(recv.args) > 0)) {
+		return nil, false
+	}
+	return ref, ok
+}
+
+// unboundClassParams is the class parameters a field type cannot name at this site: all of them for a parameterized receiver, else those out of scope.
+func (a *Analyzer) unboundClassParams(params []string, parameterized bool) []string {
+	if parameterized {
+		return params
+	}
+	var out []string
+	for _, p := range params {
+		if a.typeParamScope[p] == 0 {
+			out = append(out, p)
+		}
+	}
+	return out
 }
 
 // nameableHere reports whether every type t names resolves in this file, so later checks compare it against the right declaration.
@@ -246,7 +265,7 @@ func refNamesAny(ref *ast.TypeRef, names []string) bool {
 			return true
 		}
 	}
-	for _, arg := range ref.Arguments {
+	for _, arg := range ref.NestedTypes() {
 		if refNamesAny(arg, names) {
 			return true
 		}

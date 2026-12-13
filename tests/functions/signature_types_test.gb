@@ -1,0 +1,294 @@
+/**
+ * @title Typed callable type hints (1.51.0)
+ * @summary func(int a, string b): bool names a callable's parameter and return
+ * types. A function, closure, bound method, or __invoke instance fits when its
+ * declared parameters accept the listed types and its declared return fits.
+ * The check runs when the value is passed, assigned, stored, or returned, in
+ * the same module and across modules.
+ */
+import test;
+import math;
+import signature_types_donor as donor;
+
+class Animal {}
+
+class Dog extends Animal {}
+
+class Doubler {
+    func __invoke(int x): int {
+        return x * 2;
+    }
+}
+
+class ChildDoubler extends Doubler {}
+
+class Tripler extends donor.Doubler {}
+
+class Plain {}
+
+class DecimalCounter {
+    func __invoke(decimal d): int {
+        return typeof(d) == "decimal" ? 1 : 0;
+    }
+}
+
+func giveInt(): int {
+    return 3;
+}
+
+func widenedReturn(func(): decimal f): string {
+    decimal d = f();
+    return "${typeof(d)}";
+}
+
+func takesIntLists(func(list<int>): int f): int {
+    return f([1]);
+}
+
+class Counter {
+    int base = 10;
+
+    func add(int n): int {
+        return this.base + n;
+    }
+
+    func label(string s): string {
+        return s;
+    }
+}
+
+class Holder {
+    func(int): int op;
+
+    func Holder(func(int): int op) {
+        this.op = op;
+    }
+
+    func run(int n): int {
+        return (this.op)(n);
+    }
+}
+
+func apply(int a, func(int x): int f): int {
+    return f(a);
+}
+
+func takesString(string s): int {
+    return 2;
+}
+
+func twoArgs(int a, int b): int {
+    return a + b;
+}
+
+func withDefault(int a, int b = 10): int {
+    return a + b;
+}
+
+func returnsString(int a): string {
+    return "x";
+}
+
+func variadic(int ... xs): int {
+    return xs.length();
+}
+
+func untypedReturn(int a) {
+    return a;
+}
+
+func one(int a): int {
+    return a;
+}
+
+func useAnimal(func(Dog): Animal f): string {
+    return "ok";
+}
+
+func animalToDog(Animal a): Dog {
+    return Dog();
+}
+
+func ignoresResult(func(int): void f): string {
+    f(1);
+    return "ran";
+}
+
+func pick(bool doubled): func(int): int {
+    if (doubled) {
+        return (int n) => n * 2;
+    }
+    return (int n) => n * 3;
+}
+
+func badReturn(): func(int): int {
+    any f = (string s) => 1;
+    return f;
+}
+
+func mapAll<T, U>(list<T> xs, func(T): U f): list<U> {
+    list<U> out = [];
+    for (x in xs) {
+        out.push(f(x));
+    }
+    return out;
+}
+
+func twice(func(func(int): int): int g): int {
+    return g((int n) => n + 1);
+}
+
+class SignatureTypesTest extends test.Test {
+    @test
+    func fittingFunctionsAreAccepted(): void {
+        this.assertEquals(4, apply(3, (int n) => n + 1));
+        this.assertEquals(13, apply(3, withDefault));
+        this.assertEquals(1, apply(3, variadic));
+        this.assertEquals(3, apply(3, untypedReturn));
+        this.assertEquals("ok", useAnimal(animalToDog));
+        this.assertEquals("ran", ignoresResult(returnsString));
+    }
+
+    @test
+    func mismatchedFunctionsRaiseTypeError(): void {
+        any wrongParam = takesString;
+        any wrongArity = twoArgs;
+        any wrongReturn = returnsString;
+        this.assertThrowsOf(func(): void {
+            apply(3, wrongParam);
+        }, "TypeError", "apply expects func(int): int for parameter 'f'");
+        this.assertThrowsOf(func(): void {
+            apply(3, wrongArity);
+        }, "TypeError", "parameter 'f'");
+        this.assertThrowsOf(func(): void {
+            apply(3, wrongReturn);
+        }, "TypeError", "parameter 'f'");
+    }
+
+    @test
+    func invokeInstancesAreCheckedBySignature(): void {
+        any plain = Plain();
+        this.assertEquals(6, apply(3, Doubler()));
+        this.assertEquals(6, apply(3, ChildDoubler()));
+        this.assertThrowsOf(func(): void {
+            apply(3, plain);
+        }, "TypeError", "parameter 'f'");
+        this.assertTrue(Doubler() instanceof func(int): int);
+        this.assertFalse(Plain() instanceof func(int): int);
+    }
+
+    @test
+    func boundMethodsUseTheirDeclaredSignature(): void {
+        let c = Counter();
+        any label = c.label;
+        func(int): int bound = c.add;
+        this.assertEquals(15, bound(5));
+        this.assertTrue(c.add instanceof func(int): int);
+        this.assertFalse(c.label instanceof func(int): int);
+        this.assertThrowsOf(func(): void {
+            func(int): int wrong = label;
+        }, "TypeError", "cannot assign func(string): string to func(int): int");
+    }
+
+    @test
+    func variablesFieldsAndCollectionsAreChecked(): void {
+        any wrong = twoArgs;
+        func(int): int stored = one;
+        list<func(int): int> fns = [one];
+        dict<string, func(int): int> table = {"a": one};
+        let h = Holder(one);
+        ?func(int): int maybe = null;
+        this.assertEquals(4, h.run(4));
+        this.assertNull(maybe);
+        this.assertThrowsOf(func(): void {
+            stored = wrong;
+        }, "TypeError", "cannot assign func(int, int): int to func(int): int");
+        this.assertThrowsOf(func(): void {
+            list<func(int): int> bad = [wrong];
+        }, "TypeError", "list<func(int): int>");
+        this.assertThrowsOf(func(): void {
+            fns.push(wrong);
+        }, "TypeError", "cannot push func(int, int): int to list<func(int): int>");
+        this.assertThrowsOf(func(): void {
+            table["b"] = wrong;
+        }, "TypeError", "dict<string, func(int): int>");
+        this.assertThrowsOf(func(): void {
+            h.op = wrong;
+        }, "TypeError");
+        this.assertThrowsOf(func(): void {
+            Holder(wrong);
+        }, "TypeError");
+    }
+
+    @test
+    func returnsCastsAndInstanceofAreChecked(): void {
+        any wrong = twoArgs;
+        this.assertEquals(10, pick(true)(5));
+        this.assertThrowsOf(func(): void {
+            badReturn();
+        }, "TypeError");
+        this.assertEquals(9, (one as func(int): int)(9));
+        this.assertThrowsOf(func(): void {
+            let bad = wrong as func(int): int;
+        }, "TypeError", "cannot cast func(int, int): int to func(int): int");
+        this.assertTrue(one instanceof func(int): int);
+        this.assertFalse(twoArgs instanceof func(int): int);
+    }
+
+    @test
+    func genericAndNestedSignatures(): void {
+        this.assertEquals(["v1", "v2", "v3"], mapAll([1, 2, 3], (int x) => "v${x}"));
+        this.assertEquals(11, twice((func(int): int f) => f(10)));
+    }
+
+    @test
+    func crossModuleCallablesAreChecked(): void {
+        any shouter = donor.Shouter();
+        any pair = (int a, int b) => a;
+        this.assertEquals(4, apply(2, donor.Doubler()));
+        this.assertEquals(4, apply(2, Tripler()));
+        this.assertEquals(3, apply(2, donor.inc));
+        this.assertEquals(4, donor.apply(2, Tripler()));
+        this.assertEquals(4, donor.apply(-4, math.abs));
+        this.assertThrowsOf(func(): void {
+            apply(2, shouter);
+        }, "TypeError");
+        this.assertThrowsOf(func(): void {
+            donor.apply(2, shouter);
+        }, "TypeError");
+        this.assertThrowsOf(func(): void {
+            donor.apply(2, pair);
+        }, "TypeError");
+        this.assertTrue(donor.Doubler() instanceof func(int): int);
+        this.assertFalse(donor.Shouter() instanceof func(int): int);
+    }
+
+    @test
+    func intArgumentsWidenIntoDecimalAndFloatParameters(): void {
+        any either = func(float | decimal d): int { return 0; };
+        any decimals = func(list<decimal> ds): int { return 0; };
+
+        this.assertEquals(
+            1,
+            apply(2, func(decimal d): int { return typeof(d) == "decimal" ? 1 : 0; })
+        );
+        this.assertEquals(
+            1,
+            donor.apply(2, func(float f): int { return typeof(f) == "float" ? 1 : 0; })
+        );
+        this.assertEquals(1, apply(2, DecimalCounter()));
+        this.assertEquals("decimal", widenedReturn(() => 3));
+        any intResult = giveInt;
+        this.assertThrowsOf(func(): void {
+            widenedReturn(intResult);
+        }, "TypeError");
+        any byDecimal = func(decimal d): int { return 0; };
+        this.assertTrue(byDecimal instanceof func(int): int);
+        this.assertThrowsOf(func(): void {
+            apply(2, either);
+        }, "TypeError");
+        this.assertThrowsOf(func(): void {
+            takesIntLists(decimals);
+        }, "TypeError");
+    }
+}

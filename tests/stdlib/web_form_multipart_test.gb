@@ -5,7 +5,6 @@
  * finds a _csrf field in an upload form; files stay out of form().
  */
 import bytes;
-import crypt;
 import test;
 import web.auth as wauth;
 import web.http as whttp;
@@ -67,7 +66,7 @@ class WebFormMultipartTest extends test.Test {
 
     @test
     func verifyCsrfAcceptsTheMultipartField(): void {
-        let token = crypt.jwtSign({"csrf": "abc"}, "secret-value");
+        let token = wauth.csrfToken("secret-value");
 
         this.assertTrue(wauth.verifyCsrf(request(multipartBody(token), token), "secret-value"));
         this.assertFalse(wauth.verifyCsrf(request(multipartBody("forged"), token), "secret-value"));

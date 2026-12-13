@@ -688,7 +688,7 @@ func (vm *VM) setField(instruction Instruction, ip int) (int, error) {
 	if len(instruction.Operands) > 1 && instruction.Operands[1] == setFieldIntLiteral {
 		value = vm.literalFieldValue(instance, name, value)
 	}
-	if msg, ok := vm.fieldWriteMismatch(instance, name, value); !ok {
+	if msg, ok := vm.checkFieldWrite(instance, name, &value); !ok {
 		return vm.throwTyped(instruction, ip, "TypeError", msg)
 	}
 	if vm.fieldLookupValid && vm.fieldLookupClass == instance.Class && vm.fieldLookupName == name && vm.fieldLookupOnClass {
@@ -1547,6 +1547,9 @@ func (vm *VM) setStaticValue(instruction Instruction, ip int) (int, error) {
 				value = transformed
 			}
 			if declared := classInfo.StaticTypes[name]; declared != "" {
+				if widened, ok := vm.widenIntTo(value, declared); ok {
+					value = widened
+				}
 				spec := vm.typeSpec(declared)
 				if !vm.matchValueToTypeSpec(nil, value, spec) || !vm.bindCollection(value, spec, nil, nil) {
 					return vm.throwTyped(instruction, ip, "TypeError", vm.fieldMismatchMessage(value, declared, vm.moduleName, classInfo.Name, name))

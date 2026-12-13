@@ -1,0 +1,13 @@
+/**
+ * @category Tests
+ * @summary geblang check MUST flag an implementation whose signature return type does not fit the interface.
+ */
+interface Maker {
+    func make(): func(int): int;
+}
+
+class StringMaker implements Maker {
+    func make(): func(string): int {
+        return (string s) => 1;
+    }
+}

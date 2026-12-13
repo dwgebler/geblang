@@ -1,0 +1,230 @@
+module mcp.transports;
+import async;
+import crypt;
+import http;
+import io;
+import json;
+import proc;
+import re;
+import async.sync as sync;
+import mcp.protocol as p;
+from mcp.client import Transport;
+
+/** Runs a server as a child process and speaks newline-delimited JSON-RPC over its stdin and stdout. */
+export class StdioTransport implements Transport {
+    proc.Process process;
+    sync.Mutex _lock;
+    any _drain;
+
+    /**
+     * `opts` may set cwd and env, as `proc.spawn` takes them, and `onStderr`, a
+     * `func(string line): void` that receives the server's stderr (default: this program's stderr).
+     */
+    func StdioTransport(string command, list<string> args = [], dict<string, any> opts = {}) {
+        dict<string, any> spawnOpts = {};
+        for (key in ["cwd", "env"]) {
+            if (opts.contains(key)) {
+                spawnOpts[key] = opts[key];
+            }
+        }
+        this.process = proc.spawn(command, args, spawnOpts);
+        this._lock = sync.Mutex();
+        this._drain = drainStderr(this.process.stderr, opts["onStderr"] ?? null);
+    }
+
+    func send(dict<string, any> message, ?func(dict<string, any>): void onNotification): ?dict<string, any> {
+        this._lock.lock();
+        defer this._lock.unlock();
+        this.process.stdin.writeln(json.stringify(message));
+        this.process.stdin.flush();
+        if (!message.contains("id")) {
+            return null;
+        }
+        while (true) {
+            let line = this.process.stdout.readLine();
+            if (line == null) {
+                throw p.McpError(p.INTERNAL_ERROR, "mcp: the server process closed its output");
+            }
+            string text = (line as string).trim();
+            if (text.isEmpty()) {
+                continue;
+            }
+            let incoming = json.parse(text) as dict<string, any>;
+            if (incoming.contains("method") && incoming.contains("id")) {
+                this.process.stdin.writeln(json.stringify(p.errorResponse(incoming["id"], p.METHOD_NOT_FOUND, "client does not support ${incoming["method"]}")));
+                this.process.stdin.flush();
+            } else if (incoming.contains("method")) {
+                if (onNotification != null) {
+                    onNotification(incoming);
+                }
+            } else if (incoming["id"] == message["id"]) {
+                return incoming;
+            }
+        }
+        return null;
+    }
+
+    /** Close the server's stdin and wait for it to exit. */
+    func close(): void {
+        this.process.stdin.close();
+        if (this._drain != null) {
+            await this._drain;
+        }
+        this.process.wait();
+    }
+}
+
+/** Reads stderr until EOF so a server that logs heavily never blocks on a full pipe. */
+func drainStderr(any stderr, any onStderr): any {
+    if (stderr == null) {
+        return null;
+    }
+    return async.run(func(): void {
+        while (true) {
+            ?string line = null;
+            try {
+                line = io.readLine(stderr);
+            } catch (IOError e) {
+                return;
+            }
+            if (line == null) {
+                return;
+            }
+            try {
+                if (onStderr == null) {
+                    io.writeln(io.stderr(), line as string);
+                } else {
+                    (onStderr as func(string): void)(line as string);
+                }
+            } catch (Error e) {
+                continue;
+            }
+        }
+    });
+}
+
+/** Speaks Streamable HTTP to `url`, reading progress and log notifications from SSE responses as they arrive. */
+export class HttpTransport implements Transport {
+    string url;
+    dict<string, string> headers;
+    ?string _sessionId;
+    string _legacyVersion;
+
+    /** `opts` may set token (sent as a bearer token) and headers. */
+    func HttpTransport(string url, dict<string, any> opts = {}) {
+        this.url = url;
+        dict<string, string> base = {};
+        for (name, value in (opts["headers"] ?? {}) as dict<string, any>) {
+            base[name] = value as string;
+        }
+        if (opts.contains("token")) {
+            base["Authorization"] = "Bearer ${opts["token"]}";
+        }
+        this.headers = base;
+        this._sessionId = null;
+        this._legacyVersion = "";
+    }
+
+    func send(dict<string, any> message, ?func(dict<string, any>): void onNotification): ?dict<string, any> {
+        let stream = http.requestStream({"method": "POST", "url": this.url, "headers": this._headersFor(message), "body": json.stringify(message)});
+        try {
+            int status = stream.status() as int;
+            if (status == 202) {
+                return null;
+            }
+            if (status == 401 || status == 403) {
+                throw p.McpError(p.INVALID_REQUEST, "mcp: the server answered HTTP ${status}${status == 401 ? "; check the token" : ""}");
+            }
+            dict<string, any> responseHeaders = stream.headers() as dict<string, any>;
+            ?dict<string, any> response = null;
+            if ((header(responseHeaders, "Content-Type") ?? "").contains("text/event-stream")) {
+                let event = stream.nextEvent();
+                while (event != null) {
+                    let payload = json.parse((event as dict<string, any>)["data"] as string) as dict<string, any>;
+                    if (payload.contains("method")) {
+                        if (onNotification != null) {
+                            onNotification(payload);
+                        }
+                    } else {
+                        response = payload;
+                    }
+                    event = stream.nextEvent();
+                }
+            } else {
+                list<string> lines = [];
+                let line = stream.read();
+                while (line != null) {
+                    lines.push(line as string);
+                    line = stream.read();
+                }
+                string body = lines.join("\n").trim();
+                if (body.isEmpty()) {
+                    throw p.McpError(p.INTERNAL_ERROR, "mcp: the server answered HTTP ${status} with no body");
+                }
+                response = json.parse(body) as dict<string, any>;
+            }
+            if (message["method"] == "initialize" && response != null && response.contains("result")) {
+                this._sessionId = header(responseHeaders, "Mcp-Session-Id");
+                this._legacyVersion = (((response["result"] as dict<string, any>)["protocolVersion"]) ?? p.LEGACY) as string;
+            }
+            return response;
+        } finally {
+            stream.close();
+        }
+    }
+
+    /** End a legacy session. */
+    func close(): void {
+        if (this._sessionId != null) {
+            try {
+                http.requestWithOptions({"method": "DELETE", "url": this.url, "headers": {...this.headers, "Mcp-Session-Id": this._sessionId}});
+            } catch (Error e) {
+                return;
+            }
+        }
+    }
+
+    func _headersFor(dict<string, any> message): dict<string, string> {
+        dict<string, string> out = {...this.headers};
+        out["Content-Type"] = "application/json";
+        out["Accept"] = "application/json, text/event-stream";
+        if (this._sessionId != null) {
+            out["Mcp-Session-Id"] = this._sessionId as string;
+        }
+        let rawParams = message["params"] ?? {};
+        let params = rawParams instanceof dict ? rawParams as dict<string, any> : {};
+        let rawMeta = params["_meta"] ?? {};
+        let meta = rawMeta instanceof dict ? rawMeta as dict<string, any> : {};
+        if (meta.contains(p.META_VERSION)) {
+            out["MCP-Protocol-Version"] = meta[p.META_VERSION] as string;
+            if (message.contains("method")) {
+                out["Mcp-Method"] = message["method"] as string;
+            }
+            let target = message["method"] == "resources/read" ? params["uri"] ?? null : params["name"] ?? null;
+            if (["tools/call", "resources/read", "prompts/get"].contains(message["method"]) && target instanceof string) {
+                out["Mcp-Name"] = encodeName(target as string);
+            }
+        } else if (!this._legacyVersion.isEmpty()) {
+            out["MCP-Protocol-Version"] = this._legacyVersion;
+        }
+        return out;
+    }
+}
+
+/** A header-safe Mcp-Name: plain when printable ASCII, otherwise base64-wrapped. */
+func encodeName(string name): string {
+    if (re.test("^[\\x21-\\x7E]([\\x20-\\x7E]*[\\x21-\\x7E])?$", name)) {
+        return name;
+    }
+    return "=?base64?${crypt.base64Encode(name)}?=";
+}
+
+func header(dict<string, any> headers, string name): ?string {
+    string wanted = name.lower();
+    for (key, value in headers) {
+        if ((key as string).lower() == wanted) {
+            return value instanceof list ? ((value as list<any>).length() > 0 ? (value as list<any>)[0] as string : null) : value as string;
+        }
+    }
+    return null;
+}

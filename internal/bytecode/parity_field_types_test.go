@@ -27,13 +27,14 @@ any text = "x";
 any nothing = null;
 any mixed = [1, "a"];
 any whole = 2;
+any half = 0.5;
 let attempts = [
     func(): void { s.count = text; },
     func(): void { s.bump(text); },
     func(): void { s.note = nothing; },
     func(): void { s.count = nothing; },
     func(): void { s.ids = mixed; },
-    func(): void { s.rate = whole; },
+    func(): void { s.rate = half; },
     func(): void { s.count = "lit"; },
     func(): void { Box<int>(1).put("one"); },
     func(): void { reflect.setField(s, "count", "r"); },
@@ -57,7 +58,7 @@ io.println("${typeof(s.total)} ${typeof(s.rate)} ${s.count}");
 		"ok\n" +
 		"cannot assign null to int field Sub.count\n" +
 		"cannot assign list to list<int> field Sub.ids (element at index 1 is string)\n" +
-		"cannot assign int to float field Sub.rate\n" +
+		"cannot assign decimal to float field Sub.rate\n" +
 		"cannot assign string to int field Sub.count\n" +
 		"cannot assign string to T (int) field Box.value\n" +
 		"cannot assign string to int field Sub.count\n" +
@@ -144,7 +145,7 @@ let attempts = [
     func(): void { any f = 1.5; w.tag = f; },
     func(): void { any s = "x"; Counters.count = s; },
     func(): void { Shadow<string>().setItem("s"); },
-    func(): void { Pass<float>().setItem(1); },
+    func(): void { Pass<float>().setItem(1.5); },
     func(): void { json.parseAs("{\"qty\": 2.5}", Priced); },
 ];
 for (a in attempts) {
@@ -163,7 +164,7 @@ io.println("${typeof(p.amount)} ${typeof(p.rate)} ${typeof(p.qty)} ${typeof(p.we
 		"cannot assign decimal to int | string field Wallet.tag\n" +
 		"cannot assign string to int field Counters.count\n" +
 		"cannot assign string to T (int) field Shadow.item\n" +
-		"cannot assign int to T (float) field Pass.item\n" +
+		"cannot assign decimal to T (float) field Pass.item\n" +
 		"cannot assign decimal to int field Priced.qty\n" +
 		"decimal float int float\n"
 	if ev != want {
@@ -292,9 +293,12 @@ io.println("${typeof(Box.total)} ${Box.total}");
 decimal viaCoalesce = n ?? 7;
 io.println("${typeof(viaCoalesce)} ${typeof(ret(f, d1))} ${take(f ? d1 : 8)}");
 any count = 9;
-try { b.amount = f ? d1 : count; } catch (TypeError e) { io.println(e.message); }
+b.amount = f ? d1 : count;
+io.println("${typeof(b.amount)} ${b.amount}");
+any ratio = 1.5f;
+try { b.amount = f ? d1 : ratio; } catch (TypeError e) { io.println(e.message); }
 `)
-	want := "decimal\ndecimal 3.0\ndecimal 2.0\ndecimal 4.0\ndecimal 2.5\ndecimal 6.0\ndecimal decimal decimal\ncannot assign int to decimal field Box.amount\n"
+	want := "decimal\ndecimal 3.0\ndecimal 2.0\ndecimal 4.0\ndecimal 2.5\ndecimal 6.0\ndecimal decimal decimal\ndecimal 9.0\ncannot assign float to decimal field Box.amount\n"
 	if ev != want {
 		t.Fatalf("evaluator output:\n%s\nwant:\n%s", ev, want)
 	}

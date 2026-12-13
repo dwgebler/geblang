@@ -1,0 +1,29 @@
+import io;
+import mcp;
+
+/** Add two numbers. */
+func add(int a, int b): int {
+    io.println("noise on stdout");
+    return a + b;
+}
+
+/** Report progress. */
+func work(mcp.Context ctx): string {
+    ctx.progress(1, 2, "half");
+    return "done";
+}
+
+/** Print many long lines, which serveStdio sends to stderr. */
+func chatty(int lines): int {
+    string text = "x".repeat(1000);
+    for (i in 1..lines) {
+        io.println(text);
+    }
+    return lines;
+}
+
+func greeting(string name): string {
+    return "Hello, ${name}!";
+}
+
+mcp.server({"name": "child", "version": "2.0.0"}).tool(add).tool(work).tool(chatty).resource("greeting://world", func(): string { return greeting("world"); }).serveStdio();

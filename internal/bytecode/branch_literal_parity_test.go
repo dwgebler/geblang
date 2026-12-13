@@ -79,9 +79,9 @@ func TestParityIntLiteralBranchesWidenLikeBareLiterals(t *testing.T) {
 thisMatch: f 5
 inherited: f 8
 dyn: f 4
-dynLiteralBranch: TypeError A.f expects float for parameter 'x', got int
+dynLiteralBranch: f 3
 dynFalseBranch: f 4
-dynVarBranch: TypeError A.f expects float for parameter 'x', got int
+dynVarBranch: f 3
 dynMatch: d 4.0
 dynNamed: f 4
 ctor: 3
@@ -90,13 +90,13 @@ return: 9
 decl: 4
 defaults: 1 2
 fieldLit: 6
-fieldVar: TypeError cannot assign int to float field A.fld
+fieldVar: 3
 fieldNested: 7
 dynField: 5
 staticField: 6
 overloadRetry: float 4
 overloadInt: int 4
-overloadVar: RuntimeError no matching overload for O.pick
+overloadVar: float 3
 `
 	if ev != want {
 		t.Fatalf("evaluator output:\n%s\nwant:\n%s", ev, want)

@@ -291,6 +291,13 @@ func (l *Lowerer) lowerValueAs(target *types.Type, value ast.Expression) {
 	if l.lowerDictSlot(target, value) || l.lowerDictNullCoalesce(target, value) {
 		return
 	}
+	if l.widensIntValue(target, value) {
+		line, column := expressionPosition(value)
+		l.errAt(line, column, "converting an int value to float or decimal is not supported by --native",
+			"use 'geblang build' for the bundled VM binary, or convert explicitly with 'as float' or 'as decimal'")
+		l.w.WriteString("nil")
+		return
+	}
 	if nullableValuePtr(target) || (target != nil && target.Nullable && isNullLiteral(value)) {
 		l.lowerIntoNullable(target, value)
 		return
@@ -2031,4 +2038,31 @@ func (l *Lowerer) isResolvableMethodReceiver(sel *ast.SelectorExpression) bool {
 		}
 	}
 	return false
+}
+
+// widensIntValue reports a non-literal int flowing into a float or decimal slot, which the VM converts but --native cannot lower yet.
+func (l *Lowerer) widensIntValue(target *types.Type, value ast.Expression) bool {
+	if target == nil || (target.Kind != types.KindFloat && target.Kind != types.KindDecimal) || ast.HasIntegerLiteralBranch(value) {
+		return false
+	}
+	ty := l.inferExpressionType(value)
+	return ty != nil && ty.Kind == types.KindInt
+}
+
+func expressionPosition(e ast.Expression) (int, int) {
+	switch v := e.(type) {
+	case *ast.Identifier:
+		return v.Token.Line, v.Token.Column
+	case *ast.InfixExpression:
+		return v.Token.Line, v.Token.Column
+	case *ast.PrefixExpression:
+		return v.Token.Line, v.Token.Column
+	case *ast.CallExpression:
+		return expressionPosition(v.Callee)
+	case *ast.SelectorExpression:
+		return expressionPosition(v.Object)
+	case *ast.IndexExpression:
+		return expressionPosition(v.Left)
+	}
+	return 0, 0
 }

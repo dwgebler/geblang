@@ -2,7 +2,7 @@
  * @title Integer literals passed to another module's float/decimal parameters
  * @summary An int literal argument converts to an imported function's,
  * overload's or constructor's float or decimal parameter, as it does for a
- * local call; an int variable is still rejected.
+ * local call; an int variable widens the same way, other numerics are rejected.
  */
 import test;
 import literal_args_donor as donor;
@@ -27,9 +27,10 @@ class CrossModuleLiteralArgsTest extends test.Test {
     }
 
     @test
-    func nonLiteralIntIsStillRejected(): void {
-        # any: a statically typed int is already a geblang check error (tests/check/cross_module_arg_mismatch.gb).
+    func intVariableWidensAndFloatIsRejected(): void {
         any n = 3;
-        this.assertThrows(func(): void { donor.asText(n); }, "expects decimal");
+        any f = 1.5f;
+        this.assertEquals("3.00", donor.asText(n));
+        this.assertThrows(func(): void { donor.asText(f); }, "expects decimal");
     }
 }

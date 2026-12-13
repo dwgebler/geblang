@@ -126,6 +126,9 @@ Operations, introspection, and extension:
 - [LLM](23-llm.md): provider-agnostic client for chat completions, embeddings,
   image analysis, and image generation across OpenAI, Anthropic, and AWS
   Bedrock.
+- [MCP](41-mcp.md): Model Context Protocol servers (tools, resources and
+  prompts over stdio or Streamable HTTP) and clients, including MCP tools in
+  `llm` conversations.
 - [Vector Search and RAG](24-vectorstore-rag.md): in-memory and SQLite-backed
   vector stores with similarity search, plus retrieval-augmented-generation
   helpers (chunking, indexing, retrieval, prompt-context assembly).

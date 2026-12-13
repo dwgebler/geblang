@@ -43,7 +43,6 @@ func TestTypedVariableChecksElidedWhenProven(t *testing.T) {
 		"typedParam":     `func g(int x): int { int y = x; x = y + 1; return x; }`,
 		"primitiveQuery": `let s = "a"; let xs = [1]; int n = s.length() + xs.length(); bool b = xs.contains(1) && !s.isEmpty();`,
 		"queryLoop":      `let s = "hello"; let xs = [1, 2]; let d = {"a": 1}; int total = 0; for (int i = 0; i < 10; i++) { total = total + s.length() + xs.length() + (d.get("a") as int); }`,
-		"typeParameter":  `func h<T>(any x): int { T y = raw(x); return 0; } func raw(any v): any { return v; }`,
 	}
 	for name, src := range proven {
 		if got := typeAssertCount(t, src); got != 0 {
@@ -51,12 +50,14 @@ func TestTypedVariableChecksElidedWhenProven(t *testing.T) {
 		}
 	}
 	unproven := map[string]string{
-		"anyCall":     `func raw(any v): any { return v; } string s = raw(1);`,
-		"reassign":    `func raw(any v): any { return v; } string s = "a"; s = raw(1);`,
-		"loop":        `func raw(any v): any { return v; } for (string s in raw([1])) {}`,
-		"asyncCall":   `async func f(): int { return 1; } func g(): void { int n = f(); }`,
-		"classLength": `class C { func C() {} func length(): any { return "x"; } } let c = C(); int n = c.length();`,
-		"genericCall": `func id<T>(T v): T { return v; } int n = id(1);`,
+		"anyCall":       `func raw(any v): any { return v; } string s = raw(1);`,
+		"reassign":      `func raw(any v): any { return v; } string s = "a"; s = raw(1);`,
+		"loop":          `func raw(any v): any { return v; } for (string s in raw([1])) {}`,
+		"asyncCall":     `async func f(): int { return 1; } func g(): void { int n = f(); }`,
+		"classLength":   `class C { func C() {} func length(): any { return "x"; } } let c = C(); int n = c.length();`,
+		"genericCall":   `func id<T>(T v): T { return v; } int n = id(1);`,
+		"typeParamAny":  `func h<T>(any x): int { T y = raw(x); return 0; } func raw(any v): any { return v; }`,
+		"typeParamCopy": `func h<T>(T x): int { T y = x; return 0; }`,
 	}
 	for name, src := range unproven {
 		if got := typeAssertCount(t, src); got == 0 {

@@ -324,7 +324,7 @@ func (g *classGraph) portableRef(scope *moduleScope, ref *ast.TypeRef) bool {
 			return false
 		}
 	}
-	for _, arg := range ref.Arguments {
+	for _, arg := range ref.NestedTypes() {
 		if !g.portableRef(scope, arg) {
 			return false
 		}
@@ -678,7 +678,7 @@ func typeRefNamesAny(ref *ast.TypeRef, names []string) bool {
 			return true
 		}
 	}
-	for _, arg := range ref.Arguments {
+	for _, arg := range ref.NestedTypes() {
 		if typeRefNamesAny(arg, names) {
 			return true
 		}

@@ -1,0 +1,69 @@
+module mcp.uritemplate;
+import re;
+import url;
+
+/** An RFC 6570 template limited to `{name}` (one segment) and `{+name}` (may contain `/`). */
+export class UriTemplate {
+    string template;
+    list<string> names;
+    any _pattern;
+
+    func UriTemplate(string template) {
+        this.template = template;
+        this.names = [];
+        string pattern = "^";
+        int i = 0;
+        while (i < template.length()) {
+            int open = indexFrom(template, "{", i);
+            if (open < 0) {
+                pattern += escape(template.substring(i, template.length()));
+                break;
+            }
+            int close = indexFrom(template, "}", open);
+            if (close < 0) {
+                throw RuntimeError("mcp: URI template ${template} has an unclosed {");
+            }
+            pattern += escape(template.substring(i, open));
+            string expr = template.substring(open + 1, close);
+            bool reserved = expr.startsWith("+");
+            string name = reserved ? expr.substring(1, expr.length()) : expr;
+            if (!re.test("^[A-Za-z_][A-Za-z0-9_]*$", name)) {
+                throw RuntimeError("mcp: URI template ${template} has unsupported expression {${expr}}; use {name} or {+name}");
+            }
+            if (this.names.contains(name)) {
+                throw RuntimeError("mcp: URI template ${template} repeats {${name}}");
+            }
+            this.names.push(name);
+            pattern += reserved ? "(.+)" : "([^/?#]+)";
+            i = close + 1;
+        }
+        this._pattern = re.compile(pattern + "$");
+    }
+
+    /** The variables in `uri`, decoded, or null when it does not match. */
+    func match(string uri): ?dict<string, string> {
+        let found = this._pattern.match(uri);
+        if (found == null) {
+            return null;
+        }
+        let groups = found["groups"] as list<any>;
+        dict<string, string> out = {};
+        for (index, name in this.names.enumerate()) {
+            out[name] = url.decode((groups[index + 1] as string).replace("+", "%2B"));
+        }
+        return out;
+    }
+}
+
+func indexFrom(string text, string needle, int start): int {
+    int found = text.substring(start, text.length()).indexOf(needle);
+    return found < 0 ? -1 : found + start;
+}
+
+func escape(string literal): string {
+    string out = "";
+    for (ch in literal.chars()) {
+        out += "\\.+*?()|[]{}^$".contains(ch) ? "\\" + ch : ch;
+    }
+    return out;
+}

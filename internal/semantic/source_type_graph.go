@@ -175,7 +175,7 @@ func (g *SourceTypeGraph) declWithin(module, name string, seen map[string]bool) 
 
 // canonRef resolves a type written in module; a name in bindings is a type parameter of the declaration being walked.
 func (g *SourceTypeGraph) canonRef(module string, ref *ast.TypeRef, bindings map[string]*canonType) *canonType {
-	if ref == nil || ref.Operator != "" || ref.ListAlias {
+	if ref == nil || ref.Operator != "" || ref.ListAlias || ref.Signature {
 		return nil
 	}
 	if bound, isParam := bindings[ref.Name]; isParam {

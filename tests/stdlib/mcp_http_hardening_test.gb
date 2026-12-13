@@ -1,0 +1,189 @@
+/**
+ * @title mcp Streamable HTTP hardening
+ * @summary The handler called directly with request dicts: DNS-rebinding
+ * Host and Origin checks, authentication before DELETE, the JSON Content-Type
+ * requirement, session expiry and least-recently-used eviction, and cancel
+ * markers only for requests in flight.
+ */
+import test;
+import async;
+import json;
+import mcp;
+
+/** Add two numbers. */
+func add(int a, int b): int {
+    return a + b;
+}
+
+/** Report whether the request was cancelled. */
+func probe(mcp.Context ctx): bool {
+    return ctx.cancelled();
+}
+
+func meta(): dict<string, any> {
+    return {"io.modelcontextprotocol/protocolVersion": "2026-07-28", "io.modelcontextprotocol/clientCapabilities": {}};
+}
+
+func addCall(dict<string, string> extra = {}): dict<string, any> {
+    dict<string, string> hdrs = {
+        "Host": "127.0.0.1:8080",
+        "Content-Type": "application/json",
+        "MCP-Protocol-Version": "2026-07-28",
+        "Mcp-Method": "tools/call",
+        "Mcp-Name": "add",
+    };
+    for (name, value in extra) {
+        hdrs[name] = value;
+    }
+    let message = {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "add", "arguments": {"a": 2, "b": 3}, "_meta": meta()}};
+    return {"method": "POST", "path": "/mcp", "headers": hdrs, "body": json.stringify(message)};
+}
+
+func legacy(string method, dict<string, any> message, ?string sid = null): dict<string, any> {
+    dict<string, string> hdrs = {"Host": "localhost:8080", "Content-Type": "application/json"};
+    if (sid != null) {
+        hdrs["Mcp-Session-Id"] = sid;
+    }
+    return {"method": method, "path": "/mcp", "headers": hdrs, "body": json.stringify(message)};
+}
+
+func initialize(func(dict<string, any>): dict<string, any> h): string {
+    let opened = h(legacy("POST", {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-11-25", "capabilities": {}}}));
+    return (opened["headers"] as dict<string, any>)["Mcp-Session-Id"] as string;
+}
+
+func listTools(func(dict<string, any>): dict<string, any> h, string sid, int id): int {
+    return h(legacy("POST", {"jsonrpc": "2.0", "id": id, "method": "tools/list"}, sid))["status"] as int;
+}
+
+func server(): mcp.Server {
+    return mcp.server({"name": "hardened"}).tool(add).tool(probe);
+}
+
+class McpHttpHardeningTest extends test.Test {
+    @test
+    func rejectsARebindingHostByDefault(): void {
+        let h = server().httpHandler();
+
+        let rebound = h(addCall({"Host": "attacker.example:8080", "Origin": "http://attacker.example:8080"}));
+        let noOrigin = h(addCall({"Host": "attacker.example:8080"}));
+        let loopback = h(addCall({"Origin": "http://127.0.0.1:8080"}));
+        let ipv6 = h(addCall({"Host": "[::1]:8080", "Origin": "http://[::1]:3000"}));
+
+        this.assertEquals(403, rebound["status"]);
+        this.assertEquals(403, noOrigin["status"]);
+        this.assertEquals(200, loopback["status"]);
+        this.assertEquals(200, ipv6["status"]);
+    }
+
+    @test
+    func allowedHostsOpensNamedHostsOnly(): void {
+        let h = server().httpHandler({"allowedHosts": ["mcp.example.com"]});
+        let any = server().httpHandler({"allowedHosts": ["*"]});
+
+        let named = h(addCall({"Host": "mcp.example.com", "Origin": "https://mcp.example.com"}));
+        let other = h(addCall({"Host": "attacker.example"}));
+        let crossSite = h(addCall({"Host": "mcp.example.com", "Origin": "https://evil.example"}));
+        let localPage = h(addCall({"Host": "mcp.example.com", "Origin": "http://localhost:3000"}));
+        let wildcard = any(addCall({"Host": "anything.example"}));
+
+        this.assertEquals(200, named["status"]);
+        this.assertEquals(403, other["status"]);
+        this.assertEquals(403, crossSite["status"]);
+        this.assertEquals(403, localPage["status"]);
+        this.assertEquals(200, wildcard["status"]);
+    }
+
+    @test
+    func allowedOriginsAdmitListedPages(): void {
+        let h = server().httpHandler({"allowedOrigins": ["https://app.example"]});
+
+        let listed = h(addCall({"Origin": "https://app.example"}));
+        let unlisted = h(addCall({"Origin": "https://evil.example"}));
+
+        this.assertEquals(200, listed["status"]);
+        this.assertEquals(403, unlisted["status"]);
+    }
+
+    @test
+    func requiresAJsonContentType(): void {
+        let h = server().httpHandler();
+
+        let plain = h(addCall({"Content-Type": "text/plain"}));
+        let withCharset = h(addCall({"Content-Type": "Application/JSON; charset=utf-8"}));
+        let missing = addCall();
+        (missing["headers"] as dict<string, any>).remove("Content-Type");
+
+        this.assertEquals(415, plain["status"]);
+        this.assertEquals(200, withCharset["status"]);
+        this.assertEquals(415, h(missing)["status"]);
+    }
+
+    @test
+    func deleteNeedsAuthenticationAndAKnownSession(): void {
+        let h = server().httpHandler({"authenticate": func(string token, dict<string, any> request): any { return token == "ok" ? "user" : null; }});
+        let opened = legacy("POST", {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-11-25", "capabilities": {}}});
+        (opened["headers"] as dict<string, any>)["Authorization"] = "Bearer ok";
+        string sid = (h(opened)["headers"] as dict<string, any>)["Mcp-Session-Id"] as string;
+
+        let anonymous = h(legacy("DELETE", {}, sid));
+        let authed = legacy("DELETE", {}, sid);
+        (authed["headers"] as dict<string, any>)["Authorization"] = "Bearer ok";
+        let ended = h(authed);
+        let again = h(authed);
+        let get = h({"method": "GET", "path": "/mcp", "headers": {"Host": "localhost"}});
+
+        this.assertEquals(401, anonymous["status"]);
+        this.assertEquals(204, ended["status"]);
+        this.assertEquals(404, again["status"]);
+        this.assertEquals(405, get["status"]);
+        this.assertEquals("POST, DELETE", (get["headers"] as dict<string, any>)["Allow"]);
+    }
+
+    @test
+    func idleSessionsExpire(): void {
+        let h = server().httpHandler({"sessionTtlMs": 1000});
+        string sid = initialize(h);
+
+        int fresh = listTools(h, sid, 2);
+        await async.sleep(1500);
+        int stale = listTools(h, sid, 3);
+
+        this.assertEquals(200, fresh);
+        this.assertEquals(404, stale);
+    }
+
+    @test
+    func theCapEvictsTheLeastRecentlyUsedSession(): void {
+        let h = server().httpHandler({"maxSessions": 2});
+        string first = initialize(h);
+        string second = initialize(h);
+
+        listTools(h, first, 2);
+        string third = initialize(h);
+
+        this.assertEquals(200, listTools(h, first, 3));
+        this.assertEquals(404, listTools(h, second, 4));
+        this.assertEquals(200, listTools(h, third, 5));
+    }
+
+    @test
+    func aCancelForARequestNotRunningIsDropped(): void {
+        let h = server().httpHandler();
+        string sid = initialize(h);
+
+        let cancel = h(legacy("POST", {"jsonrpc": "2.0", "method": "notifications/cancelled", "params": {"requestId": 9}}, sid));
+        let later = h(legacy("POST", {"jsonrpc": "2.0", "id": 9, "method": "tools/call", "params": {"name": "probe", "arguments": {}}}, sid));
+
+        this.assertEquals(202, cancel["status"]);
+        this.assertEquals(200, later["status"]);
+        this.assertEquals("false", (json.parse(later["body"] as string) as dict<string, any>)["result"]["content"][0]["text"]);
+    }
+
+    @test
+    func rejectsInvalidSessionLimits(): void {
+        this.assertThrows(func(): void {
+            server().httpHandler({"maxSessions": 0});
+        });
+    }
+}

@@ -36,6 +36,18 @@ var stdlibExportAllowlist = map[string]string{
 	"redis.decodeReply":        "low-level RESP parser; exported for offline parser tests",
 	"messaging.sqs.signingKey": "internal SigV4 signing-key helper; exported for known-vector test",
 
+	// Schema helpers llm.agent shares with mcp.
+	"llm.agent.describeFunction": "internal tool-schema helper shared with mcp",
+	"llm.agent.typeSchema":       "internal tool-schema helper shared with mcp",
+	"llm.agent.validate":         "internal tool-schema helper shared with mcp",
+	"llm.agent.convertArguments": "internal tool-schema helper shared with mcp",
+
+	// JSON-RPC builders the mcp modules share.
+	"mcp.protocol.errorResponse":  "internal mcp wire helper",
+	"mcp.protocol.resultResponse": "internal mcp wire helper",
+	"mcp.protocol.notification":   "internal mcp wire helper",
+	"mcp.protocol.logRank":        "internal mcp wire helper",
+
 	// llm.shared holds request translation the llm provider modules share.
 	"llm.shared.unsupported":               "internal llm provider helper",
 	"llm.shared.effort":                    "internal llm provider helper",

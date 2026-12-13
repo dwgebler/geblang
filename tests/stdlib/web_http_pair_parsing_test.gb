@@ -54,6 +54,9 @@ class WebHttpPairParsingTest extends test.Test {
         this.assertEquals("sid", c.name());
         this.assertEquals("a=b==", c.value());
         let r = wh.Response(200, "").cookie("a", "x=1").cookie("b", "2").cookie("a", "y=2");
-        this.assertEquals(["b=2", "a=y=2"], r.headerValues("Set-Cookie"));
+        this.assertEquals(
+            ["b=2; SameSite=Lax", "a=y=2; SameSite=Lax"],
+            r.headerValues("Set-Cookie")
+        );
     }
 }

@@ -28,6 +28,7 @@ a, f = 5, yes ? 6 : 7;
 io.println("ternary ${f} ${typeof(f)}");
 attempt("any source", func(): void { [a, f] = anyOf([1, 2]); });
 attempt("any element", func(): void { a, f = 1, anyOf(2); });
+io.println("any widened ${f} ${typeof(f)}");
 func locals(): void {
     decimal d = 0.5;
     ?float n = null;
@@ -40,6 +41,7 @@ func locals(): void {
     {n, d} = {"d": 7, "n": -8};
     io.println("dict ${n} ${typeof(n)} ${d} ${typeof(d)}");
     attempt("dict any", func(): void { {d} = anyOf({"d": 9}); });
+    io.println("dict any widened ${d} ${typeof(d)}");
 }
 locals();
 class Gauge {
@@ -58,12 +60,14 @@ func TestDestructuringAssignmentWidensIntegerLiteralsParity(t *testing.T) {
 	want := `bare 1 2 float
 list 3 -4 float
 ternary 6 float
-any source: type error: cannot assign int to float
-any element: type error: cannot assign int to float
+any source: ok
+any element: ok
+any widened 2 float
 locals 1.0 decimal 2 float 3 int
 captured 4.0 decimal 5 float
 dict -8 float 7.0 decimal
-dict any: type error: cannot assign int to decimal
+dict any: ok
+dict any widened 9.0 decimal
 12
 `
 	if ev != want {

@@ -607,6 +607,8 @@ type FunctionInfo struct {
 	// False when every ParamTypes entry is "" or "any"; lets call
 	// entry skip the validation walk for dynamically-typed funcs.
 	requiresParamValidation bool
+	// paramWiden is the numeric type an int argument converts to per parameter; nil when none widens.
+	paramWiden []string
 	// constructorFlag is 1 for a compiled constructor, 2 otherwise, 0 when not yet prepared.
 	constructorFlag uint8
 	// simpleEntry is set at prepare time when call entry needs no type-parameter, generator, binding or slot-remap work.
@@ -2380,6 +2382,24 @@ func (c *Chunk) MethodParamNames(className, methodName string) ([]string, error)
 		}
 	}
 	return nil, fmt.Errorf("unknown class %s", className)
+}
+
+// OwnMethodInfos returns the overloads of a method className declares itself, without its parents'.
+func (c *Chunk) OwnMethodInfos(className, methodName string) []FunctionInfo {
+	for i := range c.Classes {
+		if !strings.EqualFold(c.Classes[i].Name, className) {
+			continue
+		}
+		indices := c.Classes[i].Methods[strings.ToLower(methodName)]
+		infos := make([]FunctionInfo, 0, len(indices))
+		for _, index := range indices {
+			if index >= 0 && int(index) < len(c.Functions) {
+				infos = append(infos, c.Functions[index])
+			}
+		}
+		return infos
+	}
+	return nil
 }
 
 // ConstructorParamNames returns the union of a class's own constructor overloads' parameter names (receiver slot dropped) for dict-spread key dropping; constructors are not inherited, so parents are not walked.

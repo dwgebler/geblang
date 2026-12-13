@@ -44,6 +44,7 @@ type Diagnostic struct {
 }
 
 type Analyzer struct {
+	strictNumerics  bool
 	typeParamValues typeParamValueState
 	diagnostics     []Diagnostic
 	// branchTypes types the branch values substituted into a call while its conditional arguments are checked.
@@ -108,6 +109,10 @@ type Analyzer struct {
 	// recording (the transpiler's type source). Nil in every normal
 	// path, so analysis behaviour and cost are unchanged.
 	exprTypes map[ast.Expression]ExprType
+	// recordCallResults also records expressions typed by local method returns and inherited generic fields.
+	recordCallResults bool
+	// arrowHints, when set, collects the parameter types untyped arrow arguments take from signature-typed parameters.
+	arrowHints map[*ast.FunctionLiteral][]*ast.TypeRef
 	// typeAliasLookup resolves exported type aliases of imported modules; nil leaves qualified names opaque.
 	typeAliasLookup typealias.Lookup
 	// topLevelConsts covers functions analyzed before a later top-level const declaration.
@@ -191,9 +196,13 @@ func (a *Analyzer) EnableMethodChecks() {
 
 type typeInfo struct {
 	functionDeclaration *ast.FunctionStatement
-	name                string
-	nullable            bool
-	known               bool
+	functionLiteral     *ast.FunctionLiteral
+	signature           *ast.TypeRef
+	// shownSignature names a function value by its one declared signature in messages.
+	shownSignature string
+	name           string
+	nullable       bool
+	known          bool
 	// declaredNullable tracks that the declared type was nullable, preserved through non-null narrowing.
 	declaredNullable bool
 	// args carries generic type arguments. For `list<int>`, args = [int].
@@ -245,6 +254,7 @@ type classInfo struct {
 	implementsArgs [][]*ast.TypeRef
 	parentArgs     []*ast.TypeRef
 	pos            token.Token
+	statics        map[string][]methodInfo
 }
 
 type interfaceInfo struct {
@@ -292,6 +302,7 @@ type methodInfo struct {
 	pos           token.Token
 	paramNames    []string
 	hasDefault    []bool
+	shape         runtime.CallableShape
 }
 
 // typeParam captures the name and optional constraint of a generic type
@@ -570,11 +581,20 @@ func (a *Analyzer) collectTypeDeclarations(stmts []ast.Statement) {
 				info.implementsArgs = append(info.implementsArgs, iface.Arguments)
 			}
 			for _, member := range stmt.Members {
-				if fn, ok := member.(*ast.FunctionStatement); ok && !fn.Static {
-					method := a.methodInfoFromFunction(fn)
-					key := strings.ToLower(method.name)
-					info.methods[key] = append(info.methods[key], method)
+				fn, ok := member.(*ast.FunctionStatement)
+				if !ok {
+					continue
 				}
+				method := a.methodInfoFromFunction(fn)
+				key := strings.ToLower(method.name)
+				if fn.Static {
+					if info.statics == nil {
+						info.statics = map[string][]methodInfo{}
+					}
+					info.statics[key] = append(info.statics[key], method)
+					continue
+				}
+				info.methods[key] = append(info.methods[key], method)
 			}
 			a.classes[info.name] = info
 		case *ast.InterfaceStatement:
@@ -1048,6 +1068,7 @@ func (a *Analyzer) analyzeStatement(stmt ast.Statement, fn *ast.FunctionStatemen
 			if param.Default != nil {
 				a.checkAssignableBranches(param.Type, param.Default, fmt.Sprintf("cannot use %%s default for %s parameter %s", param.Type.String(), param.Name.Value))
 				a.analyzeExpression(param.Default)
+				a.recordSlotHints(a.typeInfoFromRef(param.Type), param.Default)
 			}
 			/* Parameter names are scoped to one function body and
 			 * tend to use common labels like `args`, `path`, `io`
@@ -1213,6 +1234,7 @@ func (a *Analyzer) analyzeInterfaceDefaults(stmt *ast.InterfaceStatement) {
 			if param.Default != nil {
 				a.checkAssignableBranches(param.Type, param.Default, fmt.Sprintf("cannot use %%s default for %s parameter %s", param.Type.String(), param.Name.Value))
 				a.analyzeExpression(param.Default)
+				a.recordSlotHints(a.typeInfoFromRef(param.Type), param.Default)
 			}
 			a.declare(param.Name.Value, a.parameterBindingType(param))
 		}
@@ -1309,6 +1331,7 @@ func (a *Analyzer) analyzeFunctionLiteral(lit *ast.FunctionLiteral) {
 		if param.Default != nil {
 			a.checkAssignableBranches(param.Type, param.Default, fmt.Sprintf("cannot use %%s default for %s parameter %s", param.Type.String(), param.Name.Value))
 			a.analyzeExpression(param.Default)
+			a.recordSlotHints(a.typeInfoFromRef(param.Type), param.Default)
 		}
 		a.declare(param.Name.Value, a.parameterBindingType(param))
 	}
@@ -1406,6 +1429,9 @@ func (a *Analyzer) analyzeClassMembers(stmt *ast.ClassStatement) {
 	for _, member := range members {
 		if field, isField := member.(*ast.DeclarationStatement); isField {
 			a.analyzeExpression(field.Value)
+			if field.Type != nil {
+				a.recordSlotHints(a.typeInfoFromRef(field.Type), field.Value)
+			}
 			a.checkFieldInitialiser(stmt.Name.Value, field)
 			continue
 		}
@@ -1421,6 +1447,7 @@ func (a *Analyzer) analyzeClassMembers(stmt *ast.ClassStatement) {
 			if param.Default != nil {
 				a.checkAssignableBranches(param.Type, param.Default, fmt.Sprintf("cannot use %%s default for %s parameter %s", param.Type.String(), param.Name.Value))
 				a.analyzeExpression(param.Default)
+				a.recordSlotHints(a.typeInfoFromRef(param.Type), param.Default)
 			}
 			a.declare(param.Name.Value, a.parameterBindingType(param))
 		}
@@ -1447,7 +1474,7 @@ func refNamesTypeParam(ref *ast.TypeRef, scope map[string]int) bool {
 	if scope[ref.Name] > 0 {
 		return true
 	}
-	for _, arg := range ref.Arguments {
+	for _, arg := range ref.NestedTypes() {
 		if refNamesTypeParam(arg, scope) {
 			return true
 		}
@@ -1471,6 +1498,7 @@ func (a *Analyzer) analyzeEnumMembers(stmt *ast.EnumStatement) {
 			if param.Default != nil {
 				a.checkAssignableBranches(param.Type, param.Default, fmt.Sprintf("cannot use %%s default for %s parameter %s", param.Type.String(), param.Name.Value))
 				a.analyzeExpression(param.Default)
+				a.recordSlotHints(a.typeInfoFromRef(param.Type), param.Default)
 			}
 			a.declare(param.Name.Value, a.parameterBindingType(param))
 		}
@@ -1573,6 +1601,9 @@ func (a *Analyzer) analyzeDeclaration(stmt *ast.DeclarationStatement) {
 	a.declare(stmt.Name.Value, declared)
 	if stmt.Value != nil {
 		a.analyzeExpression(stmt.Value)
+		if stmt.Type != nil {
+			a.recordSlotHints(declared, stmt.Value)
+		}
 	}
 	if stmt.Type == nil || stmt.Value == nil {
 		return
@@ -1689,6 +1720,9 @@ func (a *Analyzer) checkTypeRefExists(ref *ast.TypeRef, context string) {
 	for _, arg := range ref.Arguments {
 		a.checkTypeRefExists(arg, context)
 	}
+	for _, part := range ref.SignatureTypes() {
+		a.checkTypeRefExists(part, context)
+	}
 	name := ref.Name
 	if name == "" || strings.Contains(name, ".") {
 		return
@@ -1764,7 +1798,7 @@ func (a *Analyzer) validateContainerLiteral(declared typeInfo, value ast.Express
 		}
 		elemType := declared.args[0]
 		for _, element := range elements {
-			a.checkValueAgainstType(elemType, element, fmt.Sprintf("cannot use %s as %s element of %s %s", a.expressionTypeName(element).display(), elemType.display(), declared.name, name))
+			a.checkElementAgainstType(elemType, element, fmt.Sprintf("cannot use %s as %s element of %s %s", a.expressionTypeName(element).display(), elemType.display(), declared.name, name))
 			a.validateContainerLiteral(elemType, element, name)
 		}
 	case "dict":
@@ -1778,8 +1812,12 @@ func (a *Analyzer) validateContainerLiteral(declared typeInfo, value ast.Express
 		keyType := declared.args[0]
 		valueType := declared.args[1]
 		for _, entry := range lit.Entries {
-			a.checkValueAgainstType(keyType, entry.Key, fmt.Sprintf("cannot use %s as %s key of dict %s", a.expressionTypeName(entry.Key).display(), keyType.display(), name))
-			a.checkValueAgainstType(valueType, entry.Value, fmt.Sprintf("cannot use %s as %s value of dict %s", a.expressionTypeName(entry.Value).display(), valueType.display(), name))
+			if entry.Spread {
+				a.checkElementAgainstType(declared, entry.Value, fmt.Sprintf("cannot spread %s into %s %s", a.expressionTypeName(entry.Value).display(), declared.display(), name))
+				continue
+			}
+			a.checkElementAgainstType(keyType, entry.Key, fmt.Sprintf("cannot use %s as %s key of dict %s", a.expressionTypeName(entry.Key).display(), keyType.display(), name))
+			a.checkElementAgainstType(valueType, entry.Value, fmt.Sprintf("cannot use %s as %s value of dict %s", a.expressionTypeName(entry.Value).display(), valueType.display(), name))
 			a.validateContainerLiteral(valueType, entry.Value, name)
 		}
 	}
@@ -2038,20 +2076,8 @@ func (a *Analyzer) checkCallAgainstSignatures(call *ast.CallExpression, tok toke
 		a.errorAt(tok, "no matching overload for %s: got (%s)", display, displayTypeInfos(args))
 		return
 	}
-	for _, sig := range sigs {
-		sig = expandVariadic(sig, len(args))
-		if a.methodOverloadPossible(args, sig) {
-			return
-		}
-		if typed, ok := intLiteralArgsTyped(args, literals, sig); ok && a.methodOverloadPossible(typed, sig) {
-			a.rejectOversizedFloatArgs(call, func(i int) string {
-				if i < len(sig.Params) && sig.Params[i] != nil {
-					return strings.ToLower(sig.Params[i].Name)
-				}
-				return ""
-			})
-			return
-		}
+	if a.methodCallFits(call, sigs, args, literals) {
+		return
 	}
 	param := ""
 	if len(sigs) == 1 {
@@ -2345,7 +2371,7 @@ func refMentionsTypeParam(ref *ast.TypeRef, generic map[string]bool) bool {
 	if generic[ref.Name] {
 		return true
 	}
-	for _, arg := range ref.Arguments {
+	for _, arg := range ref.NestedTypes() {
 		if refMentionsTypeParam(arg, generic) {
 			return true
 		}
@@ -2435,12 +2461,20 @@ func (a *Analyzer) validateArgAt(arg ast.CallArgument, target typeInfo, role, re
 	if arg.Spread {
 		return
 	}
-	a.checkValueAgainstType(target, arg.Value, fmt.Sprintf("cannot use %s as %s of %s", a.expressionTypeName(arg.Value).display(), role, receiver))
+	a.checkElementAgainstType(target, arg.Value, fmt.Sprintf("cannot use %s as %s of %s", a.expressionTypeName(arg.Value).display(), role, receiver))
 }
 
 // checkValueAgainstType reports an error if expr cannot be assigned to the
 // type described by target. Used by validateContainerLiteral and the
 // .push/.set/.add element-type check.
+// checkElementAgainstType checks a collection element write, where ints never widen to decimal or float.
+func (a *Analyzer) checkElementAgainstType(target typeInfo, expr ast.Expression, message string) {
+	saved := a.strictNumerics
+	a.strictNumerics = true
+	a.checkValueAgainstType(target, expr, message)
+	a.strictNumerics = saved
+}
+
 func (a *Analyzer) checkValueAgainstType(target typeInfo, expr ast.Expression, message string) {
 	if len(target.union) > 0 {
 		actual := a.expressionTypeName(expr)
@@ -2492,7 +2526,7 @@ func (a *Analyzer) checkExtendSource(elem typeInfo, source ast.Expression, recei
 			if _, spread := element.(*ast.SpreadExpression); spread {
 				continue
 			}
-			a.checkValueAgainstType(elem, element, fmt.Sprintf("cannot use %s as list<%s>.extend element of %s", a.expressionTypeName(element).display(), elem.display(), receiver))
+			a.checkElementAgainstType(elem, element, fmt.Sprintf("cannot use %s as list<%s>.extend element of %s", a.expressionTypeName(element).display(), elem.display(), receiver))
 		}
 		return
 	}
@@ -2504,7 +2538,11 @@ func (a *Analyzer) checkExtendSource(elem typeInfo, source ast.Expression, recei
 	if !srcElem.known || strings.EqualFold(srcElem.name, "any") {
 		return
 	}
-	if (srcElem.nullable && !elem.acceptsNull()) || (len(elem.union) > 0 && !a.unionAccepts(elem.union, srcElem)) || (len(elem.union) == 0 && !a.isAssignable(elem, srcElem)) {
+	saved := a.strictNumerics
+	a.strictNumerics = true
+	mismatch := (srcElem.nullable && !elem.acceptsNull()) || (len(elem.union) > 0 && !a.unionAccepts(elem.union, srcElem)) || (len(elem.union) == 0 && !a.isAssignable(elem, srcElem))
+	a.strictNumerics = saved
+	if mismatch {
 		a.errorAt(tokenOfExpression(source), "cannot use %s as list<%s>.extend element of %s", srcElem.display(), elem.display(), receiver)
 	}
 }
@@ -2553,6 +2591,7 @@ func (a *Analyzer) analyzeReturn(stmt *ast.ReturnStatement, fn *ast.FunctionStat
 		return
 	}
 	a.analyzeExpression(stmt.Value)
+	a.recordSlotHints(a.typeInfoFromRef(fn.ReturnType), stmt.Value)
 	a.validateCallExpression(stmt.Value, a.typeInfoFromRef(fn.ReturnType))
 	a.checkAssignableBranches(fn.ReturnType, stmt.Value, fmt.Sprintf("cannot return %%s from %s returning %s", fn.Name.Value, fn.ReturnType.String()))
 	a.checkCallResultInto(a.typeInfoFromRef(fn.ReturnType), stmt.Value, false, fmt.Sprintf("cannot return %%s from %s returning %s", fn.Name.Value, fn.ReturnType.String()))
@@ -3142,9 +3181,19 @@ func (a *Analyzer) bindCallTypeParams(overload methodInfo, classTypeParams []str
 			}
 		}
 	}
+	shared := maps.Clone(explicit)
+	for i, param := range overload.parameters {
+		if i < len(args) && param.signature == nil {
+			a.collectTypeBindings(param, a.viewAsAncestor(args[i], param), paramSet, shared, nil)
+		}
+	}
 	out := make([]typeInfo, len(overload.parameters))
 	for i, param := range overload.parameters {
 		out[i] = param
+		if param.signature != nil {
+			out[i].signature = a.substituteSignature(param.signature, shared, paramSet)
+			continue
+		}
 		if i >= len(args) {
 			continue
 		}
@@ -3219,10 +3268,12 @@ func (a *Analyzer) checkGenericCallInference(call *ast.CallExpression, name stri
 	}
 	paramSet := map[string]bool{}
 	bindings := map[string]typeInfo{}
+	explicit := map[string]bool{}
 	for i, tp := range generic.typeParams {
 		paramSet[strings.ToLower(tp.name)] = true
 		if i < len(call.TypeArguments) && call.TypeArguments[i] != nil {
 			bindings[strings.ToLower(tp.name)] = a.typeInfoFromRef(call.TypeArguments[i])
+			explicit[strings.ToLower(tp.name)] = true
 		}
 	}
 	for i, paramType := range generic.parameters {
@@ -3231,6 +3282,10 @@ func (a *Analyzer) checkGenericCallInference(call *ast.CallExpression, name stri
 		}
 		actual := args[i]
 		if !actual.known {
+			continue
+		}
+		// An explicitly bound bare T is a scalar slot, so an int argument widens into it.
+		if key := strings.ToLower(paramType.name); explicit[key] && len(paramType.args) == 0 && a.isAssignableType(bindings[key].name, actual.name) {
 			continue
 		}
 		a.inferTypeBinding(paramType, actual, paramSet, bindings, name, tokenOfExpression(call))
@@ -3263,6 +3318,14 @@ func (a *Analyzer) inferTypeBinding(paramType, actual typeInfo, paramSet map[str
 	})
 }
 
+// strictAssignableType is isAssignableType without int widening, for comparing two inferred bindings.
+func (a *Analyzer) strictAssignableType(target, actual string) bool {
+	strict := a.strictNumerics
+	a.strictNumerics = true
+	defer func() { a.strictNumerics = strict }()
+	return a.isAssignableType(target, actual)
+}
+
 func (a *Analyzer) collectTypeBindings(paramType, actual typeInfo, paramSet map[string]bool, bindings map[string]typeInfo, conflict func(param string, existing, actual typeInfo)) {
 	if !paramType.known || !actual.known || strings.EqualFold(actual.name, "any") {
 		return
@@ -3270,12 +3333,19 @@ func (a *Analyzer) collectTypeBindings(paramType, actual typeInfo, paramSet map[
 	key := strings.ToLower(paramType.name)
 	if paramSet[key] {
 		if existing, ok := bindings[key]; ok && existing.known {
-			if conflict != nil && !sameTypeInfo(existing, actual) && !a.isAssignableType(existing.name, actual.name) && !a.isAssignableType(actual.name, existing.name) {
+			if conflict != nil && !sameTypeInfo(existing, actual) && !a.strictAssignableType(existing.name, actual.name) && !a.strictAssignableType(actual.name, existing.name) {
 				conflict(paramType.name, existing, actual)
 			}
 			return
 		}
 		bindings[key] = actual
+		return
+	}
+	if paramType.signature != nil {
+		// A contradicting callback is reported once, by the argument check against the substituted signature.
+		if conflict == nil {
+			a.collectSignatureBindings(paramType.signature, actual, paramSet, bindings)
+		}
 		return
 	}
 	// Structural walk for generic containers: list<T>, dict<K,V>, Box<T>, etc.
@@ -3478,6 +3548,13 @@ func unionWidensLiteral(members []typeInfo, expr ast.Expression) bool {
 
 // unionAccepts reports whether arg fits some member of a union parameter; an unknown member may accept anything.
 func (a *Analyzer) unionAccepts(members []typeInfo, arg typeInfo) bool {
+	if arg.name == "int" && !a.strictNumerics {
+		saved := a.strictNumerics
+		a.strictNumerics = true
+		exact := a.unionAccepts(members, arg)
+		a.strictNumerics = saved
+		return exact || unionWidensInt(members)
+	}
 	for _, member := range members {
 		if len(member.intersection) > 0 {
 			if a.intersectionAccepts(member.intersection, arg, a.isAssignable) {
@@ -3499,6 +3576,23 @@ func (a *Analyzer) unionAccepts(members []typeInfo, arg typeInfo) bool {
 		}
 	}
 	return false
+}
+
+// unionWidensInt reports a union with exactly one numeric arm an int can widen to.
+func unionWidensInt(members []typeInfo) bool {
+	target := ""
+	for _, member := range members {
+		if len(member.intersection) > 0 || len(member.args) > 0 {
+			continue
+		}
+		if member.name == "decimal" || member.name == "float" {
+			if target != "" && target != member.name {
+				return false
+			}
+			target = member.name
+		}
+	}
+	return target != ""
 }
 
 func (a *Analyzer) callArgumentsCompatible(args, parameters []typeInfo, minArgs int) bool {
@@ -3811,6 +3905,8 @@ func (a *Analyzer) analyzeExpression(expr ast.Expression) {
 			}
 			a.analyzeExpression(arg.Value)
 		}
+		a.recordArrowHints(expr)
+		a.recordElementHints(expr)
 		a.checkTypedCollectionMethodCall(expr)
 		a.checkPrimitiveMethodCall(expr)
 		a.checkNativeCallArity(expr)
@@ -4121,6 +4217,7 @@ func (a *Analyzer) analyzeIncrement(operand ast.Expression, operator string, tok
 
 func (a *Analyzer) analyzeAssignment(expr *ast.AssignmentExpression) {
 	a.analyzeExpression(expr.Value)
+	a.recordAssignmentHints(expr)
 	if a.reportUnknownModuleMemberWrite(expr.Left) {
 		return
 	}
@@ -4549,6 +4646,35 @@ func (a *Analyzer) checkFieldValue(ref *ast.TypeRef, value ast.Expression, class
 	a.checkAssignableBranchesIn(ref, value, format, true)
 }
 
+// methodCallFits tries exact and literal fits before int widening, so literal range checks still apply.
+func (a *Analyzer) methodCallFits(call *ast.CallExpression, sigs []MethodSignature, args []typeInfo, literals []bool) bool {
+	saved := a.strictNumerics
+	a.strictNumerics = true
+	defer func() { a.strictNumerics = saved }()
+	for _, sig := range sigs {
+		sig = expandVariadic(sig, len(args))
+		if a.methodOverloadPossible(args, sig) {
+			return true
+		}
+		if typed, ok := intLiteralArgsTyped(args, literals, sig); ok && a.methodOverloadPossible(typed, sig) {
+			a.rejectOversizedFloatArgs(call, func(i int) string {
+				if i < len(sig.Params) && sig.Params[i] != nil {
+					return strings.ToLower(sig.Params[i].Name)
+				}
+				return ""
+			})
+			return true
+		}
+	}
+	a.strictNumerics = saved
+	for _, sig := range sigs {
+		if a.methodOverloadPossible(args, expandVariadic(sig, len(args))) {
+			return true
+		}
+	}
+	return false
+}
+
 // rejectOversizedFloatLiteral reports an integer literal typed as float that lies outside float range.
 func (a *Analyzer) rejectOversizedFloatLiteral(expr ast.Expression) {
 	switch e := expr.(type) {
@@ -4906,6 +5032,11 @@ func (a *Analyzer) expressionTypeName(expr ast.Expression) typeInfo {
 	case *ast.Identifier:
 		if value, ok := a.lookup(expr.Value); ok {
 			value.untypedLet, value.letType, value.tagged = false, nil, false
+			if decl := value.functionDeclaration; decl != nil {
+				if shapes, _ := a.valueShapes(value); len(shapes) == 1 {
+					value.shownSignature = shapes[0].TypeString()
+				}
+			}
 			return value
 		}
 		if runtime.IsBuiltinErrorClass(expr.Value) {
@@ -4973,7 +5104,7 @@ func (a *Analyzer) expressionTypeName(expr ast.Expression) typeInfo {
 	case *ast.InfixExpression:
 		return a.infixNumericResult(expr)
 	case *ast.FunctionLiteral:
-		return typeInfo{name: "func", known: true}
+		return typeInfo{name: "func", known: true, functionLiteral: expr, shownSignature: runtime.ShapeFromParameters(expr.Parameters, expr.ReturnType).TypeString()}
 	case *ast.PrefixExpression:
 		operand := a.expressionTypeName(expr.Right)
 		if !operand.known || operand.nullable {
@@ -5083,11 +5214,28 @@ func (a *Analyzer) primitiveMethodResult(selector *ast.SelectorExpression) typeI
 	if !recv.known || recv.nullable {
 		return typeInfo{}
 	}
+	if recv.name == "list" && len(recv.args) == 1 {
+		switch {
+		case listMethodsKeepingElement[selector.Name.Value]:
+			return recv
+		case selector.Name.Value == "partition" || selector.Name.Value == "chunk":
+			return typeInfo{name: "list", known: true, args: []typeInfo{recv}}
+		}
+	}
 	doc, ok := native.PrimitiveMethodDocs(recv.name)[selector.Name.Value]
 	if !ok {
 		return typeInfo{}
 	}
 	return concretePrimitiveType(strings.TrimSpace(doc.Result))
+}
+
+// listMethodsKeepingElement return a list of the receiver's element type; the catalog can only say list<any>.
+var listMethodsKeepingElement = map[string]bool{
+	"push": true, "prepend": true, "unshift": true, "pop": true, "shift": true, "remove": true,
+	"slice": true, "reverse": true, "reversed": true, "sort": true, "sorted": true, "filter": true,
+	"copy": true, "deepCopy": true, "toList": true, "insert": true, "removeAt": true, "unique": true,
+	"sortBy": true, "topK": true, "bottomK": true, "topBy": true, "difference": true, "differenceBy": true,
+	"intersection": true, "intersectionBy": true, "uniqueBy": true, "takeWhile": true, "dropWhile": true,
 }
 
 func concretePrimitiveType(name string) typeInfo {
@@ -5154,6 +5302,9 @@ func (a *Analyzer) infixNumericResult(expr *ast.InfixExpression) typeInfo {
 func (a *Analyzer) isAssignableType(target, actual string) bool {
 	if target == actual {
 		return true
+	}
+	if actual == "int" && (target == "decimal" || target == "float") {
+		return !a.strictNumerics
 	}
 	if a.canonicalNativeType(target) == a.canonicalNativeType(actual) {
 		return true
@@ -5236,6 +5387,25 @@ func (a *Analyzer) typeHasInvoke(name string) bool {
 	if isCallableTypeName(name) {
 		return true
 	}
+	if _, ok := a.interfaces[name]; ok {
+		resolved, found := a.interfaceHasMethod(name, "__invoke", map[string]bool{})
+		return found || !resolved
+	}
+	if _, ok := a.classes[name]; ok {
+		seen := map[string]bool{}
+		for current := name; current != "" && !seen[current]; {
+			seen[current] = true
+			class, ok := a.classes[current]
+			if !ok {
+				return a.typeHasInvoke(current)
+			}
+			if _, ok := class.methods["__invoke"]; ok {
+				return true
+			}
+			current = class.parent
+		}
+		return false
+	}
 	if !a.declaresTypeHere(name) {
 		if a.classSurface != nil {
 			if members, resolvable := a.classSurface(name); resolvable {
@@ -5245,7 +5415,7 @@ func (a *Analyzer) typeHasInvoke(name string) bool {
 		}
 		return true
 	}
-	return len(a.classMethods(name, "__invoke")) > 0
+	return false
 }
 
 func (a *Analyzer) classExtends(actual, target string) bool {
@@ -5388,6 +5558,13 @@ func (a *Analyzer) methodCompatible(expected, actual methodInfo) bool {
 	if expected.returnType.nullable != actual.returnType.nullable {
 		return false
 	}
+	// Returns never convert, so an int return does not satisfy a float or decimal one.
+	strict := a.strictNumerics
+	a.strictNumerics = true
+	defer func() { a.strictNumerics = strict }()
+	if expected.returnType.signature != nil {
+		return a.isAssignable(expected.returnType, actual.returnType)
+	}
 	return a.isAssignableType(expected.returnType.name, actual.returnType.name)
 }
 
@@ -5411,6 +5588,7 @@ func (a *Analyzer) methodInfoFromFunction(fn *ast.FunctionStatement) methodInfo 
 			constraint: a.typeInfoFromRef(generic.Constraint),
 		})
 	}
+	info.shape = declaredShape(fn.Parameters, fn.ReturnType, fn.Generics)
 	return info
 }
 
@@ -5429,6 +5607,7 @@ func (a *Analyzer) methodInfoFromSignature(sig *ast.FunctionSignature) methodInf
 			constraint: a.typeInfoFromRef(generic.Constraint),
 		})
 	}
+	info.shape = declaredShape(sig.Parameters, sig.ReturnType, sig.Generics)
 	return info
 }
 
@@ -5455,6 +5634,9 @@ func sameTypeInfo(left, right typeInfo) bool {
 	if left.name != right.name || left.nullable != right.nullable {
 		return false
 	}
+	if (left.signature == nil) != (right.signature == nil) || left.signature != nil && !strings.EqualFold(left.signature.String(), right.signature.String()) {
+		return false
+	}
 	if len(left.args) != len(right.args) {
 		return false
 	}
@@ -5478,6 +5660,9 @@ func sameTypeInfo(left, right typeInfo) bool {
 // bindings are still polymorphic), the check passes - argument checking only
 // applies when both sides explicitly carry args.
 func (a *Analyzer) isAssignable(target, actual typeInfo) bool {
+	if target.signature != nil {
+		return a.signatureAccepts(target.signature, actual)
+	}
 	if !a.isAssignableType(target.name, actual.name) {
 		return false
 	}
@@ -5530,6 +5715,9 @@ func (a *Analyzer) elementAssignable(target, actual typeInfo) bool {
 	if target.name == "any" || actual.name == "any" {
 		return true
 	}
+	if target.signature != nil {
+		return a.signatureAccepts(target.signature, actual)
+	}
 	if target.name == actual.name {
 		if len(target.args) == 0 || len(actual.args) == 0 {
 			return true
@@ -5548,6 +5736,9 @@ func (a *Analyzer) elementAssignable(target, actual typeInfo) bool {
 			}
 		}
 		return true
+	}
+	if actual.name == "int" && (target.name == "decimal" || target.name == "float") {
+		return false
 	}
 	if a.isAssignableType(target.name, actual.name) {
 		return true
@@ -5665,6 +5856,9 @@ func (a *Analyzer) typeInfoFromRef(ref *ast.TypeRef) typeInfo {
 		elem.ListAlias, elem.Nullable = false, false
 		return typeInfo{name: "list", nullable: ref.Nullable, known: true, args: []typeInfo{a.typeInfoFromRef(&elem)}}
 	}
+	if ref.Signature {
+		return typeInfo{name: "func", nullable: ref.Nullable, known: true, signature: a.expandSignatureAliases(ref)}
+	}
 	if alias, ok := a.aliases[strings.ToLower(ref.Name)]; ok {
 		return alias.orNull(ref.Nullable)
 	}
@@ -5716,23 +5910,39 @@ func (t typeInfo) acceptsNull() bool {
 	return false
 }
 
+func displayOperands(members []typeInfo, op string) string {
+	parts := make([]string, len(members))
+	for i, member := range members {
+		parts[i] = member.display()
+		if (op == "&" && len(member.union) > 0) || (i < len(members)-1 && member.absorbsFollowing()) {
+			parts[i] = "(" + parts[i] + ")"
+		}
+	}
+	return strings.Join(parts, " "+op+" ")
+}
+
+func (t typeInfo) absorbsFollowing() bool {
+	if members := append(t.intersection, t.union...); len(members) > 0 {
+		return members[len(members)-1].absorbsFollowing()
+	}
+	return t.signature != nil && t.signature.Return != nil
+}
+
 func (t typeInfo) display() string {
 	if len(t.intersection) > 0 {
-		parts := make([]string, len(t.intersection))
-		for i, member := range t.intersection {
-			parts[i] = member.display()
-		}
-		return strings.Join(parts, " & ")
+		return displayOperands(t.intersection, "&")
 	}
 	if len(t.union) > 0 {
-		parts := make([]string, 0, len(t.union))
-		for _, member := range t.union {
-			parts = append(parts, member.display())
-		}
-		return strings.Join(parts, " | ")
+		return displayOperands(t.union, "|")
 	}
 	if !t.known {
 		return "unknown"
+	}
+	if t.shownSignature != "" {
+		return t.shownSignature
+	}
+	if t.signature != nil {
+		return t.signature.NullableFormIf(t.nullable).String()
 	}
 	name := t.name
 	if len(t.args) > 0 {

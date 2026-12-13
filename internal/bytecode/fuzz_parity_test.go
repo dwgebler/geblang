@@ -227,6 +227,8 @@ func (g *fuzzGen) classBlock() (decls string, calls []string) {
 	// Generic box.
 	d.WriteString("class Box<T> {\n")
 	d.WriteString("  T item;\n")
+	d.WriteString("  func echo = (T x) => x;\n")
+	d.WriteString("  bool seeded = 5 instanceof T;\n")
 	d.WriteString("  func Box(T v) { this.item = v; }\n")
 	d.WriteString("  func get(): T { return this.item; }\n")
 	d.WriteString("  func put(T v): void { this.item = v; }\n")
@@ -298,6 +300,8 @@ func (g *fuzzGen) classBlock() (decls string, calls []string) {
 			"let gb = Box<int>("+g.intLit()+"); io.println(gb.get()); io.println(gb instanceof Box<int>); io.println(gb instanceof Box<string>);",
 			wrap("let gbad = Box<string>("+g.intLit()+");"),
 			wrap("let gm = Box<int>("+g.intLit()+"); gm.put("+g.stringLit()+");"),
+			"let gs = Box<string>("+g.stringLit()+"); io.println(\"${gs.seeded} ${Box<int>("+g.intLit()+").seeded}\");",
+			wrap("let ge = Box<int>("+g.intLit()+"); let echo = ge.echo; io.println(echo("+g.intLit()+")); echo("+g.stringLit()+");"),
 		)
 	}
 	if g.rng.Intn(2) == 0 {
@@ -485,6 +489,9 @@ func (g *fuzzGen) collectionsBlock() (decls string, calls []string) {
 		"io.println(dd.length());",
 		"io.println(dd.contains(\"x\"));",
 		"io.println(\"${dd}\");",
+		"dict<string, int> tsd = {...dd, \"z\": "+c+"};",
+		"list<dict<string, int>> tsl = [{...tsd}, {...dd}];",
+		"io.println(\"${tsd} ${tsl}\");",
 		"io.println(xs.reduce(initial: "+c+", combine: (int acc, int n) => acc - n));",
 		"any nxs = xs;",
 		"io.println(\"${nxs.sortBy(descending: true, key: (int n) => n % 3)}\");",
@@ -513,6 +520,14 @@ func (g *fuzzGen) arrowBlock() (decls string, calls []string) {
 		"io.println(aCurry(" + a + ")(" + b + "));",
 		"io.println(await aLater(" + k + "));",
 		"io.println(\"${axs.map((x) => x + aBase)}\");",
+		"let aSay = (int n) => io.println(n); aSay(" + a + "); aSay(" + b + "); io.println(aSay(" + k + "));",
+		"let aPut = (string s) => io.print(s); for (x in axs) { aPut(\"${x};\"); } io.println(aPut(\"\\n\"));",
+		"func(int n): int aSlot = (n) => n - " + k + "; io.println(aSlot(" + a + ")); aSlot = (n) => n * 2; io.println(aSlot(" + b + "));",
+		"list<func(int n): int> aFs = [(n) => n + " + k + "]; aFs.push((n) => n * " + a + "); aFs[0] = (n) => n - " + b + "; io.println(\"${aFs.map((f) => f(" + c + "))}\");",
+		"dict<string, func(int n): string> aD = {}; aD[\"x\"] = (n) => \"${n}\"; aD.set(\"y\", (n) => \"<${n}>\"); io.println(aD[\"y\"](" + k + ") + aD[\"x\"](" + a + "));",
+		"func(int n): int aStrict = (n) => n; try { any bad = \"s\"; aStrict(bad); } catch (TypeError e) { io.println(e.message); }",
+		"list<dict<string, any>> aRows = [{\"v\": " + a + "}, {\"v\": \"s\"}]; io.println(\"${aRows.map((r) => r[\"v\"])}\");",
+		"list<?int | string> aMix = [" + b + ", null, \"t\"]; io.println(\"${aMix.map((m) => m ?? " + k + ")}\");",
 	}
 	g.rng.Shuffle(len(forms), func(i, j int) { forms[i], forms[j] = forms[j], forms[i] })
 	calls = append([]string{
@@ -795,6 +810,11 @@ func (g *fuzzGen) unionForwardBlock() (decls string, calls []string) {
 	d.WriteString("func uWiden(string|int v): string { return uWide(v); }\n")
 	d.WriteString("func uInt(int v): int { return v + 1; }\n")
 	d.WriteString("func uNarrow(string|int v): int { return uInt(v); }\n")
+	d.WriteString("interface UA { func a(): int; }\ninterface UB { func b(): int; }\n")
+	d.WriteString("class UOnlyA implements UA { func a(): int { return 1; } }\n")
+	d.WriteString("class UBoth implements UA, UB { func a(): int { return 1; } func b(): int { return 2; } }\n")
+	d.WriteString("func uMix(UA & UB | int v): string { return \"mix\"; }\n")
+	d.WriteString("func uGroup(UA & (UB | int) v): string { return \"group\"; }\n")
 	value := func() string {
 		if g.rng.Intn(2) == 0 {
 			return g.intLit()
@@ -807,11 +827,73 @@ func (g *fuzzGen) unionForwardBlock() (decls string, calls []string) {
 		"try { io.println(uNarrow("+value()+")); } catch (Error e) { io.println(e.message); }",
 		"io.println((UBox("+g.intLit()+") + "+g.intLit()+").n);",
 		"io.println((UBox("+g.intLit()+") + UBox("+g.intLit()+")).n);",
+		"any uv = "+g.intLit()+"; any ua = UOnlyA(); io.println(uMix(uv)); io.println(uMix(UBoth())); io.println(ua instanceof UA & UB | int); try { io.println(uMix(ua)); } catch (TypeError e) { io.println(e.message); } io.println(uGroup(UBoth())); try { io.println(uGroup(ua)); } catch (TypeError e) { io.println(e.message); }",
 	)
 	return d.String(), calls
 }
 
 // explicitTypeArgsBlock calls generics with explicit type arguments on every arity, as operator operands and as type-parameter values, and checks no binding leaks into an inferring call (all 1.46.0).
+// typedCallableBlock passes fitting and misfitting callables of every kind to signature-typed slots; accept/reject and messages must agree.
+func (g *fuzzGen) typedCallableBlock() (decls string, calls []string) {
+	var d strings.Builder
+	d.WriteString("func tcApply(int n, func(int x): int f): int { return f(n); }\n")
+	d.WriteString("func tcMaybe(?func(int): string f): string { return f == null ? \"none\" : f(1); }\n")
+	d.WriteString("func tcMap<T, U>(list<T> xs, func(T x): U f): list<U> { list<U> out = []; for (T x in xs) { out.push(f(x)); } return out; }\n")
+	d.WriteString("func tcVoid(func(int): void f): string { f(1); return \"ran\"; }\n")
+	d.WriteString("func tcMake(int k): func(int x): int { return (x) => x * k; }\n")
+	d.WriteString("func tcDouble(int n): int { return n * 2; }\n")
+	d.WriteString("func tcStr(string s): int { return s.length(); }\n")
+	d.WriteString("func tcPad(int n, string sep = \",\"): int { return n + sep.length(); }\n")
+	d.WriteString("class TcAdder { int k; func TcAdder(int k) { this.k = k; } func add(int n): int { return n + this.k; } func __invoke(int n): int { return n - this.k; } }\n")
+	d.WriteString("class TcSub extends TcAdder { func TcSub() { parent(1); } }\n")
+	d.WriteString("class TcHolder { func(int x): int op = (x) => x + 1; list<func(int): int> ops = []; }\n")
+	d.WriteString("func tcWrap(func(): int fn): func(): int { return fn; }\n")
+	d.WriteString("class TcDecorated { @tcWrap func f(): int { return 4; } @tcWrap static func s(): int { return 5; } }\n")
+	d.WriteString("func tcGen<T>(T x): string { return \"g\"; }\n")
+	d.WriteString("func tcEarly(func(TcPet): string f): string { return f(TcCat()); }\n")
+	d.WriteString("class TcPet {}\nclass TcCat extends TcPet {}\nclass TcRock {}\n")
+	d.WriteString("func tcOnPet(TcPet p): string { return \"pet\"; }\nfunc tcOnCat(TcCat c): string { return \"cat\"; }\nfunc tcOnRock(TcRock r): string { return \"rock\"; }\n")
+	d.WriteString("func tcCats(list<func(TcCat): string> l): int { return l.length(); }\n")
+	try := func(body string) string {
+		return "try { " + body + " } catch (TypeError e) { io.println(e.message); }"
+	}
+	a, b, k := g.intLit(), g.intLit(), g.intLit()
+	forms := []string{
+		"io.println(tcApply(" + a + ", tcDouble));",
+		"io.println(tcApply(" + a + ", (x) => x + " + k + "));",
+		"io.println(tcApply(" + a + ", func(int x): int { return x - " + b + "; }));",
+		"io.println(tcApply(" + a + ", tcPad));",
+		"io.println(tcApply(" + a + ", TcAdder(" + k + ")));",
+		"io.println(tcApply(" + a + ", TcAdder(" + k + ").add));",
+		"io.println(tcApply(" + a + ", TcSub()));",
+		"io.println(tcApply(" + a + ", tcMake(" + k + ")));",
+		"io.println(tcMaybe(null)); io.println(tcMaybe((n) => \"v${n}\"));",
+		"io.println(\"${tcMap([" + a + ", " + b + "], (x) => x * 2)}\"); io.println(\"${tcMap([\"ab\"], tcStr)}\");",
+		"io.println(tcVoid(tcDouble)); io.println(tcVoid((x) => io.println(x)));",
+		try("any bad = tcStr; io.println(tcApply(" + a + ", bad));"),
+		"io.println(TcDecorated().f() + TcDecorated.s());",
+		try("any gen = tcGen; io.println(tcApply(" + a + ", gen));"),
+		try("any bad = tcStr; list<func(int): int> fs = []; fs.push(bad);"),
+		try("any bad = tcStr; any c = bad as func(int): int;"),
+		try("any wrong = (string s) => s; io.println(tcApply(" + a + ", wrong));"),
+		try("any ret = func(int x): string { return \"s\"; }; io.println(tcApply(" + a + ", ret));"),
+		try("func(int x): int slot = tcDouble; any other = tcStr; slot = other; io.println(slot(" + a + "));"),
+		"TcHolder h = TcHolder(); h.op = (x) => x * " + k + "; h.ops.push((x) => x - 1); io.println((h.op)(" + a + ") + h.ops[0](" + b + "));",
+		try("TcHolder h2 = TcHolder(); any f = tcStr; h2.ops.push(f);"),
+		"any fn = tcDouble; io.println(fn instanceof func(int): int); io.println(fn instanceof func(string): int);",
+		"io.println(tcDouble as func(int x): int == tcDouble);",
+		try("any p = tcOnPet; io.println(tcEarly(p));"),
+		try("any c = tcOnCat; io.println(tcEarly(c));"),
+		try("any r = tcOnRock; io.println(tcEarly(r));"),
+		"any pf = tcOnPet; any rf = tcOnRock; io.println(pf instanceof func(TcCat): string); io.println(rf instanceof func(TcPet): string);",
+		try("list<func(TcPet): string> pets = [tcOnPet]; any pl = pets; io.println(tcCats(pl));"),
+		try("list<func(TcRock): string> rocks = [tcOnRock]; any rl = rocks; io.println(tcCats(rl));"),
+		try("any rf2 = tcOnRock; any cast = rf2 as func(TcPet): string;"),
+	}
+	g.rng.Shuffle(len(forms), func(i, j int) { forms[i], forms[j] = forms[j], forms[i] })
+	return d.String(), forms[:4+g.rng.Intn(len(forms)-3)]
+}
+
 func (g *fuzzGen) explicitTypeArgsBlock() (decls string, calls []string) {
 	var d strings.Builder
 	d.WriteString("class FItem { int n = 0; }\n")
@@ -1100,6 +1182,44 @@ func (g *fuzzGen) cloneBlock() (decls string, calls []string) {
 	return d.String(), calls
 }
 
+// intWideningBlock passes int values into decimal and float slots, overloads and unions, and into strict collection writes.
+func (g *fuzzGen) intWideningBlock() (decls string, calls []string) {
+	n := g.intLit()
+	var d strings.Builder
+	d.WriteString("func iwDec(decimal d): string { return \"${typeof(d)} ${d}\"; }\n")
+	d.WriteString("func iwFloat(float f = 1): string { return \"${typeof(f)}\"; }\n")
+	d.WriteString("func iwRet(int i): decimal { return i; }\n")
+	d.WriteString("func iwPick(int v): string { return \"int\"; }\nfunc iwPick(decimal v): string { return \"decimal\"; }\n")
+	d.WriteString("func iwOnly(decimal v): string { return \"decimal\"; }\nfunc iwOnly(string v): string { return \"string\"; }\n")
+	d.WriteString("func iwUnion(float | string v): string { return \"${typeof(v)}\"; }\n")
+	d.WriteString("func iwBoth(float | decimal v): string { return \"${typeof(v)}\"; }\n")
+	d.WriteString("class IwBox {\n  decimal total = 0.0;\n  static float rate = 0.0f;\n  func IwBox(decimal start) { this.total = start; }\n  func add(decimal k): decimal { this.total = this.total + k; return this.total; }\n}\n")
+	d.WriteString("class IwSub extends IwBox {\n  func IwSub(decimal s) { parent(s); }\n}\n")
+	d.WriteString("class IwG<T> {\n  T v;\n  func IwG(T v) { this.v = v; }\n  func give(int i): T { return i; }\n  func probe<T>(T seed, any x): string { try { list<T> xs = [x]; return \"${xs}\"; } catch (TypeError e) { return \"rejected\"; } }\n  func hold(any x): string { try { T h = x; return \"${typeof(h)}\"; } catch (TypeError e) { return e.message; } }\n}\n")
+	d.WriteString("func iwTry(func body): void { try { io.println(body()); } catch (Error e) { io.println(e.message); } }\n")
+	d.WriteString("int iwN = " + n + ";\nany iwAny = " + n + ";\n")
+	forms := []string{
+		"io.println(iwDec(iwN));",
+		"io.println(iwFloat(iwN));",
+		"io.println(iwFloat());",
+		"io.println(\"${typeof(iwRet(iwN))}\");",
+		"io.println(\"${iwPick(iwN)} ${iwOnly(iwN)} ${iwUnion(iwN)}\");",
+		"let iwp = iwPick; io.println(iwp(v: iwN));",
+		"let iwo = iwOnly; io.println(iwo(iwAny));",
+		"let iws = IwSub(iwN); IwBox.rate = iwN; io.println(\"${typeof(iws.total)} ${typeof(IwBox.rate)} ${iws.add(iwN)}\");",
+		"decimal iwd = iwAny; float iwf = 1.5f; iwf = iwN; io.println(\"${typeof(iwd)} ${typeof(iwf)}\");",
+		"iwTry(func(): any { return iwBoth(iwAny); });",
+		"iwTry(func(): any { list<decimal> iwl = []; iwl.push(iwAny); return iwl; });",
+		"iwTry(func(): any { return \"${[iwN].map((decimal x) => typeof(x))}\"; });",
+		"let iwg = IwG<float>(iwN); iwg.v = iwN; io.println(\"${typeof(iwg.v)} ${typeof(iwg.give(iwN))}\");",
+		"let iwh = IwG<float>(iwN); io.println(\"${iwh.probe(\"a\", \"b\")} ${iwh.probe(\"a\", 1.5f)} ${iwh.probe<int>(1, iwN)}\");",
+		"let iwk = IwG<float>(iwN); io.println(\"${iwk.hold(iwN)} ${iwk.hold(iwAny)} ${iwk.hold(\"s\")} ${IwG<string>(\"a\").hold(iwN)}\");",
+	}
+	g.rng.Shuffle(len(forms), func(i, j int) { forms[i], forms[j] = forms[j], forms[i] })
+	calls = append(calls, forms[:3+g.rng.Intn(len(forms)-2)]...)
+	return d.String(), calls
+}
+
 func (g *fuzzGen) program() string {
 	var b strings.Builder
 	b.WriteString("import io;\nimport async;\n")
@@ -1107,7 +1227,7 @@ func (g *fuzzGen) program() string {
 	// declarations cannot collide; the rest of the budget is scalar
 	// expressions and fault statements.
 	var sectionCalls []string
-	switch g.rng.Intn(22) {
+	switch g.rng.Intn(24) {
 	case 0:
 		decls, calls := g.classBlock()
 		b.WriteString(decls)
@@ -1188,12 +1308,20 @@ func (g *fuzzGen) program() string {
 		decls, calls := g.incrementBlock()
 		b.WriteString(decls)
 		sectionCalls = calls
+	case 22:
+		decls, calls := g.typedCallableBlock()
+		b.WriteString(decls)
+		sectionCalls = calls
 	case 20:
 		decls, calls := g.compoundTargetBlock()
 		b.WriteString(decls)
 		sectionCalls = calls
 	case 21:
 		decls, calls := g.cloneBlock()
+		b.WriteString(decls)
+		sectionCalls = calls
+	case 23:
+		decls, calls := g.intWideningBlock()
 		b.WriteString(decls)
 		sectionCalls = calls
 	}

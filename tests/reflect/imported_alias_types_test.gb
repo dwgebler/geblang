@@ -1,0 +1,56 @@
+/**
+ * @title reflect resolves imported type aliases
+ * @summary Parameter and return types name an imported alias's target,
+ * whether the alias is from-imported, renamed or module-qualified, in
+ * this module and in another one.
+ */
+import test;
+import reflect;
+import imported_alias_user_donor as u;
+from imported_alias_donor import W, S, H, Num;
+from imported_alias_donor import W as Wid;
+
+func local(W a, S b, H c, Num d, ?Wid e, list<W> f): Num { return 1; }
+
+class ImportedAliasTypesTest extends test.Test {
+    func types(any fn): list<string> {
+        list<string> out = [];
+        for (p in reflect.parameters(fn)) {
+            out.push((p as dict<string, any>)["type"] as string);
+        }
+        return out;
+    }
+
+    @test
+    func fromImportedAliasesResolveInThisModule(): void {
+        this.assertEquals(
+            ["imported_alias_kinds_donor.Widget", "imported_alias_kinds_donor.Shape", "imported_alias_kinds_donor.Hue", "int", "?imported_alias_kinds_donor.Widget", "list<imported_alias_kinds_donor.Widget>"],
+            this.types(local)
+        );
+        this.assertEquals("int", reflect.returnType(local));
+    }
+
+    @test
+    func importedAliasesResolveInAnotherModule(): void {
+        this.assertEquals(["imported_alias_kinds_donor.Widget | string", "dict<string, imported_alias_kinds_donor.Widget>"], this.types(u.top));
+        this.assertEquals("?imported_alias_kinds_donor.Widget", reflect.returnType(u.top));
+    }
+
+    @test
+    func methodsInterfacesAndConstructorsResolve(): void {
+        this.assertEquals(["int"], this.types(reflect.method(u.Shop, "make")));
+        this.assertEquals("imported_alias_kinds_donor.Widget", reflect.returnType(reflect.method(u.Shop, "make")));
+        this.assertEquals("list<imported_alias_kinds_donor.Widget>", reflect.returnType(reflect.staticMethod(u.Shop, "build")));
+        let iface = reflect.interfaceMethods(u.Maker)[0] as dict<string, any>;
+        this.assertEquals("imported_alias_kinds_donor.Widget", iface["returnType"]);
+        let ctor = reflect.constructors(u.Shop)[0] as list<any>;
+        this.assertEquals("imported_alias_kinds_donor.Widget", (ctor[0] as dict<string, any>)["type"]);
+    }
+
+    @test
+    func renamedAliasStillConstructsAndChecks(): void {
+        let made = Wid();
+        this.assertTrue(made instanceof W);
+        this.assertEquals(1, made.n);
+    }
+}

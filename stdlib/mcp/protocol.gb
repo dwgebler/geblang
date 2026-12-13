@@ -1,0 +1,63 @@
+module mcp.protocol;
+
+/** The stateless protocol revision, negotiated per request. */
+export const string MODERN = "2026-07-28";
+
+/** The handshake protocol revision, negotiated by `initialize`. */
+export const string LEGACY = "2025-11-25";
+
+export const list<string> SUPPORTED = ["2026-07-28", "2025-11-25"];
+
+export const string META_VERSION = "io.modelcontextprotocol/protocolVersion";
+export const string META_CAPABILITIES = "io.modelcontextprotocol/clientCapabilities";
+export const string META_CLIENT = "io.modelcontextprotocol/clientInfo";
+export const string META_LOG_LEVEL = "io.modelcontextprotocol/logLevel";
+export const string META_SERVER = "io.modelcontextprotocol/serverInfo";
+
+export const int PARSE_ERROR = -32700;
+export const int INVALID_REQUEST = -32600;
+export const int METHOD_NOT_FOUND = -32601;
+export const int INVALID_PARAMS = -32602;
+export const int INTERNAL_ERROR = -32603;
+export const int LEGACY_RESOURCE_NOT_FOUND = -32002;
+export const int HEADER_MISMATCH = -32020;
+export const int UNSUPPORTED_VERSION = -32022;
+
+/** RFC 5424 severities, least severe first. */
+export const list<string> LOG_LEVELS = ["debug", "info", "notice", "warning", "error", "critical", "alert", "emergency"];
+
+/** A JSON-RPC error: thrown by handlers to answer with `code`, and by the client when a server answers with one. */
+export class McpError extends RuntimeError {
+    int code;
+    any data;
+
+    func McpError(int code, string message, any data = null) {
+        parent(message);
+        this.code = code;
+        this.data = data;
+    }
+}
+
+export func errorResponse(any id, int code, string message, any data = null): dict<string, any> {
+    dict<string, any> error = {"code": code, "message": message};
+    if (data != null) {
+        error["data"] = data;
+    }
+    return {"jsonrpc": "2.0", "id": id, "error": error};
+}
+
+export func resultResponse(any id, dict<string, any> result): dict<string, any> {
+    return {"jsonrpc": "2.0", "id": id, "result": result};
+}
+
+export func notification(string method, dict<string, any> params): dict<string, any> {
+    return {"jsonrpc": "2.0", "method": method, "params": params};
+}
+
+/** The severity rank of `level`, or -1 when it is not an RFC 5424 level. */
+export func logRank(any level): int {
+    if (!(level instanceof string)) {
+        return -1;
+    }
+    return LOG_LEVELS.indexOf(level as string);
+}

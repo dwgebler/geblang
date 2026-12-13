@@ -1,0 +1,276 @@
+/**
+ * @title mcp server core over both protocol revisions
+ * @summary Discovery, the legacy handshake, version errors, tool schemas,
+ * result mapping, progress and log notifications, and the llm bridge,
+ * driven through raw JSON-RPC and the in-process client.
+ */
+import test;
+import llm;
+import mcp;
+import mcp.protocol as protocol;
+
+class Reading {
+    string city;
+    decimal celsius;
+    ?string note;
+
+    func Reading(string city, decimal celsius) {
+        this.city = city;
+        this.celsius = celsius;
+        this.note = null;
+    }
+}
+
+/**
+ * Add two numbers.
+ * @param a The first number.
+ */
+func add(int a, int b): int {
+    return a + b;
+}
+
+func greet(string name): string {
+    return "Hello, ${name}";
+}
+
+func weather(string city): Reading {
+    return Reading(city, 21.5);
+}
+
+func counts(list<string> words): dict<string, int> {
+    return words.frequencies();
+}
+
+func nothing(): void {}
+
+func broken(string why): string {
+    throw RuntimeError("broken: ${why}");
+}
+
+func slow(int steps, mcp.Context ctx): string {
+    for (i in 1..steps) {
+        ctx.progress(i, steps, "step ${i}");
+        ctx.log("debug", "debug ${i}");
+        ctx.log("info", {"step": i});
+    }
+    return "done";
+}
+
+func picture(): mcp.ToolResult {
+    return mcp.result([mcp.text("see image"), mcp.image(bytes.fromString("abc"), "image/png")], {"structuredContent": {"ok": true}});
+}
+
+func newServer(): mcp.Server {
+    let server = mcp.server({"name": "demo", "version": "1.2.0", "instructions": "Use add for sums."});
+    server.tool(add).tool(greet, {"title": "Greeter", "annotations": {"readOnlyHint": true}});
+    server.tool(weather).tool(counts).tool(nothing).tool(broken).tool(slow).tool(picture);
+    return server;
+}
+
+func modernMeta(): dict<string, any> {
+    return {protocol.META_VERSION: protocol.MODERN, protocol.META_CAPABILITIES: {}};
+}
+
+func call(mcp.Server server, string method, dict<string, any> params, ?mcp.Session session = null): dict<string, any> {
+    return server.handle({"jsonrpc": "2.0", "id": 1, "method": method, "params": params}, session) as dict<string, any>;
+}
+
+class McpServerTest extends test.Test {
+    @test
+    func discoverDescribesTheServer(): void {
+        let r = call(newServer(), "server/discover", {"_meta": modernMeta()})["result"] as dict<string, any>;
+
+        this.assertEquals("complete", r["resultType"]);
+        this.assertEquals(["2026-07-28", "2025-11-25"], r["supportedVersions"]);
+        this.assertEquals({"logging": {}, "tools": {}}, r["capabilities"]);
+        this.assertEquals("Use add for sums.", r["instructions"]);
+        this.assertEquals({"name": "demo", "version": "1.2.0"}, r["_meta"][protocol.META_SERVER]);
+        this.assertEquals(300000, r["ttlMs"]);
+        this.assertEquals("public", r["cacheScope"]);
+    }
+
+    @test
+    func requestsWithoutARevisionAreRejected(): void {
+        let server = newServer();
+
+        let missing = call(server, "tools/list", {})["error"] as dict<string, any>;
+        let unsupported = call(server, "tools/list", {"_meta": {protocol.META_VERSION: "1900-01-01", protocol.META_CAPABILITIES: {}}})["error"] as dict<string, any>;
+        let noCaps = call(server, "tools/list", {"_meta": {protocol.META_VERSION: protocol.MODERN}})["error"] as dict<string, any>;
+        let unknown = call(server, "resources/list", {"_meta": modernMeta()})["error"] as dict<string, any>;
+
+        this.assertEquals(-32602, missing["code"]);
+        this.assertEquals(-32022, unsupported["code"]);
+        this.assertEquals({"supported": ["2026-07-28", "2025-11-25"], "requested": "1900-01-01"}, unsupported["data"]);
+        this.assertEquals(-32602, noCaps["code"]);
+        this.assertEquals(-32601, unknown["code"]);
+    }
+
+    @test
+    func legacyClientsInitializeFirst(): void {
+        let server = newServer();
+        let session = mcp.Session();
+
+        let handshake = call(server, "initialize", {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "old", "version": "1"}}, session)["result"] as dict<string, any>;
+        let ack = server.handle({"jsonrpc": "2.0", "method": "notifications/initialized"}, session);
+        let listed = call(server, "tools/list", {}, session)["result"] as dict<string, any>;
+        let ping = call(server, "ping", {}, session)["result"];
+        let discover = call(server, "server/discover", {}, session)["error"] as dict<string, any>;
+
+        this.assertEquals("2025-11-25", handshake["protocolVersion"]);
+        this.assertEquals({"name": "demo", "version": "1.2.0"}, handshake["serverInfo"]);
+        this.assertEquals({"logging": {}, "tools": {}}, handshake["capabilities"]);
+        this.assertNull(ack);
+        this.assertTrue(session.initialized());
+        this.assertEquals("2025-11-25", session.legacyVersion());
+        this.assertFalse(listed.contains("ttlMs"));
+        this.assertFalse(listed.contains("resultType"));
+        this.assertEquals(8, (listed["tools"] as list<any>).length());
+        this.assertEquals({}, ping);
+        this.assertEquals(-32601, discover["code"]);
+    }
+
+    @test
+    func toolSchemasComeFromSignatures(): void {
+        let tools = mcp.connectTo(newServer()).tools();
+
+        dict<string, dict<string, any>> byName = {};
+        for (t in tools) {
+            byName[t["name"] as string] = t;
+        }
+        this.assertEquals("Add two numbers.", byName["add"]["description"]);
+        this.assertEquals(
+            {"type": "object", "properties": {"a": {"type": "integer", "description": "The first number."}, "b": {"type": "integer"}}, "required": ["a", "b"], "additionalProperties": false},
+            byName["add"]["inputSchema"]
+        );
+        this.assertEquals("Greeter", byName["greet"]["title"]);
+        this.assertEquals({"readOnlyHint": true}, byName["greet"]["annotations"]);
+        this.assertEquals({"steps": {"type": "integer"}}, byName["slow"]["inputSchema"]["properties"]);
+        this.assertEquals(
+            {"type": "object", "properties": {"celsius": {"type": "number"}, "city": {"type": "string"}, "note": {"type": ["string", "null"]}}, "required": ["celsius", "city", "note"], "additionalProperties": false},
+            byName["weather"]["outputSchema"]
+        );
+        this.assertEquals({"type": "object", "additionalProperties": {"type": "integer"}}, byName["counts"]["outputSchema"]);
+        this.assertFalse(byName["add"].contains("outputSchema"));
+    }
+
+    @test
+    func resultsAreMappedByType(): void {
+        let client = mcp.connectTo(newServer());
+
+        this.assertEquals({"content": [{"type": "text", "text": "Hello, Ada"}], "resultType": "complete"}, this.withoutMeta(client.callTool("greet", {"name": "Ada"})));
+        this.assertEquals({"content": [{"type": "text", "text": "5"}], "structuredContent": 5, "resultType": "complete"}, this.withoutMeta(client.callTool("add", {"a": 2, "b": 3})));
+        let reading = client.callTool("weather", {"city": "Oslo"});
+        this.assertEquals({"celsius": 21.5, "city": "Oslo", "note": null}, reading["structuredContent"]);
+        this.assertEquals([], client.callTool("nothing")["content"]);
+        let picture = client.callTool("picture");
+        this.assertEquals([{"type": "text", "text": "see image"}, {"type": "image", "data": "YWJj", "mimeType": "image/png"}], picture["content"]);
+        this.assertEquals({"ok": true}, picture["structuredContent"]);
+    }
+
+    @test
+    func legacyResultsKeepStructuredContentForObjectsOnly(): void {
+        let client = mcp.connectTo(newServer(), {"protocolVersion": "2025-11-25"});
+
+        let sum = client.callTool("add", {"a": 2, "b": 3});
+        let tally = client.callTool("counts", {"words": ["a", "b", "a"]});
+
+        this.assertEquals("2025-11-25", client.version);
+        this.assertEquals({"content": [{"type": "text", "text": "5"}]}, sum);
+        this.assertEquals({"a": 2, "b": 1}, tally["structuredContent"]);
+    }
+
+    @test
+    func failuresBecomeErrorResults(): void {
+        let client = mcp.connectTo(newServer());
+
+        let thrown = client.callTool("broken", {"why": "disk"});
+        let invalid = client.callTool("add", {"a": "two", "b": 3});
+        try {
+            client.callTool("missing");
+            this.fail("unknown tool should throw");
+        } catch (mcp.McpError e) {
+            this.assertEquals(-32602, e.code);
+            this.assertEquals("unknown tool missing", e.message);
+        }
+
+        this.assertEquals({"content": [{"type": "text", "text": "broken: disk"}], "isError": true}, this.withoutMeta(thrown, true));
+        this.assertTrue(invalid["isError"] as bool);
+        this.assertEquals("invalid arguments for add: a must be integer, got string", invalid["content"][0]["text"]);
+    }
+
+    @test
+    func progressAndLogsReachTheCaller(): void {
+        let client = mcp.connectTo(newServer());
+        list<any> progress = [];
+        list<any> logs = [];
+
+        let quiet = client.callTool("slow", {"steps": 2});
+        let loud = client.callTool("slow", {"steps": 2}, {
+            "onProgress": func(dict<string, any> n): void { progress.push("${n["progress"]}/${n["total"]} ${n["message"]}"); },
+            "onLog": func(dict<string, any> n): void { logs.push("${n["level"]} ${n["data"]}"); },
+            "logLevel": "info",
+        });
+
+        this.assertEquals("done", quiet["content"][0]["text"]);
+        this.assertEquals("done", loud["content"][0]["text"]);
+        this.assertEquals(["1/2 step 1", "2/2 step 2"], progress);
+        this.assertEquals(["info {\"step\": 1}", "info {\"step\": 2}"], logs);
+    }
+
+    @test
+    func legacyLogsFollowSetLevel(): void {
+        let client = mcp.connectTo(newServer(), {"protocolVersion": "2025-11-25"});
+        list<string> logs = [];
+
+        client.callTool("slow", {"steps": 1}, {"logLevel": "debug", "onLog": func(dict<string, any> n): void { logs.push(n["level"] as string); }});
+
+        this.assertEquals(["debug", "info"], logs);
+    }
+
+    @test
+    func autoConnectFallsBackToTheHandshake(): void {
+        let modern = mcp.connectTo(newServer());
+        let legacy = mcp.connectTo(newServer(), {"protocolVersion": "2025-11-25"});
+
+        this.assertEquals("2026-07-28", modern.version);
+        this.assertEquals({"name": "demo", "version": "1.2.0"}, modern.serverInfo);
+        this.assertEquals("Use add for sums.", legacy.instructions);
+    }
+
+    @test
+    func llmToolsCallTheServer(): void {
+        let client = mcp.connectTo(newServer());
+        let fake = llm.fake([
+            llm.toolTurn([
+                {"name": "add", "arguments": {"a": 4, "b": 5}},
+                {"name": "broken", "arguments": {"why": "x"}},
+            ]),
+            llm.textTurn("Nine."),
+        ]);
+
+        let r = llm.conversation(fake, {"tools": llm.tools(client.llmTools())}).run("Add 4 and 5");
+
+        list<string> results = [];
+        for (m in r["messages"] as list<any>) {
+            if (m["role"] == "tool") {
+                results.push("${m["isError"] ?? false}: ${m["content"]}");
+            }
+        }
+        this.assertEquals(["false: 9", "true: broken: x"], results);
+        this.assertEquals("Nine.", r["content"]);
+    }
+
+    @test
+    func duplicateToolNamesAreRejected(): void {
+        let server = mcp.server({"name": "dup"});
+        server.tool(add);
+
+        this.assertThrows(func(): void { server.tool(add); });
+        this.assertThrows(func(): void { mcp.server({}); });
+    }
+
+    func withoutMeta(dict<string, any> result, bool dropType = false): dict<string, any> {
+        let out = result.omit(["_meta"]);
+        return dropType ? out.omit(["resultType"]) : out;
+    }
+}

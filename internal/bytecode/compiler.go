@@ -18,6 +18,7 @@ import (
 )
 
 type Compiler struct {
+	strictNumerics  bool
 	decoratorThunks map[ast.Expression]runtime.DecoratorThunk
 	pendingThunks   []ast.Expression
 	chunk           Chunk
@@ -62,6 +63,9 @@ type Compiler struct {
 	initializedGlobals map[string]bool
 	// laterGlobalWrites holds global slots written by code that can run after module initialization.
 	laterGlobalWrites map[int64]bool
+	// displayResultAt is the index of the null displayResultCall leaves as its value, or -1.
+	displayResultAt   int
+	displayResultCall *ast.CallExpression
 	// Registry index of the function body being compiled (-1 at top level); gates TCE to self-calls.
 	currentFuncIndex int64
 	// literalDepth counts function literals open inside the current function body; their returns never tail-call it.
@@ -212,6 +216,7 @@ func CompileWithOptions(program *ast.Program, source []byte, compilerVersion str
 	}
 	c := &Compiler{
 		program:         program,
+		displayResultAt: -1,
 		nativeSymbols:   opts.NativeSymbols,
 		moduleNote:      opts.ModuleNote,
 		typeAliasLookup: opts.TypeAliasLookup,
@@ -918,11 +923,11 @@ func (c *Compiler) declareFunction(name string) int64 {
 // compileFunctionStatement which overwrites everything except the
 // reserved index.
 // signatureDefaultConstant records a declared default during the signature pre-pass, so calls compiled before the function body still see the parameter as optional.
-func (c *Compiler) signatureDefaultConstant(def ast.Expression) int64 {
+func (c *Compiler) signatureDefaultConstant(def ast.Expression, typ *ast.TypeRef) int64 {
 	if def == nil {
 		return -1
 	}
-	index, _ := c.parameterDefaultConstant(def)
+	index, _ := c.parameterDefaultConstant(def, typ)
 	return index
 }
 
@@ -938,7 +943,7 @@ func (c *Compiler) populateFunctionSignature(index int64, fn *ast.FunctionStatem
 		} else {
 			info.ParamTypes = append(info.ParamTypes, "")
 		}
-		info.DefaultConstants = append(info.DefaultConstants, c.signatureDefaultConstant(param.Default))
+		info.DefaultConstants = append(info.DefaultConstants, c.signatureDefaultConstant(param.Default, param.Type))
 		if param.Variadic {
 			info.Variadic = true
 		}
@@ -980,6 +985,9 @@ func (c *Compiler) resolveTypeRef(ref *ast.TypeRef) *ast.TypeRef {
 		out.Right = c.resolveTypeRef(out.Right)
 		return out
 	}
+	if out.Signature {
+		return out.WithSignatureMapped(c.resolveTypeRef)
+	}
 	if alias, ok := c.typeAliases[strings.ToLower(out.Name)]; ok {
 		resolved := cloneTypeRef(alias)
 		if len(resolved.Arguments) == 0 && len(out.Arguments) > 0 && resolved.Operator == "" {
@@ -1009,7 +1017,7 @@ func cloneTypeRef(ref *ast.TypeRef) *ast.TypeRef {
 	}
 	out.Left = cloneTypeRef(ref.Left)
 	out.Right = cloneTypeRef(ref.Right)
-	return &out
+	return out.WithSignatureMapped(cloneTypeRef)
 }
 
 func typeParameterNames(params []*ast.TypeParam) []string {
@@ -1044,6 +1052,22 @@ func typeRefConstraintString(ref *ast.TypeRef) string {
 	return ref.Name
 }
 
+// signatureTypeName renders a signature type for runtime checks, with aliases inside it expanded.
+func (c *Compiler) signatureTypeName(typ *ast.TypeRef) string {
+	params := make([]string, len(typ.Params))
+	for i, param := range typ.Params {
+		params[i] = c.bytecodeTypeNameForParam(param, nil)
+	}
+	out := "func(" + strings.Join(params, ", ") + ")"
+	if typ.Return != nil {
+		out += ": " + c.bytecodeTypeNameForParam(typ.Return, nil)
+	}
+	if typ.Nullable {
+		return "?" + out
+	}
+	return out
+}
+
 func (c *Compiler) bytecodeTypeName(typ *ast.TypeRef) string {
 	if typ == nil || typ.Name == "any" {
 		return "any"
@@ -1053,12 +1077,15 @@ func (c *Compiler) bytecodeTypeName(typ *ast.TypeRef) string {
 		// parser can split on the top-level operator. Other binary
 		// operators (legacy / unknown) keep the historical
 		// "any" fallback.
-		return c.bytecodeTypeName(typ.Left) + " " + typ.Operator + " " + c.bytecodeTypeName(typ.Right)
+		return joinTypeOperands(c.resolveTypeRef(typ), c.bytecodeTypeName)
 	}
 	if typ.Operator != "" {
 		return "any"
 	}
 	typ = c.resolveTypeRef(typ)
+	if typ.Signature && !typ.ListAlias {
+		return c.signatureTypeName(typ)
+	}
 	name := typ.Name
 	if isCallableTypeName(name) {
 		name = "func"
@@ -1078,7 +1105,7 @@ func (c *Compiler) bytecodeTypeName(typ *ast.TypeRef) string {
 func (c *Compiler) bytecodeTypeNameForParam(typ *ast.TypeRef, typeParams []string) string {
 	typ = c.resolveTypeRef(typ)
 	if typ != nil && (typ.Operator == "|" || typ.Operator == "&") {
-		return c.bytecodeTypeNameForParam(typ.Left, typeParams) + " " + typ.Operator + " " + c.bytecodeTypeNameForParam(typ.Right, typeParams)
+		return joinTypeOperands(typ, func(operand *ast.TypeRef) string { return c.bytecodeTypeNameForParam(operand, typeParams) })
 	}
 	base := c.bytecodeTypeName(typ)
 	if typ == nil {
@@ -1098,6 +1125,18 @@ func (c *Compiler) bytecodeTypeNameForParam(typ *ast.TypeRef, typeParams []strin
 		parts = append(parts, c.bytecodeTypeNameForParam(arg, typeParams))
 	}
 	return base + "<" + strings.Join(parts, ",") + ">"
+}
+
+func joinTypeOperands(typ *ast.TypeRef, name func(*ast.TypeRef) string) string {
+	operands := typ.FlattenOperands()
+	parts := make([]string, len(operands))
+	for i, operand := range operands {
+		parts[i] = name(operand)
+		if operand.GroupedIn(typ.Operator, i == len(operands)-1) {
+			parts[i] = "(" + parts[i] + ")"
+		}
+	}
+	return strings.Join(parts, " "+typ.Operator+" ")
 }
 
 func normalizeCallableTypeName(name string) string {
@@ -1149,7 +1188,7 @@ func (c *Compiler) reflectReturnTypeName(typ *ast.TypeRef) string {
 	if typ == nil {
 		return "void"
 	}
-	return c.bytecodeReturnCheckType(typ)
+	return c.expandRecordedTypeAlias(c.bytecodeReturnCheckType(typ))
 }
 
 func (info FunctionInfo) reflectedReturnType() string {

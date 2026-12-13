@@ -1,0 +1,317 @@
+/**
+ * @title Int values widen to decimal and float in scalar slots
+ * @summary An int value passed, returned, assigned or stored where a decimal or float is declared converts to that type; collection elements stay strict.
+ */
+import test;
+import int_widening_donor as donor;
+
+func asDecimal(decimal d): string {
+    return "${typeof(d)}";
+}
+
+func asFloat(float f): string {
+    return "${typeof(f)}";
+}
+
+func withDefault(decimal d = donor.half(4) as int): string {
+    return "${typeof(d)}";
+}
+
+func constantDefault(float f = 1, int k = 2): string {
+    return "${typeof(f)} ${typeof(k)}";
+}
+
+func many(decimal ... ds): string {
+    return "${ds.map((d) => "${typeof(d)}")}";
+}
+
+func giveDecimal(int i): decimal {
+    return i;
+}
+
+func giveFloat(int i): float {
+    return i;
+}
+
+func maybe(?decimal d): string {
+    return "${typeof(d)}";
+}
+
+func either(decimal | string v): string {
+    return "${typeof(v)}";
+}
+
+func keepsInt(int | decimal v): string {
+    return "${typeof(v)}";
+}
+
+func pick(int v): string {
+    return "int";
+}
+
+func pick(decimal v): string {
+    return "decimal";
+}
+
+func pickNumeric(decimal v): string {
+    return "decimal";
+}
+
+func pickNumeric(string v): string {
+    return "string";
+}
+
+class Account {
+    decimal balance = 0.0;
+    float rate = 0.0f;
+    static decimal fee = 0.0;
+
+    func Account(decimal opening) {
+        this.balance = opening;
+    }
+
+    func deposit(decimal amount): string {
+        this.balance = this.balance + amount;
+        return "${typeof(amount)}";
+    }
+}
+
+class Savings extends Account {
+    func Savings(decimal opening) {
+        parent(opening);
+    }
+}
+
+class Scaler {
+    func __invoke(decimal d): string {
+        return "${typeof(d)}";
+    }
+}
+
+type Money = decimal;
+
+func charge(Money m): string {
+    return "${typeof(m)}";
+}
+
+func ambiguous(float | decimal v): string {
+    return "${typeof(v)}";
+}
+
+class Picker {
+    func choose(int v): string {
+        return "int";
+    }
+
+    func choose(decimal v): string {
+        return "decimal";
+    }
+
+    func only(decimal v): string {
+        return "decimal";
+    }
+
+    func only(string v): string {
+        return "string";
+    }
+}
+
+class Display extends donor.Formatter {
+    func show(decimal d): string {
+        return "decimal";
+    }
+}
+
+class Panel extends donor.Gauge {
+    func read(string s): string {
+        return "string";
+    }
+}
+
+class SubPanel extends Panel {}
+
+class FloatHolder extends donor.Holder<float> {
+    func FloatHolder() {
+        parent(0);
+    }
+}
+
+class Pair<T> {
+    T first;
+
+    func Pair(T first) {
+        this.first = first;
+    }
+}
+
+func label<T>(T v): string {
+    return "${typeof(v)}";
+}
+
+class IntWideningTest extends test.Test {
+    @test
+    func testArgumentsConvert(): void {
+        int i = 3;
+
+        this.assertEqual("decimal", asDecimal(i));
+        this.assertEqual("float", asFloat(i));
+        this.assertEqual("decimal", withDefault());
+        this.assertEqual("float int", constantDefault());
+        this.assertEqual("[\"decimal\", \"decimal\"]", many(i, 4));
+        this.assertEqual("decimal", maybe(i));
+        this.assertEqual(1.5, donor.half(i));
+        this.assertEqual("float", donor.kind(i));
+    }
+
+    @test
+    func testReturnsAndVariablesConvert(): void {
+        int i = 7;
+        decimal d = i;
+        float f = 1.5f;
+        f = i;
+        decimal captured = 0.0;
+        func set(): void {
+            captured = i;
+        }
+        set();
+
+        this.assertEqual("decimal", "${typeof(giveDecimal(i))}");
+        this.assertEqual("float", "${typeof(giveFloat(i))}");
+        this.assertEqual("decimal", "${typeof(d)}");
+        this.assertEqual("float", "${typeof(f)}");
+        this.assertEqual("decimal", "${typeof(captured)}");
+        this.assertEqual(3.5, d / 2);
+    }
+
+    @test
+    func testFieldsConstructorsAndMethodsConvert(): void {
+        int i = 10;
+        Savings s = Savings(i);
+        s.rate = i;
+        Account.fee = i;
+        donor.Meter m = donor.Meter(i);
+
+        this.assertEqual("decimal", "${typeof(s.balance)}");
+        this.assertEqual("float", "${typeof(s.rate)}");
+        this.assertEqual("decimal", "${typeof(Account.fee)}");
+        this.assertEqual("decimal", s.deposit(i));
+        this.assertEqual(20.0, s.balance);
+        this.assertEqual(15.0, m.add(5 + 0 * i + i - i));
+        this.assertEqual("decimal", "${typeof(m.reading)}");
+    }
+
+    @test
+    func testCallableValuesConvert(): void {
+        int i = 2;
+        any bound = Account(0.0).deposit;
+        callable plain = asDecimal;
+
+        this.assertEqual("decimal", bound(i));
+        this.assertEqual("decimal", plain(i));
+        this.assertEqual("decimal", Scaler()(i));
+    }
+
+    @test
+    func testUnionsAndOverloads(): void {
+        int i = 5;
+
+        this.assertEqual("decimal", either(i));
+        this.assertEqual("int", keepsInt(i));
+        this.assertEqual("int", pick(i));
+        this.assertEqual("decimal", pickNumeric(i));
+    }
+
+    @test
+    func testCollectionsStayStrict(): void {
+        any two = 2;
+        list<decimal> ds = [];
+        list<int> ints = [1];
+        any intList = ints;
+
+        this.assertThrowsOf(func(): void {
+            ds.push(two);
+        }, TypeError, "cannot push int to list<decimal>");
+        this.assertThrowsOf(func(): void {
+            list<decimal> view = intList;
+        }, TypeError, "list<decimal>");
+    }
+
+    @test
+    func testDecimalAndFloatStayApart(): void {
+        any d = 1.5;
+        any f = 1.5f;
+
+        this.assertThrowsOf(func(): void {
+            asFloat(d);
+        }, TypeError, "asFloat expects float for parameter 'f', got decimal");
+        this.assertThrowsOf(func(): void {
+            asDecimal(f);
+        }, TypeError, "asDecimal expects decimal for parameter 'd', got float");
+    }
+
+    @test
+    func testOverloadsPreferExactInEveryCallShape(): void {
+        int i = 5;
+        let p = pick;
+        let pn = pickNumeric;
+        let choose = Picker().choose;
+        let only = Picker().only;
+        list<int> args = [i];
+
+        this.assertEqual("int", p(v: i));
+        this.assertEqual("decimal", pn(v: i));
+        this.assertEqual("int", choose(i));
+        this.assertEqual("decimal", only(i));
+        this.assertEqual("decimal", only(v: i));
+        this.assertEqual("int", pick(...args));
+        this.assertEqual("decimal", pickNumeric(...args));
+        this.assertEqual("int", Display().show(i));
+        this.assertEqual("decimal", Display().show(1.5));
+        this.assertEqual("float", Panel().read(i));
+        this.assertEqual("float", SubPanel().read(i));
+    }
+
+    @test
+    func testDestructuringWidensAndAmbiguousUnionsReject(): void {
+        int i = 4;
+        decimal a = 0.0;
+        float b = 0.0f;
+        [a, b] = [i, i];
+        any n = i;
+
+        this.assertEqual("decimal float", "${typeof(a)} ${typeof(b)}");
+        this.assertThrowsOf(func(): void {
+            ambiguous(n);
+        }, TypeError, "ambiguous expects float | decimal for parameter 'v', got int");
+    }
+
+    @test
+    func testAliasesWidenAndOutOfRangeIntsReject(): void {
+        int i = 6;
+        Money m = i;
+        any big = 1000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000;
+
+        this.assertEqual("decimal", charge(i));
+        this.assertEqual("decimal", "${typeof(m)}");
+        this.assertThrowsOf(func(): void {
+            asFloat(big);
+        }, TypeError, "asFloat expects float for parameter 'f', got int");
+    }
+
+    @test
+    func testBoundTypeParametersWiden(): void {
+        int i = 3;
+        Pair<decimal> p = Pair<decimal>(i);
+        donor.Holder<float> h = donor.Holder<float>(i);
+        FloatHolder fh = FloatHolder();
+        fh.value = i;
+
+        this.assertEqual("decimal", "${typeof(p.first)}");
+        this.assertEqual("float", "${typeof(h.value)}");
+        this.assertEqual("float", h.set(i));
+        this.assertEqual("float", "${typeof(h.give(i))}");
+        this.assertEqual("float float", "${typeof(fh.value)} ${typeof(fh.give(i))}");
+        this.assertEqual("decimal", label<decimal>(i));
+        this.assertEqual("int", label(i));
+    }
+}

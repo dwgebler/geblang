@@ -1,0 +1,242 @@
+module mcp.client;
+import json;
+import mcp.protocol as p;
+import mcp.server as srv;
+import mcp.session as sess;
+
+/** Carries JSON-RPC messages to a server. `send` returns the response, or null for a notification. */
+export interface Transport {
+    func send(dict<string, any> message, ?func(dict<string, any>): void onNotification): ?dict<string, any>;
+    func close(): void;
+}
+
+/** Runs a server in this process, passing every message through JSON as a real transport would. */
+export class MemoryTransport implements Transport {
+    srv.Server server;
+    sess.Session session;
+
+    func MemoryTransport(srv.Server server) {
+        this.server = server;
+        this.session = sess.Session();
+    }
+
+    func send(dict<string, any> message, ?func(dict<string, any>): void onNotification): ?dict<string, any> {
+        let wire = json.parse(json.stringify(message)) as dict<string, any>;
+        let response = this.server.handle(wire, this.session, func(dict<string, any> n): void {
+            if (onNotification != null) {
+                onNotification(json.parse(json.stringify(n)) as dict<string, any>);
+            }
+        });
+        if (response == null) {
+            return null;
+        }
+        return json.parse(json.stringify(response)) as dict<string, any>;
+    }
+
+    func close(): void {}
+}
+
+export class Client {
+    Transport transport;
+    /** The revision in use: `mcp.protocol.MODERN` or `mcp.protocol.LEGACY`. */
+    string version;
+    dict<string, any> serverInfo;
+    dict<string, any> capabilities;
+    ?string instructions;
+    dict<string, any> clientInfo;
+    int _nextId;
+    string _legacyLogLevel;
+
+    func Client(Transport transport, dict<string, any> opts = {}) {
+        this.transport = transport;
+        this.version = "";
+        this.serverInfo = {};
+        this.capabilities = {};
+        this.instructions = null;
+        this.clientInfo = {
+            "name": (opts["name"] ?? "geblang-mcp-client") as string,
+            "version": (opts["version"] ?? "0.0.0") as string,
+        };
+        this._nextId = 0;
+        this._legacyLogLevel = "";
+        string wanted = (opts["protocolVersion"] ?? "auto") as string;
+        if (wanted == p.LEGACY) {
+            this._initialize();
+        } else if (wanted == p.MODERN) {
+            this._discover();
+        } else if (wanted == "auto") {
+            try {
+                this._discover();
+            } catch (p.McpError e) {
+                this._initialize();
+            }
+        } else {
+            throw RuntimeError("mcp.connect: protocolVersion must be \"auto\", \"${p.MODERN}\" or \"${p.LEGACY}\"");
+        }
+    }
+
+    func _discover(): void {
+        this.version = p.MODERN;
+        try {
+            let result = this.request("server/discover", {});
+            this.capabilities = (result["capabilities"] ?? {}) as dict<string, any>;
+            this.instructions = result["instructions"] ?? null;
+            let meta = (result["_meta"] ?? {}) as dict<string, any>;
+            this.serverInfo = (meta[p.META_SERVER] ?? {}) as dict<string, any>;
+        } catch (Error e) {
+            this.version = "";
+            throw e;
+        }
+    }
+
+    func _initialize(): void {
+        let result = this._send("initialize", {
+            "protocolVersion": p.LEGACY,
+            "capabilities": {},
+            "clientInfo": this.clientInfo,
+        }, null);
+        this.version = (result["protocolVersion"] ?? p.LEGACY) as string;
+        this.capabilities = (result["capabilities"] ?? {}) as dict<string, any>;
+        this.serverInfo = (result["serverInfo"] ?? {}) as dict<string, any>;
+        this.instructions = result["instructions"] ?? null;
+        this.transport.send({"jsonrpc": "2.0", "method": "notifications/initialized"}, null);
+    }
+
+    /**
+     * Send a request and return its result. `opts.onProgress` and `opts.onLog` receive the
+     * request's notifications; `opts.logLevel` asks for log messages at that level and above.
+     */
+    func request(string method, dict<string, any> params = {}, dict<string, any> opts = {}): dict<string, any> {
+        dict<string, any> sent = params.copy();
+        dict<string, any> meta = ((params["_meta"] ?? {}) as dict<string, any>).copy();
+        if (opts.contains("onProgress")) {
+            meta["progressToken"] = "p${this._nextId + 1}";
+        }
+        if (this.version == p.MODERN) {
+            meta[p.META_VERSION] = p.MODERN;
+            meta[p.META_CAPABILITIES] = {};
+            meta[p.META_CLIENT] = this.clientInfo;
+            if (opts.contains("logLevel")) {
+                meta[p.META_LOG_LEVEL] = opts["logLevel"];
+            }
+        } else if (opts.contains("logLevel") && opts["logLevel"] != this._legacyLogLevel) {
+            this._send("logging/setLevel", {"level": opts["logLevel"]}, null);
+            this._legacyLogLevel = opts["logLevel"] as string;
+        }
+        if (!meta.isEmpty()) {
+            sent["_meta"] = meta;
+        }
+        let onProgress = opts["onProgress"] ?? null;
+        let onLog = opts["onLog"] ?? null;
+        return this._send(method, sent, func(dict<string, any> n): void {
+            let nParams = (n["params"] ?? {}) as dict<string, any>;
+            if (n["method"] == "notifications/progress" && onProgress != null) {
+                (onProgress as func(dict<string, any>): void)(nParams);
+            } else if (n["method"] == "notifications/message" && onLog != null) {
+                (onLog as func(dict<string, any>): void)(nParams);
+            }
+        });
+    }
+
+    func _send(string method, dict<string, any> params, ?func(dict<string, any>): void onNotification): dict<string, any> {
+        this._nextId += 1;
+        let response = this.transport.send({"jsonrpc": "2.0", "id": this._nextId, "method": method, "params": params}, onNotification);
+        if (response == null) {
+            throw p.McpError(p.INTERNAL_ERROR, "no response to ${method}");
+        }
+        if (response.contains("error")) {
+            let error = response["error"] as dict<string, any>;
+            throw p.McpError((error["code"] ?? p.INTERNAL_ERROR) as int, (error["message"] ?? "") as string, error["data"] ?? null);
+        }
+        return (response["result"] ?? {}) as dict<string, any>;
+    }
+
+    func _list(string method, string key): list<dict<string, any>> {
+        list<dict<string, any>> out = [];
+        dict<string, any> params = {};
+        while (true) {
+            let result = this.request(method, params);
+            for (item in (result[key] ?? []) as list<any>) {
+                out.push(item as dict<string, any>);
+            }
+            let cursor = result["nextCursor"] ?? null;
+            if (cursor == null) {
+                return out;
+            }
+            params = {"cursor": cursor};
+        }
+        return out;
+    }
+
+    /** Every tool the server offers. */
+    func tools(): list<dict<string, any>> {
+        return this._list("tools/list", "tools");
+    }
+
+    /** Call a tool; a failed call returns a result with `isError: true` rather than throwing. */
+    func callTool(string name, dict<string, any> arguments = {}, dict<string, any> opts = {}): dict<string, any> {
+        return this.request("tools/call", {"name": name, "arguments": arguments}, opts);
+    }
+
+    /** Every fixed resource the server lists. */
+    func resources(): list<dict<string, any>> {
+        return this._list("resources/list", "resources");
+    }
+
+    /** Every resource template the server lists. */
+    func resourceTemplates(): list<dict<string, any>> {
+        return this._list("resources/templates/list", "resourceTemplates");
+    }
+
+    /** The contents of the resource at `uri`, a list of `{uri, mimeType, text}` or `{uri, mimeType, blob}`. */
+    func readResource(string uri, dict<string, any> opts = {}): list<dict<string, any>> {
+        list<dict<string, any>> out = [];
+        for (item in (this.request("resources/read", {"uri": uri}, opts)["contents"] ?? []) as list<any>) {
+            out.push(item as dict<string, any>);
+        }
+        return out;
+    }
+
+    /** Every prompt the server offers. */
+    func prompts(): list<dict<string, any>> {
+        return this._list("prompts/list", "prompts");
+    }
+
+    /** The prompt `name` filled in with `arguments`: `{description, messages}`. */
+    func getPrompt(string name, dict<string, string> arguments = {}, dict<string, any> opts = {}): dict<string, any> {
+        return this.request("prompts/get", {"name": name, "arguments": arguments}, opts);
+    }
+
+    /** The server's tools as `llm` tool definitions whose handler calls the server. */
+    func llmTools(): list<dict<string, any>> {
+        list<dict<string, any>> out = [];
+        for (tool in this.tools()) {
+            string name = tool["name"] as string;
+            out.push({
+                "name": name,
+                "description": (tool["description"] ?? "") as string,
+                "parameters": tool["inputSchema"] ?? {"type": "object"},
+                "handler": func(dict<string, any> args): any { return this._llmCall(name, args); },
+            });
+        }
+        return out;
+    }
+
+    func _llmCall(string name, dict<string, any> args): string {
+        let result = this.callTool(name, args);
+        list<string> parts = [];
+        for (block in (result["content"] ?? []) as list<any>) {
+            let b = block as dict<string, any>;
+            parts.push(b["type"] == "text" ? b["text"] as string : json.stringify(b));
+        }
+        string text = parts.join("\n");
+        if ((result["isError"] ?? false) as bool) {
+            throw RuntimeError(text);
+        }
+        return text;
+    }
+
+    func close(): void {
+        this.transport.close();
+    }
+}

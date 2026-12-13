@@ -20,10 +20,16 @@ func Select(name string, overloads []runtime.Function, args []runtime.Value) (ru
 func SelectWithIndex(name string, overloads []runtime.Function, args []runtime.Value) (int, runtime.Function, error) {
 	matchedIdx := -1
 	count := 0
-	for i, fn := range overloads {
-		if bindsPositional(fn, len(args)) && argsMatchParamTypes(fn, args) {
-			count++
-			matchedIdx = i
+	// An overload taking the int as-is wins; widening to decimal or float is the fallback.
+	for _, widen := range []bool{false, true} {
+		for i, fn := range overloads {
+			if bindsPositional(fn, len(args)) && argsMatchParamTypes(fn, args, widen) {
+				count++
+				matchedIdx = i
+			}
+		}
+		if count > 0 {
+			break
 		}
 	}
 	switch count {
@@ -57,7 +63,7 @@ func bindsPositional(fn runtime.Function, argc int) bool {
 	return err == nil
 }
 
-func argsMatchParamTypes(fn runtime.Function, args []runtime.Value) bool {
+func argsMatchParamTypes(fn runtime.Function, args []runtime.Value, widen bool) bool {
 	fn.Parameters = fn.CallParameters()
 	if fn.Native != nil && len(fn.Parameters) == 0 {
 		return true
@@ -82,7 +88,7 @@ func argsMatchParamTypes(fn runtime.Function, args []runtime.Value) bool {
 		if fn.Parameters[paramIdx].Type != nil {
 			typeStr = typealias.Expand(fn.Parameters[paramIdx].Type, func(name string) (string, bool) { bound, ok := fn.TypeBindings[name]; return bound, ok }).String()
 		}
-		if !valueMatchesTypeString(typeParams, arg, typeStr) {
+		if !valueMatchesTypeString(typeParams, arg, typeStr) && !(widen && intWidens(arg, typeStr)) {
 			return false
 		}
 	}
@@ -140,28 +146,10 @@ func valueMatchesTypeString(typeParams map[string]bool, arg runtime.Value, typeS
 // splitGenericArgs splits "list<int>" into ("list", ["int"]) and "dict<string, int>" into ("dict", ["string","int"]); ok is false with no generic clause.
 func splitGenericArgs(typeStr string) (string, []string, bool) {
 	lt := strings.IndexByte(typeStr, '<')
-	if lt < 0 || !strings.HasSuffix(typeStr, ">") {
+	if lt < 0 || !strings.HasSuffix(typeStr, ">") || runtime.IsSignatureTypeString(typeStr) {
 		return "", nil, false
 	}
-	base := strings.ToLower(strings.TrimSpace(typeStr[:lt]))
-	inner := typeStr[lt+1 : len(typeStr)-1]
-	var args []string
-	depth, start := 0, 0
-	for i := 0; i < len(inner); i++ {
-		switch inner[i] {
-		case '<':
-			depth++
-		case '>':
-			depth--
-		case ',':
-			if depth == 0 {
-				args = append(args, strings.TrimSpace(inner[start:i]))
-				start = i + 1
-			}
-		}
-	}
-	args = append(args, strings.TrimSpace(inner[start:]))
-	return base, args, true
+	return strings.ToLower(strings.TrimSpace(typeStr[:lt])), runtime.SplitTypeString(typeStr[lt+1:len(typeStr)-1], ','), true
 }
 
 // collectionMatches mirrors the evaluator's callback matcher for generic collections: it walks the actual elements (covariant), the same way the evaluator does at a callback boundary where declared element tags are not consulted. handled is false when arg is not the collection kind the base names.
@@ -252,4 +240,8 @@ func splitTopLevelUnion(s string) []string {
 	}
 	parts = append(parts, strings.TrimSpace(s[start:]))
 	return parts
+}
+
+func intWidens(arg runtime.Value, typeStr string) bool {
+	return runtime.CanWidenInt(arg, runtime.IntWidensToName(typeStr))
 }

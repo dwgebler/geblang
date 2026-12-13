@@ -33,10 +33,10 @@ func TestCollectionType_NestedAliasesKeepWriteConstraints(t *testing.T) {
 	if !handled || !matched {
 		t.Fatal("valid nested collection rejected")
 	}
-	if runtime.CollectionWriteMatches(inner, 0, runtime.String{Value: "wrong"}) {
+	if runtime.CollectionWriteMatches(inner, 0, runtime.String{Value: "wrong"}, nil) {
 		t.Fatal("nested alias accepted an incompatible write")
 	}
-	if !runtime.CollectionWriteMatches(inner, 0, runtime.SmallInt{Value: 2}) {
+	if !runtime.CollectionWriteMatches(inner, 0, runtime.SmallInt{Value: 2}, nil) {
 		t.Fatal("nested alias rejected a compatible write")
 	}
 }
@@ -69,7 +69,7 @@ func TestCollectionType_DictionaryAliasesShareConstraints(t *testing.T) {
 
 		matched, _ := runtime.CheckCollectionType(value, collectionType(t, "dict<string,int>"), matchesLeaf)
 
-		if !matched || runtime.CollectionWriteMatches(alias, 1, runtime.String{Value: "wrong"}) {
+		if !matched || runtime.CollectionWriteMatches(alias, 1, runtime.String{Value: "wrong"}, nil) {
 			t.Fatal("dictionary alias bypassed backing constraints")
 		}
 	}
@@ -94,7 +94,7 @@ func TestCollectionType_DynamicNarrowingKeepsMixedWrites(t *testing.T) {
 	runtime.CheckCollectionType(value, collectionType(t, "list<any>"), matchesLeaf)
 
 	matched, _ := runtime.CheckCollectionType(value, collectionType(t, "list<int>"), matchesLeaf)
-	allowsString := runtime.CollectionWriteMatches(value, 0, runtime.String{Value: "mixed"})
+	allowsString := runtime.CollectionWriteMatches(value, 0, runtime.String{Value: "mixed"}, nil)
 	value.Elements = append(value.Elements, runtime.String{Value: "mixed"})
 	again, _ := runtime.MatchCollectionType(value, collectionType(t, "list<int>"), matchesLeaf)
 
@@ -109,9 +109,9 @@ func TestCollectionType_ProtectedNestedWriteRejectsDynamicChild(t *testing.T) {
 	runtime.CheckCollectionType(outer, collectionType(t, "list<list<int>>"), matchesLeaf)
 	runtime.CheckCollectionType(child, collectionType(t, "list<any>"), matchesLeaf)
 
-	accepted := runtime.CollectionWriteMatches(outer, 0, child)
+	accepted := runtime.CollectionWriteMatches(outer, 0, child, nil)
 
-	if accepted || !runtime.CollectionWriteMatches(child, 0, runtime.String{Value: "mixed"}) {
+	if accepted || !runtime.CollectionWriteMatches(child, 0, runtime.String{Value: "mixed"}, nil) {
 		t.Fatal("nested write accepted an unprotected dynamic child")
 	}
 }
@@ -245,7 +245,7 @@ func BenchmarkCollectionType_CheckedWrite(b *testing.B) {
 	b.ReportAllocs()
 	b.ResetTimer()
 	for b.Loop() {
-		if !runtime.CollectionWriteMatches(value, 0, runtime.SmallInt{Value: 1}) {
+		if !runtime.CollectionWriteMatches(value, 0, runtime.SmallInt{Value: 1}, nil) {
 			b.Fatal("valid write rejected")
 		}
 	}

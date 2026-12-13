@@ -31,7 +31,7 @@ func TestCheckRejectsNamedCallAndUnionValuePartialFits(t *testing.T) {
 		{"int e = 0;\ne = u;", []string{"7:1: error[semantic]: cannot assign int | string to int e"}},
 		{"func g(IntOrStr p): void { int q = p; }", []string{"6:36: error[semantic]: cannot assign int | string to int q"}},
 		{"func g(IntOrStr p): void { int q = 0; q = p; }", []string{"6:39: error[semantic]: cannot assign int | string to int q"}},
-		{"func g(Num n): void { float x = n; }", []string{"6:33: error[semantic]: cannot assign int | float to float x"}},
+		{"func g(Num n): void { decimal x = n; }", []string{"6:35: error[semantic]: cannot assign int | float to decimal x"}},
 		{"func g(Num n): void { string s = n; }", []string{"6:34: error[semantic]: cannot assign int | float to string s"}},
 	}
 	dir := t.TempDir()

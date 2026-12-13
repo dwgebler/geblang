@@ -533,7 +533,7 @@ func cloneTypeRef(ref *ast.TypeRef) *ast.TypeRef {
 	}
 	out.Left = cloneTypeRef(ref.Left)
 	out.Right = cloneTypeRef(ref.Right)
-	return &out
+	return out.WithSignatureMapped(cloneTypeRef)
 }
 
 func (s *cloneState) cloneInstance(instance *Instance) *Instance {

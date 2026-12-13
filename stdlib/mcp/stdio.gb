@@ -1,0 +1,102 @@
+module mcp.stdio;
+import async;
+import io;
+import json;
+import async.sync as sync;
+import mcp.protocol as p;
+from mcp.session import Session;
+
+/**
+ * Serve newline-delimited JSON-RPC from `opts.input` (default stdin) to `opts.output` (default
+ * stdout) until the input ends. Requests run concurrently; responses and notifications are
+ * written whole, one per line. With the default output, the program's own stdout goes to stderr.
+ */
+export func serve(func(dict<string, any>, Session, ?func(dict<string, any>): void): ?dict<string, any> handler, dict<string, any> opts = {}): void {
+    any input = opts["input"] ?? io.stdin();
+    any output = opts["output"] ?? io.stdout();
+    any restore = opts.contains("output") ? null : io.redirectStdout(io.stderr());
+    let lock = sync.Mutex();
+    let write = func(dict<string, any> message): void {
+        lock.lock();
+        try {
+            io.writeln(output, json.stringify(message));
+            io.flush(output);
+        } finally {
+            lock.unlock();
+        }
+    };
+    Session session = Session();
+    dict<string, any> running = {};
+    let pending = sync.WaitGroup();
+    try {
+        while (true) {
+            let line = io.readLine(input);
+            if (line == null) {
+                break;
+            }
+            string text = (line as string).trim();
+            if (text.isEmpty()) {
+                continue;
+            }
+            any parsed = null;
+            try {
+                parsed = json.parse(text);
+            } catch (Error e) {
+                write(p.errorResponse(null, p.PARSE_ERROR, "parse error: ${e.message}"));
+                continue;
+            }
+            if (!(parsed instanceof dict)) {
+                write(p.errorResponse(null, p.INVALID_REQUEST, "a message must be a JSON object"));
+                continue;
+            }
+            let message = parsed as dict<string, any>;
+            if (!message.contains("id")) {
+                if (message["method"] == "notifications/cancelled") {
+                    cancel(session, running, ((message["params"] ?? {}) as dict<string, any>)["requestId"] ?? null);
+                } else {
+                    handler(message, session, null);
+                }
+                continue;
+            }
+            if (message["method"] == "initialize") {
+                let response = handler(message, session, write);
+                write(response as dict<string, any>);
+                continue;
+            }
+            for (key in running.keys()) {
+                if (async.done(running[key])) {
+                    running.remove(key);
+                }
+            }
+            pending.add(1);
+            running[json.stringify(message["id"])] = start(handler, message, session, write, pending);
+        }
+        pending.wait();
+    } finally {
+        if (restore != null) {
+            (restore as func(): void)();
+        }
+    }
+}
+
+func start(func(dict<string, any>, Session, ?func(dict<string, any>): void): ?dict<string, any> handler, dict<string, any> message, Session session, func(dict<string, any>): void write, sync.WaitGroup pending): any {
+    return async.run(func(): void {
+        try {
+            let response = handler(message, session, write);
+            if (response != null && !session.takeCancelled(message["id"])) {
+                write(response as dict<string, any>);
+            }
+        } finally {
+            pending.done();
+        }
+    });
+}
+
+func cancel(Session session, dict<string, any> running, any id): void {
+    string key = json.stringify(id);
+    if (!running.contains(key) || async.done(running[key])) {
+        return;
+    }
+    session._forceCancel(id);
+    (running[key] as Task).cancel();
+}

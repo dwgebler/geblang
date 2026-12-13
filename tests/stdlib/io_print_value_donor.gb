@@ -1,0 +1,8 @@
+module io_print_value_donor;
+import io;
+
+export let say = (string x) => io.println(x);
+
+export func echo(string x) {
+    return io.print(x);
+}

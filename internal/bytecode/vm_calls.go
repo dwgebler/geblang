@@ -502,6 +502,7 @@ func (vm *VM) enterFunctionVMValueProven(instruction Instruction, ip int, functi
 	}
 	argc := len(stackArgs)
 	paramCount := len(function.ParamSlots)
+	widenStackArgs(function, stackArgs)
 	if argc > 0 && runtime.MethodPatchesActive() {
 		if replacement, ok := vm.methodPatchFor(function, stackArgs[0].ToValue()); ok {
 			args := make([]runtime.Value, argc)
@@ -565,8 +566,8 @@ func (vm *VM) enterFunctionVMValueProven(instruction Instruction, ip int, functi
 			} else {
 				spec = vm.typeSpec(pt)
 			}
-			if spec.collectionRef != nil && len(typeParams) == 0 && len(inherited) == 0 && stackArgs[i].Kind == runtime.VMKindBoxed {
-				if declared := runtime.CollectionDeclaredType(stackArgs[i].Boxed); declared != nil && runtime.CollectionTypeAccepts(declared, spec.collectionRef) {
+			if spec.ref != nil && len(typeParams) == 0 && len(inherited) == 0 && stackArgs[i].Kind == runtime.VMKindBoxed {
+				if declared := runtime.CollectionDeclaredType(stackArgs[i].Boxed); declared != nil && runtime.CollectionTypeAccepts(declared, spec.ref) {
 					continue
 				}
 			}
@@ -841,6 +842,7 @@ func (vm *VM) matchVMValueToTypeSpecWith(typeParams map[string]bool, inherited m
 // frameMeta is the per-function data a call frame needs for return checks and binding resolution.
 type frameMeta struct {
 	returnSpec    *vmTypeSpec
+	returnWiden   string
 	yieldSpec     *vmTypeSpec
 	typeParams    map[string]bool
 	ownTypeParams map[string]bool
@@ -905,6 +907,9 @@ func newFrameMeta(function FunctionInfo, spec func(string) vmTypeSpec) *frameMet
 		return nil
 	}
 	meta := &frameMeta{returnSpec: returnSpec, yieldSpec: yieldSpec, typeParams: function.matchTypeParams, ownTypeParams: function.typeParamSet}
+	if returnSpec != nil {
+		meta.returnWiden = runtime.IntWidensToName(function.ReturnCheckType)
+	}
 	meta.needsBindings = (returnSpec != nil && specMentionsTypeParam(*returnSpec, function.matchTypeParams)) ||
 		(yieldSpec != nil && specMentionsTypeParam(*yieldSpec, function.matchTypeParams))
 	return meta
@@ -1129,6 +1134,9 @@ func (vm *VM) startFunctionWithValidation(instruction Instruction, ip int, funct
 		offset := function.receiverOffset()
 		return 0, vm.runtimeError(instruction, "%s expects at most %d arguments, got %d", vm.displayFunctionName(function.Name), len(function.ParamSlots)-offset, argc-offset)
 	}
+	if function.paramWiden != nil {
+		widenArgs(function, provided, 0)
+	}
 	required := len(function.ParamSlots)
 	if function.Variadic && required > 0 {
 		required--
@@ -1192,9 +1200,15 @@ func (vm *VM) startFunctionWithValidation(instruction Instruction, ip int, funct
 			if function.Variadic && i == len(function.ParamSlots)-1 {
 				values = arg.(*runtime.List).Elements
 			}
-			for _, arg := range values {
+			for j, arg := range values {
 				if msg, ok := vm.paramMismatchMessage(function, i, arg, typeParams, inherited); !ok {
 					return vm.throwTyped(instruction, ip, "TypeError", msg)
+				}
+				if widened, ok := vm.widenBoundInt(arg, function.ParamTypes[i], inherited); ok {
+					values[j] = widened
+					if len(values) == 1 && !(function.Variadic && i == len(function.ParamSlots)-1) {
+						args[i] = widened
+					}
 				}
 			}
 		}
@@ -3662,7 +3676,7 @@ func (vm *VM) DeserializeIntoChunkClass(class runtime.BytecodeClass, value runti
 				if i < len(classInfo.FieldCheckTypes) && classInfo.FieldCheckTypes[i] != "" {
 					value = native.ConvertParsedNumbers(value, classInfo.FieldCheckTypes[i])
 				}
-				if msg, ok := vm.fieldWriteMismatch(instance, fieldName, value); !ok {
+				if msg, ok := vm.checkFieldWrite(instance, fieldName, &value); !ok {
 					return nil, runtime.ClassifiedError{Class: "TypeError", Message: msg}
 				}
 				instance.SetField(fieldName, value)
@@ -3674,7 +3688,7 @@ func (vm *VM) DeserializeIntoChunkClass(class runtime.BytecodeClass, value runti
 				continue
 			}
 			value := native.ConvertParsedNumbers(entry.Value, field.TypeName)
-			if msg, ok := vm.fieldWriteMismatch(instance, field.Name, value); !ok {
+			if msg, ok := vm.checkFieldWrite(instance, field.Name, &value); !ok {
 				return nil, runtime.ClassifiedError{Class: "TypeError", Message: msg}
 			}
 			instance.SetField(field.Name, value)
@@ -4393,7 +4407,7 @@ func (vm *VM) methodDirectIndex(instance *runtime.Instance, name string, args []
 		return 0, false
 	}
 	indices, ok := vm.lookupMethod(classInfo, name)
-	if !ok || (vm.hasForeignAncestor(classInfo) && !vm.localOverloadApplies(indices, args, 1)) {
+	if !ok || (vm.hasForeignAncestor(classInfo) && !vm.localOverloadApplies(indices, args, 1, false)) {
 		return 0, false
 	}
 	functionIndex, err := vm.selectRuntimeFunction(Instruction{}, plainOverload(name), indices, args, 1)
@@ -4538,7 +4552,7 @@ func (vm *VM) CallStaticMethodNamed(classIndex int64, name string, args []runtim
 			if err == nil {
 				return vm.callStaticFunction(functionIndex, callArgs)
 			}
-			if module, parentClass, boundary := vm.crossModuleBoundary(classInfo); !boundary || vm.moduleLoader == nil || !vm.moduleLoader.MethodOverloadApplies(module, parentClass, "__callStatic", true, callArgs) {
+			if module, parentClass, boundary := vm.crossModuleBoundary(classInfo); !boundary || vm.moduleLoader == nil || !vm.moduleLoader.MethodOverloadApplies(module, parentClass, "__callStatic", true, callArgs, true) {
 				return nil, err
 			}
 		}
@@ -4593,7 +4607,7 @@ func (vm *VM) staticDirectIndex(classIndex int64, name string, args []runtime.Va
 	}
 	classInfo := &vm.curMod.Chunk.Classes[classIndex]
 	indices, ok := vm.lookupStaticMethod(classInfo, name)
-	if !ok || (vm.hasForeignAncestor(classInfo) && !vm.localOverloadApplies(indices, args, 0)) {
+	if !ok || (vm.hasForeignAncestor(classInfo) && !vm.localOverloadApplies(indices, args, 0, false)) {
 		return 0, false
 	}
 	functionIndex, err := vm.selectRuntimeFunction(Instruction{}, plainOverload(name), indices, args, 0)

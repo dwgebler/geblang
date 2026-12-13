@@ -86,7 +86,7 @@ func castHasQualifiedType(typ *ast.TypeRef) bool {
 	if strings.Contains(typ.Name, ".") || castHasQualifiedType(typ.Left) || castHasQualifiedType(typ.Right) {
 		return true
 	}
-	for _, arg := range typ.Arguments {
+	for _, arg := range append(typ.Arguments, typ.SignatureTypes()...) {
 		if castHasQualifiedType(arg) {
 			return true
 		}
@@ -95,8 +95,8 @@ func castHasQualifiedType(typ *ast.TypeRef) bool {
 }
 
 // CastFailureMessage names a rejected cast's first offending part; qualify module-qualifies names both sides share but declare apart.
-func CastFailureMessage(value Value, declared string, typ *ast.TypeRef, match func(Value, *ast.TypeRef) bool, qualify func(declared string, value Value, got ...string) (string, []string)) string {
-	declared, got := qualify(declared, value, value.TypeName())
+func CastFailureMessage(value Value, declared string, typ *ast.TypeRef, match func(Value, *ast.TypeRef) bool, qualify func(declared string, value Value, got ...string) (string, []string), shapes func(Value) ([]CallableShape, bool)) string {
+	declared, got := qualify(declared, value, CallableTypeName(value, shapes))
 	message := "cannot cast " + got[0] + " to " + declared
 	m, ok := findCastMismatch(value, typ, match, "")
 	if !ok {
@@ -106,7 +106,7 @@ func CastFailureMessage(value Value, declared string, typ *ast.TypeRef, match fu
 	if m.role != "" {
 		subject = strings.TrimSpace(m.path + " " + m.role + " " + castShowValue(m.actual))
 	}
-	want, actual := qualify(m.want, m.actual, m.actual.TypeName())
+	want, actual := qualify(m.want, m.actual, CallableTypeName(m.actual, shapes))
 	return fmt.Sprintf("%s: %s is %s, not %s", message, subject, actual[0], want)
 }
 
@@ -256,6 +256,18 @@ func substituteBoundArgs(typ *ast.TypeRef, bindings map[string]string, parse fun
 		list.Arguments[0] = element
 		return list, true
 	}
+	if typ.Signature {
+		changed := false
+		out := typ.WithSignatureMapped(func(t *ast.TypeRef) *ast.TypeRef {
+			sub, ok := substituteBoundRef(t, bindings, parse)
+			if !ok {
+				return t
+			}
+			changed = true
+			return sub
+		})
+		return out, changed
+	}
 	var args []*ast.TypeRef
 	for i, arg := range typ.Arguments {
 		sub, ok := substituteBoundRef(arg, bindings, parse)
@@ -293,7 +305,7 @@ func TypeRefUsesTypeParameter(typ *ast.TypeRef, params map[string]bool) bool {
 	if params[strings.ToLower(typ.Name)] {
 		return true
 	}
-	for _, arg := range typ.Arguments {
+	for _, arg := range append(typ.Arguments, typ.SignatureTypes()...) {
 		if TypeRefUsesTypeParameter(arg, params) {
 			return true
 		}

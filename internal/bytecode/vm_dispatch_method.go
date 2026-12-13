@@ -380,7 +380,7 @@ func (vm *VM) callDeferredValueMethod(instruction Instruction, receiver runtime.
 		value, _, err := native.ErrorInstanceMethod(instance, name, args)
 		return value, err
 	}
-	return primitiveMethod(receiver, name, args)
+	return vm.primitiveMethod(receiver, name, args)
 }
 
 // callResolvedMethod skips classInfo/methodLookup/overload-selection

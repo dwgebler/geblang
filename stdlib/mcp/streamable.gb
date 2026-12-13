@@ -1,0 +1,485 @@
+module mcp.streamable;
+import crypt;
+import http;
+import json;
+import secrets;
+import store;
+import time;
+import async.atomic as atomic;
+import async.sync as sync;
+import mcp.protocol as p;
+from mcp.session import Session;
+
+export const string WELL_KNOWN = "/.well-known/oauth-protected-resource";
+
+/**
+ * A Streamable HTTP request handler (request dict in, response dict out) for `handler(message, session, emit)`.
+ * Requests for `WELL_KNOWN` paths answer with the protected-resource metadata when `opts.resourceMetadata` is set.
+ * Options: allowedHosts, allowedOrigins, authenticate (`func(string token, dict<string, any> request): any`; null
+ * or false rejects), resourceMetadata, sessionTtlMs (default 3600000) and maxSessions (default 10000).
+ */
+export func handler(func(dict<string, any>, Session, ?func(dict<string, any>): void): ?dict<string, any> handle, dict<string, any> opts = {}): func(dict<string, any>): dict<string, any> {
+    let sessions = SessionTable((opts["sessionTtlMs"] ?? 3600000) as int, (opts["maxSessions"] ?? 10000) as int);
+    return func(dict<string, any> request): dict<string, any> {
+        return serveRequest(handle, opts, sessions, request);
+    };
+}
+
+func serveRequest(func(dict<string, any>, Session, ?func(dict<string, any>): void): ?dict<string, any> handle, dict<string, any> opts, SessionTable sessions, dict<string, any> request): dict<string, any> {
+    string path = (request["path"] ?? "/") as string;
+    if (!hostAllowed(opts, request)) {
+        return rpcError(403, null, p.INVALID_REQUEST, "host not allowed");
+    }
+    if (path.startsWith(WELL_KNOWN)) {
+        return metadata(opts, request, path.substring(WELL_KNOWN.length(), path.length()));
+    }
+    if (!originAllowed(opts, request)) {
+        return rpcError(403, null, p.INVALID_REQUEST, "origin not allowed");
+    }
+    string verb = ((request["method"] ?? "GET") as string).upper();
+    ?string sessionId = header(request, "Mcp-Session-Id");
+    if (verb != "POST" && verb != "DELETE") {
+        return {"status": 405, "headers": {"Allow": "POST, DELETE"}, "body": ""};
+    }
+    any auth = null;
+    if (opts.contains("authenticate")) {
+        ?string authorization = header(request, "Authorization");
+        if (authorization != null && authorization.lower().startsWith("bearer ")) {
+            auth = (opts["authenticate"] as func(string, dict<string, any>): any)(authorization.substring(7, authorization.length()).trim(), request);
+        }
+        if (auth == null || auth == false) {
+            return unauthorized(opts, request, path);
+        }
+    }
+    if (verb == "DELETE") {
+        if (sessionId != null && sessions.get(sessionId) != null) {
+            sessions.forget(sessionId);
+            return {"status": 204, "body": ""};
+        }
+        return rpcError(404, null, p.INVALID_REQUEST, "session not found");
+    }
+    if (!isJson(header(request, "Content-Type"))) {
+        return rpcError(415, null, p.INVALID_REQUEST, "Content-Type must be application/json");
+    }
+    any parsed = null;
+    try {
+        parsed = json.parse(bodyText(request["body"] ?? ""));
+    } catch (Error e) {
+        return rpcError(400, null, p.PARSE_ERROR, "parse error: ${e.message}");
+    }
+    if (!(parsed instanceof dict)) {
+        return rpcError(400, null, p.INVALID_REQUEST, "a message must be a JSON object");
+    }
+    let message = parsed as dict<string, any>;
+    let session = Session();
+    session.auth = auth;
+    if (message["method"] == "initialize") {
+        return initialize(handle, sessions, message, session);
+    }
+    if (sessionId != null) {
+        let state = sessions.get(sessionId);
+        if (state == null) {
+            return rpcError(404, message["id"] ?? null, p.INVALID_REQUEST, "session not found");
+        }
+        restore(sessions, sessionId, state as dict<string, any>, session);
+    } else if (message.contains("id")) {
+        string mismatch = headerMismatch(request, message);
+        if (!mismatch.isEmpty()) {
+            return rpcError(400, message["id"], p.HEADER_MISMATCH, mismatch);
+        }
+    }
+    if (!message.contains("id")) {
+        if (sessionId != null && message["method"] == "notifications/cancelled") {
+            let params = (message["params"] ?? {}) as dict<string, any>;
+            sessions.cancel(sessionId, params["requestId"] ?? null);
+        } else {
+            handle(message, session, null);
+            save(sessions, sessionId, session);
+        }
+        return {"status": 202, "body": ""};
+    }
+    if (wantsStream(request, message, session)) {
+        return stream(handle, sessions, sessionId, message, session);
+    }
+    sessions.begin(sessionId, message["id"]);
+    try {
+        let response = handle(message, session, null) as dict<string, any>;
+        save(sessions, sessionId, session);
+        return jsonResponse(statusFor(response), response);
+    } finally {
+        sessions.end(sessionId, message["id"]);
+    }
+}
+
+func initialize(func(dict<string, any>, Session, ?func(dict<string, any>): void): ?dict<string, any> handle, SessionTable sessions, dict<string, any> message, Session session): dict<string, any> {
+    let response = handle(message, session, null) as dict<string, any>;
+    if (response.contains("error")) {
+        return jsonResponse(400, response);
+    }
+    string id = sessions.create({"version": session.legacyVersion(), "initialized": false, "logRank": -1});
+    let out = jsonResponse(200, response);
+    out["headers"]["Mcp-Session-Id"] = id;
+    return out;
+}
+
+func restore(SessionTable sessions, string id, dict<string, any> state, Session session): void {
+    session._set("legacyVersion", state["version"]);
+    session._set("initialized", state["initialized"]);
+    session._set("logRank", state["logRank"]);
+    session.cancelProbe = func(any requestId): bool {
+        return sessions.takeCancelled(id, requestId);
+    };
+}
+
+func save(SessionTable sessions, ?string id, Session session): void {
+    if (id != null) {
+        sessions.update(id, {"version": session.legacyVersion(), "initialized": session.initialized(), "logRank": session._currentLogRank()});
+    }
+}
+
+func stream(func(dict<string, any>, Session, ?func(dict<string, any>): void): ?dict<string, any> handle, SessionTable sessions, ?string sessionId, dict<string, any> message, Session session): dict<string, any> {
+    let response = http.stream(func(any out): void {
+        let lock = sync.Mutex();
+        let gone = atomic.AtomicBool(false);
+        let write = func(dict<string, any> payload): void {
+            lock.lock();
+            try {
+                if (!gone.load()) {
+                    http.streamWrite(out, "event: message\ndata: ${json.stringify(payload)}\n\n");
+                    http.streamFlush(out);
+                }
+            } catch (Error e) {
+                gone.store(true);
+                session._forceCancel(message["id"]);
+            } finally {
+                lock.unlock();
+            }
+        };
+        sessions.begin(sessionId, message["id"]);
+        try {
+            let result = handle(message, session, write);
+            save(sessions, sessionId, session);
+            if (result != null && !session.takeCancelled(message["id"])) {
+                write(result as dict<string, any>);
+            }
+        } finally {
+            sessions.end(sessionId, message["id"]);
+            http.streamClose(out);
+        }
+    }) as dict<string, any>;
+    response["status"] = 200;
+    response["headers"] = {"Content-Type": "text/event-stream", "Cache-Control": "no-cache", "X-Accel-Buffering": "no"};
+    return response;
+}
+
+/** Whether to answer with SSE: the client accepts it and asked for progress or log notifications. */
+func wantsStream(dict<string, any> request, dict<string, any> message, Session session): bool {
+    if (!(header(request, "Accept") ?? "").contains("text/event-stream")) {
+        return false;
+    }
+    let params = message["params"] ?? {};
+    let meta = params instanceof dict ? ((params as dict<string, any>)["_meta"] ?? {}) : {};
+    if (!(meta instanceof dict)) {
+        return false;
+    }
+    let m = meta as dict<string, any>;
+    return m.contains("progressToken") || m.contains(p.META_LOG_LEVEL) || session._currentLogRank() >= 0;
+}
+
+/** The header-mismatch message for a stateless request, or "" when its headers agree with the body. */
+func headerMismatch(dict<string, any> request, dict<string, any> message): string {
+    let rawParams = message["params"] ?? {};
+    let params = rawParams instanceof dict ? rawParams as dict<string, any> : {};
+    let rawMeta = params["_meta"] ?? {};
+    let meta = rawMeta instanceof dict ? rawMeta as dict<string, any> : {};
+    if (!meta.contains(p.META_VERSION)) {
+        return "";
+    }
+    ?string version = header(request, "MCP-Protocol-Version");
+    if (version != meta[p.META_VERSION]) {
+        return "Header mismatch: MCP-Protocol-Version header value '${version ?? ""}' does not match body value '${meta[p.META_VERSION]}'";
+    }
+    ?string method = header(request, "Mcp-Method");
+    if (method != message["method"]) {
+        return "Header mismatch: Mcp-Method header value '${method ?? ""}' does not match body value '${message["method"]}'";
+    }
+    let target = message["method"] == "resources/read" ? params["uri"] ?? null : params["name"] ?? null;
+    if (["tools/call", "resources/read", "prompts/get"].contains(message["method"])) {
+        ?string name = decodeName(header(request, "Mcp-Name"));
+        if (name != target) {
+            return "Header mismatch: Mcp-Name header value '${name ?? ""}' does not match body value '${target}'";
+        }
+    }
+    return "";
+}
+
+func decodeName(?string value): ?string {
+    if (value != null && value.startsWith("=?base64?") && value.endsWith("?=")) {
+        return crypt.base64Decode(value.substring(9, value.length() - 2));
+    }
+    return value;
+}
+
+/** Rejects DNS-rebinding requests: the Host must be loopback unless `allowedHosts` lists it ("*" allows any). */
+func hostAllowed(dict<string, any> opts, dict<string, any> request): bool {
+    string host = (header(request, "Host") ?? request["host"] ?? "") as string;
+    if (host.isEmpty()) {
+        return true;
+    }
+    if (!opts.contains("allowedHosts")) {
+        return isLoopback(hostname(host));
+    }
+    let allowed = opts["allowedHosts"] as list<any>;
+    return allowed.contains("*") || allowed.contains(host.lower()) || allowed.contains(hostname(host));
+}
+
+func originAllowed(dict<string, any> opts, dict<string, any> request): bool {
+    ?string origin = header(request, "Origin");
+    if (origin == null) {
+        return true;
+    }
+    if (((opts["allowedOrigins"] ?? []) as list<any>).contains(origin)) {
+        return true;
+    }
+    string originHost = origin.contains("://") ? origin.substring(origin.indexOf("://") + 3, origin.length()) : origin;
+    if (originHost.contains("/")) {
+        originHost = originHost.substring(0, originHost.indexOf("/"));
+    }
+    string host = (header(request, "Host") ?? request["host"] ?? "") as string;
+    if (!host.isEmpty() && originHost.lower() == host.lower()) {
+        return true;
+    }
+    return isLoopback(hostname(originHost)) && (host.isEmpty() || isLoopback(hostname(host)));
+}
+
+/** The lower-cased host name of a `host[:port]` value, keeping the brackets of an IPv6 literal. */
+func hostname(string hostPort): string {
+    string value = hostPort.lower();
+    if (value.startsWith("[")) {
+        return value.contains("]") ? value.substring(0, value.indexOf("]") + 1) : value;
+    }
+    return value.contains(":") ? value.substring(0, value.indexOf(":")) : value;
+}
+
+func isLoopback(string name): bool {
+    return ["localhost", "127.0.0.1", "[::1]"].contains(name);
+}
+
+func isJson(?string contentType): bool {
+    if (contentType == null) {
+        return false;
+    }
+    string base = contentType.contains(";") ? contentType.substring(0, contentType.indexOf(";")) : contentType;
+    return base.trim().lower() == "application/json";
+}
+
+/** Legacy sessions with idle expiry and a cap that evicts the least recently used, plus per-request cancel markers. */
+class SessionTable {
+    int ttlMs;
+    int maxSessions;
+    store.Store records;
+    store.Store order;
+    store.Store markers;
+    store.Store state;
+
+    func SessionTable(int ttlMs, int maxSessions) {
+        if (ttlMs <= 0 || maxSessions <= 0) {
+            throw ValueError("mcp: sessionTtlMs and maxSessions must be positive");
+        }
+        this.ttlMs = ttlMs;
+        this.maxSessions = maxSessions;
+        this.records = store.Store();
+        this.order = store.Store();
+        this.markers = store.Store();
+        this.state = store.Store();
+        this.state.set("next", 0);
+        this.state.set("head", 0);
+        this.state.set("sweptAt", time.monotonic());
+    }
+
+    func create(dict<string, any> data): string {
+        this._maybeSweep();
+        string id = secrets.randomHex(16);
+        int seq = this.state.incr("next");
+        this.order.set(seq, id);
+        this.records.set(id, {"data": data, "seenAt": time.monotonic(), "seq": seq});
+        while (this.records.len() > this.maxSessions && this._evictOldest()) {
+        }
+        return id;
+    }
+
+    /** The session's state, or null when it is unknown or idle past the TTL; reading it counts as use. */
+    func get(string id): ?dict<string, any> {
+        let record = this.records.get(id);
+        if (record == null) {
+            return null;
+        }
+        let entry = record as dict<string, any>;
+        if (time.monotonic() - (entry["seenAt"] as int) > this.ttlMs) {
+            this.forget(id);
+            return null;
+        }
+        this._touch(id, entry["data"] as dict<string, any>, entry["seq"] as int);
+        return entry["data"] as dict<string, any>;
+    }
+
+    func update(string id, dict<string, any> data): void {
+        let record = this.records.get(id);
+        if (record != null) {
+            this._touch(id, data, (record as dict<string, any>)["seq"] as int);
+        }
+    }
+
+    # A fresh sequence number moves the session to the back of the eviction order.
+    func _touch(string id, dict<string, any> data, int oldSeq): void {
+        int seq = this.state.incr("next");
+        this.order.set(seq, id);
+        this.records.set(id, {"data": data, "seenAt": time.monotonic(), "seq": seq});
+        this.order.delete(oldSeq);
+    }
+
+    func forget(string id): void {
+        let record = this.records.get(id);
+        this.records.delete(id);
+        if (record != null) {
+            this.order.delete((record as dict<string, any>)["seq"]);
+        }
+        string prefix = ":${id}:";
+        for (key in this.markers.keys()) {
+            if ((key as string).substring(1, prefix.length() + 1) == prefix) {
+                this.markers.delete(key);
+            }
+        }
+    }
+
+    func begin(?string id, any requestId): void {
+        if (id != null) {
+            this.markers.set("r:${id}:${json.stringify(requestId)}", true);
+        }
+    }
+
+    func end(?string id, any requestId): void {
+        if (id != null) {
+            string suffix = ":${id}:${json.stringify(requestId)}";
+            this.markers.delete("r" + suffix);
+            this.markers.delete("c" + suffix);
+        }
+    }
+
+    /** Records a cancellation only for a request of this session that is still running. */
+    func cancel(string id, any requestId): void {
+        string suffix = ":${id}:${json.stringify(requestId)}";
+        if (this.markers.has("r" + suffix)) {
+            this.markers.set("c" + suffix, true);
+        }
+    }
+
+    func takeCancelled(string id, any requestId): bool {
+        string key = "c:${id}:${json.stringify(requestId)}";
+        if (!this.markers.has(key)) {
+            return false;
+        }
+        this.markers.delete(key);
+        return true;
+    }
+
+    func sweep(): void {
+        int now = time.monotonic();
+        for (key in this.records.keys()) {
+            let record = this.records.get(key);
+            if (record != null && now - ((record as dict<string, any>)["seenAt"] as int) > this.ttlMs) {
+                this.forget(key as string);
+            }
+        }
+    }
+
+    func _maybeSweep(): void {
+        int now = time.monotonic();
+        let last = this.state.get("sweptAt");
+        if (now - (last as int) >= 60000 && this.state.compareAndSet("sweptAt", last, now)) {
+            this.sweep();
+        }
+    }
+
+    # Claims the oldest sequence slot atomically, so concurrent evictions never pick the same session.
+    func _evictOldest(): bool {
+        while (true) {
+            int head = this.state.get("head") as int;
+            if (head >= (this.state.get("next") as int)) {
+                return false;
+            }
+            if (!this.state.compareAndSet("head", head, head + 1)) {
+                continue;
+            }
+            let id = this.order.get(head + 1);
+            if (id == null) {
+                continue;
+            }
+            let record = this.records.get(id);
+            if (record != null && (record as dict<string, any>)["seq"] == head + 1) {
+                this.forget(id as string);
+                return true;
+            }
+        }
+        return false;
+    }
+}
+
+func metadata(dict<string, any> opts, dict<string, any> request, string resourcePath): dict<string, any> {
+    if (!opts.contains("resourceMetadata")) {
+        return {"status": 404, "body": ""};
+    }
+    dict<string, any> body = {"resource": baseUrl(request) + resourcePath, ...(opts["resourceMetadata"] as dict<string, any>)};
+    return {"status": 200, "headers": {"Content-Type": "application/json"}, "body": json.stringify(body)};
+}
+
+func unauthorized(dict<string, any> opts, dict<string, any> request, string path): dict<string, any> {
+    string challenge = "Bearer";
+    if (opts.contains("resourceMetadata")) {
+        challenge = "Bearer resource_metadata=\"${baseUrl(request)}${WELL_KNOWN}${path}\"";
+    }
+    let out = rpcError(401, null, p.INVALID_REQUEST, "unauthorized");
+    out["headers"]["WWW-Authenticate"] = challenge;
+    return out;
+}
+
+func baseUrl(dict<string, any> request): string {
+    return "${request["scheme"] ?? "http"}://${header(request, "Host") ?? request["host"] ?? "localhost"}";
+}
+
+func statusFor(dict<string, any> response): int {
+    if (!response.contains("error")) {
+        return 200;
+    }
+    int code = (response["error"] as dict<string, any>)["code"] as int;
+    if (code == p.METHOD_NOT_FOUND) {
+        return 404;
+    }
+    return [p.PARSE_ERROR, p.INVALID_REQUEST, p.INVALID_PARAMS, p.HEADER_MISMATCH, p.UNSUPPORTED_VERSION].contains(code) ? 400 : 200;
+}
+
+func rpcError(int status, any id, int code, string message): dict<string, any> {
+    return jsonResponse(status, p.errorResponse(id, code, message));
+}
+
+func jsonResponse(int status, dict<string, any> payload): dict<string, any> {
+    return {"status": status, "headers": {"Content-Type": "application/json"}, "body": json.stringify(payload)};
+}
+
+func bodyText(any body): string {
+    return body instanceof bytes ? (body as bytes).toString() : body as string;
+}
+
+func header(dict<string, any> request, string name): ?string {
+    let headers = request["headers"] ?? {};
+    if (!(headers instanceof dict)) {
+        return null;
+    }
+    string wanted = name.lower();
+    for (key, value in headers as dict<string, any>) {
+        if ((key as string).lower() == wanted) {
+            return value instanceof list ? ((value as list<any>).length() > 0 ? (value as list<any>)[0] as string : null) : value as string;
+        }
+    }
+    return null;
+}

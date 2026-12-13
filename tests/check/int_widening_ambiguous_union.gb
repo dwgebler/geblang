@@ -1,0 +1,9 @@
+/**
+ * @category Tests
+ * @summary geblang check MUST reject an int variable for a float | decimal
+ *          parameter; with two numeric targets the widening is ambiguous.
+ */
+func measure(float | decimal value): void {}
+
+int n = 3;
+measure(n);

@@ -27,7 +27,7 @@ export interface SessionStore {
     func clear(dict<string, any> response, dict<string, any> request): dict<string, any>;
 }
 
-## Reads a signed cookie-backed session dictionary from a request.
+## Reads a signed cookie-backed session dictionary from a request; an expired or exp-less token reads as no session.
 export func session(dict<string, any> request, string secret): dict<string, any> {
     let token = http.requestObject(request).cookie("geb_session");
     if (token.isEmpty()) {
@@ -37,13 +37,24 @@ export func session(dict<string, any> request, string secret): dict<string, any>
     if (verified == null || !(verified instanceof dict)) {
         return {};
     }
-    return verified as dict<string, any>;
+    let claims = verified as dict<string, any>;
+    if (!claims.hasKey("exp") || !claims.hasKey("session") || !(claims["session"] instanceof dict)) {
+        return {};
+    }
+    return claims["session"] as dict<string, any>;
 }
 
-## Writes a signed cookie-backed session dictionary to a response.
-export func withSession(dict<string, any> response, dict<string, any> data, string secret, dict<string, any> options): dict<string, any> {
-    let token = crypt.jwtSign(data, secret);
-    return http.withCookieOptions(response, "geb_session", token, options);
+## Writes a signed session cookie that expires after ttl seconds; HttpOnly, SameSite=Lax, and Secure on https requests by default.
+export func withSession(dict<string, any> response, dict<string, any> data, string secret, dict<string, any> options, int ttl = 3600, dict<string, any> request = {}): dict<string, any> {
+    if (ttl <= 0) {
+        throw ValueError("session ttl must be positive");
+    }
+    let token = crypt.jwtSign({"session": data, "exp": datetime.nowUnix() + ttl}, secret);
+    let cookieOptions = sessionCookieOptions(options, ttl);
+    if (!cookieOptions.hasKey("secure") && request.hasKey("scheme") && (request["scheme"] as string) == "https") {
+        cookieOptions["secure"] = true;
+    }
+    return http.withCookieOptions(response, "geb_session", token, cookieOptions);
 }
 
 ## Clears the signed cookie-backed session cookie.
@@ -150,14 +161,23 @@ export class RedisSessionStore implements SessionStore {
 
     func load(dict<string, any> request): dict<string, any> {
         string id = http.requestObject(request).cookie(this.cookieName);
-        if (id.isEmpty()) {
+        if (!isValidSessionId(id)) {
             return {};
         }
         let value = this.client.get(this.key(id));
         if (value == null) {
             return {};
         }
-        return json.parse(value as string) as dict<string, any>;
+        any parsed = null;
+        try {
+            parsed = json.parse(value as string);
+        } catch (Error e) {
+            return {};
+        }
+        if (!(parsed instanceof dict)) {
+            return {};
+        }
+        return parsed as dict<string, any>;
     }
 
     func save(dict<string, any> response, dict<string, any> data, dict<string, any> options, dict<string, any> request = {}): dict<string, any> {

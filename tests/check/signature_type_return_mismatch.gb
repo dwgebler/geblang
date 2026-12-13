@@ -1,0 +1,9 @@
+/**
+ * @category Tests
+ * @summary geblang check MUST flag a function whose declared return does not fit the signature return type.
+ */
+func apply(int a, func(int): int f): int {
+    return f(a);
+}
+
+apply(1, func(int n): string { return "x"; });

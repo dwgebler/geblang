@@ -18,12 +18,12 @@ f, d = 1, 2;
 [nf, u] = [-3, 4];
 {d, f} = {"d": 5, "f": true ? 6 : 7};
 f = 8;
-[f] = [k];
+[d] = [f];
 {f} = {"g": 1};
 [f] = [` + huge + `];
 `
 	want := []string{
-		"11:2: cannot assign int to float f",
+		"11:2: cannot assign float to decimal d",
 		"12:2: cannot assign null to float f",
 		"13:8: integer literal " + huge + " is too large for float",
 	}

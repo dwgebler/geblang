@@ -479,7 +479,7 @@ func (vm *VM) reflectNativeCall(fn string, args []runtime.Value) (runtime.Value,
 		if !ok {
 			return nil, fmt.Errorf("reflect.setField field name must be string")
 		}
-		if msg, ok := vm.fieldWriteMismatch(instance, name.Value, args[2]); !ok {
+		if msg, ok := vm.checkFieldWrite(instance, name.Value, &args[2]); !ok {
 			return nil, runtime.ClassifiedError{Class: "TypeError", Message: msg}
 		}
 		locked := vm.lockProgramWrite()

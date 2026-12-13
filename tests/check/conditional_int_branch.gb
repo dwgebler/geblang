@@ -1,15 +1,15 @@
 /**
  * @category Tests
- * @summary geblang check MUST flag an int-typed conditional or `??` branch
- *          assigned to a decimal target; only integer literals widen.
+ * @summary geblang check MUST flag a float-typed conditional or `??` branch
+ *          assigned to a decimal target; int branches widen, floats never do.
  */
 class Box {
     decimal amount;
 }
 
-func pick(bool on, decimal d, int i, ?decimal maybe): decimal {
+func pick(bool on, decimal d, float f, ?decimal maybe): decimal {
     let box = Box();
-    box.amount = on ? d : i;
-    decimal viaCoalesce = maybe ?? i;
-    return on ? i : d;
+    box.amount = on ? d : f;
+    decimal viaCoalesce = maybe ?? f;
+    return on ? f : d;
 }

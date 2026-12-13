@@ -240,7 +240,7 @@ func (vm *VM) singleConstructorMatch(plan *constructPlan, args []runtime.Value) 
 		} else {
 			spec = vm.typeSpec(fn.ParamTypes[p])
 		}
-		if !vm.matchValueToTypeSpecWith(fn.matchTypeParams, nil, arg, spec) {
+		if !vm.matchValueToTypeSpecWith(fn.matchTypeParams, nil, arg, spec) && !intArgWidens(fn, p, arg) {
 			return false
 		}
 	}
@@ -299,7 +299,7 @@ func (vm *VM) initializeFields(instruction Instruction, instance *runtime.Instan
 				value = transformed
 			}
 			if !runtime.IsNull(value) {
-				if msg, ok := vm.fieldWriteMismatch(instance, step.name, value); !ok {
+				if msg, ok := vm.checkFieldWrite(instance, step.name, &value); !ok {
 					return runtime.ClassifiedError{Class: "TypeError", Message: msg}
 				}
 			}

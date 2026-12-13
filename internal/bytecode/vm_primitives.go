@@ -14,11 +14,11 @@ import (
 	"strings"
 )
 
-func primitiveMethod(receiver runtime.Value, name string, args []runtime.Value) (runtime.Value, error) {
+func (vm *VM) primitiveMethod(receiver runtime.Value, name string, args []runtime.Value) (runtime.Value, error) {
 	if _, isNull := receiver.(runtime.Null); isNull {
 		return nil, native.NullReceiverError(name)
 	}
-	result, err := builtinPrimitiveMethod(receiver, name, args)
+	result, err := vm.builtinPrimitiveMethod(receiver, name, args)
 	if err != nil && native.IsUnknownMethod(err) {
 		if extended, ok, extErr := native.ExtendedMethod(receiver, name, args, nil); ok {
 			return extended, extErr
@@ -48,11 +48,11 @@ func (vm *VM) primitiveMethodAt(ip int, receiver runtime.Value, name string, arg
 	typeName := receiver.TypeName()
 	if site.ip != ip || site.typeName != typeName || site.name != name {
 		if native.IsPrimitiveType(typeName) && !native.IsPrimitiveMethod(typeName, name) {
-			return primitiveMethod(receiver, name, args)
+			return vm.primitiveMethod(receiver, name, args)
 		}
 		*site = primitiveSite{ip: ip, typeName: typeName, name: name}
 	}
-	result, err := checkedPrimitiveMethod(receiver, name, args)
+	result, err := vm.checkedPrimitiveMethod(receiver, name, args)
 	if err != nil && native.IsUnknownMethod(err) {
 		if extended, ok, extErr := native.ExtendedMethod(receiver, name, args, nil); ok {
 			return extended, extErr
@@ -61,16 +61,16 @@ func (vm *VM) primitiveMethodAt(ip int, receiver runtime.Value, name string, arg
 	return result, err
 }
 
-func builtinPrimitiveMethod(receiver runtime.Value, name string, args []runtime.Value) (runtime.Value, error) {
+func (vm *VM) builtinPrimitiveMethod(receiver runtime.Value, name string, args []runtime.Value) (runtime.Value, error) {
 	// The cases below are shared across types and check arity first, so reject a foreign name up front.
 	if typeName := receiver.TypeName(); native.IsPrimitiveType(typeName) && !native.IsPrimitiveMethod(typeName, name) {
 		return nil, native.UnknownMethodError(typeName, name)
 	}
-	return checkedPrimitiveMethod(receiver, name, args)
+	return vm.checkedPrimitiveMethod(receiver, name, args)
 }
 
 // checkedPrimitiveMethod runs a method whose name is known to belong to the receiver's type.
-func checkedPrimitiveMethod(receiver runtime.Value, name string, args []runtime.Value) (runtime.Value, error) {
+func (vm *VM) checkedPrimitiveMethod(receiver runtime.Value, name string, args []runtime.Value) (runtime.Value, error) {
 	switch name {
 	case "toIntOrNull", "toDecimalOrNull", "toFloatOrNull":
 		if text, ok := receiver.(runtime.String); ok {
@@ -807,8 +807,8 @@ func checkedPrimitiveMethod(receiver runtime.Value, name string, args []runtime.
 			if i < 0 || i >= len(value.Elements) {
 				return nil, fmt.Errorf("list index out of range")
 			}
-			if len(runtime.CollectionElementTypes(value)) > 0 && !collectionWriteMatches(value, 0, args[1]) {
-				return nil, vmTypedError{class: "TypeError", message: fmt.Sprintf("cannot assign %s to list<%s>", runtime.ElementValueName(args[1], runtime.CollectionElementTypes(value)[0]), runtime.ElementTagFor(args[1], runtime.CollectionElementTypes(value)[0]))}
+			if len(runtime.CollectionElementTypes(value)) > 0 && !vm.collectionWriteMatches(value, 0, args[1]) {
+				return nil, vmTypedError{class: "TypeError", message: fmt.Sprintf("cannot assign %s to list<%s>", runtime.ElementValueNameWith(args[1], runtime.CollectionElementTypes(value)[0], vm.callableShapes), runtime.ElementTagFor(args[1], runtime.CollectionElementTypes(value)[0]))}
 			}
 			value.Elements[i] = args[1]
 			return runtime.Null{}, nil
@@ -816,7 +816,7 @@ func checkedPrimitiveMethod(receiver runtime.Value, name string, args []runtime.
 			if value.Frozen {
 				return nil, vmTypedError{class: "ImmutableError", message: "cannot modify frozen dict"}
 			}
-			if err := vmCheckDictWriteTags(value, args[0], args[1]); err != nil {
+			if err := vm.vmCheckDictWriteTags(value, args[0], args[1]); err != nil {
 				return nil, err
 			}
 			k, err := native.DictKeyChecked(args[0])
@@ -849,7 +849,7 @@ func checkedPrimitiveMethod(receiver runtime.Value, name string, args []runtime.
 			if dict.Frozen {
 				return nil, vmTypedError{class: "ImmutableError", message: "cannot modify frozen dict"}
 			}
-			if err := vmCheckDictWriteTags(dict, args[0], args[1]); err != nil {
+			if err := vm.vmCheckDictWriteTags(dict, args[0], args[1]); err != nil {
 				return nil, err
 			}
 			k, err := native.DictKeyChecked(args[0])
@@ -879,8 +879,8 @@ func checkedPrimitiveMethod(receiver runtime.Value, name string, args []runtime.
 			if list.Frozen {
 				return nil, vmTypedError{class: "ImmutableError", message: "cannot modify frozen list"}
 			}
-			if len(runtime.CollectionElementTypes(list)) > 0 && !collectionWriteMatches(list, 0, args[1]) {
-				return nil, vmTypedError{class: "TypeError", message: fmt.Sprintf("cannot insert %s to list<%s>", runtime.ElementValueName(args[1], runtime.CollectionElementTypes(list)[0]), runtime.ElementTagFor(args[1], runtime.CollectionElementTypes(list)[0]))}
+			if len(runtime.CollectionElementTypes(list)) > 0 && !vm.collectionWriteMatches(list, 0, args[1]) {
+				return nil, vmTypedError{class: "TypeError", message: fmt.Sprintf("cannot insert %s to list<%s>", runtime.ElementValueNameWith(args[1], runtime.CollectionElementTypes(list)[0], vm.callableShapes), runtime.ElementTagFor(args[1], runtime.CollectionElementTypes(list)[0]))}
 			}
 			list.Elements = append(list.Elements, nil)
 			copy(list.Elements[i+1:], list.Elements[i:])
@@ -899,8 +899,8 @@ func checkedPrimitiveMethod(receiver runtime.Value, name string, args []runtime.
 		if value.Frozen {
 			return nil, vmTypedError{class: "ImmutableError", message: "cannot modify frozen set"}
 		}
-		if len(runtime.CollectionElementTypes(value)) > 0 && !collectionWriteMatches(value, 0, args[0]) {
-			return nil, vmTypedError{class: "TypeError", message: fmt.Sprintf("cannot add %s to set<%s>", runtime.ElementValueName(args[0], runtime.CollectionElementTypes(value)[0]), runtime.ElementTagFor(args[0], runtime.CollectionElementTypes(value)[0]))}
+		if len(runtime.CollectionElementTypes(value)) > 0 && !vm.collectionWriteMatches(value, 0, args[0]) {
+			return nil, vmTypedError{class: "TypeError", message: fmt.Sprintf("cannot add %s to set<%s>", runtime.ElementValueNameWith(args[0], runtime.CollectionElementTypes(value)[0], vm.callableShapes), runtime.ElementTagFor(args[0], runtime.CollectionElementTypes(value)[0]))}
 		}
 		k, err := native.DictKeyChecked(args[0])
 		if err != nil {
@@ -1112,8 +1112,8 @@ func checkedPrimitiveMethod(receiver runtime.Value, name string, args []runtime.
 		if list.Frozen {
 			return nil, vmTypedError{class: "ImmutableError", message: "cannot modify frozen list"}
 		}
-		if len(runtime.CollectionElementTypes(list)) > 0 && !collectionWriteMatches(list, 0, args[0]) {
-			return nil, vmTypedError{class: "TypeError", message: fmt.Sprintf("cannot push %s to list<%s>", runtime.ElementValueName(args[0], runtime.CollectionElementTypes(list)[0]), runtime.ElementTagFor(args[0], runtime.CollectionElementTypes(list)[0]))}
+		if len(runtime.CollectionElementTypes(list)) > 0 && !vm.collectionWriteMatches(list, 0, args[0]) {
+			return nil, vmTypedError{class: "TypeError", message: fmt.Sprintf("cannot push %s to list<%s>", runtime.ElementValueNameWith(args[0], runtime.CollectionElementTypes(list)[0], vm.callableShapes), runtime.ElementTagFor(args[0], runtime.CollectionElementTypes(list)[0]))}
 		}
 		list.Elements = append(list.Elements, args[0])
 		return list, nil
@@ -1135,8 +1135,8 @@ func checkedPrimitiveMethod(receiver runtime.Value, name string, args []runtime.
 		if count < 0 {
 			return nil, vmTypedError{class: "ValueError", message: "list.fill count must be >= 0"}
 		}
-		if count > 0 && len(runtime.CollectionElementTypes(list)) > 0 && !collectionWriteMatches(list, 0, args[0]) {
-			return nil, vmTypedError{class: "TypeError", message: fmt.Sprintf("cannot fill list<%s> with %s", runtime.ElementTagFor(args[0], runtime.CollectionElementTypes(list)[0]), runtime.ElementValueName(args[0], runtime.CollectionElementTypes(list)[0]))}
+		if count > 0 && len(runtime.CollectionElementTypes(list)) > 0 && !vm.collectionWriteMatches(list, 0, args[0]) {
+			return nil, vmTypedError{class: "TypeError", message: fmt.Sprintf("cannot fill list<%s> with %s", runtime.ElementTagFor(args[0], runtime.CollectionElementTypes(list)[0]), runtime.ElementValueNameWith(args[0], runtime.CollectionElementTypes(list)[0], vm.callableShapes))}
 		}
 		for i := 0; i < count; i++ {
 			list.Elements = append(list.Elements, args[0])
@@ -1154,10 +1154,10 @@ func checkedPrimitiveMethod(receiver runtime.Value, name string, args []runtime.
 			return nil, vmTypedError{class: "ImmutableError", message: "cannot modify frozen list"}
 		}
 		if len(runtime.CollectionElementTypes(list)) > 0 {
-			if !collectionWriteMatches(list, 0, args[0]) {
+			if !vm.collectionWriteMatches(list, 0, args[0]) {
 				return nil, vmTypedError{
 					class:   "TypeError",
-					message: fmt.Sprintf("cannot append %s to list<%s>", runtime.ElementValueName(args[0], runtime.CollectionElementTypes(list)[0]), runtime.ElementTagFor(args[0], runtime.CollectionElementTypes(list)[0])),
+					message: fmt.Sprintf("cannot append %s to list<%s>", runtime.ElementValueNameWith(args[0], runtime.CollectionElementTypes(list)[0], vm.callableShapes), runtime.ElementTagFor(args[0], runtime.CollectionElementTypes(list)[0])),
 				}
 			}
 		}
@@ -1178,8 +1178,8 @@ func checkedPrimitiveMethod(receiver runtime.Value, name string, args []runtime.
 		if list.Frozen {
 			return nil, vmTypedError{class: "ImmutableError", message: "cannot modify frozen list"}
 		}
-		if matched, i := collectionExtendMatches(list, other.Elements); !matched {
-			return nil, vmTypedError{class: "TypeError", message: fmt.Sprintf("cannot extend list<%s> with %s at index %d", runtime.ElementTagFor(other.Elements[i], runtime.CollectionElementTypes(list)[0]), runtime.ElementValueName(other.Elements[i], runtime.CollectionElementTypes(list)[0]), i)}
+		if matched, i := vm.collectionExtendMatches(list, other.Elements); !matched {
+			return nil, vmTypedError{class: "TypeError", message: fmt.Sprintf("cannot extend list<%s> with %s at index %d", runtime.ElementTagFor(other.Elements[i], runtime.CollectionElementTypes(list)[0]), runtime.ElementValueNameWith(other.Elements[i], runtime.CollectionElementTypes(list)[0], vm.callableShapes), i)}
 		}
 		list.Elements = append(list.Elements, other.Elements...)
 		return runtime.Null{}, nil

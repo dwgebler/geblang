@@ -20,8 +20,8 @@ func (vm *VM) collectionTypeRef(name string) *ast.TypeRef {
 		return ref
 	}
 	var ref *ast.TypeRef
-	if expanded := vm.expandTypeAliases(name); expanded == name && vm.typeSpec(name).collectionRef != nil {
-		ref = vm.typeSpec(name).collectionRef
+	if expanded := vm.expandTypeAliases(name); expanded == name && vm.typeSpec(name).collectionType() != nil {
+		ref = vm.typeSpec(name).collectionType()
 	} else {
 		ref, _ = parser.ParseTypeRef(expanded)
 		vm.resolveCollectionNominals(ref)
@@ -90,6 +90,10 @@ func (vm *VM) resolveCollectionNominals(ref *ast.TypeRef) {
 	}
 	vm.resolveCollectionNominals(ref.Left)
 	vm.resolveCollectionNominals(ref.Right)
+	for _, param := range ref.Params {
+		vm.resolveCollectionNominals(param)
+	}
+	vm.resolveCollectionNominals(ref.Return)
 	if ref.Operator != "" || runtime.IsBuiltinTypeName(ref.Name) {
 		return
 	}
@@ -348,20 +352,20 @@ func (vm *VM) bindClassStaticCollections(instruction Instruction, class *ClassIn
 	return nil
 }
 
-func collectionWriteMatches(collection runtime.Value, argument int, value runtime.Value) bool {
+func (vm *VM) collectionWriteMatches(collection runtime.Value, argument int, value runtime.Value) bool {
 	if runtime.HasCollectionType(collection) {
-		return runtime.CollectionWriteMatches(collection, argument, value)
+		return runtime.CollectionWriteMatches(collection, argument, value, vm.signatureFits)
 	}
 	tags := runtime.CollectionElementTypes(collection)
 	return argument >= len(tags) || vmValueSatisfiesElementTag(value, tags[argument])
 }
 
-func collectionExtendMatches(collection runtime.Value, values []runtime.Value) (bool, int) {
+func (vm *VM) collectionExtendMatches(collection runtime.Value, values []runtime.Value) (bool, int) {
 	if runtime.HasCollectionType(collection) {
-		return runtime.CollectionExtendMatches(collection, values)
+		return runtime.CollectionExtendMatches(collection, values, vm.signatureFits)
 	}
 	for i, value := range values {
-		if !collectionWriteMatches(collection, 0, value) {
+		if !vm.collectionWriteMatches(collection, 0, value) {
 			return false, i
 		}
 	}
@@ -451,8 +455,26 @@ func collectionSpecUsesBuiltins(spec vmTypeSpec) bool {
 	if spec.kind != vmTypeUnion && spec.kind != vmTypeIntersection && !runtime.IsBuiltinTypeName(spec.baseLower) {
 		return false
 	}
+	if sig := spec.signatureType(); sig != nil && !typeRefUsesBuiltins(sig) {
+		return false
+	}
 	for _, arg := range spec.args {
 		if !collectionSpecUsesBuiltins(arg) {
+			return false
+		}
+	}
+	return true
+}
+
+func typeRefUsesBuiltins(ref *ast.TypeRef) bool {
+	if ref == nil {
+		return true
+	}
+	if ref.Operator == "" && !runtime.IsBuiltinTypeName(ref.Name) {
+		return false
+	}
+	for _, part := range append(append([]*ast.TypeRef{ref.Left, ref.Right, ref.Return}, ref.Params...), ref.Arguments...) {
+		if !typeRefUsesBuiltins(part) {
 			return false
 		}
 	}

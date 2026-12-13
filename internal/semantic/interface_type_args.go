@@ -157,7 +157,7 @@ func mentionsAny(ref *ast.TypeRef, names map[string]*typeInfo) bool {
 	if mentionsAny(ref.Left, names) || mentionsAny(ref.Right, names) {
 		return true
 	}
-	for _, arg := range ref.Arguments {
+	for _, arg := range ref.NestedTypes() {
 		if mentionsAny(arg, names) {
 			return true
 		}

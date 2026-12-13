@@ -223,8 +223,11 @@ class FieldTypeEnforcementTest extends test.Test {
         this.assertEquals("decimal", typeof(ledger.total) as string);
         this.assertEquals("float", typeof(ledger.rate) as string);
         any count = 2;
-        this.expectTypeError(func(): void { ledger.rate = count; },
-            "cannot assign int to float field Ledger.rate");
+        ledger.rate = count;
+        this.assertEquals("float", typeof(ledger.rate) as string);
+        any half = 0.5;
+        this.expectTypeError(func(): void { ledger.rate = half; },
+            "cannot assign decimal to float field Ledger.rate");
     }
 
     @test
@@ -345,8 +348,10 @@ class FieldTypeEnforcementTest extends test.Test {
             "cannot assign int to T (string) field Shadow.extra");
         let pass = Pass<float>();
         pass.setItem(1.5f);
-        this.expectTypeError(func(): void { pass.setItem(1); },
-            "cannot assign int to T (float) field Pass.item");
+        pass.setItem(1);
+        this.assertEquals("float", "${typeof(pass.item)}");
+        this.expectTypeError(func(): void { pass.setItem(1.5); },
+            "cannot assign decimal to T (float) field Pass.item");
     }
 
     @test

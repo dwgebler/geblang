@@ -1,0 +1,9 @@
+/**
+ * @category Tests
+ * @summary geblang check MUST flag assigning a function that does not fit a signature-typed variable.
+ */
+func describe(int n): string {
+    return "n";
+}
+
+func(int): int op = describe;

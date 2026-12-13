@@ -169,6 +169,8 @@ func CrossModuleAnalysis(file string, program *ast.Program, opts Options) []Diag
 			analyzer.SetModuleNote(shadowNoteFunc(opts))
 		}
 	}
+	// The analyzer checks inferred arrow bodies; an arrow left untyped is reported by the compiler.
+	_ = desugar.Arrows(program)
 	for _, sd := range analyzer.Analyze(program) {
 		severity := SeverityError
 		if sd.Severity == semantic.SeverityWarning {

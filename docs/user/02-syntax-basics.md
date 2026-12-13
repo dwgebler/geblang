@@ -592,6 +592,10 @@ Rules:
 - A literal whose entries are all spreads (`{...a}`, `{...a, ...b}`) is treated
   as a dict by default. To force a set, include at least one bare element:
   `{x, ...s}`.
+- In a typed declaration, each dict spread source must fit the declared type:
+  `dict<string, int> copy = {...counts};` is accepted when `counts` is a
+  `dict<string, int>`, and spreading a `dict<string, string>` there is a
+  compile error. A source typed `any` is checked when the literal is built.
 
 ## Operators
 

@@ -4,6 +4,7 @@ import (
 	"strings"
 
 	"geblang/internal/ast"
+	"geblang/internal/typealias"
 )
 
 // NominalCollectionTarget reports a list, set, dict or T[] target naming a class, interface or enum element at any depth.
@@ -12,7 +13,7 @@ func NominalCollectionTarget(ref *ast.TypeRef) bool {
 	if ref == nil {
 		return false
 	}
-	for _, arg := range ref.Arguments {
+	for _, arg := range ref.NestedTypes() {
 		if mentionsNominal(arg) {
 			return true
 		}
@@ -30,7 +31,7 @@ func mentionsNominal(ref *ast.TypeRef) bool {
 	if ref.Name != "" && !IsBuiltinTypeName(ref.Name) {
 		return true
 	}
-	for _, arg := range ref.Arguments {
+	for _, arg := range ref.NestedTypes() {
 		if mentionsNominal(arg) {
 			return true
 		}
@@ -59,11 +60,16 @@ func PinNominalLeaves(ref *ast.TypeRef, resolve func(string) (string, bool)) (*a
 			out.Arguments[i], ok = pinned, ok && argOK
 		}
 	}
-	return &out, ok
+	pinned := out.WithSignatureMapped(func(t *ast.TypeRef) *ast.TypeRef {
+		leaf, leafOK := PinNominalLeaves(t, resolve)
+		ok = ok && leafOK
+		return leaf
+	})
+	return pinned, ok
 }
 
 // CollectionInstanceof decides instanceof against a nominal collection target whose leaves carry their module identity: a tagged collection compares its tag, an untagged one walks its elements.
-func CollectionInstanceof(value Value, target *ast.TypeRef) bool {
+func CollectionInstanceof(value Value, target *ast.TypeRef, fits SignatureCheck) bool {
 	want := collectionRef(target)
 	if want == nil {
 		return false
@@ -85,20 +91,20 @@ func CollectionInstanceof(value Value, target *ast.TypeRef) bool {
 	switch v := value.(type) {
 	case *List:
 		for _, item := range v.Elements {
-			if !elementInstanceof(item, want.Arguments[0]) {
+			if !elementInstanceof(item, want.Arguments[0], fits) {
 				return false
 			}
 		}
 	case Set:
 		for _, item := range v.Elements {
-			if !elementInstanceof(item.Value, want.Arguments[0]) {
+			if !elementInstanceof(item.Value, want.Arguments[0], fits) {
 				return false
 			}
 		}
 	case Dict:
 		matched := true
 		v.ForEachEntry(func(_ string, entry DictEntry) bool {
-			matched = elementInstanceof(entry.Key, want.Arguments[0]) && elementInstanceof(entry.Value, want.Arguments[1])
+			matched = elementInstanceof(entry.Key, want.Arguments[0], fits) && elementInstanceof(entry.Value, want.Arguments[1], fits)
 			return matched
 		})
 		return matched
@@ -120,15 +126,15 @@ func collectionTagRef(value Value) *ast.TypeRef {
 	return nil
 }
 
-func elementInstanceof(value Value, want *ast.TypeRef) bool {
+func elementInstanceof(value Value, want *ast.TypeRef, fits SignatureCheck) bool {
 	if want == nil {
 		return true
 	}
 	switch want.Operator {
 	case "|":
-		return elementInstanceof(value, want.Left) || elementInstanceof(value, want.Right)
+		return elementInstanceof(value, want.Left, fits) || elementInstanceof(value, want.Right, fits)
 	case "&":
-		return elementInstanceof(value, want.Left) && elementInstanceof(value, want.Right)
+		return elementInstanceof(value, want.Left, fits) && elementInstanceof(value, want.Right, fits)
 	}
 	if want.Name == "any" {
 		return true
@@ -137,9 +143,9 @@ func elementInstanceof(value Value, want *ast.TypeRef) bool {
 		return collectionTypeAllowsNull(want)
 	}
 	if collectionRef(want) != nil {
-		return CollectionInstanceof(value, want)
+		return CollectionInstanceof(value, want, fits)
 	}
-	return collectionElementMatches(value, want)
+	return leafFor(want, fits)(value, want)
 }
 
 // tagArgSatisfies compares a recorded element type with a wanted one invariantly, reading class names by module identity.
@@ -196,6 +202,9 @@ func tagArgSatisfies(have, want *ast.TypeRef) bool {
 }
 
 func leafIdentityEqual(have, want *ast.TypeRef) bool {
+	if have.Signature || want.Signature {
+		return have.Signature && want.Signature && strings.EqualFold(typealias.Qualified(have).String(), typealias.Qualified(want).String())
+	}
 	haveName, wantName := typeIdentity(have), typeIdentity(want)
 	if haveName == "func" || wantName == "func" {
 		return haveName == wantName

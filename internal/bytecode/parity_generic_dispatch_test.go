@@ -13,9 +13,10 @@ class M {
 }
 let m = M(v: 2);
 io.println("${m.scale(f: 2)} ${m.scale(k: 1, f: 3)} ${m.scale(K: 1, F: 4)} ${m.pick(s: 2, f: 1)}");
-try { m.pick(f: 1); } catch (Error e) { io.println("pick"); }
+io.println(m.pick(f: 1));
+try { m.pick(f: "x"); } catch (Error e) { io.println("pick"); }
 `)
-	want := "4 6 8 i\npick\n"
+	want := "4 6 8 i\nf\npick\n"
 	if ev != want || vm != want {
 		t.Fatalf("named literal args:\nevaluator: %q\nvm: %q\nwant: %q", ev, vm, want)
 	}
@@ -82,9 +83,10 @@ class Box<T> {
 let b = Box<float>(1.0f);
 let n = 5;
 io.println("${b.id(n)} ${b.id(5)} ${b.id<int>(5)} ${b.id<int>(n)} ${b.id("s")} ${b.keep(2)}");
-try { b.keep(n); } catch (TypeError e) { io.println(e.message); }
+io.println(b.keep(n));
+try { b.keep(1.5); } catch (TypeError e) { io.println(e.message); }
 `)
-	want := "int int int int string float\nBox.keep expects float for parameter 'x', got int\n"
+	want := "int int int int string float\nfloat\nBox.keep expects float for parameter 'x', got decimal\n"
 	if ev != want || vm != want {
 		t.Fatalf("method type param shadowing:\nevaluator: %q\nvm: %q\nwant: %q", ev, vm, want)
 	}

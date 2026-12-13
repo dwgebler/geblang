@@ -49,6 +49,9 @@ func (a *Analyzer) checkElementWrite(elem, actual typeInfo, container string, to
 
 // elementRejects reports a statically known value a collection slot of type elem cannot hold; element writes never widen int literals.
 func (a *Analyzer) elementRejects(elem, actual typeInfo) bool {
+	saved := a.strictNumerics
+	a.strictNumerics = true
+	defer func() { a.strictNumerics = saved }()
 	if !actual.known || isAnyType(actual) {
 		return false
 	}
@@ -180,7 +183,7 @@ func builtinOnlyRef(ref *ast.TypeRef) bool {
 	if !ast.IsBuiltinTypeName(ref.Name) {
 		return false
 	}
-	for _, arg := range ref.Arguments {
+	for _, arg := range ref.NestedTypes() {
 		if !builtinOnlyRef(arg) {
 			return false
 		}

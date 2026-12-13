@@ -1,0 +1,135 @@
+/**
+ * @title mcp HTTP client
+ * @summary mcp.connect over Streamable HTTP against a served handler: both
+ * revisions, streamed progress and logs, bearer tokens, base64 Mcp-Name for
+ * non-ASCII names, error answers, and ending a legacy session.
+ */
+import test;
+import http;
+import json;
+import mcp;
+
+/** Add two numbers. */
+func add(int a, int b): int {
+    return a + b;
+}
+
+/** Report progress and log. */
+func work(mcp.Context ctx): string {
+    ctx.progress(1, 2, "half");
+    ctx.log("info", "working");
+    return "done by ${ctx.auth}";
+}
+
+func note(string id): string {
+    return "note ${id}";
+}
+
+func serve(): any {
+    let server = mcp.server({"name": "remote", "version": "3.1.0", "instructions": "Be brief."})
+        .tool(add)
+        .tool(work)
+        .resourceTemplate("notes://{id}", note);
+    let handler = server.httpHandler({
+        "authenticate": func(string token, dict<string, any> request): any { return token == "t0k" ? "ada" : null; },
+    });
+    return http.listen("127.0.0.1:0", handler);
+}
+
+class McpClientHttpTest extends test.Test {
+    @test
+    func callsToolsWithStreamedNotificationsOnBothRevisions(): void {
+        let srv = serve();
+        string url = "http://${http.serverAddr(srv)}/mcp";
+        list<string> seen = [];
+
+        for (version in ["2026-07-28", "2025-11-25"]) {
+            let c = mcp.connect({"url": url, "token": "t0k", "protocolVersion": version});
+            let sum = c.callTool("add", {"a": 2, "b": 3});
+            let worked = c.callTool("work", {}, {
+                "onProgress": func(dict<string, any> p): void { seen.push("${version} progress ${p["message"]}"); },
+                "onLog": func(dict<string, any> m): void { seen.push("${version} log ${m["data"]}"); },
+                "logLevel": "info",
+            });
+            seen.push("${c.version} ${c.serverInfo["name"]} ${c.instructions} ${sum["content"][0]["text"]} ${worked["content"][0]["text"]}");
+            c.close();
+        }
+        http.close(srv);
+
+        this.assertEquals([
+            "2026-07-28 progress half",
+            "2026-07-28 log working",
+            "2026-07-28 remote Be brief. 5 done by ada",
+            "2025-11-25 progress half",
+            "2025-11-25 log working",
+            "2025-11-25 remote Be brief. 5 done by ada",
+        ], seen);
+    }
+
+    @test
+    func autoPicksTheStatelessRevisionWhenOffered(): void {
+        let srv = serve();
+        let c = mcp.connect({"url": "http://${http.serverAddr(srv)}/mcp", "token": "t0k"});
+
+        let version = c.version;
+        c.close();
+        http.close(srv);
+
+        this.assertEquals("2026-07-28", version);
+    }
+
+    @test
+    func autoFallsBackWhenTheServerOnlySpeaksTheHandshakeRevision(): void {
+        let inner = mcp.server({"name": "old"}).tool(add).httpHandler();
+        let srv = http.listen("127.0.0.1:0", func(dict<string, any> request): dict<string, any> {
+            if (((request["body"] ?? "") as string).contains("server/discover")) {
+                return {"status": 404, "headers": {"Content-Type": "application/json"}, "body": json.stringify({"jsonrpc": "2.0", "id": 1, "error": {"code": -32601, "message": "Method not found"}})};
+            }
+            return inner(request);
+        });
+        let c = mcp.connect({"url": "http://${http.serverAddr(srv)}/mcp"});
+
+        let version = c.version;
+        let sum = c.callTool("add", {"a": 4, "b": 4});
+        c.close();
+        http.close(srv);
+
+        this.assertEquals("2025-11-25", version);
+        this.assertEquals("8", sum["content"][0]["text"]);
+    }
+
+    @test
+    func encodesNonAsciiNamesForTheHeader(): void {
+        let srv = serve();
+        let c = mcp.connect({"url": "http://${http.serverAddr(srv)}/mcp", "token": "t0k"});
+
+        let contents = c.readResource("notes://caf\u{e9}");
+        http.close(srv);
+
+        this.assertEquals("note caf\u{e9}", contents[0]["text"]);
+    }
+
+    @test
+    func reportsRejectedTokensAndErrors(): void {
+        let srv = serve();
+        string url = "http://${http.serverAddr(srv)}/mcp";
+        let c = mcp.connect({"url": url, "token": "t0k"});
+        list<string> failures = [];
+
+        try {
+            mcp.connect({"url": url, "token": "wrong"});
+        } catch (mcp.McpError e) {
+            failures.push(e.message);
+        }
+        try {
+            c.request("nope/missing", {});
+        } catch (mcp.McpError e) {
+            failures.push("${e.code}");
+        }
+        let failed = c.callTool("add", {"a": "x", "b": 1});
+        http.close(srv);
+
+        this.assertEquals(["mcp: the server answered HTTP 401; check the token", "-32601"], failures);
+        this.assertTrue(failed["isError"] as bool);
+    }
+}

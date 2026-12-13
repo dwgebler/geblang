@@ -7,7 +7,7 @@ import (
 
 func collectionWriteMatches(collection runtime.Value, argument int, value runtime.Value) bool {
 	if runtime.HasCollectionType(collection) {
-		return runtime.CollectionWriteMatches(collection, argument, value)
+		return runtime.CollectionWriteMatches(collection, argument, value, evalSignatureCheck)
 	}
 	tags := runtime.CollectionElementTypes(collection)
 	return argument >= len(tags) || valueSatisfiesElementTag(value, tags[argument])
@@ -15,7 +15,7 @@ func collectionWriteMatches(collection runtime.Value, argument int, value runtim
 
 func collectionExtendMatches(collection runtime.Value, values []runtime.Value) (bool, int) {
 	if runtime.HasCollectionType(collection) {
-		return runtime.CollectionExtendMatches(collection, values)
+		return runtime.CollectionExtendMatches(collection, values, evalSignatureCheck)
 	}
 	for i, value := range values {
 		if !collectionWriteMatches(collection, 0, value) {
@@ -45,4 +45,8 @@ func (e *Evaluator) bindCollection(value runtime.Value, ref *ast.TypeRef, env *r
 	if boundary, ok := e.collectionBoundary(value, ref, env, params); ok {
 		tagCollectionWithTypeRef(boundary.Value, boundary.Type)
 	}
+}
+
+func evalSignatureCheck(value runtime.Value, sig *ast.TypeRef) bool {
+	return runtime.ValueFitsSignature(value, sig, runtime.ScopedSignatureTypes{Scope: runtime.CallableScope(value)}, nil)
 }

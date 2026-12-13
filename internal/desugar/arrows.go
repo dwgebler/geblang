@@ -42,7 +42,9 @@ func ArrowsWith(program *ast.Program, bound map[string]*ast.TypeRef) error {
 	}
 	// Each round can type a receiver that depends on an arrow typed in the previous one.
 	for round := 0; round < 8; round++ {
-		if !inferArrowTypes(program, semantic.ResolveExpressionTypesWith(program, bound)) {
+		types, hints := semantic.ResolveArrowContext(program, bound)
+		hinted := applyArrowHints(hints)
+		if !inferArrowTypes(program, types) && !hinted {
 			break
 		}
 	}
@@ -73,8 +75,10 @@ func InferredDeclTypes(program *ast.Program, bound map[string]*ast.TypeRef) map[
 		if !ok || decl.Type != nil || decl.Name == nil || decl.Value == nil {
 			continue
 		}
-		if ref := typeRefFor(types[decl.Value]); ref != nil {
-			out[decl.Name.Value] = ref
+		if t := types[decl.Value]; !t.CallResult {
+			if ref := typeRefFor(t); ref != nil {
+				out[decl.Name.Value] = ref
+			}
 		}
 	}
 	return out
@@ -132,6 +136,19 @@ func inferArrowTypes(program *ast.Program, types map[ast.Expression]semantic.Exp
 	return changed
 }
 
+func applyArrowHints(hints map[*ast.FunctionLiteral][]*ast.TypeRef) bool {
+	changed := false
+	for fn, params := range hints {
+		for j, hint := range params {
+			if hint != nil && j < len(fn.Parameters) && fn.Parameters[j].Type.Inferred {
+				fn.Parameters[j].Type = hint.Clone()
+				changed = true
+			}
+		}
+	}
+	return changed
+}
+
 func otherArgType(call *ast.CallExpression, skip int, types map[ast.Expression]semantic.ExprType) semantic.ExprType {
 	for i, arg := range call.Arguments {
 		if i != skip && !arg.Spread {
@@ -143,12 +160,31 @@ func otherArgType(call *ast.CallExpression, skip int, types map[ast.Expression]s
 
 // typeRefFor converts a statically known type; unknown or any yields nil so the parameter stays untyped.
 func typeRefFor(t semantic.ExprType) *ast.TypeRef {
-	if !t.Known || t.Name == "" || t.Name == "any" || t.Name == "null" {
+	if t.Name == "any" {
+		return nil
+	}
+	return typeArgRef(t)
+}
+
+// typeArgRef is typeRefFor where a nested any is a real type argument, as in dict<string, any>.
+func typeArgRef(t semantic.ExprType) *ast.TypeRef {
+	if t.Operator != "" && len(t.Members) > 1 {
+		ref := typeArgRef(t.Members[0])
+		for _, member := range t.Members[1:] {
+			right := typeArgRef(member)
+			if ref == nil || right == nil {
+				return nil
+			}
+			ref = &ast.TypeRef{Left: ref, Operator: t.Operator, Right: right}
+		}
+		return ref
+	}
+	if !t.Known || t.Name == "" || t.Name == "null" {
 		return nil
 	}
 	ref := &ast.TypeRef{Name: t.Name, Nullable: t.Nullable}
 	for _, arg := range t.Args {
-		inner := typeRefFor(arg)
+		inner := typeArgRef(arg)
 		if inner == nil {
 			return nil
 		}

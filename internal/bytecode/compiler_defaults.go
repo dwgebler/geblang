@@ -12,11 +12,15 @@ type computedDefault struct {
 }
 
 // parameterDefaultConstant stores a literal default, or a pending marker the callee prologue resolves.
-func (c *Compiler) parameterDefaultConstant(def ast.Expression) (int64, bool) {
+func (c *Compiler) parameterDefaultConstant(def ast.Expression, typ *ast.TypeRef) (int64, bool) {
 	value, err := c.constantValueFromExpression(def)
 	computed := err != nil
 	if computed {
 		value = runtime.PendingDefault{}
+	} else if typ != nil {
+		if widened, ok := runtime.WidenInt(value, runtime.IntWidensToName(c.expandStaticAliases(typ.String()))); ok {
+			value = widened
+		}
 	}
 	c.chunk.Constants = append(c.chunk.Constants, value)
 	return int64(len(c.chunk.Constants) - 1), computed

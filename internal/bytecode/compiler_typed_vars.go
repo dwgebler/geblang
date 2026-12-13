@@ -72,9 +72,6 @@ func (c *Compiler) emitTypedAssert(declRef *ast.TypeRef, proven bool, line, colu
 		if declRef.Operator == "" && declRef.Name == "any" {
 			return
 		}
-		if runtime.TypeRefUsesTypeParameter(declRef, c.inScopeTypeParams()) {
-			return
-		}
 	}
 	fullTypeName := c.bytecodeTypeNameForParam(declRef, nil)
 	typeStrIdx := int64(len(c.chunk.Constants))
@@ -126,6 +123,10 @@ func (c *Compiler) inScopeTypeParams() map[string]bool {
 
 // provenAssignable is stricter than staticTypeAssignable: an unknown or any actual is never proven.
 func (c *Compiler) provenAssignable(target *ast.TypeRef, value ast.Expression) bool {
+	// An inferred binding can differ from a T-typed value's runtime type, so the copy must be checked and widened.
+	if runtime.TypeRefUsesTypeParameter(target, c.inScopeTypeParams()) {
+		return false
+	}
 	targetName := c.bytecodeTypeNameForParam(target, nil)
 	if isNumericLiteralTarget(targetName) && ast.IsIntegerLiteral(value) {
 		return true
@@ -156,6 +157,10 @@ func (c *Compiler) staticTypeProven(target, actual string) bool {
 	}
 	if rest, nullable := strings.CutPrefix(actual, "?"); nullable {
 		return c.staticTypeAssignable(target, "null") && c.staticTypeProven(target, rest)
+	}
+	// A widened int still needs the runtime check that converts it.
+	if actual == "int" && runtime.IntWidensToName(target) != "" {
+		return false
 	}
 	return c.staticTypeAssignable(target, actual)
 }

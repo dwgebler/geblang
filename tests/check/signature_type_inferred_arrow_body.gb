@@ -1,0 +1,12 @@
+/**
+ * @category Tests
+ * @summary geblang check MUST type-check an arrow whose parameter types come
+ *          from a function signature type.
+ */
+import io;
+
+func apply(int a, func(int): int f): int {
+    return f(a);
+}
+
+io.println(apply(1, (n) => n.upper()));

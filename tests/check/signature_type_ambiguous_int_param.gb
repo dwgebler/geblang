@@ -1,0 +1,9 @@
+func takesFD(float | decimal x): string {
+    return "fd";
+}
+
+func applyU(func(int): string f): string {
+    return f(1);
+}
+
+applyU(takesFD);

@@ -1,0 +1,9 @@
+func giveInt(): int {
+    return 3;
+}
+
+func widened(func(): decimal f): decimal {
+    return f();
+}
+
+widened(giveInt);

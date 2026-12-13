@@ -101,6 +101,12 @@ func valueMatchesType(value runtime.Value, typeName string) bool {
 	if typeName == "any" || typeName == "?any" {
 		return true
 	}
+	if sig := runtime.ParseSignatureTypeString(typeName); sig != nil {
+		if _, isNull := value.(runtime.Null); isNull {
+			return sig.Nullable
+		}
+		return runtime.ValueFitsSignature(value, sig, runtime.ScopedSignatureTypes{Scope: runtime.CallableScope(value)}, nil)
+	}
 	if arms, ok := splitTopLevelUnion(typeName); ok {
 		for _, arm := range arms {
 			if valueMatchesTarget(value, arm) {
@@ -231,32 +237,10 @@ func splitGenericTypeName(typeName string) (string, []string, bool) {
 		typeName = typeName[1:]
 	}
 	lt := strings.IndexByte(typeName, '<')
-	if lt < 0 || !strings.HasSuffix(typeName, ">") {
+	if lt < 0 || !strings.HasSuffix(typeName, ">") || runtime.IsSignatureTypeString(typeName) {
 		return "", nil, false
 	}
-	base := typeName[:lt]
-	inner := typeName[lt+1 : len(typeName)-1]
-	// Split top-level commas, ignoring those inside nested generics.
-	var args []string
-	depth := 0
-	start := 0
-	for i := 0; i < len(inner); i++ {
-		switch inner[i] {
-		case '<':
-			depth++
-		case '>':
-			depth--
-		case ',':
-			if depth == 0 {
-				args = append(args, strings.TrimSpace(inner[start:i]))
-				start = i + 1
-			}
-		}
-	}
-	if start <= len(inner) {
-		args = append(args, strings.TrimSpace(inner[start:]))
-	}
-	return base, args, true
+	return typeName[:lt], runtime.SplitTypeString(typeName[lt+1:len(typeName)-1], ','), true
 }
 
 func collectionMatchesGenericType(value runtime.Value, base string, args []string) bool {
@@ -310,44 +294,10 @@ func collectionMatchesGenericType(value runtime.Value, base string, args []strin
 // splitTopLevelUnion splits a union on depth-0 `|`, preserving `|`
 // inside nested generic angle brackets.
 func splitTopLevelUnion(typeName string) ([]string, bool) {
-	depth := 0
-	hasTopLevel := false
-	for i := 0; i < len(typeName); i++ {
-		switch typeName[i] {
-		case '<':
-			depth++
-		case '>':
-			if depth > 0 {
-				depth--
-			}
-		case '|':
-			if depth == 0 {
-				hasTopLevel = true
-			}
-		}
-	}
-	if !hasTopLevel {
+	arms := runtime.SplitTypeString(typeName, '|')
+	if len(arms) < 2 {
 		return nil, false
 	}
-	var arms []string
-	depth = 0
-	start := 0
-	for i := 0; i < len(typeName); i++ {
-		switch typeName[i] {
-		case '<':
-			depth++
-		case '>':
-			if depth > 0 {
-				depth--
-			}
-		case '|':
-			if depth == 0 {
-				arms = append(arms, strings.TrimSpace(typeName[start:i]))
-				start = i + 1
-			}
-		}
-	}
-	arms = append(arms, strings.TrimSpace(typeName[start:]))
 	return arms, true
 }
 
@@ -360,7 +310,7 @@ func checkDictWriteTags(dict runtime.Dict, key, value runtime.Value) error {
 		return nil
 	}
 	if runtime.HasCollectionType(dict) {
-		if matched, index := runtime.CollectionDictWriteMatches(dict, key, value); !matched {
+		if matched, index := runtime.CollectionDictWriteMatches(dict, key, value, evalSignatureCheck); !matched {
 			if index == 0 {
 				return thrownError{value: runtime.Error{Class: "TypeError", Message: fmt.Sprintf("cannot use %s key in dict<%s, %s>", runtime.ElementValueName(key, runtime.CollectionElementTypes(dict)[0]), runtime.ElementTagFor(key, runtime.CollectionElementTypes(dict)[0]), runtime.ElementTagDisplay(runtime.CollectionElementTypes(dict)[1]))}}
 			}
@@ -1019,6 +969,9 @@ func valueMatchesTypeRef(typeParams map[string]bool, value runtime.Value, typ *a
 		 * name would otherwise reject every dispatch. */
 	}
 	if isCallableTypeName(typeName) {
+		if typ.Signature {
+			return runtime.ValueFitsSignature(value, typ, runtime.ScopedSignatureTypes{TypeParams: typeParams, Scope: runtime.CallableScope(value)}, nil)
+		}
 		return runtime.IsCallableValue(value)
 	}
 	if typeName == "iterable" {
@@ -1220,7 +1173,7 @@ func descriptiveTypeName(value runtime.Value) string {
 		}
 		return v.Class.Name + "<" + strings.Join(parts, ", ") + ">"
 	}
-	return value.TypeName()
+	return runtime.CallableTypeName(value, nil)
 }
 
 func valueMatchesFunctionTypeRef(fn runtime.Function, value runtime.Value, typ *ast.TypeRef) bool {
@@ -1361,7 +1314,7 @@ func collectionMismatchSuffix(value runtime.Value, typ *ast.TypeRef) string {
 		}
 		for i, elem := range v.Elements {
 			if !matchValueToTypeRef(nil, elem, elemType) {
-				return fmt.Sprintf(" (element at index %d is %s)", i, elem.TypeName())
+				return fmt.Sprintf(" (element at index %d is %s)", i, runtime.CallableTypeName(elem, nil))
 			}
 		}
 	case runtime.Set:
@@ -1370,7 +1323,7 @@ func collectionMismatchSuffix(value runtime.Value, typ *ast.TypeRef) string {
 		}
 		for _, entry := range v.Elements {
 			if !matchValueToTypeRef(nil, entry.Value, typ.Arguments[0]) {
-				return fmt.Sprintf(" (element %s is %s)", entry.Value.Inspect(), entry.Value.TypeName())
+				return fmt.Sprintf(" (element %s is %s)", entry.Value.Inspect(), runtime.CallableTypeName(entry.Value, nil))
 			}
 		}
 	case runtime.Dict:
@@ -1380,7 +1333,7 @@ func collectionMismatchSuffix(value runtime.Value, typ *ast.TypeRef) string {
 		msg := ""
 		v.ForEachEntry(func(_ string, entry runtime.DictEntry) bool {
 			if !matchValueToTypeRef(nil, entry.Value, typ.Arguments[1]) {
-				msg = fmt.Sprintf(" (value for key %s is %s)", entry.Key.Inspect(), entry.Value.TypeName())
+				msg = fmt.Sprintf(" (value for key %s is %s)", entry.Key.Inspect(), runtime.CallableTypeName(entry.Value, nil))
 				return false
 			}
 			return true

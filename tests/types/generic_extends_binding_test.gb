@@ -23,6 +23,27 @@ class Box<T> {
     func keep(T x): string {
         return typeof(x) as string;
     }
+
+    func shadowed<T>(T seed, any x): string {
+        let checks = [];
+        try {
+            list<T> xs = [x];
+            checks.push("list");
+        } catch (TypeError e) {
+            checks.push("-");
+        }
+        checks.push("${x instanceof T}");
+        let inner = func(): string {
+            try {
+                list<T> ys = [x];
+                return "closure";
+            } catch (TypeError e) {
+                return "-";
+            }
+        };
+        checks.push(inner());
+        return checks.join(" ");
+    }
 }
 
 class Leaf<U> extends Box<U> {
@@ -97,9 +118,22 @@ class GenericExtendsBindingTest extends test.Test {
         this.assertEquals("int", box.id<int>(n));
         this.assertEquals("string", box.id("s"));
         this.assertEquals("float", box.keep(2));
+        this.assertEquals("float", box.keep(runtimeInput(n)));
         this.assertThrowsOf(func(): void {
-            box.keep(runtimeInput(n));
-        }, "TypeError", "Box.keep expects float for parameter 'x', got int");
+            box.keep(runtimeInput(1.5));
+        }, "TypeError", "Box.keep expects float for parameter 'x', got decimal");
         this.assertEquals("int", RemoteLeaf<decimal>().id(5));
+    }
+
+    @test
+    func methodTypeParameterHidesClassBindingInBody(): void {
+        let box = Box<float>();
+
+        this.assertEquals("list true closure", box.shadowed("a", "b"));
+        this.assertEquals("- false -", box.shadowed("a", 1.5f));
+        this.assertEquals("list true closure", box.shadowed<int>(1, 2));
+        this.assertEquals("list true closure", Sub<float>().shadowed("a", "b"));
+        this.assertEquals("accepted", RemoteLeaf<float>().listOf("a", "b"));
+        this.assertEquals("rejected", RemoteLeaf<float>().listOf("a", 1.5f));
     }
 }

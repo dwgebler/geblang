@@ -1,0 +1,65 @@
+/**
+ * @title Arrow parameters over nested-any and union elements
+ * @summary An untyped arrow passed to a list callback takes the element type
+ * when it contains a nested any (dict<string, any>, list<any>) or is a union,
+ * for typed locals, fields and same-module method results, including values
+ * that came from another module.
+ */
+import test;
+import arrow_nested_any_union_donor as donor;
+
+class Store {
+    list<dict<string, any>> rows = [{"name": "a", "n": 1}];
+
+    func all(): list<dict<string, any>> {
+        return this.rows;
+    }
+}
+
+class ArrowNestedAnyUnionTest extends test.Test {
+    @test
+    func elementsWithNestedAnyAreTyped(): void {
+        list<dict<string, any>> imported = donor.rows();
+        list<list<any>> grid = [[1, "a"], []];
+
+        let names = imported.map((r) => r["name"]);
+        let big = imported.filter((r) => (r["n"] as int) > 3).map((r) => r["name"]);
+        let sizes = grid.map((g) => g.length());
+
+        this.assertEquals(["x", "y"], names);
+        this.assertEquals(["y"], big);
+        this.assertEquals([2, 0], sizes);
+    }
+
+    @test
+    func fieldsAndMethodResultsOfLocalClassesAreTyped(): void {
+        let store = Store();
+
+        let keys = store.all().map((r) => r.keys());
+        let total = store.rows.reduce((acc, r) => acc + (r["n"] as int), 10);
+
+        this.assertEquals([["name", "n"]], keys);
+        this.assertEquals(11, total);
+    }
+
+    @test
+    func unionElementsAreTyped(): void {
+        list<int | string> mixed = [1, "b", 3];
+        list<?int | string> maybe = [null, 2, "c"];
+
+        let marked = mixed.map((m) => "${m}!");
+        let filled = maybe.map((m) => m ?? "none");
+
+        this.assertEquals(["1!", "b!", "3!"], marked);
+        this.assertEquals(["none", 2, "c"], filled);
+    }
+
+    @test
+    func inferredUnionParametersAreCheckedAsWritten(): void {
+        list<int | string> mixed = [1, "b"];
+
+        this.assertThrows(func(): void {
+            mixed.map((m) => m.upper());
+        });
+    }
+}

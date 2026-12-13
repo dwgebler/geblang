@@ -1,0 +1,15 @@
+/**
+ * @category Tests
+ * @summary geblang check MUST reject a list of signatures whose class
+ *          parameter is unrelated to the expected list's signature.
+ */
+class Rock {}
+
+class Pebble {}
+
+func takeList(list<func(Pebble): string> handlers): int {
+    return handlers.length();
+}
+
+list<func(Rock): string> rocks = [];
+takeList(rocks);

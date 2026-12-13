@@ -140,6 +140,7 @@ func (meta *chunkSharedMeta) prepare(chunk Chunk) {
 			f.typeParamSet = functionTypeParameterSetOrNil(*f)
 			f.matchTypeParams = functionMatchTypeParams(*f)
 			f.requiresParamValidation = functionRequiresParamValidation(*f)
+			f.paramWiden = functionParamWiden(*f)
 			f.constructorFlag = constructorFlagFor(f.Name)
 			f.frameMeta = newFrameMeta(*f, spec)
 			f.simpleEntry, f.thisReceiver = functionEntryShape(f)

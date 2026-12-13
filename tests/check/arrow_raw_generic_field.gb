@@ -1,0 +1,14 @@
+/**
+ * @category Tests
+ * @summary geblang check MUST flag an untyped arrow over a field of a raw
+ *          generic receiver, whose element type names no type at the call.
+ */
+import io;
+
+class Box<T> {
+    list<T> items = [];
+}
+
+Box raw = Box<string>();
+raw.items.push("x");
+io.println(raw.items.map((s) => s.upper()));

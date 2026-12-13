@@ -29,6 +29,9 @@ func (a *Analyzer) methodTypeRef(info typeInfo) *ast.TypeRef {
 	if !info.known || a.typeParamScope[info.name] > 0 {
 		return nil
 	}
+	if info.signature != nil {
+		return info.signature.NullableFormIf(info.nullable)
+	}
 	ref := &ast.TypeRef{Name: info.name, Nullable: info.nullable}
 	for _, arg := range info.args {
 		next := a.methodTypeRef(arg)

@@ -1,0 +1,13 @@
+/**
+ * @category Tests
+ * @summary geblang check MUST flag a function whose parameter type cannot take the signature parameter type.
+ */
+func apply(int a, func(int): int f): int {
+    return f(a);
+}
+
+func takesString(string s): int {
+    return 1;
+}
+
+apply(1, takesString);

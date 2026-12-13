@@ -1521,10 +1521,14 @@ func TestAnalyzerTypesConditionalAndCoalesceBranches(t *testing.T) {
 		{"literal coalesce takes decimal", "func f(?decimal n): void { decimal x = n ?? 0; }\n", ""},
 		{"nested literals", "func f(bool c, decimal d): void { decimal x = c ? d : (c ? 1 : 2); }\n", ""},
 		{"null branch into nullable", "func f(bool c): void { ?decimal x = c ? null : 1; }\n", ""},
-		{"int branch rejected", "func f(bool c, decimal d, int i): void { decimal x = c ? d : i; }\n", "cannot assign int to decimal x"},
-		{"int coalesce rejected", "func f(?decimal n, int i): void { decimal x = n ?? i; }\n", "cannot assign int to decimal x"},
-		{"int branch return rejected", "func f(bool c, decimal d, int i): decimal { return c ? i : d; }\n", "cannot return int from f returning decimal"},
-		{"int default branch rejected", "func f(int i, decimal d = true ? 1.5 : i): void {}\n", "cannot use int default for decimal parameter d"},
+		{"int branch widens", "func f(bool c, decimal d, int i): void { decimal x = c ? d : i; }\n", ""},
+		{"int coalesce widens", "func f(?decimal n, int i): void { decimal x = n ?? i; }\n", ""},
+		{"int branch return widens", "func f(bool c, decimal d, int i): decimal { return c ? i : d; }\n", ""},
+		{"int default branch widens", "func f(int i, decimal d = true ? 1.5 : i): void {}\n", ""},
+		{"float branch rejected", "func f(bool c, decimal d, float i): void { decimal x = c ? d : i; }\n", "cannot assign float to decimal x"},
+		{"float coalesce rejected", "func f(?decimal n, float i): void { decimal x = n ?? i; }\n", "cannot assign float to decimal x"},
+		{"float branch return rejected", "func f(bool c, decimal d, float i): decimal { return c ? i : d; }\n", "cannot return float from f returning decimal"},
+		{"float default branch rejected", "func f(float i, decimal d = true ? 1.5 : i): void {}\n", "cannot use float default for decimal parameter d"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -1556,7 +1560,7 @@ func TestAnalyzerChecksFunctionLiteralBodies(t *testing.T) {
 		src  string
 		want string
 	}{
-		{"declaration", "let g = func(): void { int i = 3; decimal x = i; };\n", "cannot assign int to decimal x"},
+		{"declaration", "let g = func(): void { float i = 3f; decimal x = i; };\n", "cannot assign float to decimal x"},
 		{"return", "let g = func(): int { return \"s\"; };\n", "cannot return string from <closure> returning int"},
 		{"param default", "let g = func(int n = \"s\"): void {};\n", "cannot use string default for int parameter n"},
 		{"nested closure", "func f(): void { let g = func(): void { let h = func(): void { string s = 1; }; }; }\n", "cannot assign int to string s"},
@@ -1588,13 +1592,13 @@ func TestAnalyzerChecksFunctionLiteralBodies(t *testing.T) {
 }
 
 func TestAnalyzerAssignabilityDiagnosticsHavePositions(t *testing.T) {
-	src := "int i = 3;\ndecimal x = i;\nfunc f(bool c, int n): decimal {\n    return c ? 1.5 : n;\n}\n"
+	src := "float i = 3f;\ndecimal x = i;\nfunc f(bool c, float n): decimal {\n    return c ? 1.5 : n;\n}\n"
 	p := parser.New(lexer.New(src))
 	program := p.ParseProgram()
 	diagnostics := semantic.New().Analyze(program)
 	want := map[string][2]int{
-		"cannot assign int to decimal x":             {2, 13},
-		"cannot return int from f returning decimal": {4, 22},
+		"cannot assign float to decimal x":             {2, 13},
+		"cannot return float from f returning decimal": {4, 22},
 	}
 	for msg, pos := range want {
 		found := false

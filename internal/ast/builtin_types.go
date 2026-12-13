@@ -25,3 +25,12 @@ func BuiltinTypeNames() []string {
 	}
 	return names
 }
+
+// IsCallableTypeName reports whether name, in any letter case, spells the callable type.
+func IsCallableTypeName(name string) bool {
+	switch strings.ToLower(name) {
+	case "func", "function", "callable":
+		return true
+	}
+	return false
+}

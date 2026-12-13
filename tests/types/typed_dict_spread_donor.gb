@@ -1,0 +1,7 @@
+module typed_dict_spread_donor;
+
+export dict<string, int> SHARED = {"s": 7};
+
+export func make(): dict<string, int> {
+    return {"m": 8};
+}

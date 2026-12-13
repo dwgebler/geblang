@@ -1,0 +1,121 @@
+/**
+ * @title Locals declared with a type parameter (1.51.0)
+ * @summary A local declared as T inside generic code is checked against T's
+ * binding when it is assigned, and an int converts when T is bound to decimal
+ * or float, in the same module, across modules and through subclasses.
+ */
+import test;
+import generic_locals_donor as donor;
+
+class Local<T> {
+    T seed;
+
+    func Local(T seed) {
+        this.seed = seed;
+    }
+
+    func keep(any x): string {
+        T held = x;
+        return "${typeof(held)}";
+    }
+
+    func reassign(any x): string {
+        T held = this.seed;
+        held = x;
+        return "${typeof(held)}";
+    }
+
+    func maybe(any x): string {
+        ?T held = x;
+        return "${typeof(held)}";
+    }
+
+    func shadow<T>(T first, any x): string {
+        T held = x;
+        return "${typeof(held)}";
+    }
+
+    func steps(any x): generator<string> {
+        T held = x;
+        yield "${typeof(held)}";
+    }
+}
+
+class FloatBox extends donor.Box<float> {
+    func FloatBox() {
+        parent(0);
+    }
+}
+
+func copyLast<T>(T first, T last): string {
+    T kept = last;
+    return "${typeof(last)} ${typeof(kept)}";
+}
+
+func pick<T>(T first, any x): string {
+    T held = x;
+    return "${typeof(held)}";
+}
+
+class GenericLocalsTest extends test.Test {
+    @test
+    func intWidensToBoundDecimalAndFloat(): void {
+        let box = Local<decimal>(1.0);
+
+        this.assertEquals("decimal", box.keep(2));
+        this.assertEquals("decimal", box.reassign(3));
+        this.assertEquals("decimal", box.maybe(4));
+        this.assertEquals("float", donor.Box<float>(1.0f).keep(5));
+        this.assertEquals("float", FloatBox().keep(6));
+        this.assertEquals("decimal", pick<decimal>(1.0, 7));
+        let steps = [];
+        for (step in box.steps(8)) {
+            steps.push(step);
+        }
+        this.assertEquals("decimal", steps[0]);
+    }
+
+    @test
+    func mismatchedValuesAreRejected(): void {
+        let box = Local<decimal>(1.0);
+
+        this.assertThrowsOf(func(): void {
+            box.keep("s");
+        }, "TypeError", "cannot assign string to T (decimal)");
+        this.assertThrowsOf(func(): void {
+            box.reassign(true);
+        }, "TypeError", "cannot assign bool to T (decimal)");
+        this.assertThrowsOf(func(): void {
+            box.maybe(1.5f);
+        }, "TypeError", "cannot assign float to ?T (?decimal)");
+        this.assertThrowsOf(func(): void {
+            donor.Box<string>("a").keep(1);
+        }, "TypeError", "cannot assign int to T (string)");
+        this.assertThrowsOf(func(): void {
+            FloatBox().keep(1.5);
+        }, "TypeError", "cannot assign decimal to T (float)");
+        this.assertThrowsOf(func(): void {
+            pick(1, 2.5);
+        }, "TypeError", "cannot assign decimal to T (int)");
+    }
+
+    @test
+    func methodTypeParameterGovernsItsOwnLocals(): void {
+        let box = Local<float>(1.0f);
+
+        this.assertEquals("string", box.shadow("a", "b"));
+        this.assertThrowsOf(func(): void {
+            box.shadow("a", 1);
+        }, "TypeError", "cannot assign int to T (string)");
+        this.assertEquals("null", box.maybe(null));
+    }
+
+    @test
+    func copyOfTypeParameterValueWidensToInferredBinding(): void {
+        any dec = 1.5;
+        any whole = 3;
+
+        this.assertEquals("int decimal", copyLast(dec, whole));
+        this.assertEquals("decimal decimal", copyLast(dec, dec));
+    }
+}

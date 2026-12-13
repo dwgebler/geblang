@@ -1,0 +1,6 @@
+module generic_field_initializer_donor;
+
+export class Holder<T> {
+    func ident = (T item) => item;
+    bool seeded = 5 instanceof T;
+}

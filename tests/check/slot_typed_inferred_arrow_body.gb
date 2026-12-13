@@ -1,0 +1,9 @@
+/**
+ * @category Tests
+ * @summary geblang check MUST type-check an arrow whose parameter types come
+ *          from the signature type of the variable it is stored in.
+ */
+import io;
+
+func(int n): int square = (n) => n.upper();
+io.println(square(2));

@@ -214,7 +214,9 @@ export func main(list<string> args): int {
 				t.Fatal(err)
 			}
 			ready := make(chan bool, 1)
+			drained := make(chan struct{})
 			go func() {
+				defer close(drained)
 				scanner := bufio.NewScanner(stdout)
 				ready <- scanner.Scan() && scanner.Text() == "claimed"
 				for scanner.Scan() {
@@ -251,6 +253,7 @@ export func main(list<string> args): int {
 					t.Fatal(err)
 				}
 			}
+			<-drained
 			err = worker.Wait()
 			if !crash && err != nil {
 				t.Fatalf("signal drain %s: %v %s", mode, err, errors.String())

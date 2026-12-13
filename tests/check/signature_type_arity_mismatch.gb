@@ -1,0 +1,13 @@
+/**
+ * @category Tests
+ * @summary geblang check MUST flag a function needing more arguments than the signature type passes.
+ */
+func apply(int a, func(int): int f): int {
+    return f(a);
+}
+
+func twoArgs(int a, int b): int {
+    return a + b;
+}
+
+apply(1, twoArgs);

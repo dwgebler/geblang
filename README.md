@@ -52,11 +52,13 @@ binary.
 
 ## Quick overview
 
-Geblang compiles to bytecode for a stack VM, with a tree-walking interpreter as
-a fallback for anything the VM can't yet build (full parity is the goal) and
-on-disk bytecode caching. It aims for the same ergonomics and gentle learning
-curve as PHP and Python, but with the static guarantees those dynamic languages
-struggle to support.
+Geblang compiles to bytecode and runs it on a stack VM, which is the default for
+`run`, `test` and `build`. Compiled bytecode is cached on disk, so later runs
+skip parsing and compiling. A tree-walking evaluator implements the same
+semantics, and a parity test suite plus a differential fuzzer keep the two in
+agreement. It aims for the same ergonomics and gentle learning curve as PHP and
+Python, but with the static guarantees those dynamic languages struggle to
+support.
 
 - Static typing with inference, plus an `any` escape hatch. Type errors are caught before execution by run/test/build, and both backends agree on what they reject.
 - Reified generics; `instanceof list<int>` works at runtime.
@@ -176,52 +178,21 @@ io.println(g.greet());
 Types are checked statically. `any` is opt-in for dynamic boundaries
 (parsed JSON, untyped foreign data); most code is typed end-to-end.
 
-## Benchmarks
+## Performance
 
-A few simple benchmarks against Python, PHP, and Node, all run on the same
-machine. Geblang holds its own across these everyday workloads, performing
-competitively with the general-purpose dynamic languages it stands alongside.
-
-```
-case            language   median ms   min ms     max ms     output
---------------  ---------  ----------  ---------  ---------  ----------------
-numeric_loop    geblang            71         70         77  666665000000
-numeric_loop    python            125        122        126  666665000000
-numeric_loop    php                28         27         37  666665000000
-numeric_loop    node               28         26         29  666665000000
-recursive_fib   geblang            57         54         67  317811
-recursive_fib   python             36         35         37  317811
-recursive_fib   php                22         22         23  317811
-recursive_fib   node               25         24         27  317811
-list_pipeline   geblang            14         14         15  2497500
-list_pipeline   python             15         14         17  2497500
-list_pipeline   php                10         10         11  2497500
-list_pipeline   node               22         22         23  2497500
-string_concat   geblang            13         12         13  25714
-string_concat   python             19         18         19  25714
-string_concat   php                11         11         12  25714
-string_concat   node               23         23         26  25714
-dict_ops        geblang            22         22         25  49995000
-dict_ops        python             18         17         19  49995000
-dict_ops        php                12         12         13  49995000
-dict_ops        node               28         26         30  49995000
-class_dispatch  geblang            25         24         27  2497475000
-class_dispatch  python             19         18         21  2497475000
-class_dispatch  php                12         12         13  2497475000
-class_dispatch  node               24         23         25  2497475000
-regex_match     geblang            36         35         37  66666
-regex_match     python             42         41         45  66666
-regex_match     php                15         15         15  66666
-regex_match     node               26         25         26  66666
-json_roundtrip  geblang           364        362        420  284013
-json_roundtrip  python            479        469        496  284013
-json_roundtrip  php               298        296        315  284013
-json_roundtrip  node              263        258        268  284013
-list_functional  geblang            18         17         20  166616670000
-list_functional  python             16         16         18  166616670000
-list_functional  php                12         12         13  166616670000
-list_functional  node               24         23         24  166616670000
-```
+- **A bytecode VM by default**, with compiled bytecode cached on disk, so
+  scripts and services start without re-parsing.
+- **Real parallelism.** `async` tasks, generators and server requests run on
+  goroutines across every core. There is no GIL and no single event loop, so
+  CPU-bound work scales with the machine.
+- **Servers that scale out of the box.** Each HTTP request runs on its own
+  goroutine, with optional bounded concurrency and backpressure when overloaded.
+- **Fast integers that never overflow.** Arithmetic runs on machine-sized
+  integers and switches to arbitrary precision automatically.
+- **Flat memory on big data.** Database cursors and file streams process rows
+  and bytes incrementally instead of loading everything.
+- **One self-contained binary** with nothing to install or warm up on the
+  target.
 
 ## Highlights
 
@@ -251,9 +222,9 @@ list_functional  node               24         23         24  166616670000
 - **FFI** for calling C-ABI shared libraries directly (libtorch,
   libsqlite, libcurl, ...). In-process dispatch with no IPC;
   capability-gated default-off.
-- **Bytecode VM** with a tree-walking evaluator as the reference
-  semantics and fallback. Compiled bytecode is cached on disk by
-  source hash so subsequent runs skip parse and compile.
+- **Bytecode VM** with on-disk caching by source hash, so repeat runs
+  skip parse and compile. A tree-walking evaluator shares the same
+  semantics and is held to identical output by a parity suite.
 - **Standard library**: HTTP server / client, WebSocket,
   TCP / UDP, SQLite / PostgreSQL / MySQL, Redis, SMTP / IMAP,
   RabbitMQ / Kafka / SQS / STOMP, file + streaming I/O, archives,

@@ -1,0 +1,16 @@
+module imported_alias_user_donor;
+import imported_alias_donor;
+from imported_alias_donor import W, Num;
+from imported_alias_donor import W as Wid;
+
+export interface Maker {
+    func make(Num n): W;
+}
+
+export class Shop implements Maker {
+    func Shop(Wid seed) {}
+    func make(Num n): W { return W(); }
+    static func build(?Wid w): list<Wid> { return []; }
+}
+
+export func top(W | string a, dict<string, Wid> b): ?imported_alias_donor.W { return null; }

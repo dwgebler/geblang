@@ -59,6 +59,9 @@ func expand(ref *ast.TypeRef, lookup Lookup, depth int) *ast.TypeRef {
 			return ApplyReferenceModifiers(&resolved, ref)
 		}
 	}
+	if ref.Signature {
+		return ref.WithSignatureMapped(func(t *ast.TypeRef) *ast.TypeRef { return expand(t, lookup, depth) })
+	}
 	var args []*ast.TypeRef
 	for i, arg := range ref.Arguments {
 		expanded := expand(arg, lookup, depth)
@@ -151,6 +154,9 @@ func (s *programScope) canonicalize(ref *ast.TypeRef, depth int) *ast.TypeRef {
 		out.Left = s.canonicalize(ref.Left, depth)
 		out.Right = s.canonicalize(ref.Right, depth)
 		return &out
+	}
+	if ref.Signature {
+		return ref.WithSignatureMapped(func(t *ast.TypeRef) *ast.TypeRef { return s.canonicalize(t, depth) })
 	}
 	if dot := strings.LastIndexByte(ref.Name, '.'); dot > 0 {
 		if target, ok := s.imports[ref.Name[:dot]]; ok {
@@ -282,6 +288,9 @@ func Qualified(ref *ast.TypeRef) *ast.TypeRef {
 	}
 	out.Left = Qualified(ref.Left)
 	out.Right = Qualified(ref.Right)
+	if ref.Signature {
+		return out.WithSignatureMapped(Qualified)
+	}
 	if len(ref.Arguments) > 0 {
 		out.Arguments = make([]*ast.TypeRef, len(ref.Arguments))
 		for i, arg := range ref.Arguments {

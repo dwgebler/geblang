@@ -303,9 +303,7 @@ func (c *Compiler) compileStatement(stmt ast.Statement) error {
 		if err := c.compileExpression(stmt.Expression); err != nil {
 			return err
 		}
-		if !c.expressionLeavesNoValue(stmt.Expression) {
-			c.emitAt(OpPop, stmt.Token.Line, stmt.Token.Column)
-		}
+		c.discardValue(stmt.Expression, stmt.Token.Line, stmt.Token.Column)
 		return nil
 	default:
 		return parityErrorf("bytecode compiler does not support %T yet", stmt)
@@ -916,7 +914,7 @@ func (c *Compiler) compileFunctionWithPrologue(stmt *ast.FunctionStatement, name
 			defaultConstants = append(defaultConstants, -1)
 			continue
 		}
-		defaultIndex, isComputed := c.parameterDefaultConstant(param.Default)
+		defaultIndex, isComputed := c.parameterDefaultConstant(param.Default, param.Type)
 		if isComputed {
 			computed = append(computed, computedDefault{paramIndex: len(paramSlots) - 1, slot: paramSlot, expr: param.Default})
 		}
@@ -1724,9 +1722,7 @@ func (c *Compiler) compileMatchStatement(stmt *ast.MatchStatement) error {
 				c.popScope()
 				return err
 			}
-			if !c.expressionLeavesNoValue(matchCase.Value) {
-				c.emitAt(OpPop, matchCase.Token.Line, matchCase.Token.Column)
-			}
+			c.discardValue(matchCase.Value, matchCase.Token.Line, matchCase.Token.Column)
 		}
 		c.popScope()
 		endJumps = append(endJumps, c.emitJump(OpJump, matchCase.Token.Line, matchCase.Token.Column))
@@ -2121,19 +2117,12 @@ func (c *Compiler) patchLoopContinues(loop *loopContext, target int) {
 	}
 }
 
-// Canonicalize + resolveName-gate exactly like compileBuiltinCall so an aliased
-// io.print/println (value-less opcode) skips the trailing OpPop too.
-func (c *Compiler) expressionLeavesNoValue(expr ast.Expression) bool {
-	call, ok := expr.(*ast.CallExpression)
-	if !ok {
-		return false
+// discardValue drops the value of expr, just compiled, removing a print call's null rather than popping it.
+func (c *Compiler) discardValue(expr ast.Expression, line, column int) {
+	if call, ok := expr.(*ast.CallExpression); ok && call == c.displayResultCall && c.displayResultAt == len(c.chunk.Instructions)-1 {
+		c.chunk.Instructions = c.chunk.Instructions[:c.displayResultAt]
+		c.displayResultAt, c.displayResultCall = -1, nil
+		return
 	}
-	module, name, ok := selectorName(call.Callee)
-	if !ok {
-		return false
-	}
-	if _, resolved := c.resolveName(module); resolved {
-		return false
-	}
-	return c.canonicalModule(module) == "io" && (name == "println" || name == "print" || name == "stdoutWrite")
+	c.emitAt(OpPop, line, column)
 }

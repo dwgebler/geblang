@@ -53,20 +53,20 @@ class BranchLiteralArgumentsTest extends test.Test {
     }
 
     @test
-    func onlyTheLiteralBranchConverts(): void {
+    func intVariableBranchesWidenAndDecimalBranchesReject(): void {
         any meter = Meter();
         any count = 3;
+        any half = 0.5;
+        this.assertEquals("read 3", meter.read(this.off ? 1 : count));
         this.assertThrows(
-            func(): void { meter.read(this.off ? 1 : count); },
-            "Meter.read expects float for parameter 'x', got int"
+            func(): void { meter.read(this.off ? 1 : half); },
+            "Meter.read expects float for parameter 'x', got decimal"
         );
         let m = Meter();
         m.store(true, count);
         this.assertEquals("float", typeof(m.last) as string);
-        this.assertThrows(
-            func(): void { m.store(false, count); },
-            "cannot assign int to float field Meter.last"
-        );
+        m.store(false, count);
+        this.assertEquals("float", typeof(m.last) as string);
     }
 
     @test

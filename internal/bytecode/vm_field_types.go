@@ -72,6 +72,9 @@ func (vm *VM) setFieldAtSite(instruction Instruction, ip int) (next int, err err
 		result = runtime.VMValueFromValue(value)
 	}
 	field := site.field
+	if widened, ok := vm.widenFieldTo(instance, field, value); ok {
+		value, result = widened, runtime.VMValueFromValue(widened)
+	}
 	if kind, proven := setFieldProvenKind(mode); field.declared != "" && !(proven && kind == field.spec.kind) && !primitiveFieldMatch(field.spec.kind, value) {
 		if msg, ok := vm.fieldWriteMismatch(instance, site.name, value); !ok {
 			vm.truncateStack(n - 2)
@@ -207,7 +210,10 @@ func (vm *VM) fieldWriteMismatch(instance *runtime.Instance, name string, value 
 	if instance == nil || instance.Class == nil {
 		return "", true
 	}
-	field := vm.resolveFieldType(instance.Class, name)
+	return vm.fieldWriteMismatchFor(instance, vm.resolveFieldType(instance.Class, name), name, value)
+}
+
+func (vm *VM) fieldWriteMismatchFor(instance *runtime.Instance, field *fieldTypeCache, name string, value runtime.Value) (string, bool) {
 	if field.declared == "" || primitiveFieldMatch(field.spec.kind, value) || (runtime.HasCollectionType(value) && collectionTagMatch(field.spec.kind, field.tags, value)) {
 		return "", true
 	}
@@ -416,6 +422,8 @@ func (vm *VM) setClassStatic(instruction Instruction, ip int, class runtime.Byte
 	if declared != "" {
 		if intLiteral {
 			value = typedIntLiteralConstant(value, vm.expandTypeAliases(declared))
+		} else if widened, ok := vm.widenIntTo(value, declared); ok {
+			value = widened
 		}
 		spec := vm.typeSpec(vm.collectionFieldType(declared, &runtime.Class{Module: ownerModule}))
 		if !vm.matchValueToTypeSpec(nil, value, spec) || !vm.bindCollection(value, spec, nil, nil) {

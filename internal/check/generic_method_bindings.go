@@ -39,6 +39,21 @@ func (g *classGraph) boundRef(scope *moduleScope, ref *ast.TypeRef, classParams,
 		out := *bound
 		return &out
 	}
+	if ref.Signature {
+		failed := false
+		mapped := ref.WithSignatureMapped(func(part *ast.TypeRef) *ast.TypeRef {
+			bound := g.boundRef(scope, part, classParams, methodParams, bindings, fileNamed)
+			if bound == nil {
+				failed = true
+				return part
+			}
+			return bound
+		})
+		if failed {
+			return nil
+		}
+		return mapped
+	}
 	base := *ref
 	base.Arguments, base.Left, base.Right = nil, nil, nil
 	portable := g.portableMethodBase(scope, &base, fileNamed)

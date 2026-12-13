@@ -1,0 +1,9 @@
+/**
+ * @category Tests
+ * @summary geblang check MUST reject a list<int> where a list<decimal> is
+ *          declared; widening never applies to collection element types.
+ */
+func view(list<int> ints): list<decimal> {
+    list<decimal> ds = ints;
+    return ds;
+}

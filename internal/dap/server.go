@@ -16,6 +16,7 @@ import (
 	gevruntime "geblang/internal/runtime"
 
 	"geblang/internal/bytecode"
+	"geblang/internal/desugar"
 	"geblang/internal/embedfold"
 	"geblang/internal/evaluator"
 	"geblang/internal/idehost"
@@ -810,6 +811,7 @@ func (s *Server) runScript() {
 
 	// Pre-flight static checks so a real error aborts before executing partway.
 	hasSemanticError := false
+	_ = desugar.Arrows(program)
 	for _, diag := range semantic.New().Analyze(program) {
 		prefix := "error: "
 		if diag.Severity == semantic.SeverityWarning {

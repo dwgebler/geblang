@@ -1,0 +1,11 @@
+module callable_mismatch_messages_donor;
+
+export func label(string s): int {
+    return s.length();
+}
+
+export class Box {
+    func size(string s): int {
+        return 1;
+    }
+}

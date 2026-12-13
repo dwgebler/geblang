@@ -1,0 +1,126 @@
+/**
+ * @title web.auth CSRF token expiry and session binding
+ * @summary CSRF tokens carry a signed exp claim (default two hours) and an
+ * optional binding to a session value, stored as an HMAC. verifyCsrf rejects
+ * an expired token, a token without exp, and a token issued for a different
+ * binding, while the existing call shapes keep working.
+ */
+import crypt;
+import datetime;
+import test;
+import web.auth as auth;
+import web.forms as forms;
+
+func submitted(string token): dict<string, any> {
+    return {
+        "method": "POST",
+        "path": "/",
+        "headers": {"Cookie": "geb_csrf=${token}", "X-CSRF-Token": token},
+        "body": "",
+    };
+}
+
+func cookieToken(dict<string, any> response): string {
+    let header = (response["headers"] as dict<string, any>)["Set-Cookie"] as string;
+    return header.split(";")[0].substring("geb_csrf=".length());
+}
+
+class WebCsrfTest extends test.Test {
+    @test
+    func freshTokenVerifies(): void {
+        let token = auth.csrfToken("s3cret");
+
+        let ok = auth.verifyCsrf(submitted(token), "s3cret");
+
+        this.assertTrue(ok);
+    }
+
+    @test
+    func tokenDefaultsToTwoHourExpiry(): void {
+        let claims = crypt.jwtVerify(auth.csrfToken("s3cret"), "s3cret") as dict<string, any>;
+
+        let exp = claims["exp"] as int;
+
+        this.assertTrue(exp > datetime.nowUnix() + 7100 && exp <= datetime.nowUnix() + 7200);
+    }
+
+    @test
+    func expiredTokenIsRejected(): void {
+        let token = crypt.jwtSign(
+            {"csrf": "abc", "exp": datetime.nowUnix() - 1, "bind": ""},
+            "s3cret"
+        );
+
+        let ok = auth.verifyCsrf(submitted(token), "s3cret");
+
+        this.assertFalse(ok);
+    }
+
+    @test
+    func tokenWithoutExpiryIsRejected(): void {
+        let token = crypt.jwtSign({"csrf": "abc"}, "s3cret");
+
+        let ok = auth.verifyCsrf(submitted(token), "s3cret");
+
+        this.assertFalse(ok);
+    }
+
+    @test
+    func boundTokenVerifiesOnlyForItsBinding(): void {
+        let token = auth.csrfToken("s3cret", 600, "session-a");
+
+        this.assertTrue(auth.verifyCsrf(submitted(token), "s3cret", "geb_csrf", "session-a"));
+        this.assertFalse(auth.verifyCsrf(submitted(token), "s3cret", "geb_csrf", "session-b"));
+        this.assertFalse(auth.verifyCsrf(submitted(token), "s3cret"));
+    }
+
+    @test
+    func unboundTokenFailsWhenABindingIsRequired(): void {
+        let token = auth.csrfToken("s3cret");
+
+        let ok = auth.verifyCsrf(submitted(token), "s3cret", "geb_csrf", "session-a");
+
+        this.assertFalse(ok);
+    }
+
+    @test
+    func bindingValueIsNotReadableInTheToken(): void {
+        let claims = crypt.jwtVerify(auth.csrfToken("s3cret", 600, "session-a"), "s3cret") as dict<string, any>;
+
+        let encoded = "${claims}";
+
+        this.assertFalse(encoded.contains("session-a"));
+    }
+
+    @test
+    func withCsrfCookieCarriesTtlAsMaxAgeAndVerifies(): void {
+        let response = auth.withCsrf({}, "s3cret", {"path": "/"}, 900, "session-a");
+        let header = (response["headers"] as dict<string, any>)["Set-Cookie"] as string;
+
+        let ok = forms.verifyCsrf(
+            submitted(cookieToken(response)),
+            "s3cret",
+            "geb_csrf",
+            "session-a"
+        );
+
+        this.assertContains(header, "; Max-Age=900");
+        this.assertTrue(ok);
+    }
+
+    @test
+    func formsWithCsrfKeepsTheThreeArgumentShape(): void {
+        let response = forms.withCsrf({}, "s3cret", {});
+
+        let ok = auth.verifyCsrf(submitted(cookieToken(response)), "s3cret");
+
+        this.assertTrue(ok);
+    }
+
+    @test
+    func nonPositiveTtlIsRejected(): void {
+        this.assertThrows(func(): void {
+            auth.csrfToken("s3cret", 0);
+        }, "csrf ttl must be positive");
+    }
+}

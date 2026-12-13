@@ -10,13 +10,14 @@ export func tools(list<any> entries): list<dict<string, any>> {
         if (entry instanceof dict) {
             out.push(entry as dict<string, any>);
         } else {
-            out.push(fromFunction(entry as callable));
+            out.push(describeFunction(entry as callable, null));
         }
     }
     return out;
 }
 
-func fromFunction(callable fn): dict<string, any> {
+/** A tool definition for `fn`; parameters whose reflect entry `skip` accepts are left out of the schema. */
+export func describeFunction(callable fn, ?func(dict<string, any>): bool skip, string prefix = "llm.tools"): dict<string, any> {
     string name = "";
     string description = "";
     for (d in reflect.decorators(fn)) {
@@ -38,7 +39,7 @@ func fromFunction(callable fn): dict<string, any> {
     if (name.isEmpty()) {
         let declared = reflect.functionName(fn);
         if (declared == null) {
-            throw RuntimeError("llm.tools: an anonymous function has no tool name; pass a declared function");
+            throw RuntimeError("${prefix}: an anonymous function has no tool name; pass a declared function");
         }
         name = declared as string;
     }
@@ -67,7 +68,10 @@ func fromFunction(callable fn): dict<string, any> {
     for (p in reflect.parameters(fn)) {
         let param = p as dict<string, any>;
         string pname = param["name"] as string;
-        string label = "llm.tools: ${name} parameter ${pname}";
+        if (skip != null && skip(param)) {
+            continue;
+        }
+        string label = "${prefix}: ${name} parameter ${pname}";
         if (param["variadic"] as bool) {
             throw RuntimeError("${label} is variadic; tool parameters must be named");
         }
@@ -93,7 +97,7 @@ func fromFunction(callable fn): dict<string, any> {
     };
 }
 
-func typeSchema(callable scope, string written, string label, bool top): dict<string, any> {
+export func typeSchema(any scope, string written, string label, bool top): dict<string, any> {
     string t = written.trim();
     if (t.startsWith("?")) {
         return nullable(typeSchema(scope, t.substring(1, t.length()), label, false));
@@ -195,7 +199,7 @@ func nullable(dict<string, any> schema): dict<string, any> {
 }
 
 /** The first way `value` breaks `schema` (a JSON Schema subset), or "" when it fits. */
-func validate(dict<string, any> schema, any value, string path = ""): string {
+export func validate(dict<string, any> schema, any value, string path = ""): string {
     string where = path.isEmpty() ? "arguments" : path;
     if (schema.contains("anyOf")) {
         for (option in schema["anyOf"] as list<any>) {
@@ -307,7 +311,7 @@ func jsonTypeName(any value): string {
 }
 
 /** Arguments converted to the function's declared types: numbers to decimal or float, enum values to variants. */
-func convertArguments(callable fn, dict<string, any> args): dict<string, any> {
+export func convertArguments(callable fn, dict<string, any> args): dict<string, any> {
     dict<string, any> out = args.copy();
     for (p in reflect.parameters(fn)) {
         let param = p as dict<string, any>;
@@ -495,8 +499,13 @@ export class Conversation {
             return failed("unknown tool ${name}");
         }
         let tool = this.toolsByName[name];
-        if (!tool.contains("function")) {
-            return failed("tool ${name} has no function to run");
+        bool hasFunction = tool.contains("function");
+        bool hasHandler = tool.contains("handler");
+        if (hasFunction && hasHandler) {
+            return failed("tool ${name} has both a function and a handler; give it one");
+        }
+        if (!hasFunction && !hasHandler) {
+            return failed("tool ${name} has no function or handler to run");
         }
         if (call.contains("invalidArguments")) {
             return failed("arguments for ${name} were not valid JSON; the call may have been cut off, so call ${name} again with complete arguments");
@@ -510,8 +519,14 @@ export class Conversation {
             return failed("invalid arguments for ${name}: ${problem}");
         }
         try {
-            callable fn = tool["function"] as callable;
-            let value = fn(...convertArguments(fn, args as dict<string, any>));
+            any value = null;
+            if (hasHandler) {
+                let handler = tool["handler"] as func(dict<string, any>): any;
+                value = handler(args as dict<string, any>);
+            } else {
+                callable fn = tool["function"] as callable;
+                value = fn(...convertArguments(fn, args as dict<string, any>));
+            }
             return {"content": render(value), "isError": false};
         } catch (Error e) {
             return failed(e.message);

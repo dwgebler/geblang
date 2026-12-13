@@ -1071,6 +1071,7 @@ func (e *Evaluator) reflectSetField(call *ast.CallExpression, args []runtime.Val
 	if !ok {
 		return nil, fmt.Errorf("%s field name must be string", call.Callee.String())
 	}
+	args[2] = widenFieldValue(instance, name.Value, args[2])
 	if err := checkFieldWrite(instance, name.Value, args[2]); err != nil {
 		return nil, err
 	}

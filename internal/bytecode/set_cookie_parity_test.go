@@ -58,11 +58,11 @@ http.close(dictServer);
 	if ev != vm {
 		t.Fatalf("evaluator/VM divergence:\nevaluator:\n%s\nvm:\n%s", ev, vm)
 	}
-	want := strings.ReplaceAll(`{"Set-Cookie": ["a=1", "b=2"]}
-["b=2", "a=3"]
-{"Set-Cookie": ["s=x; Path=/; HttpOnly", "t=y"]}
-s=x; Path=/; HttpOnly
-["t=y", "s=; Path=/; Max-Age=0"]
+	want := strings.ReplaceAll(`{"Set-Cookie": ["a=1; SameSite=Lax", "b=2; SameSite=Lax"]}
+["b=2; SameSite=Lax", "a=3; SameSite=Lax"]
+{"Set-Cookie": ["s=x; Path=/; SameSite=Lax; HttpOnly", "t=y; SameSite=Lax"]}
+s=x; Path=/; SameSite=Lax; HttpOnly
+["t=y; SameSite=Lax", "s=; Path=/; Max-Age=0; SameSite=Lax"]
 {"Set-Cookie": ["a=1", "b=2"]}
 {"x-a": "2"}
 {"Set-Cookie": ["b=2", "a=9"]}
@@ -81,7 +81,7 @@ a=1; Path=/
 ["a=1; Path=/", "b=2"]
 dict x-multi: p,q
 dict cookie: a=1; b=2
-["c=3", "d=4"]
+["c=3; SameSite=Lax", "d=4; SameSite=Lax"]
 req cookie header:|
 req cookie b:|
 req x-multi: []

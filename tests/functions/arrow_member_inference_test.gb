@@ -1,0 +1,77 @@
+import test;
+import arrow_member_inference_donor as donor;
+
+class Bag<T> {
+    list<T> items = [];
+
+    func add(T item): Bag<T> {
+        this.items.push(item);
+        return this;
+    }
+
+    func all(): list<T> {
+        return this.items;
+    }
+}
+
+class Words extends Bag<string> {}
+
+class Labelled<K, V> extends Bag<V> {
+    K key;
+
+    func Labelled(K key) {
+        this.key = key;
+    }
+}
+
+/** Untyped arrows take types from local method results and generic fields. */
+class ArrowMemberInferenceTest extends test.Test {
+    @test
+    func infersThroughMethodResultChain(): void {
+        let bag = Bag<string>();
+        this.assertEqual(["AB"], bag.add("ab").all().map((s) => s.upper()));
+    }
+
+    @test
+    func infersThroughLetHoldingMethodResult(): void {
+        let bag = Bag<string>();
+        let added = bag.add("cd");
+        this.assertEqual(["CD"], added.all().map((s) => s.upper()));
+        this.assertEqual(2, added.items.reduce((acc, s) => acc + s.length(), 0));
+    }
+
+    @test
+    func letHoldingMethodResultStaysDynamic(): void {
+        let bag = Bag<string>();
+        let held = bag.add("x");
+        held = 5;
+        this.assertEqual(5, held);
+    }
+
+    @test
+    func bindsGenericFieldTypes(): void {
+        Bag<int> nums = Bag<int>();
+        nums.add(3);
+        this.assertEqual([6], nums.items.map((n) => n * 2));
+    }
+
+    @test
+    func bindsInheritedFieldsAndMethods(): void {
+        let words = Words();
+        words.add("ef");
+        this.assertEqual(["EF"], words.items.map((s) => s.upper()));
+        let labelled = Labelled<int, string>(1);
+        this.assertEqual(["GH"], labelled.add("gh").all().map((s) => s.upper()));
+    }
+
+    @test
+    func importedModuleInfersInternally(): void {
+        this.assertEqual(["IJ"], donor.shout(["ij"]));
+    }
+
+    @test
+    func importedClassNeedsWrittenTypes(): void {
+        let shelf = donor.Shelf<string>();
+        this.assertEqual(["KL"], shelf.add("kl").all().map((string s) => s.upper()));
+    }
+}

@@ -1,0 +1,15 @@
+module intersection_precedence_donor;
+
+export interface A {
+    func a(): int;
+}
+
+export interface B {
+    func b(): int;
+}
+
+export func take(A & B | int x): string {
+    return "ok";
+}
+
+export type Mixed = A & B | int;

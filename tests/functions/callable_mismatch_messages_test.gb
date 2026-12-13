@@ -1,0 +1,86 @@
+/**
+ * @title Callable mismatch messages
+ * @summary A function that does not fit a signature type is named by its own signature in the TypeError message.
+ */
+import test;
+import callable_mismatch_messages_donor as donor;
+
+type IntFn = func(int): int;
+
+class Holder {
+    IntFn f = (int n) => n;
+
+    func take(IntFn g): int {
+        return g(1);
+    }
+}
+
+class SubHolder extends Holder {}
+
+func apply(IntFn f): int {
+    return f(1);
+}
+
+func label(string s): int {
+    return s.length();
+}
+
+func wrap(func(): int fn): func(): int {
+    return fn;
+}
+
+class Decorated {
+    @wrap
+    func f(): int {
+        return 1;
+    }
+}
+
+class CallableMismatchMessagesTest extends test.Test {
+    @test
+    func testArgumentsNameThePassedSignature(): void {
+        this.assertThrowsOf(func(): void {
+            any bad = label;
+            apply(bad);
+        }, TypeError, "got func(string): int");
+        this.assertThrowsOf(func(): void {
+            any pair = (string s, int n) => s;
+            SubHolder().take(pair);
+        }, TypeError, "Holder.take expects func(int): int for parameter 'g', got func(string, int)");
+    }
+
+    @test
+    func testImportedFunctionsAndBoundMethods(): void {
+        this.assertThrowsOf(func(): void {
+            any imported = donor.label;
+            apply(imported);
+        }, TypeError, "got func(string): int");
+        this.assertThrowsOf(func(): void {
+            any bound = donor.Box().size;
+            apply(bound);
+        }, TypeError, "got func(string): int");
+    }
+
+    @test
+    func testFieldsCollectionsAndCasts(): void {
+        this.assertThrowsOf(func(): void {
+            any bad = label;
+            SubHolder h = SubHolder();
+            h.f = bad;
+        }, TypeError, "cannot assign func(string): int to func(int): int field SubHolder.f");
+        this.assertThrowsOf(func(): void {
+            any bad = label;
+            list<IntFn> xs = [];
+            xs.push(bad);
+        }, TypeError, "cannot push func(string): int to list<func(int): int>");
+        this.assertThrowsOf(func(): void {
+            any bad = label;
+            any cast = bad as IntFn;
+        }, TypeError, "cannot cast func(string): int to func(int): int");
+    }
+
+    @test
+    func testDecoratedMethodFitsSignatureDecorator(): void {
+        this.assertEquals(1, Decorated().f());
+    }
+}

@@ -1,0 +1,21 @@
+module signature_types_donor;
+
+export class Doubler {
+    func __invoke(int n): int {
+        return n * 2;
+    }
+}
+
+export class Shouter {
+    func __invoke(string s): string {
+        return s;
+    }
+}
+
+export func inc(int n): int {
+    return n + 1;
+}
+
+export func apply(int a, func(int): int f): int {
+    return f(a);
+}

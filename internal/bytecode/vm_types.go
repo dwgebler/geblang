@@ -95,6 +95,10 @@ func (vm *VM) instanceOf(instruction Instruction) error {
 	if vm.instanceofDecided(value, &target) {
 		return nil
 	}
+	if sig := runtime.ParseSignatureTypeString(target); sig != nil {
+		vm.push(runtime.Bool{Value: vm.valueFitsSignature(nil, value, sig)})
+		return nil
+	}
 	target = vm.expandInstanceofTarget(target)
 	if vm.instanceofDecided(value, &target) {
 		return nil
@@ -285,7 +289,7 @@ func (vm *VM) instanceOf(instruction Instruction) error {
 		return nil
 	}
 	if ref := vm.nominalCollectionTarget(target); ref != nil {
-		vm.push(runtime.Bool{Value: runtime.CollectionInstanceof(value, ref)})
+		vm.push(runtime.Bool{Value: runtime.CollectionInstanceof(value, ref, vm.signatureFits)})
 		return nil
 	}
 	// `instanceof list<int>` and friends: split off the generic args
@@ -540,31 +544,10 @@ func vmSplitGenericTypeName(typeName string) (string, []string, bool) {
 		typeName = typeName[1:]
 	}
 	lt := strings.IndexByte(typeName, '<')
-	if lt < 0 || !strings.HasSuffix(typeName, ">") {
+	if lt < 0 || !strings.HasSuffix(typeName, ">") || runtime.IsSignatureTypeString(typeName) {
 		return "", nil, false
 	}
-	base := typeName[:lt]
-	inner := typeName[lt+1 : len(typeName)-1]
-	var args []string
-	depth := 0
-	start := 0
-	for i := 0; i < len(inner); i++ {
-		switch inner[i] {
-		case '<':
-			depth++
-		case '>':
-			depth--
-		case ',':
-			if depth == 0 {
-				args = append(args, strings.TrimSpace(inner[start:i]))
-				start = i + 1
-			}
-		}
-	}
-	if start <= len(inner) {
-		args = append(args, strings.TrimSpace(inner[start:]))
-	}
-	return base, args, true
+	return typeName[:lt], runtime.SplitTypeString(typeName[lt+1:len(typeName)-1], ','), true
 }
 
 func vmCollectionMatchesGeneric(value runtime.Value, base string, args []string) bool {
@@ -650,44 +633,10 @@ func vmValueMatchesSimpleType(value runtime.Value, target string) bool {
 // vmSplitTopLevelUnion splits a union on depth-0 `|`, preserving `|`
 // inside nested generic angle brackets.
 func vmSplitTopLevelUnion(typeName string) ([]string, bool) {
-	depth := 0
-	hasTopLevel := false
-	for i := 0; i < len(typeName); i++ {
-		switch typeName[i] {
-		case '<':
-			depth++
-		case '>':
-			if depth > 0 {
-				depth--
-			}
-		case '|':
-			if depth == 0 {
-				hasTopLevel = true
-			}
-		}
-	}
-	if !hasTopLevel {
+	arms := runtime.SplitTypeString(typeName, '|')
+	if len(arms) < 2 {
 		return nil, false
 	}
-	var arms []string
-	depth = 0
-	start := 0
-	for i := 0; i < len(typeName); i++ {
-		switch typeName[i] {
-		case '<':
-			depth++
-		case '>':
-			if depth > 0 {
-				depth--
-			}
-		case '|':
-			if depth == 0 {
-				arms = append(arms, strings.TrimSpace(typeName[start:i]))
-				start = i + 1
-			}
-		}
-	}
-	arms = append(arms, strings.TrimSpace(typeName[start:]))
 	return arms, true
 }
 
@@ -774,24 +723,24 @@ func vmValueSatisfiesElementTag(value runtime.Value, tag string) bool {
 
 // vmCheckDictWriteTags enforces a tagged dict's key and value types on
 // any write path.
-func vmCheckDictWriteTags(dict runtime.Dict, key, value runtime.Value) error {
+func (vm *VM) vmCheckDictWriteTags(dict runtime.Dict, key, value runtime.Value) error {
 	if len(runtime.CollectionElementTypes(dict)) < 2 {
 		return nil
 	}
 	if runtime.HasCollectionType(dict) {
-		if matched, index := runtime.CollectionDictWriteMatches(dict, key, value); !matched {
+		if matched, index := runtime.CollectionDictWriteMatches(dict, key, value, vm.signatureFits); !matched {
 			if index == 0 {
-				return vmTypedError{class: "TypeError", message: fmt.Sprintf("cannot use %s key in dict<%s, %s>", runtime.ElementValueName(key, runtime.CollectionElementTypes(dict)[0]), runtime.ElementTagFor(key, runtime.CollectionElementTypes(dict)[0]), runtime.ElementTagDisplay(runtime.CollectionElementTypes(dict)[1]))}
+				return vmTypedError{class: "TypeError", message: fmt.Sprintf("cannot use %s key in dict<%s, %s>", runtime.ElementValueNameWith(key, runtime.CollectionElementTypes(dict)[0], vm.callableShapes), runtime.ElementTagFor(key, runtime.CollectionElementTypes(dict)[0]), runtime.ElementTagDisplay(runtime.CollectionElementTypes(dict)[1]))}
 			}
-			return vmTypedError{class: "TypeError", message: fmt.Sprintf("cannot assign %s to dict<%s, %s>", runtime.ElementValueName(value, runtime.CollectionElementTypes(dict)[1]), runtime.ElementTagDisplay(runtime.CollectionElementTypes(dict)[0]), runtime.ElementTagFor(value, runtime.CollectionElementTypes(dict)[1]))}
+			return vmTypedError{class: "TypeError", message: fmt.Sprintf("cannot assign %s to dict<%s, %s>", runtime.ElementValueNameWith(value, runtime.CollectionElementTypes(dict)[1], vm.callableShapes), runtime.ElementTagDisplay(runtime.CollectionElementTypes(dict)[0]), runtime.ElementTagFor(value, runtime.CollectionElementTypes(dict)[1]))}
 		}
 		return nil
 	}
-	if !collectionWriteMatches(dict, 0, key) {
-		return vmTypedError{class: "TypeError", message: fmt.Sprintf("cannot use %s key in dict<%s, %s>", runtime.ElementValueName(key, runtime.CollectionElementTypes(dict)[0]), runtime.ElementTagFor(key, runtime.CollectionElementTypes(dict)[0]), runtime.ElementTagDisplay(runtime.CollectionElementTypes(dict)[1]))}
+	if !vm.collectionWriteMatches(dict, 0, key) {
+		return vmTypedError{class: "TypeError", message: fmt.Sprintf("cannot use %s key in dict<%s, %s>", runtime.ElementValueNameWith(key, runtime.CollectionElementTypes(dict)[0], vm.callableShapes), runtime.ElementTagFor(key, runtime.CollectionElementTypes(dict)[0]), runtime.ElementTagDisplay(runtime.CollectionElementTypes(dict)[1]))}
 	}
-	if !collectionWriteMatches(dict, 1, value) {
-		return vmTypedError{class: "TypeError", message: fmt.Sprintf("cannot assign %s to dict<%s, %s>", runtime.ElementValueName(value, runtime.CollectionElementTypes(dict)[1]), runtime.ElementTagDisplay(runtime.CollectionElementTypes(dict)[0]), runtime.ElementTagFor(value, runtime.CollectionElementTypes(dict)[1]))}
+	if !vm.collectionWriteMatches(dict, 1, value) {
+		return vmTypedError{class: "TypeError", message: fmt.Sprintf("cannot assign %s to dict<%s, %s>", runtime.ElementValueNameWith(value, runtime.CollectionElementTypes(dict)[1], vm.callableShapes), runtime.ElementTagDisplay(runtime.CollectionElementTypes(dict)[0]), runtime.ElementTagFor(value, runtime.CollectionElementTypes(dict)[1]))}
 	}
 	return nil
 }
@@ -872,7 +821,7 @@ func (vm *VM) cast(instruction Instruction, ip int) (int, error) {
 		if !matched {
 			return vm.throwTyped(instruction, ip, "TypeError", runtime.CastFailureMessage(converted, declared, castRef, matches, func(text string, value runtime.Value, got ...string) (string, []string) {
 				return vm.qualifyMismatch(text, vm.moduleName, value, got...)
-			}))
+			}, vm.callableShapes))
 		}
 		if !vm.bindCollection(converted, spec, nil, nil) {
 			return vm.throwTyped(instruction, ip, "TypeError", "cannot bind collection cast")
@@ -939,6 +888,9 @@ func (vm *VM) cast(instruction Instruction, ip int) (int, error) {
 	}
 	// A callable-typed cast accepts any invocable value as-is (mirrors the evaluator); reflect targets carry their bound callable here.
 	if vmCallableTypeName(stripped) && vm.isCallableValue(value) {
+		return finish(value)
+	}
+	if sig := runtime.ParseSignatureTypeString(stripped); sig != nil {
 		return finish(value)
 	}
 	if stripped == "iterable" && vm.forInAccepts(value) {
@@ -1097,10 +1049,20 @@ func (vm *VM) selectRuntimeFunctionWith(instruction Instruction, name overloadNa
 		if len(args) < min || (!variadic && len(args) > max) {
 			continue
 		}
-		if !vm.runtimeArgumentsMatchWith(function, args, paramOffset, bindingsFor(function)) {
+		if !vm.runtimeArgumentsFit(function, args, paramOffset, bindingsFor(function), false) {
 			continue
 		}
 		matches = append(matches, index)
+	}
+	// An overload taking the int as-is wins; widening to decimal or float is the fallback.
+	if len(matches) == 0 {
+		for _, index := range indices {
+			function := &vm.curMod.Chunk.Functions[index]
+			min, max, variadic := bytecodeFunctionArityRange(function, paramOffset)
+			if len(args) >= min && (variadic || len(args) <= max) && vm.runtimeArgumentsMatchWith(function, args, paramOffset, bindingsFor(function)) {
+				matches = append(matches, index)
+			}
+		}
 	}
 	if len(matches) > 1 && len(inherited) > 0 {
 		kept := matches[:0]
@@ -1159,6 +1121,7 @@ func (vm *VM) selectSpreadOverload(instruction Instruction, name overloadName, i
 	if len(matches) == 0 {
 		return 0, nil, vm.runtimeError(instruction, "no matching overload for %s", vm.overloadLabel(name, indices))
 	}
+	matches, ordered, dropped = vm.keepExactOverloads(matches, ordered, dropped, paramOffset)
 	best := slices.Min(dropped)
 	var tied []int64
 	for i := range matches {
@@ -1221,6 +1184,7 @@ func (vm *VM) selectRuntimeNamedFunction(instruction Instruction, name overloadN
 	if len(matches) == 0 {
 		return 0, nil, vm.runtimeError(instruction, "no matching overload for %s", vm.overloadLabel(name, indices))
 	}
+	matches, orderedMatches, _ = vm.keepExactOverloads(matches, orderedMatches, nil, paramOffset)
 	if derived := vm.preferDerivedOverloads(matches); len(derived) == 1 {
 		pick := slices.Index(matches, derived[0])
 		return matches[pick], orderedMatches[pick], nil
@@ -1236,6 +1200,10 @@ func (vm *VM) runtimeArgumentsMatch(function *FunctionInfo, args []runtime.Value
 }
 
 func (vm *VM) runtimeArgumentsMatchWith(function *FunctionInfo, args []runtime.Value, paramOffset int, inherited map[string]string) bool {
+	return vm.runtimeArgumentsFit(function, args, paramOffset, inherited, true)
+}
+
+func (vm *VM) runtimeArgumentsFit(function *FunctionInfo, args []runtime.Value, paramOffset int, inherited map[string]string, widen bool) bool {
 	if len(function.ParamTypes) == 0 {
 		return true
 	}
@@ -1258,7 +1226,7 @@ func (vm *VM) runtimeArgumentsMatchWith(function *FunctionInfo, args []runtime.V
 		} else {
 			spec = vm.typeSpec(function.ParamTypes[paramIndex])
 		}
-		if !vm.matchValueToTypeSpecWith(typeParams, inherited, arg, spec) {
+		if !vm.matchValueToTypeSpecWith(typeParams, inherited, arg, spec) && !(widen && intArgWidens(function, paramIndex, arg)) {
 			return false
 		}
 	}
@@ -1305,14 +1273,14 @@ func (vm *VM) descriptiveRuntimeTypeName(value runtime.Value) string {
 		}
 		return v.Class.Name + "<" + strings.Join(parts, ", ") + ">"
 	}
-	return value.TypeName()
+	return runtime.CallableTypeName(value, vm.callableShapes)
 }
 
 // parseTypeStr splits a generic type string like "list<dict<string,int>>" into
 // base="list" and inner="dict<string,int>". Returns (s, "", false) for non-generic types.
 func parseTypeStr(s string) (base, inner string, hasInner bool) {
 	lt := strings.IndexByte(s, '<')
-	if lt < 0 {
+	if lt < 0 || runtime.IsSignatureTypeString(s) {
 		return s, "", false
 	}
 	depth := 0
@@ -1338,48 +1306,17 @@ func parseTypeStr(s string) (base, inner string, hasInner bool) {
 // `dict<int, string>` doesn't tokenise its inner comma or any
 // nested generic operators.
 func splitTopLevelTypeOp(s string, op byte) ([]string, bool) {
-	depth := 0
-	var parts []string
-	start := 0
-	for i := 0; i < len(s); i++ {
-		switch s[i] {
-		case '<':
-			depth++
-		case '>':
-			depth--
-		case op:
-			if depth == 0 {
-				parts = append(parts, strings.TrimSpace(s[start:i]))
-				start = i + 1
-			}
-		}
-	}
-	if len(parts) == 0 {
+	parts := runtime.SplitTypeString(s, op)
+	if len(parts) < 2 {
 		return nil, false
 	}
-	parts = append(parts, strings.TrimSpace(s[start:]))
 	return parts, true
 }
 
 // splitTypeArgs splits a comma-separated type argument list respecting nested angle brackets.
 // e.g. "string,dict<string,int>" -> ["string", "dict<string,int>"]
 func splitTypeArgs(s string) []string {
-	var parts []string
-	depth, start := 0, 0
-	for i := 0; i < len(s); i++ {
-		switch s[i] {
-		case '<':
-			depth++
-		case '>':
-			depth--
-		case ',':
-			if depth == 0 {
-				parts = append(parts, strings.TrimSpace(s[start:i]))
-				start = i + 1
-			}
-		}
-	}
-	return append(parts, strings.TrimSpace(s[start:]))
+	return runtime.SplitTypeString(s, ',')
 }
 
 // matchValueToTypeStr is the internal recursive implementation of VM type checking.
@@ -1571,7 +1508,7 @@ func (vm *VM) typeSpec(typ string) vmTypeSpec {
 func parseVMTypeSpec(typ string) vmTypeSpec {
 	spec := parseVMTypeSpecShape(typ)
 	if specHasCollection(spec) && collectionSpecUsesBuiltins(spec) {
-		spec.collectionRef = builtinCollectionRef(typ)
+		spec.ref = builtinCollectionRef(typ)
 	}
 	return spec
 }
@@ -1607,6 +1544,14 @@ func builtinCollectionRef(typ string) *ast.TypeRef {
 
 func parseVMTypeSpecShape(typ string) vmTypeSpec {
 	raw := strings.TrimSpace(typ)
+	if inner, ok := runtime.TypeGroupInner(raw); ok {
+		spec := parseVMTypeSpecShape(inner)
+		spec.raw = raw
+		return spec
+	}
+	if sig := runtime.ParseSignatureTypeString(raw); sig != nil {
+		return vmTypeSpec{raw: raw, base: "func", baseLower: "func", nullable: sig.Nullable, kind: vmTypeCallable, ref: sig}
+	}
 	// Top-level `|` or `&` (outside angle brackets) builds a
 	// union / intersection spec whose args are the branches.
 	if branches, op := splitTopLevelTypeOp(raw, '|'); op {
@@ -1718,8 +1663,8 @@ func (vm *VM) forInAccepts(value runtime.Value) bool {
 }
 
 func (vm *VM) matchValueToTypeSpec(typeParams map[string]bool, value runtime.Value, spec vmTypeSpec) bool {
-	if spec.collectionRef != nil && len(typeParams) == 0 {
-		if declared := runtime.CollectionDeclaredType(value); declared != nil && runtime.CollectionTypeAccepts(declared, spec.collectionRef) {
+	if ref := spec.collectionType(); ref != nil && len(typeParams) == 0 {
+		if declared := runtime.CollectionDeclaredType(value); declared != nil && runtime.CollectionTypeAccepts(declared, ref) {
 			return true
 		}
 	}
@@ -1759,6 +1704,9 @@ func (vm *VM) matchValueToTypeSpec(typeParams map[string]bool, value runtime.Val
 	// the null as a List/Set/Dict and panic.
 	if _, isNull := value.(runtime.Null); isNull {
 		return spec.nullable
+	}
+	if sig := spec.signatureType(); sig != nil {
+		return vm.valueFitsSignature(typeParams, value, sig)
 	}
 	if !vm.runtimeValueMatchesTypeSpec(value, spec) {
 		return false
@@ -1898,14 +1846,14 @@ func (vm *VM) collectionMismatchSuffixStr(value runtime.Value, typ string) strin
 		elemSpec := spec.args[0]
 		for i, elem := range v.Elements {
 			if !vm.matchValueToTypeSpec(nil, elem, elemSpec) {
-				return fmt.Sprintf(" (element at index %d is %s)", i, elem.TypeName())
+				return fmt.Sprintf(" (element at index %d is %s)", i, runtime.CallableTypeName(elem, vm.callableShapes))
 			}
 		}
 	case runtime.Set:
 		elemSpec := spec.args[0]
 		for _, entry := range v.Elements {
 			if !vm.matchValueToTypeSpec(nil, entry.Value, elemSpec) {
-				return fmt.Sprintf(" (element %s is %s)", entry.Value.Inspect(), entry.Value.TypeName())
+				return fmt.Sprintf(" (element %s is %s)", entry.Value.Inspect(), runtime.CallableTypeName(entry.Value, vm.callableShapes))
 			}
 		}
 	case runtime.Dict:
@@ -1914,7 +1862,7 @@ func (vm *VM) collectionMismatchSuffixStr(value runtime.Value, typ string) strin
 			msg := ""
 			v.ForEachEntry(func(_ string, entry runtime.DictEntry) bool {
 				if !vm.matchValueToTypeSpec(nil, entry.Value, valSpec) {
-					msg = fmt.Sprintf(" (value for key %s is %s)", entry.Key.Inspect(), entry.Value.TypeName())
+					msg = fmt.Sprintf(" (value for key %s is %s)", entry.Key.Inspect(), runtime.CallableTypeName(entry.Value, vm.callableShapes))
 					return false
 				}
 				return true
@@ -1968,6 +1916,9 @@ func (vm *VM) runtimeValueMatchesTypeSpec(value runtime.Value, spec vmTypeSpec) 
 		_, ok := value.(runtime.Dict)
 		return ok
 	case vmTypeCallable:
+		if sig := spec.signatureType(); sig != nil {
+			return vm.valueFitsSignature(nil, value, sig)
+		}
 		return vm.isCallableValue(value)
 	case vmTypeGenerator:
 		_, ok := value.(*runtime.Generator)

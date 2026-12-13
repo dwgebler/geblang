@@ -31,3 +31,16 @@ func TestREPLArrowsInferFromEarlierLines(t *testing.T) {
 		t.Fatalf("unexpected inference errors:\n%s", errOut.String())
 	}
 }
+
+func TestREPLChecksInferredArrowBodies(t *testing.T) {
+	in := strings.NewReader("let xs = [1, 2];\n" +
+		"xs.map((x) => { string s = x; return s; })\n" +
+		":quit\n")
+	var out, errOut bytes.Buffer
+	if code := runREPL(in, &out, &errOut, replConfig{}); code != 0 {
+		t.Fatalf("repl exit code %d (stderr %q)", code, errOut.String())
+	}
+	if !strings.Contains(errOut.String(), "cannot assign int to string s") || strings.Contains(errOut.String(), "at <closure>") {
+		t.Fatalf("inferred arrow body not checked statically:\n%s", errOut.String())
+	}
+}

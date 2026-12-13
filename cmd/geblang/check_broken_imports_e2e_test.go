@@ -10,7 +10,7 @@ func TestCheckReportsBrokenImportsWithoutKnockOnErrors(t *testing.T) {
 	bin := buildGeblangBinary(t, false)
 	dir := t.TempDir()
 	writeTree(t, dir, map[string]string{
-		"pedonor.gb": "module pedonor;\nexport func run(func(): void body): void { body(); }\n",
+		"pedonor.gb": "module pedonor;\nexport func run(list(): void body): void { body(); }\n",
 		"bad.gb":     "module bad;\nexport func g(): int { return 2 +; }\n",
 		"direct.gb":  "import pedonor;\npedonor.run(() => 1);\n",
 		"lazy.gb":    "import io;\nfunc f(): void { import bad; io.println(bad.g()); }\nf();\n",

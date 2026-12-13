@@ -52,6 +52,7 @@ func newVMWithCapacities(chunk Chunk, stdout io.Writer, caps vmCapacities) *VM {
 		vm.curMod = &ModuleContext{Chunk: chunk, classIndex: meta.classIndex, overloads: meta.overloads}
 		vm.curGlobals = vm.globals
 		vm.instanceInvokerFn = vm.invokeInstanceMethod
+		vm.signatureFits = vm.signatureCheck
 		vm.classDeserializerFn = vm.deserializeIntoClass
 		vm.natives.SetConversionContext(native.ConversionContext{InstanceInvoker: vm.instanceInvokerFn, ClassDeserializer: vm.classDeserializerFn, ClassFields: vm.classFieldsForConversion, ResolveType: vm.resolveConversionType, StreamWriter: vm.writeJSONBytes, CopyHooks: vm.copyHooks()})
 		return vm
@@ -64,6 +65,7 @@ func newVMWithCapacities(chunk Chunk, stdout io.Writer, caps vmCapacities) *VM {
 	vm.curGlobals = vm.globals
 	vm.prepareFunctionTypeMetadata()
 	vm.instanceInvokerFn = vm.invokeInstanceMethod
+	vm.signatureFits = vm.signatureCheck
 	vm.classDeserializerFn = vm.deserializeIntoClass
 	vm.natives.SetConversionContext(native.ConversionContext{InstanceInvoker: vm.instanceInvokerFn, ClassDeserializer: vm.classDeserializerFn, ClassFields: vm.classFieldsForConversion, ResolveType: vm.resolveConversionType, StreamWriter: vm.writeJSONBytes, CopyHooks: vm.copyHooks()})
 	return vm
@@ -921,6 +923,7 @@ func (vm *VM) prepareFunctionTypeMetadata() {
 		function.typeParamSet = functionTypeParameterSetOrNil(*function)
 		function.matchTypeParams = functionMatchTypeParams(*function)
 		function.requiresParamValidation = functionRequiresParamValidation(*function)
+		function.paramWiden = functionParamWiden(*function)
 		function.constructorFlag = constructorFlagFor(function.Name)
 		function.frameMeta = newFrameMeta(*function, vm.typeSpec)
 		function.simpleEntry, function.thisReceiver = functionEntryShape(function)

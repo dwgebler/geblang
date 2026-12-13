@@ -43,7 +43,7 @@ func (vm *VM) callStaticMagic(instruction Instruction, ip int, classIndex int64,
 		if err == nil {
 			return vm.startPrevalidatedFunction(instruction, ip, &vm.curMod.Chunk.Functions[functionIndex], hookArgs, nil)
 		}
-		if !boundary || vm.moduleLoader == nil || !vm.moduleLoader.MethodOverloadApplies(module, parentClass, "__callStatic", true, hookArgs) {
+		if !boundary || vm.moduleLoader == nil || !vm.moduleLoader.MethodOverloadApplies(module, parentClass, "__callStatic", true, hookArgs, true) {
 			return 0, err
 		}
 	}
@@ -68,7 +68,7 @@ func (vm *VM) callLocalMagic(instruction Instruction, ip int, classInfo *ClassIn
 	if err == nil {
 		return vm.startPrevalidatedFunction(instruction, ip, &vm.curMod.Chunk.Functions[functionIndex], append([]runtime.Value{instance}, hookArgs...), nil)
 	}
-	if module, parentClass, boundary := vm.crossModuleBoundary(classInfo); boundary && vm.moduleLoader != nil && vm.moduleLoader.MethodOverloadApplies(module, parentClass, "__call", false, hookArgs) {
+	if module, parentClass, boundary := vm.crossModuleBoundary(classInfo); boundary && vm.moduleLoader != nil && vm.moduleLoader.MethodOverloadApplies(module, parentClass, "__call", false, hookArgs, true) {
 		result, perr := vm.moduleLoader.CallParentInModule(module, parentClass, "__call", instance, hookArgs, vm)
 		if perr != nil {
 			return vm.propagateModuleError(instruction, ip, perr)

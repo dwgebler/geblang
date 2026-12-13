@@ -138,7 +138,7 @@ func collectTypeRef(ref *ast.TypeRef, fn func(*ast.TypeRef)) {
 		return
 	}
 	fn(ref)
-	for _, arg := range ref.Arguments {
+	for _, arg := range ref.NestedTypes() {
 		collectTypeRef(arg, fn)
 	}
 }

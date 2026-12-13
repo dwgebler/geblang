@@ -215,11 +215,11 @@ with `from mod import f`:
 
 ```sh
 $ geblang check app.gb
-app.gb:4:18: error[semantic]: prices.format expects decimal for parameter 'amount', got int
+app.gb:4:18: error[semantic]: prices.format expects decimal for parameter 'amount', got float
 ```
 
 A function or constructor with several overloads reports
-`no matching overload for prices.format: got (int)` instead.
+`no matching overload for prices.format: got (float)` instead.
 
 This check is conservative too. A parameter typed with one of the other
 module's classes or interfaces is checked only when the calling file can name
@@ -227,8 +227,8 @@ that type (through `import prices` or a `from` import); otherwise it accepts
 anything. Aliases declared in the other module are expanded. It skips calls with
 spread arguments, arguments whose type isn't statically known (or is
 `any`), variadic functions, generic parameters, decorated functions and classes,
-and subclasses that inherit their constructor. An integer literal is accepted
-for a `float` or `decimal` parameter, as at run time.
+and subclasses that inherit their constructor. An `int` is accepted for a
+`float` or `decimal` parameter, as at run time.
 
 Argument checks apply to a call wherever it appears, not only as a statement
 on its own: a `let` or assignment initialiser, another call's argument, a

@@ -1,0 +1,29 @@
+module mcp_resources_donor;
+import mcp;
+
+/** A note by id. */
+export func note(string id): string {
+    return "note ${id}";
+}
+
+/**
+ * Review a file.
+ * @param path File to review.
+ * @param focus What to look at.
+ */
+export func review(string path, ?string focus = null): list<dict<string, any>> {
+    return [
+        {"role": "user", "content": "Review ${path}${focus == null ? "" : " for " + focus}."},
+        {"role": "assistant", "content": {"type": "text", "text": "Reading ${path}."}},
+    ];
+}
+
+export func traced(mcp.Context ctx): string {
+    ctx.log("info", "read");
+    return "traced";
+}
+
+export func tracedNote(string id, mcp.Context ctx): string {
+    ctx.log("info", "note ${id}");
+    return "traced ${id}";
+}

@@ -1,0 +1,22 @@
+module arrow_member_inference_donor;
+
+export class Shelf<T> {
+    list<T> items = [];
+
+    func add(T item): Shelf<T> {
+        this.items.push(item);
+        return this;
+    }
+
+    func all(): list<T> {
+        return this.items;
+    }
+}
+
+export func shout(list<string> words): list<string> {
+    let shelf = Shelf<string>();
+    for (string w in words) {
+        shelf.add(w);
+    }
+    return shelf.all().map((w) => w.upper());
+}

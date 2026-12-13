@@ -20,7 +20,7 @@ func TestSourceChecksBoundClassMethodArguments(t *testing.T) {
 		"temporary receiver":          `Box<int>().put("bad");`,
 		"parameter receiver":          `func fill(Box<int> box): void { box.put("bad"); }`,
 		"named argument":              `let box = Box<int>(); box.put(value: "bad");`,
-		"float variable":              `let box = Box<float>(); let value = 1; box.put(value);`,
+		"decimal variable":            `let box = Box<float>(); let value = 1.5; box.put(value);`,
 		"nested parameter":            `let box = Box<int>(); box.many(["bad"]);`,
 		"this receiver":               `class Child extends Box<int> { func fail(): void { this.put("bad"); } }`,
 		"fixed subclass":              `class IntBox extends Box<int> {} let box = IntBox(); box.put("bad");`,
@@ -85,6 +85,7 @@ class Nested<U> extends Box<list<U>> {}
 		"opaque argument":  `func apply(Box<int> box, any value): void { box.put(value); }`,
 		"unbound receiver": `func apply<U>(Box<U> box, U value): void { box.put(value); }`,
 		"raw receiver":     `let box = Box(); box.put("s");`,
+		"int to float":     `let box = Box<float>(); let value = 1; box.put(value); Box<decimal>().many([1.5]);`,
 	} {
 		t.Run(name, func(t *testing.T) {
 			_, diags := Source(filepath.Join(dir, "main.gb"), prefix+body, Options{CrossModule: true, Resolver: modules.NewResolver([]string{dir})})

@@ -33,7 +33,7 @@ class TypedVariableChecksTest extends test.Test {
     func declarationRejectsMismatch(): void {
         this.assertEquals("type error: cannot assign int to string", this.rejects(func(): void { string s = raw(5); }));
         this.assertEquals("type error: cannot assign int to string", this.rejects(func(): void { string s = donor.ident(5); }));
-        this.assertEquals("type error: cannot assign int to float", this.rejects(func(): void { float f = raw(5); }));
+        this.assertEquals("type error: cannot assign decimal to float", this.rejects(func(): void { float f = raw(1.5); }));
         this.assertEquals("type error: cannot assign null to string", this.rejects(func(): void { string s = raw(null); }));
     }
 

@@ -1,0 +1,7 @@
+module grouped_types_donor;
+
+export type IntFn = func(int): int;
+
+export func take(IntFn | string op): string {
+    return op instanceof string ? op : "fn";
+}

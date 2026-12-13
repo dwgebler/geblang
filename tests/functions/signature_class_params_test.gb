@@ -1,0 +1,117 @@
+/**
+ * @title Class types inside signature types
+ * @summary A callable fits a signature only when its class-typed parameters accept the signature's classes and its return is one of the signature's; checked by name, ancestry and module.
+ */
+import test;
+import signature_class_params_donor as zoo;
+from signature_class_params_donor import Animal, Dog, Rock;
+
+func early(func(Pebble): string f): string {
+    return f(Stone());
+}
+
+class Pebble {}
+
+class Stone extends Pebble {}
+
+func onPebble(Pebble p): string {
+    return "pebble";
+}
+
+func onStone(Stone s): string {
+    return "stone";
+}
+
+func useRock(func(Rock): string f): string {
+    return f(Rock());
+}
+
+class Kennel {
+    func take(func(Dog): string f): string {
+        return f(Dog());
+    }
+}
+
+class SubKennel extends Kennel {}
+
+class DogWalker {
+    func __invoke(Dog d): string {
+        return "walked";
+    }
+}
+
+class Poodle extends DogWalker {}
+
+class SignatureClassParamsTest extends test.Test {
+    @test
+    func testParentAndInterfaceParametersFit(): void {
+        any animal = zoo.onAnimal;
+        any named = zoo.onNamed;
+
+        this.assertEqual("animal", zoo.useDog(animal));
+        this.assertEqual("named", zoo.useDog(named));
+        this.assertEqual("walked", zoo.useDog(Poodle()));
+    }
+
+    @test
+    func testUnrelatedAndRootClassesDoNotFit(): void {
+        this.assertThrowsOf(func(): void {
+            any dog = zoo.onDog;
+            useRock(dog);
+        }, TypeError, "useRock expects func(Rock): string for parameter 'f', got func(Dog): string");
+        this.assertThrowsOf(func(): void {
+            any rock = zoo.onRock;
+            SubKennel().take(rock);
+        }, TypeError, "Kennel.take expects func(Dog): string for parameter 'f', got func(Rock): string");
+        this.assertThrowsOf(func(): void {
+            useRock(Poodle());
+        }, TypeError, "got Poodle");
+    }
+
+    @test
+    func testClassesDeclaredAfterTheFunction(): void {
+        any pebble = onPebble;
+        any stone = onStone;
+
+        this.assertEqual("pebble", early(pebble));
+        this.assertThrowsOf(func(): void {
+            early(stone);
+        }, TypeError, "early expects func(Pebble): string for parameter 'f', got func(Stone): string");
+    }
+
+    @test
+    func testInstanceofMatchAndCast(): void {
+        any animal = zoo.onAnimal;
+        any rock = zoo.onRock;
+        any dog = zoo.onDog;
+        string matched = "none";
+        match (rock) {
+            case func(Dog): string f => matched = "dog";
+            case func(Rock): string f => matched = "rock";
+            default => matched = "none";
+        }
+
+        this.assertTrue(animal instanceof func(Dog): string);
+        this.assertFalse(rock instanceof func(Dog): string);
+        this.assertTrue(Poodle() instanceof func(zoo.Dog): string);
+        this.assertEqual("rock", matched);
+        this.assertEqual("dog", (dog as func(zoo.Dog): string)(Dog()));
+        this.assertThrowsOf(func(): void {
+            any cast = rock as func(Dog): string;
+        }, TypeError, "cannot cast func(Rock): string to func(");
+    }
+
+    @test
+    func testCollectionsOfSignatures(): void {
+        list<func(Animal): string> animals = [zoo.onAnimal];
+        list<func(Rock): string> rocks = [zoo.onRock];
+        any animalList = animals;
+        any rockList = rocks;
+
+        this.assertEqual(1, zoo.takeDogs(animals));
+        this.assertEqual(1, zoo.takeDogs(animalList));
+        this.assertThrowsOf(func(): void {
+            zoo.takeDogs(rockList);
+        }, TypeError, "takeDogs expects list<func(Dog): string> for parameter 'handlers'");
+    }
+}

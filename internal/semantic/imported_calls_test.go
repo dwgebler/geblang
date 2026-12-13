@@ -41,8 +41,10 @@ func TestImportedCallArgumentsAreChecked(t *testing.T) {
 	src := `import m;
 from n import g;
 int n = 1;
+float r = 1f;
 any d = 1;
 m.f(n);
+m.f(r);
 m.f(2);
 m.f(2.5);
 m.f(d);
@@ -58,7 +60,7 @@ g("text");
 		}
 	}
 	want := []string{
-		"no matching overload for m.f: got (int)",
+		"no matching overload for m.f: got (float)",
 		"no matching overload for m.f: got (int, int)",
 		"no matching overload for g: got (string)",
 	}

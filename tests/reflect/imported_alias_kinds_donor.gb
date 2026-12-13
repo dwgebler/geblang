@@ -1,0 +1,12 @@
+module imported_alias_kinds_donor;
+
+export class Widget {
+    int n;
+    func Widget() { this.n = 1; }
+}
+
+export interface Shape {
+    func area(): int;
+}
+
+export enum Hue { Red, Blue }

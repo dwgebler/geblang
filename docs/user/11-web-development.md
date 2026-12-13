@@ -267,7 +267,11 @@ router.post(app, "/profile", func(dict<string, any> request): dict<string, any> 
 
 Use `forms.csrfField(token)` when rendering a hidden CSRF input,
 `forms.withCsrf(response, secret, options)` to set the CSRF cookie, and
-`forms.verifyCsrf(request, secret)` when handling the post.
+`forms.verifyCsrf(request, secret)` when handling the post. Tokens expire after
+two hours by default; pass `ttl` and a `binding` such as the session id to
+`withCsrf(response, secret, options, ttl, binding)` and the same `binding` to
+`verifyCsrf(request, secret, cookieName, binding)` to tie a token to one
+session.
 
 ## Common Middleware
 
@@ -288,7 +292,9 @@ router.use(app, middleware.cors("https://example.com", "GET, POST", "Content-Typ
 
 `securityHeaders()` adds conservative browser security headers,
 `requestId()` propagates or creates an `X-Request-ID` response header, and
-`cors()`/`corsCredentials()` add CORS headers. `accessLog(logger)` logs method,
+`cors()`/`corsCredentials()` add CORS headers and answer a preflight `OPTIONS`
+request with `204` without an `OPTIONS` route (`corsCredentials` rejects origin
+`"*"`). `accessLog(logger)` logs method,
 path, and status through the `log` module after a response is produced.
 
 ## Server-Sent Events

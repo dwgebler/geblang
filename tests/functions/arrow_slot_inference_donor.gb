@@ -1,0 +1,13 @@
+module arrow_slot_inference_donor;
+
+export class Relay<T> {
+    list<func(T item): string> steps = [];
+
+    func run(T item): list<string> {
+        list<string> out = [];
+        for (step in this.steps) {
+            out.push(step(item));
+        }
+        return out;
+    }
+}

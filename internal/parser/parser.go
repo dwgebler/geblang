@@ -214,6 +214,9 @@ func (p *Parser) parseStatement() ast.Statement {
 				return p.parseDeclarationStatement()
 			}
 		}
+		if p.peekTokenIs(token.LParen) && p.looksLikeTypedDeclaration() {
+			return p.parseDeclarationStatement()
+		}
 		return p.parseFunctionStatement(false)
 	case token.Class:
 		return p.parseClassStatement()
@@ -941,7 +944,7 @@ func (p *Parser) parseInterfaceMember(stmt *ast.InterfaceStatement) {
 }
 
 func (p *Parser) canStartFieldDeclaration() bool {
-	return p.curTokenIs(token.Question) || isTypeStartToken(p.curToken.Type)
+	return p.curTokenIs(token.Question) || p.curTokenIs(token.LParen) || isTypeStartToken(p.curToken.Type)
 }
 
 func (p *Parser) parseInterfaceField() *ast.DeclarationStatement {
@@ -1611,6 +1614,15 @@ func (p *Parser) typeArgsCloseBeforeCall(idx int) bool {
 	depth := 1
 	for idx < len(p.tokens) && depth > 0 {
 		tok := p.tokens[idx].Type
+		if (tok == token.Func || tok == token.Ident) && ast.IsCallableTypeName(p.tokens[idx].Literal) &&
+			idx+1 < len(p.tokens) && p.tokens[idx+1].Type == token.LParen {
+			next, ok := p.scanSignature(idx + 1)
+			if !ok {
+				return false
+			}
+			idx = next
+			continue
+		}
 		switch tok {
 		case token.LT:
 			depth++
@@ -2592,10 +2604,59 @@ func (p *Parser) parseTypeList() []*ast.TypeRef {
 }
 
 func (p *Parser) parseTypeRefFromCurrent() *ast.TypeRef {
+	first := p.parseTypeOperand()
+	if !p.peekTokenIs(token.BitOr) && !p.peekTokenIs(token.BitAnd) {
+		return first
+	}
+	operands, ops := []*ast.TypeRef{first}, []string{}
+	for p.peekTokenIs(token.BitOr) || p.peekTokenIs(token.BitAnd) {
+		p.nextToken()
+		ops = append(ops, p.curToken.Literal)
+		p.nextToken()
+		operands = append(operands, p.parseTypeOperand())
+	}
+	return typeOperatorTree(operands, ops)
+}
+
+// typeOperatorTree joins operands so `&` binds tighter than `|`, each operator's chain nested to the right.
+func typeOperatorTree(operands []*ast.TypeRef, ops []string) *ast.TypeRef {
+	var groups []*ast.TypeRef
+	start := 0
+	for i := 0; i <= len(ops); i++ {
+		if i == len(ops) || ops[i] == "|" {
+			groups = append(groups, rightNested(operands[start:i+1], "&"))
+			start = i + 1
+		}
+	}
+	return rightNested(groups, "|")
+}
+
+// rightNested splices in a grouped operand of the same operator, so `(A | B) | C` parses like `A | B | C`.
+func rightNested(operands []*ast.TypeRef, op string) *ast.TypeRef {
+	var flat []*ast.TypeRef
+	for _, operand := range operands {
+		if operand.Operator == op {
+			flat = append(flat, operand.FlattenOperands()...)
+			continue
+		}
+		flat = append(flat, operand)
+	}
+	tree := flat[len(flat)-1]
+	for i := len(flat) - 2; i >= 0; i-- {
+		tree = &ast.TypeRef{Token: flat[i].Token, Left: flat[i], Operator: op, Right: tree}
+	}
+	return tree
+}
+
+// parseTypeOperand parses one type without a following `|` or `&` chain.
+func (p *Parser) parseTypeOperand() *ast.TypeRef {
 	nullable := false
 	if p.curTokenIs(token.Question) {
 		nullable = true
 		p.nextToken()
+	}
+	if p.curTokenIs(token.LParen) {
+		return p.parseGroupedType(nullable)
 	}
 	if !isTypeStartToken(p.curToken.Type) && !(isIdentifierNameToken(p.curToken.Type) && p.peekTokenIs(token.Dot)) {
 		p.errorf(p.curToken, "expected type, got %s", p.curToken.Type)
@@ -2612,7 +2673,12 @@ func (p *Parser) parseTypeRefFromCurrent() *ast.TypeRef {
 	if !p.caseVariantTypes && left.Name != strings.ToLower(left.Name) && ast.IsBuiltinTypeName(left.Name) {
 		p.caseVariantTypes = true
 	}
-	if p.peekTokenIs(token.LT) && !isNonGenericTypeName(left.Name) {
+	if p.peekTokenIs(token.LParen) && ast.IsCallableTypeName(left.Name) {
+		p.parseSignatureType(left)
+		if left.Return != nil {
+			return left
+		}
+	} else if p.peekTokenIs(token.LT) && !isNonGenericTypeName(left.Name) {
 		left.Arguments = p.parseTypeArguments()
 	}
 	for p.peekTokenIs(token.LBracket) {
@@ -2628,14 +2694,62 @@ func (p *Parser) parseTypeRefFromCurrent() *ast.TypeRef {
 		left.Nullable = false
 		left = outer
 	}
-	for p.peekTokenIs(token.BitOr) || p.peekTokenIs(token.BitAnd) {
-		p.nextToken()
-		op := p.curToken.Literal
-		p.nextToken()
-		right := p.parseTypeRefFromCurrent()
-		left = &ast.TypeRef{Token: left.Token, Left: left, Operator: op, Right: right}
-	}
 	return left
+}
+
+// parseGroupedType parses `(T)`, where `?` before it and `[]` after it apply to the group as a whole.
+func (p *Parser) parseGroupedType(nullable bool) *ast.TypeRef {
+	start := p.curToken
+	p.nextToken()
+	left := p.parseTypeRefFromCurrent()
+	if !p.expectPeek(token.RParen) {
+		return left
+	}
+	if !p.peekTokenIs(token.LBracket) {
+		return left.NullableFormIf(nullable)
+	}
+	for p.peekTokenIs(token.LBracket) {
+		p.nextToken()
+		if !p.expectPeek(token.RBracket) {
+			break
+		}
+		left = &ast.TypeRef{Token: start, Name: "list", Arguments: []*ast.TypeRef{left}, ArrayForm: true}
+	}
+	left.Nullable = nullable
+	return left
+}
+
+// parseSignatureType parses `(T name, ...)` and an optional `: R` after a callable type name; R takes any following `|` chain.
+func (p *Parser) parseSignatureType(sig *ast.TypeRef) {
+	sig.Signature = true
+	sig.Params = []*ast.TypeRef{}
+	p.nextToken()
+	for !p.peekTokenIs(token.RParen) {
+		p.nextToken()
+		sig.Params = append(sig.Params, p.parseTypeRefFromCurrent())
+		name := ""
+		if p.peekTokenIs(token.Ident) {
+			p.nextToken()
+			name = p.curToken.Literal
+		}
+		sig.ParamNames = append(sig.ParamNames, name)
+		if p.peekTokenIs(token.Ellipsis) || p.peekTokenIs(token.Assign) {
+			p.errorf(p.peekToken, "a function type lists required parameters only")
+			return
+		}
+		if !p.peekTokenIs(token.Comma) {
+			break
+		}
+		p.nextToken()
+	}
+	if !p.expectPeek(token.RParen) {
+		return
+	}
+	if p.peekTokenIs(token.Colon) {
+		p.nextToken()
+		p.nextToken()
+		sig.Return = p.parseTypeRefFromCurrent()
+	}
 }
 
 // isNonGenericTypeName reports whether name is a primitive that never takes type arguments, so a following `<` is a comparison.
@@ -2704,16 +2818,32 @@ func (p *Parser) looksLikeTypedDeclaration() bool {
 	if start < 0 || start >= len(p.tokens) {
 		return false
 	}
-	i := start
-	if p.tokens[i].Type == token.Question {
+	i, ok := p.scanType(start)
+	return ok && i < len(p.tokens) && p.tokens[i].Type == token.Ident
+}
+
+// scanType returns the index just past a type starting at token i, without consuming tokens.
+func (p *Parser) scanType(i int) (int, bool) {
+	if i < len(p.tokens) && p.tokens[i].Type == token.Question {
 		i++
 	}
-	if i >= len(p.tokens) || !isTypeStartToken(p.tokens[i].Type) {
-		return false
+	if i < len(p.tokens) && p.tokens[i].Type == token.LParen {
+		next, ok := p.scanType(i + 1)
+		if !ok || next >= len(p.tokens) || p.tokens[next].Type != token.RParen {
+			return next, false
+		}
+		return p.scanTypeSuffix(next + 1)
 	}
+	if i >= len(p.tokens) || !isTypeStartToken(p.tokens[i].Type) {
+		return i, false
+	}
+	name := p.tokens[i].Literal
 	i++
 	for i+1 < len(p.tokens) && p.tokens[i].Type == token.Dot && p.tokens[i+1].Type == token.Ident {
 		i += 2
+	}
+	if i < len(p.tokens) && p.tokens[i].Type == token.LParen && ast.IsCallableTypeName(name) {
+		return p.scanSignature(i)
 	}
 	if i < len(p.tokens) && p.tokens[i].Type == token.LT {
 		depth := 1
@@ -2725,19 +2855,48 @@ func (p *Parser) looksLikeTypedDeclaration() bool {
 			case token.GT:
 				depth--
 			case token.RShift:
-				// `>>` is the lexed form of two adjacent `>` characters; it
-				// closes two generic levels at once. parseTypeArguments splits
-				// it into two GT tokens at parse time, but this look-ahead
-				// runs before parsing, so we account for both closings here.
+				// `>>` closes two generic levels; the parser splits it later.
 				depth -= 2
 			}
 			i++
 		}
 	}
+	return p.scanTypeSuffix(i)
+}
+
+func (p *Parser) scanSignature(i int) (int, bool) {
+	i++
+	for i < len(p.tokens) && p.tokens[i].Type != token.RParen {
+		next, ok := p.scanType(i)
+		if !ok {
+			return next, false
+		}
+		i = next
+		if i < len(p.tokens) && p.tokens[i].Type == token.Ident {
+			i++
+		}
+		if i < len(p.tokens) && p.tokens[i].Type == token.Comma {
+			i++
+		}
+	}
+	if i >= len(p.tokens) {
+		return i, false
+	}
+	i++
+	if i < len(p.tokens) && p.tokens[i].Type == token.Colon {
+		return p.scanType(i + 1)
+	}
+	return p.scanTypeSuffix(i)
+}
+
+func (p *Parser) scanTypeSuffix(i int) (int, bool) {
 	for i+1 < len(p.tokens) && p.tokens[i].Type == token.LBracket && p.tokens[i+1].Type == token.RBracket {
 		i += 2
 	}
-	return i < len(p.tokens) && p.tokens[i].Type == token.Ident
+	if i < len(p.tokens) && (p.tokens[i].Type == token.BitOr || p.tokens[i].Type == token.BitAnd) {
+		return p.scanType(i + 1)
+	}
+	return i, true
 }
 
 func (p *Parser) isForInClause() bool {

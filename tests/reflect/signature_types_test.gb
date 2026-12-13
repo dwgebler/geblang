@@ -1,0 +1,85 @@
+/**
+ * @title Reflection renders signature types canonically
+ * @summary Parameter, return and field types written as function signatures reflect as func(...) with names dropped and aliases resolved.
+ */
+import test;
+import reflect;
+import signature_types_donor as donor;
+
+type IntFn = func(int x): int;
+
+interface Runner {
+    func run(func(int x): int f): func(int): bool;
+}
+
+class Hooks<T> {
+    func(T item): T map = (T item) => item;
+    ?func(int a, string b): void cb = null;
+
+    func on(func(int x, string s): bool pred): func(): void {
+        return () => null;
+    }
+
+    static func make(dict<string, function(): int> m): ?callable(string s): int {
+        return null;
+    }
+}
+
+class Named extends Hooks<string> {}
+
+func takes(IntFn f, function(string s): bool g): IntFn {
+    return f;
+}
+
+func types(any entries): list<any> {
+    list<any> out = [];
+    for (entry in entries) {
+        out.push(entry["type"]);
+    }
+    return out;
+}
+
+class SignatureTypesTest extends test.Test {
+    @test
+    func testFunctionParametersAndReturn(): void {
+        this.assertEquals(
+            ["func(int): int", "func(string): bool"],
+            types(reflect.parameters(takes))
+        );
+        this.assertEquals("func(int): int", reflect.returnType(takes));
+    }
+
+    @test
+    func testFieldsOwnAndInherited(): void {
+        this.assertEquals(["?func(int, string): void", "func(T): T"], types(reflect.fields(Hooks)));
+        this.assertEquals(
+            ["?func(int, string): void", "func(T): T"],
+            types(reflect.fields(Named, inherited: true))
+        );
+    }
+
+    @test
+    func testMethodsStaticsAndInterfaces(): void {
+        this.assertEquals(
+            ["func(int, string): bool"],
+            types(reflect.parameters(reflect.method(Hooks, "on")))
+        );
+        this.assertEquals("func(): void", reflect.returnType(reflect.method(Hooks, "on")));
+        this.assertEquals(["dict<string, func(): int>"], types(reflect.parameters(Hooks.make)));
+        this.assertEquals("?func(string): int", reflect.returnType(Hooks.make));
+        any method = reflect.interfaceMethods(Runner)[0];
+        this.assertEquals("func(int): bool", method["returnType"]);
+        this.assertEquals(["func(int): int"], types(method["parameters"]));
+    }
+
+    @test
+    func testImportedDeclarations(): void {
+        this.assertEquals(
+            ["func(string): bool", "list<func(int): int>"],
+            types(reflect.parameters(donor.filterWith))
+        );
+        this.assertEquals("func(string): bool", reflect.returnType(donor.filterWith));
+        this.assertEquals(["func(T, int): T"], types(reflect.fields(donor.Box)));
+        this.assertEquals("?func(T): bool", reflect.returnType(reflect.method(donor.Box, "each")));
+    }
+}

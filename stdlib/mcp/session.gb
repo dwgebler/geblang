@@ -1,0 +1,171 @@
+module mcp.session;
+import json;
+import async.atomic as atomic;
+import async.sync as sync;
+import mcp.protocol as p;
+
+/** Passed to a tool that declares a parameter of this type; it is not part of the tool's input schema. */
+export class Context {
+    /** The request's `_meta`. */
+    dict<string, any> meta;
+    /** What the HTTP transport's `authenticate` hook returned for the caller, or null. */
+    any auth;
+    any _emit;
+    any _probe;
+    any _progressToken;
+    int _logRank;
+    atomic.AtomicBool _cancelled;
+
+    func Context(dict<string, any> meta, any emit, int logRank, any auth = null, any probe = null) {
+        this.meta = meta;
+        this.auth = auth;
+        this._emit = emit;
+        this._probe = probe;
+        this._progressToken = meta["progressToken"] ?? null;
+        this._logRank = logRank;
+        this._cancelled = atomic.AtomicBool(false);
+    }
+
+    /** Report progress when the client asked for it; `done` must grow with each call. */
+    func progress(decimal | float | int done, ?decimal | float | int total = null, ?string message = null): void {
+        if (this._progressToken == null || this._emit == null) {
+            return;
+        }
+        dict<string, any> params = {"progressToken": this._progressToken, "progress": done};
+        if (total != null) {
+            params["total"] = total;
+        }
+        if (message != null) {
+            params["message"] = message;
+        }
+        (this._emit as func(dict<string, any>): void)(p.notification("notifications/progress", params));
+    }
+
+    /** Send a log message when the client asked for `level` or a less severe one. */
+    func log(string level, any data, ?string logger = null): void {
+        int rank = p.logRank(level);
+        if (rank < 0) {
+            throw RuntimeError("mcp: unknown log level ${level}; use one of ${p.LOG_LEVELS.join(", ")}");
+        }
+        if (this._logRank < 0 || rank < this._logRank || this._emit == null) {
+            return;
+        }
+        dict<string, any> params = {"level": level, "data": data};
+        if (logger != null) {
+            params["logger"] = logger;
+        }
+        (this._emit as func(dict<string, any>): void)(p.notification("notifications/message", params));
+    }
+
+    /** Whether the client has cancelled this request. */
+    func cancelled(): bool {
+        if (!this._cancelled.load() && this._probe != null && (this._probe as func(): bool)()) {
+            this._cancelled.store(true);
+        }
+        return this._cancelled.load();
+    }
+
+    func _cancel(): void {
+        this._cancelled.store(true);
+    }
+}
+
+/** One client connection: the handshake state of a legacy client and the requests in flight. Safe to share between tasks. */
+export class Session {
+    string _legacyVersion;
+    bool _initialized;
+    int _logRank;
+    dict<string, Context> _running;
+    dict<string, bool> _cancelledIds;
+    sync.Mutex _lock;
+    /** Set by a transport before dispatch: the authenticated caller, passed on as `Context.auth`. */
+    any auth;
+    /** Set by a transport before dispatch: `func(any id): bool` reporting a cancellation seen elsewhere. */
+    any cancelProbe;
+
+    func Session() {
+        this.auth = null;
+        this.cancelProbe = null;
+        this._legacyVersion = "";
+        this._initialized = false;
+        this._logRank = -1;
+        this._running = {};
+        this._cancelledIds = {};
+        this._lock = sync.Mutex();
+    }
+
+    /** The revision agreed by `initialize`, or "" before a legacy handshake. */
+    func legacyVersion(): string {
+        this._lock.lock();
+        defer this._lock.unlock();
+        return this._legacyVersion;
+    }
+
+    /** Whether a legacy client sent `notifications/initialized`. */
+    func initialized(): bool {
+        this._lock.lock();
+        defer this._lock.unlock();
+        return this._initialized;
+    }
+
+    /** Mark the request with `id` cancelled, if it is still running. */
+    func cancel(any id): void {
+        string key = json.stringify(id);
+        this._lock.lock();
+        defer this._lock.unlock();
+        if (this._running.contains(key)) {
+            this._running[key]._cancel();
+            this._cancelledIds[key] = true;
+        }
+    }
+
+    func _forceCancel(any id): void {
+        string key = json.stringify(id);
+        this._lock.lock();
+        defer this._lock.unlock();
+        this._cancelledIds[key] = true;
+        if (this._running.contains(key)) {
+            this._running[key]._cancel();
+        }
+    }
+
+    /** Whether the request with `id` was cancelled, forgetting it; its response should not be sent. */
+    func takeCancelled(any id): bool {
+        string key = json.stringify(id);
+        this._lock.lock();
+        defer this._lock.unlock();
+        bool was = this._cancelledIds.contains(key);
+        this._cancelledIds.remove(key);
+        return was;
+    }
+
+    func _set(string field, any value): void {
+        this._lock.lock();
+        defer this._lock.unlock();
+        if (field == "legacyVersion") {
+            this._legacyVersion = value as string;
+        } else if (field == "initialized") {
+            this._initialized = value as bool;
+        } else {
+            this._logRank = value as int;
+        }
+    }
+
+    func _currentLogRank(): int {
+        this._lock.lock();
+        defer this._lock.unlock();
+        return this._logRank;
+    }
+
+    func _track(any id, Context ctx): void {
+        this._lock.lock();
+        defer this._lock.unlock();
+        this._running[json.stringify(id)] = ctx;
+    }
+
+    func _untrack(any id): void {
+        this._lock.lock();
+        defer this._lock.unlock();
+        this._running.remove(json.stringify(id));
+    }
+}

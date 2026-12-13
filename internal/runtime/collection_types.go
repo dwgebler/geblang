@@ -140,7 +140,7 @@ func CollectionTypeAccepts(have, want *ast.TypeRef) bool {
 	if have == want {
 		return true
 	}
-	if have.Operator == "" && want.Operator == "" && have.Name == want.Name && have.Nullable == want.Nullable && have.ListAlias == want.ListAlias && have.CanonicalName == want.CanonicalName && have.ResolvedModule == want.ResolvedModule && len(have.Arguments) == len(want.Arguments) {
+	if have.Operator == "" && want.Operator == "" && !have.Signature && !want.Signature && have.Name == want.Name && have.Nullable == want.Nullable && have.ListAlias == want.ListAlias && have.CanonicalName == want.CanonicalName && have.ResolvedModule == want.ResolvedModule && len(have.Arguments) == len(want.Arguments) {
 		equal := true
 		for i, arg := range have.Arguments {
 			if arg != want.Arguments[i] {
@@ -186,6 +186,9 @@ func CollectionTypeAccepts(have, want *ast.TypeRef) bool {
 	}
 	if c := collectionRef(want); c != nil {
 		want = c
+	}
+	if have.Signature || want.Signature {
+		return signatureTypeAccepts(have, want)
 	}
 	haveName, wantName := typeIdentity(have), typeIdentity(want)
 	if !TypeNamesMatch(haveName, wantName) {
@@ -391,13 +394,24 @@ func checkCollectionBoundaries(boundaries []CollectionBoundary, leaf func(Value,
 	}
 }
 
-func CollectionDictWriteMatches(collection Dict, key, value Value) (bool, int) {
+func CollectionDictWriteMatches(collection Dict, key, value Value, fits SignatureCheck) (bool, int) {
 	declared := CollectionDeclaredType(collection)
 	if declared == nil || len(declared.Arguments) != 2 {
 		return true, 0
 	}
+	keyMatched, keyHandled := collectionPrimitiveMatches(key, declared.Arguments[0])
+	valueMatched, valueHandled := collectionPrimitiveMatches(value, declared.Arguments[1])
+	if keyHandled && valueHandled {
+		switch {
+		case !keyMatched:
+			return false, 0
+		case !valueMatched:
+			return false, 1
+		}
+		return true, 0
+	}
 	boundaries := []CollectionBoundary{{key, declared.Arguments[0]}, {value, declared.Arguments[1]}}
-	return checkCollectionBoundaries(boundaries, collectionElementMatches, true)
+	return checkCollectionBoundaries(boundaries, leafFor(declared, fits), true)
 }
 
 func (c *collectionCheck) publish() bool {
@@ -445,13 +459,14 @@ func (c *collectionCheck) retainFallback(value Value) {
 	}
 }
 
-func CollectionExtendMatches(collection Value, values []Value) (bool, int) {
+func CollectionExtendMatches(collection Value, values []Value, fits SignatureCheck) (bool, int) {
 	declared := CollectionDeclaredType(collection)
 	if declared == nil || len(declared.Arguments) != 1 {
 		return true, 0
 	}
+	leaf := leafFor(declared.Arguments[0], fits)
 	for {
-		check := collectionCheck{leaf: collectionElementMatches}
+		check := collectionCheck{leaf: leaf}
 		for i, value := range values {
 			if !check.match(value, declared.Arguments[0]) || check.dynamic {
 				return false, i
@@ -589,7 +604,7 @@ func collectionTypeIsDynamic(ref *ast.TypeRef) bool {
 	if ref == nil {
 		return false
 	}
-	if ref.Name == "any" && ref.Operator == "" {
+	if ref.Operator == "" && (ref.Name == "any" || (ast.IsCallableTypeName(ref.Name) && !ref.Signature)) {
 		return true
 	}
 	for _, arg := range ref.Arguments {
@@ -600,37 +615,80 @@ func collectionTypeIsDynamic(ref *ast.TypeRef) bool {
 	return collectionTypeIsDynamic(ref.Left) || collectionTypeIsDynamic(ref.Right)
 }
 
-func CollectionWriteMatches(collection Value, argument int, value Value) bool {
+func CollectionWriteMatches(collection Value, argument int, value Value, fits SignatureCheck) bool {
 	declared := CollectionDeclaredType(collection)
 	if declared == nil || argument >= len(declared.Arguments) {
 		return true
 	}
-	return collectionWriteElementMatches(value, declared.Arguments[argument])
-}
-
-func collectionWriteElementMatches(value Value, typ *ast.TypeRef) bool {
+	typ := declared.Arguments[argument]
 	if matched, handled := collectionPrimitiveMatches(value, typ); handled {
 		return matched
 	}
+	leaf := leafFor(typ, fits)
 	if !collectionTypeShape(typ) {
-		return collectionElementMatches(value, typ)
+		return leaf(value, typ)
 	}
-	matched, _ := checkCollectionBoundaries([]CollectionBoundary{{value, typ}}, collectionElementMatches, true)
+	matched, _ := checkCollectionBoundaries([]CollectionBoundary{{value, typ}}, leaf, true)
 	return matched
 }
 
+// SignatureCheck reports whether a callable value fits a signature type; each backend supplies its own.
+type SignatureCheck func(value Value, sig *ast.TypeRef) bool
+
+// leafFor returns the plain element check unless typ mentions a signature, so ordinary collections never allocate a leaf.
+func leafFor(typ *ast.TypeRef, fits SignatureCheck) func(Value, *ast.TypeRef) bool {
+	if !mentionsSignature(typ) {
+		return collectionElementMatches
+	}
+	return elementLeaf(fits)
+}
+
+func mentionsSignature(t *ast.TypeRef) bool {
+	if t == nil {
+		return false
+	}
+	if t.Signature || mentionsSignature(t.Left) || mentionsSignature(t.Right) {
+		return true
+	}
+	for _, arg := range t.Arguments {
+		if mentionsSignature(arg) {
+			return true
+		}
+	}
+	return false
+}
+
+// elementLeaf is the shared element check with signature types delegated to fits.
+func elementLeaf(fits SignatureCheck) func(Value, *ast.TypeRef) bool {
+	var leaf func(Value, *ast.TypeRef) bool
+	leaf = func(value Value, typ *ast.TypeRef) bool {
+		if typ.Signature && typ.Operator == "" && !typ.ListAlias {
+			if IsNull(value) {
+				return typ.Nullable
+			}
+			return fits(value, typ)
+		}
+		return collectionElementMatchesWith(value, typ, leaf)
+	}
+	return leaf
+}
+
 func collectionElementMatches(value Value, typ *ast.TypeRef) bool {
+	return collectionElementMatchesWith(value, typ, collectionElementMatches)
+}
+
+func collectionElementMatchesWith(value Value, typ *ast.TypeRef, leaf func(Value, *ast.TypeRef) bool) bool {
 	if matched, handled := collectionPrimitiveMatches(value, typ); handled {
 		return matched
 	}
-	if matched, handled := CheckCollectionType(value, typ, collectionElementMatches); handled {
+	if matched, handled := CheckCollectionType(value, typ, leaf); handled {
 		return matched
 	}
 	if typ.Operator == "|" {
-		return collectionElementMatches(value, typ.Left) || collectionElementMatches(value, typ.Right)
+		return leaf(value, typ.Left) || leaf(value, typ.Right)
 	}
 	if typ.Operator == "&" {
-		return collectionElementMatches(value, typ.Left) && collectionElementMatches(value, typ.Right)
+		return leaf(value, typ.Left) && leaf(value, typ.Right)
 	}
 	if typ.Name == "any" {
 		return true
@@ -741,6 +799,9 @@ func collectionPrimitiveMatches(value Value, typ *ast.TypeRef) (bool, bool) {
 	}
 	if IsNull(value) {
 		return typ.Nullable || typ.Name == "null", true
+	}
+	if typ.Signature {
+		return false, false
 	}
 	switch typ.Name {
 	case "int":
@@ -953,4 +1014,33 @@ func collectionArgumentTag(arg *ast.TypeRef) string {
 		return tag
 	}
 	return ExpandListAliasRef(typealias.Qualified(arg)).String()
+}
+
+// signatureTypeAccepts reports whether elements declared have always fit want when either is a signature type.
+func signatureTypeAccepts(have, want *ast.TypeRef) bool {
+	if !want.Signature {
+		return ast.IsCallableTypeName(want.Name)
+	}
+	if !have.Signature {
+		return false
+	}
+	return TypeAssignable(want, have, declaredSignatureTypes{})
+}
+
+// declaredSignatureTypes compares the nominal leaves of two declared collection types, accepting only proven fits.
+type declaredSignatureTypes struct{}
+
+func (declaredSignatureTypes) Nominal(target, actual *ast.TypeRef) (bool, bool) {
+	targetBuiltin, actualBuiltin := IsBuiltinTypeName(target.Name), IsBuiltinTypeName(actual.Name)
+	if targetBuiltin && actualBuiltin {
+		return false, false
+	}
+	if targetBuiltin || actualBuiltin {
+		return false, true
+	}
+	return CollectionTypeAccepts(actual, target), true
+}
+
+func (declaredSignatureTypes) InvokeShape(*ast.TypeRef) (CallableShape, bool) {
+	return CallableShape{}, true
 }
