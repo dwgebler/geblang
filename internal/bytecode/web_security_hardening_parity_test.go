@@ -192,31 +192,35 @@ true
 	}
 }
 
-func TestParityWebRouterNormalizesTrailingSlashBeforeMiddleware(t *testing.T) {
+func TestParityWebRouterKeepsRawPathAndAddsRoutePath(t *testing.T) {
 	// Arrange
 	source := `import io;
+import http;
 import web.router as router;
 
 let app = router.newRouter();
 router.before(app, func(dict<string, any> req): ?dict<string, any> {
-    io.println("before " + (req["path"] as string));
-    if ((req["path"] as string) == "/admin") {
+    let path = req["path"] as string;
+    io.println("before " + path + " " + (req["routePath"] as string));
+    if ((req["routePath"] as string) == "/admin") {
         return {"status": 403, "body": "guarded"};
+    }
+    if (path.startsWith("/docs") && !path.endsWith("/")) {
+        return {"status": 301, "headers": {"Location": path + "/"}, "body": ""};
     }
     return null;
 });
-router.get(app, "/admin", func(dict<string, any> req): dict<string, any> {
-    return {"status": 200, "body": "admin"};
+router.get(app, "/docs", func(dict<string, any> req): dict<string, any> {
+    return {"status": 200, "body": "docs"};
 });
-router.get(app, "/items/:id", func(dict<string, any> req): dict<string, any> {
-    return {"status": 200, "body": (req["path"] as string) + "?" + (req["query"] as string)};
-});
-router.get(app, "/", func(dict<string, any> req): dict<string, any> {
-    return {"status": 200, "body": req["path"] as string};
+router.get(app, "/items/:id", func(http.Request req): dict<string, any> {
+    return {"status": 200, "body": req.path + " " + req.routePath + " " + (req.toDict()["routePath"] as string)};
 });
 io.println(router.handle(app, {"method": "GET", "path": "/admin/", "headers": {}, "body": ""})["status"]);
-io.println(router.handle(app, {"method": "GET", "path": "/items/7/", "query": "q=a/", "headers": {}, "body": ""})["body"]);
-io.println(router.handle(app, {"method": "GET", "path": "/", "headers": {}, "body": ""})["body"]);
+io.println(router.handle(app, {"method": "GET", "path": "/docs", "headers": {}, "body": ""})["status"]);
+io.println(router.handle(app, {"method": "GET", "path": "/docs/", "headers": {}, "body": ""})["body"]);
+io.println(router.handle(app, {"method": "GET", "path": "/items/7/", "headers": {}, "body": ""})["body"]);
+io.println(http.Request({"method": "GET", "path": "/x/"}).toDict().hasKey("routePath"));
 `
 
 	// Act
@@ -226,12 +230,15 @@ io.println(router.handle(app, {"method": "GET", "path": "/", "headers": {}, "bod
 	if ev != vm {
 		t.Fatalf("evaluator/VM divergence:\nevaluator:\n%s\nvm:\n%s", ev, vm)
 	}
-	want := `before /admin
+	want := `before /admin/ /admin
 403
-before /items/7
-/items/7?q=a/
-before /
-/
+before /docs /docs
+301
+before /docs/ /docs
+docs
+before /items/7/ /items/7
+/items/7/ /items/7 /items/7
+false
 `
 	if ev != want {
 		t.Fatalf("unexpected output:\n%s\nwant:\n%s", ev, want)

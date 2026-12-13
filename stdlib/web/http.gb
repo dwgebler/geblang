@@ -63,6 +63,14 @@ export class Request {
         return this.data["path"] as string;
     }
 
+    /** The path the router matched on: no trailing slash, except for `/`. */
+    func routePath(): string {
+        if (this.data.hasKey("routePath")) {
+            return this.data["routePath"] as string;
+        }
+        return "/" + this.path().trim("/");
+    }
+
     func body(): any {
         return this.data["body"];
     }
@@ -295,6 +303,7 @@ export class Context {
 
     func method(): string { return this.request.method(); }
     func path(): string { return this.request.path(); }
+    func routePath(): string { return this.request.routePath(); }
     func body(): any { return this.request.body(); }
     func query(): dict<string, any> { return this.request.query(); }
     func queryParam(string name): string { return this.request.queryParam(name); }

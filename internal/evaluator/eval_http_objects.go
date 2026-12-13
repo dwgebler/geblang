@@ -311,6 +311,7 @@ func httpObjectClasses(env *runtime.Environment) []*runtime.Class {
 		Fields: []runtime.Field{
 			{Name: "method"},
 			{Name: "path"},
+			{Name: "routePath"},
 			{Name: "query"},
 			{Name: "remoteAddr"},
 			{Name: "body"},
@@ -477,10 +478,13 @@ func nativeRequestToDict(this *runtime.Instance, args []runtime.Value) (runtime.
 		return nil, fmt.Errorf("Request.toDict expects no arguments")
 	}
 	entries := map[string]runtime.DictEntry{}
-	for _, name := range []string{"method", "path", "query", "remoteAddr", "body", "headers"} {
+	for _, name := range []string{"method", "path", "routePath", "query", "remoteAddr", "body", "headers"} {
 		value, ok := this.GetField(name)
-		if !ok {
+		if !ok || value == nil {
 			value = runtime.Null{}
+		}
+		if _, isNull := value.(runtime.Null); isNull && name == "routePath" {
+			continue
 		}
 		if name == "headers" {
 			if headers, ok := httpHeaderValue(value); ok {

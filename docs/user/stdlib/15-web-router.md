@@ -76,10 +76,13 @@ Route paths are segments separated by `/`; a segment starting with `:` is a
 parameter that matches any single segment and is available in
 `request["params"]`. A request path matches a route with the same number of
 segments, ignoring a trailing slash (`/users/7/` matches `/users/:id`).
-Before any middleware runs, the router rewrites the request's `path` the same
-way (`/admin/` and `/admin//` become `/admin`; `/` stays `/`), so a guard such
-as `path == "/admin"` sees the path the router matches. The query string is
-not changed.
+The request keeps its raw `path`, so middleware can still tell `/docs` from
+`/docs/` (for example, to redirect to the slashed form). The router also adds
+`routePath`, the path it matches on (`/admin/` and `/admin//` give `/admin`;
+`/` stays `/`). Write path guards against `routePath`, so `/admin/` cannot slip
+past a check for `/admin`. It is `request["routePath"]` in a dict middleware,
+`req.routePath` on an `http.Request`, and `routePath()` on a `web.http`
+`Request` or `Context`. The query string is not changed.
 
 When several routes match, the most specific one wins, whatever order they
 were registered in: at the first segment where two routes differ, a fixed

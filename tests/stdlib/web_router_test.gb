@@ -3,8 +3,9 @@
  * @summary web.router handlers and middleware can opt into the rich Request
  * and Response objects by declaring those parameter types; plain func(dict)
  * handlers keep working and a returned Response is serialized, not mangled.
- * The router normalizes a trailing slash in the request path before any
- * middleware runs, and web.middleware cors answers a preflight with 204.
+ * Middleware and handlers see the raw request path plus routePath, the
+ * trimmed path the router matched on; web.middleware cors answers a
+ * preflight with 204.
  */
 import test;
 import web.middleware as wmiddleware;
@@ -107,10 +108,10 @@ class WebRouterObjectTest extends test.Test {
 
 class WebRouterTrailingSlashTest extends test.Test {
     @test
-    func beforeMiddlewareSeesTheNormalizedPath(): void {
+    func aGuardOnRoutePathCoversEverySlashSpelling(): void {
         let app = router.newRouter();
         router.before(app, func(dict<string, any> req): ?dict<string, any> {
-            if ((req["path"] as string) == "/admin") {
+            if ((req["routePath"] as string) == "/admin") {
                 return {"status": 403, "body": "guarded"};
             }
             return null;
@@ -129,16 +130,39 @@ class WebRouterTrailingSlashTest extends test.Test {
     }
 
     @test
-    func handlerSeesNormalizedPathAndUntouchedQuery(): void {
+    func aDirectoryRedirectInMiddlewareDoesNotLoop(): void {
+        let app = router.newRouter();
+        router.before(app, func(dict<string, any> req): ?dict<string, any> {
+            let path = req["path"] as string;
+            if (!path.endsWith("/")) {
+                return {"status": 301, "headers": {"Location": path + "/"}, "body": ""};
+            }
+            return null;
+        });
+        router.get(app, "/docs", func(dict<string, any> req): dict<string, any> {
+            return {"status": 200, "body": "docs"};
+        });
+
+        let bare = router.handle(app, {"method": "GET", "path": "/docs", "headers": {}, "body": ""});
+        let slashed = router.handle(app, {"method": "GET", "path": "/docs/", "headers": {}, "body": ""});
+
+        this.assertEquals(301, bare["status"]);
+        this.assertEquals(200, slashed["status"]);
+        this.assertEquals("docs", slashed["body"] as string);
+    }
+
+    @test
+    func handlerSeesRawPathRoutePathAndUntouchedQuery(): void {
         let app = router.newRouter();
         router.get(app, "/items/:id", func(Request req): Response {
-            return http.jsonResponse({"path": req.path, "q": req.query("q")});
+            return http.jsonResponse({"path": req.path, "routePath": req.routePath, "q": req.query("q")});
         });
 
         let r = router.handle(app, {"method": "GET", "path": "/items/7/", "query": "q=a%2Fb%2F", "headers": {}, "body": ""});
 
         let body = json.parse(r["body"] as string) as dict<string, any>;
-        this.assertEquals("/items/7", body["path"] as string);
+        this.assertEquals("/items/7/", body["path"] as string);
+        this.assertEquals("/items/7", body["routePath"] as string);
         this.assertEquals("a/b/", body["q"] as string);
     }
 
@@ -146,12 +170,12 @@ class WebRouterTrailingSlashTest extends test.Test {
     func rootPathIsLeftAlone(): void {
         let app = router.newRouter();
         router.get(app, "/", func(dict<string, any> req): dict<string, any> {
-            return {"status": 200, "body": req["path"] as string};
+            return {"status": 200, "body": (req["path"] as string) + " " + (req["routePath"] as string)};
         });
 
         let r = router.handle(app, {"method": "GET", "path": "/", "headers": {}, "body": ""});
 
-        this.assertEquals("/", r["body"] as string);
+        this.assertEquals("/ /", r["body"] as string);
     }
 }
 

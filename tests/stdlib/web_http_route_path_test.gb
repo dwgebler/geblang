@@ -1,0 +1,51 @@
+/**
+ * @title Request route path
+ * @summary web.http Request and Context keep the raw path and expose
+ * routePath, the trimmed path the router matched on.
+ */
+import test;
+import web.http as wh;
+import web.router as router;
+
+class WebHttpRoutePathTest extends test.Test {
+    @test
+    func routedRequestKeepsRawPathAndReportsRoutePath(): void {
+        let app = router.newRouter();
+        router.get(app, "/docs", func(dict<string, any> req): dict<string, any> {
+            let r = wh.Request(req);
+            return {"status": 200, "body": r.path() + " " + r.routePath()};
+        });
+
+        let response = router.handle(app, {"method": "GET", "path": "/docs/", "headers": {}, "body": ""});
+
+        this.assertEquals("/docs/ /docs", response["body"] as string);
+    }
+
+    @test
+    func handBuiltRequestTrimsSlashesForRoutePath(): void {
+        let r = wh.Request({"method": "GET", "path": "/a/b//", "headers": {}});
+
+        let routePath = r.routePath();
+
+        this.assertEquals("/a/b//", r.path());
+        this.assertEquals("/a/b", routePath);
+    }
+
+    @test
+    func rootRoutePathStaysRoot(): void {
+        let r = wh.Request({"method": "GET", "path": "/", "headers": {}});
+
+        let routePath = r.routePath();
+
+        this.assertEquals("/", routePath);
+    }
+
+    @test
+    func contextRoutePathDelegates(): void {
+        let ctx = wh.Context({"method": "GET", "path": "/x/", "headers": {}});
+
+        let routePath = ctx.routePath();
+
+        this.assertEquals("/x", routePath);
+    }
+}

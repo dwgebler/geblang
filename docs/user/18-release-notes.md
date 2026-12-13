@@ -301,10 +301,12 @@
 - `web.session.RedisSessionStore.load` rejects a session-id cookie that is not
   a 64-character lowercase-hex id before building the Redis key, and reads a
   stored value that is not a JSON object as no session instead of throwing.
-- The `web` router rewrites a trailing slash out of the request `path` (except
-  for `/`) before before-middleware and the handler run, so a middleware guard
-  on `/admin` also covers `/admin/`, which the router already matched to the
-  same route.
+- `web` routing adds `routePath` to each request: the path the router matched
+  on, with no trailing slash (except for `/`). A middleware guard written
+  against `routePath` also covers `/admin/` and `/admin//`, which the router
+  already matched to `/admin`. The raw `path` is unchanged. It is
+  `req.routePath` on `http.Request` and `routePath()` on `web.http`'s
+  `Request` and `Context`.
 
 ## 1.50.1
 

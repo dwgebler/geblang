@@ -877,6 +877,7 @@ io.println(req.method + " " + req.header("X-Id"));   # POST 7
 |----------|--------|
 | `req.method` | field: "GET", "POST", ... |
 | `req.path` | field: the URL path |
+| `req.routePath` | field set by `web` routing: the path the router matched, without a trailing slash; null otherwise |
 | `req.isMethod("POST")` | Whether the method is POST. |
 | `req.scheme()` | "http" or "https" |
 | `req.isSecure()` | scheme is https |
