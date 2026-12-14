@@ -172,6 +172,24 @@ func markLeanEntry(f *FunctionInfo, instructions []Instruction) {
 	f.leanEntry, f.leanIntMask = true, mask
 }
 
+// enterLeanLeased enters fn on a leased worker with args copied from the caller's stack; ok is false when the generic entry must run.
+func (vm *VM) enterLeanLeased(fn *FunctionInfo, args []runtime.VMValue) (int, bool) {
+	if !fn.leanEntry || len(args) != len(fn.ParamSlots) || vm.forwardThis != nil || vm.frameLabels != nil || len(vm.pendingTypeBindings) > 0 || profiling.Active.Load() || runtime.MethodPatchesActive() {
+		return 0, false
+	}
+	for i := range args {
+		if fn.leanIntMask&(1<<uint(i)) != 0 && args[i].Kind != runtime.VMKindSmallInt {
+			return 0, false
+		}
+	}
+	if vm.callDepth() >= int(vm.maxCallDepth.Load()) {
+		return 0, false
+	}
+	bp := vm.pushLeanFrame(fn, 0, 0)
+	copy(vm.localsStack[bp:bp+len(args)], args)
+	return int(fn.Entry) - 1, true
+}
+
 // enterLeanMethod enters fn with the receiver and its arguments at stack[base:], as startStackArgs would for a receiver without type bindings; ok is false when the generic entry must run.
 func (vm *VM) enterLeanMethod(fn *FunctionInfo, instance *runtime.Instance, base int, ip int, line int32) (int, bool) {
 	if !fn.leanEntry || len(instance.TypeBindings) > 0 || vm.forwardThis != nil || vm.frameLabels != nil || len(vm.pendingTypeBindings) > 0 || profiling.Active.Load() || runtime.MethodPatchesActive() {

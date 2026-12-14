@@ -24,6 +24,8 @@
   making object construction about 5% faster.
 - An `instanceof` check that keeps seeing objects of the same class answers
   without walking the class hierarchy again, about 20% faster.
+- Repeated calls to functions and methods of another module enter the callee
+  with fewer checks, 4 to 6% faster.
 
 ## 1.51.2
 
