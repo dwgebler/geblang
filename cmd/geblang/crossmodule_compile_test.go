@@ -57,6 +57,7 @@ func TestCrossModuleTypeErrorParityBothBackends(t *testing.T) {
 
 // TestCrossModuleAnalysisRerunsWhenImportChanges: a warm cache must not hide an error an uncached run reports after an imported module changes.
 func TestCrossModuleAnalysisRerunsWhenImportChanges(t *testing.T) {
+	cacheRoot := isolatedBytecodeCache(t)
 	bin := buildGeblangBinary(t, false)
 	dir := t.TempDir()
 	modPath := filepath.Join(dir, "mod.gb")
@@ -64,7 +65,7 @@ func TestCrossModuleAnalysisRerunsWhenImportChanges(t *testing.T) {
 	os.WriteFile(modPath, []byte("export func greet(): string { return \"hi\"; }\n"), 0644)
 	os.WriteFile(mainPath, []byte("import mod;\nimport io;\nfunc unused(): string { return mod.greet(); }\nio.println(\"ok\");\n"), 0644)
 
-	cacheDir := filepath.Join(dir, ".geblang-cache")
+	cacheDir := cacheRoot
 	run := func() (string, error) {
 		cmd := exec.Command(bin, "main.gb")
 		cmd.Dir = dir
@@ -122,12 +123,13 @@ func snapshotGBC(root string) (gbcSnapshot, error) {
 // .gbc files byte-for-byte identical and with unchanged mtimes: the binary
 // must not re-run the compiler or re-write the cache on a warm hit.
 func TestCrossModuleWarmCacheNoRecompile(t *testing.T) {
+	cacheRoot := isolatedBytecodeCache(t)
 	bin := buildGeblangBinary(t, false)
 	dir := t.TempDir()
 	os.WriteFile(filepath.Join(dir, "base.gb"), []byte(cmrBaseGb), 0644)
 	os.WriteFile(filepath.Join(dir, "main.gb"), []byte(cmrMainGb), 0644)
 
-	cacheDir := filepath.Join(dir, ".geblang-cache")
+	cacheDir := cacheRoot
 	run := func(label string) {
 		cmd := exec.Command(bin, "main.gb")
 		cmd.Dir = dir

@@ -17,6 +17,7 @@ import (
 )
 
 func TestCleanBytecodeCacheRemovesCacheRoot(t *testing.T) {
+	isolatedBytecodeCache(t)
 	dir := t.TempDir()
 	// macOS temp dirs are under /var -> /private/var; canonicalize to match os.Getwd().
 	if resolved, err := filepath.EvalSymlinks(dir); err == nil {
@@ -46,12 +47,13 @@ func TestCleanBytecodeCacheRemovesCacheRoot(t *testing.T) {
 	if err := cleanBytecodeCache(); err != nil {
 		t.Fatalf("clean cache: %v", err)
 	}
-	if _, err := os.Stat(bytecodeCacheRoot()); !os.IsNotExist(err) {
+	if _, err := os.Stat(bytecodeCacheLocation()); !os.IsNotExist(err) {
 		t.Fatalf("cache root should not exist after clean, err=%v", err)
 	}
 }
 
 func TestBytecodeCacheStatsCountsFiles(t *testing.T) {
+	isolatedBytecodeCache(t)
 	dir := t.TempDir()
 	// macOS temp dirs are under /var -> /private/var; canonicalize to match os.Getwd().
 	if resolved, err := filepath.EvalSymlinks(dir); err == nil {
@@ -74,7 +76,7 @@ func TestBytecodeCacheStatsCountsFiles(t *testing.T) {
 	if err != nil {
 		t.Fatalf("empty stats: %v", err)
 	}
-	if stats.Root != bytecodeCacheRoot() || stats.Files != 0 || stats.Bytes != 0 {
+	if stats.Root != bytecodeCacheLocation() || stats.Files != 0 || stats.Bytes != 0 {
 		t.Fatalf("empty stats: %#v", stats)
 	}
 
@@ -416,6 +418,7 @@ func TestPackageNameFromDir(t *testing.T) {
 }
 
 func TestCollectAndWriteDoctorReportShowsManifestCacheAndGo(t *testing.T) {
+	cacheRoot := isolatedBytecodeCache(t)
 	dir := t.TempDir()
 	// macOS temp dirs are under /var -> /private/var; canonicalize to match os.Getwd().
 	if resolved, err := filepath.EvalSymlinks(dir); err == nil {
@@ -462,7 +465,7 @@ func TestCollectAndWriteDoctorReportShowsManifestCacheAndGo(t *testing.T) {
 		"manifest: " + filepath.Join(dir, "geblang.yaml"),
 		"package: acme.tools 0.1.0",
 		"source: src",
-		"cache: .geblang-cache files=1 bytes=3",
+		"cache: " + cacheRoot + " files=1 bytes=3",
 	} {
 		if !strings.Contains(output, want) {
 			t.Fatalf("doctor output missing %q: %q", want, output)

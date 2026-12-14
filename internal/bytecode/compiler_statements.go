@@ -1365,7 +1365,7 @@ func (c *Compiler) compileDeferStatement(stmt *ast.SimpleStatement) error {
 	// Resolve any `import path as natpath` alias to its canonical name before dispatching (unaliased calls map to themselves).
 	canonical := c.canonicalModule(module)
 	// Keep dedicated opcodes for io.print/println (they write to stdout directly).
-	if canonical == "io" && len(call.Arguments) == 1 && call.Arguments[0].Name == nil && !call.Arguments[0].Spread {
+	if canonical == "io" && (name == "println" || name == "print" || name == "stdoutWrite") && len(call.Arguments) == 1 && call.Arguments[0].Name == nil && !call.Arguments[0].Spread {
 		if err := c.compileExpression(call.Arguments[0].Value); err != nil {
 			return err
 		}

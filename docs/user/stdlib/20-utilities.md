@@ -473,6 +473,11 @@ let b = random.Generator(7);
 io.println(random.next(a) == random.next(b));   # true
 ```
 
+The default generator and every `random.Generator` are safe to call from
+concurrent tasks. Concurrent callers draw from one shared stream, so the order
+in which tasks receive values is not deterministic even with a fixed seed; give
+each task its own generator when per-task reproducibility matters.
+
 ---
 
 ## functools - Functional Composition

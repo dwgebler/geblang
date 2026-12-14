@@ -153,7 +153,7 @@ func (r *Resolver) installWorkspacePackage(manifest *Manifest, visited map[strin
 		return nil
 	}
 	visited[manifest.Path] = true
-	if err := Install(manifest.Path, filepath.Join(manifest.Root, "geblang.lock")); err != nil {
+	if err := Install(manifest.Path, filepath.Join(manifest.Root, "geblang.lock"), false); err != nil {
 		return fmt.Errorf("workspace package %s: %w", manifestName(manifest), err)
 	}
 	for _, name := range dependencyNames(manifest.Dependencies) {

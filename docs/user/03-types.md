@@ -236,6 +236,11 @@ divides evenly, so `int n = a / b` is a compile-time error. Use `//` (floor
 division) for an integer result, `int n = a // b`, or truncate explicitly with
 `int n = (a / b) as int`.
 
+Converting a `float` to `int` (`as int`, `toInt()`, and `math.floor`, `ceil`
+and `round` on a float) truncates toward zero to an exact integer of any size:
+`1e30f.toInt()` is `1000000000000000019884624838656`. `NaN` and infinity have
+no integer value and raise `ValueError`.
+
 `**` with a `decimal` on either side yields a `decimal`. An integer exponent is
 exact (`1.5 ** 2` is `2.25`, `2.0 ** -2` is `0.25`); a fractional exponent is
 computed in float precision and converted back (`2 ** 1.5` is `2.8284271247...`).
@@ -1187,6 +1192,12 @@ parameters, return types, fields, `instanceof` and casts):
 | `http.StreamResponse` | `http.requestStream` |
 | `onnx.Session` | `onnx.session` |
 | `browser.Browser`, `browser.Context`, `browser.Page` | `browser.launch`, `newContext`, `newPage` |
+| `ndarray.NDArray` | `ndarray.array`, `zeros`, `ones` and the other ndarray constructors |
+| `dataframe.DataFrame`, `dataframe.Series` | `dataframe.fromRecords` and the other loaders; a frame's `col(name)` |
+| `dataframe.Expr`, `dataframe.GroupBy` | `dataframe.col`, `dataframe.lit`; a frame's `groupBy` |
+| `html.Node` | `html.parse` |
+| `hnsw.HnswIndex` | `hnsw.new` |
+| `random.Generator` | `random.Generator(seed)` |
 
 ```gb
 import io;

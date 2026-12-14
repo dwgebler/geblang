@@ -296,7 +296,7 @@ accept.
 | `start(command, args)` | process handle | Start a process with stdin/stdout/stderr pipes |
 | `startWithOptions(options)` | process handle | Start with cwd/env options |
 | `processWrite(proc, text)` | `int` | Write text to stdin |
-| `processCloseStdin(proc)` | `void` | Close stdin |
+| `processCloseStdin(proc)` | `void` | Close stdin; closing it again does nothing |
 | `processReadStdout(proc)` | `string` | Read all remaining stdout |
 | `processReadStderr(proc)` | `string` | Read all remaining stderr |
 | `processReadStdoutN(proc, n)` | `string` | Read up to `n` bytes from stdout |
@@ -376,6 +376,7 @@ if (result.isOk()) {
 |----------|---------|-------------|
 | `process.run(string cmd, list<string> args)` | `Result` | Run command and wait |
 | `process.run(string cmd, list<string> args, dict opts)` | `Result` | Same, with `cwd`, `env` and `timeoutMs` options |
+| `process.run(string cmd, string args...)` | `Result` | Same, with the arguments given separately |
 | `process.runWithOptions(opts)` | `Result` | Run with options dict |
 | `process.shell(cmd)` | `Result` | Run through the host shell |
 | `process.start(cmd, args...)` | `Process` | Start a live process |
@@ -405,7 +406,7 @@ let here = process.run("pwd", opts: {"cwd": "/tmp"});
 | Method | Returns | Description |
 |--------|---------|-------------|
 | `write(text)` | `int` | Write text to stdin |
-| `closeStdin()` | `void` | Close stdin |
+| `closeStdin()` | `void` | Close stdin; closing it again does nothing |
 | `readStdout()` | `string` | Read all remaining stdout |
 | `readStderr()` | `string` | Read all remaining stderr |
 | `readStdoutN(n)` | `string` | Read up to `n` bytes from stdout |
@@ -449,7 +450,7 @@ Query processes by pid. These are read-only and need no launch capability.
 | Function | Returns | Description |
 |----------|---------|-------------|
 | `process.list()` | `list<dict<string, any>>` | Running processes, each `{pid, ppid, name, cmdline, state}` |
-| `process.info(pid)` | `dict<string, any>` | One process, or `null` when the pid is absent |
+| `process.info(pid)` | `?dict<string, any>` | One process, or `null` when the pid is absent |
 | `process.exists(pid)` | `bool` | Whether a process with that pid is running |
 
 ```gb

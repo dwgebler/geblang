@@ -8,6 +8,7 @@ import (
 )
 
 func TestCatchFinallyAcrossCachedAndBuiltExecution(t *testing.T) {
+	cacheRoot := isolatedBytecodeCache(t)
 	bin := buildGeblangBinary(t, false)
 	dir := t.TempDir()
 	for name, source := range map[string]string{
@@ -52,7 +53,7 @@ export func main(): void {
 	for _, args := range [][]string{{"run", "runner.gb"}, {"run", "runner.gb"}, {"--disable-vm", "runner.gb"}} {
 		run(bin, args...)
 	}
-	cache, err := filepath.Glob(filepath.Join(dir, ".geblang-cache", "*", "*.gbc"))
+	cache, err := filepath.Glob(filepath.Join(cacheRoot, "*", "*.gbc"))
 	if err != nil || len(cache) == 0 {
 		t.Fatalf("cache files=%v, error=%v", cache, err)
 	}

@@ -1,0 +1,50 @@
+/**
+ * @title CSRF form token flow
+ * @summary A token from csrfToken passed to withCsrf goes into the cookie, so
+ * the same token rendered with csrfField verifies on the post.
+ */
+import test;
+import web.auth as auth;
+import web.forms as forms;
+import web.http as http;
+
+func postWith(dict<string, any> response, string submitted): dict<string, any> {
+    let request = http.requestWithBody("POST", "/save", "_csrf=" + submitted);
+    string cookie = "";
+    for (any raw in http.headerValues(response, "Set-Cookie")) {
+        string line = raw as string;
+        if (line.startsWith("geb_csrf=")) {
+            cookie = line.substring(0, line.indexOf(";"));
+        }
+    }
+    request["headers"] = {"Cookie": cookie, "Content-Type": "application/x-www-form-urlencoded"};
+    return request;
+}
+
+class WebCsrfTokenFlowTest extends test.Test {
+    @test
+    func renderedTokenVerifies(): void {
+        string token = auth.csrfToken("s3cret");
+        let response = forms.withCsrf(http.text("form"), "s3cret", {}, 7200, "", token);
+
+        this.assertTrue(forms.csrfField(token).contains(token));
+        this.assertTrue(forms.verifyCsrf(postWith(response, token), "s3cret"));
+        this.assertFalse(forms.verifyCsrf(postWith(response, auth.csrfToken("s3cret")), "s3cret"));
+    }
+
+    @test
+    func boundTokenKeepsItsBinding(): void {
+        string token = auth.csrfToken("s3cret", 600, "session-1");
+        let response = auth.withCsrf(http.text("form"), "s3cret", {}, 600, "", token);
+
+        this.assertTrue(auth.verifyCsrf(postWith(response, token), "s3cret", "geb_csrf", "session-1"));
+        this.assertFalse(auth.verifyCsrf(postWith(response, token), "s3cret", "geb_csrf", "session-2"));
+    }
+
+    @test
+    func foreignTokenIsRejected(): void {
+        string other = auth.csrfToken("different");
+        this.assertThrows(func(): void { auth.withCsrf(http.text("form"), "s3cret", {}, 7200, "", other); });
+        this.assertThrows(func(): void { auth.withCsrf(http.text("form"), "s3cret", {}, 7200, "", "garbage"); });
+    }
+}

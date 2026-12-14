@@ -1197,7 +1197,7 @@ func (vm *VM) reflectMethodNativeCall(fn string, args []runtime.Value) (runtime.
 			Name:             classInfo.Name,
 			Doc:              classInfo.Doc,
 			Index:            int64(classIndex),
-			Decorators:       classInfo.Decorators,
+			Decorators:       classInfo.ReflectionDecorators(),
 			MethodDecorators: classInfo.MethodDecorators,
 			StaticDecorators: classInfo.StaticDecorators,
 			MethodMetadata:   vm.classFunctionMetadata(classInfo.Methods, "method", 1),

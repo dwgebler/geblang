@@ -222,6 +222,7 @@ export class DatabaseCacheStore {
     any conn;
     string table;
     int ttl;
+    string upsertSql = "";
 
     func DatabaseCacheStore(any conn, string table, int ttl) {
         this.conn = conn;
@@ -230,7 +231,12 @@ export class DatabaseCacheStore {
     }
 
     func install(): DatabaseCacheStore {
-        db.exec(this.conn, "create table if not exists " + this.table + " (cache_key text primary key, data text not null, expires_at integer not null)");
+        string columns = "cache_key text primary key, data text not null, expires_at integer not null";
+        if (db.driver(this.conn) == "mysql") {
+            # MySQL cannot index unbounded TEXT; 768 utf8mb4 characters fit InnoDB's key limit.
+            columns = "cache_key varchar(768) primary key, data longtext not null, expires_at bigint not null";
+        }
+        db.exec(this.conn, "create table if not exists " + this.table + " (" + columns + ")");
         return this;
     }
 
@@ -248,9 +254,21 @@ export class DatabaseCacheStore {
     }
 
     func set(string name, any value): bool {
-        db.exec(this.conn, "delete from " + this.table + " where cache_key = ?", name);
-        db.exec(this.conn, "insert into " + this.table + " (cache_key, data, expires_at) values (?, ?, ?)", name, json.stringify(value), datetime.nowUnix() + this.ttl);
+        db.exec(this.conn, this._upsert(), name, json.stringify(value), datetime.nowUnix() + this.ttl);
         return true;
+    }
+
+    # One statement, so concurrent sets of a key cannot race between a delete and an insert.
+    func _upsert(): string {
+        if (this.upsertSql.isEmpty()) {
+            string insert = "insert into " + this.table + " (cache_key, data, expires_at) values (?, ?, ?)";
+            if (db.driver(this.conn) == "mysql") {
+                this.upsertSql = insert + " on duplicate key update data = values(data), expires_at = values(expires_at)";
+            } else {
+                this.upsertSql = insert + " on conflict (cache_key) do update set data = excluded.data, expires_at = excluded.expires_at";
+            }
+        }
+        return this.upsertSql;
     }
 
     func delete(string name): bool {

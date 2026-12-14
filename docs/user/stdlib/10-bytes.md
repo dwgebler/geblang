@@ -164,8 +164,9 @@ Import `binary` for Python `struct`-style packing of typed values
 into a byte buffer:
 
 - `binary.pack(format, ...values)` returns `bytes`.
-- `binary.unpack(format, data)` returns a `list<any>` of values.
-- `binary.unpackNamed(spec, data)` returns a `dict<string, any>`;
+- `binary.unpack(format, data)` returns a `list<int|float|bytes>`:
+  integer codes give `int`, `f`/`d` give `float`, `Ns` gives `bytes`.
+- `binary.unpackNamed(spec, data)` returns a `dict<string, int|float|bytes>`;
   `spec` is a `list` of `{"name": string, "type": string}` dicts.
 - `binary.size(format)` returns the number of bytes the format
   consumes, useful for buffer sizing.

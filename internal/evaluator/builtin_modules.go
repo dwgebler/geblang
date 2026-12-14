@@ -908,6 +908,7 @@ func (e *Evaluator) builtinModuleTable() map[string]map[string]builtinFunc {
 			"Connection": e.dbConnectionObject,
 			"connect":    e.dbConnectionObject,
 			"open":       e.dbOpen,
+			"driver":     e.dbDriverName,
 			"exec":       e.dbExec,
 			"query":      e.dbQuery,
 			"begin":      e.dbBegin,

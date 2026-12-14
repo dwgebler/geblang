@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"geblang/internal/filelock"
+	"geblang/internal/privdir"
 )
 
 const (
@@ -79,13 +80,13 @@ func extractBundleDir(root, name string, extract func(dir string) error) (dir st
 
 // extractPrivate refuses dir before and after extraction unless it is a private directory, so a path planted by another user is never trusted.
 func extractPrivate(dir string, extract func(dir string) error) error {
-	if info, err := os.Lstat(dir); err == nil && !privateBundleDir(info) {
+	if info, err := os.Lstat(dir); err == nil && !privdir.Private(info) {
 		return errBundleDirNotPrivate
 	}
 	if err := extract(dir); err != nil {
 		return err
 	}
-	if info, err := os.Lstat(dir); err != nil || !privateBundleDir(info) {
+	if info, err := os.Lstat(dir); err != nil || !privdir.Private(info) {
 		return errBundleDirNotPrivate
 	}
 	return nil
@@ -171,7 +172,7 @@ func lockOwner(f *os.File) string {
 
 func evictBundleDir(root, name, owner string, now time.Time) bool {
 	dir := filepath.Join(root, name)
-	if info, err := os.Lstat(dir); err != nil || !ownedByCurrentUser(info) {
+	if info, err := os.Lstat(dir); err != nil || !privdir.Owned(info) {
 		return false
 	}
 	lockPath := filepath.Join(dir, bundleLockName)

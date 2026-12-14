@@ -36,11 +36,10 @@ func runInstall(args []string) {
 	manifestPath := manifest.Path
 	lockPath := filepath.Join(manifest.Root, "geblang.lock")
 
-	if len(args) == 0 {
-		// Install all git dependencies declared in geblang.yaml.
+	if len(args) == 0 || (len(args) == 1 && args[0] == "--update") {
 		fmt.Println("Installing dependencies...")
-		if err := modules.Install(manifestPath, lockPath); err != nil {
-			fmt.Fprintln(os.Stderr, "install:", err)
+		if err := modules.Install(manifestPath, lockPath, len(args) == 1); err != nil {
+			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)
 		}
 		fmt.Println("Done.")
@@ -63,7 +62,7 @@ func runInstall(args []string) {
 
 	fmt.Printf("Adding dependency %s...\n", gitURL)
 	if err := modules.InstallOne(manifestPath, lockPath, gitURL, version, name); err != nil {
-		fmt.Fprintln(os.Stderr, "install:", err)
+		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
 	fmt.Println("Done.")

@@ -1,0 +1,56 @@
+/**
+ * @title concurrent DatabaseCacheStore.set
+ * @summary Concurrent sets of one key on a database cache store never fail;
+ * the last writer wins and an existing entry is replaced.
+ */
+import test;
+import async;
+import db;
+import io;
+import web.cache as cache;
+
+class WebCacheDatabaseConcurrentSetTest extends test.Test {
+    @test
+    func concurrentSetsOfOneKeyNeverFail(): void {
+        string dir = io.tempDir("cachedb");
+        let conn = db.open("sqlite", dir + "/cache.db");
+        let store = cache.databaseCacheStore(conn, "cache", 60).install();
+        list<any> workers = [];
+        for (int w = 0; w < 120; w++) {
+            int id = w;
+            workers.push(async.run(func(): int {
+                try {
+                    store.set("hot-key", {"writer": id});
+                    return 0;
+                } catch (Error e) {
+                    return 1;
+                }
+            }));
+        }
+        int failures = 0;
+        for (any worker in workers) {
+            failures += await worker as int;
+        }
+        let stored = store.get("hot-key") as dict<string, any>;
+        db.close(conn);
+        io.remove(dir);
+
+        this.assertEquals(0, failures);
+        int writer = stored["writer"] as int;
+        this.assertTrue(writer >= 0 && writer < 120);
+    }
+
+    @test
+    func setReplacesAnExistingEntry(): void {
+        let conn = db.open("sqlite", ":memory:");
+        let store = cache.databaseCacheStore(conn, "cache", 60).install();
+        store.set("k", "first");
+        store.set("k", "second");
+        let count = db.query(conn, "select count(*) as n from cache where cache_key = ?", "k");
+        let value = store.get("k");
+        db.close(conn);
+
+        this.assertEquals("second", value);
+        this.assertEquals(1, count[0]["n"]);
+    }
+}

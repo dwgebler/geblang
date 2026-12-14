@@ -2,10 +2,12 @@ package modules
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 
 	"golang.org/x/mod/semver"
@@ -24,10 +26,11 @@ type LockEntry struct {
 	Commit  string `yaml:"commit"`
 }
 
-// Install fetches all git dependencies declared in manifestPath into
-// <manifestRoot>/vendor/, pinning each resolved commit in lockPath.
+// Install fetches the git dependencies declared in manifestPath into
+// <manifestRoot>/vendor/. A dependency already pinned in lockPath is checked
+// out at its locked commit; update re-resolves every dependency and re-pins.
 // Local path dependencies are skipped (they need no fetching).
-func Install(manifestPath, lockPath string) error {
+func Install(manifestPath, lockPath string, update bool) error {
 	r := &Resolver{Manifests: map[string]*Manifest{}}
 	manifest, err := r.LoadManifest(manifestPath)
 	if err != nil {
@@ -42,7 +45,10 @@ func Install(manifestPath, lockPath string) error {
 		}
 	}
 	vendorDir := filepath.Join(manifest.Root, "vendor")
-	lock := readLockFile(lockPath)
+	lock, err := readLockFile(lockPath)
+	if err != nil {
+		return fmt.Errorf("install: %w", err)
+	}
 	changed := false
 
 	for _, name := range dependencyNames(manifest.Dependencies) {
@@ -50,19 +56,16 @@ func Install(manifestPath, lockPath string) error {
 		if dep.Git == "" {
 			continue
 		}
+		if err := validateGitDependency(name, dep.Git); err != nil {
+			return fmt.Errorf("install: %w", err)
+		}
 		destDir := filepath.Join(vendorDir, name)
-		if dep.Version != "latest" {
-			if entry, ok := lock.Dependencies[name]; ok &&
-				entry.URL == dep.Git && entry.Version == dep.Version {
-				if _, err := os.Stat(destDir); err == nil {
-					short := entry.Commit
-					if len(short) > 8 {
-						short = short[:8]
-					}
-					fmt.Printf("  %s: already installed (%s)\n", name, short)
-					continue
-				}
+		if entry, ok := lock.Dependencies[name]; ok && !update &&
+			entry.URL == dep.Git && entry.Version == dep.Version {
+			if err := installLocked(name, dep.Git, entry.Commit, destDir); err != nil {
+				return err
 			}
+			continue
 		}
 		resolvedVersion := dep.Version
 		if dep.Version == "latest" {
@@ -86,16 +89,13 @@ func Install(manifestPath, lockPath string) error {
 		if resolvedVersion != "" {
 			args = append(args, "--branch", resolvedVersion)
 		}
-		args = append(args, dep.Git, destDir)
-		cmd := exec.Command("git", args...)
-		cmd.Stdout = os.Stdout
-		cmd.Stderr = os.Stderr
-		if err := cmd.Run(); err != nil {
+		args = append(args, "--", dep.Git, destDir)
+		if err := runGit(args...); err != nil {
 			return fmt.Errorf("install %s: git clone: %w", name, err)
 		}
-		commit, _ := gitHead(destDir)
-		if lock.Dependencies == nil {
-			lock.Dependencies = map[string]LockEntry{}
+		commit, err := gitHead(destDir)
+		if err != nil {
+			return fmt.Errorf("install %s: read commit: %w", name, err)
 		}
 		lock.Dependencies[name] = LockEntry{URL: dep.Git, Version: dep.Version, Commit: commit}
 		changed = true
@@ -109,16 +109,70 @@ func Install(manifestPath, lockPath string) error {
 	return nil
 }
 
+func installLocked(name, gitURL, commit, destDir string) error {
+	if !isCommitID(commit) {
+		return fmt.Errorf("install %s: geblang.lock commit %q is not a commit id; run `geblang install --update` to re-pin", name, commit)
+	}
+	if head, err := gitHead(destDir); err == nil && head == commit {
+		fmt.Printf("  %s: already installed (%s)\n", name, commit[:8])
+		return nil
+	}
+	fmt.Printf("  %s: fetching %s @ %s (locked)\n", name, gitURL, commit[:8])
+	if err := os.RemoveAll(destDir); err != nil {
+		return fmt.Errorf("install %s: clean vendor dir: %w", name, err)
+	}
+	if err := runGit("clone", "--no-checkout", "--", gitURL, destDir); err != nil {
+		return fmt.Errorf("install %s: git clone: %w", name, err)
+	}
+	if err := runGit("-C", destDir, "checkout", "-q", "--detach", commit); err != nil {
+		return fmt.Errorf("install %s: locked commit %s is not available from %s: %w", name, commit, gitURL, err)
+	}
+	if head, err := gitHead(destDir); err != nil || head != commit {
+		return fmt.Errorf("install %s: checkout did not reach locked commit %s", name, commit)
+	}
+	return nil
+}
+
+var (
+	dependencyNamePattern = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_.-]*$`)
+	commitIDPattern       = regexp.MustCompile(`^([0-9a-f]{40}|[0-9a-f]{64})$`)
+)
+
+func isCommitID(commit string) bool {
+	return commitIDPattern.MatchString(commit)
+}
+
+// validateGitDependency keeps the vendor path inside vendor/ and the URL out of git's option parsing.
+func validateGitDependency(name, gitURL string) error {
+	if !dependencyNamePattern.MatchString(name) || name == "." || name == ".." || !filepath.IsLocal(name) {
+		return fmt.Errorf("dependency name %q must be letters, digits, '_', '.' or '-' and not start with '.' or '-'", name)
+	}
+	if strings.HasPrefix(strings.TrimSpace(gitURL), "-") {
+		return fmt.Errorf("dependency %s: git URL %q must not start with '-'", name, gitURL)
+	}
+	return nil
+}
+
+func runGit(args ...string) error {
+	cmd := exec.Command("git", args...)
+	cmd.Stdout = os.Stdout
+	cmd.Stderr = os.Stderr
+	return cmd.Run()
+}
+
 // InstallOne adds a git dependency to manifestPath, fetches it, and updates
 // the lock file. If name is empty it is derived from the URL's last segment.
 func InstallOne(manifestPath, lockPath, gitURL, version, name string) error {
 	if name == "" {
 		name = nameFromURL(gitURL)
 	}
+	if err := validateGitDependency(name, gitURL); err != nil {
+		return fmt.Errorf("install: %w", err)
+	}
 	if err := addDependency(manifestPath, name, gitURL, version); err != nil {
 		return fmt.Errorf("install: update manifest: %w", err)
 	}
-	return Install(manifestPath, lockPath)
+	return Install(manifestPath, lockPath, false)
 }
 
 // normalizeGitURL adds https:// to a scheme-less host/path, leaving explicit schemes and scp-like git@host:path alone.
@@ -155,7 +209,7 @@ func gitHead(dir string) (string, error) {
 
 // resolveLatestSemverTag picks the highest stable semver tag from `git ls-remote --tags`.
 func resolveLatestSemverTag(gitURL string) (string, error) {
-	out, err := exec.Command("git", "ls-remote", "--tags", "--refs", gitURL).Output()
+	out, err := exec.Command("git", "ls-remote", "--tags", "--refs", "--", gitURL).Output()
 	if err != nil {
 		return "", fmt.Errorf("git ls-remote --tags %s: %w", gitURL, err)
 	}
@@ -208,19 +262,22 @@ func canonicalSemver(tag string) string {
 	return "v" + tag
 }
 
-func readLockFile(path string) LockFile {
+func readLockFile(path string) (LockFile, error) {
 	data, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return LockFile{Dependencies: map[string]LockEntry{}}, nil
+	}
 	if err != nil {
-		return LockFile{Dependencies: map[string]LockEntry{}}
+		return LockFile{}, fmt.Errorf("read %s: %w", path, err)
 	}
 	var lock LockFile
 	if err := yamllib.Unmarshal(data, &lock); err != nil {
-		return LockFile{Dependencies: map[string]LockEntry{}}
+		return LockFile{}, fmt.Errorf("%s is not a valid lock file: %w", path, err)
 	}
 	if lock.Dependencies == nil {
 		lock.Dependencies = map[string]LockEntry{}
 	}
-	return lock
+	return lock, nil
 }
 
 func writeLockFile(path string, lock LockFile) error {

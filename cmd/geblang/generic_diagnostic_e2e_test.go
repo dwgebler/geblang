@@ -9,6 +9,7 @@ import (
 )
 
 func TestGenericParameterDiagnosticsAcrossCachedAndBuiltPaths(t *testing.T) {
+	cacheRoot := isolatedBytecodeCache(t)
 	bin := buildGeblangBinary(t, false)
 	dir := t.TempDir()
 	cases, err := os.ReadFile("../../tests/generics/parameter_diagnostic_cases.gb")
@@ -61,7 +62,7 @@ export func main(list<string> args): int {
 			t.Fatalf("%v: got %q, want %q", args, got, want)
 		}
 	}
-	if _, err := os.Stat(filepath.Join(dir, ".geblang-cache")); err != nil {
+	if _, err := os.Stat(cacheRoot); err != nil {
 		t.Fatalf("bytecode cache: %v", err)
 	}
 	out := filepath.Join(dir, "genericdiagnostics")
@@ -74,7 +75,7 @@ export func main(list<string> args): int {
 			t.Fatal(err)
 		}
 	}
-	if err := os.RemoveAll(filepath.Join(dir, ".geblang-cache")); err != nil {
+	if err := os.RemoveAll(cacheRoot); err != nil {
 		t.Fatal(err)
 	}
 	if got := run(out); got != want {

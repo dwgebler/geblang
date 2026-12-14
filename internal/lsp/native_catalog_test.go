@@ -22,9 +22,6 @@ func isInternalMember(module, name string) bool {
 	if strings.HasSuffix(name, "Interface") {
 		return true // internal protocol interface type names
 	}
-	if module == "sys" && strings.HasPrefix(name, "process") {
-		return true // low-level primitives wrapped by the process module
-	}
 	return false
 }
 

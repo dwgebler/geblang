@@ -1712,7 +1712,7 @@ func (a *Analyzer) checkForInBinder(stmt *ast.ForStatement) {
 		if name == nil || i >= len(binds) {
 			continue
 		}
-		if binds[i].known && binds[i].name != "" && !a.isAssignable(declared, binds[i]) {
+		if binds[i].known && binds[i].name != "" && a.writeRejected(declared, nil, binds[i]) {
 			a.errorAt(stmt.VarType.Token, "cannot assign %s to %s %s", binds[i].display(), stmt.VarType.String(), name.Value)
 		}
 	}

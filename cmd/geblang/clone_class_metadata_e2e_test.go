@@ -9,6 +9,7 @@ import (
 )
 
 func TestClonedClassMetadataAcrossRuntimePaths(t *testing.T) {
+	cacheRoot := isolatedBytecodeCache(t)
 	bin := buildGeblangBinary(t, false)
 	dir := t.TempDir()
 	source, err := os.ReadFile("../../tests/reflect/clone_class_metadata.gb")
@@ -41,7 +42,7 @@ func TestClonedClassMetadataAcrossRuntimePaths(t *testing.T) {
 		}
 	}
 	run("cold VM", bin, "main.gb")
-	if _, err := os.Stat(filepath.Join(dir, ".geblang-cache")); err != nil {
+	if _, err := os.Stat(cacheRoot); err != nil {
 		t.Fatal(err)
 	}
 	run("cached VM", bin, "main.gb")

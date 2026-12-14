@@ -968,6 +968,25 @@ func (e *Evaluator) dbDriver(handle int64) (string, error) {
 	return driver, nil
 }
 
+func (e *Evaluator) dbDriverName(call *ast.CallExpression, args []runtime.Value) (runtime.Value, error) {
+	if len(args) != 1 {
+		return nil, fmt.Errorf("%s expects a connection", call.Callee.String())
+	}
+	return e.dbDriverNameOf(args[0])
+}
+
+// dbDriverNameOf reports sqlite, postgres or mysql for a connection handle or Connection.
+func (e *Evaluator) dbDriverNameOf(value runtime.Value) (runtime.Value, error) {
+	driver, err := e.dbDriverFromValue(value)
+	if err != nil {
+		return nil, err
+	}
+	if driver == "pgx" {
+		driver = "postgres"
+	}
+	return runtime.String{Value: driver}, nil
+}
+
 func (e *Evaluator) dbDriverFromValue(value runtime.Value) (string, error) {
 	handle, err := dbHandleID(value, native.DBConnectionHandle)
 	if err != nil {

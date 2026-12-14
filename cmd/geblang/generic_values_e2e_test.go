@@ -9,6 +9,7 @@ import (
 )
 
 func TestGenericValuesAcrossCachedAndBuiltPaths(t *testing.T) {
+	cacheRoot := isolatedBytecodeCache(t)
 	bin := buildGeblangBinary(t, false)
 	dir := t.TempDir()
 	donor, err := os.ReadFile("../../tests/crossmodule/generic_values_donor.gb")
@@ -59,7 +60,7 @@ func TestGenericValuesAcrossCachedAndBuiltPaths(t *testing.T) {
 			t.Fatalf("%s: got %q, want %q", check.name, got, want)
 		}
 	}
-	if _, err := os.Stat(filepath.Join(dir, ".geblang-cache")); err != nil {
+	if _, err := os.Stat(cacheRoot); err != nil {
 		t.Fatalf("bytecode cache: %v", err)
 	}
 	out := filepath.Join(dir, "genericvalues")

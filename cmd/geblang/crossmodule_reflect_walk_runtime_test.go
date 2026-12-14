@@ -9,6 +9,7 @@ import (
 
 // A cross-module parent-chain walk and dir on the class value are byte-identical across cold VM, cached .gbc, evaluator, and a built binary.
 func TestCrossModuleReflectParentWalkAcrossRuntimePaths(t *testing.T) {
+	cacheRoot := isolatedBytecodeCache(t)
 	bin := buildGeblangBinary(t, false)
 	pkgDir := t.TempDir()
 	srcDir := filepath.Join(pkgDir, "src")
@@ -91,7 +92,7 @@ export func main(list<string> args): void {
 	if cold := run("cold VM", entryPath); cold != want {
 		t.Fatalf("cold VM: got %q, want %q", cold, want)
 	}
-	if _, err := os.Stat(filepath.Join(pkgDir, ".geblang-cache")); err != nil {
+	if _, err := os.Stat(cacheRoot); err != nil {
 		t.Fatalf("cold VM did not create bytecode cache: %v", err)
 	}
 	if warm := run("cached VM", entryPath); warm != want {

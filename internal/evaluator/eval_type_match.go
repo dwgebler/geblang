@@ -7,7 +7,6 @@ import (
 	"geblang/internal/parser"
 	"geblang/internal/runtime"
 	"geblang/internal/typealias"
-	"math"
 	"math/big"
 	"strconv"
 	"strings"
@@ -656,7 +655,7 @@ func castValue(value runtime.Value, target string) (runtime.Value, error) {
 			q := new(big.Int).Quo(num, den)
 			return runtime.Int{Value: q}, nil
 		case runtime.Float:
-			return runtime.NewInt64(int64(math.Trunc(v.Value))), nil
+			return native.FloatToInt(v.Value)
 		case runtime.Bool:
 			if v.Value {
 				return runtime.SmallInt{Value: 1}, nil

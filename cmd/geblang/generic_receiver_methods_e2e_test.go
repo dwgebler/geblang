@@ -9,6 +9,7 @@ import (
 )
 
 func TestGenericReceiverMethodsAcrossCheckedRuntimePaths(t *testing.T) {
+	cacheRoot := isolatedBytecodeCache(t)
 	bin := buildGeblangBinary(t, false)
 	dir := t.TempDir()
 	for _, name := range []string{"receiver_binding_donor", "receiver_binding_probe"} {
@@ -44,7 +45,7 @@ export func main(list<string> args): void { probe.verify(); io.println("receiver
 			t.Fatalf("%v: %v\n%s", args, err, got)
 		}
 	}
-	if _, err := os.Stat(filepath.Join(dir, ".geblang-cache")); err != nil {
+	if _, err := os.Stat(cacheRoot); err != nil {
 		t.Fatal(err)
 	}
 	out := filepath.Join(dir, "receiver-check")

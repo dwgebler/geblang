@@ -25,7 +25,9 @@ operation.
 ### Rounding and clamping
 
 `math.floor(n)`, `math.ceil(n)`, and `math.round(n)` accept any numeric value
-and return `int`. `math.trunc(n)` truncates toward zero and returns `float`.
+and return `int`; a float result of any size converts exactly, and a `NaN` or
+infinite float raises `ValueError`. `math.trunc(n)` truncates toward zero and
+returns `float`.
 
 ```gb
 import math;

@@ -10,13 +10,14 @@ import (
 )
 
 type staleImportProject struct {
-	t   *testing.T
-	bin string
-	dir string
+	t     *testing.T
+	bin   string
+	dir   string
+	cache string
 }
 
 func newStaleImportProject(t *testing.T, files map[string]string) *staleImportProject {
-	p := &staleImportProject{t: t, bin: buildGeblangBinary(t, false), dir: t.TempDir()}
+	p := &staleImportProject{t: t, bin: buildGeblangBinary(t, false), dir: t.TempDir(), cache: isolatedBytecodeCache(t)}
 	for name, source := range files {
 		p.write(name, source)
 	}
@@ -41,7 +42,7 @@ func (p *staleImportProject) run(args ...string) (string, bool) {
 // cacheStamps maps every cached chunk to its modification time.
 func (p *staleImportProject) cacheStamps() map[string]time.Time {
 	p.t.Helper()
-	files, err := filepath.Glob(filepath.Join(p.dir, cacheDirName, "*", "*.gbc"))
+	files, err := filepath.Glob(filepath.Join(p.cache, "*", "*.gbc"))
 	if err != nil {
 		p.t.Fatal(err)
 	}

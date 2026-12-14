@@ -349,7 +349,12 @@ export class DatabaseSessionStore implements SessionStore {
     }
 
     func install(): DatabaseSessionStore {
-        db.exec(this.conn, "create table if not exists " + this.table + " (id text primary key, data text not null, expires_at integer not null)");
+        string columns = "id text primary key, data text not null, expires_at integer not null";
+        if (db.driver(this.conn) == "mysql") {
+            # MySQL cannot index unbounded TEXT; 768 utf8mb4 characters fit InnoDB's key limit.
+            columns = "id varchar(768) primary key, data longtext not null, expires_at bigint not null";
+        }
+        db.exec(this.conn, "create table if not exists " + this.table + " (" + columns + ")");
         return this;
     }
 

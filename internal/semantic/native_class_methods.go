@@ -37,12 +37,13 @@ func (a *Analyzer) nativeClassResult(call *ast.CallExpression, selector *ast.Sel
 	if !ok {
 		return typeInfo{}
 	}
-	class := strings.TrimPrefix(strings.TrimSpace(fn.Result), module+".")
+	result, ok := fn.ResultForArity(len(call.Arguments), plainPositionalCall(call))
+	if !ok {
+		return typeInfo{}
+	}
+	class := strings.TrimPrefix(result, module+".")
 	if _, isHandle := native.HandleKindNamed(class); isHandle && doc.Classes[class] != "" {
 		return typeInfo{name: ident.Value + "." + class, known: true}
-	}
-	if len(fn.Alternates) > 0 && !onlyPrimaryCall(fn, call) {
-		return typeInfo{}
 	}
 	if _, exact := native.ExactClassMethods(module, class); !exact {
 		return typeInfo{}
@@ -87,12 +88,12 @@ func (a *Analyzer) canonicalNativeType(name string) string {
 	return module + "." + class
 }
 
-// onlyPrimaryCall reports whether a call's plain positional arguments can bind only to fn's primary signature, whose Result is the one catalogued.
-func onlyPrimaryCall(fn native.FunctionDoc, call *ast.CallExpression) bool {
+// plainPositionalCall reports whether the argument count alone decides which overload a call binds to.
+func plainPositionalCall(call *ast.CallExpression) bool {
 	for _, arg := range call.Arguments {
 		if arg.Name != nil || arg.Spread || arg.Hole {
 			return false
 		}
 	}
-	return fn.OnlyPrimaryAccepts(len(call.Arguments))
+	return true
 }

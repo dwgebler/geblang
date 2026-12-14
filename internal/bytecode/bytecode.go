@@ -18,7 +18,7 @@ import (
 
 const (
 	Magic   = "GEBBC"
-	Version = uint16(156)
+	Version = uint16(157)
 )
 
 // Spread-call per-argument metadata: a named arg carries its name constant index, others use these sentinels.
@@ -665,12 +665,14 @@ type ClassInfo struct {
 	Methods         map[string][]int64
 	StaticValues    map[string]int64
 	// StaticTypes holds the alias-expanded declared type of each typed static field.
-	StaticTypes      map[string]string
-	StaticMethods    map[string][]int64
-	Implements       []string
-	Decorators       []runtime.DecoratorMetadata
-	MethodDecorators map[string][]runtime.DecoratorMetadata
-	StaticDecorators map[string][]runtime.DecoratorMetadata
+	StaticTypes   map[string]string
+	StaticMethods map[string][]int64
+	Implements    []string
+	Decorators    []runtime.DecoratorMetadata
+	// ReflectDecorators keeps decorators such as a bare @immutable that compile to flags; empty when equal to Decorators.
+	ReflectDecorators []runtime.DecoratorMetadata
+	MethodDecorators  map[string][]runtime.DecoratorMetadata
+	StaticDecorators  map[string][]runtime.DecoratorMetadata
 	// StaticFieldDecorators holds each static field's decorators; callable ones are write barriers.
 	StaticFieldDecorators map[string][]runtime.DecoratorMetadata
 	Immutable             bool
@@ -1017,6 +1019,10 @@ func Encode(chunk Chunk) ([]byte, error) {
 		if err != nil {
 			return nil, err
 		}
+		out, err = appendDecoratorMetadata(out, class.ReflectDecorators)
+		if err != nil {
+			return nil, err
+		}
 		out, err = appendDecoratorMetadataMap(out, class.MethodDecorators)
 		if err != nil {
 			return nil, err
@@ -1222,6 +1228,11 @@ func decodeHeader(reader *byteReader, size int) (Header, error) {
 
 // ReadHeader reads only the header of the encoded chunk at path; a header is valid only when the file is its recorded length.
 func ReadHeader(path string) (Header, error) {
+	return ReadHeaderBefore(path, 0)
+}
+
+// ReadHeaderBefore is ReadHeader for a file whose chunk is followed by trailer bytes.
+func ReadHeaderBefore(path string, trailer int) (Header, error) {
 	file, err := os.Open(path)
 	if err != nil {
 		return Header{}, err
@@ -1231,7 +1242,10 @@ func ReadHeader(path string) (Header, error) {
 	if err != nil {
 		return Header{}, err
 	}
-	size := int(info.Size())
+	size := int(info.Size()) - trailer
+	if size < 0 {
+		return Header{}, errors.New("truncated bytecode")
+	}
 	buf := make([]byte, min(size, 4096))
 	if _, err := io.ReadFull(file, buf); err != nil {
 		return Header{}, err
@@ -1477,6 +1491,7 @@ func Decode(data []byte) (Chunk, error) {
 			class.Implements = append(class.Implements, string(reader.read(int(reader.u16()))))
 		}
 		class.Decorators = reader.decoratorMetadata()
+		class.ReflectDecorators = reader.decoratorMetadata()
 		class.MethodDecorators = reader.decoratorMetadataMap()
 		class.StaticDecorators = reader.decoratorMetadataMap()
 		fieldDecCount := int(reader.u16())
@@ -2450,4 +2465,12 @@ func (c *Chunk) FunctionParamNames(index int64) ([]string, error) {
 		return nil, fmt.Errorf("function index out of range")
 	}
 	return c.Functions[index].ParamNames, nil
+}
+
+// ReflectionDecorators returns the class decorators as written, including flag-only ones.
+func (c ClassInfo) ReflectionDecorators() []runtime.DecoratorMetadata {
+	if len(c.ReflectDecorators) > 0 {
+		return c.ReflectDecorators
+	}
+	return c.Decorators
 }

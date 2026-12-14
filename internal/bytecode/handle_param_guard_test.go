@@ -95,6 +95,8 @@ func dummyArgument(paramType string) string {
 		return "{}"
 	case strings.HasPrefix(first, "list"):
 		return "[]"
+	case first == "dataframe.dataframe":
+		return `dataframe.fromRecords([{"a": 1}])`
 	}
 	return `"x"`
 }

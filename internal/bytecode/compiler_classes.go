@@ -230,6 +230,11 @@ func (c *Compiler) compileClassStatement(stmt *ast.ClassStatement) error {
 		return err
 	}
 	class.Decorators = classDec
+	if class.Immutable {
+		if class.ReflectDecorators, err = c.decoratorsMetadata(stmt.Decorators, "class", 0); err != nil {
+			return err
+		}
+	}
 	class.MethodDecorators = map[string][]runtime.DecoratorMetadata{}
 	class.StaticDecorators = map[string][]runtime.DecoratorMetadata{}
 	if stmt.Extends != nil {

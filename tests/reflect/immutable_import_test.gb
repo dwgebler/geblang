@@ -1,0 +1,33 @@
+/**
+ * @title reflect sees @immutable on imported classes
+ * @summary A bare @immutable class decorator is reflected the same for an
+ * imported class as for a local one.
+ */
+import test;
+import reflect;
+import immutable_import_donor;
+from immutable_import_donor import Point;
+
+class LocalPoint extends immutable_import_donor.Point {
+    func LocalPoint() {
+        parent(1);
+    }
+}
+
+class ImmutableImportTest extends test.Test {
+    @test
+    func importedClassReportsImmutable(): void {
+        this.assertTrue(reflect.hasDecorator(immutable_import_donor.Point, "immutable"));
+        this.assertTrue(reflect.hasDecorator(Point, "immutable"));
+        this.assertFalse(reflect.hasDecorator(LocalPoint, "immutable"));
+    }
+
+    @test
+    func flagDecoratorListedWithCallableOnes(): void {
+        list<string> names = [];
+        for (any d in reflect.decorators(immutable_import_donor.Tagged)) {
+            names.push(d["name"] as string);
+        }
+        this.assertEquals(["immutable", "Tag"], names);
+    }
+}

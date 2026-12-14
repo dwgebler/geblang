@@ -70,7 +70,7 @@ export func main(): int { reader.read(); return 0; }
 	for _, args := range [][]string{{"run", "runner.gb"}, {"run", "runner.gb"}, {"--disable-vm", "runner.gb"}} {
 		run(exec.Command(bin, args...))
 	}
-	cache, err := filepath.Glob(filepath.Join(project, ".geblang-cache", "*", "*.gbc"))
+	cache, err := filepath.Glob(filepath.Join(project, "cache", "geblang", "bytecode", "*", "*.gbc"))
 	if err != nil || len(cache) == 0 {
 		t.Fatalf("expected cached bytecode: %v, files %v", err, cache)
 	}

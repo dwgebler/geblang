@@ -110,13 +110,64 @@ func (e *Evaluator) metricsSet(call *ast.CallExpression, args []runtime.Value) (
 }
 
 func (e *Evaluator) metricsGet(call *ast.CallExpression, args []runtime.Value) (runtime.Value, error) {
-	name, err := singleStringValue(call, args)
-	if err != nil {
-		return nil, err
+	if len(args) != 1 && len(args) != 2 {
+		return nil, fmt.Errorf("%s expects name, optional labels", call.Callee.String())
+	}
+	name, ok := args[0].(runtime.String)
+	if !ok {
+		return nil, fmt.Errorf("%s name must be string", call.Callee.String())
+	}
+	var labels *runtime.Dict
+	if len(args) == 2 {
+		dict, ok := args[1].(runtime.Dict)
+		if !ok {
+			return nil, fmt.Errorf("%s labels must be dict", call.Callee.String())
+		}
+		labels = &dict
 	}
 	e.metricsMu.Lock()
 	defer e.metricsMu.Unlock()
-	return runtime.Float{Value: e.metrics[name]}, nil
+	entry, declared := e.metricRegistry[name.Value]
+	if !declared {
+		if labels != nil && labels.Len() > 0 {
+			return nil, fmt.Errorf("metric %q is not declared with labels", name.Value)
+		}
+		return runtime.Float{Value: e.metrics[name.Value]}, nil
+	}
+	if labels == nil {
+		return runtime.Float{Value: entry.total()}, nil
+	}
+	key, _, err := labelKeyFromDict(entry, *labels)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %v", call.Callee.String(), err)
+	}
+	if entry.kind == "histogram" {
+		if state, ok := entry.histStates[key]; ok {
+			return runtime.Float{Value: float64(state.count)}, nil
+		}
+		return runtime.Float{Value: 0}, nil
+	}
+	return runtime.Float{Value: entry.values[key]}, nil
+}
+
+// total sums every label set; a histogram reads as its sample count.
+func (m *metricsEntry) total() float64 {
+	sum := 0.0
+	if m.kind == "histogram" {
+		for _, state := range m.histStates {
+			sum += float64(state.count)
+		}
+		return sum
+	}
+	for _, value := range m.values {
+		sum += value
+	}
+	return sum
+}
+
+func (m *metricsEntry) clear() {
+	m.values = map[string]float64{}
+	m.histStates = map[string]*histState{}
 }
 
 func (e *Evaluator) metricsSnapshot(call *ast.CallExpression, args []runtime.Value) (runtime.Value, error) {
@@ -129,6 +180,9 @@ func (e *Evaluator) metricsSnapshot(call *ast.CallExpression, args []runtime.Val
 	for key, value := range e.metrics {
 		putDict(entries, key, runtime.Float{Value: value})
 	}
+	for key, entry := range e.metricRegistry {
+		putDict(entries, key, runtime.Float{Value: entry.total()})
+	}
 	return runtime.DictFromEntries(entries, nil), nil
 }
 
@@ -140,6 +194,9 @@ func (e *Evaluator) metricsReset(call *ast.CallExpression, args []runtime.Value)
 	defer e.metricsMu.Unlock()
 	if len(args) == 0 {
 		e.metrics = map[string]float64{}
+		for _, entry := range e.metricRegistry {
+			entry.clear()
+		}
 		return runtime.Null{}, nil
 	}
 	name, ok := args[0].(runtime.String)
@@ -147,6 +204,9 @@ func (e *Evaluator) metricsReset(call *ast.CallExpression, args []runtime.Value)
 		return nil, fmt.Errorf("%s name must be string", call.Callee.String())
 	}
 	delete(e.metrics, name.Value)
+	if entry, ok := e.metricRegistry[name.Value]; ok {
+		entry.clear()
+	}
 	return runtime.Null{}, nil
 }
 
@@ -209,7 +269,11 @@ func labelKeyFromDict(entry *metricsEntry, fields runtime.Dict) (string, []strin
 	}
 	for _, k := range fields.EntryKeys() {
 		if _, ok := declared[k]; !ok {
-			return "", nil, fmt.Errorf("undeclared label key %q", k)
+			ent, _ := fields.GetEntry(k)
+			if key, isString := ent.Key.(runtime.String); isString {
+				return "", nil, fmt.Errorf("undeclared label key %q", key.Value)
+			}
+			return "", nil, fmt.Errorf("undeclared label key %s", ent.Key.Inspect())
 		}
 	}
 	values := make([]string, len(entry.labelKeys))

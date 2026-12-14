@@ -329,7 +329,7 @@ func (c *Compiler) compileExpressionInner(expr ast.Expression) error {
 					Name:             classInfo.Name,
 					Doc:              classInfo.Doc,
 					Index:            classIndex,
-					Decorators:       classInfo.Decorators,
+					Decorators:       classInfo.ReflectionDecorators(),
 					MethodDecorators: classInfo.MethodDecorators,
 					StaticDecorators: classInfo.StaticDecorators,
 				}, expr.Token.Line, expr.Token.Column)

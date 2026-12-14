@@ -186,8 +186,8 @@ databaseCache.delete("answer");
 let databaseCacheDeleted = !databaseCache.has("answer");
 db.close(conn);
 
-let csrfResponse = auth.withCsrf(http.text("csrf"), "secret", {"path": "/", "sameSite": "Strict"});
-let csrfToken = csrfResponse["headers"]["Set-Cookie"].split(";")[0].split("=")[1];
+let csrfToken = auth.csrfToken("secret");
+let csrfResponse = auth.withCsrf(http.text("csrf"), "secret", {"path": "/", "sameSite": "Strict"}, token: csrfToken);
 let csrfRequest = http.requestWithBody("POST", "/api/users", "_csrf=" + csrfToken);
 csrfRequest["headers"] = {"Cookie": csrfResponse["headers"]["Set-Cookie"]};
 let missing = router.handle(app, http.request("GET", "/missing"));

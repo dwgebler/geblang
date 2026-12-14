@@ -71,7 +71,7 @@ export func main(): int {
 			t.Fatalf("source run %d: %v, output %q", run+1, err, output)
 		}
 	}
-	cache, err := filepath.Glob(filepath.Join(project, ".geblang-cache", "*", "*.gbc"))
+	cache, err := filepath.Glob(filepath.Join(cacheHome, "geblang", "bytecode", "*", "*.gbc"))
 	if err != nil || len(cache) == 0 {
 		t.Fatalf("expected cached bytecode: %v, files %v", err, cache)
 	}

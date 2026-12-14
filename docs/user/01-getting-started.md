@@ -482,7 +482,9 @@ class SampleTest extends test.Test {
 
 ## Cache And Diagnostics
 
-Bytecode cache files are written under `.geblang-cache/`, in one directory
+Bytecode cache files are written to your per-user cache directory
+(`geblang/bytecode` under `$XDG_CACHE_HOME` or `~/.cache` on Linux; see
+[Deployment](16-deployment.md) for other systems), in one directory
 per `geblang` binary (named for its version and build ID), so switching
 between builds never loads bytecode another build compiled. A cached file is
 checked and compiled again when it, or any module it imports directly or

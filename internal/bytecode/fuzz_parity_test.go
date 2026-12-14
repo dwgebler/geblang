@@ -794,7 +794,8 @@ func (g *fuzzGen) deferFormsBlock() (decls string, calls []string) {
 	d.WriteString("  for (i in 0..<2) { defer io.println(\"loop${i}\"); }\n")
 	d.WriteString("  io.println(\"body\");\n")
 	d.WriteString("}\n")
-	calls = append(calls, "dfRun();")
+	d.WriteString("func dfValue(): int {\n  let m = io.memory();\n  defer io.close(m);\n  defer io.exists(\"/no/such/path\");\n  return " + b + ";\n}\n")
+	calls = append(calls, "dfRun();", "io.println("+a+" + dfValue());")
 	return d.String(), calls
 }
 
@@ -1435,7 +1436,14 @@ func fuzzRunBoth(source string) (evOut string, evErr error, vmOut string, vmErr 
 		return "", nil, "", nil, fmt.Errorf("compile: %w", cErr)
 	}
 	var vmBuf bytes.Buffer
-	vmErr = bytecode.NewVM(chunk, &vmBuf).Run()
+	stateful := evaluator.New(&vmBuf)
+	loader := newHarnessLoader(&vmBuf, stateful)
+	loader.SetMainChunk(chunk)
+	vm := bytecode.NewVMWithModuleLoader(chunk, &vmBuf, loader)
+	loader.SetMainVM(vm)
+	vm.SetStatefulNativeCaller(stateful)
+	stateful.SetMethodDispatcher(vm)
+	vmErr = vm.Run()
 	return evBuf.String(), evErr, vmBuf.String(), vmErr, nil
 }
 

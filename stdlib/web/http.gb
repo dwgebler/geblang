@@ -201,8 +201,13 @@ export class Request {
         for (item in header.split(";")) {
             string pair = item as string;
             int eq = pair.indexOf("=");
-            if (eq >= 0) {
-                values[pair.substring(0, eq).trim()] = pair.substring(eq + 1).trim();
+            if (eq < 0) {
+                continue;
+            }
+            string name = pair.substring(0, eq).trim();
+            # Browsers send the most specific cookie first; a later duplicate may come from a broader domain or path.
+            if (!name.isEmpty() && !values.hasKey(name)) {
+                values[name] = pair.substring(eq + 1).trim();
             }
         }
         return values;

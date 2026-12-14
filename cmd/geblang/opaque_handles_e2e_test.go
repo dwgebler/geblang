@@ -58,6 +58,7 @@ func TestCheck_IntPassedAsHandle_NamesHandleType(t *testing.T) {
 }
 
 func TestOpaqueHandles_CachedRunAndBundle_MatchFreshRun(t *testing.T) {
+	cacheRoot := isolatedBytecodeCache(t)
 	// Arrange
 	bin := buildGeblangBinary(t, false)
 	project := t.TempDir()
@@ -140,7 +141,7 @@ export func main(list<string> args): void {
 	fresh := run(bin, "run", "runner.gb")
 	cached := run(bin, "run", "runner.gb")
 	evaluated := run(bin, "--disable-vm", "runner.gb")
-	cache, globErr := filepath.Glob(filepath.Join(project, ".geblang-cache", "*", "*.gbc"))
+	cache, globErr := filepath.Glob(filepath.Join(cacheRoot, "*", "*.gbc"))
 	executable := filepath.Join(project, "handles-app")
 	run(bin, "build", "--entry", "app", "--out", executable, ".")
 	bundled := run(executable)

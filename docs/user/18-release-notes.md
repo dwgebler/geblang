@@ -1,5 +1,83 @@
 # Release Notes
 
+## 1.51.2
+
+### Security
+
+- The bytecode cache moved from `.geblang-cache/` in the working directory to
+  a per-user directory (`geblang/bytecode` in the user cache directory, mode
+  `0700`). Each entry carries a MAC under a per-user key, bound to the source
+  file's real path, and an entry that fails the check is recompiled. Before,
+  anyone who could write to a project's directory could plant bytecode that ran
+  in place of the source, and a cache copied with a checkout was trusted. A
+  shared or foreign-owned cache directory disables caching. `geblang cache
+  clean` removes the per-user cache; old `.geblang-cache/` directories are no
+  longer read and can be deleted.
+- A `stdlib/` directory in the working directory or any of its parents no
+  longer replaces the standard library, and the embedded standard library is
+  extracted only into a directory private to the current user.
+- `geblang install` checks out the commit recorded in `geblang.lock` instead of
+  whatever the tag or branch points to now; `geblang install --update`
+  resolves every dependency again and re-pins it. A `geblang.lock` that cannot
+  be parsed, or a locked commit that is not a commit id, stops the install.
+- `geblang install` rejects dependency names that could leave `vendor/` (such
+  as `../x`) and git URLs starting with `-`, and passes URLs to git after `--`.
+- `web.http` `Request.cookies()` keeps the first of two cookies with the same
+  name, as `Request.cookie(name)` already did, so an injected later cookie can
+  no longer replace the real one.
+- `DatabaseCacheStore.set` writes with an upsert, so concurrent writers of one
+  key no longer fail on the primary key.
+
+### Added
+
+- `db.driver(conn)` returns a connection's driver name (`"sqlite"`,
+  `"postgres"` or `"mysql"`), as `Connection.driver()` does.
+- `auth.withCsrf` and `forms.withCsrf` take an optional `token`, so a page can
+  store the CSRF token it rendered into the form. The token must be one
+  `csrfToken` issued for this secret.
+- `metrics.get(name, labels)` reads one label set of a labelled metric.
+- `ndarray.NDArray`, `ndarray.Series`, the `dataframe`, `html` and `hnsw`
+  handle types and `random.Generator` can be named in type annotations.
+- The `DatabaseCacheStore` and `DatabaseSessionStore` `install()` methods
+  create MySQL-compatible tables on MySQL.
+
+### Changed
+
+- Every native function, method and class in the editor catalog was checked
+  against both runtimes. Wrong parameter names, optional parameters, arities
+  and result types were corrected, phantom functions and methods that do not
+  exist were removed, and imprecise `any` results were narrowed, so hover,
+  completion and `geblang check` now match what the code does.
+- `process.run` and `process.start` accept a command followed by its arguments
+  (`process.run("echo", "a")`), as documented. A call to a function with
+  several signatures is typed by the signature its arguments select, so
+  `http.request(method, url, body)` is a `Response`.
+- The `sys.process*` handle functions are in the editor catalog and checked by
+  `geblang check`.
+- `random.Generator` values report `Generator`, not `Random`.
+- The `config.parse` docs no longer list `xml`, which was never supported.
+
+### Fixed
+
+- `as int`, `toInt()` and `math.floor`, `ceil` and `round` converted floats
+  beyond the int64 range to `-9223372036854775808`; they now return the exact
+  integer, and raise `ValueError` for NaN and infinity.
+- `for (any x in items)` failed with `cannot assign int to any x`.
+- `metrics.get` read `0` for metrics declared with `counter`, `gauge` or
+  `histogram`, `snapshot` left them out, and `reset` kept their values.
+- An undeclared label key in a metrics call named the wrong key in its error.
+- `reflect.hasDecorator(C, "immutable")` returned false on the VM for an
+  `@immutable` class imported from another module.
+- A function returned by a native inside a dict printed as `<func <closure>>`
+  on the VM instead of `<func>`.
+- Closing a process's stdin twice raised an error.
+- On the VM, a deferred single-argument `io` call other than `print` and
+  `println` corrupted the caller's pending value.
+- Assertions called on a directly constructed `test.Test` failed on the VM.
+- `collections.length`, `isEmpty` and `contains` rejected `bytes` on the VM.
+- The default `random` generator and `random.Generator` handles raced when
+  shared by concurrent tasks.
+
 ## 1.51.1
 
 ### Added

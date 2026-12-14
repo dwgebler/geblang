@@ -68,6 +68,18 @@ func TestCatalogSignaturesWellFormed(t *testing.T) {
 				bad = append(bad, where+"."+name+": malformed param "+strconv.Quote(p))
 			}
 		}
+		for _, params := range f.Alternates {
+			for _, p := range params {
+				if !paramWellFormed(p) {
+					bad = append(bad, where+"."+name+": malformed alternate param "+strconv.Quote(p))
+				}
+			}
+		}
+		for _, result := range f.AlternateResults {
+			if result != "" && strings.TrimSpace(result) == "" {
+				bad = append(bad, where+"."+name+": blank alternate result")
+			}
+		}
 	})
 	if len(bad) > 0 {
 		sort.Strings(bad)

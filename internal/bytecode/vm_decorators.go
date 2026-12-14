@@ -153,7 +153,7 @@ func (vm *VM) applyCallableDecoratorsForClass(index int64, classInfo *ClassInfo)
 		Parent:              classInfo.ParentName,
 		Fields:              append([]string(nil), classInfo.FieldNames...),
 		Interfaces:          append([]string(nil), classInfo.Implements...),
-		Decorators:          classInfo.Decorators,
+		Decorators:          classInfo.ReflectionDecorators(),
 		MethodDecorators:    classInfo.MethodDecorators,
 		StaticDecorators:    classInfo.StaticDecorators,
 		MethodMetadata:      methodMetadata,

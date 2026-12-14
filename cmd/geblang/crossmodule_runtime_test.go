@@ -54,6 +54,7 @@ func TestEntryClassReflectDispatchResolvesEntryGlobals(t *testing.T) {
 // TestCrossModuleCacheHitIdenticalOutput runs main.gb twice from the same dir,
 // ensuring the .gbc cache-hit path produces identical output to the cold run.
 func TestCrossModuleCacheHitIdenticalOutput(t *testing.T) {
+	cacheRoot := isolatedBytecodeCache(t)
 	bin := buildGeblangBinary(t, false)
 	dir := t.TempDir()
 	os.WriteFile(filepath.Join(dir, "base.gb"), []byte(cmrBaseGb), 0644)
@@ -74,9 +75,9 @@ func TestCrossModuleCacheHitIdenticalOutput(t *testing.T) {
 		t.Fatalf("cold run: expected %q, got %q", cmrExpected, coldOut)
 	}
 
-	cacheDir := filepath.Join(dir, ".geblang-cache")
+	cacheDir := cacheRoot
 	if _, err := os.Stat(cacheDir); os.IsNotExist(err) {
-		t.Fatalf("expected .geblang-cache to exist after cold run")
+		t.Fatalf("expected the bytecode cache to exist after cold run")
 	}
 
 	warmOut := run("warm")
@@ -86,6 +87,7 @@ func TestCrossModuleCacheHitIdenticalOutput(t *testing.T) {
 }
 
 func TestPrimitiveMethodCaseSensitivityAcrossRuntimePaths(t *testing.T) {
+	cacheRoot := isolatedBytecodeCache(t)
 	bin := buildGeblangBinary(t, false)
 	pkgDir := t.TempDir()
 	srcDir := filepath.Join(pkgDir, "src")
@@ -144,7 +146,7 @@ export func main(list<string> args): void {
 	if cold != want {
 		t.Fatalf("cold VM: got %q, want %q", cold, want)
 	}
-	if _, err := os.Stat(filepath.Join(pkgDir, ".geblang-cache")); err != nil {
+	if _, err := os.Stat(cacheRoot); err != nil {
 		t.Fatalf("cold VM did not create bytecode cache: %v", err)
 	}
 	if warm := run("cached VM", entryPath); warm != want {
@@ -171,6 +173,7 @@ export func main(list<string> args): void {
 }
 
 func TestStringRuneCacheAcrossRuntimePaths(t *testing.T) {
+	cacheRoot := isolatedBytecodeCache(t)
 	bin := buildGeblangBinary(t, false)
 	pkgDir := t.TempDir()
 	srcDir := filepath.Join(pkgDir, "src")
@@ -224,7 +227,7 @@ export func main(list<string> args): void {
 	if cold := run("cold VM", entryPath); cold != want {
 		t.Fatalf("cold VM: got %q, want %q", cold, want)
 	}
-	if _, err := os.Stat(filepath.Join(pkgDir, ".geblang-cache")); err != nil {
+	if _, err := os.Stat(cacheRoot); err != nil {
 		t.Fatalf("cold VM did not create bytecode cache: %v", err)
 	}
 	if warm := run("cached VM", entryPath); warm != want {
@@ -303,6 +306,7 @@ func TestCrossModuleBuildBinaryIdenticalOutput(t *testing.T) {
 
 // TestCrossModuleInheritedDeserializeAcrossRuntimePaths pins json.parseAs dispatch of a cross-module-inherited static __deserialize__ across cold VM, cached .gbc, and evaluator (own, inherited, override).
 func TestCrossModuleInheritedDeserializeAcrossRuntimePaths(t *testing.T) {
+	cacheRoot := isolatedBytecodeCache(t)
 	bin := buildGeblangBinary(t, false)
 	pkgDir := t.TempDir()
 	srcDir := filepath.Join(pkgDir, "src")
@@ -359,7 +363,7 @@ export func main(list<string> args): void {
 	if cold := run("cold VM", entryPath); cold != want {
 		t.Fatalf("cold VM: got %q, want %q", cold, want)
 	}
-	if _, err := os.Stat(filepath.Join(pkgDir, ".geblang-cache")); err != nil {
+	if _, err := os.Stat(cacheRoot); err != nil {
 		t.Fatalf("cold VM did not create bytecode cache: %v", err)
 	}
 	if warm := run("cached VM", entryPath); warm != want {
@@ -383,6 +387,7 @@ export func main(list<string> args): void {
 
 // Regression guard: json.parseAs of a plain constructor-hydrated entry-module subclass whose parent is in an imported module, across cold VM, cached .gbc, evaluator, and the built binary (where the entry loads as a sub-module).
 func TestEntryModuleSubclassCrossModuleParentDeserialize(t *testing.T) {
+	cacheRoot := isolatedBytecodeCache(t)
 	bin := buildGeblangBinary(t, false)
 	pkgDir := t.TempDir()
 	srcDir := filepath.Join(pkgDir, "src")
@@ -433,7 +438,7 @@ export func main(list<string> args): void {
 	if cold := run("cold VM", entryPath); cold != want {
 		t.Fatalf("cold VM: got %q, want %q", cold, want)
 	}
-	if _, err := os.Stat(filepath.Join(pkgDir, ".geblang-cache")); err != nil {
+	if _, err := os.Stat(cacheRoot); err != nil {
 		t.Fatalf("cold VM did not create bytecode cache: %v", err)
 	}
 	if warm := run("cached VM", entryPath); warm != want {

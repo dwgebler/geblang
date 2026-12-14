@@ -1,0 +1,31 @@
+/**
+ * @title sys process handle functions
+ * @summary sys.start returns a sys.ProcessHandle that the sys.process*
+ * functions write to, read from, signal and wait on.
+ */
+import test;
+import sys;
+
+class SysProcessHandleTest extends test.Test {
+    @test
+    func writeReadAndWait(): void {
+        sys.ProcessHandle proc = sys.start("cat", []);
+        this.assertTrue(sys.processPid(proc) > 0);
+        this.assertEquals(6, sys.processWrite(proc, "hello\n"));
+        sys.processCloseStdin(proc);
+        this.assertEquals("he", sys.processReadStdoutN(proc, 2));
+        this.assertEquals("llo\n", sys.processReadStdout(proc));
+        this.assertEquals("", sys.processReadStderr(proc));
+        this.assertEquals(0, sys.processWait(proc));
+    }
+
+    @test
+    func signalEndsAProcess(): void {
+        sys.ProcessHandle proc = sys.start("sleep", ["5"]);
+        sys.processSignal(proc, "TERM");
+        this.assertEquals(-1, sys.processWait(proc));
+        sys.ProcessHandle other = sys.start("sleep", ["5"]);
+        sys.processKill(other);
+        this.assertEquals(-1, sys.processWait(other));
+    }
+}

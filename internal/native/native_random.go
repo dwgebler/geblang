@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"geblang/internal/runtime"
 	mrand "math/rand"
+	"sync"
 	"sync/atomic"
 	"time"
 )
@@ -11,6 +12,34 @@ import (
 // randomNextID numbers random.Generator handles. Each handle carries its
 // *mrand.Rand as the payload, so the generator is freed with the handle.
 var randomNextID atomic.Int64
+
+// lockedSource serialises a generator shared by concurrent tasks; Rand's numeric methods only touch the source.
+type lockedSource struct {
+	mu  sync.Mutex
+	src mrand.Source64
+}
+
+func newLockedSource(seed int64) *lockedSource {
+	return &lockedSource{src: mrand.NewSource(seed).(mrand.Source64)}
+}
+
+func (s *lockedSource) Int63() int64 {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.src.Int63()
+}
+
+func (s *lockedSource) Uint64() uint64 {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.src.Uint64()
+}
+
+func (s *lockedSource) Seed(seed int64) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.src.Seed(seed)
+}
 
 // registerRandom registers a deterministic pseudo-random number generator
 // module backed by Go's math/rand. Use this for sampling, shuffling,
@@ -21,12 +50,11 @@ func registerRandom(r *Registry) {
 	// A package-level RNG with a process-wide default seed lets the
 	// module-level random.* helpers act like Python's `random` while
 	// keeping seeded determinism available through random.seed().
-	defaultRNG := mrand.New(mrand.NewSource(time.Now().UnixNano()))
+	defaultSource := newLockedSource(time.Now().UnixNano())
+	defaultRNG := mrand.New(defaultSource)
 	rngFromArg := func(args []runtime.Value, name string, takesOneArg bool) (*mrand.Rand, []runtime.Value, error) {
-		// If the first arg is a generator handle (NativeObject of kind
-		// "Random") use it; otherwise fall back to the package default.
 		if len(args) > 0 {
-			if obj, ok := args[0].(runtime.NativeObject); ok && obj.Kind == "Random" {
+			if obj, ok := args[0].(runtime.NativeObject); ok && obj.Kind == "Generator" {
 				gen, ok := obj.Payload.(*mrand.Rand)
 				if !ok {
 					return nil, nil, fmt.Errorf("%s: unknown generator handle", name)
@@ -45,7 +73,7 @@ func registerRandom(r *Registry) {
 		if !ok {
 			return nil, fmt.Errorf("random.seed seed must be int")
 		}
-		defaultRNG.Seed(seed)
+		defaultSource.Seed(seed)
 		return runtime.Null{}, nil
 	})
 	r.Register("random", "next", func(args []runtime.Value) (runtime.Value, error) {
@@ -137,7 +165,7 @@ func registerRandom(r *Registry) {
 		if !ok {
 			return nil, fmt.Errorf("random.Generator seed must be int")
 		}
-		gen := mrand.New(mrand.NewSource(seed))
-		return runtime.NativeObject{Kind: "Random", ID: randomNextID.Add(1), Payload: gen}, nil
+		gen := mrand.New(newLockedSource(seed))
+		return runtime.NativeObject{Kind: "Generator", ID: randomNextID.Add(1), Payload: gen}, nil
 	})
 }

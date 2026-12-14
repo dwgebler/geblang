@@ -32,6 +32,7 @@ func TestPrefixedGoBuildID(t *testing.T) {
 }
 
 func TestBytecodeCacheIsKeyedByBinary(t *testing.T) {
+	cacheRoot := isolatedBytecodeCache(t)
 	first := buildGeblangBinary(t, false)
 	second := filepath.Join(t.TempDir(), "geblang-relinked")
 	if out, err := exec.Command("go", "build", "-ldflags=-X=main.cacheIdentitySalt=1", "-o", second, ".").CombinedOutput(); err != nil {
@@ -59,7 +60,7 @@ func TestBytecodeCacheIsKeyedByBinary(t *testing.T) {
 	}
 	cacheDirs := func() []string {
 		t.Helper()
-		dirs, err := filepath.Glob(filepath.Join(dir, ".geblang-cache", "*"))
+		dirs, err := filepath.Glob(filepath.Join(cacheRoot, version+"-*"))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -123,8 +124,11 @@ func TestBytecodeCacheIsKeyedByBinary(t *testing.T) {
 	if output, err := clean.CombinedOutput(); err != nil {
 		t.Fatalf("cache clean: %v\n%s", err, output)
 	}
-	if _, err := os.Stat(filepath.Join(dir, ".geblang-cache")); !os.IsNotExist(err) {
+	if _, err := os.Stat(cacheRoot); !os.IsNotExist(err) {
 		t.Fatalf("cache clean left the cache root: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, ".geblang-cache")); !os.IsNotExist(err) {
+		t.Fatalf("a run wrote a cache in the working directory: %v", err)
 	}
 	for _, name := range []string{"shapes.gb", "app.gb", "runner.gb"} {
 		if err := os.Remove(filepath.Join(dir, name)); err != nil {

@@ -936,6 +936,7 @@ Use these when writing adapters or working with raw handles:
 | Function | Description |
 |----------|-------------|
 | `open(driver, connectionString)` | Open a raw database handle |
+| `driver(conn)` | `sqlite`, `postgres` or `mysql` for a raw handle or a `Connection` |
 | `exec(handle, sql, args...)` | Execute SQL using driver-native placeholders |
 | `query(handle, sql, args...)` | Return an eager `list<dict>` |
 | `begin(handle)` | Start a raw transaction handle |

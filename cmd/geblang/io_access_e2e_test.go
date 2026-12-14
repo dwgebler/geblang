@@ -8,6 +8,7 @@ import (
 )
 
 func TestIoAccessPredicatesAcrossCachedAndBuiltPaths(t *testing.T) {
+	cacheRoot := isolatedBytecodeCache(t)
 	bin := buildGeblangBinary(t, false)
 	dir := t.TempDir()
 	target := filepath.Join(t.TempDir(), "data.txt")
@@ -57,7 +58,7 @@ export func main(list<string> args): int {
 			t.Fatal(err)
 		}
 	}
-	if err := os.RemoveAll(filepath.Join(dir, ".geblang-cache")); err != nil {
+	if err := os.RemoveAll(cacheRoot); err != nil {
 		t.Fatal(err)
 	}
 	if got := run(out, target); got != want {

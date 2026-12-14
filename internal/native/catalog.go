@@ -22,6 +22,8 @@ type FunctionDoc struct {
 	Doc    string
 	// Alternates lists other accepted parameter lists (overloads); argument-count checks accept any of them.
 	Alternates [][]string
+	// AlternateResults parallels Alternates; "" means the alternate returns Result.
+	AlternateResults []string
 }
 
 func Fn(params []string, result, doc string) FunctionDoc {
@@ -30,8 +32,27 @@ func Fn(params []string, result, doc string) FunctionDoc {
 
 // Or records another accepted parameter list for an overloaded native.
 func (f FunctionDoc) Or(params ...string) FunctionDoc {
+	return f.OrReturning("", params...)
+}
+
+// OrReturning records an overload whose result differs from the primary signature's.
+func (f FunctionDoc) OrReturning(result string, params ...string) FunctionDoc {
 	f.Alternates = append(f.Alternates, params)
+	f.AlternateResults = append(f.AlternateResults, result)
 	return f
+}
+
+// SignatureResults lists the result of the primary signature, then of each alternate.
+func (f FunctionDoc) SignatureResults() []string {
+	out := []string{f.Result}
+	for i := range f.Alternates {
+		if i < len(f.AlternateResults) && f.AlternateResults[i] != "" {
+			out = append(out, f.AlternateResults[i])
+		} else {
+			out = append(out, f.Result)
+		}
+	}
+	return out
 }
 
 func (f FunctionDoc) Signature() string {
@@ -52,9 +73,9 @@ var GlobalBuiltins = map[string]FunctionDoc{
 	"range":  Fn([]string{"int start", "int end", "int step = 1"}, "list<int>", "Builds an inclusive integer range as a list: range(n) is range(0, n); also range(start, end) or range(start, end, step). For an exclusive end see zrange.").Or("int n"),
 	"zrange": Fn([]string{"int start", "int end", "int step = 1"}, "list<int>", "Builds an integer range with an exclusive end (Python-style): zrange(n) ranges 0..n-1; zrange(start, end) and zrange(start, end, step) exclude end.").Or("int n"),
 	"dump":   Fn([]string{"any value"}, "string", "Returns a debug-friendly string representation of value (recursive, ordered)."),
-	"dir":    Fn([]string{"any value = null"}, "list<string>", "Returns the visible names: with no argument, names in the current scope; with an imported-module identifier, the module's exports; with any other value, its accessible members."),
+	"dir":    Fn([]string{"any value = null"}, "list<string>", "Returns the visible names: with no argument, names in the current scope (evaluator and REPL only); with an imported-module identifier, the module's exports; with any other value, its accessible members."),
 	"parent": Fn([]string{"...any args"}, "void", "Calls the parent class constructor via parent(args) or parent's method via parent.method(args); only valid inside class methods (1.34.0 catalog entry; the builtin itself predates it)."),
-	"embed":  Fn([]string{"string path", "dict<string, any> opts = {}"}, "string", "Embeds the file at path (relative to this source file; no \"..\") as a compile-time constant. Returns string; pass {binary: true} for bytes (1.34.0)."),
+	"embed":  Fn([]string{"string path", "dict<string, any> opts = {}"}, "string|bytes", "Embeds the file at path (relative to this source file; no \"..\") as a compile-time constant. Returns string; pass {binary: true} for bytes (1.34.0)."),
 }
 
 func GlobalBuiltinDoc(name string) (FunctionDoc, bool) {
@@ -160,7 +181,7 @@ var TestBaseMethods = map[string]FunctionDoc{
 	"assertEqual":              Fn([]string{"any expected", "any actual"}, "void", "Alias for assertEquals."),
 	"assertNotEquals":          Fn([]string{"any expected", "any actual"}, "void", "Fails when values are deeply equal."),
 	"assertNotEqual":           Fn([]string{"any expected", "any actual"}, "void", "Alias for assertNotEquals."),
-	"equal":                    Fn([]string{"any expected", "any actual"}, "void", "Alias for assertEquals."),
+	"equal":                    Fn([]string{"any actual", "any expected"}, "void", "assertEquals with the arguments in (actual, expected) order."),
 	"isTrue":                   Fn([]string{"bool value"}, "void", "Alias for assertTrue."),
 	"isFalse":                  Fn([]string{"bool value"}, "void", "Alias for assertFalse."),
 	"notNull":                  Fn([]string{"any value"}, "void", "Alias for assertNotNull."),
@@ -228,8 +249,8 @@ var primitiveMethodDocs = map[string]*lazyDoc[map[string]FunctionDoc]{
 			"equalsIgnoreCase":   Fn([]string{"string other"}, "bool", "Case-insensitive equality."),
 			"containsIgnoreCase": Fn([]string{"string needle"}, "bool", "Case-insensitive substring test."),
 			"chars":              Fn([]string{}, "list<string>", "List of single-character substrings."),
-			"get":                Fn([]string{"int index"}, "?string", "Character at position, or null when out of range."),
-			"codePointAt":        Fn([]string{"int index"}, "?int", "Unicode code point at a character index, or null when out of range."),
+			"get":                Fn([]string{"int index"}, "?string", "Character at position (negative counts from the end), or null when out of range."),
+			"codePointAt":        Fn([]string{"int index"}, "?int", "Unicode code point at a character index (negative counts from the end), or null when out of range."),
 			"codePoints":         Fn([]string{}, "list<int>", "List of Unicode code points (the ord of each character)."),
 			"graphemes":          Fn([]string{}, "list<string>", "List of grapheme clusters (user-perceived characters; combining marks and emoji ZWJ sequences stay together)."),
 			"graphemeLength":     Fn([]string{}, "int", "Number of grapheme clusters (the user-perceived character count)."),
@@ -308,7 +329,7 @@ var primitiveMethodDocs = map[string]*lazyDoc[map[string]FunctionDoc]{
 			"isInf":      Fn([]string{}, "bool", "True if infinite."),
 			"isInt":      Fn([]string{}, "bool", "True if a finite whole number."),
 			"toString":   Fn([]string{}, "string", "Decimal string."),
-			"toInt":      Fn([]string{}, "int", "Truncate to int."),
+			"toInt":      Fn([]string{}, "int", "Truncates toward zero to an exact int; NaN and infinity throw ValueError."),
 			"toDecimal":  Fn([]string{"int places = exact"}, "decimal", "Convert to decimal, optionally rounded to places digits."),
 			"toBool":     Fn([]string{}, "bool", "Non-zero -> true."),
 		}
@@ -355,7 +376,7 @@ var primitiveMethodDocs = map[string]*lazyDoc[map[string]FunctionDoc]{
 			"toString":    Fn([]string{}, "string", "Decodes valid UTF-8; throws on invalid bytes."),
 			"toHex":       Fn([]string{}, "string", "Lowercase hex."),
 			"toList":      Fn([]string{}, "list<int>", "List of byte values (0-255)."),
-			"get":         Fn([]string{"int index"}, "?int", "Byte value at position (0-255), or null when out of range."),
+			"get":         Fn([]string{"int index"}, "?int", "Byte value at position (0-255; negative counts from the end), or null when out of range."),
 			"slice":       Fn([]string{"int start", "int end = length"}, "bytes", "Fresh bytes value for the [start, end) range. Negative indices count from the end; out-of-range bounds clamp."),
 			"toBase64":    Fn([]string{}, "string", "Standard Base64."),
 			"toBase64Url": Fn([]string{}, "string", "Unpadded URL-safe Base64 (RFC 4648 section 5)."),
@@ -376,11 +397,11 @@ var primitiveMethodDocs = map[string]*lazyDoc[map[string]FunctionDoc]{
 			"takeLast":       Fn([]string{}, "any", "Removes and returns the last element; ValueError when empty."),
 			"takeAt":         Fn([]string{"int index"}, "any", "Removes and returns the element at index (negative counts from the end)."),
 			"remove":         Fn([]string{"any value"}, "list<any>", "Removes the first occurrence of value in place (no-op if absent); returns the list."),
-			"append":         Fn([]string{"any value"}, "null", "Appends value in place. Aliases of the same list see the change. Honours the declared element type; rejects with TypeError on mismatch. Raises ImmutableError on frozen lists."),
-			"extend":         Fn([]string{"list<any> other"}, "null", "Appends every element of other in place. Honours the declared element type; rejects with TypeError on mismatch. Raises ImmutableError on frozen lists."),
-			"clear":          Fn([]string{}, "null", "Empties the list in place. Raises ImmutableError on frozen lists."),
-			"get":            Fn([]string{"int index"}, "any", "Element at position, or null when out of range."),
-			"set":            Fn([]string{"int index", "any value"}, "null", "Sets the element at index in place. Raises ImmutableError on frozen lists."),
+			"append":         Fn([]string{"any value"}, "void", "Appends value in place. Aliases of the same list see the change. Honours the declared element type; rejects with TypeError on mismatch. Raises ImmutableError on frozen lists."),
+			"extend":         Fn([]string{"list<any> other"}, "void", "Appends every element of other in place. Honours the declared element type; rejects with TypeError on mismatch. Raises ImmutableError on frozen lists."),
+			"clear":          Fn([]string{}, "void", "Empties the list in place. Raises ImmutableError on frozen lists."),
+			"get":            Fn([]string{"int index"}, "any", "Element at position (negative counts from the end), or null when out of range."),
+			"set":            Fn([]string{"int index", "any value"}, "void", "Sets the element at index in place. Raises ImmutableError on frozen lists."),
 			"indexOf":        Fn([]string{"any value"}, "int", "First index of value, or -1."),
 			"lastIndexOf":    Fn([]string{"any value"}, "int", "Last index of value, or -1."),
 			"search":         Fn([]string{"any value"}, "list<int>", "Indices of every element equal to value, or where the callable predicate returns true."),
@@ -414,12 +435,12 @@ var primitiveMethodDocs = map[string]*lazyDoc[map[string]FunctionDoc]{
 			"groupBy":        Fn([]string{"func key"}, "dict<any, list<any>>", "Groups elements by key function."),
 			"indexBy":        Fn([]string{"func predicate"}, "int", "Index of the first element matching the predicate, or -1."),
 			"frequencies":    Fn([]string{}, "dict<any, int>", "Counts occurrences of each element."),
-			"mode":           Fn([]string{}, "any", "Most frequent element."),
+			"mode":           Fn([]string{}, "any", "Most frequent element, or null when empty."),
 			"sortBy":         Fn([]string{"func key", "bool descending = false"}, "list<any>", "Sorts in place by key (pass true for descending); returns the list."),
-			"maxBy":          Fn([]string{"func key"}, "any", "Element with the greatest key value."),
-			"minBy":          Fn([]string{"func key"}, "any", "Element with the least key value."),
+			"maxBy":          Fn([]string{"func key"}, "any", "Element with the greatest key value, or null when empty."),
+			"minBy":          Fn([]string{"func key"}, "any", "Element with the least key value, or null when empty."),
 			"sumBy":          Fn([]string{"func key"}, "number", "Sum of key values: float if any key is a float; otherwise the exact sum, int when whole (0 when empty), else decimal."),
-			"averageBy":      Fn([]string{"func key"}, "decimal", "Exact decimal mean of key values; null when empty."),
+			"averageBy":      Fn([]string{"func key"}, "?decimal", "Exact decimal mean of key values; null when empty."),
 			"topK":           Fn([]string{"int k"}, "list<any>", "The k greatest elements."),
 			"bottomK":        Fn([]string{"int k"}, "list<any>", "The k least elements."),
 			"topBy":          Fn([]string{"func key", "int k"}, "list<any>", "The k elements with the greatest key value."),
@@ -452,11 +473,11 @@ var primitiveMethodDocs = map[string]*lazyDoc[map[string]FunctionDoc]{
 			"contains":        Fn([]string{"any key"}, "bool", "Membership check on keys (alias of hasKey)."),
 			"hasKey":          Fn([]string{"any key"}, "bool", "Membership check on keys."),
 			"get":             Fn([]string{"any key"}, "any", "Value or null."),
-			"set":             Fn([]string{"any key", "any value"}, "null", "Sets key=value in place. Raises ImmutableError on frozen dicts."),
-			"insert":          Fn([]string{"any key", "any value"}, "null", "Alias for set."),
-			"delete":          Fn([]string{"any key"}, "null", "Removes the entry for key in place. No-op if absent. Raises ImmutableError on frozen dicts."),
-			"remove":          Fn([]string{"any key"}, "null", "Alias for delete."),
-			"clear":           Fn([]string{}, "null", "Empties the dict in place. Raises ImmutableError on frozen dicts."),
+			"set":             Fn([]string{"any key", "any value"}, "void", "Sets key=value in place. Raises ImmutableError on frozen dicts."),
+			"insert":          Fn([]string{"any key", "any value"}, "void", "Alias for set."),
+			"delete":          Fn([]string{"any key"}, "void", "Removes the entry for key in place. No-op if absent. Raises ImmutableError on frozen dicts."),
+			"remove":          Fn([]string{"any key"}, "void", "Alias for delete."),
+			"clear":           Fn([]string{}, "void", "Empties the dict in place. Raises ImmutableError on frozen dicts."),
 			"keys":            Fn([]string{}, "list<any>", "All keys."),
 			"values":          Fn([]string{}, "list<any>", "All values."),
 			"search":          Fn([]string{"any value"}, "list<any>", "Keys whose value equals value, or where the callable predicate (over the value) returns true."),
@@ -512,8 +533,8 @@ var primitiveMethodDocs = map[string]*lazyDoc[map[string]FunctionDoc]{
 			"step":     Fn([]string{}, "int", "Step value (default 1)."),
 			"contains": Fn([]string{"int value"}, "bool", "Membership check."),
 			"toList":   Fn([]string{}, "list<int>", "Materialise as a list."),
-			"first":    Fn([]string{}, "int", "First value, or null when empty."),
-			"last":     Fn([]string{}, "int", "Last value, or null when empty."),
+			"first":    Fn([]string{}, "?int", "First value, or null when empty."),
+			"last":     Fn([]string{}, "?int", "Last value, or null when empty."),
 			"isEmpty":  Fn([]string{}, "bool", "True when the range yields no values."),
 			"toString": Fn([]string{}, "string", "Same text as `as string`."),
 		}
@@ -623,9 +644,9 @@ var stdlibCatalog = map[string]*lazyDoc[ModuleDoc]{
 		return ModuleDoc{Functions: map[string]FunctionDoc{
 			"inc":          Fn([]string{"string name", "any amount = 1", "dict<string, string> labels = {}"}, "float", "Increments a counter / gauge. When the metric was declared with labels, the labels arg picks the per-combo slot."),
 			"set":          Fn([]string{"string name", "any value", "dict<string, string> labels = {}"}, "float", "Sets a counter / gauge to value. When the metric was declared with labels, the labels arg picks the per-combo slot."),
-			"get":          Fn([]string{"string name"}, "float", "Reads the current value of a label-less counter / gauge."),
-			"snapshot":     Fn([]string{}, "dict<string, float>", "Returns a snapshot of label-less metric values."),
-			"reset":        Fn([]string{"string name = \"\""}, "void", "Resets one metric (when name is given) or every metric (when omitted)."),
+			"get":          Fn([]string{"string name", "dict<string, string> labels = {}"}, "float", "Reads a metric. A declared metric without labels sums every label set; a histogram reads as its sample count."),
+			"snapshot":     Fn([]string{}, "dict<string, float>", "Returns every metric by name, as get(name) reads it."),
+			"reset":        Fn([]string{"string name = \"\""}, "void", "Clears one metric's values (when name is given) or every metric's; declarations are kept."),
 			"now":          Fn([]string{}, "int", "Returns an opaque monotonic timestamp token to pass to duration()."),
 			"duration":     Fn([]string{"int start"}, "float", "Returns milliseconds elapsed since a now() timestamp."),
 			"counter":      Fn([]string{"string name", "dict<string, any> opts = {}"}, "string", "Declares a counter. opts.help (string), opts.labels (list<string>) for label dimensions."),
@@ -664,7 +685,7 @@ var stdlibCatalog = map[string]*lazyDoc[ModuleDoc]{
 		return ModuleDoc{Functions: map[string]FunctionDoc{
 			"fromString":    Fn([]string{"string text", "string encoding = \"utf-8\""}, "bytes", "Encodes a string as bytes."),
 			"fromList":      Fn([]string{"list<int> values"}, "bytes", "Builds bytes from a list of int byte values (0-255)."),
-			"toString":      Fn([]string{"bytes data"}, "string", "Decodes valid UTF-8; throws on invalid bytes."),
+			"toString":      Fn([]string{"bytes data", "string encoding = \"utf-8\""}, "string", "Decodes valid UTF-8; throws on invalid bytes. utf-8 is the only supported encoding."),
 			"rawString":     Fn([]string{"bytes data"}, "string", "Returns a byte-preserving string, including invalid UTF-8."),
 			"fromHex":       Fn([]string{"string hex"}, "bytes", "Decodes hex text."),
 			"toHex":         Fn([]string{"bytes data"}, "string", "Encodes bytes as hex text."),
@@ -672,7 +693,7 @@ var stdlibCatalog = map[string]*lazyDoc[ModuleDoc]{
 			"toBase64":      Fn([]string{"bytes data"}, "string", "Encodes bytes as standard base64 text."),
 			"fromBase64Url": Fn([]string{"string text"}, "bytes", "Decodes URL-safe base64 text (padded or unpadded)."),
 			"toBase64Url":   Fn([]string{"bytes data"}, "string", "Encodes bytes as unpadded URL-safe base64."),
-			"concat":        Fn([]string{"bytes left", "bytes right"}, "bytes", "Concatenates byte buffers."),
+			"concat":        Fn([]string{"...bytes parts"}, "bytes", "Concatenates any number of byte buffers in order."),
 		}}
 	}),
 	"cli": module(func() ModuleDoc {
@@ -718,13 +739,13 @@ var stdlibCatalog = map[string]*lazyDoc[ModuleDoc]{
 				"finish":         Fn([]string{"string finalMessage = \"\""}, "void", "Clears a rendered progress display."),
 			},
 			"ProgressBar": {
-				"advance":     Fn([]string{"int n"}, "void", "Advances the progress bar by n steps."),
-				"finish":      Fn([]string{"string finalMessage"}, "void", "Completes the progress bar with a final message."),
+				"advance":     Fn([]string{"int n = 1"}, "void", "Advances the progress bar by n steps."),
+				"finish":      Fn([]string{"string finalMessage = \"\""}, "void", "Completes the progress bar with an optional final message."),
 				"set":         Fn([]string{"int value"}, "void", "Sets the progress bar to an absolute value."),
 				"updateLabel": Fn([]string{"string label"}, "void", "Replaces the progress bar label."),
 			},
 			"Spinner": {
-				"stop":   Fn([]string{"string finalMessage"}, "void", "Stops the widget, printing a final message."),
+				"stop":   Fn([]string{"string finalMessage = \"\""}, "void", "Stops the widget, printing an optional final message."),
 				"tick":   Fn([]string{}, "void", "Renders the next spinner frame."),
 				"update": Fn([]string{"string message"}, "void", "Replaces the spinner message."),
 			},
@@ -732,14 +753,14 @@ var stdlibCatalog = map[string]*lazyDoc[ModuleDoc]{
 	}),
 	"collections": module(func() ModuleDoc {
 		return ModuleDoc{Functions: map[string]FunctionDoc{
-			"length":          Fn([]string{"any value"}, "int", "Returns the size of a collection or string."),
-			"isEmpty":         Fn([]string{"any value"}, "bool", "Reports whether a collection is empty."),
-			"contains":        Fn([]string{"any collection", "any value"}, "bool", "Checks collection membership."),
+			"length":          Fn([]string{"list<any>|dict<any, any>|set<any>|string|bytes value"}, "int", "Returns the size of a collection, a string's length in characters, or a byte count."),
+			"isEmpty":         Fn([]string{"list<any>|dict<any, any>|set<any>|string|bytes value"}, "bool", "Reports whether a collection, string or bytes value is empty."),
+			"contains":        Fn([]string{"list<any>|dict<any, any>|set<any>|string|bytes collection", "any value"}, "bool", "Checks list/set membership, dict key presence, a substring, or a byte subsequence."),
 			"containsBy":      Fn([]string{"list<any> values", "any value", "func key"}, "bool", "True when key(element) equals value for any element."),
-			"reverse":         Fn([]string{"list<any>|string values"}, "list<any>|string", "Returns values in reverse order; a string reverses by character."),
+			"reverse":         Fn([]string{"list<any>|string|bytes values"}, "list<any>|string|bytes", "Returns values in reverse order; a string reverses by character, bytes by byte."),
 			"sort":            Fn([]string{"list<any> values"}, "list<any>", "Returns sorted values."),
 			"sorted":          Fn([]string{"list<any> values", "func compare = null"}, "list<any>", "Sorted copy. No callback = natural order; callback is a less-than predicate (a,b)->bool or a three-way comparator (a,b)->int."),
-			"sortBy":          Fn([]string{"list<any> values", "func keySelector", "bool descending = false"}, "list<any>", "Sorted by the selector's key; pass true to sort descending."),
+			"sortBy":          Fn([]string{"list<any> values", "func keySelector", "bool descending = false"}, "list<any>", "Sorts the list in place by the selector's key and returns it; pass true to sort descending."),
 			"join":            Fn([]string{"list<any> values", "string separator"}, "string", "Joins values into a string."),
 			"range":           Fn([]string{"int start", "int end", "int step = 1"}, "generator<int>", "Lazy integer range; range(end) starts at 0.").Or("int end"),
 			"take":            Fn([]string{"any iterable", "int count"}, "generator<any>", "Lazily yields the first count values from an iterable."),
@@ -769,7 +790,7 @@ var stdlibCatalog = map[string]*lazyDoc[ModuleDoc]{
 			"topK":            Fn([]string{"list<any> values", "int count"}, "list<any>", "Returns the largest values."),
 			"bottomK":         Fn([]string{"list<any> values", "int count"}, "list<any>", "Returns the smallest values."),
 			"sumBy":           Fn([]string{"list<any> values", "func selector"}, "number", "Sum of selector results: float if any key is a float; otherwise the exact sum, int when whole (0 when empty), else decimal."),
-			"averageBy":       Fn([]string{"list<any> values", "func selector"}, "decimal", "Exact decimal mean of selector results; null when empty."),
+			"averageBy":       Fn([]string{"list<any> values", "func selector"}, "?decimal", "Exact decimal mean of selector results; null when empty."),
 			"frequencies":     Fn([]string{"list<any> values"}, "dict<any, int>", "Counts occurrences of each distinct value."),
 			"mode":            Fn([]string{"list<any> values"}, "any", "Most frequent value; ties broken by first-seen."),
 			"difference":      Fn([]string{"list<any> a", "list<any> b"}, "list<any>", "Values in a not present in b."),
@@ -794,22 +815,23 @@ var stdlibCatalog = map[string]*lazyDoc[ModuleDoc]{
 		return ModuleDoc{Functions: map[string]FunctionDoc{
 			"connect":   Fn([]string{"string driver", "string dsn"}, "Connection", "Opens a database connection from a driver and DSN, a database URL (sqlite:, postgres://, postgresql://, mysql://; query options allowed), or an options dict.").Or("string url").Or("dict<string, any> options"),
 			"open":      Fn([]string{"string driver", "string dsn"}, "ConnectionHandle", "Opens a database connection from a driver and DSN, a database URL (sqlite:, postgres://, postgresql://, mysql://; query options allowed), or an options dict.").Or("string url").Or("dict<string, any> options"),
-			"exec":      Fn([]string{"ConnectionHandle|Connection conn", "string sql", "...any args"}, "Result", "Executes a statement."),
+			"driver":    Fn([]string{"ConnectionHandle|Connection conn"}, "string", "Returns the connection's normalized driver: sqlite, postgres or mysql."),
+			"exec":      Fn([]string{"ConnectionHandle|Connection conn", "string sql", "...any args"}, "dict<string, int>", "Executes a statement; returns {rowsAffected, lastInsertId}."),
 			"query":     Fn([]string{"ConnectionHandle|Connection conn", "string sql", "...any args"}, "list<dict<string, any>>", "Runs a query."),
 			"prepare":   Fn([]string{"ConnectionHandle|Connection conn", "string sql"}, "StatementHandle", "Prepares a reusable statement."),
 			"begin":     Fn([]string{"ConnectionHandle|Connection conn", "int timeoutMs = null", "dict<string, any> opts = {}"}, "TransactionHandle", "Starts a transaction with an optional deadline and explicit isolation: default/readCommitted/repeatableRead/serializable."),
 			"commit":    Fn([]string{"TransactionHandle|Transaction tx"}, "void", "Commits a transaction."),
 			"rollback":  Fn([]string{"TransactionHandle|Transaction tx"}, "void", "Rolls back a transaction."),
 			"configure": Fn([]string{"ConnectionHandle|Connection conn", "dict<string, any> options"}, "void", "Configures connection pool options."),
-			"stats":     Fn([]string{"ConnectionHandle|Connection conn"}, "dict<string, any>", "Returns connection statistics."),
+			"stats":     Fn([]string{"ConnectionHandle|Connection conn"}, "dict<string, int>", "Returns connection statistics."),
 			"optimize":  Fn([]string{"ConnectionHandle|Connection conn"}, "void", "Runs PRAGMA optimize on a sqlite connection."),
 			"close":     Fn([]string{"ConnectionHandle|Connection conn"}, "void", "Closes a database connection."),
 			"migrate":   Fn([]string{"ConnectionHandle|Connection conn", "list<dict<string, string>> migrations"}, "dict<string, list<string>>", "Applies each {id, sql} migration not yet recorded, in one transaction; returns applied and skipped ids."),
-			"stmtExec":  Fn([]string{"StatementHandle|Statement stmt", "...any args"}, "Result", "Executes a prepared statement."),
-			"stmtQuery": Fn([]string{"StatementHandle|Statement stmt", "...any args"}, "Rows", "Runs a prepared statement as a query."),
+			"stmtExec":  Fn([]string{"StatementHandle|Statement stmt", "...any args"}, "dict<string, int>", "Executes a prepared statement; returns {rowsAffected, lastInsertId}."),
+			"stmtQuery": Fn([]string{"StatementHandle|Statement stmt", "...any args"}, "list<dict<string, any>>", "Runs a prepared statement as a query and returns every row."),
 			"stmtClose": Fn([]string{"StatementHandle|Statement stmt"}, "void", "Releases a prepared statement."),
-			"txExec":    Fn([]string{"TransactionHandle|Transaction tx", "string sql", "...any args"}, "Result", "Executes a statement within a transaction."),
-			"txQuery":   Fn([]string{"TransactionHandle|Transaction tx", "string sql", "...any args"}, "Rows", "Runs a query within a transaction."),
+			"txExec":    Fn([]string{"TransactionHandle|Transaction tx", "string sql", "...any args"}, "dict<string, int>", "Executes a statement within a transaction; returns {rowsAffected, lastInsertId}."),
+			"txQuery":   Fn([]string{"TransactionHandle|Transaction tx", "string sql", "...any args"}, "list<dict<string, any>>", "Runs a query within a transaction and returns every row."),
 		}, Classes: map[string]string{
 			"Connection":  "Database connection. Open via db.connect(url), db.connect(driver, dsn) or db.Connection(...).",
 			"Transaction": "In-flight SQL transaction. Returned by Connection.begin(); call .commit() or .rollback().",
@@ -818,43 +840,43 @@ var stdlibCatalog = map[string]*lazyDoc[ModuleDoc]{
 		}, ClassMethods: map[string]map[string]FunctionDoc{
 			"Connection": {
 				"driver":           Fn([]string{}, "string", "Returns the normalized driver: sqlite, postgres or mysql, without credentials."),
-				"exec":             Fn([]string{"string sql", "...any args"}, "Result", "Executes a non-query statement."),
+				"exec":             Fn([]string{"string sql", "...any args"}, "dict<string, int>", "Executes a non-query statement; returns {rowsAffected, lastInsertId}."),
 				"query":            Fn([]string{"string sql", "...any args"}, "Rows", "Runs a query and returns a streaming Rows handle."),
-				"queryOne":         Fn([]string{"string sql", "...any args"}, "?dict<string, any>", "Runs a query and returns its first row (or null), releasing the connection immediately; with a leading class, maps the row onto that class.").Or("class target", "string sql", "...any args"),
+				"queryOne":         Fn([]string{"string sql", "...any args"}, "any", "Runs a query and returns its first row (or null), releasing the connection immediately; with a leading class, maps the row onto that class.").Or("class target", "string sql", "...any args"),
 				"begin":            Fn([]string{"int timeoutMs = null", "dict<string, any> opts = {}"}, "Transaction", "Starts a transaction with an optional deadline and explicit isolation: default/readCommitted/repeatableRead/serializable."),
-				"execWithTimeout":  Fn([]string{"int timeoutMs", "string sql", "...any args"}, "Result", "Executes with a deadline including pool wait."),
+				"execWithTimeout":  Fn([]string{"int timeoutMs", "string sql", "...any args"}, "dict<string, int>", "Executes with a deadline including pool wait."),
 				"queryWithTimeout": Fn([]string{"int timeoutMs", "string sql", "...any args"}, "Rows", "Queries with a deadline including pool wait and streaming rows."),
 				"prepare":          Fn([]string{"string sql"}, "Statement", "Prepares a reusable statement."),
 				"configure":        Fn([]string{"dict<string, any> options"}, "void", "Configures connection pool options (maxOpenConns, maxIdleConns, etc.)."),
-				"stats":            Fn([]string{}, "dict<string, any>", "Returns connection-pool statistics."),
+				"stats":            Fn([]string{}, "dict<string, int>", "Returns connection-pool statistics."),
 				"optimize":         Fn([]string{}, "void", "Runs PRAGMA optimize (sqlite maintenance)."),
 				"migrate":          Fn([]string{"list<dict<string, string>> migrations"}, "dict<string, list<string>>", "Applies each {id, sql} migration not yet recorded, in one transaction; returns applied and skipped ids."),
 				"close":            Fn([]string{}, "void", "Closes the connection and releases pool resources."),
 			},
 			"Transaction": {
-				"exec":     Fn([]string{"string sql", "...any args"}, "Result", "Executes within the transaction."),
+				"exec":     Fn([]string{"string sql", "...any args"}, "dict<string, int>", "Executes within the transaction; returns {rowsAffected, lastInsertId}."),
 				"query":    Fn([]string{"string sql", "...any args"}, "Rows", "Runs a query within the transaction."),
-				"queryOne": Fn([]string{"string sql", "...any args"}, "?dict<string, any>", "Runs a query within the transaction and returns its first row (or null); with a leading class, maps the row onto that class.").Or("class target", "string sql", "...any args"),
+				"queryOne": Fn([]string{"string sql", "...any args"}, "any", "Runs a query within the transaction and returns its first row (or null); with a leading class, maps the row onto that class.").Or("class target", "string sql", "...any args"),
 				"commit":   Fn([]string{}, "void", "Commits the transaction."),
 				"rollback": Fn([]string{}, "void", "Rolls back the transaction."),
 			},
 			"Statement": {
-				"exec":     Fn([]string{"...any args"}, "Result", "Executes the prepared statement."),
+				"exec":     Fn([]string{"...any args"}, "dict<string, int>", "Executes the prepared statement; returns {rowsAffected, lastInsertId}."),
 				"query":    Fn([]string{"...any args"}, "Rows", "Runs the prepared statement as a query."),
-				"queryOne": Fn([]string{"...any args"}, "?dict<string, any>", "Runs the prepared statement and returns its first row (or null); with a leading class, maps the row onto that class.").Or("class target", "...any args"),
+				"queryOne": Fn([]string{"...any args"}, "any", "Runs the prepared statement and returns its first row (or null); with a leading class, maps the row onto that class.").Or("class target", "...any args"),
 				"close":    Fn([]string{}, "void", "Releases the statement."),
 			},
 			"Rows": {
 				"next":    Fn([]string{}, "bool", "Advances to the next row. Returns false past end."),
-				"row":     Fn([]string{}, "?dict<string, any>", "Current row as a dict, or null when exhausted."),
+				"row":     Fn([]string{}, "any", "Current row as a dict (a target-class instance on an as() view), or null before the first next() and once exhausted."),
 				"columns": Fn([]string{}, "list<string>", "Column names in order."),
 				"close":   Fn([]string{}, "void", "Closes the result set early."),
-				"all":     Fn([]string{}, "list<dict<string, any>>", "Materialises every remaining row."),
+				"all":     Fn([]string{}, "list<any>", "Materialises every remaining row: dicts, or target-class instances on an as() view."),
 				"length":  Fn([]string{}, "int", "Total row count (consumes the rows)."),
 				"isEmpty": Fn([]string{}, "bool", "True if the result set has no rows."),
-				"get":     Fn([]string{"int index"}, "dict<string, any>", "Returns the row at index."),
-				"first":   Fn([]string{}, "?dict<string, any>", "First row or null."),
-				"toList":  Fn([]string{}, "list<dict<string, any>>", "Alias for all()."),
+				"get":     Fn([]string{"int index"}, "any", "Returns the row at index (a target-class instance on an as() view), or null past the end."),
+				"first":   Fn([]string{}, "any", "First row (a target-class instance on an as() view), or null when there is none."),
+				"toList":  Fn([]string{}, "list<any>", "Alias for all()."),
 				"as":      Fn([]string{"class target"}, "Rows", "Returns a view of the same cursor whose rows are mapped onto the target class."),
 				"mapTo":   Fn([]string{"class target"}, "list<any>", "Maps every remaining row onto the target class and returns the instances."),
 			},
@@ -868,14 +890,14 @@ var stdlibCatalog = map[string]*lazyDoc[ModuleDoc]{
 			"shutdown":           Fn([]string{"ServerHandle server", "int timeoutMs = 5000"}, "void", "Gracefully shuts down a server."),
 			"serverStats":        Fn([]string{"ServerHandle server"}, "dict<string, int>", "Pool stats: active, queued, rejected, maxConcurrent."),
 			"wait":               Fn([]string{"ServerHandle server"}, "void", "Blocks until the server handle stops serving (close or shutdown from anywhere)."),
-			"stream":             Fn([]string{"func handler"}, "Response", "Creates a streaming response whose handler writes the body."),
+			"stream":             Fn([]string{"func handler"}, "dict<string, func>", "Creates a streaming response descriptor {stream: handler}; return it from a server handler and the handler writes the body."),
 			"streamWrite":        Fn([]string{"StreamHandle stream", "string chunk"}, "void", "Writes a streaming response chunk; raises TimeoutError when the client makes no progress for the server writeTimeoutMs."),
 			"streamFlush":        Fn([]string{"StreamHandle stream"}, "void", "Flushes a streaming response; raises TimeoutError when the client makes no progress for the server writeTimeoutMs."),
 			"streamClose":        Fn([]string{"StreamHandle stream"}, "void", "Closes a stream."),
 			"get":                Fn([]string{"string url", "dict<string, any>|Headers headers = {}"}, "Response", "Performs an HTTP GET request with optional request headers."),
 			"post":               Fn([]string{"string url", "string|bytes|FileHandle|IOStream body", "dict<string, any>|Headers headers = {}"}, "Response", "Performs an HTTP POST request with optional request headers."),
 			"postJson":           Fn([]string{"string url", "any payload", "dict<string, any>|Headers headers = {}"}, "Response", "POSTs JSON with optional request headers."),
-			"request":            Fn([]string{"string url"}, "Builder", "One arg starts a fluent request builder; the method/url/body form performs a request.").Or("string method", "string url", "any body", "dict<string, string> headers = {}"),
+			"request":            Fn([]string{"string url"}, "Builder", "One arg starts a fluent request builder; the method/url/body form performs the request and returns a Response.").OrReturning("Response", "string method", "string url", "any body", "dict<string, string> headers = {}"),
 			"requestWithOptions": Fn([]string{"dict<string, any> options"}, "Response", "Performs a configured HTTP request. Options: method, url, body, headers, followRedirects (bool, default true), timeoutMs (default 30000), connectTimeoutMs, readTimeoutMs, maxResponseBytes (default 64 MiB; 0 = unlimited)."),
 			"requestStream":      Fn([]string{"dict<string, any> options"}, "StreamResponse", "Performs a request and returns a StreamResponse for incremental body reads. followRedirects (bool, default true) controls whether to follow redirects; connectTimeoutMs and readTimeoutMs bound connecting and each wait for data."),
 			"jsonResponse":       Fn([]string{"any payload", "int status = 200"}, "Response", "Creates a JSON response."),
@@ -886,8 +908,8 @@ var stdlibCatalog = map[string]*lazyDoc[ModuleDoc]{
 			"build":              Fn([]string{"string url"}, "Builder", "Starts a fluent request builder."),
 			"serverAddr":         Fn([]string{"ServerHandle server"}, "string", "Returns the bound address (host:port) of a running server."),
 			"serverCert":         Fn([]string{"ServerHandle server"}, "?string", "Returns the server's TLS certificate as PEM (so a client can trust it via tls.caCerts), or null for a plain-HTTP server."),
-			"fetchAll":           Fn([]string{"list<any> requests", "dict<string, any> options = {}"}, "list<Response>", "Performs multiple requests (dict specs or Builders) concurrently; options.limit caps concurrency."),
-			"getAll":             Fn([]string{"list<string> urls", "dict<string, any> options = {}"}, "list<Response>", "Performs parallel GETs for a list of urls; options.limit caps concurrency."),
+			"fetchAll":           Fn([]string{"list<any> requests", "dict<string, any> options = {}"}, "Task<list<Response>>", "Performs multiple requests (dict specs or Builders) concurrently; await the Task for the Responses in input order. options.limit caps concurrency."),
+			"getAll":             Fn([]string{"list<string> urls", "dict<string, any> options = {}"}, "Task<list<Response>>", "Performs parallel GETs for a list of urls; await the Task for the Responses in input order. options.limit caps concurrency."),
 			"fetchStream":        Fn([]string{"list<any> requests"}, "FetchStream", "Performs multiple requests (dict specs or Builders) concurrently and yields each Response as it completes."),
 			"parseJson":          Fn([]string{"Response response"}, "any", "Parses a response body as JSON."),
 		}, Classes: map[string]string{
@@ -912,7 +934,7 @@ var stdlibCatalog = map[string]*lazyDoc[ModuleDoc]{
 				"nextEvent":    Fn([]string{}, "?dict<string, string>", "Reads the next server-sent event as {event, data, id}, or null at end of stream. event defaults to \"message\"; data lines are joined with newlines."),
 				"nextAwsEvent": Fn([]string{}, "?dict<string, any>", "Reads the next AWS event-stream message as {headers, payload}, payload as bytes, verifying its checksums; null at end of stream."),
 				"status":       Fn([]string{}, "int", "The HTTP status code of the response."),
-				"headers":      Fn([]string{}, "dict<string, any>", "The response headers; repeated Set-Cookie headers are a list<string>."),
+				"headers":      Fn([]string{}, "dict<string, string|list<string>>", "The response headers; repeated Set-Cookie headers are a list<string>."),
 				"headerValues": Fn([]string{"string name"}, "list<string>", "Returns every value of the named header, in order."),
 				"done":         Fn([]string{}, "bool", "True once the stream has been fully read or closed."),
 				"close":        Fn([]string{}, "void", "Closes the underlying connection."),
@@ -969,10 +991,10 @@ var stdlibCatalog = map[string]*lazyDoc[ModuleDoc]{
 				"get":              Fn([]string{"string url", "dict<string, string> headers = {}"}, "Response", "Performs a GET via the client."),
 				"post":             Fn([]string{"string url", "string body", "dict<string, string> headers = {}"}, "Response", "Performs a POST via the client."),
 				"request":          Fn([]string{"dict<string, any> options"}, "Response", "Performs a request from an options dict: method, url, body, headers, followRedirects, timeoutMs, connectTimeoutMs, readTimeoutMs, maxResponseBytes, retries, retryBackoffMs, retryBackoffMaxMs, retryStatuses."),
-				"getAsync":         Fn([]string{"string url", "dict<string, string> headers = {}"}, "Task", "Starts a GET and returns a Task resolving to the Response."),
-				"postAsync":        Fn([]string{"string url", "string body", "dict<string, string> headers = {}"}, "Task", "Starts a POST and returns a Task resolving to the Response."),
-				"requestAsync":     Fn([]string{"dict<string, any> options"}, "Task", "Starts a request from an options dict, including followRedirects, timeoutMs, connectTimeoutMs and readTimeoutMs, and returns a Task resolving to the Response."),
-				"fetchAll":         Fn([]string{"list<any> requests", "dict<string, any> options = {}"}, "list<Response>", "Runs the requests concurrently through the client; results in input order."),
+				"getAsync":         Fn([]string{"string url", "dict<string, string> headers = {}"}, "Task<Response>", "Starts a GET and returns a Task resolving to the Response."),
+				"postAsync":        Fn([]string{"string url", "string body", "dict<string, string> headers = {}"}, "Task<Response>", "Starts a POST and returns a Task resolving to the Response."),
+				"requestAsync":     Fn([]string{"dict<string, any> options"}, "Task<Response>", "Starts a request from an options dict, including followRedirects, timeoutMs, connectTimeoutMs and readTimeoutMs, and returns a Task resolving to the Response."),
+				"fetchAll":         Fn([]string{"list<any> requests", "dict<string, any> options = {}"}, "Task<list<Response>>", "Runs the requests concurrently through the client; await the Task for the Responses in input order."),
 				"fetchStream":      Fn([]string{"list<any> requests"}, "FetchStream", "Runs the requests concurrently through the client, yielding results as they complete."),
 				"setTimeout":       Fn([]string{"int milliseconds"}, "void", "Sets the client's per-request timeout."),
 				"setBaseUrl":       Fn([]string{"string url"}, "void", "Sets the prefix for relative URLs."),
@@ -1022,7 +1044,7 @@ var stdlibCatalog = map[string]*lazyDoc[ModuleDoc]{
 			"tell":            Fn([]string{"FileHandle handle"}, "int", "Returns the current byte offset of a file handle."),
 			"truncate":        Fn([]string{"FileHandle handle", "int size"}, "void", "Resizes the open file to the given length."),
 			"atEnd":           Fn([]string{"FileHandle handle"}, "bool", "Reports whether a file handle is at end-of-file."),
-			"memory":          Fn([]string{"string initial = \"\""}, "IOStream", "Creates an in-memory stream."),
+			"memory":          Fn([]string{"string|bytes initial = \"\""}, "IOStream", "Creates an in-memory stream, optionally seeded with text or bytes."),
 			"stdin":           Fn([]string{}, "IOStream", "Returns stdin as a stream."),
 			"stdout":          Fn([]string{}, "IOStream", "Returns stdout as a stream."),
 			"stderr":          Fn([]string{}, "IOStream", "Returns stderr as a stream."),
@@ -1032,11 +1054,11 @@ var stdlibCatalog = map[string]*lazyDoc[ModuleDoc]{
 			"writeln":         Fn([]string{"FileHandle|IOStream stream", "string text"}, "int", "Writes a line to a stream."),
 			"flush":           Fn([]string{"FileHandle|IOStream stream"}, "void", "Flushes a stream."),
 			"close":           Fn([]string{"FileHandle|IOStream stream"}, "void", "Closes a stream."),
-			"captureStdout":   Fn([]string{}, "Stream", "Starts capturing stdout into a stream handle; read the captured text with io.toString and stop with io.close."),
-			"captureStderr":   Fn([]string{}, "Stream", "Starts capturing stderr into a stream handle; read the captured text with io.toString and stop with io.close."),
-			"redirectStdout":  Fn([]string{"FileHandle|IOStream stream"}, "void", "Redirects stdout."),
-			"redirectStderr":  Fn([]string{"FileHandle|IOStream stream"}, "void", "Redirects stderr."),
-			"redirectStdin":   Fn([]string{"FileHandle|IOStream stream"}, "void", "Redirects stdin."),
+			"captureStdout":   Fn([]string{}, "IOCapture", "Starts capturing stdout into a stream handle; read the captured text with io.toString and stop with io.close."),
+			"captureStderr":   Fn([]string{}, "IOCapture", "Starts capturing stderr into a stream handle; read the captured text with io.toString and stop with io.close."),
+			"redirectStdout":  Fn([]string{"FileHandle|IOStream stream"}, "func", "Redirects stdout until the returned restore function is called."),
+			"redirectStderr":  Fn([]string{"FileHandle|IOStream stream"}, "func", "Redirects stderr until the returned restore function is called."),
+			"redirectStdin":   Fn([]string{"FileHandle|IOStream stream"}, "func", "Redirects stdin until the returned restore function is called."),
 			"mkdir":           Fn([]string{"string path", "int mode"}, "void", "Creates a directory."),
 			"chmod":           Fn([]string{"string path", "int mode"}, "void", "Changes file permissions."),
 			"tempFile":        Fn([]string{"string pattern = \"\""}, "string", "Creates a temporary file."),
@@ -1063,9 +1085,9 @@ var stdlibCatalog = map[string]*lazyDoc[ModuleDoc]{
 			"tryLock":         Fn([]string{"FileHandle handle", "string mode = \"exclusive\""}, "bool", "Attempts an advisory lock without blocking; false when another handle holds a conflicting lock. mode is \"exclusive\" (default) or \"shared\"."),
 			"unlock":          Fn([]string{"FileHandle handle"}, "void", "Releases an advisory lock."),
 			"buffer":          Fn([]string{}, "IOBuffer", "Creates an in-memory buffer."),
-			"bufferToString":  Fn([]string{"Buffer buffer"}, "string", "Returns buffer contents as text."),
-			"bufferReset":     Fn([]string{"Buffer buffer"}, "void", "Clears buffer contents."),
-			"toString":        Fn([]string{"Stream stream"}, "string", "Returns memory-backed stream contents."),
+			"bufferToString":  Fn([]string{"IOBuffer buffer"}, "string", "Returns buffer contents as text."),
+			"bufferReset":     Fn([]string{"IOBuffer buffer"}, "void", "Clears buffer contents."),
+			"toString":        Fn([]string{"IOStream|IOCapture|IOBuffer stream"}, "string", "Returns the contents of a memory stream, capture or buffer."),
 			"stdoutWrite":     Fn([]string{"string text"}, "void", "Writes a string directly to stdout."),
 			"stderrWrite":     Fn([]string{"string text"}, "void", "Writes a string directly to stderr."),
 			"stderrPrintln":   Fn([]string{"any value"}, "void", "Writes a printable value to stderr with a newline."),
@@ -1147,8 +1169,8 @@ var stdlibCatalog = map[string]*lazyDoc[ModuleDoc]{
 			"min":        Fn([]string{"number|string left", "number|string right"}, "number|string", "Minimum value; numbers compare numerically, strings lexically.").Or("number|string first", "...number|string rest"),
 			"max":        Fn([]string{"number|string left", "number|string right"}, "number|string", "Maximum value; numbers compare numerically, strings lexically.").Or("number|string first", "...number|string rest"),
 			"clamp":      Fn([]string{"number|string value", "number|string min", "number|string max"}, "number|string", "Clamps a value between min and max."),
-			"lerp":       Fn([]string{"number a", "number b", "number t"}, "number", "Linear interpolation a+(b-a)*t. int/decimal inputs return an exact decimal; float returns float (1.10.0)."),
-			"remap":      Fn([]string{"number x", "number inLow", "number inHigh", "number outLow", "number outHigh"}, "number", "Linearly remaps x from [inLow,inHigh] onto [outLow,outHigh]. int/decimal inputs return an exact decimal; float returns float (1.10.0)."),
+			"lerp":       Fn([]string{"number a", "number b", "number t"}, "number", "Linear interpolation a+(b-a)*t. int/decimal inputs return an exact decimal; all-float inputs return float; mixing float with int/decimal throws (1.10.0)."),
+			"remap":      Fn([]string{"number x", "number inLow", "number inHigh", "number outLow", "number outHigh"}, "number", "Linearly remaps x from [inLow,inHigh] onto [outLow,outHigh]. int/decimal inputs return an exact decimal; all-float inputs return float; mixing float with int/decimal throws (1.10.0)."),
 			"floor":      Fn([]string{"number value"}, "int", "Largest integer <= value."),
 			"ceil":       Fn([]string{"number value"}, "int", "Smallest integer >= value."),
 			"round":      Fn([]string{"number value"}, "int", "Rounds to nearest integer."),
@@ -1232,7 +1254,7 @@ var stdlibCatalog = map[string]*lazyDoc[ModuleDoc]{
 	"net": module(func() ModuleDoc {
 		return ModuleDoc{Functions: map[string]FunctionDoc{
 			"joinHostPort":  Fn([]string{"string host", "int|string port"}, "string", "Joins host and port, bracketing IPv6 hosts; an int port must be 0-65535."),
-			"splitHostPort": Fn([]string{"string address"}, "dict<string, any>", "Splits host and port."),
+			"splitHostPort": Fn([]string{"string address"}, "dict<string, string>", "Splits host and port into {host, port}; port stays a string."),
 			"lookupHost":    Fn([]string{"string host"}, "list<string>", "Looks up host addresses."),
 			"listenTcp":     Fn([]string{"string address"}, "ListenerHandle", "Starts a TCP listener."),
 			"connectTcp":    Fn([]string{"string address", "dict<string, any> opts = {}"}, "SocketHandle", "Connects to a TCP server. opts: tls (true, or {verify, caCerts, caCertsOnly, clientCert, clientKey, serverName}) and timeoutMs (connect timeout)."),
@@ -1280,7 +1302,7 @@ var stdlibCatalog = map[string]*lazyDoc[ModuleDoc]{
 			"findAll":  Fn([]string{"string pattern", "string text"}, "list<string>", "Returns all matches."),
 			"match":    Fn([]string{"string pattern", "string text"}, "?dict<string, any>", "Returns the first match, or null when none, with text, span, groups, spans, named, and namedSpans fields; spans are [start, end] character offsets, end-exclusive (1.33.0)."),
 			"matchAll": Fn([]string{"string pattern", "string text"}, "list<dict<string, any>>", "Returns every non-overlapping match, each with span positions (1.33.0)."),
-			"replace":  Fn([]string{"string pattern", "string text", "string replacement"}, "string", "Replaces matches."),
+			"replace":  Fn([]string{"string pattern", "string replacement", "string text"}, "string", "Replaces every match; replacement uses $1, ${name} backrefs."),
 			"split":    Fn([]string{"string pattern", "string text"}, "list<string>", "Splits text by pattern."),
 			"compile":  Fn([]string{"string pattern"}, "Pattern", "Validates the pattern eagerly and returns a reusable Pattern object carrying the match surface."),
 			"set":      Fn([]string{"list<string> patterns"}, "RegexSet", "Compiles several patterns into one matcher that scans text once and reports which pattern matched (1.42.2). Invalid patterns raise ValueError."),
@@ -1331,11 +1353,11 @@ var stdlibCatalog = map[string]*lazyDoc[ModuleDoc]{
 	}),
 	"profiler": module(func() ModuleDoc {
 		return ModuleDoc{Functions: map[string]FunctionDoc{
-			"snapshot": Fn([]string{}, "dict<string, any>", "Captures wall clock, heap allocation, peak allocation, GC count, and CPU nanoseconds."),
-			"delta":    Fn([]string{"dict<string, any> snapshot"}, "dict<string, any>", "Returns elapsed_ms, cpu_ms, heap_alloc, allocs, and gc_count since the snapshot."),
-			"memory":   Fn([]string{}, "dict<string, any>", "Returns current heap_alloc, peak_alloc, heap_sys, stack_sys, total_alloc, and gc_count."),
-			"cpu":      Fn([]string{}, "dict<string, any>", "Returns user_ms and sys_ms CPU time for this process."),
-			"peak":     Fn([]string{}, "dict<string, any>", "Returns peak_alloc: highest heap bytes observed since the profiler was first used."),
+			"snapshot": Fn([]string{}, "dict<string, int>", "Captures wall clock, heap allocation, peak allocation, GC count, and CPU nanoseconds."),
+			"delta":    Fn([]string{"dict<string, any> snapshot"}, "dict<string, int|float>", "Returns elapsed_ms, cpu_ms, heap_alloc, allocs, and gc_count since the snapshot."),
+			"memory":   Fn([]string{}, "dict<string, int>", "Returns current heap_alloc, peak_alloc, heap_sys, stack_sys, total_alloc, and gc_count."),
+			"cpu":      Fn([]string{}, "dict<string, float>", "Returns user_ms and sys_ms CPU time for this process."),
+			"peak":     Fn([]string{}, "dict<string, int>", "Returns peak_alloc: highest heap bytes observed since the profiler was first used."),
 			"timer":    Fn([]string{}, "Timer", "Returns a Timer context manager; bracket a block with `with` and read elapsedMs()/elapsedNs() after (1.14.0)."),
 			"profile":  Fn([]string{}, "Profile", "Returns a Profile context manager capturing time, CPU, and memory; read accessors/report() after the block (1.14.0)."),
 		}, Classes: map[string]string{
@@ -1360,7 +1382,7 @@ var stdlibCatalog = map[string]*lazyDoc[ModuleDoc]{
 		return ModuleDoc{Functions: map[string]FunctionDoc{
 			"decorators":       Fn([]string{"any target"}, "list<dict<string, any>>", "Returns decorator metadata."),
 			"parameters":       Fn([]string{"any function"}, "list<dict<string, any>>", "Returns parameter metadata."),
-			"returnType":       Fn([]string{"any function"}, "Type", "Returns function return type."),
+			"returnType":       Fn([]string{"any function"}, "string", "Returns a function's declared return type as written."),
 			"functionName":     Fn([]string{"any function"}, "?string", "Returns the declared name of a function or method, or null for an anonymous function (1.51.0)."),
 			"returnClass":      Fn([]string{"any function"}, "dict<string, any>", "Returns {class, elementClass} for the declared return type, resolved in the function's module."),
 			"resolveClass":     Fn([]string{"any scope", "string typeName"}, "?Type", "Resolves a class name as written in the module that declares scope (function, method, class or instance), or null."),
@@ -1368,7 +1390,7 @@ var stdlibCatalog = map[string]*lazyDoc[ModuleDoc]{
 			"resolveEnum":      Fn([]string{"any scope", "string typeName"}, "?Type", "Resolves an enum name as written in the module that declares scope (function, method, class or instance), or null."),
 			"enumCases":        Fn([]string{"any enum"}, "list<dict<string, any>>", "Returns an enum's variants in declared order as {name, value, fields} dicts; value is null for an unbacked enum."),
 			"enumBacking":      Fn([]string{"any enum"}, "?string", "Returns an enum's backing type (int or string), or null for an unbacked enum."),
-			"parentClass":      Fn([]string{"any class"}, "any", "Returns the parent class value of a class or instance, resolved in the class's module, or null."),
+			"parentClass":      Fn([]string{"any class"}, "?Type", "Returns the parent class value of a class or instance, resolved in the class's module, or null."),
 			"doc":              Fn([]string{"any target"}, "string", "Returns the docblock of a function, method, class, interface, enum, or an instance's class or variant's enum."),
 			"docs":             Fn([]string{"any target"}, "dict<string, any>", "Returns structured documentation metadata for the same targets as doc."),
 			"typeOf":           Fn([]string{"any value"}, "Type", "Returns runtime type metadata."),
@@ -1381,11 +1403,11 @@ var stdlibCatalog = map[string]*lazyDoc[ModuleDoc]{
 			"className":        Fn([]string{"any value"}, "string", "Returns the class name of a value or class reference, or an interface's declared name."),
 			"isBuiltin":        Fn([]string{"Type class"}, "bool", "True for a class exported by a built-in module (http.Request, test.Test), false for a class declared in source."),
 			"classes":          Fn([]string{}, "list<Type>", "Returns every registered class."),
-			"function":         Fn([]string{"string name"}, "any", "Returns the named top-level function, callable, or null."),
+			"function":         Fn([]string{"string name"}, "?func", "Returns the named top-level function, callable, or null."),
 			"module":           Fn([]string{"string name"}, "Module", "Looks up a module by name."),
-			"constructors":     Fn([]string{"Type class"}, "list<dict<string, any>>", "Returns constructor metadata for a class or an instance's class."),
-			"method":           Fn([]string{"any target", "string name"}, "any", "Returns the method bound to an instance or enum variant, or unbound (receiver first) for a class or enum."),
-			"staticMethod":     Fn([]string{"Type class", "string name"}, "any", "Returns a static method of a class or an instance's class, searching ancestors, or null."),
+			"constructors":     Fn([]string{"Type class"}, "list<list<dict<string, any>>>", "Returns one parameter-metadata list per constructor overload of a class or an instance's class."),
+			"method":           Fn([]string{"any target", "string name"}, "?func", "Returns the method bound to an instance or enum variant, or unbound (receiver first) for a class or enum."),
+			"staticMethod":     Fn([]string{"Type class", "string name"}, "?func", "Returns a static method of a class or an instance's class, searching ancestors, or null."),
 			"staticMethods":    Fn([]string{"Type class"}, "list<string>", "Returns the own static method names of a class or an instance's class."),
 			"parent":           Fn([]string{"Type class"}, "?string", "Returns the parent class name of a class or instance, or null."),
 			"interfaces":       Fn([]string{"Type class"}, "list<string>", "Returns the names of the interfaces a class or an instance's class implements."),
@@ -1394,43 +1416,53 @@ var stdlibCatalog = map[string]*lazyDoc[ModuleDoc]{
 			"getField":         Fn([]string{"any instance", "string name"}, "any", "Reads an instance field by name."),
 			"setField":         Fn([]string{"any instance", "string name", "any value"}, "void", "Writes an instance field by name, bypassing @immutable and set-once locks."),
 			"hasDecorator":     Fn([]string{"any target", "string name"}, "bool", "Reports whether a target carries a decorator with exactly this name (case-sensitive)."),
-			"decorator":        Fn([]string{"any target", "string name"}, "dict<string, any>", "Returns metadata for the first decorator with exactly this name (case-sensitive), or null."),
+			"decorator":        Fn([]string{"any target", "string name"}, "?dict<string, any>", "Returns metadata for the first decorator with exactly this name (case-sensitive), or null."),
 			"typeBindings":     Fn([]string{"any value"}, "dict<string, string>", "Returns reified generic type bindings for a value."),
 			"typeParameters":   Fn([]string{"any target"}, "list<string>", "Returns the declared type-parameter names of a class, interface or instance's class, in order."),
 		}}
 	}),
 	"sys": module(func() ModuleDoc {
 		return ModuleDoc{Functions: map[string]FunctionDoc{
-			"exit":             Fn([]string{"int code"}, "void", "Exits the process."),
-			"cwd":              Fn([]string{}, "string", "Returns the current working directory."),
-			"getenv":           Fn([]string{"string name"}, "?string", "Reads an environment variable, or null when it is unset."),
-			"setenv":           Fn([]string{"string name", "string value"}, "void", "Sets an environment variable."),
-			"unsetenv":         Fn([]string{"string name"}, "void", "Removes an environment variable; removing an unset variable is not an error."),
-			"onSignal":         Fn([]string{"string name", "func handler"}, "void", "Registers a handler for a named signal (SIGINT, SIGTERM, SIGHUP, SIGQUIT, SIGUSR1, SIGUSR2); the handler runs isolated and receives the signal name."),
-			"clearSignal":      Fn([]string{"string name"}, "void", "Restores default delivery for a named signal."),
-			"raise":            Fn([]string{"string name"}, "void", "Sends a named signal to the current process."),
-			"environ":          Fn([]string{}, "dict<string, string>", "Returns every environment variable as a dict."),
-			"bundleDir":        Fn([]string{}, "string", "Returns the extract directory of a built binary's embedded resources, or \"\" when not running from a bundle."),
-			"packageRoot":      Fn([]string{}, "string", "Returns the current package manifest directory, or an empty string."),
-			"appInfo":          Fn([]string{}, "dict<string, any>", "Returns the application identity: {name, version, runtime, packages}; a built binary reports its manifest and bundled packages."),
-			"args":             Fn([]string{}, "list<string>", "Returns command-line arguments."),
-			"run":              Fn([]string{"string command", "list<string> args = []"}, "dict<string, any>", "Runs a process.").Or("string command", "...string args"),
-			"shell":            Fn([]string{"string command"}, "dict<string, any>", "Runs a command through the shell and returns its result."),
-			"runWithOptions":   Fn([]string{"dict<string, any> options"}, "dict<string, any>", "Runs a command with options (command, args, cwd, env, timeoutMs)."),
-			"start":            Fn([]string{"string command", "list<string> args = []"}, "Process", "Starts a process for interaction.").Or("string command", "...string args"),
-			"startWithOptions": Fn([]string{"dict<string, any> options"}, "Process", "Starts a process with options."),
-			"sleep":            Fn([]string{"int milliseconds"}, "void", "Sleeps for a duration."),
-			"platform":         Fn([]string{}, "string", "Returns OS platform."),
-			"arch":             Fn([]string{}, "string", "Returns CPU architecture."),
-			"setGcPercent":     Fn([]string{"int percent"}, "int", "Sets how far the heap may grow past the live data before the next garbage collection, in percent (100 by default, as Go's GOGC), and returns the previous setting. Higher collects less often and uses more memory; a negative value turns collection off. Affects the whole process (1.38.0)."),
-			"cpuCount":         Fn([]string{}, "int", "Returns how many CPUs this process can run code on at once (honours container CPU limits). Size a pool of CPU-bound async tasks with it (1.38.0)."),
-			"hostname":         Fn([]string{}, "string", "Returns the machine hostname."),
-			"username":         Fn([]string{}, "string", "Returns the active OS username."),
-			"pid":              Fn([]string{}, "int", "Returns the current process id."),
-			"goroutineId":      Fn([]string{}, "int", "Returns the id of the current goroutine. Unique among live goroutines (reused after one exits); a stable key for goroutine-local / request-scoped state. Advanced (1.8.0)."),
-			"tmpdir":           Fn([]string{}, "string", "Returns the temporary directory."),
-			"homedir":          Fn([]string{}, "string", "Returns the home directory from HOME (USERPROFILE on Windows), falling back to the account's home directory."),
-			"osVersion":        Fn([]string{}, "string", "Returns the OS kernel/release string (Linux: uname release; throws on unsupported platforms)."),
+			"exit":               Fn([]string{"int code"}, "void", "Exits the process."),
+			"cwd":                Fn([]string{}, "string", "Returns the current working directory."),
+			"getenv":             Fn([]string{"string name"}, "?string", "Reads an environment variable, or null when it is unset."),
+			"setenv":             Fn([]string{"string name", "string value"}, "void", "Sets an environment variable."),
+			"unsetenv":           Fn([]string{"string name"}, "void", "Removes an environment variable; removing an unset variable is not an error."),
+			"onSignal":           Fn([]string{"string name", "func handler"}, "void", "Registers a handler for a named signal (SIGINT, SIGTERM, SIGHUP, SIGQUIT, SIGUSR1, SIGUSR2); the handler runs isolated and receives the signal name."),
+			"clearSignal":        Fn([]string{"string name"}, "void", "Restores default delivery for a named signal."),
+			"raise":              Fn([]string{"string name"}, "void", "Sends a named signal to the current process."),
+			"environ":            Fn([]string{}, "dict<string, string>", "Returns every environment variable as a dict."),
+			"bundleDir":          Fn([]string{}, "string", "Returns the extract directory of a built binary's embedded resources, or \"\" when not running from a bundle."),
+			"packageRoot":        Fn([]string{}, "string", "Returns the current package manifest directory, or an empty string."),
+			"appInfo":            Fn([]string{}, "dict<string, any>", "Returns the application identity: {name, version, runtime, packages}; a built binary reports its manifest and bundled packages."),
+			"args":               Fn([]string{}, "list<string>", "Returns command-line arguments."),
+			"run":                Fn([]string{"string command", "list<string> args = []"}, "dict<string, any>", "Runs a process.").Or("string command", "...string args"),
+			"shell":              Fn([]string{"string command"}, "dict<string, any>", "Runs a command through the shell and returns its result."),
+			"runWithOptions":     Fn([]string{"dict<string, any> options"}, "dict<string, any>", "Runs a command with options (command, args, cwd, env, timeoutMs)."),
+			"start":              Fn([]string{"string command", "list<string> args = []"}, "ProcessHandle", "Starts a process for interaction.").Or("string command", "...string args"),
+			"startWithOptions":   Fn([]string{"dict<string, any> options"}, "ProcessHandle", "Starts a process with options."),
+			"processWrite":       Fn([]string{"ProcessHandle proc", "string text"}, "int", "Writes text to the process's stdin; returns the bytes written."),
+			"processCloseStdin":  Fn([]string{"ProcessHandle proc"}, "void", "Closes the process's stdin; a repeat close does nothing."),
+			"processReadStdout":  Fn([]string{"ProcessHandle proc"}, "string", "Reads all remaining stdout."),
+			"processReadStderr":  Fn([]string{"ProcessHandle proc"}, "string", "Reads all remaining stderr."),
+			"processReadStdoutN": Fn([]string{"ProcessHandle proc", "int n"}, "string", "Reads up to n bytes of stdout."),
+			"processReadStderrN": Fn([]string{"ProcessHandle proc", "int n"}, "string", "Reads up to n bytes of stderr."),
+			"processWait":        Fn([]string{"ProcessHandle proc"}, "int", "Waits for exit and returns the exit code; -1 when a signal ended the process."),
+			"processKill":        Fn([]string{"ProcessHandle proc"}, "void", "Sends SIGKILL to the process."),
+			"processSignal":      Fn([]string{"ProcessHandle proc", "string signal"}, "void", "Sends KILL, TERM, INT or HUP; the SIG prefix is optional."),
+			"processPid":         Fn([]string{"ProcessHandle proc"}, "int", "Returns the OS process ID."),
+			"sleep":              Fn([]string{"int milliseconds"}, "void", "Sleeps for a duration."),
+			"platform":           Fn([]string{}, "string", "Returns OS platform."),
+			"arch":               Fn([]string{}, "string", "Returns CPU architecture."),
+			"setGcPercent":       Fn([]string{"int percent"}, "int", "Sets how far the heap may grow past the live data before the next garbage collection, in percent (100 by default, as Go's GOGC), and returns the previous setting. Higher collects less often and uses more memory; a negative value turns collection off. Affects the whole process (1.38.0)."),
+			"cpuCount":           Fn([]string{}, "int", "Returns how many CPUs this process can run code on at once (honours container CPU limits). Size a pool of CPU-bound async tasks with it (1.38.0)."),
+			"hostname":           Fn([]string{}, "string", "Returns the machine hostname."),
+			"username":           Fn([]string{}, "string", "Returns the active OS username."),
+			"pid":                Fn([]string{}, "int", "Returns the current process id."),
+			"goroutineId":        Fn([]string{}, "int", "Returns the id of the current goroutine. Unique among live goroutines (reused after one exits); a stable key for goroutine-local / request-scoped state. Advanced (1.8.0)."),
+			"tmpdir":             Fn([]string{}, "string", "Returns the temporary directory."),
+			"homedir":            Fn([]string{}, "string", "Returns the home directory from HOME (USERPROFILE on Windows), falling back to the account's home directory."),
+			"osVersion":          Fn([]string{}, "string", "Returns the OS kernel/release string (Linux: uname release; throws on unsupported platforms)."),
 		}}
 	}),
 	"test": module(func() ModuleDoc {
@@ -1451,9 +1483,9 @@ var stdlibCatalog = map[string]*lazyDoc[ModuleDoc]{
 			"route":           Fn([]string{"AppHandle app", "string method", "string path", "func handler"}, "void", "Adds a route."),
 			"get":             Fn([]string{"AppHandle app", "string path", "func handler"}, "void", "Adds a GET route."),
 			"post":            Fn([]string{"AppHandle app", "string path", "func handler"}, "void", "Adds a POST route."),
-			"handle":          Fn([]string{"AppHandle app", "Request request"}, "Response", "Handles a request."),
-			"withHeader":      Fn([]string{"Response response", "string name", "string value"}, "Response", "Returns a response with a header; Set-Cookie adds a cookie, replacing only an earlier cookie of the same name."),
-			"parseMultipart":  Fn([]string{"dict<string, any> request"}, "dict<string, any>", "Parses a multipart/form-data request body into {fields, files}."),
+			"handle":          Fn([]string{"AppHandle app", "dict<string, any> request"}, "dict<string, any>", "Dispatches a request dict through the app and returns the response dict."),
+			"withHeader":      Fn([]string{"dict<string, any> response", "string name", "string value"}, "dict<string, any>", "Returns a response with a header; Set-Cookie adds a cookie, replacing only an earlier cookie of the same name."),
+			"parseMultipart":  Fn([]string{"dict<string, any> request"}, "dict<string, dict<string, any>>", "Parses a multipart/form-data request body into {fields, files}."),
 			"serveFileMarker": Fn([]string{"dict<string, any> descriptor"}, "any", "Wraps a file descriptor in an unforgeable native marker the HTTP writer recognises for file serving."),
 			"serveFilePath":   Fn([]string{"any marker"}, "string", "Reads the file path from a serve-file marker, or an empty string for any other value."),
 		}}
@@ -1461,7 +1493,7 @@ var stdlibCatalog = map[string]*lazyDoc[ModuleDoc]{
 	"websocket": module(func() ModuleDoc {
 		return ModuleDoc{Functions: map[string]FunctionDoc{
 			"connect":   Fn([]string{"string url", "dict<string, any> headers = {}", "dict<string, any> opts = {}"}, "WebSocketHandle", "Connects to a WebSocket URL and returns an opaque connection handle. opts: maxMessageBytes (default 1 MiB; 0 = unlimited), idleTimeoutMs (0 = off), writeTimeoutMs (default 10000), pingIntervalMs (0 = off)."),
-			"upgrade":   Fn([]string{"func handler"}, "Response", "Upgrades an HTTP request to WebSocket."),
+			"upgrade":   Fn([]string{"func handler"}, "dict<string, func>", "Returns the upgrade descriptor {websocket: handler}; return it from a server handler to upgrade the request to WebSocket."),
 			"sendText":  Fn([]string{"WebSocketHandle conn", "string message"}, "void", "Sends a text frame."),
 			"readText":  Fn([]string{"WebSocketHandle conn"}, "string", "Reads a text frame."),
 			"sendBytes": Fn([]string{"WebSocketHandle conn", "bytes data"}, "void", "Sends a binary frame."),
@@ -1483,12 +1515,12 @@ var stdlibCatalog = map[string]*lazyDoc[ModuleDoc]{
 			"tarWrite":      Fn([]string{"list<dict<string, any>> entries"}, "bytes", "Writes a tar archive."),
 			"tarGzRead":     Fn([]string{"bytes data", "int maxBytes = 268435456"}, "list<dict<string, any>>", "Reads all gzipped tar entries, capping total decompressed bytes."),
 			"tarGzWrite":    Fn([]string{"list<dict<string, any>> entries"}, "bytes", "Writes a gzipped tar archive."),
-			"open":          Fn([]string{"string path", "string format"}, "any", "Opens a streaming archive handle."),
+			"open":          Fn([]string{"string path", "string format"}, "ArchiveReader", "Opens a streaming archive handle; format is zip, tar or tar.gz."),
 			"next":          Fn([]string{"any reader"}, "?dict<string, any>", "Returns the next streaming entry metadata."),
 			"readBytes":     Fn([]string{"any entry", "int count"}, "bytes", "Reads bytes from the current entry."),
 			"closeEntry":    Fn([]string{"any entry"}, "void", "Closes an entry."),
 			"closeReader":   Fn([]string{"any reader"}, "void", "Closes an archive reader."),
-			"create":        Fn([]string{"string path", "string format"}, "any", "Creates a streaming archive handle."),
+			"create":        Fn([]string{"string path", "string format"}, "ArchiveWriter", "Creates a streaming archive handle; format is zip, tar or tar.gz."),
 			"addFile":       Fn([]string{"any writer", "string name", "any source"}, "void", "Adds file bytes or a file path."),
 			"addDir":        Fn([]string{"any writer", "string name"}, "void", "Adds a directory entry."),
 			"closeWriter":   Fn([]string{"any writer"}, "void", "Finalizes an archive."),
@@ -1559,7 +1591,7 @@ var stdlibCatalog = map[string]*lazyDoc[ModuleDoc]{
 			"generateEcKey":           Fn([]string{"string curve = \"P-256\""}, "string", "Generates an ECDSA private key as PKCS#8 PEM."),
 			"generateEd25519Key":      Fn([]string{}, "string", "Generates an Ed25519 private key as PKCS#8 PEM."),
 			"publicKey":               Fn([]string{"string privatePem"}, "string", "Extracts the public key from any supported private key PEM."),
-			"generateSelfSignedCert":  Fn([]string{"dict<string, any> options"}, "dict<string, any>", "Generates a self-signed X.509 certificate and returns {cert, key} PEMs."),
+			"generateSelfSignedCert":  Fn([]string{"dict<string, any> options"}, "dict<string, string>", "Generates a self-signed X.509 certificate and returns {cert, key} PEMs."),
 			"generateCsr":             Fn([]string{"dict<string, any> options"}, "string", "Generates a PKCS#10 CSR PEM."),
 			"parseCert":               Fn([]string{"string pem"}, "dict<string, any>", "Parses an X.509 certificate PEM, including its publicKey (PEM) and raw extensions (oid/critical/value)."),
 			"signCertificate":         Fn([]string{"dict<string, any> options"}, "string", "Signs a CSR with a CA key + cert and returns the issued certificate PEM. Options: csr, caCert, caKey (all PEM strings), validDays (default 365), isCA (default false), dnsNames, ipAddresses, serialBits (default 128)."),
@@ -1567,24 +1599,24 @@ var stdlibCatalog = map[string]*lazyDoc[ModuleDoc]{
 			"asn1Decode":              Fn([]string{"bytes der"}, "any", "Decodes a DER-encoded ASN.1 value into a nested structure (sequences to lists, integers, octet-strings to bytes, OIDs, booleans, context-tagged dicts)."),
 			"parseAndroidAttestation": Fn([]string{"string pem"}, "dict<string, any>", "Parses the Android Key Attestation extension into attestationVersion, security levels, attestationChallenge, uniqueId, and keyOrigin."),
 			"pkcs12Decode":            Fn([]string{"bytes pfx", "string password = \"\""}, "dict<string, any>", "Decodes a PKCS#12 / PFX archive and returns {key, cert, caCerts}; key is a PKCS#8 PEM, cert is a CERTIFICATE PEM (or null), caCerts is a list of CERTIFICATE PEM strings."),
-			"jweEncrypt":              Fn([]string{"any payload", "any key", "dict<string, any> opts = {}"}, "string", "Encrypts a payload as a JWE compact-serialised token. opts.alg picks the key-wrap algorithm (dir, RSA-OAEP-256); opts.enc picks the content cipher (A256GCM only). dir requires a 32-byte CEK; RSA-OAEP-256 requires an RSA public key PEM."),
+			"jweEncrypt":              Fn([]string{"string|bytes payload", "any key", "dict<string, any> opts = {}"}, "string", "Encrypts a payload as a JWE compact-serialised token. opts.alg picks the key-wrap algorithm (dir, RSA-OAEP-256); opts.enc picks the content cipher (A256GCM only). dir requires a 32-byte CEK; RSA-OAEP-256 requires an RSA public key PEM."),
 			"jweDecrypt":              Fn([]string{"string token", "any key"}, "bytes", "Decrypts a JWE compact token using the supplied key (32-byte CEK for dir, RSA private key PEM for RSA-OAEP-256) and returns the plaintext bytes."),
 			"jwtSignRS256":            Fn([]string{"any payload", "string privatePem"}, "string", "Deprecated: use crypt.jwtSign(payload, privatePem, {alg: \"RS256\"})."),
 			"jwtVerifyRS256":          Fn([]string{"string token", "string publicPem"}, "?dict<string, any>", "Deprecated: use crypt.jwtVerify(token, publicPem, {allowedAlgs: [\"RS256\"]})."),
 			"jwtSignES256":            Fn([]string{"any payload", "string privatePem"}, "string", "Deprecated: use crypt.jwtSign(payload, privatePem, {alg: \"ES256\"})."),
 			"jwtVerifyES256":          Fn([]string{"string token", "string publicPem"}, "?dict<string, any>", "Deprecated: use crypt.jwtVerify(token, publicPem, {allowedAlgs: [\"ES256\"]})."),
-			"aesEncrypt":              Fn([]string{"bytes key", "any plaintext", "bytes associatedData = null"}, "dict<string, any>", "AES-256-GCM encrypt; returns {nonce, ciphertext}."),
-			"aesDecrypt":              Fn([]string{"bytes key", "bytes nonce", "bytes ciphertext", "bytes associatedData = null"}, "bytes", "AES-256-GCM decrypt; throws on authentication failure."),
-			"chacha20Encrypt":         Fn([]string{"bytes key", "any plaintext", "bytes associatedData = null"}, "dict<string, any>", "XChaCha20-Poly1305 encrypt; returns {nonce, ciphertext}."),
-			"chacha20Decrypt":         Fn([]string{"bytes key", "bytes nonce", "bytes ciphertext", "bytes associatedData = null"}, "bytes", "XChaCha20-Poly1305 decrypt; throws on authentication failure."),
+			"aesEncrypt":              Fn([]string{"bytes key", "string|bytes plaintext", "?bytes associatedData = null"}, "dict<string, bytes>", "AES-256-GCM encrypt; returns {nonce, ciphertext}."),
+			"aesDecrypt":              Fn([]string{"bytes key", "bytes nonce", "bytes ciphertext", "?bytes associatedData = null"}, "bytes", "AES-256-GCM decrypt; throws on authentication failure."),
+			"chacha20Encrypt":         Fn([]string{"bytes key", "string|bytes plaintext", "?bytes associatedData = null"}, "dict<string, bytes>", "XChaCha20-Poly1305 encrypt; returns {nonce, ciphertext}."),
+			"chacha20Decrypt":         Fn([]string{"bytes key", "bytes nonce", "bytes ciphertext", "?bytes associatedData = null"}, "bytes", "XChaCha20-Poly1305 decrypt; throws on authentication failure."),
 		}}
 	}),
 	"process": module(func() ModuleDoc {
 		return ModuleDoc{Functions: map[string]FunctionDoc{
-			"run":              Fn([]string{"string cmd", "list<string> args = []", "dict<string, any> opts = {}"}, "Result", "Runs a command to completion and returns a Result; opts takes cwd, env and timeoutMs."),
+			"run":              Fn([]string{"string cmd", "list<string> args = []", "dict<string, any> opts = {}"}, "Result", "Runs a command to completion and returns a Result; opts takes cwd, env and timeoutMs.").Or("string cmd", "...string args"),
 			"runWithOptions":   Fn([]string{"dict<string, any> options"}, "Result", "Runs a command with options (command, args, cwd, env, timeoutMs)."),
 			"shell":            Fn([]string{"string command"}, "Result", "Runs a command through the shell and returns a Result."),
-			"start":            Fn([]string{"string cmd", "list<string> args = []"}, "Process", "Starts a process for interaction."),
+			"start":            Fn([]string{"string cmd", "list<string> args = []"}, "Process", "Starts a process for interaction.").Or("string cmd", "...string args"),
 			"startWithOptions": Fn([]string{"dict<string, any> options"}, "Process", "Starts a process with options."),
 			"pid":              Fn([]string{}, "int", "Returns the current process id."),
 			"ppid":             Fn([]string{}, "int", "Returns the parent process id."),
@@ -1594,7 +1626,7 @@ var stdlibCatalog = map[string]*lazyDoc[ModuleDoc]{
 			"egid":             Fn([]string{}, "int", "Returns the current effective group id (unix; throws on unsupported platforms)."),
 			"groups":           Fn([]string{}, "list<int>", "Returns the supplementary group ids (unix; throws on unsupported platforms)."),
 			"list":             Fn([]string{}, "list<dict<string, any>>", "Returns running processes as dicts with pid, ppid, name, cmdline, state (Linux; throws on unsupported platforms)."),
-			"info":             Fn([]string{"int pid"}, "dict<string, any>", "Returns one process as a dict, or null if absent (Linux; throws on unsupported platforms)."),
+			"info":             Fn([]string{"int pid"}, "?dict<string, any>", "Returns one process as a dict, or null if absent (Linux; throws on unsupported platforms)."),
 			"exists":           Fn([]string{"int pid"}, "bool", "Reports whether a process with the given pid is running."),
 			"setuid":           Fn([]string{"int uid"}, "void", "Sets the real user id (unix, root-only). Privileged: requires the --allow-process-control launch flag, else throws PermissionError."),
 			"setgid":           Fn([]string{"int gid"}, "void", "Sets the real group id (unix, root-only). Privileged: requires the --allow-process-control launch flag, else throws PermissionError."),
@@ -1613,7 +1645,7 @@ var stdlibCatalog = map[string]*lazyDoc[ModuleDoc]{
 			},
 			"Process": {
 				"write":       Fn([]string{"string text"}, "int", "Writes text to the process's stdin."),
-				"closeStdin":  Fn([]string{}, "void", "Closes the process's stdin."),
+				"closeStdin":  Fn([]string{}, "void", "Closes the process's stdin; a repeat close does nothing."),
 				"readStdout":  Fn([]string{}, "string", "Reads all remaining stdout."),
 				"readStderr":  Fn([]string{}, "string", "Reads all remaining stderr."),
 				"readStdoutN": Fn([]string{"int n"}, "string", "Reads up to n bytes from stdout."),
@@ -1629,7 +1661,7 @@ var stdlibCatalog = map[string]*lazyDoc[ModuleDoc]{
 		return ModuleDoc{Functions: map[string]FunctionDoc{
 			"now":      Fn([]string{}, "int", "Returns an opaque monotonic timestamp token to pass to elapsed()."),
 			"elapsed":  Fn([]string{"int start"}, "float", "Returns milliseconds elapsed since a profile.now() timestamp."),
-			"memStats": Fn([]string{}, "dict<string, any>", "Returns current memory statistics."),
+			"memStats": Fn([]string{}, "dict<string, int>", "Returns current memory statistics in bytes and counts (alloc, totalAlloc, sys, heapAlloc, heapSys, heapObjects, numGC, goroutines)."),
 			"gc":       Fn([]string{}, "void", "Forces a garbage-collection cycle."),
 		}}
 	}),
@@ -1643,14 +1675,14 @@ var stdlibCatalog = map[string]*lazyDoc[ModuleDoc]{
 	}),
 	"serde": module(func() ModuleDoc {
 		return ModuleDoc{Functions: map[string]FunctionDoc{
-			"parse":     Fn([]string{"string format", "string text"}, "any", "Parses text in the given format (json/yaml/toml/xml/csv)."),
-			"stringify": Fn([]string{"string format", "any value"}, "string", "Encodes a value in the given format."),
+			"parse":     Fn([]string{"string format", "string text"}, "any", "Parses text in the given format: json, yaml (or yml) or toml."),
+			"stringify": Fn([]string{"string format", "any value"}, "string", "Encodes a value in the given format: json, yaml (or yml) or toml."),
 		}}
 	}),
 	"smtp": module(func() ModuleDoc {
 		return ModuleDoc{Functions: map[string]FunctionDoc{
-			"message": Fn([]string{"dict<string, any> fields"}, "dict<string, any>", "Builds an email message from to/from/subject/body fields."),
-			"send":    Fn([]string{"dict<string, any> transport", "dict<string, any> message"}, "void", "Sends a message through an SMTP transport. Refuses an unencrypted connection to a non-loopback host unless transport.requireTLS is false."),
+			"message": Fn([]string{"dict<string, any> fields"}, "string", "Renders a message dict (from, to, cc, bcc, replyTo, subject, text, html, headers, attachments) as raw RFC 5322 text."),
+			"send":    Fn([]string{"dict<string, any> transport", "dict<string, any> message"}, "dict<string, any>", "Sends a message through an SMTP transport and returns {ok, recipients}. Refuses an unencrypted connection to a non-loopback host unless transport.requireTLS is false."),
 		}}
 	}),
 	"ext": module(func() ModuleDoc {
@@ -1715,8 +1747,8 @@ var stdlibCatalog = map[string]*lazyDoc[ModuleDoc]{
 			"formatHTTP":     Fn([]string{"int unix"}, "string", "Renders an HTTP-date (RFC 1123)."),
 			"partsInZone":    Fn([]string{"int unix", "string zone"}, "dict<string, any>", "Returns date/time parts in the given zone."),
 			"parseRFC3339":   Fn([]string{"string text"}, "int", "Parses an RFC3339 timestamp into Unix seconds."),
-			"weekdayName":    Fn([]string{"int unix"}, "string", "Returns the weekday name."),
-			"monthName":      Fn([]string{"int unix"}, "string", "Returns the month name."),
+			"weekdayName":    Fn([]string{"int weekday"}, "string", "Returns the English weekday name for 0 (Sunday) to 6 (Saturday); other values wrap modulo 7."),
+			"monthName":      Fn([]string{"int month"}, "string", "Returns the English month name for 1 to 12; other values throw."),
 		}, Classes: map[string]string{
 			"Instant":  "Immutable point-in-time value.",
 			"Duration": "Immutable duration value.",
@@ -1731,7 +1763,7 @@ var stdlibCatalog = map[string]*lazyDoc[ModuleDoc]{
 				"formatRFC3339": Fn([]string{}, "string", "Renders RFC3339."),
 				"formatHTTP":    Fn([]string{}, "string", "Renders an HTTP-date (RFC 1123)."),
 				"toUtc":         Fn([]string{}, "string", "Renders RFC3339 in UTC."),
-				"toLocal":       Fn([]string{"Zone zone"}, "string", "Renders RFC3339 in the given zone."),
+				"toLocal":       Fn([]string{"Zone|string zone"}, "string", "Renders RFC3339 in the given zone."),
 				"add":           Fn([]string{"Duration duration"}, "Instant", "Returns a new Instant offset by the duration."),
 				"sub":           Fn([]string{"Duration duration"}, "Instant", "Returns a new Instant offset back by the duration."),
 				"addSeconds":    Fn([]string{"int seconds"}, "Instant", "Returns a new Instant offset by whole seconds."),
@@ -1742,7 +1774,7 @@ var stdlibCatalog = map[string]*lazyDoc[ModuleDoc]{
 				"isBefore":      Fn([]string{"Instant other"}, "bool", "Reports whether this Instant is earlier."),
 				"isAfter":       Fn([]string{"Instant other"}, "bool", "Reports whether this Instant is later."),
 				"equals":        Fn([]string{"Instant other"}, "bool", "Reports whether two Instants are equal."),
-				"inZone":        Fn([]string{"Zone zone"}, "dict<string, any>", "Returns date/time parts in the zone."),
+				"inZone":        Fn([]string{"Zone|string zone"}, "dict<string, any>", "Returns date/time parts in the zone."),
 				"parts":         Fn([]string{}, "dict<string, any>", "Returns UTC date/time parts; a nanos entry is added when there is a fraction of a second."),
 				"year":          Fn([]string{}, "int", "UTC year."),
 				"month":         Fn([]string{}, "int", "UTC month (1-12)."),
@@ -1779,20 +1811,20 @@ var stdlibCatalog = map[string]*lazyDoc[ModuleDoc]{
 	"binary": module(func() ModuleDoc {
 		return ModuleDoc{Functions: map[string]FunctionDoc{
 			"pack":        Fn([]string{"string format", "...any values"}, "bytes", "Pack values into bytes using a Python struct-style format string."),
-			"unpack":      Fn([]string{"string format", "bytes data"}, "list<any>", "Decode bytes into a list of typed values."),
-			"unpackNamed": Fn([]string{"list<dict<string, string>> spec", "bytes data"}, "dict<string, any>", "Decode bytes into a dict; spec items are {name, type} pairs."),
+			"unpack":      Fn([]string{"string format", "bytes data"}, "list<int|float|bytes>", "Decode bytes into a list of typed values (integer codes give int, f/d give float, Ns gives bytes)."),
+			"unpackNamed": Fn([]string{"list<dict<string, string>> spec", "bytes data"}, "dict<string, int|float|bytes>", "Decode bytes into a dict; spec items are {name, type} pairs whose type is a format fragment."),
 			"size":        Fn([]string{"string format"}, "int", "Number of bytes the format consumes."),
 		}}
 	}),
 	"encoding": module(func() ModuleDoc {
 		return ModuleDoc{Functions: map[string]FunctionDoc{
-			"base64Encode":    Fn([]string{"any value"}, "string", "Standard Base64 encode (string or bytes input)."),
+			"base64Encode":    Fn([]string{"string|bytes value"}, "string", "Standard Base64 encode (string or bytes input)."),
 			"base64Decode":    Fn([]string{"string text"}, "string", "Standard Base64 decode to a string. For binary, use bytes.fromBase64."),
-			"base32Encode":    Fn([]string{"any value"}, "string", "Base32 encode (RFC 4648, string or bytes input)."),
+			"base32Encode":    Fn([]string{"string|bytes value"}, "string", "Base32 encode (RFC 4648, string or bytes input)."),
 			"base32Decode":    Fn([]string{"string text"}, "bytes", "Base32 decode (padded or unpadded)."),
-			"base58Encode":    Fn([]string{"any value"}, "string", "Base58 encode (Bitcoin/IPFS alphabet)."),
+			"base58Encode":    Fn([]string{"string|bytes value"}, "string", "Base58 encode (Bitcoin/IPFS alphabet; string or bytes input)."),
 			"base58Decode":    Fn([]string{"string text"}, "bytes", "Base58 decode."),
-			"base64UrlEncode": Fn([]string{"any value"}, "string", "Unpadded URL-safe Base64 encode (RFC 4648 section 5; matches JWT/JOSE)."),
+			"base64UrlEncode": Fn([]string{"string|bytes value"}, "string", "Unpadded URL-safe Base64 encode of string or bytes input (RFC 4648 section 5; matches JWT/JOSE)."),
 			"base64UrlDecode": Fn([]string{"string text"}, "string", "URL-safe Base64 decode to a string; accepts padded or unpadded input. For binary, use bytes.fromBase64Url."),
 			"urlEncode":       Fn([]string{"string text"}, "string", "URL-encodes a string."),
 			"urlDecode":       Fn([]string{"string text"}, "string", "URL-decodes a string."),
@@ -1853,16 +1885,16 @@ var stdlibCatalog = map[string]*lazyDoc[ModuleDoc]{
 			"concat":      Fn([]string{"list<dataframe.DataFrame> frames"}, "dataframe.DataFrame", "Concatenates frames sharing the same columns (1.19.0)."),
 			"readCsv":     Fn([]string{"string path", "dict<string, any> opts = {}"}, "dataframe.DataFrame", "Reads a CSV file; column types inferred, opts.types overrides per column (1.19.0)."),
 			"writeCsv":    Fn([]string{"dataframe.DataFrame frame", "string path"}, "void", "Writes the frame as CSV with a header row; nulls become empty cells (1.19.0)."),
-			"fromQuery":   Fn([]string{"any conn", "string sql", "...any params"}, "dataframe.DataFrame", "Runs a query on a db connection and loads the rows as a frame (1.19.0)."),
-			"toTable":     Fn([]string{"dataframe.DataFrame frame", "any conn", "string table"}, "int", "Bulk-inserts the frame into a table (created if missing); returns the row count (1.19.0)."),
-		}}
+			"fromQuery":   Fn([]string{"ConnectionHandle|Connection conn", "string sql", "...any params"}, "dataframe.DataFrame", "Runs a query on a db connection and loads the rows as a frame (1.19.0)."),
+			"toTable":     Fn([]string{"dataframe.DataFrame frame", "ConnectionHandle|Connection conn", "string table"}, "int", "Bulk-inserts the frame into a table (created if missing); returns the row count (1.19.0)."),
+		}, Classes: map[string]string{"DataFrame": "Columnar table; nameable as dataframe.DataFrame.", "Series": "One named column; nameable as dataframe.Series.", "Expr": "Column expression for select/filter/withColumn; nameable as dataframe.Expr.", "GroupBy": "Grouped frame awaiting an aggregation; nameable as dataframe.GroupBy."}}
 	}),
 	"ndarray": module(func() ModuleDoc {
 		return ModuleDoc{Functions: map[string]FunctionDoc{
 			"array":    Fn([]string{"list values"}, "ndarray.NDArray", "Builds an N-dimensional array from a (possibly nested) numeric list; float literals give float64, all-int input gives int64 (1.19.0)."),
 			"zeros":    Fn([]string{"list<int> shape"}, "ndarray.NDArray", "A float64 array of the given shape filled with zeros (1.19.0)."),
 			"ones":     Fn([]string{"list<int> shape"}, "ndarray.NDArray", "A float64 array of the given shape filled with ones (1.19.0)."),
-			"full":     Fn([]string{"list<int> shape", "any value"}, "ndarray.NDArray", "An array of the given shape filled with value; dtype follows the fill value (1.19.0)."),
+			"full":     Fn([]string{"list<int> shape", "number value"}, "ndarray.NDArray", "An array of the given shape filled with value; dtype follows the fill value (1.19.0)."),
 			"eye":      Fn([]string{"int n"}, "ndarray.NDArray", "The n x n float64 identity matrix (1.19.0)."),
 			"arange":   Fn([]string{"int start", "int stop", "int step = 1"}, "ndarray.NDArray", "An int64 range [start, stop) with the given step (1.19.0)."),
 			"linspace": Fn([]string{"float start", "float stop", "int count"}, "ndarray.NDArray", "count evenly spaced float64 values from start to stop inclusive (1.19.0)."),
@@ -1871,7 +1903,7 @@ var stdlibCatalog = map[string]*lazyDoc[ModuleDoc]{
 			"solve":    Fn([]string{"ndarray.NDArray a", "ndarray.NDArray b"}, "ndarray.NDArray", "Solves a x = b by Gaussian elimination with partial pivoting; throws on a singular matrix (1.19.0)."),
 			"inv":      Fn([]string{"ndarray.NDArray a"}, "ndarray.NDArray", "The inverse of a square matrix; throws on a singular matrix (1.19.0)."),
 			"det":      Fn([]string{"ndarray.NDArray a"}, "float", "The determinant of a square matrix (1.19.0)."),
-		}}
+		}, Classes: map[string]string{"NDArray": "N-dimensional numeric array; nameable as ndarray.NDArray."}}
 	}),
 	"markdown": module(func() ModuleDoc {
 		return ModuleDoc{Functions: map[string]FunctionDoc{
@@ -1883,7 +1915,7 @@ var stdlibCatalog = map[string]*lazyDoc[ModuleDoc]{
 	"html": module(func() ModuleDoc {
 		return ModuleDoc{Functions: map[string]FunctionDoc{
 			"parse": Fn([]string{"string source"}, "html.Node", "Parses an HTML document and returns the root node, for DOM traversal and CSS-selector queries (select/selectFirst/text/attr/attrs/tag/html/children/parent)."),
-		}}
+		}, Classes: map[string]string{"Node": "Parsed HTML node; nameable as html.Node."}}
 	}),
 	"maps": module(func() ModuleDoc {
 		return ModuleDoc{Classes: map[string]string{
@@ -1919,7 +1951,7 @@ var stdlibCatalog = map[string]*lazyDoc[ModuleDoc]{
 			"tTestIndependent":             Fn([]string{"list<float> a", "list<float> b", "dict<string, any> opts = {}"}, "dict<string, float>", "Two-sample t-test (pooled; Welch with equalVar=false)."),
 			"tTestPaired":                  Fn([]string{"list<float> a", "list<float> b", "dict<string, any> opts = {}"}, "dict<string, float>", "Paired t-test."),
 			"chiSquareTest":                Fn([]string{"list<float> observed", "list<float> expected = []", "dict<string, any> opts = {}"}, "dict<string, float>", "Chi-squared goodness-of-fit test."),
-			"chiSquareIndependence":        Fn([]string{"list<list<float>> table"}, "dict<string, any>", "Chi-squared test of independence on a contingency table."),
+			"chiSquareIndependence":        Fn([]string{"list<list<float>> table"}, "dict<string, float|list<list<float>>>", "Chi-squared test of independence on a contingency table."),
 			"mannWhitneyU":                 Fn([]string{"list<float> a", "list<float> b", "dict<string, any> opts = {}"}, "dict<string, float>", "Mann-Whitney U test (normal approximation)."),
 			"ksTest":                       Fn([]string{"list<float> a", "list<float> b"}, "dict<string, float>", "Two-sample Kolmogorov-Smirnov test."),
 			"confidenceIntervalMean":       Fn([]string{"list<float> sample", "float level = 0.95"}, "dict<string, float>", "t-based confidence interval for a mean."),
@@ -1929,8 +1961,8 @@ var stdlibCatalog = map[string]*lazyDoc[ModuleDoc]{
 			"polyfit":                      Fn([]string{"list<float> x", "list<float> y", "int degree"}, "list<float>", "Least-squares polynomial fit; returns coefficients highest degree first."),
 			"polyval":                      Fn([]string{"list<float> coeffs", "float x"}, "float", "Evaluate a polynomial (coefficients highest degree first) at x."),
 			"skewness":                     Fn([]string{"list<float> xs"}, "float", "Population skewness."),
-			"variance":                     Fn([]string{"list<number> xs", "dict opts = {}"}, "float", "Sample variance (n-1); {population: true} for the population variance."),
-			"stdev":                        Fn([]string{"list<number> xs", "dict opts = {}"}, "float", "Sample standard deviation; {population: true} for the population form."),
+			"variance":                     Fn([]string{"list<number> xs", "dict<string, any> opts = {}"}, "float", "Sample variance (n-1); {population: true} for the population variance."),
+			"stdev":                        Fn([]string{"list<number> xs", "dict<string, any> opts = {}"}, "float", "Sample standard deviation; {population: true} for the population form."),
 			"geometricMean":                Fn([]string{"list<number> xs"}, "float", "Geometric mean of positive values."),
 			"harmonicMean":                 Fn([]string{"list<number> xs"}, "float", "Harmonic mean of positive values."),
 			"weightedMean":                 Fn([]string{"list<number> xs", "list<number> weights"}, "float", "Mean weighted by non-negative weights."),
@@ -1938,7 +1970,7 @@ var stdlibCatalog = map[string]*lazyDoc[ModuleDoc]{
 			"iqr":                          Fn([]string{"list<number> xs"}, "float", "Interquartile range Q3 - Q1 (R type-7)."),
 			"mad":                          Fn([]string{"list<number> xs"}, "float", "Median absolute deviation (unscaled)."),
 			"zscores":                      Fn([]string{"list<number> xs"}, "list<float>", "Standard scores using the sample standard deviation."),
-			"describe":                     Fn([]string{"list<number> xs"}, "dict<string, any>", "Summary: count, mean, stdev, min, q1, median, q3, max."),
+			"describe":                     Fn([]string{"list<number> xs"}, "dict<string, int|float>", "Summary: count, mean, stdev, min, q1, median, q3, max."),
 			"kurtosis":                     Fn([]string{"list<float> xs"}, "float", "Population excess kurtosis (normal is 0)."),
 			"covariance":                   Fn([]string{"list<float> xs", "list<float> ys"}, "float", "Sample covariance of two equal-length samples."),
 			"corrcoef":                     Fn([]string{"list<float> xs", "list<float> ys"}, "float", "Pearson correlation coefficient."),
@@ -2005,23 +2037,13 @@ var stdlibCatalog = map[string]*lazyDoc[ModuleDoc]{
 	"random": module(func() ModuleDoc {
 		return ModuleDoc{Functions: map[string]FunctionDoc{
 			"seed":     Fn([]string{"int seed"}, "void", "Seeds the deterministic PRNG (not for cryptography)."),
-			"next":     Fn([]string{}, "int", "Returns the next pseudo-random int.").Or("Random rng"),
-			"intRange": Fn([]string{"int min", "int max"}, "int", "Returns a pseudo-random int in [min, max].").Or("Random rng", "int min", "int max"),
-			"float":    Fn([]string{}, "float", "Returns a pseudo-random float in [0, 1).").Or("Random rng"),
-			"bool":     Fn([]string{}, "bool", "Returns a pseudo-random bool.").Or("Random rng"),
-			"choice":   Fn([]string{"list<any> items"}, "any", "Returns a random element.").Or("Random rng", "list<any> items"),
-			"shuffle":  Fn([]string{"list<any> items"}, "list<any>", "Returns a shuffled copy.").Or("Random rng", "list<any> items"),
-		}, Classes: map[string]string{"Generator": "Stateful PRNG handle."}, ClassMethods: map[string]map[string]FunctionDoc{
-			"Generator": {
-				"next":     Fn([]string{}, "int", "Next pseudo-random int."),
-				"intRange": Fn([]string{"int min", "int max"}, "int", "Pseudo-random int in [min, max]."),
-				"float":    Fn([]string{}, "float", "Pseudo-random float in [0, 1)."),
-				"bool":     Fn([]string{}, "bool", "Pseudo-random bool."),
-				"choice":   Fn([]string{"list<any> items"}, "any", "Random element."),
-				"shuffle":  Fn([]string{"list<any> items"}, "list<any>", "Shuffled copy."),
-				"seed":     Fn([]string{"int seed"}, "void", "Re-seeds this generator."),
-			},
-		}}
+			"next":     Fn([]string{}, "int", "Returns the next pseudo-random non-negative 63-bit int.").Or("random.Generator rng"),
+			"intRange": Fn([]string{"int min", "int max"}, "int", "Returns a pseudo-random int in [min, max); max must exceed min.").Or("random.Generator rng", "int min", "int max"),
+			"float":    Fn([]string{}, "float", "Returns a pseudo-random float in [0, 1).").Or("random.Generator rng"),
+			"bool":     Fn([]string{}, "bool", "Returns a pseudo-random bool.").Or("random.Generator rng"),
+			"choice":   Fn([]string{"list<any> items"}, "any", "Returns a random element.").Or("random.Generator rng", "list<any> items"),
+			"shuffle":  Fn([]string{"list<any> items"}, "list<any>", "Returns a shuffled copy.").Or("random.Generator rng", "list<any> items"),
+		}, Classes: map[string]string{"Generator": "Stateful PRNG handle."}}
 	}),
 	"deque": module(func() ModuleDoc {
 		return ModuleDoc{Classes: map[string]string{
@@ -2058,7 +2080,7 @@ var stdlibCatalog = map[string]*lazyDoc[ModuleDoc]{
 				"dropWhile": Fn([]string{"func fn"}, "Stream<any>", "Skips the leading run where fn is true, then yields the rest (lazy)."),
 				"distinct":  Fn([]string{}, "Stream<any>", "Yields only the first occurrence of each element (lazy)."),
 				"peek":      Fn([]string{"func fn"}, "Stream<any>", "Runs fn on each element as it passes, unchanged (lazy)."),
-				"sorted":    Fn([]string{"func compare = null"}, "Stream<any>", "Buffers and yields in sorted order; callback is a less-than predicate or three-way comparator."),
+				"sorted":    Fn([]string{"?callable compare = null"}, "Stream<any>", "Buffers and yields in sorted order; callback is a less-than predicate or three-way comparator."),
 				"sortedBy":  Fn([]string{"func keySelector", "bool descending = false"}, "Stream<any>", "Buffers and yields sorted by a key."),
 				"toList":    Fn([]string{}, "list<any>", "Collects the remaining elements into a list (terminal)."),
 				"toSet":     Fn([]string{}, "set<any>", "Collects the remaining elements into a set (terminal)."),
@@ -2072,8 +2094,8 @@ var stdlibCatalog = map[string]*lazyDoc[ModuleDoc]{
 				"all":       Fn([]string{"func fn"}, "bool", "True if every element matches fn (terminal)."),
 				"none":      Fn([]string{"func fn"}, "bool", "True if no element matches fn (terminal)."),
 				"sum":       Fn([]string{}, "any", "Sum of the elements, 0 if empty (terminal)."),
-				"min":       Fn([]string{"func compare = null"}, "any", "Smallest element, or null if empty (terminal)."),
-				"max":       Fn([]string{"func compare = null"}, "any", "Largest element, or null if empty (terminal)."),
+				"min":       Fn([]string{"?callable compare = null"}, "any", "Smallest element, or null if empty (terminal)."),
+				"max":       Fn([]string{"?callable compare = null"}, "any", "Largest element, or null if empty (terminal)."),
 				"join":      Fn([]string{"string separator"}, "string", "Joins the elements into a string (terminal)."),
 			},
 		}}
@@ -2081,26 +2103,26 @@ var stdlibCatalog = map[string]*lazyDoc[ModuleDoc]{
 	"hnsw": module(func() ModuleDoc {
 		return ModuleDoc{Functions: map[string]FunctionDoc{
 			"new":    Fn([]string{"string metric", "int m", "int efSearch"}, "HnswIndex", "Creates an in-memory HNSW index handle (metric cosine/dot/euclidean; m and efSearch tune the graph) (1.10.0)."),
-			"add":    Fn([]string{"HnswIndex handle", "string id", "list<any> vector"}, "void", "Adds or replaces a vector by id."),
-			"get":    Fn([]string{"HnswIndex handle", "string id"}, "?list<any>", "Returns the stored vector for id, or null."),
+			"add":    Fn([]string{"HnswIndex handle", "string id", "list<number>|bytes vector"}, "void", "Adds or replaces a vector (a number list or float32 blob) by id."),
+			"get":    Fn([]string{"HnswIndex handle", "string id"}, "?list<float>", "Returns the stored vector for id, or null."),
 			"delete": Fn([]string{"HnswIndex handle", "string id"}, "bool", "Removes id; true if it existed."),
 			"count":  Fn([]string{"HnswIndex handle"}, "int", "Number of indexed vectors."),
 			"clear":  Fn([]string{"HnswIndex handle"}, "void", "Removes all vectors."),
-			"search": Fn([]string{"HnswIndex handle", "list<any> query", "int k"}, "list<dict<string, any>>", "Approximate top-k as {id, score, vector}, ranked by descending similarity."),
-		}}
+			"search": Fn([]string{"HnswIndex handle", "list<number>|bytes query", "int k"}, "list<dict<string, string|float|list<float>>>", "Approximate top-k as {id, score, vector}, ranked by descending similarity."),
+		}, Classes: map[string]string{"HnswIndex": "Approximate nearest-neighbour index; nameable as hnsw.HnswIndex."}}
 	}),
 	"vecmath": module(func() ModuleDoc {
 		return ModuleDoc{Functions: map[string]FunctionDoc{
-			"score":          Fn([]string{"string metric", "list<any> a", "list<any> b"}, "float", "Similarity score (higher = closer) for metric cosine/dot/euclidean over two vectors (list or float32 blob) (1.9.0)."),
-			"topK":           Fn([]string{"list<any> vectors", "list<any> query", "int k", "string metric"}, "list<dict<string, any>>", "Top-k most similar vectors as {index, score}, ranked descending; vectors are lists or float32 blobs (1.9.0)."),
-			"normalize":      Fn([]string{"list<any> vector"}, "list<float>|list<list<float>>", "L2-normalized copy of a vector, or of each vector when given a list of vectors (1.24.0)."),
-			"semanticSearch": Fn([]string{"list<any> queries", "list<any> corpus", "int k", "string metric = \"cosine\""}, "list<list<dict<string, any>>>", "For each query vector, the top-k corpus matches as {index, score} (1.24.0)."),
+			"score":          Fn([]string{"string metric", "list<number>|bytes a", "list<number>|bytes b"}, "float", "Similarity score (higher = closer) for metric cosine/dot/euclidean over two vectors (list or float32 blob) (1.9.0)."),
+			"topK":           Fn([]string{"list<any> vectors", "list<number>|bytes query", "int k", "string metric"}, "list<dict<string, int|float>>", "Top-k most similar vectors as {index, score}, ranked descending; vectors are lists or float32 blobs (1.9.0)."),
+			"normalize":      Fn([]string{"list<any>|bytes vector"}, "list<float>|list<list<float>>", "L2-normalized copy of a vector, or of each vector when given a list of vectors (1.24.0)."),
+			"semanticSearch": Fn([]string{"list<any> queries", "list<any> corpus", "int k", "string metric = \"cosine\""}, "list<list<dict<string, int|float>>>", "For each query vector, the top-k corpus matches as {index, score} (1.24.0)."),
 		}}
 	}),
 	"transformers": module(func() ModuleDoc {
 		return ModuleDoc{Functions: map[string]FunctionDoc{
-			"tokenize": Fn([]string{"string tokenizerJson", "list<string> texts", "dict<string, any> opts = {}"}, "dict<string, any>", "WordPiece-tokenizes texts with a HuggingFace tokenizer.json; returns {input_ids, attention_mask, token_type_ids} as padded int lists. opts: maxLength, addSpecialTokens, padding (1.24.0)."),
-			"pool":     Fn([]string{"ndarray hidden", "ndarray attentionMask", "dict<string, any> opts = {}"}, "ndarray", "Pools a [batch, seq, dim] hidden state + [batch, seq] mask into [batch, dim] sentence embeddings. opts: pooling (mean/cls/max), normalize (default true) (1.24.0)."),
+			"tokenize": Fn([]string{"string tokenizerJson", "list<string> texts", "dict<string, any> opts = {}"}, "dict<string, list<list<int>>>", "WordPiece-tokenizes texts with a HuggingFace tokenizer.json; returns {input_ids, attention_mask, token_type_ids} as padded int lists. opts: maxLength, addSpecialTokens, padding (1.24.0)."),
+			"pool":     Fn([]string{"ndarray.NDArray hidden", "ndarray.NDArray attentionMask", "dict<string, any> opts = {}"}, "ndarray.NDArray", "Pools a [batch, seq, dim] hidden state + [batch, seq] mask into [batch, dim] sentence embeddings. opts: pooling (mean/cls/max), normalize (default true) (1.24.0)."),
 		}}
 	}),
 	"onnx": module(func() ModuleDoc {
@@ -2110,7 +2132,7 @@ var stdlibCatalog = map[string]*lazyDoc[ModuleDoc]{
 			"Session": "A loaded ONNX model for local inference (1.24.0).",
 		}, ClassMethods: map[string]map[string]FunctionDoc{
 			"Session": {
-				"run":         Fn([]string{"dict<string, any> inputs"}, "dict<string, any>", "Runs the model; inputs maps tensor name to an int64 ndarray, returns name to a float64 ndarray."),
+				"run":         Fn([]string{"dict<string, any> inputs"}, "dict<string, ndarray.NDArray>", "Runs the model; inputs maps tensor name to an int64 ndarray, returns name to a float64 ndarray."),
 				"inputNames":  Fn([]string{}, "list<string>", "The model's input tensor names."),
 				"outputNames": Fn([]string{}, "list<string>", "The model's output tensor names."),
 				"close":       Fn([]string{}, "void", "Releases the session and ONNX Runtime resources."),
@@ -2120,7 +2142,7 @@ var stdlibCatalog = map[string]*lazyDoc[ModuleDoc]{
 	"browser": module(func() ModuleDoc {
 		return ModuleDoc{Functions: map[string]FunctionDoc{
 			"launch":        Fn([]string{"dict<string, any> opts = {}"}, "Browser", "Launches a headless Chrome for automation (experimental; requires --allow-browser). opts: executable, headless, args, timeoutMs (1.25.0), viewport {width, height, deviceScaleFactor, mobile} (1.38.0)."),
-			"compareImages": Fn([]string{"any a", "any b", "dict<string, any> opts = {}"}, "dict<string, any>", "Compares two PNG/JPEG/WebP images (paths or bytes) pixel by pixel; returns {diffPixels, ratio, width, height, sameSize}. opts: threshold (0 to 1, default 0.1), diffPath (1.38.0)."),
+			"compareImages": Fn([]string{"string|bytes a", "string|bytes b", "dict<string, any> opts = {}"}, "dict<string, any>", "Compares two PNG/JPEG/WebP images (paths or bytes) pixel by pixel; returns {diffPixels, ratio, width, height, sameSize}. opts: threshold (0 to 1, default 0.1), diffPath (1.38.0)."),
 		}, Classes: map[string]string{
 			"Browser": "A launched headless browser (1.25.0).",
 			"Context": "An isolated browser context with its own cookies and storage (1.38.0).",
@@ -2151,7 +2173,7 @@ var stdlibCatalog = map[string]*lazyDoc[ModuleDoc]{
 				"addInitScript":     Fn([]string{"string script"}, "void", "Runs script before any page script on every later navigation (1.38.0)."),
 				"bringToFront":      Fn([]string{}, "void", "Activates the page's tab (1.38.0)."),
 				"evaluate":          Fn([]string{"string jsExpression"}, "any", "Runs JavaScript in the page and returns the JSON-serializable result."),
-				"waitFor":           Fn([]string{"string selector", "any timeoutOrOpts = 30000"}, "void", "Waits for a selector; opts: state (attached, detached, visible, hidden), timeoutMs. Raises TimeoutError."),
+				"waitFor":           Fn([]string{"string selector", "int|dict<string, any> timeoutOrOpts = 30000"}, "void", "Waits for a selector; opts: state (attached, detached, visible, hidden), timeoutMs. Raises TimeoutError."),
 				"waitForFunction":   Fn([]string{"string jsExpression", "dict<string, any> opts = {}"}, "any", "Waits until the expression is truthy and returns its value. opts: timeoutMs, pollMs (1.38.0)."),
 				"waitForRequest":    Fn([]string{"string urlPattern", "dict<string, any> opts = {}"}, "dict<string, any>", "Waits for a matching request (1.38.0)."),
 				"waitForResponse":   Fn([]string{"string urlPattern", "dict<string, any> opts = {}"}, "dict<string, any>", "Waits for a matching response to finish; includes status, headers and body (1.38.0)."),
@@ -2162,7 +2184,7 @@ var stdlibCatalog = map[string]*lazyDoc[ModuleDoc]{
 				"onDialog":          Fn([]string{"string action", "string promptText = \"\""}, "void", "Answers later dialogs: accept or dismiss (the default) (1.38.0)."),
 				"dialogs":           Fn([]string{}, "list<dict<string, any>>", "Dialogs the page opened: type, message, defaultPrompt, accepted (1.38.0)."),
 				"setDownloadPath":   Fn([]string{"string dir"}, "void", "Saves downloads into dir (1.38.0)."),
-				"waitForDownload":   Fn([]string{"dict<string, any> opts = {}"}, "dict<string, any>", "Waits for a download to finish: path, suggestedName, url (1.38.0)."),
+				"waitForDownload":   Fn([]string{"dict<string, any> opts = {}"}, "dict<string, string>", "Waits for a download to finish: path, suggestedName, url (1.38.0)."),
 				"click":             Fn([]string{"string selector", "dict<string, any> opts = {}"}, "void", "Clicks the element with real mouse events. opts: button, clickCount, position {x, y}."),
 				"dblclick":          Fn([]string{"string selector"}, "void", "Double-clicks the element (1.38.0)."),
 				"hover":             Fn([]string{"string selector"}, "void", "Moves the mouse over the element (1.38.0)."),
@@ -2172,7 +2194,7 @@ var stdlibCatalog = map[string]*lazyDoc[ModuleDoc]{
 				"type":              Fn([]string{"string selector", "string text"}, "void", "Focuses the element and types text."),
 				"fill":              Fn([]string{"string selector", "string value"}, "void", "Sets a form field's value and fires input/change."),
 				"select":            Fn([]string{"string selector", "string value"}, "void", "Selects a dropdown option by value."),
-				"setInputFiles":     Fn([]string{"string selector", "any paths"}, "void", "Sets a file input's files (a path or list of paths) (1.38.0)."),
+				"setInputFiles":     Fn([]string{"string selector", "string|list<string> paths"}, "void", "Sets a file input's files (a path or list of paths) (1.38.0)."),
 				"press":             Fn([]string{"string key"}, "void", "Presses a key or combination, e.g. \"Enter\", \"Shift+Tab\", \"Control+A\"."),
 				"keyDown":           Fn([]string{"string key"}, "void", "Presses and holds a key (1.38.0)."),
 				"keyUp":             Fn([]string{"string key"}, "void", "Releases a held key (1.38.0)."),
@@ -2190,7 +2212,7 @@ var stdlibCatalog = map[string]*lazyDoc[ModuleDoc]{
 				"count":             Fn([]string{"string selector"}, "int", "How many elements match (1.38.0)."),
 				"isVisible":         Fn([]string{"string selector"}, "bool", "Whether the element exists and is visible (1.38.0)."),
 				"isEnabled":         Fn([]string{"string selector"}, "bool", "Whether the element is not disabled (1.38.0)."),
-				"boundingBox":       Fn([]string{"string selector"}, "?dict<string, any>", "The element's viewport box {x, y, width, height}, or null (1.38.0)."),
+				"boundingBox":       Fn([]string{"string selector"}, "?dict<string, int|decimal>", "The element's viewport box {x, y, width, height}, or null (1.38.0)."),
 				"content":           Fn([]string{}, "string", "The page's full HTML."),
 				"title":             Fn([]string{}, "string", "The document title."),
 				"url":               Fn([]string{}, "string", "The current URL."),
@@ -2398,10 +2420,10 @@ var stdlibCatalog = map[string]*lazyDoc[ModuleDoc]{
 	}),
 	"store": module(func() ModuleDoc {
 		return ModuleDoc{Functions: map[string]FunctionDoc{
-			"_cacheNew":     Fn([]string{"int capacity"}, "any", "Internal shared backing for MemoryCacheStore."),
-			"_cacheGet":     Fn([]string{"any handle", "string key"}, "?string", "Internal cache payload lookup."),
-			"_cacheSet":     Fn([]string{"any handle", "string key", "string payload", "int expiresAt"}, "void", "Internal cache payload publication; expiresAt is a time.monotonic() deadline in milliseconds."),
-			"_cacheDelete":  Fn([]string{"any handle", "string key"}, "bool", "Internal cache payload deletion."),
+			"_cacheNew":     Fn([]string{"int capacity"}, "MemoryCache", "Internal shared backing for MemoryCacheStore."),
+			"_cacheGet":     Fn([]string{"MemoryCache handle", "string key"}, "?string", "Internal cache payload lookup."),
+			"_cacheSet":     Fn([]string{"MemoryCache handle", "string key", "string payload", "int expiresAt"}, "void", "Internal cache payload publication; expiresAt is a time.monotonic() deadline in milliseconds."),
+			"_cacheDelete":  Fn([]string{"MemoryCache handle", "string key"}, "bool", "Internal cache payload deletion."),
 			"new":           Fn([]string{}, "any", "Internal: returns a new thread-safe store handle for the store.* functions. Prefer the `store.Store` class wrapper (1.8.0)."),
 			"get":           Fn([]string{"Store h", "any key"}, "any", "Internal."),
 			"set":           Fn([]string{"Store h", "any key", "any value"}, "void", "Internal."),
@@ -2541,22 +2563,22 @@ var stdlibCatalog = map[string]*lazyDoc[ModuleDoc]{
 	}),
 	"secureRandom": module(func() ModuleDoc {
 		return ModuleDoc{Functions: map[string]FunctionDoc{
-			"openSession":      Fn([]string{"dict opts = {}"}, "SecureRandomSession", "Opens a provably-fair session with a fresh 32-byte seed. opts may set clientSeed (defaults to empty)."),
-			"fromSeed":         Fn([]string{"string seedHex", "string clientSeed = \"\""}, "SecureRandomSession", "Opens a session with a caller-supplied 64-char hex seed (useful for tests/replay)."),
-			"commitment":       Fn([]string{"SecureRandomSession s"}, "string", "Returns the SHA-256 commitment of the server seed (publish before drawing)."),
-			"reveal":           Fn([]string{"SecureRandomSession s"}, "string", "Reveals the server seed and closes the session against further draws."),
-			"auditLog":         Fn([]string{"SecureRandomSession s"}, "list<dict>", "Returns the per-draw audit records {nonce, method, args, output}."),
-			"auditLogJson":     Fn([]string{"SecureRandomSession s"}, "string", "Serialises the audit log (and serverSeed if revealed) to JSON."),
-			"bytes":            Fn([]string{"SecureRandomSession s", "int n"}, "bytes", "Draws n provably-fair pseudo-random bytes."),
-			"uintRange":        Fn([]string{"SecureRandomSession s", "int lo", "int hi"}, "int", "Returns an unbiased uniform int in [lo, hi)."),
-			"randomBytes":      Fn([]string{"int n"}, "bytes", "Returns n cryptographically random bytes; pass a session first to draw them provably fair.").Or("SecureRandomSession s", "int n"),
-			"randomInt":        Fn([]string{"int min", "int max"}, "int", "Returns a cryptographically random int in [min, max]; pass a session first to draw it provably fair.").Or("SecureRandomSession s", "int min", "int max"),
-			"randomInts":       Fn([]string{"SecureRandomSession s", "int count", "int min", "int max"}, "list<int>", "Draws count unbiased ints in [min, max] as one audited draw (one nonce and one log entry), for a round that needs many values."),
-			"float":            Fn([]string{"SecureRandomSession s"}, "float", "Returns a uniform float in [0, 1)."),
-			"bool":             Fn([]string{}, "bool", "Returns an OS-backed fair coin flip; pass a session for an audited draw.").Or("SecureRandomSession s"),
-			"choice":           Fn([]string{"list<any> items"}, "any", "Returns one element uniformly using OS randomness; pass a session for an audited draw.").Or("SecureRandomSession s", "list<any> items"),
-			"shuffle":          Fn([]string{"SecureRandomSession s", "list<any> items"}, "list<any>", "Returns a Fisher-Yates shuffled copy."),
-			"weightedChoice":   Fn([]string{"SecureRandomSession s", "list<any> items", "list<float> weights"}, "any", "Returns one element of items with probability proportional to weights."),
+			"openSession":      Fn([]string{"dict<string, any> opts = {}"}, "secureRandom.SecureRandomSession", "Opens a provably-fair session with a fresh 32-byte seed. opts may set clientSeed (defaults to empty)."),
+			"fromSeed":         Fn([]string{"string seedHex", "string clientSeed = \"\""}, "secureRandom.SecureRandomSession", "Opens a session with a caller-supplied 64-char hex seed (useful for tests/replay)."),
+			"commitment":       Fn([]string{"secureRandom.SecureRandomSession s"}, "string", "Returns the SHA-256 commitment of the server seed (publish before drawing)."),
+			"reveal":           Fn([]string{"secureRandom.SecureRandomSession s"}, "string", "Reveals the server seed and closes the session against further draws."),
+			"auditLog":         Fn([]string{"secureRandom.SecureRandomSession s"}, "list<dict<string, any>>", "Returns the per-draw audit records {nonce, method, args, output}."),
+			"auditLogJson":     Fn([]string{"secureRandom.SecureRandomSession s"}, "string", "Serialises the audit log as a JSON envelope with the commitment, clientSeed, draws and, once revealed, serverSeed."),
+			"bytes":            Fn([]string{"secureRandom.SecureRandomSession s", "int n"}, "bytes", "Draws n provably-fair pseudo-random bytes."),
+			"uintRange":        Fn([]string{"secureRandom.SecureRandomSession s", "int lo", "int hi"}, "int", "Returns an unbiased uniform int in [lo, hi)."),
+			"randomBytes":      Fn([]string{"int n"}, "bytes", "Returns n cryptographically random bytes; pass a session first to draw them provably fair.").Or("secureRandom.SecureRandomSession s", "int n"),
+			"randomInt":        Fn([]string{"int min", "int max"}, "int", "Returns a cryptographically random int in [min, max]; pass a session first to draw it provably fair.").Or("secureRandom.SecureRandomSession s", "int min", "int max"),
+			"randomInts":       Fn([]string{"secureRandom.SecureRandomSession s", "int count", "int min", "int max"}, "list<int>", "Draws count unbiased ints in [min, max] as one audited draw (one nonce and one log entry), for a round that needs many values."),
+			"float":            Fn([]string{"secureRandom.SecureRandomSession s"}, "float", "Returns a uniform float in [0, 1)."),
+			"bool":             Fn([]string{}, "bool", "Returns an OS-backed fair coin flip; pass a session for an audited draw.").Or("secureRandom.SecureRandomSession s"),
+			"choice":           Fn([]string{"list<any> items"}, "any", "Returns one element uniformly using OS randomness; pass a session for an audited draw.").Or("secureRandom.SecureRandomSession s", "list<any> items"),
+			"shuffle":          Fn([]string{"secureRandom.SecureRandomSession s", "list<any> items"}, "list<any>", "Returns a Fisher-Yates shuffled copy."),
+			"weightedChoice":   Fn([]string{"secureRandom.SecureRandomSession s", "list<any> items", "list<float> weights"}, "any", "Returns one element of items with probability proportional to weights."),
 			"verifyCommitment": Fn([]string{"string commit", "string seedHex"}, "bool", "True if sha256(seed) == commit (revealed seed matches the published commitment)."),
 			"replay":           Fn([]string{"string seedHex", "string clientSeed", "int nonce", "string method", "list<any> args"}, "any", "Reproduces a single draw outside the session; same inputs always yield the same output."),
 		}, Classes: map[string]string{
@@ -2657,18 +2679,17 @@ var stdlibCatalog = map[string]*lazyDoc[ModuleDoc]{
 				"toString":   Fn([]string{}, "string", "Memory-backed streams: returns the buffer contents."),
 			},
 			"Stream": {
-				"map":      Fn([]string{"callable transform"}, "Stream", "Lazy element transformation."),
-				"filter":   Fn([]string{"callable predicate"}, "Stream", "Lazy element filtering."),
+				"map":      Fn([]string{"callable fn"}, "Stream", "Lazy element transformation."),
+				"filter":   Fn([]string{"callable fn"}, "Stream", "Lazy element filtering."),
 				"take":     Fn([]string{"int n"}, "Stream", "Limits to the first n elements."),
-				"skip":     Fn([]string{"int n"}, "Stream", "Drops the first n elements."),
 				"toList":   Fn([]string{}, "list<any>", "Materialises every remaining element."),
 				"toSet":    Fn([]string{}, "set<any>", "Materialises every element into a set."),
 				"count":    Fn([]string{}, "int", "Counts the remaining elements."),
 				"first":    Fn([]string{}, "?any", "Returns the first element or null."),
-				"reduce":   Fn([]string{"any seed", "callable combiner"}, "any", "Folds the stream."),
-				"forEach":  Fn([]string{"callable action"}, "void", "Iterates each element."),
-				"anyMatch": Fn([]string{"callable predicate"}, "bool", "True if any element satisfies the predicate."),
-				"allMatch": Fn([]string{"callable predicate"}, "bool", "True if every element satisfies the predicate."),
+				"reduce":   Fn([]string{"any initial", "callable fn"}, "any", "Folds the stream."),
+				"forEach":  Fn([]string{"callable fn"}, "void", "Iterates each element."),
+				"anyMatch": Fn([]string{"callable fn"}, "bool", "True if any element satisfies fn."),
+				"allMatch": Fn([]string{"callable fn"}, "bool", "True if every element satisfies fn."),
 			},
 		}}
 	}),
@@ -2760,7 +2781,7 @@ var stdlibCatalog = map[string]*lazyDoc[ModuleDoc]{
 	}),
 	"proc": module(func() ModuleDoc {
 		return ModuleDoc{Functions: map[string]FunctionDoc{
-			"spawn": Fn([]string{"string command", "list<string> args = []", "dict<string, any> options = {}"}, "Process", "Spawn a child process and return a Process. Options: {pty: bool, cwd: string, env: dict<string, string>} (1.1.0 F4)."),
+			"spawn": Fn([]string{"string command", "list<string> args = []", "dict<string, any> opts = {}"}, "Process", "Spawn a child process and return a Process. Options: {pty: bool, cwd: string, env: dict<string, string>} (1.1.0 F4)."),
 		}, Classes: map[string]string{
 			"Process": "Running child process (1.1.0 F4). Fields: pid, handle, stdin (IOStream), stdout (IOStream), stderr (IOStream or null in pty mode). Methods: wait() returns the exit code, kill() sends SIGKILL, signal(name) sends a named signal.",
 		}, ClassMethods: map[string]map[string]FunctionDoc{
@@ -2902,16 +2923,16 @@ var stdlibCatalog = map[string]*lazyDoc[ModuleDoc]{
 			"ExecResult": "Result of SSHClient.exec(cmd) (1.2.0). Fields: stdout (string), stderr (string), exitCode (int).",
 		}, ClassMethods: map[string]map[string]FunctionDoc{
 			"SSHClient": {
-				"exec":          Fn([]string{"string cmd"}, "ExecResult", "Runs cmd remotely; returns stdout/stderr/exitCode."),
-				"spawn":         Fn([]string{"string cmd"}, "SSHSession", "Starts cmd with streaming stdin/stdout/stderr pipes."),
+				"exec":          Fn([]string{"string command"}, "ExecResult", "Runs command remotely; returns stdout/stderr/exitCode."),
+				"spawn":         Fn([]string{"string command"}, "SSHSession", "Starts command with streaming stdin/stdout/stderr pipes."),
 				"upload":        Fn([]string{"string localPath", "string remotePath"}, "int", "SFTP upload; returns bytes transferred."),
 				"download":      Fn([]string{"string remotePath", "string localPath"}, "int", "SFTP download; returns bytes transferred."),
 				"sftpList":      Fn([]string{"string remotePath"}, "list<dict<string, any>>", "Lists a remote directory."),
 				"sftpRemove":    Fn([]string{"string remotePath"}, "void", "Deletes a remote file."),
-				"sftpMkdir":     Fn([]string{"string remotePath"}, "void", "Creates a remote directory."),
+				"sftpMkdir":     Fn([]string{"string remotePath", "int mode = 0o755"}, "void", "Creates a remote directory with the given permission bits."),
 				"sftpOpen":      Fn([]string{"string remotePath", "string mode = \"r\""}, "IOStream", "Opens a remote file as an IOStream."),
-				"forwardLocal":  Fn([]string{"int localPort", "string remoteHost", "int remotePort"}, "SSHTunnel", "Local -> remote port forward."),
-				"forwardRemote": Fn([]string{"int remotePort", "string localHost", "int localPort"}, "SSHTunnel", "Remote -> local port forward."),
+				"forwardLocal":  Fn([]string{"int localPort", "string remoteTarget"}, "SSHTunnel", "Local -> remote port forward."),
+				"forwardRemote": Fn([]string{"int remotePort", "string localTarget"}, "SSHTunnel", "Remote -> local port forward."),
 				"close":         Fn([]string{}, "void", "Closes the SSH connection."),
 				"isClosed":      Fn([]string{}, "bool", "Reports whether the connection is closed."),
 			},
@@ -2951,13 +2972,13 @@ var stdlibCatalog = map[string]*lazyDoc[ModuleDoc]{
 	}),
 	"strbuilder": module(func() ModuleDoc {
 		return ModuleDoc{Functions: map[string]FunctionDoc{
-			"new":        Fn([]string{"string initial = \"\""}, "StringBuilder", "Creates a new builder handle, optionally pre-seeded."),
-			"append":     Fn([]string{"StringBuilder sb", "string s"}, "StringBuilder", "Appends a fragment; returns the same handle."),
-			"appendLine": Fn([]string{"StringBuilder sb", "string s"}, "StringBuilder", "Appends a fragment followed by a newline."),
-			"build":      Fn([]string{"StringBuilder sb"}, "string", "Materialises the accumulated content."),
-			"length":     Fn([]string{"StringBuilder sb"}, "int", "Current byte length."),
-			"clear":      Fn([]string{"StringBuilder sb"}, "StringBuilder", "Resets the buffer to empty."),
-			"dispose":    Fn([]string{"StringBuilder sb"}, "void", "Releases the handle. Safe to call multiple times."),
+			"new":        Fn([]string{"string initial = \"\""}, "strbuilder.StringBuilder", "Creates a new builder handle, optionally pre-seeded."),
+			"append":     Fn([]string{"strbuilder.StringBuilder sb", "string s"}, "strbuilder.StringBuilder", "Appends a fragment; returns the same handle."),
+			"appendLine": Fn([]string{"strbuilder.StringBuilder sb", "string s"}, "strbuilder.StringBuilder", "Appends a fragment followed by a newline."),
+			"build":      Fn([]string{"strbuilder.StringBuilder sb"}, "string", "Materialises the accumulated content."),
+			"length":     Fn([]string{"strbuilder.StringBuilder sb"}, "int", "Current byte length."),
+			"clear":      Fn([]string{"strbuilder.StringBuilder sb"}, "strbuilder.StringBuilder", "Resets the buffer to empty."),
+			"dispose":    Fn([]string{"strbuilder.StringBuilder sb"}, "void", "Releases the handle. Safe to call multiple times."),
 		}, Classes: map[string]string{
 			"StringBuilder": "Low-level builder handle for the strbuilder.* functions; strings.StringBuilder wraps it as an object. Amortised O(n) append; call dispose() to release the handle in long-running processes.",
 		}}
@@ -2992,7 +3013,7 @@ var stdlibCatalog = map[string]*lazyDoc[ModuleDoc]{
 			"randomInt":         Fn([]string{"int min", "int max"}, "int", "Cryptographically random int in [min, max]."),
 			"randomHex":         Fn([]string{"int n"}, "string", "Cryptographically random hex string (2N chars)."),
 			"randomBase64":      Fn([]string{"int n"}, "string", "Cryptographically random URL-safe Base64."),
-			"constantTimeEqual": Fn([]string{"any a", "any b"}, "bool", "Constant-time equality comparison; both args same type and length."),
+			"constantTimeEqual": Fn([]string{"string|bytes a", "string|bytes b"}, "bool", "Compares two strings or byte values in constant time; values of different lengths are unequal."),
 			"getEnv":            Fn([]string{"string name"}, "?string", "Reads an environment variable, or null if unset."),
 			"requireEnv":        Fn([]string{"string name"}, "string", "Reads an environment variable, raising if unset."),
 			"readFile":          Fn([]string{"string path"}, "string", "Reads a secret file's contents (e.g. a mounted secret)."),
@@ -3000,22 +3021,22 @@ var stdlibCatalog = map[string]*lazyDoc[ModuleDoc]{
 	}),
 	"template": module(func() ModuleDoc {
 		return ModuleDoc{Functions: map[string]FunctionDoc{
-			"renderString": Fn([]string{"string template", "dict<string, any> context"}, "string", "Renders an inline template string."),
+			"renderString": Fn([]string{"string template", "any data"}, "string", "Renders an inline template string against data."),
 			"load":         Fn([]string{"string path"}, "Template", "Loads a template from disk."),
 		}, Classes: map[string]string{
 			"Template": "Compiled template.",
 			"Engine":   "Template engine with reusable configuration.",
 		}, ClassMethods: map[string]map[string]FunctionDoc{
 			"Template": {
-				"render":       Fn([]string{"dict<string, any> context"}, "string", "Renders the template against a context dict."),
-				"renderToFile": Fn([]string{"string path", "dict<string, any> context"}, "void", "Renders and writes to a file."),
-				"name":         Fn([]string{}, "string", "Returns the template name."),
+				"render":   Fn([]string{"any data"}, "string", "Renders the template against data."),
+				"name":     Fn([]string{}, "string", "Returns the template name."),
+				"path":     Fn([]string{}, "?string", "Returns the file path a template was loaded from, or null for an inline template."),
+				"toString": Fn([]string{}, "string", "Returns the template source text."),
 			},
 			"Engine": {
-				"load":      Fn([]string{"string path"}, "Template", "Loads and compiles a template from disk."),
-				"parse":     Fn([]string{"string source"}, "Template", "Compiles an inline template string."),
-				"register":  Fn([]string{"string name", "callable helper"}, "void", "Registers a named helper available to all templates."),
-				"directory": Fn([]string{"string path"}, "Engine", "Sets the template root directory; returns the engine."),
+				"load":   Fn([]string{"string name"}, "Template", "Loads a template relative to the engine directory; the name may not escape it."),
+				"render": Fn([]string{"string name", "any data"}, "string", "Loads and renders a template relative to the engine directory."),
+				"dir":    Fn([]string{}, "string", "Returns the engine's template directory."),
 			},
 		}}
 	}),
@@ -3038,9 +3059,9 @@ var stdlibCatalog = map[string]*lazyDoc[ModuleDoc]{
 	}),
 	"toml": module(func() ModuleDoc {
 		return ModuleDoc{Functions: map[string]FunctionDoc{
-			"parse":            Fn([]string{"string text"}, "any", "Parses TOML into a dict/list value with keys in document order; throws on error."),
+			"parse":            Fn([]string{"string text"}, "dict<string, any>", "Parses a TOML document into a dict with keys in document order; throws on error."),
 			"parseAs":          Fn([]string{"string text", "class target"}, "any", "Parses TOML into an instance of the target class; a decimal field reads the quoted decimal text toml.stringify writes."),
-			"tryParse":         Fn([]string{"string text"}, "any", "Parses TOML or returns null on error."),
+			"tryParse":         Fn([]string{"string text"}, "dict<string, any>", "Parses TOML without throwing; returns {ok, value, error}."),
 			"stringify":        Fn([]string{"any value", "dict<string, any> opts = {}"}, "string", "Serialises a dict as TOML. Keys keep the dict's insertion order (TOML still places plain keys before tables); opts.sortKeys (bool) sorts them. A set is written as an array."),
 			"validate":         Fn([]string{"string text"}, "bool", "Reports whether text is valid TOML."),
 			"validateDetailed": Fn([]string{"string text"}, "dict<string, any>", "Detailed validation result."),
@@ -3066,9 +3087,9 @@ var stdlibCatalog = map[string]*lazyDoc[ModuleDoc]{
 				"withScheme":   Fn([]string{"string scheme"}, "URL", "Returns a new URL with the scheme replaced."),
 				"withHost":     Fn([]string{"string host"}, "URL", "Returns a new URL with the host replaced."),
 				"withPath":     Fn([]string{"string path"}, "URL", "Returns a new URL with the path replaced."),
-				"withQuery":    Fn([]string{"any query"}, "URL", "Returns a new URL with the query replaced (dict or raw string)."),
+				"withQuery":    Fn([]string{"dict<string, any>|string query"}, "URL", "Returns a new URL with the query replaced (dict or raw string)."),
 				"withFragment": Fn([]string{"string fragment"}, "URL", "Returns a new URL with the fragment replaced."),
-				"resolve":      Fn([]string{"any ref"}, "URL", "Resolves a reference URL against this base."),
+				"resolve":      Fn([]string{"URL|string ref"}, "URL", "Resolves a reference URL against this base."),
 				"normalize":    Fn([]string{}, "URL", "Cleans the path and re-encodes the query string."),
 			},
 		}}
@@ -3094,9 +3115,9 @@ var stdlibCatalog = map[string]*lazyDoc[ModuleDoc]{
 	}),
 	"xml": module(func() ModuleDoc {
 		return ModuleDoc{Functions: map[string]FunctionDoc{
-			"parse":            Fn([]string{"string text"}, "any", "Parses XML into a value; throws on error."),
+			"parse":            Fn([]string{"string text"}, "dict<string, any>", "Parses XML into a root element dict {name, attributes, children, text}; throws on error."),
 			"parseAs":          Fn([]string{"string text", "class target"}, "any", "Parses XML into an instance of the target class: child elements and attributes fill same-named fields."),
-			"tryParse":         Fn([]string{"string text"}, "any", "Parses XML or returns null on error."),
+			"tryParse":         Fn([]string{"string text"}, "dict<string, any>", "Parses XML without throwing; returns {ok, value, error}."),
 			"stringify":        Fn([]string{"any value"}, "string", "Serialises an element dict, or a class instance as one element per public field, as XML."),
 			"validate":         Fn([]string{"string text"}, "bool", "Reports whether text is valid XML."),
 			"validateDetailed": Fn([]string{"string text"}, "dict<string, any>", "Detailed validation result."),
@@ -3112,7 +3133,7 @@ var stdlibCatalog = map[string]*lazyDoc[ModuleDoc]{
 			"stream":           Fn([]string{"any source", "any handler"}, "int", "Parses text, bytes, or an open I/O source through a YamlStreamInterface handler object; returns the event count, including any error event."),
 			"parse":            Fn([]string{"string text"}, "any", "Parses YAML into a value; throws on error."),
 			"parseAs":          Fn([]string{"string text", "class target"}, "any", "Parses YAML into an instance of the target class; a decimal field reads the quoted decimal text yaml.stringify writes."),
-			"tryParse":         Fn([]string{"string text"}, "any", "Parses YAML or returns null on error."),
+			"tryParse":         Fn([]string{"string text"}, "dict<string, any>", "Parses YAML without throwing; returns {ok, value, error}."),
 			"stringify":        Fn([]string{"any value", "dict<string, any> opts = {}"}, "string", "Serialises a value as YAML. Mapping keys keep the dict's insertion order; opts.sortKeys (bool) sorts them. A set is written as a sequence."),
 			"validate":         Fn([]string{"string text"}, "bool", "Reports whether text is valid YAML."),
 			"validateDetailed": Fn([]string{"string text"}, "dict<string, any>", "Detailed validation result."),
@@ -3250,7 +3271,7 @@ var stdlibCatalog = map[string]*lazyDoc[ModuleDoc]{
 		return ModuleDoc{Functions: map[string]FunctionDoc{
 			"some":       Fn([]string{"T value"}, "Option<T>", "Wraps a present value."),
 			"none":       Fn([]string{}, "Option<T>", "An empty option."),
-			"ofNullable": Fn([]string{"T value"}, "Option<T>", "Wraps the value if non-null, else none."),
+			"ofNullable": Fn([]string{"?T value"}, "Option<T>", "Wraps the value if non-null, else none."),
 		}, Classes: map[string]string{
 			"Option": "Optional value: either some(value) or none(). Pattern-replaces explicit null checks.",
 		}, ClassMethods: map[string]map[string]FunctionDoc{
@@ -3474,9 +3495,9 @@ var stdlibCatalog = map[string]*lazyDoc[ModuleDoc]{
 	}),
 	"async.tasks": module(func() ModuleDoc {
 		return ModuleDoc{Functions: map[string]FunctionDoc{
-			"map":      Fn([]string{"list<any> items", "callable fn", "?dict<string, any> opts"}, "list<any>", "Runs fn over each item concurrently, results in input order; opts.concurrency caps parallelism (default unbounded); fail-fast."),
-			"forEach":  Fn([]string{"list<any> items", "callable fn", "?dict<string, any> opts"}, "void", "Like map, but for side effects; returns null."),
-			"retry":    Fn([]string{"callable fn", "?dict<string, any> opts"}, "any", "Calls fn with exponential-backoff retry (opts: attempts, delayMs, factor, maxDelayMs, jitter, retryIf)."),
+			"map":      Fn([]string{"list<any> items", "callable fn", "?dict<string, any> opts = null"}, "list<any>", "Runs fn over each item concurrently, results in input order; opts.concurrency caps parallelism (default unbounded); fail-fast."),
+			"forEach":  Fn([]string{"list<any> items", "callable fn", "?dict<string, any> opts = null"}, "void", "Like map, but for side effects; returns null."),
+			"retry":    Fn([]string{"callable fn", "?dict<string, any> opts = null"}, "any", "Calls fn with exponential-backoff retry (opts: attempts, delayMs, factor, maxDelayMs, jitter, retryIf)."),
 			"settle":   Fn([]string{"list<any> tasks"}, "list<any>", "Awaits every task without fail-fast; per task {ok, value} or {ok, error}."),
 			"any":      Fn([]string{"list<any> tasks"}, "any", "Returns the first task, in list order, that succeeds; throws if all fail."),
 			"parallel": Fn([]string{"any fns"}, "any", "Runs a list or dict of zero-arg callables concurrently; list gives ordered results, dict gives a same-keyed result dict."),
@@ -3807,7 +3828,7 @@ var stdlibCatalog = map[string]*lazyDoc[ModuleDoc]{
 				"consume":      Fn([]string{"callable handler"}, "void", "Consumes messages with a handler."),
 				"publish":      Fn([]string{"any payload"}, "void", "Publishes a payload."),
 				"receive":      Fn([]string{"int timeoutMs"}, "?dict<string, any>", "Receives the next message, or null on timeout."),
-				"request":      Fn([]string{"string method", "string params"}, "http.Response", "Sends a request and returns the response."),
+				"request":      Fn([]string{"string method", "string params", "int timeoutMs = 30000"}, "http.Response", "Sends a request and returns the response; timeoutMs bounds the wait."),
 			},
 		}}
 	}),
@@ -3923,7 +3944,7 @@ var stdlibCatalog = map[string]*lazyDoc[ModuleDoc]{
 			"userHasPermission": Fn([]string{"dict<string, any> user", "string permission"}, "bool", "Returns true when a user dictionary contains a permission or permissions list entry."),
 			"userHasRole":       Fn([]string{"dict<string, any> user", "string role"}, "bool", "Returns true when a user dictionary contains a role or roles list entry."),
 			"verifyCsrf":        Fn([]string{"dict<string, any> request", "string secret", "string cookieName = \"geb_csrf\"", "string binding = \"\""}, "bool", "Verifies an unexpired CSRF cookie against a submitted header or form token and the binding it was issued for."),
-			"withCsrf":          Fn([]string{"dict<string, any> response", "string secret", "dict<string, any> options", "int ttl = 7200", "string binding = \"\""}, "dict<string, any>", "Writes a CSRF token cookie to a response; the cookie's Max-Age defaults to ttl."),
+			"withCsrf":          Fn([]string{"dict<string, any> response", "string secret", "dict<string, any> options", "int ttl = 7200", "string binding = \"\"", "string token = \"\""}, "dict<string, any>", "Writes a CSRF token cookie to a response; the cookie's Max-Age defaults to ttl. A token from csrfToken is stored as given."),
 		}, Classes: map[string]string{
 			"AuthGuard": "Callable middleware enforcing authentication, role, or permission.",
 		}}
@@ -3987,7 +4008,7 @@ var stdlibCatalog = map[string]*lazyDoc[ModuleDoc]{
 			"redirectWithFlash": Fn([]string{"any sessionStore", "dict<string, any> request", "string location", "string category", "string message", "dict<string, any> options"}, "dict<string, any>", "Creates a redirect response with a flash message saved to the session store."),
 			"validate":          Fn([]string{"dict<string, any> request", "dict<string, any> rules"}, "dict<string, any>", "Validates request form data and returns a result with valid, errors, and data keys."),
 			"verifyCsrf":        Fn([]string{"dict<string, any> request", "string secret", "string cookieName = \"geb_csrf\"", "string binding = \"\""}, "bool", "Returns true when a request passes web.auth CSRF verification."),
-			"withCsrf":          Fn([]string{"dict<string, any> response", "string secret", "dict<string, any> options", "int ttl = 7200", "string binding = \"\""}, "dict<string, any>", "Adds a CSRF cookie to a response using web.auth."),
+			"withCsrf":          Fn([]string{"dict<string, any> response", "string secret", "dict<string, any> options", "int ttl = 7200", "string binding = \"\"", "string token = \"\""}, "dict<string, any>", "Adds a CSRF cookie to a response using web.auth; pass token to store a token already rendered into the form."),
 		}}
 	}),
 	"web.http": module(func() ModuleDoc {
@@ -4019,7 +4040,7 @@ var stdlibCatalog = map[string]*lazyDoc[ModuleDoc]{
 			"requestWithBody":   Fn([]string{"string method", "string path", "any body"}, "dict<string, any>", "Builds a request dictionary with method, path, parsed query parameters, and body."),
 			"response":          Fn([]string{"int status", "any body"}, "dict<string, any>", "Creates a response dictionary with explicit status and body."),
 			"responseFrom":      Fn([]string{"dict<string, any> data"}, "Response", "Wraps an existing response dictionary in a Response object."),
-			"serveFile":         Fn([]string{"string path", "dict<string, any> opts = {}"}, "dict<string, any>", "Builds a response that streams the file at path with server-handled HEAD, Range, If-None-Match/ETag, If-Modified-Since, and Content-Length; a missing file yields 404 at serve time."),
+			"serveFile":         Fn([]string{"string path", "?dict<string, any> opts = null"}, "dict<string, any>", "Builds a response that streams the file at path with server-handled HEAD, Range, If-None-Match/ETag, If-Modified-Since, and Content-Length; a missing file yields 404 at serve time."),
 			"responseObject":    Fn([]string{"int status", "any body"}, "Response", "Creates a Response object with status and body."),
 			"status":            Fn([]string{"int code"}, "dict<string, any>", "Creates an empty response dictionary with the supplied status code."),
 			"statusCode":        Fn([]string{"dict<string, any> response"}, "int", "Returns the status code from a response dictionary, defaulting to 200."),
@@ -4348,17 +4369,29 @@ func paramName(param string) string {
 	return fields[len(fields)-1]
 }
 
-// OnlyPrimaryAccepts reports whether argc positional arguments fit the primary signature and no alternate, so the primary Result applies.
-func (f FunctionDoc) OnlyPrimaryAccepts(argc int) bool {
-	if !paramsAccept(f.Params, argc) {
-		return false
-	}
-	for _, params := range f.Alternates {
-		if paramsAccept(params, argc) {
-			return false
+// ResultForArity returns the result shared by every signature argc selects; an unknown or unmatched arity consults them all.
+func (f FunctionDoc) ResultForArity(argc int, arityKnown bool) (string, bool) {
+	signatures := append([][]string{f.Params}, f.Alternates...)
+	results := f.SignatureResults()
+	if arityKnown {
+		fitting := false
+		for _, params := range signatures {
+			fitting = fitting || paramsAccept(params, argc)
 		}
+		arityKnown = fitting
 	}
-	return true
+	result := ""
+	for i, params := range signatures {
+		if arityKnown && !paramsAccept(params, argc) {
+			continue
+		}
+		candidate := strings.TrimSpace(results[i])
+		if result != "" && candidate != result {
+			return "", false
+		}
+		result = candidate
+	}
+	return result, result != ""
 }
 
 // NativeArityFits reports whether argc positional arguments fit the native's signature or one of its alternates; ok is false when the native has no catalog entry.

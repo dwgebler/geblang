@@ -1,0 +1,19 @@
+module immutable_import_donor;
+
+export func Tag(any target): any {
+    return target;
+}
+
+@immutable
+export class Point {
+    int x;
+    func Point(int x) {
+        this.x = x;
+    }
+}
+
+@immutable
+@Tag
+export class Tagged {
+    int z = 0;
+}

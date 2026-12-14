@@ -1,0 +1,31 @@
+/**
+ * @title direct test.Test instances
+ * @summary A test.Test value built directly, not through a subclass, runs its
+ * assertion methods in every call context and across modules.
+ */
+import test;
+import test_base_instance_donor as donor;
+
+class TestBaseInstanceTest extends test.Test {
+    @test
+    func directInstanceRunsAssertions(): void {
+        test.Test checker = test.Test();
+        checker.assertEquals(3, 3);
+        let bound = checker.assertTrue;
+        bound(true);
+        this.assertThrowsOf(func(): void { checker.assertEquals(1, 2); }, "AssertionError");
+    }
+
+    @test
+    func instancesCrossModuleBoundaries(): void {
+        test.Test made = donor.make();
+        made.assertFalse(false);
+        this.assertTrue(donor.verify(test.Test()));
+    }
+
+    @test
+    func namedArgumentsAreRejected(): void {
+        test.Test checker = test.Test();
+        this.assertThrowsOf(func(): void { checker.assertEquals(expected: 1, actual: 1); }, "RuntimeError");
+    }
+}

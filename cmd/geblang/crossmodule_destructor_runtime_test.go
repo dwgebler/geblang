@@ -9,6 +9,7 @@ import (
 
 // A cross-module destructor fires at del/exit identically across the evaluator, cold VM, cached .gbc VM, and a built binary; the built path also proves DestructorIndex survives chunk serialization.
 func TestCrossModuleDestructorAcrossRuntimePaths(t *testing.T) {
+	cacheRoot := isolatedBytecodeCache(t)
 	bin := buildGeblangBinary(t, false)
 	pkgDir := t.TempDir()
 	srcDir := filepath.Join(pkgDir, "src")
@@ -61,7 +62,7 @@ export func main(list<string> args): void {
 	if cold := run("cold VM", entry); cold != want {
 		t.Fatalf("cold VM: got %q, want %q", cold, want)
 	}
-	if _, err := os.Stat(filepath.Join(pkgDir, ".geblang-cache")); err != nil {
+	if _, err := os.Stat(cacheRoot); err != nil {
 		t.Fatalf("cold VM did not create bytecode cache: %v", err)
 	}
 	if warm := run("cached VM", entry); warm != want {

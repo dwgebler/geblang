@@ -1,0 +1,12 @@
+module test_base_instance_donor;
+
+import test;
+
+export func make(): test.Test {
+    return test.Test();
+}
+
+export func verify(test.Test checker): bool {
+    checker.assertEquals(2, 1 + 1);
+    return true;
+}

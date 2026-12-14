@@ -265,13 +265,28 @@ router.post(app, "/profile", func(dict<string, any> request): dict<string, any> 
 });
 ```
 
-Use `forms.csrfField(token)` when rendering a hidden CSRF input,
-`forms.withCsrf(response, secret, options)` to set the CSRF cookie, and
-`forms.verifyCsrf(request, secret)` when handling the post. Tokens expire after
-two hours by default; pass `ttl` and a `binding` such as the session id to
-`withCsrf(response, secret, options, ttl, binding)` and the same `binding` to
-`verifyCsrf(request, secret, cookieName, binding)` to tie a token to one
-session.
+A CSRF-protected form puts one token in both the cookie and the form. Create it
+with `auth.csrfToken(secret)`, pass it to `forms.withCsrf` as `token` so the
+cookie stores that value, render it with `forms.csrfField(token)`, and call
+`forms.verifyCsrf(request, secret)` when handling the post:
+
+```gb
+string token = auth.csrfToken(secret);
+let page = forms.withCsrf(wh.html(formHtml(forms.csrfField(token))), secret, {}, token: token);
+
+# on POST
+if (!forms.verifyCsrf(request, secret)) {
+    return wh.htmlStatus("Invalid form token", 403);
+}
+```
+
+Without `token`, `withCsrf` mints a fresh token that only the cookie holds, which
+suits requests that send it back from the cookie in an `X-CSRF-Token` header.
+`withCsrf` rejects a token that was not signed with `secret` or has expired.
+Tokens expire after two hours by default. To tie a token to one session, pass
+`ttl` and a `binding` such as the session id to `auth.csrfToken(secret, ttl,
+binding)`, and the same `binding` to `verifyCsrf(request, secret, cookieName,
+binding)`.
 
 ## Common Middleware
 

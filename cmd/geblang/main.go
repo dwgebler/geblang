@@ -486,11 +486,13 @@ func printHelp(writer io.Writer, topic string) bool {
 		return true
 	case "install":
 		fmt.Fprintln(writer, "geblang install --workspace installs each listed workspace package's Git dependencies.")
-		fmt.Fprintln(writer, "usage: geblang install")
+		fmt.Fprintln(writer, "usage: geblang install [--update]")
 		fmt.Fprintln(writer, "       geblang install <git-url>[@version] [<name>]")
 		fmt.Fprintln(writer)
 		fmt.Fprintln(writer, "Without arguments, fetches all git dependencies declared in geblang.yaml")
-		fmt.Fprintln(writer, "into vendor/ and pins their commit SHAs in geblang.lock.")
+		fmt.Fprintln(writer, "into vendor/ and pins their commit SHAs in geblang.lock. A dependency")
+		fmt.Fprintln(writer, "already in geblang.lock is checked out at its locked commit; --update")
+		fmt.Fprintln(writer, "resolves every dependency again and re-pins it.")
 		fmt.Fprintln(writer)
 		fmt.Fprintln(writer, "With a git URL, adds the dependency to geblang.yaml and fetches it.")
 		fmt.Fprintln(writer, "The package name is derived from the URL's last path segment unless")
@@ -680,7 +682,7 @@ func printHelp(writer io.Writer, topic string) bool {
 		fmt.Fprintln(writer, "usage: geblang cache clean")
 		fmt.Fprintln(writer, "       geblang cache stats [--json]")
 		fmt.Fprintln(writer)
-		fmt.Fprintln(writer, "Inspects or removes cached bytecode chunks under .geblang-cache/.")
+		fmt.Fprintln(writer, "Inspects or removes your per-user bytecode cache (geblang/bytecode in the user cache directory).")
 		fmt.Fprintln(writer, "--json writes structured cache stats.")
 		fmt.Fprintln(writer)
 		fmt.Fprintln(writer, "Examples:")
@@ -832,7 +834,7 @@ func collectDoctorReport(lookPath func(string) (string, error)) (doctorReport, e
 	}
 	stats, err := bytecodeCacheStats()
 	if err != nil {
-		report.Cache = doctorCacheSnapshot{Root: bytecodeCacheRoot()}
+		report.Cache = doctorCacheSnapshot{Root: bytecodeCacheLocation()}
 		report.CacheError = err.Error()
 	} else {
 		report.Cache = doctorCacheSnapshot{Root: stats.Root, Files: stats.Files, Bytes: stats.Bytes}
@@ -1604,7 +1606,7 @@ func runCache(args []string) {
 }
 
 func cleanBytecodeCache() error {
-	return os.RemoveAll(bytecodeCacheRoot())
+	return os.RemoveAll(bytecodeCacheLocation())
 }
 
 type cacheStats struct {
@@ -1637,7 +1639,7 @@ func writeCacheStatsJSON(writer io.Writer, stats cacheStats) error {
 }
 
 func bytecodeCacheStats() (cacheStats, error) {
-	root := bytecodeCacheRoot()
+	root := bytecodeCacheLocation()
 	stats := cacheStats{Root: root}
 	if _, err := os.Stat(root); os.IsNotExist(err) {
 		return stats, nil
@@ -1648,7 +1650,7 @@ func bytecodeCacheStats() (cacheStats, error) {
 		if err != nil {
 			return err
 		}
-		if entry.IsDir() {
+		if entry.IsDir() || filepath.Ext(path) != ".gbc" {
 			return nil
 		}
 		info, err := entry.Info()
@@ -2259,7 +2261,11 @@ func moduleCompiled(path string, modulePaths []string) bool {
 	if err != nil {
 		return false
 	}
-	header, err := bytecode.ReadHeader(moduleCachePath(bytecodeCacheDir(), path, sum))
+	cacheDir := bytecodeCacheDir()
+	if cacheDir == "" {
+		return false
+	}
+	header, err := bytecode.ReadHeaderBefore(moduleCachePath(cacheDir, canonicalSourcePath(path), sum), cacheTrailerSize())
 	return err == nil && header.Compiler == version && header.SourceHash == sum && bcloader.AnalysisDepsFresh(bytecode.Chunk{AnalysisDeps: header.AnalysisDeps}, modulePaths)
 }
 
@@ -2306,9 +2312,14 @@ func cachedModuleChunk(sourcePath string, source []byte, paths []string) (byteco
 	if bytecode.AssertionsDisabled {
 		return bytecode.Chunk{}, false
 	}
+	cacheDir := bytecodeCacheDir()
+	if cacheDir == "" {
+		return bytecode.Chunk{}, false
+	}
 	sum := bytecode.SourceHash(source)
-	data, err := os.ReadFile(moduleCachePath(bytecodeCacheDir(), sourcePath, sum))
-	if err != nil {
+	canonical := canonicalSourcePath(sourcePath)
+	data, ok := readCacheEntry(moduleCachePath(cacheDir, canonical, sum), canonical)
+	if !ok {
 		return bytecode.Chunk{}, false
 	}
 	chunk, err := bytecode.Decode(data)
@@ -2335,15 +2346,17 @@ func compileModuleChunk(program *ast.Program, source []byte, resolver *modules.R
 func loadOrCompileBytecode(sourcePath string, source []byte, astProgram *ast.Program, analyze func() error, resolver *modules.Resolver, module *moduleCacheTarget) (bytecode.Chunk, error) {
 	cacheDir := bytecodeCacheDir()
 	sum := bytecode.SourceHash(source)
-	cachePath := entryCachePath(cacheDir, sourcePath, sum)
+	canonical := canonicalSourcePath(sourcePath)
+	cachePath := entryCachePath(cacheDir, canonical, sum)
 	if module != nil {
-		cachePath = moduleCachePath(cacheDir, sourcePath, sum)
+		cachePath = moduleCachePath(cacheDir, canonical, sum)
 	}
+	useCache := cacheDir != "" && !bytecode.AssertionsDisabled
 	// --no-assert mutates the compiled chunk in a way the cache key
 	// doesn't capture; skip the cache on both read and write so the
 	// next normal run doesn't pick up an asserts-elided chunk.
-	if !bytecode.AssertionsDisabled {
-		if data, err := os.ReadFile(cachePath); err == nil {
+	if useCache {
+		if data, ok := readCacheEntry(cachePath, canonical); ok {
 			chunk, err := bytecode.Decode(data)
 			if err == nil && chunk.Compiler == version && chunk.SourceHash == sum && bytecode.EmbedsFresh(chunk, sourcePath) && bytecode.TypeAliasDepsFresh(chunk, check.TypeAliasLookup(astProgram, resolver, nil)) && (!chunk.ClassAliasesResolved || (module != nil && bcloader.AliasSourcesFresh(chunk, module.paths))) && bcloader.AnalysisDepsFresh(chunk, resolver.ModulePaths) {
 				return chunk, nil
@@ -2373,7 +2386,7 @@ func loadOrCompileBytecode(sourcePath string, source []byte, astProgram *ast.Pro
 	if err != nil {
 		return bytecode.Chunk{}, err
 	}
-	if bytecode.AssertionsDisabled {
+	if !useCache {
 		return chunk, nil
 	}
 	chunk.AnalysisDeps = deps
@@ -2381,9 +2394,7 @@ func loadOrCompileBytecode(sourcePath string, source []byte, astProgram *ast.Pro
 	if err != nil {
 		return bytecode.Chunk{}, err
 	}
-	if err := os.MkdirAll(cacheDir, 0o755); err == nil {
-		_ = os.WriteFile(cachePath, encoded, 0o644)
-	}
+	writeCacheEntry(cachePath, canonical, encoded)
 	return chunk, nil
 }
 
@@ -2411,15 +2422,28 @@ func scriptDir(sourcePath string) string {
 	return filepath.Dir(sourcePath)
 }
 
+// bytecodeCacheRoot is "" when no cache directory private to this user is available.
 func bytecodeCacheRoot() string {
 	if bundleCacheRoot != "" {
 		return bundleCacheRoot
 	}
-	return cacheDirName
+	return diskCacheRoot()
+}
+
+// bytecodeCacheLocation is the cache root for reporting and cleaning; unlike bytecodeCacheRoot it is not created.
+func bytecodeCacheLocation() string {
+	if bundleCacheRoot != "" {
+		return bundleCacheRoot
+	}
+	return diskCacheRootPath()
 }
 
 func bytecodeCacheDir() string {
-	return bytecodeCacheDirIn(bytecodeCacheRoot())
+	root := bytecodeCacheRoot()
+	if root == "" {
+		return ""
+	}
+	return bytecodeCacheDirIn(root)
 }
 
 // bytecodeCacheDirIn is per binary, so a rebuilt compiler never serves another build's chunks under the same chunk version.

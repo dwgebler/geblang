@@ -1,6 +1,7 @@
 package main
 
 import (
+	"crypto/sha256"
 	"encoding/binary"
 	"os"
 	"path/filepath"
@@ -68,10 +69,13 @@ func (p *staleImportProject) requireDecodableCache() {
 		if err != nil {
 			p.t.Fatal(err)
 		}
-		if _, err := bytecode.Decode(data); err != nil {
+		if len(data) < sha256.Size {
+			p.t.Fatalf("%s not rebuilt: %d bytes", filepath.Base(file), len(data))
+		}
+		if _, err := bytecode.Decode(data[:len(data)-sha256.Size]); err != nil {
 			p.t.Fatalf("%s not rebuilt: %v", filepath.Base(file), err)
 		}
-		if _, err := bytecode.ReadHeader(file); err != nil {
+		if _, err := bytecode.ReadHeaderBefore(file, sha256.Size); err != nil {
 			p.t.Fatalf("%s header not readable: %v", filepath.Base(file), err)
 		}
 	}

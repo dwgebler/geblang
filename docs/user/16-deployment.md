@@ -111,20 +111,30 @@ lives inside the extraction directory, not the working directory, so the
 working directory can be read-only.
 
 When you deploy source and run it with `geblang` directly, compiled
-bytecode is cached under `.geblang-cache/<toolchain-version>-<build-id>/` relative
-to the working directory. First runs parse + compile + execute.
-Later runs load each imported module straight from its cached bytecode,
-without parsing it, while its source and the modules it takes type
-aliases from are unchanged; the entry script is still parsed and
-checked, but not recompiled. Run
-each entrypoint once during the image build if you want cold starts
-deterministic, and keep the cache directory out of version control.
-Clean entries with `geblang cache clean` if you suspect staleness (the
-source-hash check should make this unnecessary). The `<build-id>` part
-identifies the `geblang` binary itself, so a different build of the same
-version compiles into its own directory instead of reusing another build's
-bytecode, while repeated runs of one binary keep hitting the cache. Old
-directories are left in place until `geblang cache clean` removes them.
+bytecode is cached per user, under `geblang/bytecode/<toolchain-version>-<build-id>/`
+in the user cache directory (`$XDG_CACHE_HOME`, or `~/.cache` on Linux,
+`~/Library/Caches` on macOS, `%LocalAppData%` on Windows). When there is no
+user cache directory, as for a service without `HOME`, it falls back to
+`geblang-<uid>` under the system temp directory. The directory is created with
+mode `0700`; if it is owned by another user or others can write to it, geblang
+does not cache. Each entry carries a MAC under a key that only that user can
+read, bound to the source file's real absolute path, so a cache entry copied
+from another user, another checkout or a shared directory is recompiled, never
+run. A `.geblang-cache/` directory in a project, which older releases created,
+is no longer read and can be deleted.
+
+First runs parse + compile + execute. Later runs load each imported module
+straight from its cached bytecode, without parsing it, while its source and the
+modules it takes type aliases from are unchanged; the entry script is still
+parsed and checked, but not recompiled. Run each entrypoint once during the
+image build, as the user the service runs as, if you want cold starts
+deterministic. Clean entries with `geblang cache clean`, which removes the
+current user's whole bytecode cache, if you suspect staleness (the source-hash
+check should make this unnecessary). The `<build-id>` part identifies the
+`geblang` binary itself, so a different build of the same version compiles
+into its own directory instead of reusing another build's bytecode, while
+repeated runs of one binary keep hitting the cache. Old directories are left in
+place until `geblang cache clean` removes them.
 
 ## Observability
 

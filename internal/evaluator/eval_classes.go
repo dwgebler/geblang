@@ -483,6 +483,7 @@ func (e *Evaluator) installBuiltinTypes(env *runtime.Environment) error {
 	e.ensureBuiltinFunctions()
 	testClass := &runtime.Class{
 		Name:    "Test",
+		Module:  "test",
 		Fields:  []runtime.Field{},
 		Methods: map[string][]runtime.Function{},
 		Env:     env.MarkShared(),

@@ -1055,7 +1055,7 @@ type BoundMethodTarget struct {
 
 func (v Function) TypeName() string { return "func" }
 func (v Function) Inspect() string {
-	if v.Name != "" {
+	if v.Name != "" && v.Name != "<closure>" {
 		return "<func " + v.Name + ">"
 	}
 	return "<func>"

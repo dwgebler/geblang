@@ -896,6 +896,7 @@ manifest and pins the resolved commit in `geblang.lock`:
 
 ```sh
 geblang install                                              # fetch all declared git deps
+geblang install --update                                     # resolve every dep again and re-pin
 geblang install https://github.com/acme/httplib              # add one and fetch it
 geblang install https://github.com/acme/httplib@v1.4.0 http  # pin a version, dependency key http
 ```
@@ -915,6 +916,18 @@ dependencies:
     version: v1.4.0
     commit: 9f2c1ab4e8d7b6...
 ```
+
+Once a dependency is in `geblang.lock`, `geblang install` checks out exactly
+the locked commit, even if the tag or branch has since moved; a `vendor/`
+checkout at any other commit is replaced. A dependency whose `git` or `version`
+changed in `geblang.yaml` is resolved again and re-pinned. `geblang install
+--update` resolves every dependency again and re-pins it. A `geblang.lock` that
+cannot be parsed, or a locked commit that is not a full commit id, stops the
+install with an error instead of being ignored.
+
+Dependency keys may contain only letters, digits, `_`, `.` and `-`, and must not
+start with `.` or `-`, because each names a directory under `vendor/`. A `git`
+value starting with `-` is rejected.
 
 ## Workspaces
 
@@ -1026,8 +1039,15 @@ normal `.gb` modules; examples include `config`, `cli.command`,
 The binary embeds these source modules and falls back to that embedded copy
 when no stdlib is found on disk, so a standalone `geblang` resolves them with no
 setup. Set `GEBLANG_STDLIB` to add or override stdlib roots - for example, to
-develop against a working-copy `stdlib/` rather than the embedded one. An
-on-disk stdlib root always takes precedence over the embedded copy.
+develop against a working-copy `stdlib/` rather than the embedded one. A
+`stdlib/` directory beside the binary (or at `../share/geblang/stdlib`) is also
+used. An on-disk stdlib root always takes precedence over the embedded copy.
+The working directory and its parents are never searched for a stdlib.
+
+The embedded copy is extracted to the per-user cache directory. If that
+directory cannot be determined, or is writable by another user, Geblang
+extracts to a fresh private temporary directory instead, so another user
+cannot substitute stdlib modules.
 
 ## Reserved built-in module names
 

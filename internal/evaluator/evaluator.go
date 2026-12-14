@@ -5933,6 +5933,24 @@ func (e *Evaluator) evalCallArguments(call *ast.CallExpression, env *runtime.Env
 	return args, nil
 }
 
+func nativeOnlyOverloads(overloads []runtime.Function) bool {
+	for _, fn := range overloads {
+		if fn.Native == nil {
+			return false
+		}
+	}
+	return len(overloads) > 0
+}
+
+func hasNamedCallArg(args []evaluatedCallArg) bool {
+	for _, arg := range args {
+		if arg.name != "" && !arg.fromSpread {
+			return true
+		}
+	}
+	return false
+}
+
 type evaluatedCallArg struct {
 	name  string
 	value runtime.Value
@@ -6067,6 +6085,9 @@ func (e *Evaluator) applyOverloadedFunction(label string, overloads []runtime.Fu
 					return nil, err
 				}
 			}
+		}
+		if nativeOnlyOverloads(overloads) && hasNamedCallArg(provided) {
+			return nil, errors.New(runtime.NamedArgsUnsupported)
 		}
 		return nil, fmt.Errorf("no matching overload for %s", label)
 	}

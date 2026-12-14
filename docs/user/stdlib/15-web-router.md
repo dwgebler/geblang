@@ -164,6 +164,9 @@ The `Request` and `Context` wrappers also have `headerValues(name)`, and
 `cookies()` reads every `Cookie` header the request carries. Cookie pairs,
 query parameters and form fields are split on the first `=` only, and the query
 starts at the first `?`, so a value such as `t=abc==` or `q=a?b` is kept whole.
+When a cookie name repeats, `cookies()` and `cookie(name)` keep the first
+value. Browsers send the most specific cookie first, so a cookie set for a
+broader domain or path cannot replace the host's own session or CSRF cookie.
 
 `web.router.fromApp(app)` wraps an existing native `web.new()` app as a router,
 so routes registered either way share one app.
@@ -649,7 +652,11 @@ entries are evicted. Negative capacity raises `ValueError`. TTL remains in
 seconds, timed on the monotonic clock so a system clock adjustment does not
 change it, and JSON snapshots isolate both stored and returned mutable values.
 The Redis, file and database stores keep Unix-time expiry, which other
-processes can read.
+processes can read. The database store's `set` is a single upsert, so
+concurrent sets of one key never fail and the last writer wins. `install()` creates
+its table on SQLite, PostgreSQL and MySQL; on MySQL the key column is
+`VARCHAR(768)`, so cache keys there are limited to 768 characters. The database
+session store's `install()` follows the same rule.
 The native backing is shared across request snapshots and concurrent operations.
 No miss coalescing is performed.
 

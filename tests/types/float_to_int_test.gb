@@ -1,0 +1,27 @@
+/**
+ * @title float to int conversion
+ * @summary as int, toInt() and math.floor/ceil/round truncate any finite
+ * float to an exact int; NaN and infinity throw ValueError.
+ */
+import test;
+import math;
+
+class FloatToIntTest extends test.Test {
+    @test
+    func largeFloatsTruncateExactly(): void {
+        this.assertEquals(1000000000000000019884624838656, 1e30f.toInt());
+        this.assertEquals(-1000000000000000019884624838656, (-1e30f) as int);
+        this.assertEquals(9223372036854775808, 9.2233720368547758e18f.toInt());
+        this.assertEquals(100000000000000000000, math.floor(1e20f));
+        this.assertEquals(-2, (-2.9f) as int);
+    }
+
+    @test
+    func nonFiniteFloatsThrow(): void {
+        float nan = 0.0f / 0.0f;
+        float inf = 1.0f / 0.0f;
+        this.assertThrowsOf(func(): void { nan.toInt(); }, "ValueError");
+        this.assertThrowsOf(func(): void { inf as int; }, "ValueError");
+        this.assertThrowsOf(func(): void { math.round(-inf); }, "ValueError");
+    }
+}

@@ -51,7 +51,10 @@ io.println(nums.count(func(int n): bool { return n % 2 == 0; })); # 3
 
 The `collections` module also provides `collections.length(value)` and
 `collections.isEmpty(value)` helpers when writing generic collection-oriented
-code.
+code. Both accept a list, dict, set, string or bytes value; a string counts
+characters and bytes count bytes. `collections.contains(collection, value)`
+checks list or set membership, dict key presence, a substring, or a byte
+subsequence (the needle must then be bytes).
 
 ## Built-In List Methods
 

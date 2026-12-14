@@ -2095,6 +2095,11 @@ func (vm *VM) dispatchNamedCall(instruction Instruction, ip int, receiver runtim
 	if native.HasNames(names) && vm.inheritsBuiltinErrorMethod(instance, methodName) {
 		return 0, vm.runtimeError(instruction, "%s", runtime.NamedArgsUnsupported)
 	}
+	if native.HasNames(names) && runtime.IsBuiltinClass(instance.Class) {
+		if methods := instance.Class.Methods[strings.ToLower(methodName)]; len(methods) > 0 && methods[0].Native != nil {
+			return 0, vm.runtimeError(instruction, "%s", runtime.NamedArgsUnsupported)
+		}
+	}
 	if instance.Class != nil && instance.Class.Module != vm.moduleName && vm.moduleLoader != nil {
 		// Bind names in the home chunk so declared defaults engage, including for an omitted middle parameter that positional ordering cannot express.
 		result, cerr := vm.moduleLoader.CallModuleMethodNamed(instance.Class.Module, instance.Class.Name, methodName, instance, args, names, vm)

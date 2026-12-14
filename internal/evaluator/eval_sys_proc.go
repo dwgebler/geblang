@@ -102,7 +102,7 @@ func (e *Evaluator) processObjectClasses() []*runtime.Class {
 		if err != nil {
 			return nil, err
 		}
-		return runtime.Null{}, proc.stdin.Close()
+		return runtime.Null{}, closeProcessStdin(proc)
 	}}}
 	processClass.Methods["readstdout"] = []runtime.Function{{Name: "readStdout", Native: func(this *runtime.Instance, _ []runtime.Value) (runtime.Value, error) {
 		proc, err := getHandle(this)
@@ -630,7 +630,15 @@ func (e *Evaluator) sysProcessCloseStdin(call *ast.CallExpression, args []runtim
 	if err != nil {
 		return nil, err
 	}
-	return runtime.Null{}, process.stdin.Close()
+	return runtime.Null{}, closeProcessStdin(process)
+}
+
+// closeProcessStdin is idempotent: the exec pipe is a raw file that errors on a second close.
+func closeProcessStdin(process *processHandle) error {
+	if err := process.stdin.Close(); err != nil && !errors.Is(err, os.ErrClosed) {
+		return err
+	}
+	return nil
 }
 
 func (e *Evaluator) sysProcessReadStdout(call *ast.CallExpression, args []runtime.Value) (runtime.Value, error) {

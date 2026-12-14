@@ -7003,7 +7003,7 @@ func (vm *VM) Exports() (map[string]runtime.Value, error) {
 			staticMetadata := map[string][]runtime.FunctionMetadata(nil)
 			if int(export.ClassIndex) < len(vm.chunk.Classes) {
 				classInfo := vm.chunk.Classes[export.ClassIndex]
-				decorators = classInfo.Decorators
+				decorators = classInfo.ReflectionDecorators()
 				methodDecorators = classInfo.MethodDecorators
 				staticDecorators = classInfo.StaticDecorators
 				methodMetadata = vm.classFunctionMetadata(classInfo.Methods, "method", 1)

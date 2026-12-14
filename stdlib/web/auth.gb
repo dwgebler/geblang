@@ -134,13 +134,22 @@ export func csrfToken(string secret, int ttl = 7200, string binding = ""): strin
     return crypt.jwtSign(csrfClaims(secret, ttl, binding), secret);
 }
 
-## Writes a CSRF token cookie to a response; the cookie's Max-Age defaults to ttl.
-export func withCsrf(dict<string, any> response, string secret, dict<string, any> options, int ttl = 7200, string binding = ""): dict<string, any> {
+## Writes a CSRF token cookie to a response; the cookie's Max-Age defaults to ttl. A token from csrfToken is stored as given, keeping its own binding, so the same value can go in the form.
+export func withCsrf(dict<string, any> response, string secret, dict<string, any> options, int ttl = 7200, string binding = "", string token = ""): dict<string, any> {
     let cookieOptions = options.copy();
     if (!cookieOptions.hasKey("maxAge")) {
         cookieOptions["maxAge"] = ttl;
     }
-    return http.withCookieOptions(response, "geb_csrf", crypt.jwtSign(csrfClaims(secret, ttl, binding), secret), cookieOptions);
+    string value = token;
+    if (value.isEmpty()) {
+        value = crypt.jwtSign(csrfClaims(secret, ttl, binding), secret);
+    } else {
+        let verified = crypt.jwtVerify(value, secret);
+        if (verified == null || !(verified as dict<string, any>).hasKey("csrf")) {
+            throw ValueError("withCsrf token is not an unexpired CSRF token for this secret");
+        }
+    }
+    return http.withCookieOptions(response, "geb_csrf", value, cookieOptions);
 }
 
 ## Clears the CSRF cookie.

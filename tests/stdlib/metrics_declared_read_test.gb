@@ -1,0 +1,40 @@
+/**
+ * @title reading declared metrics
+ * @summary metrics.get, snapshot and reset cover metrics declared with
+ * counter, gauge and histogram, with or without labels.
+ */
+import test;
+import metrics;
+
+class MetricsDeclaredReadTest extends test.Test {
+    @test
+    func getReadsDeclaredValues(): void {
+        metrics.counter("mdr_requests", {"labels": ["path"]});
+        metrics.inc("mdr_requests", 2, {"path": "/a"});
+        metrics.inc("mdr_requests", 3, {"path": "/b"});
+        metrics.gauge("mdr_depth", {});
+        metrics.set("mdr_depth", 4);
+        this.assertEquals(5.0f, metrics.get("mdr_requests"));
+        this.assertEquals(2.0f, metrics.get("mdr_requests", {"path": "/a"}));
+        this.assertEquals(4.0f, metrics.get("mdr_depth"));
+        this.assertEquals(5.0f, metrics.snapshot()["mdr_requests"]);
+    }
+
+    @test
+    func histogramReadsSampleCount(): void {
+        metrics.histogram("mdr_latency", {});
+        metrics.observe("mdr_latency", 0.1f);
+        metrics.observe("mdr_latency", 0.3f);
+        this.assertEquals(2.0f, metrics.get("mdr_latency"));
+    }
+
+    @test
+    func resetKeepsDeclarations(): void {
+        metrics.counter("mdr_jobs", {"labels": ["kind"]});
+        metrics.inc("mdr_jobs", 1, {"kind": "x"});
+        metrics.reset("mdr_jobs");
+        this.assertEquals(0.0f, metrics.get("mdr_jobs"));
+        metrics.inc("mdr_jobs", 1, {"kind": "y"});
+        this.assertEquals(1.0f, metrics.get("mdr_jobs", {"kind": "y"}));
+    }
+}

@@ -29,6 +29,7 @@ export func main(list<string> args): int {
 `
 
 func TestGenericDeclarationsAcrossCachedAndBuiltPaths(t *testing.T) {
+	cacheRoot := isolatedBytecodeCache(t)
 	bin := buildGeblangBinary(t, false)
 	dir := t.TempDir()
 	donor, err := os.ReadFile("../../tests/types/generic_decl_donor.gb")
@@ -74,7 +75,7 @@ func TestGenericDeclarationsAcrossCachedAndBuiltPaths(t *testing.T) {
 			t.Fatalf("%s: got %q, want %q", check.name, got, want)
 		}
 	}
-	if _, err := os.Stat(filepath.Join(dir, ".geblang-cache")); err != nil {
+	if _, err := os.Stat(cacheRoot); err != nil {
 		t.Fatalf("bytecode cache: %v", err)
 	}
 	out := filepath.Join(dir, "genericdecl")

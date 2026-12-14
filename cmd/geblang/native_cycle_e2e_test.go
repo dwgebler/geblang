@@ -8,6 +8,7 @@ import (
 )
 
 func TestNativeContainerCyclesAcrossCachedAndBuiltExecution(t *testing.T) {
+	cacheRoot := isolatedBytecodeCache(t)
 	bin := buildGeblangBinary(t, false)
 	project := t.TempDir()
 	source, err := os.ReadFile(filepath.Join("..", "..", "tests", "crossmodule", "native_cycle_donor.gb"))
@@ -54,7 +55,7 @@ export func main(): void {
 	for _, args := range [][]string{{"run", "runner.gb"}, {"run", "runner.gb"}, {"--disable-vm", "runner.gb"}} {
 		run(bin, args...)
 	}
-	cache, err := filepath.Glob(filepath.Join(project, ".geblang-cache", "*", "*.gbc"))
+	cache, err := filepath.Glob(filepath.Join(cacheRoot, "*", "*.gbc"))
 	if err != nil || len(cache) == 0 {
 		t.Fatalf("expected cached bytecode: %v, files %v", err, cache)
 	}

@@ -243,7 +243,7 @@ A built binary runs its entry module as the program, exactly as `geblang <file>`
 does, rather than importing it. Classes, enums and interfaces declared in the
 entry module therefore read without a module prefix on every path: `typeof`,
 `reflect.typeBindings`, `dump` and error messages show `Q`, not `app.Q`, in a
-plain run, a run served from the `.geblang-cache` bytecode cache and a built
+plain run, a run served from the bytecode cache and a built
 binary alike. A file compiled as the program and the same file imported as a
 module are cached separately, so running a module directly never changes how it
 behaves when another program imports it.
@@ -708,8 +708,8 @@ at extraction time, and anything compiled while the program runs (such as the
 small launcher that calls `main`) is cached there on first use, so later runs
 compile nothing. The cache is removed with the extraction directory, and a
 private fallback extraction discards its cache when the program ends.
-`geblang run` and `geblang test` still cache in `.geblang-cache/` in the
-working directory.
+`geblang run` and `geblang test` cache in the per-user bytecode cache described
+in [Deployment](16-deployment.md).
 
 ## Inspecting A Bundle
 

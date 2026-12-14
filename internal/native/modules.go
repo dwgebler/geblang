@@ -74,4 +74,9 @@ var NativeObjectTypes = map[string][]string{
 	"secureRandom": {"SecureRandomSession"},
 	"strbuilder":   {"StringBuilder"},
 	"errors":       {"StackTrace", "Frame"},
+	"ndarray":      {"NDArray"},
+	"dataframe":    {"DataFrame", "Series", "Expr", "GroupBy"},
+	"html":         {"Node"},
+	"hnsw":         {"HnswIndex"},
+	"random":       {"Generator"},
 }

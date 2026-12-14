@@ -257,6 +257,22 @@ func NumericBest(values []runtime.Value, better func(int) bool) (runtime.Value, 
 	return best, nil
 }
 
+// FloatToInt truncates f toward zero exactly; int64 conversion would saturate large values.
+func FloatToInt(f float64) (runtime.Value, error) {
+	if math.IsNaN(f) {
+		return nil, runtime.ClassifiedError{Class: "ValueError", Message: "cannot convert NaN to int"}
+	}
+	if math.IsInf(f, 0) {
+		return nil, runtime.ClassifiedError{Class: "ValueError", Message: "cannot convert infinity to int"}
+	}
+	f = math.Trunc(f)
+	if f >= -(1<<63) && f < 1<<63 {
+		return runtime.SmallInt{Value: int64(f)}, nil
+	}
+	whole, _ := new(big.Float).SetFloat64(f).Int(nil)
+	return runtime.Int{Value: whole}, nil
+}
+
 // IntUnaryMath applies fn to a numeric arg, returning Int unchanged for integer inputs.
 func IntUnaryMath(args []runtime.Value, fn func(float64) float64, label string) (runtime.Value, error) {
 	if len(args) != 1 {
@@ -272,7 +288,7 @@ func IntUnaryMath(args []runtime.Value, fn func(float64) float64, label string) 
 	if err != nil {
 		return nil, err
 	}
-	return runtime.NewInt64(int64(result.(runtime.Float).Value)), nil
+	return FloatToInt(result.(runtime.Float).Value)
 }
 
 // FloatUnaryMath applies fn to a single float-like argument.

@@ -1,0 +1,29 @@
+/**
+ * @title closing a process's stdin twice
+ * @summary closeStdin and sys.processCloseStdin are idempotent, before and
+ * after the output has been read.
+ */
+import test;
+import process;
+import sys;
+
+class ProcessCloseStdinTest extends test.Test {
+    @test
+    func repeatedMethodCloseIsNoop(): void {
+        process.Process p = process.start("cat", []);
+        p.write("abc");
+        p.closeStdin();
+        p.closeStdin();
+        this.assertEquals("abc", p.readStdout());
+        p.closeStdin();
+        this.assertEquals(0, p.wait());
+    }
+
+    @test
+    func repeatedSysCloseIsNoop(): void {
+        let q = sys.start("cat", []);
+        sys.processCloseStdin(q);
+        sys.processCloseStdin(q);
+        this.assertEquals(0, sys.processWait(q));
+    }
+}

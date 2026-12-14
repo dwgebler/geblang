@@ -1,0 +1,29 @@
+/**
+ * @title any-typed for-in loop variables
+ * @summary A for-in loop variable declared any, ?any or a union accepts the
+ * source's elements, as a typed declaration would.
+ */
+import test;
+
+class ForInAnyBinderTest extends test.Test {
+    @test
+    func anyBinderAcceptsEveryElementType(): void {
+        list<string> kinds = [];
+        for (any x in [1, "a", 1.5f, true]) {
+            kinds.push(typeof(x) as string);
+        }
+        this.assertEquals(["int", "string", "float", "bool"], kinds);
+    }
+
+    @test
+    func nullableAndUnionBindersAccept(): void {
+        int seen = 0;
+        for (?any x in [null, 1]) {
+            seen += 1;
+        }
+        for (int|string u in [3, "b"]) {
+            seen += 1;
+        }
+        this.assertEquals(4, seen);
+    }
+}

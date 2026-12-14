@@ -48,6 +48,7 @@ func runBundledFrom(t *testing.T, app, cwd, tmp string) {
 }
 
 func TestBuiltBinaryKeepsItsBytecodeCacheInItsExtraction(t *testing.T) {
+	userCache := isolatedBytecodeCache(t)
 	bin := buildGeblangBinary(t, false)
 	dir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dir, "cachedhelper.gb"), []byte("module cachedhelper;\nexport func value(): list<int> { return [1, 2]; }\n"), 0o644); err != nil {
@@ -74,6 +75,9 @@ func TestBuiltBinaryKeepsItsBytecodeCacheInItsExtraction(t *testing.T) {
 	if exists(filepath.Join(tmp, cacheDirName)) {
 		t.Fatal("cache written beside the extraction")
 	}
+	if written, _ := filepath.Glob(filepath.Join(userCache, "*", "*.gbc")); len(written) != 0 {
+		t.Fatalf("built binary wrote to the per-user bytecode cache: %v", written)
+	}
 	time.Sleep(20 * time.Millisecond)
 	runBundledFrom(t, app, t.TempDir(), tmp)
 	second := cacheFiles(t, cacheRoot)
@@ -95,7 +99,10 @@ func TestBuiltBinaryKeepsItsBytecodeCacheInItsExtraction(t *testing.T) {
 	if out, err := run.CombinedOutput(); err != nil {
 		t.Fatalf("run: %v %s", err, out)
 	}
-	if !exists(filepath.Join(script, cacheDirName)) {
-		t.Fatal("geblang run no longer caches in the working directory")
+	if exists(filepath.Join(script, cacheDirName)) {
+		t.Fatal("geblang run cached in the working directory")
+	}
+	if written, _ := filepath.Glob(filepath.Join(userCache, "*", "*.gbc")); len(written) == 0 {
+		t.Fatal("geblang run did not use the per-user bytecode cache")
 	}
 }

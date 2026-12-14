@@ -24,6 +24,10 @@ func TestMain(m *testing.M) {
 		os.Exit(1)
 	}
 	sharedBinDir = dir
+	if err := os.Setenv("XDG_CACHE_HOME", filepath.Join(dir, "cache-home")); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
 	removeTemp, err := tmpenv.Isolate("geblang-cli-tmp-")
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
@@ -56,4 +60,12 @@ func buildGeblangBinary(t testing.TB, raceDetector bool) string {
 	}
 	sharedBins[raceDetector] = bin
 	return bin
+}
+
+// isolatedBytecodeCache gives this test's geblang runs their own user cache and returns its bytecode root.
+func isolatedBytecodeCache(t testing.TB) string {
+	t.Helper()
+	home := t.TempDir()
+	t.Setenv("XDG_CACHE_HOME", home)
+	return filepath.Join(home, "geblang", "bytecode")
 }

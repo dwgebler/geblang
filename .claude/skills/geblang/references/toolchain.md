@@ -171,6 +171,7 @@ permissions:                         # capabilities baked into built binaries
 ```sh
 geblang init [--name myapp] [--source src]      # write geblang.yaml
 geblang install                                 # fetch every dependency into vendor/, pin geblang.lock
+geblang install --update                        # re-resolve every dependency and re-pin the lock
 geblang install <git-url>[@version] [<name>]    # add one dependency and fetch it
 geblang resolve --explain <module>              # why an import resolves where it does
 geblang doc [--format markdown|json] [--out f] <file-or-dir>   # API docs from doc comments
@@ -261,7 +262,7 @@ long-running server (bind to localhost only; it is unauthenticated). In code,
 ```sh
 geblang doctor [--json]          # toolchain, manifest and cache health
 geblang cache stats [--json]     # bytecode cache size
-geblang cache clean              # purge .geblang-cache/ when bytecode looks stale
+geblang cache clean              # purge your per-user bytecode cache when it looks stale
 geblang lsp                      # language server (stdio)
 geblang dap                      # debug adapter (stdio)
 geblang completion bash          # source <(geblang completion bash)

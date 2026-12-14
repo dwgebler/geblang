@@ -283,14 +283,7 @@ func (e *Evaluator) dbObjectClasses(env *runtime.Environment) []*runtime.Class {
 		if len(args) != 0 {
 			return nil, fmt.Errorf("Connection.driver expects no arguments")
 		}
-		driver, err := e.dbDriverFromValue(this.Field("handle"))
-		if err != nil {
-			return nil, err
-		}
-		if driver == "pgx" {
-			driver = "postgres"
-		}
-		return runtime.String{Value: driver}, nil
+		return e.dbDriverNameOf(this.Field("handle"))
 	}}}
 	connectionClass.Methods["exec"] = []runtime.Function{{Name: "exec", Native: func(this *runtime.Instance, args []runtime.Value) (runtime.Value, error) {
 		return e.dbExecStandard(syntheticCall("db.Connection.exec"), append([]runtime.Value{this.Field("handle")}, args...))

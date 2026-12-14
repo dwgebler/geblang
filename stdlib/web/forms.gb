@@ -57,9 +57,9 @@ export func csrfField(string token): string {
     return "<input type=\"hidden\" name=\"_csrf\" value=\"" + token + "\">";
 }
 
-## Adds a CSRF cookie to a response using web.auth.
-export func withCsrf(dict<string, any> response, string secret, dict<string, any> options, int ttl = 7200, string binding = ""): dict<string, any> {
-    return auth.withCsrf(response, secret, options, ttl, binding);
+## Adds a CSRF cookie to a response using web.auth; pass the token rendered with csrfField so the two match.
+export func withCsrf(dict<string, any> response, string secret, dict<string, any> options, int ttl = 7200, string binding = "", string token = ""): dict<string, any> {
+    return auth.withCsrf(response, secret, options, ttl, binding, token);
 }
 
 ## Returns true when a request passes web.auth CSRF verification.

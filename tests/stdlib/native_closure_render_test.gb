@@ -1,0 +1,19 @@
+/**
+ * @title closures returned through native modules
+ * @summary An anonymous function held in a dict a native module returns
+ * renders as <func> on every runtime.
+ */
+import test;
+import http;
+import websocket;
+
+class NativeClosureRenderTest extends test.Test {
+    @test
+    func anonymousHandlerRendersAsFunc(): void {
+        dict<string, any> s = http.stream(func(http.StreamHandle s): void { http.streamWrite(s, "x"); });
+        dict<string, any> w = websocket.upgrade(func(websocket.WebSocketHandle conn): void { websocket.close(conn); });
+        this.assertEquals("<func>", "${s["stream"]}");
+        this.assertEquals("<func>", s["stream"] as string);
+        this.assertEquals("{\"websocket\": <func>}", "${w}");
+    }
+}

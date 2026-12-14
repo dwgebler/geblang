@@ -1,0 +1,17 @@
+module native_value_types_donor;
+
+import ndarray;
+import dataframe as df;
+import random;
+
+export func ones(int n): ndarray.NDArray {
+    return ndarray.ones([n]);
+}
+
+export func frame(): df.DataFrame {
+    return df.fromRecords([{"x": 1}, {"x": 2}]);
+}
+
+export func seeded(int seed): random.Generator {
+    return random.Generator(seed);
+}

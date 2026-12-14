@@ -9,6 +9,7 @@ import (
 )
 
 func TestCapturedGenericReturnsAcrossCachedAndBuiltPaths(t *testing.T) {
+	cacheRoot := isolatedBytecodeCache(t)
 	bin := buildGeblangBinary(t, false)
 	dir := t.TempDir()
 	donor, err := os.ReadFile("../../tests/crossmodule/captured_return_donor.gb")
@@ -53,7 +54,7 @@ func TestCapturedGenericReturnsAcrossCachedAndBuiltPaths(t *testing.T) {
 			t.Fatalf("%s: got %q, want %q", name, got, want)
 		}
 	}
-	if _, err := os.Stat(filepath.Join(dir, ".geblang-cache")); err != nil {
+	if _, err := os.Stat(cacheRoot); err != nil {
 		t.Fatalf("bytecode cache: %v", err)
 	}
 	out := filepath.Join(dir, "capturedreturns")

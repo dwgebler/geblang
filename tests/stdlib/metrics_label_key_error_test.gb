@@ -1,0 +1,20 @@
+/**
+ * @title undeclared metric label keys
+ * @summary The error for an undeclared label key names the key as written.
+ */
+import test;
+import metrics;
+
+class MetricsLabelKeyErrorTest extends test.Test {
+    @test
+    func errorNamesTheUserKey(): void {
+        metrics.counter("mlk_c", {"labels": ["k"]});
+        string message = "";
+        try {
+            metrics.inc("mlk_c", 1, {"nope": "x"});
+        } catch (Error e) {
+            message = e.message;
+        }
+        this.assertEquals("metrics.inc: undeclared label key \"nope\"", message);
+    }
+}

@@ -36,10 +36,10 @@ The supported metric-name syntax is `[A-Za-z_:][A-Za-z0-9_:]*`.
 
 | Function | Returns | Description |
 |----------|---------|-------------|
-| `inc(name)` | `void` | Increment a counter by 1 |
-| `inc(name, amount)` | `void` | Increment by an integer amount |
-| `set(name, value)` | `void` | Set a metric to an absolute numeric value |
-| `reset()` | `void` | Clear all metrics |
+| `inc(name)` | `float` | Increment a counter by 1; returns the new value |
+| `inc(name, amount)` | `float` | Increment by a numeric amount; returns the new value |
+| `set(name, value)` | `float` | Set a metric to an absolute numeric value; returns it |
+| `reset(name?)` | `void` | Clear one metric's values, or every metric's; declarations are kept |
 
 ```gb
 metrics.inc("jobs.completed");
@@ -51,8 +51,8 @@ metrics.set("queue.depth", 12);
 
 | Function | Returns | Description |
 |----------|---------|-------------|
-| `get(name)` | number | Current value for one metric |
-| `snapshot()` | `dict<string, number>` | Copy of all metrics |
+| `get(name, labels?)` | `float` | Current value for one metric |
+| `snapshot()` | `dict<string, float>` | Every metric by name, as `get(name)` reads it |
 
 ```gb
 let jobs = metrics.get("jobs.completed");
@@ -117,6 +117,15 @@ request_seconds_bucket{path="/api",le="0.005"} 0
 request_seconds_bucket{path="/api",le="0.01"} 0
 request_seconds_bucket{path="/api",le="0.025"} 1
 ... (cumulative buckets up to +Inf, plus _sum and _count)
+```
+
+`metrics.get` reads declared metrics too. With `labels` it returns that label
+set's value; without, a labelled counter or gauge returns the total across its
+label sets. A histogram reads as its sample count.
+
+```gb
+io.println(metrics.get("http_requests_total", {"path": "/api", "status": "200"}));  # 3
+io.println(metrics.get("request_seconds"));                                      # 1
 ```
 
 Legacy label-less metrics (recorded via `metrics.inc(name)` without a prior
@@ -239,7 +248,7 @@ debugging memory-heavy scripts and checking allocation pressure.
 
 | Function | Returns | Description |
 |----------|---------|-------------|
-| `memStats()` | `dict` | Runtime memory and GC counters |
+| `memStats()` | `dict<string, int>` | Runtime memory and GC counters |
 | `gc()` | `void` | Force a garbage collection cycle |
 
 ```gb
@@ -249,8 +258,8 @@ io.println("sys bytes: ${mem["sys"]}");
 io.println("gc cycles: ${mem["numGC"]}");
 ```
 
-Common `memStats` fields include `heapAlloc`, `heapSys`, `heapInuse`,
-`heapObjects`, `sys`, `numGC`, and `pauseTotalNs`.
+The `memStats` fields are `alloc`, `totalAlloc`, `sys`, `heapAlloc`,
+`heapSys`, `heapObjects`, `numGC`, and `goroutines`.
 
 ### Timing
 
@@ -280,11 +289,11 @@ importing from `stdlib/`.
 
 | Function | Returns | Description |
 |----------|---------|-------------|
-| `snapshot()` | `dict` | Captures wall clock (`wall_ns`), heap allocation (`heap_alloc`, `peak_alloc`, `total_alloc`), GC count (`num_gc`), and CPU nanoseconds (`cpu_user_ns`, `cpu_sys_ns`) |
-| `delta(snapshot)` | `dict` | Returns measurements since the snapshot: `elapsed_ms`, `cpu_ms`, `heap_alloc`, `allocs`, `gc_count` |
-| `memory()` | `dict` | Returns `heap_alloc`, `peak_alloc`, `heap_sys`, `stack_sys`, `total_alloc`, `gc_count` |
-| `cpu()` | `dict` | Returns `user_ms` and `sys_ms` CPU time used by this process |
-| `peak()` | `dict` | Returns `peak_alloc`: the highest heap allocation observed since the profiler was first called |
+| `snapshot()` | `dict<string, int>` | Captures wall clock (`wall_ns`), heap allocation (`heap_alloc`, `peak_alloc`, `total_alloc`), GC count (`num_gc`), and CPU nanoseconds (`cpu_user_ns`, `cpu_sys_ns`) |
+| `delta(snapshot)` | `dict<string, int|float>` | Returns measurements since the snapshot: `elapsed_ms`, `cpu_ms`, `heap_alloc`, `allocs`, `gc_count` |
+| `memory()` | `dict<string, int>` | Returns `heap_alloc`, `peak_alloc`, `heap_sys`, `stack_sys`, `total_alloc`, `gc_count` |
+| `cpu()` | `dict<string, float>` | Returns `user_ms` and `sys_ms` CPU time used by this process |
+| `peak()` | `dict<string, int>` | Returns `peak_alloc`: the highest heap allocation observed since the profiler was first called |
 
 `peak_alloc` tracks the maximum live heap bytes seen across all profiler calls in the
 process lifetime - equivalent to PHP's `memory_get_peak_usage()`. It is updated on every

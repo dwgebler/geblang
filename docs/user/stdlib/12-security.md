@@ -874,8 +874,8 @@ guarantees do not.
 ### Constant-time comparison
 
 `secrets.constantTimeEqual(a, b)` compares two strings or `bytes` values in
-constant time, preventing timing-based side-channel attacks. Both arguments
-must be the same type:
+constant time, preventing timing-based side-channel attacks. A string is
+compared as its UTF-8 bytes, and values of different lengths are unequal:
 
 ```gb
 let submitted = request.headers["X-Webhook-Signature"];

@@ -18,6 +18,7 @@ import (
 	"geblang/internal/ast"
 	"geblang/internal/ffi"
 	"geblang/internal/native"
+	"geblang/internal/privdir"
 	"geblang/internal/version"
 
 	yamllib "gopkg.in/yaml.v3"
@@ -291,9 +292,6 @@ func gatherStdlibDiskPaths() []string {
 			filepath.Join(exeDir, "..", "share", "geblang", "stdlib"),
 		)
 	}
-	if wd, err := os.Getwd(); err == nil {
-		paths = append(paths, ancestorStdlibPaths(wd)...)
-	}
 	return paths
 }
 
@@ -302,23 +300,28 @@ var embeddedStdlibDigest = sync.OnceValues(func() (string, error) {
 	return embeddedStdlibHash(rootembed.StdlibFS)
 })
 
-// ensureEmbeddedStdlib extracts the embedded stdlib to a per-version cache dir once and returns its path (empty on failure).
+// ensureEmbeddedStdlib extracts the embedded stdlib to a private per-version dir once and returns its path (empty on failure).
 func ensureEmbeddedStdlib() string {
-	cache, err := os.UserCacheDir()
-	if err != nil || cache == "" {
-		cache = os.TempDir()
-	}
-	root := filepath.Join(cache, "geblang")
 	hash, err := embeddedStdlibDigest()
 	if err != nil {
 		return ""
 	}
-	dir := filepath.Join(root, "stdlib-"+version.Geblang+"-"+hash[:16])
-	if hasManifest(dir) {
-		return dir
+	name := "stdlib-" + version.Geblang + "-" + hash[:16]
+	if root := privdir.UserRoot(); root != "" {
+		if dir := extractStdlibInto(root, name); dir != "" {
+			return dir
+		}
 	}
-	if err := os.MkdirAll(root, 0o755); err != nil {
-		return ""
+	if root := privateTempStdlibRoot(); root != "" {
+		return extractStdlibInto(root, name)
+	}
+	return ""
+}
+
+func extractStdlibInto(root, name string) string {
+	dir := filepath.Join(root, name)
+	if privateStdlibDir(dir) {
+		return dir
 	}
 	tmp, err := os.MkdirTemp(root, "stdlib-tmp-")
 	if err != nil {
@@ -328,14 +331,24 @@ func ensureEmbeddedStdlib() string {
 	if err := extractEmbeddedStdlib(tmp); err != nil {
 		return ""
 	}
-	if err := os.Rename(tmp, dir); err != nil {
-		if hasManifest(dir) {
-			return dir
-		}
+	if err := os.Rename(tmp, dir); err != nil && !privateStdlibDir(dir) {
 		return ""
 	}
 	return dir
 }
+
+func privateStdlibDir(dir string) bool {
+	info, err := os.Lstat(dir)
+	return err == nil && privdir.Private(info) && hasManifest(dir)
+}
+
+var privateTempStdlibRoot = sync.OnceValue(func() string {
+	root, err := os.MkdirTemp("", "geblang-stdlib-")
+	if err != nil {
+		return ""
+	}
+	return root
+})
 
 func embeddedStdlibHash(source fs.FS) (string, error) {
 	digest := sha256.New()
@@ -383,27 +396,6 @@ func extractEmbeddedStdlib(dst string) error {
 		}
 		return os.WriteFile(target, data, 0o644)
 	})
-}
-
-func ancestorStdlibPaths(start string) []string {
-	paths := []string{}
-	current, err := filepath.Abs(start)
-	if err != nil {
-		current = filepath.Clean(start)
-	}
-	for {
-		candidate := filepath.Join(current, "stdlib")
-		if hasManifest(candidate) {
-			paths = append(paths, candidate)
-			break
-		}
-		parent := filepath.Dir(current)
-		if parent == current {
-			break
-		}
-		current = parent
-	}
-	return paths
 }
 
 func cleanExistingSearchPaths(paths []string) []string {

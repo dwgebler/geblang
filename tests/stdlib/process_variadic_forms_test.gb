@@ -1,0 +1,23 @@
+/**
+ * @title variadic process.run and process.start
+ * @summary Both accept the command's arguments as separate strings as well
+ * as a list, and their results stay typed.
+ */
+import test;
+import process;
+
+class ProcessVariadicFormsTest extends test.Test {
+    @test
+    func runAcceptsSeparateArguments(): void {
+        process.Result r = process.run("echo", "a", "b");
+        this.assertEquals("a b\n", r.stdout());
+        this.assertEquals(0, process.run("echo", "c").code());
+    }
+
+    @test
+    func startAcceptsSeparateArguments(): void {
+        let p = process.start("echo", "x", "y");
+        this.assertEquals("x y\n", p.readStdout());
+        this.assertEquals(0, p.wait());
+    }
+}

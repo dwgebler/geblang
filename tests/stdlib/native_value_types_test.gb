@@ -1,0 +1,40 @@
+/**
+ * @title nameable native value types
+ * @summary ndarray.NDArray, dataframe.DataFrame/Series/Expr/GroupBy,
+ * html.Node, hnsw.HnswIndex and random.Generator are valid type names,
+ * including under an import alias and across modules.
+ */
+import test;
+import ndarray;
+import ndarray as nd;
+import dataframe;
+import html;
+import hnsw;
+import random;
+import native_value_types_donor as donor;
+
+class NativeValueTypesTest extends test.Test {
+    @test
+    func valuesMatchTheirTypeNames(): void {
+        ndarray.NDArray a = donor.ones(3);
+        nd.NDArray aliased = a;
+        dataframe.DataFrame d = donor.frame();
+        dataframe.Series s = d.col("x");
+        html.Node n = html.parse("<p>hi</p>");
+        hnsw.HnswIndex h = hnsw.new("cosine", 2, 4);
+        random.Generator g = donor.seeded(4);
+        this.assertTrue(aliased instanceof ndarray.NDArray);
+        this.assertTrue(s instanceof dataframe.Series);
+        this.assertTrue(n instanceof html.Node);
+        this.assertTrue(h instanceof hnsw.HnswIndex);
+        this.assertEquals("Generator", typeof(g));
+        this.assertFalse(d instanceof ndarray.NDArray);
+    }
+
+    @test
+    func typedSlotsRejectOtherValues(): void {
+        list<ndarray.NDArray> arrays = [donor.ones(1)];
+        any frame = donor.frame();
+        this.assertThrowsOf(func(): void { arrays.push(frame); }, "TypeError");
+    }
+}

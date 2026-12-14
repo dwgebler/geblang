@@ -4,6 +4,7 @@
  */
 import test;
 import collections;
+import bytes;
 import json;
 
 class CollectionsTest extends test.Test {
@@ -137,5 +138,15 @@ class CollectionsTest extends test.Test {
             xs.scan(0, func(int acc, int x): int { return acc + x; }));
         list<int> empty = [];
         this.assertEquals([0], empty.scan(0, func(int acc, int x): int { return acc + x; }));
+    }
+
+    @test
+    func bytesSizeAndMembership(): void {
+        let data = bytes.fromString("abc");
+        this.assertEquals(3, collections.length(data));
+        this.assertFalse(collections.isEmpty(data));
+        this.assertTrue(collections.isEmpty(bytes.fromString("")));
+        this.assertTrue(collections.contains(data, bytes.fromString("bc")));
+        this.assertFalse(collections.contains(data, bytes.fromString("ca")));
     }
 }

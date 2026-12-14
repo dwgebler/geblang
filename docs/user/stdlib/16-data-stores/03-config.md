@@ -98,9 +98,9 @@ io.println(cfg.getOr("mail.transport", "smtp"));
 
 ## Parsing
 
-`config.parse(format, text)` delegates to `serde.parse`, so it supports the
-formats available through the serialization modules, such as `json`, `yaml`,
-`toml`, and `xml` where the parsed top-level value is an object.
+`config.parse(format, text)` delegates to `serde.parse`, so it supports
+`json`, `yaml` (or `yml`) and `toml` where the parsed top-level value is an
+object.
 
 ```gb
 let cfg = config.parse("json", '{"server":{"port":8080}}');

@@ -13,6 +13,7 @@ func TestImportedParentAssignmentAcrossCacheAndBuild(t *testing.T) {
 }
 
 func runSourceModuleRegression(t *testing.T, fixtureDir, module string, names []string, expected ...string) {
+	cacheRoot := isolatedBytecodeCache(t)
 	t.Helper()
 	want := ""
 	if len(expected) > 0 {
@@ -48,7 +49,7 @@ func runSourceModuleRegression(t *testing.T, fixtureDir, module string, names []
 	for _, args := range [][]string{{"run", "runner.gb"}, {"run", "runner.gb"}, {"--disable-vm", "runner.gb"}} {
 		run(bin, args...)
 	}
-	cache, err := filepath.Glob(filepath.Join(dir, ".geblang-cache", "*", "*.gbc"))
+	cache, err := filepath.Glob(filepath.Join(cacheRoot, "*", "*.gbc"))
 	if err != nil || len(cache) == 0 {
 		t.Fatalf("cached bytecode missing: %v, %v", cache, err)
 	}

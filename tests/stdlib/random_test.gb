@@ -5,6 +5,7 @@
  */
 import test;
 import random;
+import async;
 
 class RandomTest extends test.Test {
     @test
@@ -95,5 +96,40 @@ class RandomTest extends test.Test {
             }
         }
         this.assertTrue(any_differ);
+    }
+
+    @test
+    func seededSequencesArePinned(): void {
+        random.seed(2024);
+        this.assertEquals(465, random.intRange(0, 1000));
+        this.assertEquals(97, random.intRange(0, 1000));
+        this.assertEquals(5218050163121071549, random.next());
+        this.assertFalse(random.bool());
+        let g = random.Generator(2024);
+        this.assertEquals(465, random.intRange(g, 0, 1000));
+        this.assertEquals([2, 1, 5, 3, 4], random.shuffle(g, [1, 2, 3, 4, 5]));
+        this.assertEquals("a", random.choice(g, ["a", "b", "c"]));
+    }
+
+    @test
+    func concurrentTasksShareGeneratorsSafely(): void {
+        let g = random.Generator(5);
+        list<any> workers = [];
+        for (int w = 0; w < 8; w++) {
+            workers.push(async.run(func(): int {
+                int bad = 0;
+                for (int i = 0; i < 300; i++) {
+                    int a = random.intRange(0, 10);
+                    int b = random.intRange(g, 0, 10);
+                    if (a < 0 || a >= 10 || b < 0 || b >= 10) {
+                        bad += 1;
+                    }
+                }
+                return bad;
+            }));
+        }
+        for (any worker in workers) {
+            this.assertEquals(0, await worker);
+        }
     }
 }

@@ -9,6 +9,7 @@ import (
 )
 
 func TestReflectionLocationsAndLocalScopesCachedAndBuilt(t *testing.T) {
+	cacheRoot := isolatedBytecodeCache(t)
 	bin := buildGeblangBinary(t, false)
 	dir := t.TempDir()
 	donor, err := os.ReadFile("../../tests/reflect/location_values_donor.gb")
@@ -86,7 +87,7 @@ export func main(): void {
 	for _, args := range [][]string{{"run", "runner.gb"}, {"run", "runner.gb"}, {"--disable-vm", "runner.gb"}} {
 		run(bin, args...)
 	}
-	cache, err := filepath.Glob(filepath.Join(dir, ".geblang-cache", "*", "*.gbc"))
+	cache, err := filepath.Glob(filepath.Join(cacheRoot, "*", "*.gbc"))
 	if err != nil || len(cache) == 0 {
 		t.Fatalf("cache files=%v, error=%v", cache, err)
 	}

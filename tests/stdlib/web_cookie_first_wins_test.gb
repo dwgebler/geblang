@@ -1,0 +1,44 @@
+/**
+ * @title duplicate request cookies
+ * @summary Request.cookies and Request.cookie keep the first value of a
+ * repeated cookie name, as browsers order the most specific cookie first.
+ */
+import test;
+import web.http;
+import web.session;
+
+func sessionIdFrom(dict<string, any> response): string {
+    for (any raw in http.headerValues(response, "Set-Cookie")) {
+        string line = raw as string;
+        if (line.startsWith("geb_sid=")) {
+            return line.substring(8, line.indexOf(";"));
+        }
+    }
+    return "";
+}
+
+func requestWithCookie(string cookie): dict<string, any> {
+    return {"method": "GET", "path": "/", "headers": {"Cookie": cookie}};
+}
+
+class WebCookieFirstWinsTest extends test.Test {
+    @test
+    func firstDuplicateWins(): void {
+        let req = http.Request(requestWithCookie("geb_sid=host; a=1; geb_sid=other"));
+        this.assertEquals("host", req.cookie("geb_sid"));
+        this.assertEquals({"geb_sid": "host", "a": "1"}, req.cookies());
+    }
+
+    @test
+    func laterDuplicateCannotReplaceTheSession(): void {
+        session.MemorySessionStore store = session.memorySessionStore();
+        string id = sessionIdFrom(store.save({}, {"user": "ada"}, {}));
+        this.assertFalse(id.isEmpty());
+
+        dict<string, any> own = store.load(requestWithCookie("geb_sid=${id}; geb_sid=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"));
+        dict<string, any> planted = store.load(requestWithCookie("geb_sid=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA; geb_sid=${id}"));
+
+        this.assertEquals("ada", own["user"]);
+        this.assertEquals({}, planted);
+    }
+}

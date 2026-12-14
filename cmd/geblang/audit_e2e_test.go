@@ -8,6 +8,7 @@ import (
 )
 
 func TestAuditRepairsAcrossImportedCachedAndBuiltPaths(t *testing.T) {
+	cacheRoot := isolatedBytecodeCache(t)
 	bin := buildGeblangBinary(t, false)
 	dir := t.TempDir()
 	files := map[string]string{
@@ -92,7 +93,7 @@ export func main(list<string> args): int {
 			t.Fatalf("%v: got %q, want %q", args, got, want)
 		}
 	}
-	if _, err := os.Stat(filepath.Join(dir, ".geblang-cache")); err != nil {
+	if _, err := os.Stat(cacheRoot); err != nil {
 		t.Fatal(err)
 	}
 	out := filepath.Join(dir, "audit")

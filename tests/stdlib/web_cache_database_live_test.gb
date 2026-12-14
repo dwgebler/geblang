@@ -1,0 +1,80 @@
+/**
+ * @title database cache and session stores on PostgreSQL and MySQL
+ * @summary install, a replacing set, concurrent sets of one key, and a
+ *          session round trip work on each server dialect. Gated on
+ *          GEBLANG_PG_DSN / GEBLANG_MYSQL_DSN.
+ */
+import test;
+import async;
+import db;
+import sys;
+import web.cache as cache;
+import web.http as http;
+import web.session as session;
+
+class WebCacheDatabaseLiveTest extends test.Test {
+    func exercise(string driver, string dsn): void {
+        let conn = db.open(driver, dsn);
+        db.exec(conn, "drop table if exists geb_cache_live");
+        let store = cache.databaseCacheStore(conn, "geb_cache_live", 60).install();
+        store.set("k", "first");
+        store.set("k", "second");
+        list<any> workers = [];
+        for (int w = 0; w < 40; w++) {
+            int id = w;
+            workers.push(async.run(func(): int {
+                try {
+                    store.set("hot", {"writer": id});
+                    return 0;
+                } catch (Error e) {
+                    return 1;
+                }
+            }));
+        }
+        int failures = 0;
+        for (any worker in workers) {
+            failures += await worker as int;
+        }
+        let value = store.get("k");
+        let hot = store.get("hot") as dict<string, any>;
+        db.exec(conn, "drop table geb_cache_live");
+        db.exec(conn, "drop table if exists geb_session_live");
+        let sessions = session.databaseSessionStore(conn, "geb_session_live", 60).install();
+        dict<string, any> saved = sessions.save({}, {"user": "ada"}, {});
+        string cookie = "";
+        for (any raw in http.headerValues(saved, "Set-Cookie")) {
+            string line = raw as string;
+            if (line.startsWith("geb_sid=")) {
+                cookie = line.substring(0, line.indexOf(";"));
+            }
+        }
+        dict<string, any> loaded = sessions.load({"method": "GET", "path": "/", "headers": {"Cookie": cookie}});
+        db.exec(conn, "drop table geb_session_live");
+        db.close(conn);
+
+        this.assertEquals("second", value);
+        this.assertEquals(0, failures);
+        this.assertTrue((hot["writer"] as int) < 40);
+        this.assertEquals("ada", loaded["user"]);
+    }
+
+    @test
+    func postgres(): void {
+        let dsn = sys.getenv("GEBLANG_PG_DSN") ?? "";
+        if (dsn == "") {
+            this.skip("GEBLANG_PG_DSN unset");
+            return;
+        }
+        this.exercise("postgres", dsn);
+    }
+
+    @test
+    func mysql(): void {
+        let dsn = sys.getenv("GEBLANG_MYSQL_DSN") ?? "";
+        if (dsn == "") {
+            this.skip("GEBLANG_MYSQL_DSN unset");
+            return;
+        }
+        this.exercise("mysql", dsn);
+    }
+}

@@ -1,6 +1,7 @@
 package bytecode
 
 import (
+	"bytes"
 	"fmt"
 	"geblang/internal/native"
 	"geblang/internal/runtime"
@@ -28,6 +29,8 @@ func (vm *VM) collectionsNativeCall(fn string, args []runtime.Value) (runtime.Va
 			return runtime.SmallInt{Value: int64(len(v.Elements))}, nil
 		case runtime.String:
 			return runtime.SmallInt{Value: int64(len([]rune(v.Value)))}, nil
+		case runtime.Bytes:
+			return runtime.SmallInt{Value: int64(len(v.Value))}, nil
 		default:
 			return nil, fmt.Errorf("collections.length does not support %s", args[0].TypeName())
 		}
@@ -43,6 +46,8 @@ func (vm *VM) collectionsNativeCall(fn string, args []runtime.Value) (runtime.Va
 		case runtime.Set:
 			return runtime.Bool{Value: len(v.Elements) == 0}, nil
 		case runtime.String:
+			return runtime.Bool{Value: len(v.Value) == 0}, nil
+		case runtime.Bytes:
 			return runtime.Bool{Value: len(v.Value) == 0}, nil
 		default:
 			return nil, fmt.Errorf("collections.isEmpty does not support %s", args[0].TypeName())
@@ -75,6 +80,12 @@ func (vm *VM) collectionsNativeCall(fn string, args []runtime.Value) (runtime.Va
 				return nil, fmt.Errorf("collections.contains string needle must be string")
 			}
 			return runtime.Bool{Value: strings.Contains(v.Value, sub.Value)}, nil
+		case runtime.Bytes:
+			needle, ok := args[1].(runtime.Bytes)
+			if !ok {
+				return nil, fmt.Errorf("collections.contains bytes needle must be bytes")
+			}
+			return runtime.Bool{Value: bytes.Contains(v.Value, needle.Value)}, nil
 		default:
 			return nil, fmt.Errorf("collections.contains does not support %s", args[0].TypeName())
 		}

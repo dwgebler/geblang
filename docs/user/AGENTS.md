@@ -1212,6 +1212,7 @@ permissions:                         # capabilities baked into built binaries
 ```sh
 geblang init [--name myapp] [--source src]      # write geblang.yaml
 geblang install                                 # fetch every dependency into vendor/, pin geblang.lock
+geblang install --update                        # re-resolve every dependency and re-pin the lock
 geblang install <git-url>[@version] [<name>]    # add one dependency and fetch it
 geblang resolve --explain <module>              # why an import resolves where it does
 geblang doc [--format markdown|json] [--out f] <file-or-dir>   # API docs from doc comments

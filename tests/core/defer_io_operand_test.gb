@@ -1,0 +1,31 @@
+/**
+ * @title deferred io calls inside expressions
+ * @summary A function that defers a single-argument io call returns its value
+ * intact when called in the middle of an expression.
+ */
+import test;
+import io;
+
+func closesMemory(): int {
+    let m = io.memory();
+    defer io.close(m);
+    return 1;
+}
+
+func checksPath(): int {
+    defer io.exists("/no/such/path");
+    return 3;
+}
+
+class DeferIoOperandTest extends test.Test {
+    @test
+    func deferredIoKeepsCallerOperands(): void {
+        this.assertEquals(11, 10 + closesMemory());
+        this.assertEquals([3, 103], [checksPath(), 100 + checksPath()]);
+        int total = 0;
+        for (int i = 0; i < 3; i++) {
+            total = total + closesMemory() + checksPath();
+        }
+        this.assertEquals(12, total);
+    }
+}

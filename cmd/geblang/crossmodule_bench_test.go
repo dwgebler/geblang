@@ -43,9 +43,10 @@ func writeCMBenchFixture(tb testing.TB) (dir string, mainPath string) {
 // BenchmarkCrossModuleColdStart times a full cold run: cache absent so the
 // binary must parse, analyze (cross-module), compile, write .gbc, and execute.
 func BenchmarkCrossModuleColdStart(b *testing.B) {
+	cacheRoot := isolatedBytecodeCache(b)
 	bin := buildGeblangBinary(b, false)
 	dir, _ := writeCMBenchFixture(b)
-	cacheDir := filepath.Join(dir, ".geblang-cache")
+	cacheDir := cacheRoot
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
 		os.RemoveAll(cacheDir)
