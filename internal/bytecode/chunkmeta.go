@@ -169,6 +169,9 @@ func (meta *chunkSharedMeta) prepare(chunk Chunk) {
 		for i, classInfo := range chunk.Classes {
 			classIndex[strings.ToLower(classInfo.Name)] = i
 		}
+		for i := range functions {
+			markLeanEntry(&functions[i], chunk.Instructions)
+		}
 		meta.preparedFunctions = functions
 		meta.classIndex = classIndex
 		meta.overloads = buildOverloadTable(chunk.Classes, chunk.Functions)

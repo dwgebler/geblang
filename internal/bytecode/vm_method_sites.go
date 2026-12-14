@@ -107,6 +107,9 @@ func (vm *VM) fastMethodCall(instruction Instruction, ip int, name string, nameI
 	if !vm.stackArgsFit(function, vm.stack[base+1:], 1, !site.exact) {
 		return 0, nil, false
 	}
+	if next, ok := vm.enterLeanMethod(function, instance, base, ip, instruction.Line); ok {
+		return next, nil, true
+	}
 	stackArgs := vm.stack[base:]
 	vm.stack = vm.stack[:base]
 	depth := len(vm.frames)
@@ -424,6 +427,12 @@ func (vm *VM) fastMethodValueCall(instruction Instruction, ip int, argc int, lit
 	}
 	function := &vm.curMod.Chunk.Functions[target.Index]
 	vm.stack[base] = runtime.VMValueFromValue(instance)
+	if next, ok := vm.enterLeanMethod(function, instance, base, ip, instruction.Line); ok {
+		if vm.moduleLoader != nil {
+			vm.frames[len(vm.frames)-1].ownBridgedReturn = true
+		}
+		return next, nil, true
+	}
 	stackArgs := vm.stack[base:]
 	vm.stack = vm.stack[:base]
 	depth := len(vm.frames)

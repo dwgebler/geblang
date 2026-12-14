@@ -364,16 +364,23 @@ array, so function calls are just an IP jump.
 
 ```go
 type Instruction struct {
-    Op       Op       // opcode byte
     Operands []int64  // variable-length operand list
-    Line     int
-    Column   int
+    Op       Op       // opcode byte
+    Discard  bool     // statement-form store: do not push the stored value
+    Column   uint16
+    Line     int32
 }
 ```
 
 Operands are 64-bit signed integers. Most opcodes take zero or one operand
 (a constant pool index, a local slot, a jump target). Multi-operand instructions
 are rare.
+
+A store or increment normally pushes the value it stores, because an
+assignment is an expression (`b = (a = 5) + 1`). When it is a statement
+(`total = total + i;`, `i++`, a `for (... in ...)` element store), the
+compiler sets `Discard` instead of following it with `OpPop`, so the VM
+neither pushes nor pops the value.
 
 ### Opcodes
 

@@ -16,6 +16,7 @@ import (
 	"geblang/internal/lexer"
 	"geblang/internal/modules"
 	"geblang/internal/parser"
+	"geblang/internal/profiling"
 	"geblang/internal/transpiler"
 	"geblang/pkg/transpilert"
 )
@@ -31,13 +32,13 @@ func runBuildNative(entry, outPath, absPkgDir string, entrySig entryMainSig) {
 	entryPath, err := resolver.Resolve(entry)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "geblang build --native: cannot resolve entry module %q: %v\n", entry, err)
-		os.Exit(1)
+		profiling.Exit(1)
 	}
 
 	allModules, err := bundle.WalkImports(entry, entryPath, resolver, check.IsNativeImport)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "geblang build --native: %v\n", err)
-		os.Exit(1)
+		profiling.Exit(1)
 	}
 
 	modulesAst := make(map[string]*ast.Program, len(allModules))
@@ -46,18 +47,18 @@ func runBuildNative(entry, outPath, absPkgDir string, entrySig entryMainSig) {
 		src, err := os.ReadFile(absPath)
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "geblang build --native: read %s: %v\n", absPath, err)
-			os.Exit(1)
+			profiling.Exit(1)
 		}
 		p := parser.New(lexer.New(string(src)))
 		prog := p.ParseProgram()
 		if errs := p.Errors(); len(errs) != 0 {
 			fmt.Fprintf(os.Stderr, "geblang build --native: parse %s: %s\n", absPath, strings.Join(errs, "; "))
-			os.Exit(1)
+			profiling.Exit(1)
 		}
 		if _, diags := embedfold.Fold(prog, absPath, embedfold.Inline); len(diags) > 0 {
 			d := diags[0]
 			fmt.Fprintf(os.Stderr, "geblang build --native: %s:%d:%d: %s\n", absPath, d.Line, d.Column, d.Message)
-			os.Exit(1)
+			profiling.Exit(1)
 		}
 		modulesAst[canonical] = prog
 		sources[canonical] = absPath
@@ -73,11 +74,11 @@ func runBuildNative(entry, outPath, absPkgDir string, entrySig entryMainSig) {
 	})
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "geblang build --native: transpile: %v\n", err)
-		os.Exit(1)
+		profiling.Exit(1)
 	}
 
 	if failNativeDiagnostics(diags) {
-		os.Exit(1)
+		profiling.Exit(1)
 	}
 
 	absOut, err := filepath.Abs(outPath)
@@ -86,7 +87,7 @@ func runBuildNative(entry, outPath, absPkgDir string, entrySig entryMainSig) {
 	}
 	if err := buildNativeBinary(out, absOut, entry); err != nil {
 		fmt.Fprintf(os.Stderr, "geblang build --native: %v\n", err)
-		os.Exit(1)
+		profiling.Exit(1)
 	}
 
 	fmt.Printf("geblang build --native: wrote %s\n", absOut)

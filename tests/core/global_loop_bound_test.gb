@@ -1,0 +1,70 @@
+/**
+ * @title Loops bounded by a module variable
+ * @summary A loop condition comparing an int local with an int module
+ * variable sees every change to that variable, including big ints.
+ */
+import test;
+
+int limit = 4;
+int maxInt = 9223372036854775807;
+
+class Stepper {
+    func steps(): int {
+        int c = 0;
+        while (c < limit) { c++; }
+        return c;
+    }
+}
+
+class DoubleStepper extends Stepper {
+    func both(): int { return this.steps() + this.steps(); }
+}
+
+class GlobalLoopBoundTest extends test.Test {
+    @test
+    func everyComparisonAgainstAModuleVariable(): void {
+        int k = 0;
+        while (k <= limit) { k++; }
+        this.assertEquals(5, k);
+        while (k > limit) { k--; }
+        this.assertEquals(4, k);
+        while (k >= limit) { k = k - 3; }
+        this.assertEquals(1, k);
+        while (k != limit) { k++; }
+        this.assertEquals(4, k);
+        while (k == limit) { k++; }
+        this.assertEquals(5, k);
+    }
+
+    @test
+    func boundChangesInsideTheLoopAreSeen(): void {
+        int count = 0;
+        for (int i = 0; i < limit; i++) {
+            count++;
+            if (i == 1) { limit = limit + 2; }
+        }
+        limit = 4;
+        this.assertEquals(6, count);
+    }
+
+    @test
+    func bigIntValuesCompareExactly(): void {
+        int j = 9223372036854775806;
+        while (j < maxInt) { j++; }
+        j++;
+        bool past = j > maxInt;
+        int rounds = 0;
+        while (j > maxInt) { j = maxInt; rounds++; }
+        this.assertTrue(past);
+        this.assertEquals(1, rounds);
+    }
+
+    @test
+    func capturedLocalsAndInheritedMethods(): void {
+        int c = 0;
+        let bump = func(): void { c++; };
+        while (c < limit) { bump(); }
+        this.assertEquals(4, c);
+        this.assertEquals(8, DoubleStepper().both());
+    }
+}

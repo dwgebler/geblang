@@ -197,9 +197,12 @@ func (vm *VM) constructClassBuffered(instruction Instruction, ip int, classIndex
 		return vm.constructDecorated(instruction, ip, classInfo, plan, freezes, functionIndex, decorated, args, instance)
 	}
 	callBuf[0] = instance
-	nextIP, err := vm.startPrevalidatedFunction(instruction, ip, &vm.curMod.Chunk.Functions[functionIndex], callBuf, instance)
-	if err != nil {
-		return 0, err
+	nextIP, lean := vm.enterLeanConstructor(&vm.curMod.Chunk.Functions[functionIndex], callBuf, instance, ip, instruction.Line)
+	if !lean {
+		nextIP, err = vm.startPrevalidatedFunction(instruction, ip, &vm.curMod.Chunk.Functions[functionIndex], callBuf, instance)
+		if err != nil {
+			return 0, err
+		}
 	}
 	if freezes && len(vm.frames) > 0 {
 		vm.frames[len(vm.frames)-1].isImmutableClass = true
@@ -345,7 +348,7 @@ func (vm *VM) getField(instruction Instruction, ip int) (int, error) {
 				switch receiver := vm.stack[n-1].Boxed.(type) {
 				case *runtime.Instance:
 					if receiver.Err == nil {
-						if value, found := receiver.GetField(name.Value); found {
+						if value, found := vm.readFieldAtSite(receiver, name.Value, ip); found {
 							vm.cacheFieldShape(receiver.Class, name.Value, true)
 							vm.stack[n-1] = runtime.VMValueFromValue(value)
 							return ip, nil
@@ -887,7 +890,10 @@ func (vm *VM) callParentConstructor(instruction Instruction, ip int) (int, error
 	if callBuf == nil {
 		callBuf = append([]runtime.Value{instance}, args...)
 	}
-	nextIP, err := vm.startPrevalidatedFunction(instruction, ip, &vm.curMod.Chunk.Functions[functionIndex], callBuf, runtime.Null{})
+	nextIP, lean := vm.enterLeanConstructor(&vm.curMod.Chunk.Functions[functionIndex], callBuf, runtime.Null{}, ip, instruction.Line)
+	if !lean {
+		nextIP, err = vm.startPrevalidatedFunction(instruction, ip, &vm.curMod.Chunk.Functions[functionIndex], callBuf, runtime.Null{})
+	}
 	if err == nil && len(parent.ImmutableFields) > 0 && len(vm.frames) > 0 {
 		vm.frames[len(vm.frames)-1].immutableFieldsToLock = parent.ImmutableFields
 		vm.frames[len(vm.frames)-1].lockInstance = instance

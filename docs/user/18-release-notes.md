@@ -1,5 +1,30 @@
 # Release Notes
 
+## 1.52.0
+
+### Changed
+
+- On the bytecode VM, an assignment or `++`/`--` used as a statement no longer
+  pushes its value only to discard it. Loops that update counters and
+  accumulators run 13 to 20% faster, and many call-heavy loops about 10%
+  faster. Cached bytecode from earlier releases is recompiled once.
+- A loop condition comparing an int local with an int module variable
+  (`for (int i = 0; i < n; i++)` with `n` declared at the top level) is now a
+  single VM instruction, making such loops up to 15% faster.
+- Calling a function value or closure (`let f = add; f(1, 2)`) enters the
+  function directly on the VM, about 20 to 25% faster per call.
+- Method calls on objects of the calling module, including bound method values
+  and inherited methods, enter the method with fewer checks, 3 to 6% faster.
+- Constructing objects through their own or a parent constructor enters the
+  constructor with fewer checks, about 4% faster.
+- Field defaults are copied into a new object in one step after the class's
+  first construction, making construction of objects with many defaulted
+  fields up to 20% faster.
+- Field reads and writes reuse the field position found at each access site,
+  making object construction about 5% faster.
+- An `instanceof` check that keeps seeing objects of the same class answers
+  without walking the class hierarchy again, about 20% faster.
+
 ## 1.51.2
 
 ### Security
@@ -12,7 +37,11 @@
   in place of the source, and a cache copied with a checkout was trusted. A
   shared or foreign-owned cache directory disables caching. `geblang cache
   clean` removes the per-user cache; old `.geblang-cache/` directories are no
-  longer read and can be deleted.
+  longer read and can be deleted. When the user cache directory is missing or
+  unusable, the cache and the extracted standard library use a private
+  `geblang-<uid>` directory under the system temp directory; if that is
+  unusable too, the standard library goes to a temporary directory removed on
+  exit, caching is off, and `geblang doctor` says so.
 - A `stdlib/` directory in the working directory or any of its parents no
   longer replaces the standard library, and the embedded standard library is
   extracted only into a directory private to the current user.
@@ -27,6 +56,10 @@
   no longer replace the real one.
 - `DatabaseCacheStore.set` writes with an upsert, so concurrent writers of one
   key no longer fail on the primary key.
+- Behind `trustedProxies`, when every address in `X-Forwarded-For` is a trusted
+  proxy, `clientIp` is the leftmost address in the header, or the peer's address
+  if none parse. It used to be the first entry unchecked, so a client inside a
+  trusted range could set its IP to any text.
 
 ### Added
 
@@ -54,6 +87,15 @@
   `http.request(method, url, body)` is a `Response`.
 - The `sys.process*` handle functions are in the editor catalog and checked by
   `geblang check`.
+- `geblang check` now types native call results: a built-in module function
+  (also through a `from` import) or a method on a built-in class whose result
+  cannot go into a typed variable, field, return or parameter is an error, as
+  is a `void` native's result in a non-nullable target. Method results, built-in
+  method results and calls into other modules passed as arguments are checked
+  too. Such code already failed with `TypeError` when the line ran; nullable,
+  `any` and `let`-bound results are unchanged.
+- `io.writeBytes` through a handle is documented as returning the byte count,
+  and `reflect.setField` as returning the instance, as both always did.
 - `random.Generator` values report `Generator`, not `Random`.
 - The `config.parse` docs no longer list `xml`, which was never supported.
 
@@ -67,7 +109,8 @@
   `histogram`, `snapshot` left them out, and `reset` kept their values.
 - An undeclared label key in a metrics call named the wrong key in its error.
 - `reflect.hasDecorator(C, "immutable")` returned false on the VM for an
-  `@immutable` class imported from another module.
+  `@immutable` class imported from another module, or looked up with
+  `reflect.class(name)` or `reflect.classes()`.
 - A function returned by a native inside a dict printed as `<func <closure>>`
   on the VM instead of `<func>`.
 - Closing a process's stdin twice raised an error.

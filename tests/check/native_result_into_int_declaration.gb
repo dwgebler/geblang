@@ -1,0 +1,4 @@
+# A native function's catalogued string result cannot initialise an int.
+import json;
+
+int count = json.stringify(1);

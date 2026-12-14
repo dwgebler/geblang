@@ -2071,7 +2071,7 @@ func (a *Analyzer) checkCallAgainstSignatures(call *ast.CallExpression, tok toke
 	}
 	countFits := sigsAcceptCount(sigs, len(call.Arguments))
 	for _, arg := range call.Arguments {
-		argType := a.expressionTypeName(arg.Value)
+		argType := a.argumentType(arg.Value)
 		// An `any` argument picks its overload at run time, but no overload takes the wrong argument count.
 		if !argType.known || argType.name == "any" {
 			if !countFits {
@@ -2132,7 +2132,7 @@ func (a *Analyzer) spreadCallMismatch(call *ast.CallExpression, sigs []MethodSig
 	args := make([]typeInfo, len(call.Arguments))
 	parts := make([]string, len(call.Arguments))
 	for i, arg := range call.Arguments {
-		args[i] = a.expressionTypeName(arg.Value)
+		args[i] = a.argumentType(arg.Value)
 		parts[i] = args[i].display()
 		if arg.Spread {
 			parts[i] = "..." + parts[i]
@@ -2204,7 +2204,7 @@ func (a *Analyzer) namedCallMismatch(call *ast.CallExpression, sigs []MethodSign
 		if arg.Name != nil {
 			bound[i].Name = arg.Name.Value
 		}
-		args[i] = a.expressionTypeName(arg.Value)
+		args[i] = a.argumentType(arg.Value)
 		literals[i] = ast.IsIntegerLiteral(arg.Value)
 		opaque = opaque || !args[i].known || args[i].name == "any"
 	}
@@ -2791,7 +2791,7 @@ func (a *Analyzer) validateCallExpression(expr ast.Expression, expected typeInfo
 			a.errorAt(ident.Token, "no matching overload for %s returning %s", ident.Value, expected.display())
 			return
 		}
-		argType := a.expressionTypeName(arg.Value)
+		argType := a.argumentType(arg.Value)
 		if !argType.known || strings.EqualFold(argType.name, "any") {
 			return
 		}
@@ -3058,7 +3058,7 @@ func (a *Analyzer) checkConstructorCallBindings(call *ast.CallExpression, ident 
 		if arg.Name != nil || arg.Spread {
 			return
 		}
-		argType := a.expressionTypeName(arg.Value)
+		argType := a.argumentType(arg.Value)
 		// An `any`-typed argument is statically opaque; runtime
 		// enforcement owns that case.
 		if !argType.known || strings.EqualFold(argType.name, "any") {
@@ -3138,7 +3138,7 @@ func (a *Analyzer) validateCallArgs(call *ast.CallExpression) {
 		if arg.Name != nil || arg.Spread {
 			return
 		}
-		argType := a.expressionTypeName(arg.Value)
+		argType := a.argumentType(arg.Value)
 		if !argType.known {
 			return
 		}
@@ -3169,6 +3169,30 @@ func (a *Analyzer) validateCallArgs(call *ast.CallExpression) {
 			return
 		}
 		a.errorAt(ident.Token, "no matching overload for %s: got (%s), expected (%s)", ident.Value, displayTypeInfos(args), expected)
+		return
+	}
+	if len(overloads) == 1 {
+		a.checkResultArguments(call, ident.Value, args, overloads[0])
+	}
+}
+
+// checkResultArguments reports a call result the compiler cannot type (a method, imported or native call) passed where its base type cannot go.
+func (a *Analyzer) checkResultArguments(call *ast.CallExpression, callee string, args []typeInfo, overload methodInfo) {
+	if overload.variadic || len(args) < overload.minArgs || len(args) > len(overload.parameters) || len(overload.paramNames) != len(overload.parameters) {
+		return
+	}
+	for i, arg := range call.Arguments {
+		inner, ok := arg.Value.(*ast.CallExpression)
+		if !ok || !a.resultMisfits(overload.parameters[i], args[i]) {
+			continue
+		}
+		if ident, ok := inner.Callee.(*ast.Identifier); ok {
+			if _, isClass := a.classes[ident.Value]; isClass || len(a.functions[strings.ToLower(ident.Value)]) > 0 {
+				continue
+			}
+		}
+		a.errorAt(tokenOfExpression(arg.Value), "%s expects %s for parameter '%s', got %s", callee, overload.parameters[i].display(), overload.paramNames[i], args[i].display())
+		return
 	}
 }
 

@@ -1,0 +1,107 @@
+/**
+ * @title Method calls in loops
+ * @summary Methods called through typed and untyped receivers, bound method
+ * values and subclasses keep their decorators, patches, argument checks and
+ * error traces.
+ */
+import test;
+
+func traced(any next): any {
+    return func(int n): int { return (next(n) as int) + 1000; };
+}
+
+class Meter {
+    int base;
+
+    func Meter(int base) {
+        this.base = base;
+    }
+
+    func read(int n): int {
+        return this.base + n;
+    }
+
+    @traced
+    func marked(int n): int {
+        return n;
+    }
+
+    func sweep(int n): int {
+        int total = 0;
+        for (int i = 0; i < n; i++) {
+            total = total + this.read(i);
+        }
+        return total;
+    }
+
+    func fail(int n): int {
+        throw RuntimeError("fail ${n}");
+    }
+}
+
+class FineMeter extends Meter {
+    func FineMeter(int base) {
+        parent(base);
+    }
+
+    func read(int n): int {
+        return this.base * 100 + n;
+    }
+}
+
+class MethodCallEntryTest extends test.Test {
+    @test
+    func typedUntypedAndBoundReceivers(): void {
+        Meter typed = Meter(5);
+        let untyped = Meter(5);
+        let bound = typed.read;
+        int total = 0;
+        for (int i = 0; i < 3; i++) {
+            total = total + typed.read(i) + untyped.read(i) + bound(i);
+        }
+        this.assertEquals(54, total);
+        this.assertEquals("9223372036854775812", "${bound(9223372036854775807)}");
+    }
+
+    @test
+    func overridesDispatchOnTheRuntimeClass(): void {
+        Meter m = FineMeter(2);
+        this.assertEquals(201, m.read(1));
+        this.assertEquals(603, m.sweep(3));
+    }
+
+    @test
+    func decoratedMethodsKeepTheirWrapper(): void {
+        Meter typed = Meter(0);
+        let untyped = Meter(0);
+        this.assertEquals(1003, typed.marked(3));
+        this.assertEquals(1004, untyped.marked(4));
+    }
+
+    @test
+    func patchInstalledMidLoopTakesEffect(): void {
+        Meter m = Meter(1);
+        list<int> seen = [];
+        for (int i = 0; i < 4; i++) {
+            if (i == 2) {
+                test.patch(Meter, "read", func(Meter self, int n): int { return -n; });
+            }
+            seen.push(m.read(i));
+        }
+        this.assertEquals([1, 2, -2, -3], seen);
+    }
+
+    @test
+    func errorsTraceTheMethod(): void {
+        Meter m = Meter(1);
+        list<string> names = [];
+        try {
+            m.fail(2);
+        } catch (Error e) {
+            for (frame in e.stackTrace().toList()) {
+                names.push((frame as dict<string, any>)["function"] as string);
+            }
+        }
+        this.assertEquals("Meter.fail", names[0]);
+    }
+}

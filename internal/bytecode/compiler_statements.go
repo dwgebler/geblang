@@ -523,7 +523,7 @@ func (c *Compiler) emitDestructuredStore(name string, line, column int) error {
 	} else {
 		c.emitAt(OpSetGlobal, line, column, resolved.slot)
 	}
-	c.emitAt(OpPop, line, column)
+	c.markDiscarded()
 	return nil
 }
 
@@ -664,7 +664,7 @@ func (c *Compiler) compileForInStatement(stmt *ast.ForStatement) error {
 		c.emitAt(OpGetLocal, stmt.Token.Line, stmt.Token.Column, valueSlot)
 		c.emitTypedAssert(loopRef, elementProven, stmt.Token.Line, stmt.Token.Column)
 		c.emitAt(OpSetLocal, stmt.Token.Line, stmt.Token.Column, targetSlots[0])
-		c.emitAt(OpPop, stmt.Token.Line, stmt.Token.Column)
+		c.markDiscarded()
 	} else {
 		comprehension := int64(0)
 		if stmt.Comprehension {
@@ -2124,5 +2124,50 @@ func (c *Compiler) discardValue(expr ast.Expression, line, column int) {
 		c.displayResultAt, c.displayResultCall = -1, nil
 		return
 	}
+	if c.discardStoreResult(expr) {
+		return
+	}
 	c.emitAt(OpPop, line, column)
+}
+
+// discardStoreResult turns the store ending an assignment or increment statement into its non-pushing form.
+func (c *Compiler) discardStoreResult(expr ast.Expression) bool {
+	switch e := expr.(type) {
+	case *ast.AssignmentExpression, *ast.PostfixExpression:
+	case *ast.PrefixExpression:
+		if !ast.IsIncrementOperator(e.Operator) {
+			return false
+		}
+		n := len(c.chunk.Instructions)
+		if n >= 3 && intSlotUpdateOps[c.chunk.Instructions[n-3].Op] && c.chunk.Instructions[n-2].Op == OpPop &&
+			(c.chunk.Instructions[n-1].Op == OpGetLocal || c.chunk.Instructions[n-1].Op == OpGetGlobal) &&
+			c.chunk.Instructions[n-1].Operands[0] == c.chunk.Instructions[n-3].Operands[0] {
+			c.chunk.Instructions = c.chunk.Instructions[:n-2]
+			c.markDiscarded()
+			return true
+		}
+	default:
+		return false
+	}
+	n := len(c.chunk.Instructions)
+	if n == 0 || !discardableStoreOps[c.chunk.Instructions[n-1].Op] || c.chunk.Instructions[n-1].Discard {
+		return false
+	}
+	c.markDiscarded()
+	return true
+}
+
+func (c *Compiler) markDiscarded() {
+	c.chunk.Instructions[len(c.chunk.Instructions)-1].Discard = true
+}
+
+var intSlotUpdateOps = map[Op]bool{OpIncLocalInt: true, OpDecLocalInt: true, OpIncGlobalInt: true, OpDecGlobalInt: true}
+
+// discardableStoreOps push the value they store; their handlers skip the push when Discard is set.
+var discardableStoreOps = map[Op]bool{
+	OpSetLocal: true, OpSetGlobal: true, OpAppendLocalList: true, OpAppendGlobalList: true,
+	OpIncLocalInt: true, OpDecLocalInt: true, OpIncGlobalInt: true, OpDecGlobalInt: true,
+	OpAddLocalIntLocal: true, OpSubLocalIntLocal: true, OpAddLocalIntConst: true, OpSubLocalIntConst: true,
+	OpAddLocalIntGlobal: true, OpSubLocalIntGlobal: true, OpAddGlobalIntGlobal: true, OpSubGlobalIntGlobal: true,
+	OpAddGlobalIntConst: true, OpSubGlobalIntConst: true, OpAddGlobalIntLocal: true, OpSubGlobalIntLocal: true,
 }

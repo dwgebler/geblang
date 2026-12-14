@@ -13,6 +13,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"geblang/internal/privdir"
 )
 
 // Interval is the sampling period.
@@ -201,9 +203,10 @@ func Finish() {
 	})
 }
 
-// Exit finishes profiling and exits the process with code.
+// Exit finishes profiling, removes private temp dirs and exits the process with code.
 func Exit(code int) {
 	Finish()
+	privdir.RemoveTemps()
 	os.Exit(code)
 }
 

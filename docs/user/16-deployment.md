@@ -114,10 +114,13 @@ When you deploy source and run it with `geblang` directly, compiled
 bytecode is cached per user, under `geblang/bytecode/<toolchain-version>-<build-id>/`
 in the user cache directory (`$XDG_CACHE_HOME`, or `~/.cache` on Linux,
 `~/Library/Caches` on macOS, `%LocalAppData%` on Windows). When there is no
-user cache directory, as for a service without `HOME`, it falls back to
-`geblang-<uid>` under the system temp directory. The directory is created with
-mode `0700`; if it is owned by another user or others can write to it, geblang
-does not cache. Each entry carries a MAC under a key that only that user can
+user cache directory, or it cannot be used (a service without `HOME`, a
+directory left owned by root by a `sudo` run), it falls back to
+`geblang-<uid>` under the system temp directory. Each directory is created with
+mode `0700` and used only if this user owns it and no one else can write to
+it. If neither can be used, geblang does not cache, extracts the standard
+library into a temporary directory that it removes on exit, and `geblang
+doctor` reports `cache: disabled`. Each entry carries a MAC under a key that only that user can
 read, bound to the source file's real absolute path, so a cache entry copied
 from another user, another checkout or a shared directory is recompiled, never
 run. A `.geblang-cache/` directory in a project, which older releases created,

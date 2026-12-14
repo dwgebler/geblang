@@ -38,6 +38,8 @@ type fieldWriteSite struct {
 	class *runtime.Class
 	name  string
 	field *fieldTypeCache
+	shape *runtime.FieldShape
+	slot  int
 }
 
 type fieldWriteSiteCache [fieldWriteSiteSize]fieldWriteSite
@@ -82,7 +84,11 @@ func (vm *VM) setFieldAtSite(instruction Instruction, ip int) (next int, err err
 			return next, err, true
 		}
 	}
-	vm.writeField(instance, site.name, value)
+	locked := vm.lockProgramWrite()
+	if !instance.SetSlot(site.shape, site.slot, value) {
+		instance.SetField(site.name, value)
+	}
+	runtime.UnlockProgramWrite(locked)
 	vm.stack[n-2] = result
 	vm.truncateStack(n - 1)
 	return ip, nil, true
@@ -99,7 +105,45 @@ func (vm *VM) recordFieldWriteSite(ip int, instance *runtime.Instance, name stri
 	if vm.fieldWriteSites == nil {
 		vm.fieldWriteSites = new(fieldWriteSiteCache)
 	}
-	vm.fieldWriteSites[ip&(fieldWriteSiteSize-1)] = fieldWriteSite{ip: ip, class: class, name: name, field: vm.resolveFieldType(class, name)}
+	shape, slot := instance.SlotOf(name)
+	vm.fieldWriteSites[ip&(fieldWriteSiteSize-1)] = fieldWriteSite{ip: ip, class: class, name: name, field: vm.resolveFieldType(class, name), shape: shape, slot: slot}
+}
+
+const fieldReadSiteSize = 256
+
+type fieldReadSite struct {
+	ip    int
+	name  string
+	shape *runtime.FieldShape
+	slot  int
+}
+
+type fieldReadSiteCache [fieldReadSiteSize]fieldReadSite
+
+// readFieldAtSite reads a field through the slot this site last resolved, falling back to a by-name read.
+func (vm *VM) readFieldAtSite(instance *runtime.Instance, name string, ip int) (runtime.Value, bool) {
+	sites := vm.fieldReadSites
+	if sites != nil {
+		if site := &sites[ip&(fieldReadSiteSize-1)]; site.ip == ip && site.name == name {
+			if value, ok := instance.GetSlot(site.shape, site.slot); ok {
+				return value, true
+			}
+		}
+	}
+	shape, slot := instance.SlotOf(name)
+	if slot < 0 {
+		return instance.GetField(name)
+	}
+	value, ok := instance.GetSlot(shape, slot)
+	if !ok {
+		return instance.GetField(name)
+	}
+	if sites == nil {
+		sites = new(fieldReadSiteCache)
+		vm.fieldReadSites = sites
+	}
+	sites[ip&(fieldReadSiteSize-1)] = fieldReadSite{ip: ip, name: name, shape: shape, slot: slot}
+	return value, true
 }
 
 func (vm *VM) literalFieldValue(instance *runtime.Instance, name string, value runtime.Value) runtime.Value {

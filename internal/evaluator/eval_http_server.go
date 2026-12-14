@@ -5,10 +5,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"geblang/internal/ast"
-	"geblang/internal/concurrent"
-	"geblang/internal/native"
-	"geblang/internal/runtime"
 	"io"
 	"log"
 	"math/big"
@@ -23,6 +19,11 @@ import (
 	"time"
 
 	"github.com/gorilla/websocket"
+
+	"geblang/internal/ast"
+	"geblang/internal/concurrent"
+	"geblang/internal/native"
+	"geblang/internal/runtime"
 )
 
 // serverErrorLog builds the *log.Logger assigned to http.Server.ErrorLog.
@@ -1021,6 +1022,7 @@ func resolveRequestMeta(request *http.Request, tp *trustedProxies) (scheme, host
 // first) and returns the first address that is not itself a trusted proxy.
 func clientIPFromForwarded(xff, fallback string, tp *trustedProxies) string {
 	parts := strings.Split(xff, ",")
+	leftmost := ""
 	for i := len(parts) - 1; i >= 0; i-- {
 		candidate := strings.TrimSpace(parts[i])
 		ip := net.ParseIP(candidate)
@@ -1030,9 +1032,10 @@ func clientIPFromForwarded(xff, fallback string, tp *trustedProxies) string {
 		if !tp.trusts(ip) {
 			return candidate
 		}
+		leftmost = candidate
 	}
-	if first := strings.TrimSpace(parts[0]); first != "" {
-		return first
+	if leftmost != "" {
+		return leftmost
 	}
 	return fallback
 }

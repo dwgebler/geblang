@@ -18,7 +18,7 @@ import (
 
 const (
 	Magic   = "GEBBC"
-	Version = uint16(157)
+	Version = uint16(158)
 )
 
 // Spread-call per-argument metadata: a named arg carries its name constant index, others use these sentinels.
@@ -410,6 +410,8 @@ const (
 	OpMatchTypeKind
 	// OpMatchModuleMember {moduleIndex, nameIndex} pushes a module member (null when absent) and whether a case tests it as a type.
 	OpMatchModuleMember
+	// OpJumpIfLocalCmpIntGlobal {target, slot, globalSlot, compareJumpOp} is OpJumpIfLocalCmpIntConst with an int global bound.
+	OpJumpIfLocalCmpIntGlobal
 )
 
 // Method IDs carried by OpPrimMethod.
@@ -442,6 +444,8 @@ func CallSiteKey(line int32, column uint16) int64 {
 type Instruction struct {
 	Operands []int64
 	Op       Op
+	// Discard marks a store whose value is unused, so the handler does not push it.
+	Discard bool
 	// Line/Column are sized so the struct stays 32 bytes; positions
 	// only feed error rendering, where clamping is harmless.
 	Column uint16
@@ -615,6 +619,10 @@ type FunctionInfo struct {
 	simpleEntry bool
 	// thisReceiver caches the receiver test of parameter validation; valid only when simpleEntry is set.
 	thisReceiver bool
+	// leanShape: entry needs no slot remap, widening or collection binding; leanEntry adds int-only parameter checks.
+	leanShape   bool
+	leanEntry   bool
+	leanIntMask uint64
 }
 
 // displayParamName returns the original-case name, falling back to the lowercased matching name.
@@ -801,6 +809,11 @@ func Encode(chunk Chunk) ([]byte, error) {
 	out = binary.BigEndian.AppendUint32(out, uint32(len(chunk.Instructions)))
 	for _, instruction := range chunk.Instructions {
 		out = append(out, byte(instruction.Op))
+		discard := byte(0)
+		if instruction.Discard {
+			discard = 1
+		}
+		out = append(out, discard)
 		out = binary.BigEndian.AppendUint16(out, uint16(instruction.Line))
 		out = binary.BigEndian.AppendUint16(out, uint16(instruction.Column))
 		out = binary.BigEndian.AppendUint16(out, uint16(len(instruction.Operands)))
@@ -1309,9 +1322,10 @@ func Decode(data []byte) (Chunk, error) {
 	chunk.Instructions = make([]Instruction, 0, instructionCount)
 	for i := 0; i < instructionCount; i++ {
 		instruction := Instruction{
-			Op:     Op(reader.u8()),
-			Line:   int32(reader.u16()),
-			Column: reader.u16(),
+			Op:      Op(reader.u8()),
+			Discard: reader.u8() == 1,
+			Line:    int32(reader.u16()),
+			Column:  reader.u16(),
 		}
 		operandCount := int(reader.u16())
 		instruction.Operands = make([]int64, 0, operandCount)

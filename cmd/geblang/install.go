@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"geblang/internal/modules"
+	"geblang/internal/profiling"
 )
 
 func runInstall(args []string) {
@@ -17,7 +18,7 @@ func runInstall(args []string) {
 		}
 		if err != nil {
 			fmt.Fprintln(os.Stderr, "install:", err)
-			os.Exit(1)
+			profiling.Exit(1)
 		}
 		return
 	}
@@ -25,13 +26,13 @@ func runInstall(args []string) {
 	wd, err := os.Getwd()
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "install: cannot determine working directory:", err)
-		os.Exit(1)
+		profiling.Exit(1)
 	}
 	r := modules.NewResolver(nil)
 	manifest, err := r.FindManifest(wd)
 	if err != nil || manifest == nil {
 		fmt.Fprintln(os.Stderr, "install: no geblang.yaml found in current directory or ancestors")
-		os.Exit(1)
+		profiling.Exit(1)
 	}
 	manifestPath := manifest.Path
 	lockPath := filepath.Join(manifest.Root, "geblang.lock")
@@ -40,7 +41,7 @@ func runInstall(args []string) {
 		fmt.Println("Installing dependencies...")
 		if err := modules.Install(manifestPath, lockPath, len(args) == 1); err != nil {
 			fmt.Fprintln(os.Stderr, err)
-			os.Exit(1)
+			profiling.Exit(1)
 		}
 		fmt.Println("Done.")
 		return
@@ -57,13 +58,13 @@ func runInstall(args []string) {
 	if !strings.Contains(gitURL, "/") {
 		fmt.Fprintf(os.Stderr, "install: %q does not look like a git URL\n", gitURL)
 		fmt.Fprintln(os.Stderr, "usage: geblang install <git-url>[@version] [<name>]")
-		os.Exit(2)
+		profiling.Exit(2)
 	}
 
 	fmt.Printf("Adding dependency %s...\n", gitURL)
 	if err := modules.InstallOne(manifestPath, lockPath, gitURL, version, name); err != nil {
 		fmt.Fprintln(os.Stderr, err)
-		os.Exit(1)
+		profiling.Exit(1)
 	}
 	fmt.Println("Done.")
 }

@@ -23,6 +23,9 @@ type constructPlan struct {
 	ctorMin        int
 	ctorMax        int
 	ctorInertLits  bool
+	// slotTemplate holds every field's initial value by slot once all defaults are settled templates.
+	slotTemplate   []runtime.Value
+	slotContainers []int
 }
 
 // fieldSegment is one class of the same-chunk ancestor chain, root first.
@@ -266,6 +269,13 @@ func (vm *VM) initializeFields(instruction Instruction, instance *runtime.Instan
 			}
 		}
 	}
+	if plan.slotTemplate != nil {
+		instance.InitSlots(plan.slotTemplate)
+		for _, k := range plan.slotContainers {
+			instance.InitSlot(k, copyFieldTemplate(plan.slotTemplate[k]))
+		}
+		return nil
+	}
 	for s := range plan.segments {
 		segment := &plan.segments[s]
 		for k := range segment.steps {
@@ -316,7 +326,47 @@ func (vm *VM) initializeFields(instruction Instruction, instance *runtime.Instan
 			}
 		}
 	}
+	vm.planSlotTemplate(plan)
 	return nil
+}
+
+// planSlotTemplate replays initializeFields' write order into slots once every step is a settled template.
+func (vm *VM) planSlotTemplate(plan *constructPlan) {
+	if plan.shape == nil || plan.foreignRoot != nil {
+		return
+	}
+	template := make([]runtime.Value, plan.shape.Len())
+	for _, segment := range plan.segments {
+		for _, step := range segment.steps {
+			value := step.template
+			if step.placeholder {
+				value = runtime.Null{}
+			}
+			if value == nil {
+				return
+			}
+			template[plan.shape.Index(step.name)] = value
+		}
+		if segment.hasImplements {
+			for _, extra := range vm.interfaceExtraFields[segment.index] {
+				k := plan.shape.Index(extra.name)
+				if k < 0 {
+					return
+				}
+				if template[k] == nil {
+					template[k] = runtime.Null{}
+				}
+			}
+		}
+	}
+	var containers []int
+	for k, value := range template {
+		switch value.(type) {
+		case *runtime.List, runtime.Dict, runtime.Set:
+			containers = append(containers, k)
+		}
+	}
+	plan.slotTemplate, plan.slotContainers = template, containers
 }
 
 // fieldTemplate keeps a checked constant default unless its type depends on the instance's type bindings.

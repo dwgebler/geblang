@@ -1,0 +1,8 @@
+# A source stdlib function's declared string result passed to an int parameter.
+import jsonl;
+
+func takesInt(int n): int {
+    return n;
+}
+
+takesInt(jsonl.stringify([1]));

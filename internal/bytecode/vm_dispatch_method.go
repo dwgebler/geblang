@@ -423,6 +423,9 @@ func (vm *VM) callResolvedMethod(instruction Instruction, ip int) (int, error) {
 		receiverSlot := vm.stack[base]
 		if receiverSlot.Kind == runtime.VMKindBoxed {
 			if instance, ok := receiverSlot.Boxed.(*runtime.Instance); ok {
+				if next, ok := vm.enterLeanMethod(function, instance, base, ip, instruction.Line); ok {
+					return next, nil
+				}
 				stackArgs := vm.stack[base : base+argc+1]
 				vm.stack = vm.stack[:base]
 				depth := len(vm.frames)
@@ -472,6 +475,9 @@ func (vm *VM) callGuardedMethod(instruction *Instruction, ip int) (int, error) {
 		if instance, ok := vm.stack[base].Boxed.(*runtime.Instance); ok && instance.Class != nil && vm.guardedClassMatches(instance.Class, ops[2], ip) {
 			vm.pendingLiteralArgs = nil
 			function := &vm.curMod.Chunk.Functions[ops[3]]
+			if next, ok := vm.enterLeanMethod(function, instance, base, ip, instruction.Line); ok {
+				return next, nil
+			}
 			stackArgs := vm.stack[base:]
 			vm.stack = vm.stack[:base]
 			depth := len(vm.frames)
@@ -597,6 +603,14 @@ func (vm *VM) restampDecoratedError(err error, decoratedName string) error {
 func (vm *VM) methodCall(instruction Instruction, ip int) (int, error) {
 	if len(instruction.Operands) != 2 {
 		return 0, vm.fatalError(instruction, "method call instruction has invalid operands")
+	}
+	if base := len(vm.stack) - 1 - int(instruction.Operands[1]); base >= 0 && vm.stack[base].Kind == runtime.VMKindBoxed {
+		switch vm.stack[base].Boxed.(type) {
+		case runtime.BytecodeClosure:
+			if next, ok := vm.leanClosureCall(&instruction, ip); ok {
+				return next, nil
+			}
+		}
 	}
 	// Consumed here so planted type args cannot leak into a later call.
 	callTypeArgs := vm.pendingCallTypeArgs

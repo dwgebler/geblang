@@ -1026,7 +1026,9 @@ http.listen(":8080", handler, {"trustedProxies": ["private"]});
 Entries are IPs or CIDRs; the keyword `"private"` expands to loopback,
 link-local, and RFC 1918 / ULA ranges. When the immediate peer is trusted,
 `clientIp()` is taken from `X-Forwarded-For` (the rightmost address that is
-not itself a trusted proxy), `scheme()`/`isSecure()` from
+not itself a trusted proxy; entries that are not IP addresses are skipped,
+and when every address is a trusted proxy the leftmost one is used, or the
+peer's own address if there are none), `scheme()`/`isSecure()` from
 `X-Forwarded-Proto`, and `host()` from `X-Forwarded-Host`. A header sent on
 several lines is read as one comma-separated list in line order, so an
 address a proxy appends on its own line is still the rightmost. From an

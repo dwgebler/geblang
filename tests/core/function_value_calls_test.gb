@@ -1,0 +1,106 @@
+/**
+ * @title Calling function values and closures
+ * @summary Function values and closures called in loops keep their captured
+ * state, argument checks, decorators, recursion and error traces.
+ */
+import test;
+
+func add(int a, int b): int {
+    return a + b;
+}
+
+func twice(any next): any {
+    return func(int a, int b): int { return next(a, b) * 2; };
+}
+
+@twice
+func doubled(int a, int b): int {
+    return a + b;
+}
+
+func half(decimal d): decimal {
+    return d / 2;
+}
+
+func boom(int n): int {
+    throw RuntimeError("boom ${n}");
+}
+
+func countdown(int n): int {
+    let self = countdown;
+    if (n == 0) {
+        return 0;
+    }
+    return 1 + self(n - 1);
+}
+
+class Maker {
+    func make(int base): any {
+        return func(int x): int { return base + x; };
+    }
+}
+
+class SubMaker extends Maker {
+    func sum(): int {
+        let f = this.make(10);
+        int total = 0;
+        for (int i = 0; i < 3; i++) {
+            total = total + f(i);
+        }
+        return total;
+    }
+}
+
+class FunctionValueCallsTest extends test.Test {
+    @test
+    func functionValuesInLoops(): void {
+        let f = add;
+        int total = 0;
+        for (int i = 0; i < 5; i++) {
+            total = f(total, i);
+        }
+        this.assertEquals(10, total);
+        this.assertEquals("9223372036854775808", "${f(9223372036854775807, 1)}");
+    }
+
+    @test
+    func closuresKeepCapturedState(): void {
+        int captured = 1;
+        let bump = func(int amount): int {
+            captured = captured + amount;
+            return captured;
+        };
+        bump(2);
+        bump(3);
+        this.assertEquals(6, captured);
+        this.assertEquals(33, SubMaker().sum());
+    }
+
+    @test
+    func decoratedAndWideningValues(): void {
+        let d = doubled;
+        let h = half;
+        this.assertEquals(10, d(2, 3));
+        this.assertEquals(2.5, h(5));
+    }
+
+    @test
+    func recursionThroughAValue(): void {
+        this.assertEquals(20, countdown(20));
+    }
+
+    @test
+    func errorsTraceTheCalledFunction(): void {
+        let thrower = boom;
+        list<string> names = [];
+        try {
+            thrower(4);
+        } catch (Error e) {
+            this.assertEquals("boom 4", e.message);
+            for (frame in e.stackTrace().toList()) {
+                names.push((frame as dict<string, any>)["function"] as string);
+            }
+        }
+        this.assertEquals("boom", names[0]);
+    }
+}

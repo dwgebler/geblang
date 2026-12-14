@@ -4064,6 +4064,10 @@ func (c *Compiler) compileConditionAndJumpIfFalse(cond ast.Expression, line, col
 				c.emitAt(OpJumpIfLocalCmpIntConst, line, column, -1, slot, literal, int64(fusedOp))
 				return len(c.chunk.Instructions) - 1, nil
 			}
+			if slot, global, ok := c.intLocalAndGlobal(infix.Left, infix.Right); ok {
+				c.emitAt(OpJumpIfLocalCmpIntGlobal, line, column, -1, slot, global, int64(fusedOp))
+				return len(c.chunk.Instructions) - 1, nil
+			}
 		}
 		if fused && c.staticIntExpr(infix.Left) && c.staticIntExpr(infix.Right) {
 			if err := c.compileExpression(infix.Left); err != nil {
@@ -4121,6 +4125,26 @@ func (c *Compiler) tryFuseModZeroBranch(infix *ast.InfixExpression) (int64, int6
 		op = OpJumpIfModZero
 	}
 	return b.slot, divisor, op, true
+}
+
+func (c *Compiler) intLocalAndGlobal(left ast.Expression, right ast.Expression) (int64, int64, bool) {
+	l, ok := left.(*ast.Identifier)
+	if !ok {
+		return 0, 0, false
+	}
+	r, ok := right.(*ast.Identifier)
+	if !ok {
+		return 0, 0, false
+	}
+	lb, found := c.resolveName(l.Value)
+	if !found || lb.kind != "local" || lb.typ != "int" {
+		return 0, 0, false
+	}
+	rb, found := c.resolveName(r.Value)
+	if !found || rb.kind != "global" || rb.typ != "int" {
+		return 0, 0, false
+	}
+	return lb.slot, rb.slot, true
 }
 
 func (c *Compiler) intLocalAndLiteral(left ast.Expression, right ast.Expression) (int64, int64, bool) {

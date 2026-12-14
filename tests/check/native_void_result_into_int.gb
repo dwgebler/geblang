@@ -1,0 +1,4 @@
+# A void native returns null, which a non-nullable int cannot hold.
+import io;
+
+int count = io.println("x");

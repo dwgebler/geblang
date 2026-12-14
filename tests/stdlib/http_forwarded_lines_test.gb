@@ -60,4 +60,18 @@ class HttpForwardedLinesTest extends test.Test {
             http.close(server);
         }
     }
+
+    @tag("integration")
+    @test
+    func allTrustedChainNeverReturnsAnUnparsedEntry(): void {
+        let server = http.listen("127.0.0.1:0", func(dict<string, any> r): dict<string, any> {
+            return {"status": 200, "body": r["clientIp"] as string};
+        }, {"trustedProxies": ["127.0.0.1", "10.0.0.0/8"]});
+        try {
+            this.assertEquals("10.0.0.5", this.rawGet(server, "X-Forwarded-For: spoofed, 10.0.0.5\r\n"));
+            this.assertEquals("127.0.0.1", this.rawGet(server, "X-Forwarded-For: spoofed\r\n"));
+        } finally {
+            http.close(server);
+        }
+    }
 }

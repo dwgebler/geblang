@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"geblang/internal/formatter"
+	"geblang/internal/profiling"
 )
 
 func runFmt(args []string) {
@@ -28,7 +29,7 @@ func runFmt(args []string) {
 		default:
 			if strings.HasPrefix(arg, "--") {
 				fmt.Fprintf(os.Stderr, "fmt: unknown option %s\n", arg)
-				os.Exit(2)
+				profiling.Exit(2)
 			}
 			paths = append(paths, arg)
 		}
@@ -37,21 +38,21 @@ func runFmt(args []string) {
 	if stdin {
 		if len(paths) != 0 || checkOnly {
 			fmt.Fprintln(os.Stderr, "fmt: --stdin does not take file arguments or --check")
-			os.Exit(2)
+			profiling.Exit(2)
 		}
 		src, err := io.ReadAll(os.Stdin)
 		if err != nil {
 			fmt.Fprintln(os.Stderr, "fmt:", err)
-			os.Exit(1)
+			profiling.Exit(1)
 		}
 		out, err := formatter.FormatWithOptions(src, opts)
 		if err != nil {
 			fmt.Fprintln(os.Stderr, "fmt:", err)
-			os.Exit(1)
+			profiling.Exit(1)
 		}
 		if _, err := os.Stdout.Write(out); err != nil {
 			fmt.Fprintln(os.Stderr, "fmt:", err)
-			os.Exit(1)
+			profiling.Exit(1)
 		}
 		return
 	}
@@ -59,7 +60,7 @@ func runFmt(args []string) {
 	if len(paths) == 0 {
 		fmt.Fprintln(os.Stderr, "fmt: no files specified")
 		fmt.Fprintln(os.Stderr, "usage: geblang fmt [--check] [--clean] [--strip-comments] <file-or-dir> [...] | geblang fmt [...] --stdin")
-		os.Exit(2)
+		profiling.Exit(2)
 	}
 
 	exitCode := 0
@@ -98,6 +99,6 @@ func runFmt(args []string) {
 		}
 	}
 	if exitCode != 0 {
-		os.Exit(exitCode)
+		profiling.Exit(exitCode)
 	}
 }

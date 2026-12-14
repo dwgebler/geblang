@@ -5,6 +5,7 @@ import (
 	"os"
 
 	"geblang/internal/ffi"
+	"geblang/internal/profiling"
 )
 
 func runBind(args []string) {
@@ -15,7 +16,7 @@ func runBind(args []string) {
 		case "--out", "-o":
 			if i+1 >= len(args) {
 				fmt.Fprintln(os.Stderr, "geblang bind --out expects a file path")
-				os.Exit(2)
+				profiling.Exit(2)
 			}
 			out = args[i+1]
 			i++
@@ -25,29 +26,29 @@ func runBind(args []string) {
 		default:
 			if manifestPath != "" {
 				fmt.Fprintln(os.Stderr, "geblang bind: only one manifest path accepted")
-				os.Exit(2)
+				profiling.Exit(2)
 			}
 			manifestPath = args[i]
 		}
 	}
 	if manifestPath == "" {
 		printBindUsage(os.Stderr)
-		os.Exit(2)
+		profiling.Exit(2)
 	}
 	data, err := os.ReadFile(manifestPath)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "geblang bind: read manifest: %v\n", err)
-		os.Exit(1)
+		profiling.Exit(1)
 	}
 	manifest, err := ffi.ParseBindingManifest(data)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "geblang bind: %v\n", err)
-		os.Exit(1)
+		profiling.Exit(1)
 	}
 	source, err := ffi.GenerateBindings(manifest)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "geblang bind: generate: %v\n", err)
-		os.Exit(1)
+		profiling.Exit(1)
 	}
 	if out == "" {
 		fmt.Print(source)
@@ -55,7 +56,7 @@ func runBind(args []string) {
 	}
 	if err := os.WriteFile(out, []byte(source), 0o644); err != nil {
 		fmt.Fprintf(os.Stderr, "geblang bind: write %s: %v\n", out, err)
-		os.Exit(1)
+		profiling.Exit(1)
 	}
 }
 

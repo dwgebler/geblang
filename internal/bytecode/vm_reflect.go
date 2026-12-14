@@ -2,13 +2,14 @@ package bytecode
 
 import (
 	"fmt"
+	"slices"
+	"sort"
+	"strings"
+
 	"geblang/internal/modules"
 	"geblang/internal/native"
 	"geblang/internal/parser"
 	"geblang/internal/runtime"
-	"slices"
-	"sort"
-	"strings"
 )
 
 // adoptedDefaultMethodNames lists the interface defaults a class or enum of this module adopts itself, which reflect.methods counts as its own.
@@ -1905,7 +1906,7 @@ func BuildBytecodeClass(chunk Chunk, classInfo ClassInfo, index int64, module st
 		Parent:              classInfo.ParentName,
 		Fields:              append([]string(nil), classInfo.FieldNames...),
 		Interfaces:          append([]string(nil), classInfo.Implements...),
-		Decorators:          classInfo.Decorators,
+		Decorators:          classInfo.ReflectionDecorators(),
 		MethodDecorators:    classInfo.MethodDecorators,
 		StaticDecorators:    classInfo.StaticDecorators,
 		MethodMetadata:      classFunctionMetadataForChunk(chunk, module, classInfo.Methods, "method", 1),

@@ -1,0 +1,4 @@
+# A native class result cannot initialise a string.
+import re;
+
+string pattern = re.compile("a");

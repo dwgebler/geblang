@@ -950,6 +950,9 @@ func (vm *VM) prepareFunctionTypeMetadata() {
 	}
 	vm.requiresCallSitePolymorphism = hasCallSitePolymorphism
 	vm.typeAssertSpecs = buildTypeAssertTable(vm.chunk, vm.typeSpec)
+	for i := range vm.chunk.Functions {
+		markLeanEntry(&vm.chunk.Functions[i], vm.chunk.Instructions)
+	}
 }
 
 // takeCallArgsBuffer returns a []runtime.Value of length size, reusing

@@ -14,6 +14,11 @@ class LocalPoint extends immutable_import_donor.Point {
     }
 }
 
+@immutable
+class LocalImmutable {
+    int a = 0;
+}
+
 class ImmutableImportTest extends test.Test {
     @test
     func importedClassReportsImmutable(): void {
@@ -29,5 +34,18 @@ class ImmutableImportTest extends test.Test {
             names.push(d["name"] as string);
         }
         this.assertEquals(["immutable", "Tag"], names);
+    }
+
+    @test
+    func classLookedUpByNameOrEnumeratedReportsImmutable(): void {
+        this.assertTrue(reflect.hasDecorator(reflect.class("LocalImmutable"), "immutable"));
+        this.assertTrue(reflect.hasDecorator(reflect.class("immutable_import_donor.Point"), "immutable"));
+        list<string> found = [];
+        for (any c in reflect.classes()) {
+            if (reflect.className(c) == "LocalImmutable" && reflect.hasDecorator(c, "immutable")) {
+                found.push("LocalImmutable");
+            }
+        }
+        this.assertEquals(["LocalImmutable"], found);
     }
 }

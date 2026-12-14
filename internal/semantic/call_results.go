@@ -25,6 +25,9 @@ func (a *Analyzer) callResultType(expr ast.Expression, local bool) (typeInfo, bo
 		if callee.Name == nil || callee.Optional {
 			return typeInfo{}, false
 		}
+		if result, ok := a.nativeCallResult(call); ok {
+			return result, true
+		}
 		if ident, ok := callee.Object.(*ast.Identifier); ok && a.moduleAliases[ident.Value] {
 			if _, shadowed := a.lookup(ident.Value); shadowed || a.moduleFuncSigs == nil {
 				return typeInfo{}, false
@@ -39,7 +42,10 @@ func (a *Analyzer) callResultType(expr ast.Expression, local bool) (typeInfo, bo
 			return a.agreedReturn(sigs, len(call.Arguments))
 		}
 		recv, ok := a.methodReceiver(callee.Object)
-		if !ok || a.classMethodSigs == nil {
+		if !ok {
+			return a.nativeMethodResult(call, callee)
+		}
+		if a.classMethodSigs == nil {
 			return typeInfo{}, false
 		}
 		sigs, ok := a.classMethodSigs(recv.name, strings.ToLower(callee.Name.Value), a.methodReceiverArgs(recv))
@@ -52,6 +58,9 @@ func (a *Analyzer) callResultType(expr ast.Expression, local bool) (typeInfo, bo
 			return typeInfo{}, false
 		}
 		overloads := a.functions[strings.ToLower(callee.Value)]
+		if result, ok := a.nativeCallResult(call); ok {
+			return result, true
+		}
 		if len(overloads) == 0 {
 			if !a.importedNames[callee.Value] || a.moduleFuncSigs == nil || (a.sourceTypes != nil && a.sourceTypes.isClass(callee.Value)) {
 				return typeInfo{}, false
@@ -285,6 +294,9 @@ func (a *Analyzer) resultMisfits(target, actual typeInfo) bool {
 	if actual.nullable && target.acceptsNull() {
 		return false
 	}
+	if actual.name == "null" {
+		return true
+	}
 	if target.name == actual.name && len(target.args) == len(actual.args) {
 		for i := range target.args {
 			if a.resultMisfits(target.args[i], actual.args[i]) {
@@ -304,6 +316,8 @@ func (a *Analyzer) resultMisfits(target, actual typeInfo) bool {
 		return false
 	case tk == "class" && vk == "class":
 		return !a.isAssignable(v, t)
+	case tk == "native" || vk == "native":
+		return tk == "primitive" || vk == "primitive"
 	}
 	return true
 }
@@ -323,6 +337,9 @@ func (a *Analyzer) staticKind(name string) string {
 		if kind, ok := native.HandleKindNamed(canonical); ok && kind.String() == canonical {
 			return "handle"
 		}
+	}
+	if a.nativeClassKind(name) {
+		return "native"
 	}
 	return ""
 }

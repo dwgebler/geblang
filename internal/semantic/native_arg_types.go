@@ -103,7 +103,7 @@ func (a *Analyzer) nativeArgMismatch(callee string, params []nativeParam, args [
 		if !found {
 			return "", false
 		}
-		actual := a.expressionTypeName(arg.Value)
+		actual := a.argumentType(arg.Value)
 		if !actual.known || param.typ == "" || a.nativeArgAccepts(param, actual) {
 			continue
 		}

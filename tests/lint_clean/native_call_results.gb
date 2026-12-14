@@ -1,0 +1,17 @@
+# Native results that fit their targets, nullable results and any results stay clean under --strict.
+import io;
+import json;
+import re;
+
+func takesStr(string s): int {
+    return s.length();
+}
+
+?string first = re.find("a", "abc");
+re.Pattern pattern = re.compile("a");
+list<string> all = pattern.findAll("aa");
+any parsed = json.parse("1");
+dict<string, any> object = json.parse("{}");
+let encoded = json.stringify(1);
+io.println("${first} ${all} ${parsed} ${object} ${encoded}");
+io.println(takesStr(json.stringify(2)));

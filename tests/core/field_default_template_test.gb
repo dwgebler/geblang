@@ -1,0 +1,101 @@
+/**
+ * @title Field defaults across repeated construction
+ * @summary Every construction of a class gets its own container defaults,
+ * keeps typed defaults typed, and still applies computed, inherited and
+ * interface field defaults.
+ */
+import test;
+
+interface Labelled {
+    string label;
+}
+
+class Record implements Labelled {
+    int id;
+    list<string> tags = [];
+    dict<string, int> counts = {};
+    set<int> seen = {1};
+    string name = "x";
+    int version = 1;
+
+    func Record(int id) {
+        this.id = id;
+    }
+}
+
+class Base {
+    string kind = "base";
+    list<int> items = [1];
+}
+
+class Derived extends Base {
+    string kind = "derived";
+
+    func Derived() {
+        parent();
+    }
+}
+
+class Stamped {
+    static int counter = 0;
+    int stamp = Stamped.next();
+
+    static func next(): int {
+        Stamped.counter = Stamped.counter + 1;
+        return Stamped.counter;
+    }
+}
+
+class FieldDefaultTemplateTest extends test.Test {
+    @test
+    func containerDefaultsAreFreshEachTime(): void {
+        for (int i = 0; i < 3; i++) {
+            Record a = Record(i);
+            a.tags.push("t");
+            a.counts["k"] = i;
+            a.seen.add(9);
+            Record b = Record(i);
+            this.assertEquals(0, b.tags.length());
+            this.assertEquals(0, b.counts.length());
+            this.assertEquals(1, b.seen.length());
+        }
+    }
+
+    @test
+    func scalarAndInterfaceDefaultsApply(): void {
+        for (int i = 0; i < 3; i++) {
+            Record r = Record(i);
+            this.assertEquals("x", r.name);
+            this.assertEquals(1, r.version);
+            this.assertEquals(null, r.label);
+            this.assertEquals(i, r.id);
+        }
+    }
+
+    @test
+    func typedContainerDefaultsStayTyped(): void {
+        int rejected = 0;
+        for (int i = 0; i < 3; i++) {
+            Record r = Record(i);
+            try {
+                any wrong = 5;
+                r.tags.push(wrong);
+            } catch (TypeError e) {
+                rejected = rejected + 1;
+            }
+        }
+        this.assertEquals(3, rejected);
+    }
+
+    @test
+    func subclassOverridesAndComputedDefaults(): void {
+        Stamped.counter = 0;
+        for (int i = 0; i < 3; i++) {
+            Derived d = Derived();
+            d.items.push(i);
+            this.assertEquals("derived", d.kind);
+            this.assertEquals([1], Derived().items);
+            this.assertEquals(i + 1, Stamped().stamp);
+        }
+    }
+}

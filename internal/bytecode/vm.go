@@ -230,9 +230,12 @@ type VM struct {
 	methodLookupIndices  []int64
 	methodLookupValid    bool
 	methodSites          *methodSiteCache
+	leanSites            *leanSiteCache
 	primitiveSites       *primitiveSiteCache
 	guardSites           *guardSiteCache
 	fieldWriteSites      *fieldWriteSiteCache
+	fieldReadSites       *fieldReadSiteCache
+	instanceofMemo       instanceofMemo
 	hostedMethods        *hostedMethodCache
 	fieldLookupClass     *runtime.Class
 	fieldLookupName      string
@@ -1347,7 +1350,9 @@ func (vm *VM) dispatchLoop(instructions []Instruction, inlineExitDepth int) erro
 					nv := cur.I64 + delta
 					if (cur.I64^nv)&(delta^nv) >= 0 {
 						vm.localsStack[idx] = runtime.VMValueSmallInt(nv)
-						vm.pushVM(cur)
+						if !instruction.Discard {
+							vm.pushVM(cur)
+						}
 						continue
 					}
 				}
@@ -1369,7 +1374,9 @@ func (vm *VM) dispatchLoop(instructions []Instruction, inlineExitDepth int) erro
 						vm.curGlobals[slot] = runtime.VMValueSmallInt(nv)
 						vm.globalsStamp = 0
 						vm.markGlobalWritten(int(slot))
-						vm.pushVM(cur)
+						if !instruction.Discard {
+							vm.pushVM(cur)
+						}
 						continue
 					}
 				}
@@ -1481,6 +1488,24 @@ func (vm *VM) dispatchLoop(instructions []Instruction, inlineExitDepth int) erro
 				}
 			}
 			nextIP, err := vm.localCmpIntConstSlow(*instruction, ip)
+			if err != nil {
+				return err
+			}
+			ip = nextIP
+		case OpJumpIfLocalCmpIntGlobal:
+			idx := vm.currentFrameBP + int(instruction.Operands[1])
+			gslot := int(instruction.Operands[2])
+			if idx < len(vm.localsStack) && gslot < len(vm.curGlobals) {
+				lv := vm.localsStack[idx]
+				gv := vm.curGlobals[gslot]
+				if lv.Kind == runtime.VMKindSmallInt && gv.Kind == runtime.VMKindSmallInt {
+					if !intCompareHolds(Op(instruction.Operands[3]), lv.I64, gv.I64) {
+						ip = int(instruction.Operands[0]) - 1
+					}
+					continue
+				}
+			}
+			nextIP, err := vm.localCmpIntGlobalSlow(*instruction, ip)
 			if err != nil {
 				return err
 			}
@@ -1601,7 +1626,9 @@ func (vm *VM) dispatchLoop(instructions []Instruction, inlineExitDepth int) erro
 					if storeErr != nil {
 						return vm.runtimeError(*instruction, "%s", storeErr.Error())
 					}
-					vm.pushVM(result)
+					if !instruction.Discard {
+						vm.pushVM(result)
+					}
 					continue
 				}
 			}
@@ -1679,14 +1706,18 @@ func (vm *VM) dispatchLoop(instructions []Instruction, inlineExitDepth int) erro
 					vm.curGlobals[slot] = value
 					vm.globalsStamp = 0
 					vm.markGlobalWritten(int(slot))
-					vm.pushVM(value)
+					if !instruction.Discard {
+						vm.pushVM(value)
+					}
 					continue
 				}
 			}
 			if err := vm.setGlobalVM(slot, value); err != nil {
 				return vm.runtimeError(*instruction, "%s", err.Error())
 			}
-			vm.pushVM(value)
+			if !instruction.Discard {
+				vm.pushVM(value)
+			}
 		case OpDefineLocal:
 			slot := instruction.Operands[0]
 			value, err := vm.popVM()
@@ -1736,14 +1767,18 @@ func (vm *VM) dispatchLoop(instructions []Instruction, inlineExitDepth int) erro
 				cur := vm.localsStack[idx]
 				if cur.Kind != runtime.VMKindBoxed {
 					vm.localsStack[idx] = value
-					vm.pushVM(value)
+					if !instruction.Discard {
+						vm.pushVM(value)
+					}
 					continue
 				}
 			}
 			if err := vm.setLocalVM(slot, value); err != nil {
 				return vm.runtimeError(*instruction, "%s", err.Error())
 			}
-			vm.pushVM(value)
+			if !instruction.Discard {
+				vm.pushVM(value)
+			}
 		case OpBuildList:
 			count := instruction.Operands[0]
 			if count < 0 {
@@ -4511,6 +4546,41 @@ func (vm *VM) localIntConstSlow(instruction Instruction) error {
 	return vm.binaryNumericValues(generic, value.ToValue(), runtime.SmallInt{Value: instruction.Operands[1]})
 }
 
+func (vm *VM) localCmpIntGlobalSlow(instruction Instruction, ip int) (int, error) {
+	local, err := vm.getLocalVM(instruction.Operands[1])
+	if err != nil {
+		return ip, vm.runtimeError(instruction, "%s", err.Error())
+	}
+	global, err := vm.getGlobalVM(instruction.Operands[2])
+	if err != nil {
+		return ip, vm.runtimeError(instruction, "%s", err.Error())
+	}
+	vm.pushVM(local)
+	vm.pushVM(global)
+	generic := instruction
+	generic.Op = Op(instruction.Operands[3])
+	return vm.compareJumpIntFallback(generic, ip)
+}
+
+// intCompareHolds reports whether a compare-and-jump op would fall through (not jump) for l and r.
+func intCompareHolds(op Op, l, r int64) bool {
+	switch op {
+	case OpJumpIfNotLessInt:
+		return l < r
+	case OpJumpIfNotLessEqualInt:
+		return l <= r
+	case OpJumpIfNotGreaterInt:
+		return l > r
+	case OpJumpIfNotGreaterEqualInt:
+		return l >= r
+	case OpJumpIfNotEqualInt:
+		return l == r
+	case OpJumpIfEqualInt:
+		return l != r
+	}
+	return true
+}
+
 func (vm *VM) localCmpIntConstSlow(instruction Instruction, ip int) (int, error) {
 	value, err := vm.getLocalVM(instruction.Operands[1])
 	if err != nil {
@@ -4613,7 +4683,9 @@ func (vm *VM) intSelfArith(instruction Instruction) error {
 			return vm.callPropagate(instruction, err)
 		}
 	}
-	vm.push(result)
+	if !instruction.Discard {
+		vm.push(result)
+	}
 	return nil
 }
 
@@ -4715,7 +4787,9 @@ func (vm *VM) updateIntSlot(instruction Instruction) error {
 			return vm.callPropagate(instruction, err)
 		}
 	}
-	vm.pushVM(old)
+	if !instruction.Discard {
+		vm.pushVM(old)
+	}
 	return nil
 }
 
@@ -4785,7 +4859,9 @@ func (vm *VM) appendListSlot(instruction Instruction) error {
 			return vm.callPropagate(instruction, err)
 		}
 	}
-	vm.push(list)
+	if !instruction.Discard {
+		vm.push(list)
+	}
 	return nil
 }
 

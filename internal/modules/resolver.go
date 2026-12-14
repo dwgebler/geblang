@@ -343,7 +343,7 @@ func privateStdlibDir(dir string) bool {
 }
 
 var privateTempStdlibRoot = sync.OnceValue(func() string {
-	root, err := os.MkdirTemp("", "geblang-stdlib-")
+	root, err := privdir.TempDir("geblang-stdlib-")
 	if err != nil {
 		return ""
 	}

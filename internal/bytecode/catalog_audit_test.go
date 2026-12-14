@@ -249,14 +249,9 @@ func catalogAuditProgram(keys []string, docs map[string]native.FunctionDoc) stri
 	n := 0
 	for _, key := range keys {
 		entry := catalogAudit[key]
-		void := strings.TrimSpace(docs[key].Result) == "void"
 		for i, probe := range entry.probes {
 			label := fmt.Sprintf("%s#%d", key, i)
-			if void {
-				fmt.Fprintf(&b, "func zzprobe%d(): any {\n%s\n    %s;\n    return null;\n}\n", n, entry.setup, probe)
-			} else {
-				fmt.Fprintf(&b, "func zzprobe%d(): any {\n%s\n    return %s;\n}\n", n, entry.setup, probe)
-			}
+			fmt.Fprintf(&b, "func zzprobe%d(): any {\n%s\n    return %s;\n}\n", n, entry.setup, probe)
 			fmt.Fprintf(&b, "zzreport(%q, zzprobe%d);\n", label, n)
 			n++
 		}

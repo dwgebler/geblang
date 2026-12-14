@@ -50,6 +50,14 @@ func (vm *VM) instanceofDecided(value runtime.Value, target *string) bool {
 	return decided
 }
 
+// instanceofMemo caches the last class decided at an OpInstanceOfLocal; a class's ancestry is fixed once built.
+type instanceofMemo struct {
+	instruction *Instruction
+	class       *runtime.Class
+	module      string
+	matched     bool
+}
+
 // instanceOfLocal decides instances and enum variants from the precomputed name; other values take the OpInstanceOf path.
 func (vm *VM) instanceOfLocal(instruction *Instruction) error {
 	value, err := vm.pop()
@@ -62,8 +70,16 @@ func (vm *VM) instanceOfLocal(instruction *Instruction) error {
 	}
 	switch v := value.(type) {
 	case *runtime.Instance:
+		memo := &vm.instanceofMemo
+		if len(v.ExtraTypeNames) == 0 && memo.instruction == instruction && memo.class == v.Class && memo.module == vm.moduleName {
+			vm.push(runtime.Bool{Value: memo.matched})
+			return nil
+		}
 		name := vm.constantValue(instruction.Operands[1]).(runtime.String).Value
 		matched := runtime.InstanceClassMatchesExact(v.Class, vm.moduleName, name)
+		if len(v.ExtraTypeNames) == 0 {
+			*memo = instanceofMemo{instruction: instruction, class: v.Class, module: vm.moduleName, matched: matched}
+		}
 		for _, extra := range v.ExtraTypeNames {
 			if matched {
 				break

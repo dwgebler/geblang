@@ -1,0 +1,133 @@
+/**
+ * @title Constructors in loops
+ * @summary Objects built in loops through their own and parent constructors
+ * keep field values, immutability, set-once fields, destructors, defaults
+ * and error traces.
+ */
+import test;
+
+class Point {
+    int x;
+    int y;
+
+    func Point(int x, int y) {
+        this.x = x;
+        this.y = y;
+    }
+}
+
+class Shape {
+    string name;
+    int sides = 0;
+
+    func Shape(string name) {
+        this.name = name;
+    }
+}
+
+class Square extends Shape {
+    int size;
+
+    func Square(int size) {
+        parent("square");
+        this.sides = 4;
+        this.size = size;
+    }
+}
+
+@immutable
+class Frozen {
+    int v;
+
+    func Frozen(int v) {
+        this.v = v;
+    }
+}
+
+class Ticket {
+    @immutable string id;
+
+    func Ticket(string id) {
+        this.id = id;
+    }
+}
+
+class Tracked {
+    static int destroyed = 0;
+
+    func Tracked(int n) {
+    }
+
+    func ~Tracked() {
+        Tracked.destroyed = Tracked.destroyed + 1;
+    }
+}
+
+class Defaults {
+    int b;
+
+    func Defaults(int a, int b = 7) {
+        this.b = a + b;
+    }
+}
+
+class Fails {
+    func Fails(int n) {
+        throw RuntimeError("fails ${n}");
+    }
+}
+
+class ConstructorEntryTest extends test.Test {
+    @test
+    func ownAndParentConstructorsSetFields(): void {
+        int total = 0;
+        for (int i = 0; i < 5; i++) {
+            Point p = Point(i, i * 2);
+            Square s = Square(i);
+            total = total + p.x + p.y + s.sides + s.size;
+        }
+        this.assertEquals(60, total);
+        this.assertEquals("square", Square(1).name);
+    }
+
+    @test
+    func immutabilityAppliesAfterConstruction(): void {
+        Frozen f = Frozen(1);
+        Ticket t = Ticket("t1");
+        list<string> caught = [];
+        try {
+            f.v = 2;
+        } catch (ImmutableError e) {
+            caught.push("frozen");
+        }
+        try {
+            t.id = "t2";
+        } catch (ImmutableError e) {
+            caught.push("set-once");
+        }
+        this.assertEquals(["frozen", "set-once"], caught);
+    }
+
+    @test
+    func destructorsAndDefaultsStillApply(): void {
+        Tracked.destroyed = 0;
+        let tracked = Tracked(1);
+        del tracked;
+        this.assertEquals(1, Tracked.destroyed);
+        this.assertEquals(8, Defaults(1).b);
+        this.assertEquals(3, Defaults(1, 2).b);
+    }
+
+    @test
+    func errorsTraceTheConstructor(): void {
+        list<string> names = [];
+        try {
+            Fails(1);
+        } catch (Error e) {
+            for (frame in e.stackTrace().toList()) {
+                names.push((frame as dict<string, any>)["function"] as string);
+            }
+        }
+        this.assertEquals("Fails.Fails", names[0]);
+    }
+}

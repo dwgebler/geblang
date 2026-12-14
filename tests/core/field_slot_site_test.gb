@@ -1,0 +1,79 @@
+/**
+ * @title Field access sites across classes
+ * @summary One read or write site used with objects of different classes,
+ * including subclasses, wide classes, magic accessors and error classes,
+ * reads and writes the right field every time.
+ */
+import test;
+
+class A {
+    int x = 1;
+    int y = 2;
+}
+
+class B {
+    int y = 20;
+    int x = 10;
+}
+
+class Wide {
+    int f1 = 1;
+    int f2 = 2;
+    int f3 = 3;
+    int f4 = 4;
+    int f5 = 5;
+    int f6 = 6;
+    int f7 = 7;
+    int f8 = 8;
+    int f9 = 9;
+    int x = 100;
+}
+
+class Sub extends A {
+    int w = 5;
+}
+
+class Dyn {
+    dict<string, any> seen = {};
+    func __get(string name): any { return "get:" + name; }
+    func __set(string name, any value): void { this.seen[name] = value; }
+}
+
+class Oops extends Error {
+    int x = 7;
+}
+
+func bump(any o): any {
+    o.x = o.x + 1;
+    return o.x;
+}
+
+class FieldSlotSiteTest extends test.Test {
+    @test
+    func oneSiteServesEveryClassLayout(): void {
+        list<any> objects = [A(), B(), Wide(), Sub(), A(), B()];
+        list<any> got = [];
+        for (int round = 0; round < 3; round++) {
+            got = [];
+            for (o in objects) {
+                got.push(bump(o));
+            }
+        }
+        this.assertEquals([4, 13, 103, 4, 4, 13], got);
+        this.assertEquals(2, (objects[0] as A).y);
+        this.assertEquals(20, (objects[1] as B).y);
+    }
+
+    @test
+    func magicAccessorsAndErrorClassesKeepTheirPath(): void {
+        bump(A());
+        Dyn d = Dyn();
+        any dyn = d;
+        dyn.x = 3;
+        this.assertEquals("get:x", dyn.x);
+        this.assertEquals(3, d.seen["x"]);
+        Oops e = Oops("bad");
+        this.assertEquals(8, bump(e));
+        this.assertEquals(9, bump(e));
+    }
+}

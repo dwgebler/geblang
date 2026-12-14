@@ -1,0 +1,73 @@
+/**
+ * @title instanceof at a repeated site
+ * @summary One instanceof check that sees objects of different classes,
+ * interfaces, nullable targets and decorator-replaced classes in a loop
+ * answers correctly for each value.
+ */
+import test;
+
+interface Drawable {
+    func draw(): string;
+}
+
+class Shape {}
+
+class Square extends Shape implements Drawable {
+    func draw(): string { return "sq"; }
+}
+
+class Circle extends Shape {}
+
+class Other {}
+
+class Real {}
+
+func swap(any cls): any {
+    return func(any ... args): any {
+        return Real();
+    };
+}
+
+@swap
+class Fake {}
+
+func isShape(any v): bool {
+    return v instanceof Shape;
+}
+
+func isDrawable(any v): bool {
+    return v instanceof Drawable;
+}
+
+func isFake(any v): bool {
+    return v instanceof Fake;
+}
+
+class InstanceofSiteTest extends test.Test {
+    @test
+    func mixedValuesAtOneSite(): void {
+        list<any> values = [Square(), Circle(), Other(), Square(), null, 5, Circle()];
+        list<bool> shapes = [];
+        list<bool> drawables = [];
+        for (int round = 0; round < 3; round++) {
+            shapes = [];
+            drawables = [];
+            for (v in values) {
+                shapes.push(isShape(v));
+                drawables.push(isDrawable(v));
+            }
+        }
+        this.assertEquals([true, true, false, true, false, false, true], shapes);
+        this.assertEquals([true, false, false, true, false, false, false], drawables);
+    }
+
+    @test
+    func decoratorReplacedClassKeepsItsName(): void {
+        list<bool> fakes = [];
+        for (int i = 0; i < 3; i++) {
+            fakes.push(isFake(Real()));
+            fakes.push(isFake(Fake()));
+        }
+        this.assertEquals([false, true, false, true, false, true], fakes);
+    }
+}

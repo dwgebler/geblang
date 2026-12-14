@@ -1,0 +1,8 @@
+# A native function's string result passed to an int parameter.
+import uuid;
+
+func takesInt(int n): int {
+    return n;
+}
+
+takesInt(uuid.v4());

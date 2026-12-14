@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"os"
 	"strings"
+
+	"geblang/internal/profiling"
 )
 
 // topLevelCommands is the canonical set of geblang subcommands and the
@@ -30,7 +32,7 @@ func runCompletion(args []string) {
 		if shell != "" && shell != "-h" && shell != "--help" {
 			fmt.Fprintf(os.Stderr, "unsupported shell %q (supported: bash)\n", shell)
 		}
-		os.Exit(2)
+		profiling.Exit(2)
 	}
 }
 

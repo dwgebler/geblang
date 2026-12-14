@@ -9,6 +9,7 @@ import (
 	"sync"
 
 	"geblang/internal/ast"
+	"geblang/internal/privdir"
 	"geblang/internal/runtime"
 )
 
@@ -107,6 +108,7 @@ func (e *Evaluator) invokeSignalHandler(name string, handler runtime.Function) {
 		var coder interface{ ExitCode() int }
 		if errors.As(err, &coder) {
 			_ = e.Cleanup()
+			privdir.RemoveTemps()
 			os.Exit(coder.ExitCode())
 		}
 		fmt.Fprintf(os.Stderr, "geblang: %s handler: %v\n", name, err)

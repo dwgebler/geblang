@@ -667,9 +667,10 @@ func init() {
 		"fn:reflect.returnClass":      {probes: []string{`reflect.returnClass(archive.open)`}, uses: []string{"archive"}},
 		"fn:reflect.returnType":       {probes: []string{`reflect.returnType(archive.zipRead)`}, uses: []string{"archive"}},
 		"fn:reflect.setField": {
-			setup:  "    let e = archive.ArchiveEntry({\"name\": \"n\", \"size\": 1, \"isDir\": false, \"safeName\": true, \"kind\": \"f\", \"handle\": null});",
-			probes: []string{`reflect.setField(e, "name", "m")`},
-			uses:   []string{"archive"},
+			setup:   "    let e = archive.ArchiveEntry({\"name\": \"n\", \"size\": 1, \"isDir\": false, \"safeName\": true, \"kind\": \"f\", \"handle\": null});",
+			probes:  []string{`reflect.setField(e, "name", "m")`},
+			uses:    []string{"archive"},
+			dynamic: "returns the instance it was given (internal/evaluator/eval_reflect.go reflectSetField)",
 		},
 		"fn:reflect.staticMethod":   {probes: []string{`reflect.staticMethod(money.Money, "__deserialize")`, `reflect.staticMethod(money.Money, "nope")`}, uses: []string{"money"}},
 		"fn:reflect.staticMethods":  {probes: []string{`reflect.staticMethods(money.Money)`}, uses: []string{"money"}},

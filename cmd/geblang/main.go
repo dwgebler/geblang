@@ -29,6 +29,7 @@ import (
 	"geblang/internal/modules"
 	"geblang/internal/native"
 	"geblang/internal/parser"
+	"geblang/internal/privdir"
 	"geblang/internal/profiling"
 	"geblang/internal/runtime"
 	"geblang/internal/typealias"
@@ -47,6 +48,7 @@ const (
 )
 
 func main() {
+	defer privdir.RemoveTemps()
 	native.InstallHeapFloor()
 	// GEBLANG_PPROF=addr starts Go's pprof HTTP endpoint for engine
 	// profiling (dev tool; no effect when unset).
@@ -86,7 +88,7 @@ func main() {
 		}
 		if !printHelp(os.Stdout, topic) {
 			fmt.Fprintf(os.Stderr, "unknown help topic %s\n", topic)
-			os.Exit(2)
+			profiling.Exit(2)
 		}
 		return
 	}
@@ -190,20 +192,17 @@ func main() {
 	if len(os.Args) > 1 && (os.Args[1] == "-m" || os.Args[1] == "--module") {
 		if len(os.Args) < 3 {
 			fmt.Fprintln(os.Stderr, "usage: geblang -m <module> [args...]")
-			os.Exit(2)
+			profiling.Exit(2)
 		}
 		exitCode, err := runModule(os.Args[2], os.Args[3:], executionAuto, false, nil, os.Stdout, os.Stderr)
 		if err != nil {
 			fmt.Fprintln(os.Stderr, err)
-			os.Exit(1)
+			profiling.Exit(1)
 		}
-		if exitCode != 0 {
-			os.Exit(exitCode)
-		}
-		return
+		profiling.Exit(exitCode)
 	}
 	if len(os.Args) == 1 {
-		os.Exit(runREPL(os.Stdin, os.Stdout, os.Stderr, replConfig{}))
+		profiling.Exit(runREPL(os.Stdin, os.Stdout, os.Stderr, replConfig{}))
 	}
 	if len(os.Args) > 1 && os.Args[1] == "repl" {
 		mode := executionEvaluatorOnly
@@ -222,10 +221,10 @@ func main() {
 				args = args[1:]
 			default:
 				fmt.Fprintf(os.Stderr, "unknown repl option %s\n", args[0])
-				os.Exit(2)
+				profiling.Exit(2)
 			}
 		}
-		os.Exit(runREPL(os.Stdin, os.Stdout, os.Stderr, replConfig{mode: mode, traceExec: traceExec}))
+		profiling.Exit(runREPL(os.Stdin, os.Stdout, os.Stderr, replConfig{mode: mode, traceExec: traceExec}))
 	}
 
 	runScriptOrModule(os.Args[1:])
@@ -251,7 +250,7 @@ func runScriptOrModule(args []string) {
 		case "--allow-ffi":
 			if len(args) < 2 {
 				fmt.Fprintln(os.Stderr, "usage: --allow-ffi <path-or-glob>")
-				os.Exit(2)
+				profiling.Exit(2)
 			}
 			allowFFI = append(allowFFI, args[1])
 			args = args[2:]
@@ -270,21 +269,21 @@ func runScriptOrModule(args []string) {
 		case "--profile":
 			if len(args) < 2 {
 				fmt.Fprintln(os.Stderr, "usage: --profile <report-path>")
-				os.Exit(2)
+				profiling.Exit(2)
 			}
 			profiling.Start(args[1])
 			args = args[2:]
 		case "--go-profile":
 			if len(args) < 2 {
 				fmt.Fprintln(os.Stderr, "usage: --go-profile <cpu.pprof>")
-				os.Exit(2)
+				profiling.Exit(2)
 			}
 			startGoProfile(args[1])
 			args = args[2:]
 		case "-m", "--module":
 			if len(args) < 2 {
 				fmt.Fprintln(os.Stderr, "usage: geblang -m <module> [args...]")
-				os.Exit(2)
+				profiling.Exit(2)
 			}
 			moduleName = args[1]
 			args = args[2:]
@@ -308,13 +307,13 @@ doneFlags:
 
 	if len(args) < 1 {
 		printUsage(os.Stderr)
-		os.Exit(2)
+		profiling.Exit(2)
 	}
 
 	source, err := os.ReadFile(args[0])
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "read %s: %v\n", args[0], err)
-		os.Exit(1)
+		profiling.Exit(1)
 	}
 
 	p := parser.New(lexer.New(string(source)))
@@ -323,11 +322,11 @@ doneFlags:
 		for _, msg := range p.Errors() {
 			fmt.Fprintln(os.Stderr, msg)
 		}
-		os.Exit(1)
+		profiling.Exit(1)
 	}
 	if err := foldEmbeds(program, args[0]); err != nil {
 		fmt.Fprintln(os.Stderr, err)
-		os.Exit(1)
+		profiling.Exit(1)
 	}
 	source = withMainInvocation(program, source)
 	// Cross-module analysis runs inside runScript: gated on the .gbc
@@ -700,17 +699,17 @@ func runDoctor(args []string) {
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		fmt.Fprintln(os.Stderr, "usage: geblang doctor [--json]")
-		os.Exit(2)
+		profiling.Exit(2)
 	}
 	report, err := collectDoctorReport(exec.LookPath)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
-		os.Exit(1)
+		profiling.Exit(1)
 	}
 	if config.JSON {
 		if err := writeDoctorJSON(os.Stdout, report); err != nil {
 			fmt.Fprintln(os.Stderr, err)
-			os.Exit(1)
+			profiling.Exit(1)
 		}
 		return
 	}
@@ -752,9 +751,10 @@ type doctorManifest struct {
 }
 
 type doctorCacheSnapshot struct {
-	Root  string `json:"root"`
-	Files int64  `json:"files"`
-	Bytes int64  `json:"bytes"`
+	Root     string `json:"root"`
+	Files    int64  `json:"files"`
+	Bytes    int64  `json:"bytes"`
+	Disabled bool   `json:"disabled,omitempty"`
 }
 
 func parseDoctorArgs(args []string) (doctorConfig, error) {
@@ -839,6 +839,7 @@ func collectDoctorReport(lookPath func(string) (string, error)) (doctorReport, e
 	} else {
 		report.Cache = doctorCacheSnapshot{Root: stats.Root, Files: stats.Files, Bytes: stats.Bytes}
 	}
+	report.Cache.Disabled = bytecodeCacheRoot() == ""
 	return report, nil
 }
 
@@ -859,7 +860,9 @@ func writeDoctorReport(writer io.Writer, report doctorReport) {
 		fmt.Fprintf(writer, "package: %s %s\n", valueOrDash(report.Manifest.Name), valueOrDash(report.Manifest.Version))
 		fmt.Fprintf(writer, "source: %s\n", valueOrDash(report.Manifest.Source))
 	}
-	if report.CacheError != "" {
+	if report.Cache.Disabled {
+		fmt.Fprintf(writer, "cache: disabled (no cache directory private to this user; %s is missing, shared or owned by another user)\n", report.Cache.Root)
+	} else if report.CacheError != "" {
 		fmt.Fprintf(writer, "cache: error: %v\n", report.CacheError)
 	} else {
 		fmt.Fprintf(writer, "cache: %s files=%d bytes=%d\n", report.Cache.Root, report.Cache.Files, report.Cache.Bytes)
@@ -915,12 +918,12 @@ func runInit(args []string) {
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		fmt.Fprintln(os.Stderr, "usage: geblang init [--name name] [--source dir] [--force]")
-		os.Exit(2)
+		profiling.Exit(2)
 	}
 	path, err := initPackage(config)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
-		os.Exit(1)
+		profiling.Exit(1)
 	}
 	fmt.Printf("created %s\n", path)
 }
@@ -1003,17 +1006,17 @@ func runCheck(args []string) {
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		fmt.Fprintln(os.Stderr, "usage: geblang check [--json] [--no-lint] [--strict] <file-or-dir>")
-		os.Exit(2)
+		profiling.Exit(2)
 	}
 	result, err := checkGeblangPath(config)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
-		os.Exit(1)
+		profiling.Exit(1)
 	}
 	if config.JSON {
 		if err := writeCheckJSON(os.Stdout, result); err != nil {
 			fmt.Fprintln(os.Stderr, err)
-			os.Exit(1)
+			profiling.Exit(1)
 		}
 	} else {
 		for _, diagnostic := range result.Diagnostics {
@@ -1024,7 +1027,7 @@ func runCheck(args []string) {
 		}
 	}
 	if result.HasErrors() || (config.Strict && result.HasWarnings()) {
-		os.Exit(1)
+		profiling.Exit(1)
 	}
 }
 
@@ -1563,17 +1566,17 @@ func runCache(args []string) {
 	if len(args) < 1 {
 		fmt.Fprintln(os.Stderr, "usage: geblang cache clean")
 		fmt.Fprintln(os.Stderr, "       geblang cache stats [--json]")
-		os.Exit(2)
+		profiling.Exit(2)
 	}
 	switch args[0] {
 	case "clean":
 		if len(args) != 1 {
 			fmt.Fprintln(os.Stderr, "usage: geblang cache clean")
-			os.Exit(2)
+			profiling.Exit(2)
 		}
 		if err := cleanBytecodeCache(); err != nil {
 			fmt.Fprintln(os.Stderr, err)
-			os.Exit(1)
+			profiling.Exit(1)
 		}
 		fmt.Println("bytecode cache cleaned")
 	case "stats":
@@ -1581,17 +1584,17 @@ func runCache(args []string) {
 		if err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			fmt.Fprintln(os.Stderr, "usage: geblang cache stats [--json]")
-			os.Exit(2)
+			profiling.Exit(2)
 		}
 		stats, err := bytecodeCacheStats()
 		if err != nil {
 			fmt.Fprintln(os.Stderr, err)
-			os.Exit(1)
+			profiling.Exit(1)
 		}
 		if config.JSON {
 			if err := writeCacheStatsJSON(os.Stdout, stats); err != nil {
 				fmt.Fprintln(os.Stderr, err)
-				os.Exit(1)
+				profiling.Exit(1)
 			}
 			return
 		}
@@ -1601,7 +1604,7 @@ func runCache(args []string) {
 	default:
 		fmt.Fprintln(os.Stderr, "usage: geblang cache clean")
 		fmt.Fprintln(os.Stderr, "       geblang cache stats [--json]")
-		os.Exit(2)
+		profiling.Exit(2)
 	}
 }
 
@@ -1680,14 +1683,14 @@ func runTests(args []string) {
 			jobs, err = parseTestJobs(strings.TrimPrefix(args[i], "--jobs="))
 			if err != nil {
 				fmt.Fprintln(os.Stderr, err)
-				os.Exit(2)
+				profiling.Exit(2)
 			}
 			continue
 		}
 		if strings.HasPrefix(args[i], "--runtime=") {
 			if err := selectTestRuntime(strings.TrimPrefix(args[i], "--runtime="), &evaluatorLane); err != nil {
 				fmt.Fprintln(os.Stderr, err)
-				os.Exit(2)
+				profiling.Exit(2)
 			}
 			continue
 		}
@@ -1695,37 +1698,37 @@ func runTests(args []string) {
 		case "--jobs":
 			if i+1 >= len(args) {
 				fmt.Fprintln(os.Stderr, "geblang test --jobs expects a positive integer")
-				os.Exit(2)
+				profiling.Exit(2)
 			}
 			var err error
 			jobs, err = parseTestJobs(args[i+1])
 			if err != nil {
 				fmt.Fprintln(os.Stderr, err)
-				os.Exit(2)
+				profiling.Exit(2)
 			}
 			i++
 		case "--internal-test-ledger-root":
 			if i+1 >= len(args) {
 				fmt.Fprintln(os.Stderr, "missing test worker ledger root")
-				os.Exit(2)
+				profiling.Exit(2)
 			}
 			workerLedgerRoot = args[i+1]
 			i++
 		case "--internal-test-result":
 			if i+1 >= len(args) {
 				fmt.Fprintln(os.Stderr, "missing test worker result path")
-				os.Exit(2)
+				profiling.Exit(2)
 			}
 			workerResultPath = args[i+1]
 			i++
 		case "--runtime":
 			if i+1 >= len(args) {
 				fmt.Fprintln(os.Stderr, "geblang test --runtime expects vm or evaluator")
-				os.Exit(2)
+				profiling.Exit(2)
 			}
 			if err := selectTestRuntime(args[i+1], &evaluatorLane); err != nil {
 				fmt.Fprintln(os.Stderr, err)
-				os.Exit(2)
+				profiling.Exit(2)
 			}
 			i++
 		case "--disable-vm":
@@ -1733,28 +1736,28 @@ func runTests(args []string) {
 		case "--tag":
 			if i+1 >= len(args) {
 				fmt.Fprintln(os.Stderr, "geblang test --tag expects a name")
-				os.Exit(2)
+				profiling.Exit(2)
 			}
 			sel.tags = append(sel.tags, args[i+1])
 			i++
 		case "--class":
 			if i+1 >= len(args) {
 				fmt.Fprintln(os.Stderr, "geblang test --class expects a class name or pattern")
-				os.Exit(2)
+				profiling.Exit(2)
 			}
 			sel.classes = append(sel.classes, args[i+1])
 			i++
 		case "--method":
 			if i+1 >= len(args) {
 				fmt.Fprintln(os.Stderr, "geblang test --method expects a method name or pattern")
-				os.Exit(2)
+				profiling.Exit(2)
 			}
 			sel.methods = append(sel.methods, args[i+1])
 			i++
 		case "--filter":
 			if i+1 >= len(args) {
 				fmt.Fprintln(os.Stderr, "geblang test --filter expects a pattern such as Class.method")
-				os.Exit(2)
+				profiling.Exit(2)
 			}
 			sel.filters = append(sel.filters, args[i+1])
 			i++
@@ -1763,14 +1766,14 @@ func runTests(args []string) {
 		case "--format":
 			if i+1 >= len(args) {
 				fmt.Fprintln(os.Stderr, "geblang test --format expects one of summary, verbose, teamcity")
-				os.Exit(2)
+				profiling.Exit(2)
 			}
 			format = args[i+1]
 			i++
 		case "--allow-ffi":
 			if i+1 >= len(args) {
 				fmt.Fprintln(os.Stderr, "geblang test --allow-ffi expects a path or glob")
-				os.Exit(2)
+				profiling.Exit(2)
 			}
 			allowFFI = append(allowFFI, args[i+1])
 			i++
@@ -1791,15 +1794,15 @@ func runTests(args []string) {
 	case "summary", "verbose", "teamcity":
 	default:
 		fmt.Fprintf(os.Stderr, "geblang test --format must be one of summary, verbose, teamcity (got %q)\n", format)
-		os.Exit(2)
+		profiling.Exit(2)
 	}
 	if len(paths) == 0 {
 		fmt.Fprintln(os.Stderr, "usage: geblang test [--jobs N] [--tag name] [--class pattern] [--method pattern] [--filter pattern] [--verbose|--format <summary|verbose|teamcity>] <file-or-dir>...")
-		os.Exit(2)
+		profiling.Exit(2)
 	}
 	if err := sel.validate(); err != nil {
 		fmt.Fprintln(os.Stderr, err)
-		os.Exit(2)
+		profiling.Exit(2)
 	}
 	cleanupTemp := func() {}
 	if workerResultPath == "" {
@@ -1808,7 +1811,7 @@ func runTests(args []string) {
 	defer cleanupTemp()
 	exit := func(code int) {
 		cleanupTemp()
-		os.Exit(code)
+		profiling.Exit(code)
 	}
 	files, ledgerRoots, err := discoverTestPaths(paths)
 	if err != nil {
@@ -2459,6 +2462,6 @@ func bytecodeCacheDirIn(root string) string {
 func startGoProfile(path string) {
 	if err := profiling.StartGo(path); err != nil {
 		fmt.Fprintf(os.Stderr, "geblang: --go-profile: %v\n", err)
-		os.Exit(2)
+		profiling.Exit(2)
 	}
 }

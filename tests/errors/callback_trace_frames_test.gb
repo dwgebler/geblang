@@ -73,7 +73,7 @@ class CallbackTraceFramesTest extends test.Test {
     func callbackReturnTypeErrorKeepsCallbackFrame(): void {
         let app = web.new();
         web.get(app, "/", func(dict<string, any> request): dict<string, any> {
-            return http.jsonResponse({"ok": true});
+            return raw(http.jsonResponse({"ok": true}));
         });
         let names = this.functionsOf(func(): void { dispatch(app); });
         this.assertEquals(["<closure>", "dispatch"], names.slice(0, 2));

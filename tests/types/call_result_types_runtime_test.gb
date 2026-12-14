@@ -1,0 +1,76 @@
+/**
+ * @title Call results the checker rejects also fail at run time
+ * @summary Each mismatch geblang check reports for a native or method
+ * result is a TypeError when the value reaches the same target through any.
+ */
+import test;
+import io;
+import json;
+import re;
+import reflect;
+
+func takesInt(int n): int {
+    return n;
+}
+
+func hide(any value): any {
+    return value;
+}
+
+class Base {
+    string name = "a";
+
+    func label(): string {
+        return "s";
+    }
+}
+
+class Child extends Base {}
+
+class CallResultTypesRuntimeTest extends test.Test {
+    @test
+    func nativeStringResultIntoIntParameterThrows(): void {
+        this.assertThrows(func(): void {
+            takesInt(hide(json.stringify(1)));
+        }, "TypeError");
+    }
+
+    @test
+    func voidNativeResultIntoIntThrows(): void {
+        this.assertThrows(func(): void {
+            int n = hide(io.print(""));
+        }, "TypeError");
+    }
+
+    @test
+    func nativeClassResultIntoStringThrows(): void {
+        this.assertThrows(func(): void {
+            string s = hide(re.compile("a"));
+        }, "TypeError");
+    }
+
+    @test
+    func inheritedMethodResultIntoIntParameterThrows(): void {
+        Child c = Child();
+        this.assertThrows(func(): void {
+            takesInt(hide(c.label()));
+        }, "TypeError");
+    }
+
+    @test
+    func writeBytesThroughAHandleReturnsTheCount(): void {
+        string dir = io.tempDir("callresult_");
+        let h = io.open(dir + "/out.bin", "w");
+        int written = io.writeBytes(h, "abc" as bytes);
+        io.close(h);
+        io.remove(dir);
+        this.assertEquals(3, written);
+    }
+
+    @test
+    func setFieldReturnsTheInstance(): void {
+        Child c = Child();
+        this.assertTrue(reflect.setField(c, "name", "b") == c);
+        this.assertEquals("b", c.name);
+    }
+}

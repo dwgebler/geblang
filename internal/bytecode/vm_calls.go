@@ -5060,7 +5060,7 @@ func shiftInstructionOperands(instruction *Instruction, instructionShift int, co
 		OpJumpIfNotLessInt, OpJumpIfNotLessEqualInt, OpJumpIfNotGreaterInt,
 		OpJumpIfNotGreaterEqualInt, OpJumpIfNotEqualInt, OpJumpIfEqualInt,
 		OpNullCoalesce, OpOptionalChain, OpJumpIfArgPresent,
-		OpJumpIfModNotZero, OpJumpIfModZero, OpJumpIfLocalCmpIntConst:
+		OpJumpIfModNotZero, OpJumpIfModZero, OpJumpIfLocalCmpIntConst, OpJumpIfLocalCmpIntGlobal:
 		if len(instruction.Operands) > 0 && instruction.Operands[0] >= 0 {
 			instruction.Operands[0] += int64(instructionShift)
 		}

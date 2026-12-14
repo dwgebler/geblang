@@ -1045,9 +1045,11 @@ used. An on-disk stdlib root always takes precedence over the embedded copy.
 The working directory and its parents are never searched for a stdlib.
 
 The embedded copy is extracted to the per-user cache directory. If that
-directory cannot be determined, or is writable by another user, Geblang
-extracts to a fresh private temporary directory instead, so another user
-cannot substitute stdlib modules.
+directory cannot be determined or used, or is writable by another user,
+Geblang uses a private `geblang-<uid>` directory under the system temp
+directory; if that cannot be used either, it extracts to a fresh private
+temporary directory that is removed when the program exits. Another user
+therefore cannot substitute stdlib modules.
 
 ## Reserved built-in module names
 

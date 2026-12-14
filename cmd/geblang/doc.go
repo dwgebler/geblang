@@ -6,6 +6,7 @@ import (
 	"os"
 	"strings"
 
+	"geblang/internal/profiling"
 	"geblang/internal/sourcedoc"
 )
 
@@ -20,12 +21,12 @@ func runDoc(args []string) {
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		fmt.Fprintln(os.Stderr, "usage: geblang doc [--format markdown|json] [--out file] <file-or-dir>")
-		os.Exit(2)
+		profiling.Exit(2)
 	}
 	report, err := sourcedoc.Collect(config.path)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
-		os.Exit(1)
+		profiling.Exit(1)
 	}
 	var out bytes.Buffer
 	switch config.format {
@@ -34,16 +35,16 @@ func runDoc(args []string) {
 	case "json":
 		if err := sourcedoc.WriteJSON(&out, report); err != nil {
 			fmt.Fprintln(os.Stderr, err)
-			os.Exit(1)
+			profiling.Exit(1)
 		}
 	default:
 		fmt.Fprintf(os.Stderr, "unknown doc format %s\n", config.format)
-		os.Exit(2)
+		profiling.Exit(2)
 	}
 	if config.out != "" {
 		if err := os.WriteFile(config.out, out.Bytes(), 0o644); err != nil {
 			fmt.Fprintf(os.Stderr, "write %s: %v\n", config.out, err)
-			os.Exit(1)
+			profiling.Exit(1)
 		}
 		return
 	}

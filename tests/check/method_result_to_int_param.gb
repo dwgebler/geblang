@@ -1,0 +1,15 @@
+# An inherited method's declared string result passed to an int parameter.
+class Base {
+    func label(): string {
+        return "s";
+    }
+}
+
+class Child extends Base {}
+
+func takesInt(int n): int {
+    return n;
+}
+
+Child c = Child();
+takesInt(c.label());

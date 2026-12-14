@@ -21,6 +21,7 @@ import (
 	"geblang/internal/native"
 	"geblang/internal/notices"
 	"geblang/internal/parser"
+	"geblang/internal/profiling"
 )
 
 func runBuild(args []string) {
@@ -44,14 +45,14 @@ func runBuild(args []string) {
 		case "--runtime":
 			if i+1 >= len(args) {
 				fmt.Fprintln(os.Stderr, "geblang build: --runtime requires a path")
-				os.Exit(2)
+				profiling.Exit(2)
 			}
 			i++
 			runtimePath = args[i]
 		case "--allow-ffi":
 			if i+1 >= len(args) {
 				fmt.Fprintln(os.Stderr, "geblang build: --allow-ffi requires a path or glob")
-				os.Exit(2)
+				profiling.Exit(2)
 			}
 			i++
 			cliAllowFFI = append(cliAllowFFI, args[i])
@@ -64,21 +65,21 @@ func runBuild(args []string) {
 		case "--entry":
 			if i+1 >= len(args) {
 				fmt.Fprintln(os.Stderr, "geblang build: --entry requires a value")
-				os.Exit(2)
+				profiling.Exit(2)
 			}
 			i++
 			entry = args[i]
 		case "--out":
 			if i+1 >= len(args) {
 				fmt.Fprintln(os.Stderr, "geblang build: --out requires a value")
-				os.Exit(2)
+				profiling.Exit(2)
 			}
 			i++
 			outPath = args[i]
 		case "--resource":
 			if i+1 >= len(args) {
 				fmt.Fprintln(os.Stderr, "geblang build: --resource requires a value")
-				os.Exit(2)
+				profiling.Exit(2)
 			}
 			i++
 			extraResources = append(extraResources, parseResourceSpec(args[i]))
@@ -89,13 +90,13 @@ func runBuild(args []string) {
 		case "--docker-port":
 			if i+1 >= len(args) {
 				fmt.Fprintln(os.Stderr, "geblang build: --docker-port requires a value")
-				os.Exit(2)
+				profiling.Exit(2)
 			}
 			i++
 			p, err := strconv.Atoi(args[i])
 			if err != nil || p <= 0 {
 				fmt.Fprintf(os.Stderr, "geblang build: invalid --docker-port %q\n", args[i])
-				os.Exit(2)
+				profiling.Exit(2)
 			}
 			dockerPort = p
 		case "--force":
@@ -103,7 +104,7 @@ func runBuild(args []string) {
 		default:
 			if strings.HasPrefix(args[i], "-") {
 				fmt.Fprintf(os.Stderr, "geblang build: unknown flag %s\n", args[i])
-				os.Exit(2)
+				profiling.Exit(2)
 			}
 			pkgDir = args[i]
 		}
@@ -112,23 +113,23 @@ func runBuild(args []string) {
 	if entry == "" {
 		fmt.Fprintln(os.Stderr, "geblang build: --entry is required")
 		fmt.Fprintln(os.Stderr, "usage: geblang build --entry module.name --out <path> [--native] [--runtime <path>] [--allow-ffi <path-or-glob>] [--allow-onnx] [--allow-process-control] [--allow-browser] [--docker [--docker-port N] [--force]] [<package-dir>]")
-		os.Exit(2)
+		profiling.Exit(2)
 	}
 	if outPath == "" {
 		fmt.Fprintln(os.Stderr, "geblang build: --out is required")
 		fmt.Fprintln(os.Stderr, "usage: geblang build --entry module.name --out <path> [--native] [--runtime <path>] [--allow-ffi <path-or-glob>] [--allow-onnx] [--allow-process-control] [--allow-browser] [--docker [--docker-port N] [--force]] [<package-dir>]")
-		os.Exit(2)
+		profiling.Exit(2)
 	}
 
 	if emitNative && runtimePath != "" {
 		fmt.Fprintln(os.Stderr, "geblang build: --runtime cannot be combined with --native")
-		os.Exit(2)
+		profiling.Exit(2)
 	}
 
 	absPkgDir, err := filepath.Abs(pkgDir)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "geblang build: %v\n", err)
-		os.Exit(1)
+		profiling.Exit(1)
 	}
 
 	resolver := modules.NewResolver([]string{absPkgDir})
@@ -136,24 +137,24 @@ func runBuild(args []string) {
 	entryPath, err := resolver.Resolve(entry)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "geblang build: cannot resolve entry module %q: %v\n", entry, err)
-		os.Exit(1)
+		profiling.Exit(1)
 	}
 
 	entrySrc, err := os.ReadFile(entryPath)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "geblang build: read entry %s: %v\n", entryPath, err)
-		os.Exit(1)
+		profiling.Exit(1)
 	}
 	entryParser := parser.New(lexer.New(string(entrySrc)))
 	entryProg := entryParser.ParseProgram()
 	if errs := entryParser.Errors(); len(errs) != 0 {
 		fmt.Fprintf(os.Stderr, "geblang build: parse entry %s: %s\n", entryPath, strings.Join(errs, "; "))
-		os.Exit(1)
+		profiling.Exit(1)
 	}
 	entrySig, err := validateEntryMain(entryProg, entry)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "geblang build: %v\n", err)
-		os.Exit(1)
+		profiling.Exit(1)
 	}
 
 	if emitNative {
@@ -164,7 +165,7 @@ func runBuild(args []string) {
 	allModules, err := bundle.WalkImports(entry, entryPath, resolver, check.IsNativeImport)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "geblang build: %v\n", err)
-		os.Exit(1)
+		profiling.Exit(1)
 	}
 
 	stdlibDirs := modules.DefaultStdlibPaths()
@@ -180,7 +181,7 @@ func runBuild(args []string) {
 		src, err := os.ReadFile(absPath)
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "geblang build: read %s: %v\n", absPath, err)
-			os.Exit(1)
+			profiling.Exit(1)
 		}
 
 		isStdlib := false
@@ -207,7 +208,7 @@ func runBuild(args []string) {
 		prog := p.ParseProgram()
 		if errs := p.Errors(); len(errs) > 0 && !isStdlib {
 			fmt.Fprintf(os.Stderr, "geblang build: %v\n", parseDiagnosticsError(check.ParseDiagnostics(absPath, errs)))
-			os.Exit(1)
+			profiling.Exit(1)
 		}
 		if len(p.Errors()) == 0 {
 			// A bundle whose source cannot fold can never run, so a fold failure is a hard build error.
@@ -215,13 +216,13 @@ func runBuild(args []string) {
 			if len(foldDiags) > 0 {
 				d := foldDiags[0]
 				fmt.Fprintf(os.Stderr, "geblang build: %s:%d:%d: %s\n", absPath, d.Line, d.Column, d.Message)
-				os.Exit(1)
+				profiling.Exit(1)
 			}
 			for _, rec := range embeds {
 				data, err := os.ReadFile(rec.Abs)
 				if err != nil {
 					fmt.Fprintf(os.Stderr, "geblang build: embed %s: %v\n", rec.Abs, err)
-					os.Exit(1)
+					profiling.Exit(1)
 				}
 				files[path.Join(path.Dir(zipSrcPath), rec.Path)] = data
 			}
@@ -229,7 +230,7 @@ func runBuild(args []string) {
 			if !isStdlib {
 				if err := analyzeCrossModule(absPath, prog, resolver); err != nil {
 					fmt.Fprintf(os.Stderr, "geblang build: %v\n", err)
-					os.Exit(1)
+					profiling.Exit(1)
 				}
 			}
 			target := moduleCacheTarget{canonical: canonical, paths: append([]string{filepath.Dir(absPath)}, resolver.ModulePaths...)}
@@ -296,7 +297,7 @@ func runBuild(args []string) {
 		resources, err := collectResources(resourceRoot, specs)
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "geblang build: collect resources: %v\n", err)
-			os.Exit(1)
+			profiling.Exit(1)
 		}
 		for zipPath, data := range resources {
 			files[zipPath] = data
@@ -334,14 +335,14 @@ func runBuild(args []string) {
 		self, exeErr := os.Executable()
 		if exeErr != nil {
 			fmt.Fprintf(os.Stderr, "geblang build: get executable: %v\n", exeErr)
-			os.Exit(1)
+			profiling.Exit(1)
 		}
 		exe = self
 	}
 	exeData, err := os.ReadFile(exe)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "geblang build: read runtime %s: %v\n", exe, err)
-		os.Exit(1)
+		profiling.Exit(1)
 	}
 
 	absOut, err := filepath.Abs(outPath)
@@ -350,35 +351,35 @@ func runBuild(args []string) {
 	}
 	if err := os.MkdirAll(filepath.Dir(absOut), 0o755); err != nil {
 		fmt.Fprintf(os.Stderr, "geblang build: create output dir: %v\n", err)
-		os.Exit(1)
+		profiling.Exit(1)
 	}
 
 	outFile, err := os.Create(absOut)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "geblang build: create output: %v\n", err)
-		os.Exit(1)
+		profiling.Exit(1)
 	}
 
 	if _, err := outFile.Write(exeData); err != nil {
 		outFile.Close()
 		fmt.Fprintf(os.Stderr, "geblang build: write executable: %v\n", err)
-		os.Exit(1)
+		profiling.Exit(1)
 	}
 
 	if err := bundle.Write(outFile, manifest, files); err != nil {
 		outFile.Close()
 		fmt.Fprintf(os.Stderr, "geblang build: write bundle: %v\n", err)
-		os.Exit(1)
+		profiling.Exit(1)
 	}
 
 	if err := outFile.Close(); err != nil {
 		fmt.Fprintf(os.Stderr, "geblang build: close output: %v\n", err)
-		os.Exit(1)
+		profiling.Exit(1)
 	}
 
 	if err := os.Chmod(absOut, 0o755); err != nil {
 		fmt.Fprintf(os.Stderr, "geblang build: chmod: %v\n", err)
-		os.Exit(1)
+		profiling.Exit(1)
 	}
 
 	// Sidecar NOTICES keeps distribution dirs licence-compliant even when
@@ -394,7 +395,7 @@ func runBuild(args []string) {
 	if withDocker {
 		if err := writeBuildDockerfile(absOut, dockerPort, dockerForce); err != nil {
 			fmt.Fprintf(os.Stderr, "geblang build: %v\n", err)
-			os.Exit(1)
+			profiling.Exit(1)
 		}
 	}
 }
@@ -904,7 +905,7 @@ func reportBuildCompileError(canonical string, err error) {
 		return
 	}
 	fmt.Fprintf(os.Stderr, "geblang build: module %s: %v\n", canonical, err)
-	os.Exit(1)
+	profiling.Exit(1)
 }
 
 // buildModuleOrder puts the entry first so a broken import is reported as run reports it, then sorts the rest for reproducible builds.

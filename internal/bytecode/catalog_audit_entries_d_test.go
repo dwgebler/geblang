@@ -219,7 +219,7 @@ func init() {
 		"fn:sys.processSignal":      {setup: auditDSysSleep, probes: []string{`sys.processSignal(sp, "TERM")`}},
 		"fn:sys.tmpdir":             {probes: []string{`sys.tmpdir()`}},
 		"fn:sys.unsetenv":           {probes: []string{`sys.unsetenv("GEBLANG_CATALOG_AUDIT_D_UNSET")`}},
-		"fn:sys.username":           {probes: []string{`sys.username()`}},
+		"fn:sys.username":           {reviewed: "returns user.Current().Username as a string (internal/native/sys.go sysUsername); not probed because it throws for a uid with no passwd entry, as in CI containers"},
 
 		"fn:process.egid":             {probes: []string{`process.egid()`}},
 		"fn:process.euid":             {probes: []string{`process.euid()`}},

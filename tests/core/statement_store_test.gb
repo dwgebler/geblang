@@ -1,0 +1,109 @@
+/**
+ * @title Assignments and increments used as statements
+ * @summary A store or ++/-- whose value is unused still updates its target,
+ * while the same store used as an expression still yields its value.
+ */
+import test;
+
+int counter = 0;
+int step = 3;
+list<int> seen = [];
+
+func bumpGlobals(): void {
+    counter = counter + 2;
+    counter = counter - 1;
+    counter = counter + step;
+    counter++;
+    ++counter;
+    counter--;
+    seen = seen.push(counter);
+}
+
+class Acc {
+    int total = 0;
+
+    func add(int k): int {
+        int local = 0;
+        local = local + k;
+        local++;
+        this.total = this.total + local;
+        return this.total;
+    }
+}
+
+class DoubleAcc extends Acc {
+    func addTwice(int k): int {
+        int r = 0;
+        r = r + this.add(k);
+        r = r + this.add(k);
+        return r;
+    }
+}
+
+class StatementStoreTest extends test.Test {
+    @test
+    func localStoresAndIncrementsUpdateTheirTargets(): void {
+        int t = 0;
+        int i = 0;
+        decimal d = 0.5;
+        list<int> xs = [];
+        for (int k = 0; k < 4; k++) {
+            t = t + k;
+            t += 1;
+            i++;
+            --i;
+            d++;
+            xs = xs.push(k);
+        }
+        for (int v in [10, 20]) {
+            t = t + v;
+        }
+        this.assertEquals(40, t);
+        this.assertEquals(0, i);
+        this.assertEquals(4.5, d);
+        this.assertEquals([0, 1, 2, 3], xs);
+    }
+
+    @test
+    func globalStoresUpdateModuleState(): void {
+        counter = 0;
+        seen = [];
+        bumpGlobals();
+        this.assertEquals(5, counter);
+        this.assertEquals([5], seen);
+    }
+
+    @test
+    func storesUsedAsValuesStillYieldThem(): void {
+        int a = 0;
+        int b = (a = 5) + 1;
+        int c = a++;
+        int d = ++a;
+        int e = (a += 3);
+        this.assertEquals([10, 6, 5, 7, 10], [a, b, c, d, e]);
+    }
+
+    @test
+    func overflowingIncrementsPromoteToBigInts(): void {
+        int big = 9223372036854775807;
+        big++;
+        int step2 = 9223372036854775807;
+        step2 += 1;
+        this.assertEquals("9223372036854775808 9223372036854775808", "${big} ${step2}");
+    }
+
+    @test
+    func capturedLocalsUpdateThroughClosures(): void {
+        int c = 0;
+        let bump = func(): void { c++; c = c + 2; };
+        bump();
+        c++;
+        bump();
+        this.assertEquals(7, c);
+    }
+
+    @test
+    func inheritedMethodStatementsUpdateFields(): void {
+        this.assertEquals(9, DoubleAcc().addTwice(2));
+    }
+}

@@ -818,9 +818,9 @@ io.println(reflect.getField(d, "breed"));   # Lab
 io.println(reflect.getField(d, "missing")); # null
 ```
 
-`reflect.setField(instance, name, value)` writes a named field. It accepts a
-field that was not declared, which is what dynamic binding code (PATCH-style
-partial updates, deserializers) needs. A declared field keeps its type: a value
+`reflect.setField(instance, name, value)` writes a named field and returns the
+instance. It accepts a field that was not declared, which is what dynamic
+binding code (PATCH-style partial updates, deserializers) needs. A declared field keeps its type: a value
 of the wrong type throws `TypeError`, exactly as a normal assignment does.
 Unlike a normal assignment, `setField` ignores immutability: it writes to an
 instance of an `@immutable` class and to a locked set-once field. Treat it as

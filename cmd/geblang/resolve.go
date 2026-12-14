@@ -8,10 +8,11 @@ import (
 	"path/filepath"
 
 	"geblang/internal/modules"
+	"geblang/internal/profiling"
 )
 
 func runResolve(args []string) {
-	os.Exit(resolveCommand(args, os.Stdout, os.Stderr))
+	profiling.Exit(resolveCommand(args, os.Stdout, os.Stderr))
 }
 
 func resolveCommand(args []string, stdout, stderr io.Writer) int {

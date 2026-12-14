@@ -310,16 +310,30 @@ checked wherever their type is known:
 
 ```sh
 $ geblang check app.gb
-app.gb:8:13: error[type]: takesInt expects int for parameter 'n', got io.FileHandle
+app.gb:8:10: error[semantic]: takesInt expects int for parameter 'n', got io.FileHandle
 ```
 
-Other native results are typed only partly. A built-in method on a string,
-list or other built-in type, such as `"abc".upper()`, is checked when it is
-assigned to a typed variable, but not when it is passed to your own function.
-The result of any other native module function, such as `json.stringify`, is
-not checked at all. A `let` bound to a call into another module is untyped
-too. All of these, and any value that arrives through `any`, are checked when
-the program runs, and a mismatch raises `TypeError`.
+Other call results are checked by their declared or documented type: a
+built-in module function such as `json.stringify` (also through a `from`
+import), a method on a built-in class such as `re.Pattern`, a built-in method
+such as `"abc".upper()`, and a function or method in your code or another
+module. Such a result is an error when it is assigned to a typed variable or
+field, returned from a function with a declared return type, or passed to a
+function, method, constructor or native parameter that cannot take it:
+
+```sh
+$ geblang check app.gb
+app.gb:5:18: error[semantic]: cannot assign string to int count
+app.gb:6:10: error[semantic]: takesInt expects int for parameter 'n', got string
+```
+
+A native documented as `void` returns `null`. A nullable result, such as the
+`?string` from `re.find`, is accepted where its type without the `?` is, as a
+nullable variable is, and raises `TypeError` when the program runs if it is
+`null`. A result typed `any`, a native whose result depends on more than its
+argument count, and a `let` bound to a call stay untyped. These, and any value
+that arrives through `any`, are checked when the program runs, and a mismatch
+raises `TypeError`.
 
 Passing arguments to a class that declares no constructor is an error too,
 since both runtimes reject it. The check stays silent when an ancestor

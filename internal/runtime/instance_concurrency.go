@@ -58,9 +58,72 @@ func (s *FieldShape) Index(name string) int {
 	return -1
 }
 
+// Len returns the number of slots.
+func (s *FieldShape) Len() int { return len(s.names) }
+
 // NewShapedInstance returns an empty instance whose shape's fields live in slots.
 func NewShapedInstance(class *Class, shape *FieldShape) *Instance {
 	return &Instance{Class: class, shape: shape, slots: make([]Value, len(shape.names))}
+}
+
+// SlotOf returns the instance's shape and name's slot in it; k is -1 when name has no slot.
+func (i *Instance) SlotOf(name string) (shape *FieldShape, k int) {
+	if asyncActive() {
+		i.mu.Lock()
+		defer i.mu.Unlock()
+	}
+	if i.shape == nil {
+		return nil, -1
+	}
+	return i.shape, i.shape.Index(name)
+}
+
+// GetSlot reads slot k of shape; ok is false when the instance no longer has that shape or the slot is empty.
+func (i *Instance) GetSlot(shape *FieldShape, k int) (Value, bool) {
+	if asyncActive() {
+		i.mu.Lock()
+		v, ok := i.getSlotLocked(shape, k)
+		i.mu.Unlock()
+		return v, ok
+	}
+	return i.getSlotLocked(shape, k)
+}
+
+func (i *Instance) getSlotLocked(shape *FieldShape, k int) (Value, bool) {
+	if i.shape != shape || shape == nil {
+		return nil, false
+	}
+	v := i.slots[k]
+	return v, v != nil
+}
+
+// SetSlot writes slot k of shape; it reports false when the instance no longer has that shape.
+func (i *Instance) SetSlot(shape *FieldShape, k int, value Value) bool {
+	if asyncActive() {
+		i.mu.Lock()
+		ok := i.setSlotLocked(shape, k, value)
+		i.mu.Unlock()
+		return ok
+	}
+	return i.setSlotLocked(shape, k, value)
+}
+
+func (i *Instance) setSlotLocked(shape *FieldShape, k int, value Value) bool {
+	if i.shape != shape || shape == nil || k < 0 {
+		return false
+	}
+	i.slots[k] = value
+	return true
+}
+
+// InitSlots fills a fresh shaped instance's slots from template; only valid before the instance is shared.
+func (i *Instance) InitSlots(template []Value) {
+	copy(i.slots, template)
+}
+
+// InitSlot sets one slot of a fresh shaped instance; only valid before the instance is shared.
+func (i *Instance) InitSlot(k int, value Value) {
+	i.slots[k] = value
 }
 
 // NewInstance returns an instance that owns fields; nil starts it empty.
