@@ -41,14 +41,14 @@ func (e *Evaluator) amqpDial(call *ast.CallExpression, args []runtime.Value) (ru
 	e.messaging.nextAmqpID++
 	id := e.messaging.nextAmqpID
 	ensureMap(&e.messaging.amqpConns)[id] = conn
-	return runtime.NewInt64(id), nil
+	return native.AMQPConnectionHandle.Value(id), nil
 }
 
 func (e *Evaluator) amqpChannel(call *ast.CallExpression, args []runtime.Value) (runtime.Value, error) {
 	if len(args) != 1 {
 		return nil, fmt.Errorf("%s expects connection handle", call.Callee.String())
 	}
-	id, err := handleID(args[0], "amqp connection")
+	id, err := native.AMQPConnectionHandle.ID(args[0])
 	if err != nil {
 		return nil, err
 	}
@@ -67,14 +67,14 @@ func (e *Evaluator) amqpChannel(call *ast.CallExpression, args []runtime.Value) 
 	e.messaging.nextAmqpID++
 	chID := e.messaging.nextAmqpID
 	ensureMap(&e.messaging.amqpChans)[chID] = ch
-	return runtime.NewInt64(chID), nil
+	return native.AMQPChannelHandle.Value(chID), nil
 }
 
 func (e *Evaluator) amqpDeclareQueue(call *ast.CallExpression, args []runtime.Value) (runtime.Value, error) {
 	if len(args) < 2 || len(args) > 3 {
 		return nil, fmt.Errorf("%s expects channel, name, and optional opts", call.Callee.String())
 	}
-	id, err := handleID(args[0], "amqp channel")
+	id, err := native.AMQPChannelHandle.ID(args[0])
 	if err != nil {
 		return nil, err
 	}
@@ -116,7 +116,7 @@ func (e *Evaluator) amqpDeclareExchange(call *ast.CallExpression, args []runtime
 	if len(args) < 3 || len(args) > 4 {
 		return nil, fmt.Errorf("%s expects channel, name, kind, and optional opts", call.Callee.String())
 	}
-	id, err := handleID(args[0], "amqp channel")
+	id, err := native.AMQPChannelHandle.ID(args[0])
 	if err != nil {
 		return nil, err
 	}
@@ -153,7 +153,7 @@ func (e *Evaluator) amqpQueueBind(call *ast.CallExpression, args []runtime.Value
 	if len(args) != 4 {
 		return nil, fmt.Errorf("%s expects channel, queue, exchange, routingKey", call.Callee.String())
 	}
-	id, err := handleID(args[0], "amqp channel")
+	id, err := native.AMQPChannelHandle.ID(args[0])
 	if err != nil {
 		return nil, err
 	}
@@ -185,7 +185,7 @@ func (e *Evaluator) amqpPublish(call *ast.CallExpression, args []runtime.Value) 
 	if len(args) < 4 || len(args) > 5 {
 		return nil, fmt.Errorf("%s expects channel, exchange, routingKey, body, and optional opts", call.Callee.String())
 	}
-	id, err := handleID(args[0], "amqp channel")
+	id, err := native.AMQPChannelHandle.ID(args[0])
 	if err != nil {
 		return nil, err
 	}
@@ -243,7 +243,7 @@ func (e *Evaluator) amqpGet(call *ast.CallExpression, args []runtime.Value) (run
 	if len(args) < 2 || len(args) > 3 {
 		return nil, fmt.Errorf("%s expects channel, queue, and optional autoAck", call.Callee.String())
 	}
-	id, err := handleID(args[0], "amqp channel")
+	id, err := native.AMQPChannelHandle.ID(args[0])
 	if err != nil {
 		return nil, err
 	}
@@ -290,7 +290,7 @@ func (e *Evaluator) amqpAck(call *ast.CallExpression, args []runtime.Value) (run
 	if len(args) != 2 {
 		return nil, fmt.Errorf("%s expects channel and deliveryTag", call.Callee.String())
 	}
-	id, err := handleID(args[0], "amqp channel")
+	id, err := native.AMQPChannelHandle.ID(args[0])
 	if err != nil {
 		return nil, err
 	}
@@ -314,7 +314,7 @@ func (e *Evaluator) amqpClose(call *ast.CallExpression, args []runtime.Value) (r
 	if len(args) != 1 {
 		return nil, fmt.Errorf("%s expects handle", call.Callee.String())
 	}
-	id, err := handleID(args[0], "amqp")
+	id, _, err := native.HandleIDOf(args[0], native.AMQPConnectionHandle, native.AMQPChannelHandle)
 	if err != nil {
 		return nil, err
 	}
@@ -419,14 +419,14 @@ func (e *Evaluator) kafkaWriter(call *ast.CallExpression, args []runtime.Value) 
 	e.messaging.nextKafkaID++
 	id := e.messaging.nextKafkaID
 	ensureMap(&e.messaging.kafkaWriters)[id] = w
-	return runtime.NewInt64(id), nil
+	return native.KafkaWriterHandle.Value(id), nil
 }
 
 func (e *Evaluator) kafkaWrite(call *ast.CallExpression, args []runtime.Value) (runtime.Value, error) {
 	if len(args) < 2 || len(args) > 3 {
 		return nil, fmt.Errorf("%s expects writer handle, value, and optional key", call.Callee.String())
 	}
-	id, err := handleID(args[0], "kafka writer")
+	id, err := native.KafkaWriterHandle.ID(args[0])
 	if err != nil {
 		return nil, err
 	}
@@ -495,14 +495,14 @@ func (e *Evaluator) kafkaReader(call *ast.CallExpression, args []runtime.Value) 
 	e.messaging.nextKafkaID++
 	id := e.messaging.nextKafkaID
 	ensureMap(&e.messaging.kafkaReaders)[id] = &kafkaReaderHandle{reader: r}
-	return runtime.NewInt64(id), nil
+	return native.KafkaReaderHandle.Value(id), nil
 }
 
 func (e *Evaluator) kafkaRead(call *ast.CallExpression, args []runtime.Value) (runtime.Value, error) {
 	if len(args) < 1 || len(args) > 2 {
 		return nil, fmt.Errorf("%s expects reader handle and optional timeoutMs", call.Callee.String())
 	}
-	id, err := handleID(args[0], "kafka reader")
+	id, err := native.KafkaReaderHandle.ID(args[0])
 	if err != nil {
 		return nil, err
 	}
@@ -548,7 +548,7 @@ func (e *Evaluator) kafkaCommit(call *ast.CallExpression, args []runtime.Value) 
 	if len(args) != 1 {
 		return nil, fmt.Errorf("%s expects reader handle", call.Callee.String())
 	}
-	id, err := handleID(args[0], "kafka reader")
+	id, err := native.KafkaReaderHandle.ID(args[0])
 	if err != nil {
 		return nil, err
 	}
@@ -574,7 +574,7 @@ func (e *Evaluator) kafkaClose(call *ast.CallExpression, args []runtime.Value) (
 	if len(args) != 1 {
 		return nil, fmt.Errorf("%s expects a writer or reader handle", call.Callee.String())
 	}
-	id, err := handleID(args[0], "kafka")
+	id, _, err := native.HandleIDOf(args[0], native.KafkaWriterHandle, native.KafkaReaderHandle)
 	if err != nil {
 		return nil, err
 	}

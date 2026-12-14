@@ -1,0 +1,7 @@
+class Base {
+    func value(): int { return 1; }
+}
+
+class Child extends Base {
+    func value(): string { return "x"; }
+}

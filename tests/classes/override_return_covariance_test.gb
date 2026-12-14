@@ -1,0 +1,134 @@
+/**
+ * @title Covariant override returns
+ * @summary An override may narrow the return type it inherits: a subclass, a
+ * non-null form of a nullable type, anything for any, one member of a union,
+ * or the bound type of a generic parent. Static methods follow the same rule.
+ */
+import test;
+
+class Animal {
+    func name(): string {
+        return "animal";
+    }
+}
+
+class Dog extends Animal {
+    func name(): string {
+        return "dog";
+    }
+}
+
+class Shelter {
+    func adopt(): Animal {
+        return Animal();
+    }
+    func count(): ?int {
+        return null;
+    }
+    func tag(): any {
+        return 0;
+    }
+    func label(): int | string {
+        return "s";
+    }
+    static func open(): Shelter {
+        return Shelter();
+    }
+}
+
+class DogShelter extends Shelter {
+    func adopt(): Dog {
+        return Dog();
+    }
+    func count(): int {
+        return 3;
+    }
+    func tag(): string {
+        return "t";
+    }
+    func label(): int {
+        return 7;
+    }
+    static func open(): DogShelter {
+        return DogShelter();
+    }
+}
+
+class Box<T> {
+    func get(): ?T {
+        return null;
+    }
+}
+
+class IntBox extends Box<int> {
+    func get(): int {
+        return 5;
+    }
+}
+
+interface Sized {
+    func size(): ?int;
+    func unit(): string {
+        return "m";
+    }
+}
+
+class Room implements Sized {
+    func size(): int {
+        return 4;
+    }
+    func unit(): string {
+        return "ft";
+    }
+}
+
+class BigRoom extends Room {
+    func size(): int {
+        return 9;
+    }
+}
+
+class Counter {
+    int hits = 0;
+    func record(): void {
+        this.hits = this.hits + 1;
+    }
+}
+
+class ReportingCounter extends Counter {
+    func record(): int {
+        this.hits = this.hits + 1;
+        return this.hits;
+    }
+}
+
+class OverrideReturnCovarianceTest extends test.Test {
+    @test
+    func narrowedOverridesRunThroughTheBaseType(): void {
+        Shelter shelter = DogShelter.open();
+
+        let summary = "${shelter.adopt().name()} ${shelter.count()} ${shelter.tag()} ${shelter.label()}";
+
+        this.assertEquals("dog 3 t 7", summary);
+    }
+
+    @test
+    func genericAndInterfaceOverridesNarrow(): void {
+        Box<int> box = IntBox();
+        Sized room = BigRoom();
+
+        let summary = "${box.get()} ${room.size()} ${room.unit()}";
+
+        this.assertEquals("5 9 ft", summary);
+    }
+
+    @test
+    func voidMethodsAcceptAnyOverrideReturn(): void {
+        Counter counter = ReportingCounter();
+
+        counter.record();
+        counter.record();
+
+        this.assertEquals(2, counter.hits);
+    }
+}

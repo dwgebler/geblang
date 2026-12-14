@@ -1,0 +1,4 @@
+# io.open returns an opaque io.FileHandle; holding it as an int is an error.
+import io;
+
+int handle = io.open("/tmp/geblang-check.txt", "r");

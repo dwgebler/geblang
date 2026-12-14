@@ -1,0 +1,76 @@
+/**
+ * @title Integer HTTP bodies are plain values
+ * @summary A server response body that is an int renders as text, and an int
+ * client request body is rejected instead of being read as a file. An
+ * io.FileHandle or a streams.IOStream uploads its file.
+ */
+import test;
+import http;
+import io;
+import streams;
+import file;
+
+class Forged { any handle; func Forged(any h) { this.handle = h; } }
+
+class HttpIntBodyTest extends test.Test {
+    @test
+    func responseBodiesRenderIntegersAsText(): void {
+        string path = io.tempFile("secret");
+        io.writeText(path, "secret-api-key");
+        let secret = io.open(path, "r");
+        let server = http.listen("127.0.0.1:0", func(dict<string, any> req): dict<string, any> {
+            if (req["path"] == "/handle") { return {"status": 200, "body": secret}; }
+            return {"status": 200, "body": (req["query"] as string) as int};
+        });
+        string base = "http://" + http.serverAddr(server);
+
+        let parsed = http.get(base + "/?3").text();
+        let handle = http.get(base + "/handle");
+
+        http.shutdown(server);
+        io.close(secret);
+        this.assertEquals("3", parsed);
+        this.assertEquals(500, handle.status());
+        this.assertEquals("", handle.text());
+    }
+
+    @test
+    func clientRequestBodiesRejectIntegers(): void {
+        string path = io.tempFile("secret");
+        io.writeText(path, "secret-api-key");
+        let secret = io.open(path, "r");
+        any number = "3" as int;
+
+        this.assertThrows(func(): void { http.post("http://127.0.0.1:9/", number); }, "body must be string, bytes, or IOStream (got int)");
+        this.assertThrows(func(): void { http.requestWithOptions({"method": "PUT", "url": "http://127.0.0.1:9/", "body": 7}); }, "(got int)");
+
+        io.close(secret);
+    }
+
+    @test
+    func fileHandlesAndWrappersUploadFilesButForgedHandlesDoNot(): void {
+        string path = io.tempFile("upload");
+        io.writeText(path, "payload");
+        let server = http.listen("127.0.0.1:0", func(dict<string, any> req): dict<string, any> {
+            return {"status": 200, "body": "got " + (req["body"] as string)};
+        });
+        string url = "http://" + http.serverAddr(server);
+        let upload = streams.open(path);
+        let raw = io.open(path, "r");
+
+        let sent = http.post(url, upload).text();
+        let wrapped = file.open(path);
+        let sentFile = http.post(url, wrapped).text();
+        wrapped.close();
+        let sentRaw = http.post(url, raw).text();
+        let forged = func(): void { http.requestWithOptions({"method": "POST", "url": url, "body": Forged(3)}); };
+
+        this.assertEquals("got payload", sent);
+        this.assertEquals("got payload", sentFile);
+        this.assertEquals("got payload", sentRaw);
+        this.assertThrows(forged, "(got Forged)");
+        upload.close();
+        io.close(raw);
+        http.shutdown(server);
+    }
+}

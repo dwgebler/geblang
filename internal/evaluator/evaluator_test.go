@@ -2598,23 +2598,24 @@ reader.close();
 	}
 }
 
-func TestEvaluatorRunsJSONReaderFromFileHandle(t *testing.T) {
+func TestEvaluatorRunsJSONReaderFromFileStream(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "events.json")
 	if err := os.WriteFile(path, []byte(`{"items":[1,2]}`), 0o600); err != nil {
 		t.Fatalf("write fixture: %v", err)
 	}
 	input := `import io;
+import streams;
 import json;
 
-let file = io.open(` + strconv.Quote(path) + `, "r");
+let file = streams.open(` + strconv.Quote(path) + `);
 let reader = json.reader(file);
 while (reader.hasNext()) {
     let event = reader.next();
     io.println(event["type"] + ":" + (event["value"] as string));
 }
 reader.close();
-io.close(file);
+file.close();
 `
 
 	p := parser.New(lexer.New(input))
@@ -2707,16 +2708,17 @@ reader.close();
 	}
 }
 
-func TestEvaluatorRunsXMLReaderFromFileHandle(t *testing.T) {
+func TestEvaluatorRunsXMLReaderFromFileStream(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "events.xml")
 	if err := os.WriteFile(path, []byte(`<root><item>A</item></root>`), 0o600); err != nil {
 		t.Fatalf("write fixture: %v", err)
 	}
 	input := `import io;
+import streams;
 import xml;
 
-let file = io.open(` + strconv.Quote(path) + `, "r");
+let file = streams.open(` + strconv.Quote(path) + `);
 let reader = xml.reader(file);
 while (reader.hasNext()) {
     let event = reader.next();
@@ -2727,7 +2729,7 @@ while (reader.hasNext()) {
     }
 }
 reader.close();
-io.close(file);
+file.close();
 `
 
 	p := parser.New(lexer.New(input))
@@ -2847,23 +2849,24 @@ reader.close();
 	}
 }
 
-func TestEvaluatorRunsCSVReaderFromFileHandle(t *testing.T) {
+func TestEvaluatorRunsCSVReaderFromFileStream(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "events.csv")
 	if err := os.WriteFile(path, []byte("name,age\nAda,37\n"), 0o600); err != nil {
 		t.Fatalf("write fixture: %v", err)
 	}
 	input := `import io;
+import streams;
 import csv;
 
-let file = io.open(` + strconv.Quote(path) + `, "r");
+let file = streams.open(` + strconv.Quote(path) + `);
 let reader = csv.reader(file);
 while (reader.hasNext()) {
     let event = reader.next();
     io.println(event["type"] + ":" + event["value"][0] + "|" + event["value"][1]);
 }
 reader.close();
-io.close(file);
+file.close();
 `
 
 	p := parser.New(lexer.New(input))
@@ -2979,23 +2982,24 @@ reader.close();
 	}
 }
 
-func TestEvaluatorRunsYAMLReaderFromFileHandle(t *testing.T) {
+func TestEvaluatorRunsYAMLReaderFromFileStream(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "events.yaml")
 	if err := os.WriteFile(path, []byte("name: Ada\nroles:\n  - admin\n"), 0o600); err != nil {
 		t.Fatalf("write fixture: %v", err)
 	}
 	input := `import io;
+import streams;
 import yaml;
 
-let file = io.open(` + strconv.Quote(path) + `, "r");
+let file = streams.open(` + strconv.Quote(path) + `);
 let reader = yaml.reader(file);
 while (reader.hasNext()) {
     let event = reader.next();
     io.println(event["type"] + ":" + (event["value"] as string));
 }
 reader.close();
-io.close(file);
+file.close();
 `
 
 	p := parser.New(lexer.New(input))

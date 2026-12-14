@@ -388,6 +388,12 @@ multiple app processes need shared state, and database sessions when the
 application already depends on SQL persistence and operational simplicity is
 more important than raw session throughput.
 
+A file session store names each file after its session id, which is the
+user's credential. The store creates a missing directory with mode `0700` and
+its files with mode `0600`; it does not change an existing directory, so give
+it one only the app can read, not a shared directory such as `/tmp`. The file
+cache store uses the same modes.
+
 Flash messages and CSRF helpers are included for server-rendered forms:
 
 ```gb

@@ -14,16 +14,20 @@ func TestProvenResultChecksE2E(t *testing.T) {
 	files := map[string]string{
 		"geblang.yaml": "name: app\nversion: 0.0.1\nsource: src\n",
 		"src/shapes.gb": `module shapes;
+func passthrough(any next): any { return next; }
 export class RBox {
     func get(): int { return 1; }
 }
 export class RSub extends RBox {
+    @passthrough
     func get(): string { return "remote"; }
 }
 `,
 		"src/app.gb": `module app;
 import io;
 import shapes;
+
+func passthrough(any next): any { return next; }
 
 class Ops {
     static func next(int x): int { return x + 1; }
@@ -36,6 +40,7 @@ class Box {
 }
 
 class SubBox extends Box {
+    @passthrough
     func get(): string { return "sub"; }
 }
 

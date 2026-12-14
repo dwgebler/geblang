@@ -8,6 +8,10 @@
  */
 import test;
 
+# A wrapping decorator exempts an override from the static return rule, so the runtime check stays reachable.
+func passthrough(any next): any { return next; }
+
+
 class Vec {
     int x = 0;
     func Vec(int x) { this.x = x; }
@@ -25,8 +29,11 @@ class Typed {
 }
 
 class Untyped extends Typed {
+    @passthrough
     func asInt(): any { return "t"; }
+    @passthrough
     func asString(): any { return 1; }
+    @passthrough
     func asVec(): any { return Vec(1); }
 }
 

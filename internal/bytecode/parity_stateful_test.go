@@ -582,7 +582,7 @@ import io;
 let server = http.listen("127.0.0.1:0", func(dict<string, any> req): dict<string, any> {
     return {"status": 200, "body": "ok"};
 }, {"tls": {"autoCert": ["example.com", "www.example.com"], "autoCertCacheDir": "/tmp/geblang-acme-parity", "autoCertEmail": "ops@example.com"}});
-io.println(server > 0);
+io.println(server instanceof http.ServerHandle);
 http.close(server);
 try {
     http.listen("127.0.0.1:0", func(dict<string, any> req): dict<string, any> { return {"status": 200, "body": ""}; }, {"tls": {"autoCert": "x.com", "selfSigned": true}});

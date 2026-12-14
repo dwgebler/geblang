@@ -39,13 +39,13 @@ func (e *Evaluator) httpClientObjectClasses() []*runtime.Class {
 	}
 
 	getClientHandle := func(this *runtime.Instance) (*httpClientHandle, error) {
-		id, ok := this.Field("handle").(runtime.Int)
+		id, ok := handleField(this, native.HTTPClientHandle)
 		if !ok {
 			return nil, fmt.Errorf("invalid client handle")
 		}
 		e.httpClientMu.Lock()
 		defer e.httpClientMu.Unlock()
-		h, ok := e.lookupHTTPClient(id.Value.Int64())
+		h, ok := e.lookupHTTPClient(id)
 		if !ok {
 			return nil, fmt.Errorf("client handle not found")
 		}
@@ -53,7 +53,7 @@ func (e *Evaluator) httpClientObjectClasses() []*runtime.Class {
 	}
 
 	newJarInst := func(id int64) *runtime.Instance {
-		return runtime.NewInstance(e.httpCookieJarClass, map[string]runtime.Value{"handle": runtime.NewInt64(id)})
+		return runtime.NewInstance(e.httpCookieJarClass, map[string]runtime.Value{"handle": native.HTTPCookieJarHandle.Value(id)})
 	}
 
 	// CookieJar class
@@ -70,12 +70,12 @@ func (e *Evaluator) httpClientObjectClasses() []*runtime.Class {
 		if !ok {
 			return nil, fmt.Errorf("CookieJar.cookies url must be string")
 		}
-		id, ok := this.Field("handle").(runtime.Int)
+		id, ok := handleField(this, native.HTTPCookieJarHandle)
 		if !ok {
 			return nil, fmt.Errorf("invalid jar handle")
 		}
 		e.httpCookieJarMu.Lock()
-		jar, ok := e.lookupCookieJar(id.Value.Int64())
+		jar, ok := e.lookupCookieJar(id)
 		e.httpCookieJarMu.Unlock()
 		if !ok {
 			return nil, fmt.Errorf("jar handle not found")
@@ -110,12 +110,12 @@ func (e *Evaluator) httpClientObjectClasses() []*runtime.Class {
 		if !ok {
 			return nil, fmt.Errorf("CookieJar.setCookies expects a list of cookies")
 		}
-		id, ok := this.Field("handle").(runtime.Int)
+		id, ok := handleField(this, native.HTTPCookieJarHandle)
 		if !ok {
 			return nil, fmt.Errorf("invalid jar handle")
 		}
 		e.httpCookieJarMu.Lock()
-		jar, found := e.lookupCookieJar(id.Value.Int64())
+		jar, found := e.lookupCookieJar(id)
 		e.httpCookieJarMu.Unlock()
 		if !found {
 			return nil, fmt.Errorf("jar handle not found")
@@ -209,13 +209,13 @@ func (e *Evaluator) httpClientObjectClasses() []*runtime.Class {
 		return runtime.Null{}, nil
 	}}}
 	cookieJarClass.Methods["clear"] = []runtime.Function{{Name: "clear", Native: func(this *runtime.Instance, _ []runtime.Value) (runtime.Value, error) {
-		id, ok := this.Field("handle").(runtime.Int)
+		id, ok := handleField(this, native.HTTPCookieJarHandle)
 		if !ok {
 			return nil, fmt.Errorf("invalid jar handle")
 		}
 		newJar, _ := cookiejar.New(nil)
 		e.httpCookieJarMu.Lock()
-		ensureMap(&e.httpCookieJars)[id.Value.Int64()] = newJar
+		ensureMap(&e.httpCookieJars)[id] = newJar
 		e.httpCookieJarMu.Unlock()
 		return runtime.Null{}, nil
 	}}}
@@ -393,12 +393,12 @@ func (e *Evaluator) httpClientObjectClasses() []*runtime.Class {
 		if !ok {
 			return nil, fmt.Errorf("Client.attachCookieJar argument must be a CookieJar instance")
 		}
-		jarIDVal, ok := jarInst.Field("handle").(runtime.Int)
+		jarIDVal, ok := handleField(jarInst, native.HTTPCookieJarHandle)
 		if !ok {
 			return nil, fmt.Errorf("Client.attachCookieJar invalid jar instance")
 		}
 		e.httpCookieJarMu.Lock()
-		jar, ok := e.lookupCookieJar(jarIDVal.Value.Int64())
+		jar, ok := e.lookupCookieJar(jarIDVal)
 		e.httpCookieJarMu.Unlock()
 		if !ok {
 			return nil, fmt.Errorf("Client.attachCookieJar jar not found")
@@ -566,13 +566,13 @@ func (e *Evaluator) httpClientObjectClasses() []*runtime.Class {
 	}
 
 	getFetchStreamHandle := func(this *runtime.Instance) (*httpFetchStreamHandle, error) {
-		id, ok := this.Field("handle").(runtime.Int)
+		id, ok := handleField(this, native.HTTPFetchStreamHandle)
 		if !ok {
 			return nil, fmt.Errorf("invalid fetch stream handle")
 		}
 		e.httpFetchStreamMu.Lock()
 		defer e.httpFetchStreamMu.Unlock()
-		sh, ok := e.httpFetchStreams[id.Value.Int64()]
+		sh, ok := e.httpFetchStreams[id]
 		if !ok {
 			return nil, fmt.Errorf("fetch stream handle not found")
 		}
@@ -580,10 +580,10 @@ func (e *Evaluator) httpClientObjectClasses() []*runtime.Class {
 	}
 
 	releaseFetchStream := func(this *runtime.Instance) {
-		if id, ok := this.Field("handle").(runtime.Int); ok {
+		if id, ok := handleField(this, native.HTTPFetchStreamHandle); ok {
 			e.httpFetchStreamMu.Lock()
-			delete(e.httpFetchStreams, id.Value.Int64())
-			e.releaseHandle(id.Value.Int64())
+			delete(e.httpFetchStreams, id)
+			e.releaseHandle(id)
 			e.httpFetchStreamMu.Unlock()
 		}
 	}
@@ -682,7 +682,7 @@ func (e *Evaluator) httpClientObjectClasses() []*runtime.Class {
 				ch <- httpStreamResult(result, idx, resolvedURL)
 			}(i, specVal)
 		}
-		return runtime.NewInstance(fetchStreamClass, map[string]runtime.Value{"handle": runtime.NewInt64(id)}), nil
+		return runtime.NewInstance(fetchStreamClass, map[string]runtime.Value{"handle": native.HTTPFetchStreamHandle.Value(id)}), nil
 	}
 
 	clientClass.Methods["fetchall"] = []runtime.Function{{Name: "fetchAll", Native: func(this *runtime.Instance, args []runtime.Value) (runtime.Value, error) {

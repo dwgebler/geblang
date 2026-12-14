@@ -34,7 +34,7 @@ func serveScript(list<dict<string, any>> steps): string {
             while (!(net.read(conn, 65536) as bytes).isEmpty()) { }
         } catch { }
         try { net.close(conn); } catch { }
-        net.closeListener(listener);
+        net.close(listener);
     });
     return addr;
 }

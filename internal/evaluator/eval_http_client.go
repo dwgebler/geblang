@@ -135,27 +135,27 @@ func (e *Evaluator) httpBodyReader(value runtime.Value, label string) (io.Reader
 			}
 			return handle.reader, nil
 		}
-	case runtime.Int, runtime.SmallInt:
-		// File handle from io.open. Read straight from the underlying
-		// file - the HTTP client closes its own copy of the reader
-		// when the request finishes, but the file handle stays in
-		// e.files until the user calls io.close.
-		file, err := e.fileHandle(value)
-		if err != nil {
-			return nil, fmt.Errorf("%s %w", label, err)
-		}
-		return file, nil
-	case *runtime.Instance:
-		// streams.IOStream (and subclasses) store the native handle
-		// in a `handle` field; recurse on that so the caller can
-		// pass the friendly OO wrapper directly.
-		if v != nil && v.Class != nil {
-			if inner, ok := v.GetField("handle"); ok {
-				return e.httpBodyReader(inner, label)
+		if native.FileHandle.Is(v) {
+			file, err := e.fileHandle(v)
+			if err != nil {
+				return nil, err
 			}
+			// The handle is borrowed: hiding Close stops the HTTP client closing the caller's file.
+			return struct{ io.Reader }{file}, nil
+		}
+	case *runtime.Instance:
+		if v == nil {
+			break
+		}
+		inner, ok := v.GetField("handle")
+		if !ok {
+			break
+		}
+		if _, ok := inner.(runtime.NativeObject); ok {
+			return e.httpBodyReader(inner, label)
 		}
 	}
-	return nil, fmt.Errorf("%s body must be string, bytes, or IOStream (got %T)", label, value)
+	return nil, fmt.Errorf("%s body must be string, bytes, or IOStream (got %s)", label, value.TypeName())
 }
 
 func (e *Evaluator) httpRequest(call *ast.CallExpression, args []runtime.Value) (runtime.Value, error) {
@@ -824,7 +824,7 @@ func (e *Evaluator) storeWebSocket(owner *Evaluator, h *wsHandle) runtime.Value 
 	defer e.wsMu.Unlock()
 	hid := e.newHandleIDFor(owner)
 	ensureMap(&e.websockets)[hid] = h
-	return runtime.NewInt64(hid)
+	return native.WebSocketHandle.Value(hid)
 }
 
 func (e *Evaluator) registerHTTPStream(owner *Evaluator, w http.ResponseWriter, flusher http.Flusher) runtime.Value {
@@ -832,7 +832,7 @@ func (e *Evaluator) registerHTTPStream(owner *Evaluator, w http.ResponseWriter, 
 	defer e.httpStreamMu.Unlock()
 	hid := e.newHandleIDFor(owner)
 	ensureMap(&e.httpStreams)[hid] = &httpStreamHandle{writer: w, flusher: flusher}
-	return runtime.NewInt64(hid)
+	return native.HTTPStreamHandle.Value(hid)
 }
 
 func (e *Evaluator) httpStreamHandle(value runtime.Value) (*httpStreamHandle, error) {
@@ -865,11 +865,7 @@ func (e *Evaluator) closeHTTPStreamID(id int64) error {
 }
 
 func httpStreamHandleID(value runtime.Value) (int64, error) {
-	handle, ok := value.(runtime.Int)
-	if !ok || !handle.Value.IsInt64() {
-		return 0, fmt.Errorf("stream must be http stream handle")
-	}
-	return handle.Value.Int64(), nil
+	return native.HTTPStreamHandle.ID(value)
 }
 
 func (e *Evaluator) httpStreamWrite(call *ast.CallExpression, args []runtime.Value) (runtime.Value, error) {
@@ -954,6 +950,10 @@ func websocketReadError(call *ast.CallExpression, h *wsHandle, err error) error 
 
 // websocketIOError reports any connection failure as IOError, keeping the TimeoutError and TlsError subclasses.
 func websocketIOError(err error) error {
+	var handleErr native.HandleTypeError
+	if errors.As(err, &handleErr) {
+		return handleErr
+	}
 	switch runtime.RecoverableErrorClass(err) {
 	case "IOError", "TimeoutError", "TlsError":
 		return err
@@ -1055,11 +1055,7 @@ func (e *Evaluator) websocketHandle(value runtime.Value) (*wsHandle, error) {
 }
 
 func websocketHandleID(value runtime.Value) (int64, error) {
-	handle, ok := value.(runtime.Int)
-	if !ok || !handle.Value.IsInt64() {
-		return 0, fmt.Errorf("connection must be websocket handle")
-	}
-	return handle.Value.Int64(), nil
+	return native.WebSocketHandle.ID(value)
 }
 
 func (e *Evaluator) httpNewClient(call *ast.CallExpression, args []runtime.Value) (runtime.Value, error) {
@@ -1157,7 +1153,7 @@ func (e *Evaluator) httpNewClient(call *ast.CallExpression, args []runtime.Value
 	if e.httpClientClass == nil {
 		return nil, fmt.Errorf("Client class is not initialized")
 	}
-	return runtime.NewInstance(e.httpClientClass, map[string]runtime.Value{"handle": runtime.NewInt64(id)}), nil
+	return runtime.NewInstance(e.httpClientClass, map[string]runtime.Value{"handle": native.HTTPClientHandle.Value(id)}), nil
 }
 
 // cookieJarFromValue resolves a cookieJar argument: either a CookieJar
@@ -1175,12 +1171,12 @@ func (e *Evaluator) cookieJarFromValue(v runtime.Value, label string) (http.Cook
 	if !ok || inst.Class == nil || inst.Class.Name != "CookieJar" {
 		return nil, fmt.Errorf("%s cookieJar must be an http.CookieJar instance or true", label)
 	}
-	id, ok := inst.Field("handle").(runtime.Int)
+	id, ok := handleField(inst, native.HTTPCookieJarHandle)
 	if !ok {
 		return nil, fmt.Errorf("%s cookieJar handle invalid", label)
 	}
 	e.httpCookieJarMu.Lock()
-	jar, found := e.lookupCookieJar(id.Value.Int64())
+	jar, found := e.lookupCookieJar(id)
 	e.httpCookieJarMu.Unlock()
 	if !found {
 		return nil, fmt.Errorf("%s cookieJar handle not found", label)
@@ -1197,7 +1193,7 @@ func (e *Evaluator) httpNewCookieJar(call *ast.CallExpression, _ []runtime.Value
 	if e.httpCookieJarClass == nil {
 		return nil, fmt.Errorf("CookieJar class is not initialized")
 	}
-	return runtime.NewInstance(e.httpCookieJarClass, map[string]runtime.Value{"handle": runtime.NewInt64(id)}), nil
+	return runtime.NewInstance(e.httpCookieJarClass, map[string]runtime.Value{"handle": native.HTTPCookieJarHandle.Value(id)}), nil
 }
 
 func (e *Evaluator) httpBuild(call *ast.CallExpression, args []runtime.Value) (runtime.Value, error) {
@@ -1411,7 +1407,7 @@ func (e *Evaluator) httpFetchStream(call *ast.CallExpression, args []runtime.Val
 			ch <- httpStreamResult(result, idx, resolvedURL)
 		}(i, specVal)
 	}
-	return runtime.NewInstance(e.httpFetchStreamClass, map[string]runtime.Value{"handle": runtime.NewInt64(id)}), nil
+	return runtime.NewInstance(e.httpFetchStreamClass, map[string]runtime.Value{"handle": native.HTTPFetchStreamHandle.Value(id)}), nil
 }
 
 func (e *Evaluator) jsonStringFromValue(value runtime.Value) (string, error) {

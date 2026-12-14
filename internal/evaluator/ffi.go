@@ -2,6 +2,7 @@ package evaluator
 
 import (
 	"fmt"
+	"geblang/internal/native"
 	"math/big"
 	"sync"
 
@@ -171,8 +172,7 @@ func (e *Evaluator) FFILoadedLibraries() []string {
 }
 
 func (e *Evaluator) ffiBuiltins() map[string]builtinFunc {
-	return map[string]builtinFunc{
-		"dlopen":      e.ffiDlopen,
+	gated := map[string]builtinFunc{
 		"symbol":      e.ffiSymbol,
 		"close":       e.ffiClose,
 		"alloc":       e.ffiAlloc,
@@ -183,14 +183,38 @@ func (e *Evaluator) ffiBuiltins() map[string]builtinFunc {
 		"cString":     e.ffiCString,
 		"errno":       e.ffiErrno,
 		"newStruct":   e.ffiNewStruct,
-		"structSize":  e.ffiStructSize,
 		"structGet":   e.ffiStructGet,
 		"structSet":   e.ffiStructSet,
 		"callback":    e.ffiCallback,
-		"sizeOf":      e.ffiSizeOf,
 		"writeArray":  e.ffiWriteArray,
 		"readArray":   e.ffiReadArray,
 		"bytesView":   e.ffiBytesView,
+	}
+	out := map[string]builtinFunc{
+		"dlopen":     e.ffiDlopen,
+		"structSize": e.ffiStructSize,
+		"sizeOf":     e.ffiSizeOf,
+	}
+	for name, fn := range gated {
+		out[name] = e.ffiRequireEnabled(name, fn)
+	}
+	return out
+}
+
+// ffiRequireEnabled gates memory and symbol primitives: they take raw int addresses, so an ungated one reads or writes any process memory.
+func (e *Evaluator) ffiRequireEnabled(name string, fn builtinFunc) builtinFunc {
+	return func(call *ast.CallExpression, args []runtime.Value) (runtime.Value, error) {
+		e.ffi.mu.Lock()
+		policy := e.ffi.policy
+		e.ffi.mu.Unlock()
+		if policy == nil || !policy.Enabled {
+			return nil, thrownError{value: runtime.Error{
+				Class:   "PermissionError",
+				Message: "ffi." + name + ": FFI disabled (no permissions.ffi block in geblang.yaml; add one or pass --allow-ffi)",
+				Parents: e.errorParentChain("PermissionError"),
+			}}
+		}
+		return fn(call, args)
 	}
 }
 
@@ -352,13 +376,13 @@ func (e *Evaluator) ffiDlopen(_ *ast.CallExpression, args []runtime.Value) (runt
 	e.ffi.libs[id] = lib
 	e.ffi.mu.Unlock()
 
-	return runtime.NewInt64(id), nil
+	return native.FFILibraryHandle.Value(id), nil
 }
 
 func (e *Evaluator) ffiLibByHandle(v runtime.Value) (*ffi.Library, int64, error) {
-	id, ok := toInt64(v)
-	if !ok {
-		return nil, 0, fmt.Errorf("ffi: library handle must be int")
+	id, err := native.FFILibraryHandle.ID(v)
+	if err != nil {
+		return nil, 0, err
 	}
 	e.ffi.mu.Lock()
 	lib, ok := e.ffi.libs[id]
@@ -438,6 +462,9 @@ func (e *Evaluator) makeFFICallable(sym *ffi.Symbol) runtime.Value {
 func (e *Evaluator) ffiClose(_ *ast.CallExpression, args []runtime.Value) (runtime.Value, error) {
 	if len(args) != 1 {
 		return nil, fmt.Errorf("ffi.close expects (libHandle: int)")
+	}
+	if _, err := native.FFILibraryHandle.ID(args[0]); err != nil {
+		return nil, err
 	}
 	lib, id, err := e.ffiLibByHandle(args[0])
 	if err != nil {
@@ -665,13 +692,13 @@ func (e *Evaluator) ffiNewStruct(_ *ast.CallExpression, args []runtime.Value) (r
 	id := e.ffi.nextStruct
 	e.ffi.structs[id] = layout
 	e.ffi.mu.Unlock()
-	return runtime.NewInt64(id), nil
+	return native.FFIStructHandle.Value(id), nil
 }
 
 func (e *Evaluator) ffiStructLayout(v runtime.Value) (*ffi.StructLayout, error) {
-	id, ok := toInt64(v)
-	if !ok {
-		return nil, fmt.Errorf("ffi: struct handle must be int")
+	id, err := native.FFIStructHandle.ID(v)
+	if err != nil {
+		return nil, err
 	}
 	e.ffi.mu.Lock()
 	layout, ok := e.ffi.structs[id]

@@ -1,0 +1,26 @@
+/**
+ * @title Out-of-range response statuses answer 500
+ * @summary A handler status outside 100-999 is answered with 500 instead of
+ * dropping the connection, and the server keeps serving.
+ */
+import test;
+import http;
+
+class HttpStatusRangeTest extends test.Test {
+    @test
+    func invalidStatusesAnswer500(): void {
+        let server = http.listen("127.0.0.1:0", func(dict<string, any> req): dict<string, any> {
+            return {"status": (req["query"] as string).toInt(), "body": "x"};
+        });
+        string base = "http://" + http.serverAddr(server);
+
+        int low = http.get(base + "/?1").status;
+        int high = http.get(base + "/?99999").status;
+        int ok = http.get(base + "/?204").status;
+
+        http.shutdown(server);
+        this.assertEquals(500, low);
+        this.assertEquals(500, high);
+        this.assertEquals(204, ok);
+    }
+}

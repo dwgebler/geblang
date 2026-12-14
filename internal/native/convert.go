@@ -1306,7 +1306,7 @@ func ParseYAMLText(text string) (runtime.Value, *ParseError) {
 		parseErr := yamlTextParseError(err, text)
 		return nil, &parseErr
 	}
-	value, err := yamlNodeToValue(&root)
+	value, err := yamlNodeToValueBudget(&root, &YAMLAliasBudget{Remaining: YAMLAliasValueLimit}, false)
 	if err != nil {
 		parseErr := NewParseError(err.Error(), text, -1)
 		return nil, &parseErr
@@ -1314,17 +1314,39 @@ func ParseYAMLText(text string) (runtime.Value, *ParseError) {
 	return value, nil
 }
 
-// yamlNodeToValue walks a yaml.v3 Node tree preserving mapping order.
-func yamlNodeToValue(node *yamllib.Node) (runtime.Value, error) {
+// YAMLAliasValueLimit caps the values aliases may expand to, so a small document cannot exhaust memory.
+const YAMLAliasValueLimit = 100000
+
+// YAMLAliasBudget counts the values still allowed from alias expansion in one document.
+type YAMLAliasBudget struct {
+	Remaining int
+}
+
+// Spend charges one alias-expanded value and fails once the document exceeds YAMLAliasValueLimit.
+func (b *YAMLAliasBudget) Spend() error {
+	b.Remaining--
+	if b.Remaining < 0 {
+		return fmt.Errorf("yaml: aliases expand to more than %d values", YAMLAliasValueLimit)
+	}
+	return nil
+}
+
+// yamlNodeToValueBudget walks a yaml.v3 Node tree preserving mapping order.
+func yamlNodeToValueBudget(node *yamllib.Node, budget *YAMLAliasBudget, inAlias bool) (runtime.Value, error) {
 	if node == nil {
 		return runtime.Null{}, nil
+	}
+	if inAlias {
+		if err := budget.Spend(); err != nil {
+			return nil, err
+		}
 	}
 	switch node.Kind {
 	case yamllib.DocumentNode:
 		if len(node.Content) == 0 {
 			return runtime.Null{}, nil
 		}
-		return yamlNodeToValue(node.Content[0])
+		return yamlNodeToValueBudget(node.Content[0], budget, inAlias)
 	case yamllib.MappingNode:
 		d := runtime.NewDict()
 		for i := 0; i+1 < len(node.Content); i += 2 {
@@ -1337,7 +1359,7 @@ func yamlNodeToValue(node *yamllib.Node) (runtime.Value, error) {
 				keyText = keyNode.Value
 			}
 			keyValue := runtime.String{Value: keyText}
-			child, err := yamlNodeToValue(valNode)
+			child, err := yamlNodeToValueBudget(valNode, budget, inAlias)
 			if err != nil {
 				return nil, err
 			}
@@ -1347,7 +1369,7 @@ func yamlNodeToValue(node *yamllib.Node) (runtime.Value, error) {
 	case yamllib.SequenceNode:
 		elements := make([]runtime.Value, 0, len(node.Content))
 		for _, child := range node.Content {
-			converted, err := yamlNodeToValue(child)
+			converted, err := yamlNodeToValueBudget(child, budget, inAlias)
 			if err != nil {
 				return nil, err
 			}
@@ -1355,7 +1377,7 @@ func yamlNodeToValue(node *yamllib.Node) (runtime.Value, error) {
 		}
 		return &runtime.List{Elements: elements}, nil
 	case yamllib.AliasNode:
-		return yamlNodeToValue(node.Alias)
+		return yamlNodeToValueBudget(node.Alias, budget, true)
 	case yamllib.ScalarNode:
 		var decoded any
 		if err := node.Decode(&decoded); err != nil {

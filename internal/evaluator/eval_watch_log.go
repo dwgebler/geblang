@@ -200,7 +200,7 @@ func (e *Evaluator) watchStart(call *ast.CallExpression, args []runtime.Value) (
 		defer handle.wg.Done()
 		e.dispatchWatchEvents(handle, callback)
 	}()
-	return runtime.NewInt64(id), nil
+	return native.WatcherHandle.Value(id), nil
 }
 
 // dispatchWatchEvents loops on the fsnotify channels until the handle
@@ -237,7 +237,7 @@ func (e *Evaluator) watchStop(call *ast.CallExpression, args []runtime.Value) (r
 	if len(args) != 1 {
 		return nil, fmt.Errorf("%s expects a watch handle", call.Callee.String())
 	}
-	id, err := rawInt64(args[0], "watch handle")
+	id, err := native.WatcherHandle.ID(args[0])
 	if err != nil {
 		return nil, err
 	}
@@ -534,11 +534,7 @@ func logHandleID(value runtime.Value) (int64, error) {
 	if logger, ok := value.(runtime.NativeObject); ok && logger.Kind == "Logger" {
 		return logger.ID, nil
 	}
-	id, ok := native.AsInt64(value)
-	if !ok {
-		return 0, fmt.Errorf("logger must be a Logger")
-	}
-	return id, nil
+	return 0, fmt.Errorf("logger must be a Logger")
 }
 
 func formatLogLine(ctx native.ConversionContext, level string, message string, fields runtime.Dict) (string, error) {

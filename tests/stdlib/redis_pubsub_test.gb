@@ -36,7 +36,7 @@ func serveScript(list<dict<string, any>> steps): string {
             }
         } catch { }
         try { net.close(conn); } catch { }
-        net.closeListener(listener);
+        net.close(listener);
     });
     return addr;
 }

@@ -43,11 +43,11 @@ export const int BYTES = 13;
  * PermissionError that user code can catch.
  */
 export class Library {
-    int handle;
+    ffinative.LibraryHandle handle;
     string path;
     bool _closed;
 
-    func Library(int handle, string path) {
+    func Library(ffinative.LibraryHandle handle, string path) {
         this.handle = handle;
         this.path = path;
         this._closed = false;
@@ -85,7 +85,7 @@ export class Library {
  * not include the requested path.
  */
 export func dlopen(string path): Library {
-    int handle = ffinative.dlopen(path);
+    ffinative.LibraryHandle handle = ffinative.dlopen(path);
     return Library(handle, path);
 }
 
@@ -145,10 +145,10 @@ export func errno(): int {
  * model those as PTR and manage the pointed-at memory explicitly.
  */
 export class Struct {
-    int handle;
+    ffinative.StructHandle handle;
     int size;
 
-    func Struct(int handle) {
+    func Struct(ffinative.StructHandle handle) {
         this.handle = handle;
         this.size = ffinative.structSize(handle);
     }

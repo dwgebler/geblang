@@ -1,0 +1,57 @@
+/**
+ * @title Data reader sources
+ * @summary json/csv/yaml/xml readers read files through io.open, streams.open
+ * or file.open; a bare int is never treated as an open file.
+ */
+import test;
+import io;
+import json;
+import csv;
+import file;
+import streams;
+
+class DataReaderSourcesTest extends test.Test {
+    @test
+    func readsFilesThroughStreamWrappers(): void {
+        string path = io.tempFile("reader");
+        io.writeText(path, "[1, 2]");
+
+        let fromStream = json.reader(streams.open(path));
+        let fromFile = json.reader(file.open(path));
+        int streamEvents = 0;
+        while (fromStream.hasNext()) {
+            fromStream.next();
+            streamEvents = streamEvents + 1;
+        }
+        int fileEvents = 0;
+        while (fromFile.hasNext()) {
+            fromFile.next();
+            fileEvents = fileEvents + 1;
+        }
+        fromStream.close();
+        fromFile.close();
+
+        this.assertEquals(4, streamEvents);
+        this.assertEquals(4, fileEvents);
+    }
+
+    @test
+    func bareIntIsNotAFile(): void {
+        string path = io.tempFile("reader");
+        io.writeText(path, "a,b\n1,2\n");
+        io.FileHandle handle = io.open(path, "r");
+
+        string message = "";
+        try {
+            csv.reader("3" as int);
+        } catch (Error e) {
+            message = e.message;
+        }
+        io.close(handle);
+
+        this.assertEquals(
+            "csv.reader source must be string, bytes, IOBuffer, or IOStream (got int)",
+            message
+        );
+    }
+}

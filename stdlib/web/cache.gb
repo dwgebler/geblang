@@ -113,7 +113,7 @@ export class FileCacheStore {
     func FileCacheStore(string directory, int ttl) {
         this.directory = directory;
         this.ttl = ttl;
-        io.mkdir(directory, 493);
+        io.mkdir(directory, 448);
     }
 
     func path(string name): string {
@@ -134,6 +134,7 @@ export class FileCacheStore {
 
     func set(string name, any value): bool {
         io.writeText(this.path(name), cachePayload(value, this.ttl));
+        io.chmod(this.path(name), 384);
         return true;
     }
 

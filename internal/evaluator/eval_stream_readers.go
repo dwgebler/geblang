@@ -225,7 +225,8 @@ func (e *Evaluator) yamlReaderHasNext(reader *yamlStreamReader) (bool, error) {
 	if reader.pending != nil {
 		return true, nil
 	}
-	if reader.done {
+	// A failed document marks the reader done with its error event still queued.
+	if reader.done && len(reader.queue) == 0 {
 		return false, nil
 	}
 	event := nextYAMLEvent(reader)
@@ -255,12 +256,25 @@ func nextYAMLEvent(reader *yamlStreamReader) runtime.Value {
 }
 
 func enqueueYAMLEvents(reader *yamlStreamReader, node *yamllib.Node) {
-	enqueueYAMLEventsVisited(reader, node, map[*yamllib.Node]bool{})
+	enqueueYAMLEventsVisited(reader, node, map[*yamllib.Node]bool{}, &native.YAMLAliasBudget{Remaining: native.YAMLAliasValueLimit}, false)
 }
 
-func enqueueYAMLEventsVisited(reader *yamlStreamReader, node *yamllib.Node, visited map[*yamllib.Node]bool) {
+func failYAMLStream(reader *yamlStreamReader, message string) {
+	parseErr := native.NewParseError(message, "", -1)
+	reader.queue = append(reader.queue, yamlEvent("error", native.ParseErrorValue(parseErr)))
+	reader.done = true
+}
+
+// visited holds the anchors being expanded on the current path, so reusing an anchor is fine and only a cycle fails.
+func enqueueYAMLEventsVisited(reader *yamlStreamReader, node *yamllib.Node, visited map[*yamllib.Node]bool, budget *native.YAMLAliasBudget, inAlias bool) {
 	if reader.done {
 		return
+	}
+	if inAlias {
+		if err := budget.Spend(); err != nil {
+			failYAMLStream(reader, err.Error())
+			return
+		}
 	}
 	if node == nil {
 		reader.queue = append(reader.queue, yamlEvent("value", runtime.Null{}))
@@ -270,7 +284,7 @@ func enqueueYAMLEventsVisited(reader *yamlStreamReader, node *yamllib.Node, visi
 		if len(node.Content) == 0 {
 			return
 		}
-		enqueueYAMLEventsVisited(reader, node.Content[0], visited)
+		enqueueYAMLEventsVisited(reader, node.Content[0], visited, budget, inAlias)
 		return
 	}
 	switch node.Kind {
@@ -279,26 +293,31 @@ func enqueueYAMLEventsVisited(reader *yamlStreamReader, node *yamllib.Node, visi
 		for i := 0; i+1 < len(node.Content); i += 2 {
 			key := yamlKeyText(node.Content[i])
 			reader.queue = append(reader.queue, yamlEvent("key", runtime.String{Value: key}))
-			enqueueYAMLEventsVisited(reader, node.Content[i+1], visited)
+			enqueueYAMLEventsVisited(reader, node.Content[i+1], visited, budget, inAlias)
+			if reader.done {
+				return
+			}
 		}
 		reader.queue = append(reader.queue, yamlEvent("endMap", runtime.Null{}))
 	case yamllib.SequenceNode:
 		reader.queue = append(reader.queue, yamlEvent("startList", runtime.Null{}))
 		for _, item := range node.Content {
-			enqueueYAMLEventsVisited(reader, item, visited)
+			enqueueYAMLEventsVisited(reader, item, visited, budget, inAlias)
+			if reader.done {
+				return
+			}
 		}
 		reader.queue = append(reader.queue, yamlEvent("endList", runtime.Null{}))
 	case yamllib.ScalarNode:
 		reader.queue = append(reader.queue, yamlEvent("value", yamlScalarValue(node)))
 	case yamllib.AliasNode:
 		if visited[node.Alias] {
-			parseErr := native.NewParseError("yaml: alias cycle detected", "", -1)
-			reader.queue = append(reader.queue, yamlEvent("error", native.ParseErrorValue(parseErr)))
-			reader.done = true
+			failYAMLStream(reader, "yaml: alias cycle detected")
 			return
 		}
 		visited[node.Alias] = true
-		enqueueYAMLEventsVisited(reader, node.Alias, visited)
+		enqueueYAMLEventsVisited(reader, node.Alias, visited, budget, true)
+		delete(visited, node.Alias)
 	default:
 		reader.queue = append(reader.queue, yamlEvent("value", runtime.Null{}))
 	}

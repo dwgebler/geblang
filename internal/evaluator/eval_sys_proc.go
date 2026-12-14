@@ -603,7 +603,7 @@ func (e *Evaluator) startProcessSpec(owner *Evaluator, spec processSpec) (runtim
 	defer e.processMu.Unlock()
 	hid := e.newHandleIDFor(owner)
 	ensureMap(&e.processes)[hid] = &processHandle{cmd: cmd, stdin: stdin, stdout: stdout, stderr: stderr, cancel: cancel}
-	return runtime.NewInt64(hid), nil
+	return native.ProcessHandle.Value(hid), nil
 }
 
 func (e *Evaluator) sysProcessWrite(call *ast.CallExpression, args []runtime.Value) (runtime.Value, error) {
@@ -823,11 +823,7 @@ func singleProcessHandleID(call *ast.CallExpression, args []runtime.Value) (int6
 }
 
 func processHandleID(value runtime.Value) (int64, error) {
-	id, ok := native.AsInt64(value)
-	if !ok {
-		return 0, fmt.Errorf("process handle must be int")
-	}
-	return id, nil
+	return native.ProcessHandle.ID(value)
 }
 
 // ptyEIOReader wraps the master side of a pseudo-terminal so that
@@ -984,7 +980,7 @@ func (e *Evaluator) procSpawn(call *ast.CallExpression, args []runtime.Value) (r
 		stderrVal = e.registerIOStream(e.callOwner(call), stderrStream)
 	}
 	entries := map[string]runtime.DictEntry{}
-	putDict(entries, "handle", runtime.NewInt64(procID))
+	putDict(entries, "handle", native.ProcessHandle.Value(procID))
 	putDict(entries, "pid", runtime.NewInt64(int64(cmd.Process.Pid)))
 	putDict(entries, "stdin", stdinVal)
 	putDict(entries, "stdout", stdoutVal)

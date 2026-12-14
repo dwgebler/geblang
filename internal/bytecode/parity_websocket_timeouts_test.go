@@ -12,7 +12,7 @@ import async.channel as ch;
 import web.websocket as ws;
 
 let results = ch.Channel<string>(4);
-func serverWith(dict<string, any> opts, callable onConn): int {
+func serverWith(dict<string, any> opts, callable onConn): http.ServerHandle {
     opts["shareHandler"] = true;
     return http.listen("127.0.0.1:0", func(dict<string, any> request): dict<string, any> {
         return ws.upgrade(func(ws.Connection conn): void { onConn(conn); });

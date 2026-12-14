@@ -1,0 +1,41 @@
+/**
+ * @title Collections passed to imported functions
+ * @summary A list or dict passed to a function in another module is shared:
+ * the callee's writes are visible to the caller. Functions stored in a
+ * collection still run in their own module and update its state.
+ */
+import test;
+import scalar_collection_donor as donor;
+
+int counter = 0;
+
+func bump(): int {
+    counter = counter + 1;
+    return counter;
+}
+
+class ScalarCollectionCrossmoduleTest extends test.Test {
+    @test
+    func calleeWritesAreVisibleToTheCaller(): void {
+        list<int> xs = [1, 2];
+        dict<string, int> d = {"a": 1};
+
+        int grown = donor.grow(xs);
+        int tagged = donor.tag(d);
+
+        this.assertEquals(3, grown);
+        this.assertEquals([1, 2, 99], xs);
+        this.assertEquals(2, tagged);
+        this.assertEquals(1, d["seen"]);
+    }
+
+    @test
+    func storedFunctionsRunInTheirOwnModule(): void {
+        counter = 0;
+
+        let out = donor.callAll([bump, bump]);
+
+        this.assertEquals("12", out);
+        this.assertEquals(2, counter);
+    }
+}

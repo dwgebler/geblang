@@ -29,7 +29,7 @@ export class StompQueue implements contract.MessageQueue, contract.ManagedMessag
         let frame = "SEND\n" +
             "destination:" + this.destination + "\n" +
             "content-type:" + contentTypeOf(payload) + "\n" +
-            "content-length:" + (body.length() as string) + "\n" +
+            "content-length:" + (bytes.fromString(body).length() as string) + "\n" +
             "\n" + body;
         this.sock.write(frame);
         /* Frames terminate with the NULL byte (\x00). We write it
@@ -138,6 +138,9 @@ export func connect(dict<string, any> opts): StompQueue {
     string passcode = opts.contains("passcode") ? (opts["passcode"] as string) : "";
     string vhost = opts.contains("virtualHost") ? (opts["virtualHost"] as string) : "/";
     string ackMode = opts.contains("ackMode") ? (opts["ackMode"] as string) : "client-individual";
+    for (name, value in {"host": host, "destination": destination, "login": login, "passcode": passcode, "virtualHost": vhost, "ackMode": ackMode}) {
+        requireHeaderValue(name as string, value as string);
+    }
 
     dict<string, any> dialOpts = {};
     if (opts.contains("tls")) {
@@ -281,8 +284,16 @@ func readFrame(sockets.Socket sock): ?dict<string, any> {
      * present, tells us exactly how many bytes to read. */
     string body = "";
     if (headers.contains("content-length")) {
-        let n = (headers["content-length"] as string).toInt();
-        body = sock.read(n);
+        int remaining = (headers["content-length"] as string).toInt();
+        /* content-length counts bytes and a read may return fewer than asked. */
+        while (remaining > 0) {
+            let chunk = sock.read(remaining);
+            if (chunk.length() == 0) {
+                throw RuntimeError("stomp: connection closed mid-body");
+            }
+            body = body + chunk;
+            remaining = remaining - bytes.fromString(chunk).length();
+        }
         /* Consume the trailing NULL terminator. */
         let _ = sock.read(1);
     } else {
@@ -304,6 +315,13 @@ func readFrame(sockets.Socket sock): ?dict<string, any> {
         "headers": headers,
         "body":    body
     };
+}
+
+# A CR, LF or NUL in a header value would end the header or frame early.
+func requireHeaderValue(string name, string value): void {
+    if (value.contains("\r") || value.contains("\n") || value.contains("\u{0}")) {
+        throw RuntimeError("messaging.stomp: opts." + name + " must not contain CR, LF or NUL");
+    }
 }
 
 func payloadToString(any payload): string {

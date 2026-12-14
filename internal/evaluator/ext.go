@@ -22,6 +22,7 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"fmt"
+	"geblang/internal/native"
 	"io"
 	"math/big"
 	"net"
@@ -61,11 +62,11 @@ func (e *Evaluator) registerExtHandle(owner *Evaluator, h *extHandle) runtime.Va
 	defer e.extMu.Unlock()
 	hid := e.newHandleIDFor(owner)
 	ensureMap(&e.extConns)[hid] = h
-	return runtime.NewInt64(hid)
+	return native.ExtensionHandle.Value(hid)
 }
 
 func (e *Evaluator) extHandle(value runtime.Value) (*extHandle, error) {
-	id, err := rawInt64(value, "ext handle")
+	id, err := native.ExtensionHandle.ID(value)
 	if err != nil {
 		return nil, err
 	}
@@ -343,7 +344,7 @@ func (e *Evaluator) extClose(_ *ast.CallExpression, args []runtime.Value) (runti
 	if len(args) != 1 {
 		return nil, fmt.Errorf("ext.close expects a connection handle")
 	}
-	id, err := rawInt64(args[0], "ext handle")
+	id, err := native.ExtensionHandle.ID(args[0])
 	if err != nil {
 		return nil, err
 	}
@@ -589,9 +590,10 @@ func extMarshalValue(v runtime.Value, slots *[][]byte) (interface{}, error) {
 		return arr, nil
 	case runtime.Dict:
 		// Check for extension handle marker.
+		// Only a marker the engine created is a handle; a data dict with the same key stays data.
 		if marker, ok := dictField(val, "$ext_handle"); ok {
-			if id, ok := marker.(runtime.Int); ok && id.Value != nil {
-				return map[string]interface{}{"$type": "handle", "id": id.Value.Int64()}, nil
+			if handle, ok := marker.(runtime.NativeObject); ok && handle.Kind == extHandleKind {
+				return map[string]interface{}{"$type": "handle", "id": handle.ID}, nil
 			}
 		}
 		obj := map[string]interface{}{}
@@ -688,10 +690,12 @@ func extUnmarshalValue(v interface{}, binarySlots [][]byte) (runtime.Value, erro
 	}
 }
 
+const extHandleKind = "ExtHandle"
+
 // extHandleVal creates a Geblang dict value representing an opaque extension handle.
 func extHandleVal(id int64) runtime.Value {
 	entries := map[string]runtime.DictEntry{}
-	putDict(entries, "$ext_handle", runtime.Int{Value: big.NewInt(id)})
+	putDict(entries, "$ext_handle", runtime.NativeObject{Kind: extHandleKind, ID: id})
 	putDict(entries, "id", runtime.NewInt64(id))
 	return runtime.DictFromEntries(entries, nil)
 }

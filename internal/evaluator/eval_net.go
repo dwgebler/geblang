@@ -179,7 +179,7 @@ func (e *Evaluator) netAccept(call *ast.CallExpression, args []runtime.Value) (r
 	if len(args) != 1 {
 		return nil, fmt.Errorf("%s expects listener", call.Callee.String())
 	}
-	handle, err := e.netHandle(args[0])
+	handle, err := e.netHandle(args[0], native.ListenerHandle)
 	if err != nil {
 		return nil, fmt.Errorf("%s %w", call.Callee.String(), err)
 	}
@@ -197,7 +197,7 @@ func (e *Evaluator) netRead(call *ast.CallExpression, args []runtime.Value) (run
 	if len(args) != 2 {
 		return nil, fmt.Errorf("%s expects connection and byte count", call.Callee.String())
 	}
-	handle, err := e.netHandle(args[0])
+	handle, err := e.netHandle(args[0], native.SocketHandle)
 	if err != nil {
 		return nil, fmt.Errorf("%s %w", call.Callee.String(), err)
 	}
@@ -223,7 +223,7 @@ func (e *Evaluator) netWrite(call *ast.CallExpression, args []runtime.Value) (ru
 	if len(args) != 2 {
 		return nil, fmt.Errorf("%s expects connection and data", call.Callee.String())
 	}
-	handle, err := e.netHandle(args[0])
+	handle, err := e.netHandle(args[0], native.SocketHandle)
 	if err != nil {
 		return nil, fmt.Errorf("%s %w", call.Callee.String(), err)
 	}
@@ -245,7 +245,7 @@ func (e *Evaluator) netSetDeadline(call *ast.CallExpression, args []runtime.Valu
 	if len(args) != 2 {
 		return nil, fmt.Errorf("%s expects handle and timeout milliseconds", call.Callee.String())
 	}
-	handle, err := e.netHandle(args[0])
+	handle, err := e.netHandle(args[0], native.SocketHandle, native.ListenerHandle)
 	if err != nil {
 		return nil, fmt.Errorf("%s %w", call.Callee.String(), err)
 	}
@@ -263,7 +263,7 @@ func (e *Evaluator) netClearDeadline(call *ast.CallExpression, args []runtime.Va
 	if len(args) != 1 {
 		return nil, fmt.Errorf("%s expects handle", call.Callee.String())
 	}
-	handle, err := e.netHandle(args[0])
+	handle, err := e.netHandle(args[0], native.SocketHandle, native.ListenerHandle)
 	if err != nil {
 		return nil, fmt.Errorf("%s %w", call.Callee.String(), err)
 	}
@@ -274,7 +274,7 @@ func (e *Evaluator) netClose(call *ast.CallExpression, args []runtime.Value) (ru
 	if len(args) != 1 {
 		return nil, fmt.Errorf("%s expects handle", call.Callee.String())
 	}
-	id, err := int64Argument(call, args[0], "handle")
+	id, _, err := native.HandleIDOf(args[0], native.SocketHandle, native.ListenerHandle)
 	if err != nil {
 		return nil, err
 	}
@@ -295,7 +295,7 @@ func (e *Evaluator) netLocalAddr(call *ast.CallExpression, args []runtime.Value)
 	if len(args) != 1 {
 		return nil, fmt.Errorf("%s expects handle", call.Callee.String())
 	}
-	handle, err := e.netHandle(args[0])
+	handle, err := e.netHandle(args[0], native.SocketHandle, native.ListenerHandle)
 	if err != nil {
 		return nil, fmt.Errorf("%s %w", call.Callee.String(), err)
 	}
@@ -315,7 +315,7 @@ func (e *Evaluator) netRemoteAddr(call *ast.CallExpression, args []runtime.Value
 	if len(args) != 1 {
 		return nil, fmt.Errorf("%s expects connection", call.Callee.String())
 	}
-	handle, err := e.netHandle(args[0])
+	handle, err := e.netHandle(args[0], native.SocketHandle)
 	if err != nil {
 		return nil, fmt.Errorf("%s %w", call.Callee.String(), err)
 	}
@@ -353,7 +353,7 @@ func (e *Evaluator) netReadFrom(call *ast.CallExpression, args []runtime.Value) 
 	if len(args) != 2 {
 		return nil, fmt.Errorf("%s expects packet socket and byte count", call.Callee.String())
 	}
-	handle, err := e.netHandle(args[0])
+	handle, err := e.netHandle(args[0], native.SocketHandle)
 	if err != nil {
 		return nil, fmt.Errorf("%s %w", call.Callee.String(), err)
 	}
@@ -382,7 +382,7 @@ func (e *Evaluator) netWriteTo(call *ast.CallExpression, args []runtime.Value) (
 	if len(args) != 3 {
 		return nil, fmt.Errorf("%s expects packet socket, address, and data", call.Callee.String())
 	}
-	handle, err := e.netHandle(args[0])
+	handle, err := e.netHandle(args[0], native.SocketHandle)
 	if err != nil {
 		return nil, fmt.Errorf("%s %w", call.Callee.String(), err)
 	}
@@ -413,11 +413,14 @@ func (e *Evaluator) registerNetHandle(owner *Evaluator, handle *netHandle) runti
 	defer e.netMu.Unlock()
 	hid := e.newHandleIDFor(owner)
 	ensureMap(&e.netHandles)[hid] = handle
-	return runtime.NewInt64(hid)
+	if handle.listener != nil {
+		return native.ListenerHandle.Value(hid)
+	}
+	return native.SocketHandle.Value(hid)
 }
 
-func (e *Evaluator) netHandle(value runtime.Value) (*netHandle, error) {
-	id, err := rawInt64(value, "handle")
+func (e *Evaluator) netHandle(value runtime.Value, kinds ...native.HandleKind) (*netHandle, error) {
+	id, _, err := native.HandleIDOf(value, kinds...)
 	if err != nil {
 		return nil, err
 	}
@@ -579,7 +582,7 @@ func (e *Evaluator) netServe(call *ast.CallExpression, args []runtime.Value) (ru
 		})
 	}()
 	entries := map[string]runtime.DictEntry{}
-	putDict(entries, "handle", runtime.NewInt64(id))
+	putDict(entries, "handle", native.NetServerHandle.Value(id))
 	putDict(entries, "localAddr", runtime.String{Value: listener.Addr().String()})
 	return runtime.DictFromEntries(entries, nil), nil
 }
@@ -591,9 +594,9 @@ func (e *Evaluator) netCloseListener(call *ast.CallExpression, args []runtime.Va
 	if len(args) != 1 {
 		return nil, fmt.Errorf("%s expects (server handle)", call.Callee.String())
 	}
-	id, ok := native.AsInt64(args[0])
-	if !ok {
-		return nil, fmt.Errorf("%s server handle must be int", call.Callee.String())
+	id, err := native.NetServerHandle.ID(args[0])
+	if err != nil {
+		return nil, err
 	}
 	e.netServerMu.Lock()
 	server, ok := e.netServers[id]

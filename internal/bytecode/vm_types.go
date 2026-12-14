@@ -288,6 +288,10 @@ func (vm *VM) instanceOf(instruction Instruction) error {
 		vm.push(runtime.Bool{Value: vm.errorValueMatches(errValue, stripped)})
 		return nil
 	}
+	if handle, ok := value.(runtime.NativeObject); ok && !strings.ContainsAny(target, "<|&") {
+		vm.push(runtime.Bool{Value: runtime.TypeNamesMatch(handle.Kind, stripModulePrefix(target))})
+		return nil
+	}
 	if ref := vm.nominalCollectionTarget(target); ref != nil {
 		vm.push(runtime.Bool{Value: runtime.CollectionInstanceof(value, ref, vm.signatureFits)})
 		return nil
@@ -376,7 +380,28 @@ func nominalTagSatisfies(tag, want string) bool {
 		arms = []string{want}
 	}
 	for _, arm := range arms {
-		if typeArgNamesEqual(have, strings.TrimPrefix(strings.TrimSpace(arm), "?")) {
+		arm = strings.TrimPrefix(strings.TrimSpace(arm), "?")
+		if typeArgNamesEqual(have, arm) || nativeQualifiedTypesEqual(have, arm) {
+			return true
+		}
+	}
+	return false
+}
+
+// nativeQualifiedTypesEqual matches two qualified spellings of one native type, whose qualifiers may be aliases from different modules.
+func nativeQualifiedTypesEqual(have, want string) bool {
+	if !strings.Contains(have, ".") || !strings.Contains(want, ".") {
+		return false
+	}
+	bare := stripModulePrefix(have)
+	if !strings.EqualFold(bare, stripModulePrefix(want)) {
+		return false
+	}
+	if _, ok := native.HandleKindNamed(bare); ok {
+		return true
+	}
+	for module := range native.NativeModuleNames {
+		if native.IsKnownBuiltinMember(module, bare) {
 			return true
 		}
 	}
@@ -385,6 +410,7 @@ func nominalTagSatisfies(tag, want string) bool {
 
 func (vm *VM) collectionElementsAreInstances(instruction Instruction, value runtime.Value, base string, args []string) (bool, error) {
 	check := func(element runtime.Value, want string) (bool, error) {
+		want = vm.resolveModuleAliasQualifier(want)
 		if !vm.nominalElementArg(want) {
 			return elementValueMatches(element, want), nil
 		}
@@ -405,7 +431,7 @@ func (vm *VM) collectionElementsAreInstances(instruction Instruction, value runt
 			return false, nil
 		}
 		for i, arg := range args {
-			if !nominalTagSatisfies(tags[i], vm.canonicalTypeName(arg)) {
+			if !nominalTagSatisfies(tags[i], vm.canonicalTypeName(vm.resolveModuleAliasQualifier(arg))) {
 				return false, nil
 			}
 		}
@@ -1932,7 +1958,7 @@ func (vm *VM) runtimeValueMatchesTypeSpec(value runtime.Value, spec vmTypeSpec) 
 			return runtime.ValueIsNominalType(value, module, name)
 		}
 	}
-	if value.TypeName() == spec.base {
+	if value.TypeName() == spec.base || vm.qualifiedValueTypeMatches(value.TypeName(), spec.base) {
 		return true
 	}
 	stripped := stripModulePrefix(spec.base)
@@ -1966,6 +1992,34 @@ func (vm *VM) runtimeValueMatchesTypeSpec(value runtime.Value, spec vmTypeSpec) 
 	// instance construction) so parameters typed with an imported
 	// class still match.
 	return runtimeClassMatches(instance.Class, stripped)
+}
+
+// resolveModuleAliasQualifier respells an import-aliased qualifier of a simple type name with the module it imports.
+func (vm *VM) resolveModuleAliasQualifier(name string) string {
+	bare := strings.TrimPrefix(strings.TrimSpace(name), "?")
+	dot := strings.LastIndexByte(bare, '.')
+	if dot <= 0 || strings.ContainsAny(bare, "<>|&[ ") {
+		return name
+	}
+	canonical, ok := vm.importScopeFor(vm.moduleName).moduleAliases[bare[:dot]]
+	if !ok || canonical == bare[:dot] {
+		return name
+	}
+	return strings.TrimSuffix(name, bare) + canonical + bare[dot:]
+}
+
+// qualifiedValueTypeMatches matches a module-qualified built-in type name against want written with any import alias of that module.
+func (vm *VM) qualifiedValueTypeMatches(have, want string) bool {
+	haveDot, wantDot := strings.LastIndexByte(have, '.'), strings.LastIndexByte(want, '.')
+	if haveDot <= 0 || wantDot <= 0 || !strings.EqualFold(have[haveDot+1:], want[wantDot+1:]) {
+		return false
+	}
+	module, qualifier := have[:haveDot], want[:wantDot]
+	if strings.EqualFold(module, qualifier) {
+		return true
+	}
+	canonical, ok := vm.importScopeFor(vm.moduleName).moduleAliases[qualifier]
+	return ok && strings.EqualFold(canonical, module)
 }
 
 // castDunderName returns the dunder method name a class can define

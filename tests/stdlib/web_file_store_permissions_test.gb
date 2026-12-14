@@ -1,0 +1,37 @@
+/**
+ * @title File session and cache store permissions
+ * @summary FileSessionStore and FileCacheStore create their directory 0700 and
+ * their files 0600, so other local users cannot list session ids or read data.
+ */
+import test;
+import io;
+import web.session as session;
+import web.cache as cache;
+
+class WebFileStorePermissionsTest extends test.Test {
+    @test
+    func sessionStoreIsPrivateToTheOwner(): void {
+        string dir = io.tempDir("sessperm") + "/sessions";
+        let store = session.FileSessionStore(dir, 3600, "sid");
+
+        store.save({"status": 200, "headers": {}, "body": ""}, {"user": 1}, {});
+
+        this.assertEquals(448, io.stat(dir)["mode"]);
+        for (name in io.listDir(dir)) {
+            this.assertEquals(384, io.stat(dir + "/" + name)["mode"]);
+        }
+    }
+
+    @test
+    func cacheStoreIsPrivateToTheOwner(): void {
+        string dir = io.tempDir("cacheperm") + "/cache";
+        let store = cache.FileCacheStore(dir, 60);
+
+        store.set("key", "value");
+
+        this.assertEquals(448, io.stat(dir)["mode"]);
+        for (name in io.listDir(dir)) {
+            this.assertEquals(384, io.stat(dir + "/" + name)["mode"]);
+        }
+    }
+}

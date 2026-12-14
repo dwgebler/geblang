@@ -44,11 +44,11 @@ func (h *httpResponseStreamHandle) isClosed() bool {
 // closeResponseStream closes the body and drops the handle so it is not retained for the program's life.
 func (e *Evaluator) closeResponseStream(this *runtime.Instance, h *httpResponseStreamHandle) {
 	h.closeBody()
-	if id, ok := this.Field("handle").(runtime.Int); ok {
+	if id, ok := handleField(this, native.HTTPResponseHandle); ok {
 		e.httpResponseStreamMu.Lock()
-		delete(e.httpResponseStreams, id.Value.Int64())
+		delete(e.httpResponseStreams, id)
 		e.httpResponseStreamMu.Unlock()
-		e.releaseHandle(id.Value.Int64())
+		e.releaseHandle(id)
 	}
 }
 
@@ -115,7 +115,7 @@ func (e *Evaluator) httpRequestStream(call *ast.CallExpression, args []runtime.V
 	id := e.newHandleIDFor(e.callOwner(call))
 	ensureMap(&e.httpResponseStreams)[id] = handle
 	e.httpResponseStreamMu.Unlock()
-	return runtime.NewInstance(e.responseStreamClass(), map[string]runtime.Value{"handle": runtime.NewInt64(id)}), nil
+	return runtime.NewInstance(e.responseStreamClass(), map[string]runtime.Value{"handle": native.HTTPResponseHandle.Value(id)}), nil
 }
 
 func (e *Evaluator) responseStreamClass() *runtime.Class {
@@ -123,13 +123,13 @@ func (e *Evaluator) responseStreamClass() *runtime.Class {
 		return e.httpStreamRespClass
 	}
 	get := func(this *runtime.Instance) (*httpResponseStreamHandle, error) {
-		id, ok := this.Field("handle").(runtime.Int)
+		id, ok := handleField(this, native.HTTPResponseHandle)
 		if !ok {
 			return nil, fmt.Errorf("invalid stream response handle")
 		}
 		e.httpResponseStreamMu.Lock()
 		defer e.httpResponseStreamMu.Unlock()
-		h, ok := e.httpResponseStreams[id.Value.Int64()]
+		h, ok := e.httpResponseStreams[id]
 		if !ok {
 			return nil, fmt.Errorf("stream response handle not found")
 		}

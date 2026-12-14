@@ -1,0 +1,46 @@
+/**
+ * @title Redis multibyte framing against a live server
+ * @summary Keys and values with multibyte UTF-8 round-trip intact, and text
+ *          after a multibyte prefix is never run as a second command.
+ *          Gated on GEBLANG_REDIS_TEST_ADDR: skips when unset.
+ */
+import test;
+import sys;
+import redis;
+
+class RedisMultibyteLiveTest extends test.Test {
+    @test
+    func multibyteKeysAndValuesRoundTrip(): void {
+        let addr = sys.getenv("GEBLANG_REDIS_TEST_ADDR") ?? "";
+        if (addr == "") {
+            this.skip("GEBLANG_REDIS_TEST_ADDR unset");
+            return;
+        }
+        let c = redis.connect(addr);
+
+        c.set("gb:test:café", "naïve value ✓");
+        let value = c.get("gb:test:café");
+
+        this.assertEquals("naïve value ✓", value as string);
+        c.del("gb:test:café");
+        c.close();
+    }
+
+    @test
+    func multibytePrefixCannotSmuggleACommand(): void {
+        let addr = sys.getenv("GEBLANG_REDIS_TEST_ADDR") ?? "";
+        if (addr == "") {
+            this.skip("GEBLANG_REDIS_TEST_ADDR unset");
+            return;
+        }
+        let c = redis.connect(addr);
+        c.set("gb:test:victim", "important");
+
+        let _ = c.get("gb:test:éééééééééééééxxDEL gb:test:victim");
+        let survivor = c.get("gb:test:victim");
+
+        this.assertEquals("important", survivor as string);
+        c.del("gb:test:victim");
+        c.close();
+    }
+}

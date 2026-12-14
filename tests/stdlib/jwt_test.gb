@@ -7,6 +7,7 @@
  */
 import test;
 import crypt;
+import bytes;
 
 class JwtUnifiedTest extends test.Test {
     @test
@@ -136,7 +137,7 @@ class JwtUnifiedTest extends test.Test {
         let pub = crypt.publicKey(priv);
         let forged = crypt.jwtSign({"u": "mallory"}, pub, {
             "alg": "HS256",
-            "allowedAlgs": ["HS256"]
+            "allowedAlgs": ["HS256"],
         });
         this.assertNull(crypt.jwtVerify(forged, pub));
         /* And a raw secret never verifies asymmetric tokens. */
@@ -176,7 +177,7 @@ class JwtUnifiedTest extends test.Test {
          * three-part token whose signature segment is empty. */
         let token = crypt.jwtSign({"u": "x"}, "", {
             "alg": "none",
-            "allowedAlgs": ["none"]
+            "allowedAlgs": ["none"],
         });
         this.assertTrue(token.endsWith("."));
         this.assertEquals(2, token.split(".").length - 1);
@@ -189,7 +190,7 @@ class JwtUnifiedTest extends test.Test {
          * trust. */
         let token = crypt.jwtSign({"u": "x"}, "", {
             "alg": "none",
-            "allowedAlgs": ["none"]
+            "allowedAlgs": ["none"],
         });
         this.assertNull(crypt.jwtVerify(token, ""));
     }
@@ -198,7 +199,7 @@ class JwtUnifiedTest extends test.Test {
     func noneAlgVerifiesWhenAllowedAlgsContainsNone(): void {
         let token = crypt.jwtSign({"u": "x"}, "", {
             "alg": "none",
-            "allowedAlgs": ["none"]
+            "allowedAlgs": ["none"],
         });
         let claims = crypt.jwtVerify(token, "", {"allowedAlgs": ["none"]});
         this.assertNotNull(claims);
@@ -212,7 +213,7 @@ class JwtUnifiedTest extends test.Test {
         let signed = crypt.jwtSign({"u": "h"}, "shh", {"alg": "HS256"});
         let unsigned = crypt.jwtSign({"u": "n"}, "", {
             "alg": "none",
-            "allowedAlgs": ["none"]
+            "allowedAlgs": ["none"],
         });
         this.assertNotNull(crypt.jwtVerify(signed, "shh", {"allowedAlgs": ["HS256", "none"]}));
         this.assertNotNull(crypt.jwtVerify(unsigned, "", {"allowedAlgs": ["HS256", "none"]}));
@@ -225,7 +226,7 @@ class JwtUnifiedTest extends test.Test {
         this.assertThrows(func(): void {
             crypt.jwtSign({"u": "x"}, "shh", {
                 "alg": "HS256",
-                "allowedAlgs": ["RS256"]
+                "allowedAlgs": ["RS256"],
             });
         });
     }
@@ -281,5 +282,19 @@ class JwtUnifiedTest extends test.Test {
         let token = crypt.jwtSign({"u": "interop"}, priv, {"alg": "RS256"});
         let claims = crypt.jwtVerifyRS256(token, pub);
         this.assertEquals("interop", claims["u"]);
+    }
+
+    @test
+    func bytesPublicKeyRejectsForgedHmacTokens(): void {
+        string priv = crypt.generateRsaKey(2048);
+        bytes pub = bytes.fromString(crypt.publicKey(priv));
+        string forged = crypt.jwtSign({"sub": "admin"}, pub, {"alg": "HS256"});
+        string real = crypt.jwtSign({"sub": "user"}, priv, {"alg": "RS256"});
+
+        let forgedClaims = crypt.jwtVerify(forged, pub);
+        let realClaims = crypt.jwtVerify(real, pub);
+
+        this.assertNull(forgedClaims);
+        this.assertEquals("user", realClaims["sub"]);
     }
 }

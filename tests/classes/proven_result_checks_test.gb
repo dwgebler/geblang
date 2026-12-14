@@ -6,6 +6,10 @@
  */
 import test;
 
+# A wrapping decorator exempts an override from the static return rule, so the runtime check stays reachable.
+func passthrough(any next): any { return next; }
+
+
 class Ops {
     static func next(int x): int { return x + 1; }
     static func leak(any v): int { return v; }
@@ -22,6 +26,7 @@ class Box {
 
 class SubBox extends Box {
     func SubBox(int v) { parent(v); }
+    @passthrough
     func get(): string { return "sub"; }
 }
 

@@ -11,7 +11,7 @@ import async;
  */
 let id = http.listen(":8080", func(Request req): any {
     if (req.path == "/ws") {
-        return websocket.upgrade(func(int conn): void {
+        return websocket.upgrade(func(websocket.WebSocketHandle conn): void {
             while (true) {
                 let msg = websocket.readText(conn);
                 if (msg == null) {

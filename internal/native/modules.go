@@ -73,4 +73,5 @@ var NativeObjectTypes = map[string][]string{
 	"browser":      {"Browser", "Context", "Page"},
 	"secureRandom": {"SecureRandomSession"},
 	"strbuilder":   {"StringBuilder"},
+	"errors":       {"StackTrace", "Frame"},
 }

@@ -4,6 +4,7 @@ import (
 	"strings"
 
 	"geblang/internal/ast"
+	"geblang/internal/native"
 	"geblang/internal/semantic"
 	"geblang/internal/typealias"
 )
@@ -77,8 +78,11 @@ func portableModuleReturn(prog *ast.Program, qualifier string, ref *ast.TypeRef,
 		}
 		return ref
 	}
-	if len(ref.Arguments) > 0 || strings.Contains(ref.Name, ".") {
+	if len(ref.Arguments) > 0 {
 		return nil
+	}
+	if alias, class, dotted := strings.Cut(ref.Name, "."); dotted {
+		return nativeClassReturn(prog, ref, alias, class)
 	}
 	if _, isClass := semantic.ExtractModel(prog).Classes[ref.Name]; !isClass {
 		return nil
@@ -90,6 +94,18 @@ func portableModuleReturn(prog *ast.Program, qualifier string, ref *ast.TypeRef,
 		return ref
 	}
 	return &ast.TypeRef{Token: ref.Token, Name: qualifier + "." + ref.Name, Nullable: ref.Nullable}
+}
+
+// nativeClassReturn respells a native class from the other module's import alias to its canonical module.
+func nativeClassReturn(prog *ast.Program, ref *ast.TypeRef, alias, class string) *ast.TypeRef {
+	imp, ok := collectImportAliases(prog)[alias]
+	if !ok || !imp.native {
+		return nil
+	}
+	if doc, ok := native.StdlibModuleDoc(imp.canonical); !ok || doc.Classes[class] == "" {
+		return nil
+	}
+	return &ast.TypeRef{Token: ref.Token, Name: imp.canonical + "." + class, Nullable: ref.Nullable}
 }
 
 // portableParams spells each parameter type as the checked file reads it; a type the file cannot name becomes untyped (nil).

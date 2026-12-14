@@ -1,0 +1,24 @@
+module handle_collections_donor;
+
+import io;
+
+export class HandlePool {
+    list<io.FileHandle> items = [];
+
+    func add(io.FileHandle handle): HandlePool {
+        this.items.push(handle);
+        return this;
+    }
+
+    func all(): list<io.FileHandle> {
+        return this.items;
+    }
+}
+
+export func byName(dict<string, io.FileHandle> handles, string name): io.FileHandle {
+    return handles[name];
+}
+
+export func count(io.FileHandle ...handles): int {
+    return handles.length();
+}

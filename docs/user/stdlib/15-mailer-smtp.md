@@ -198,6 +198,14 @@ Addresses may include a display name (`"App <noreply@example.com>"`). Headers
 keep the name as written; the SMTP envelope (`MAIL FROM` / `RCPT TO`) uses the
 bare address, which is what servers require.
 
+Every address field must parse as an address and may not contain a line
+break, and a custom header name must be an RFC 5322 field name (printable
+ASCII without `:`), and an attachment `contentType` must be a valid media
+type such as `text/csv; charset=UTF-8`; otherwise `smtp.message` and
+`smtp.send` raise. Line breaks
+in header values are replaced with spaces. Data from a form can therefore not
+add headers such as `Bcc`.
+
 Attachment dictionary keys:
 
 | Key | Type | Description |

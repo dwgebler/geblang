@@ -505,7 +505,7 @@ func (e *Evaluator) ioOpen(call *ast.CallExpression, args []runtime.Value) (runt
 	defer e.fileMu.Unlock()
 	hid := e.newHandleIDFor(e.callOwner(call))
 	ensureMap(&e.files)[hid] = file
-	return runtime.NewInt64(hid), nil
+	return native.FileHandle.Value(hid), nil
 }
 
 func (e *Evaluator) ioMemory(call *ast.CallExpression, args []runtime.Value) (runtime.Value, error) {
@@ -1778,14 +1778,22 @@ func (e *Evaluator) streamSourceReader(call *ast.CallExpression, value runtime.V
 	case runtime.Bytes:
 		text := string(value.Value)
 		return streamSource{Reader: bytes.NewReader(value.Value), Text: text}, nil
-	case runtime.Int:
-		file, err := e.fileHandle(value)
-		if err != nil {
-			return streamSource{}, err
+	case *runtime.Instance:
+		inner, ok := value.GetField("handle")
+		if !ok {
+			break
 		}
-		return streamSource{Reader: file}, nil
+		if _, ok := inner.(runtime.NativeObject); ok {
+			return e.streamSourceReader(call, inner)
+		}
 	case runtime.NativeObject:
 		switch value.Kind {
+		case native.FileHandle.Name:
+			file, err := e.fileHandle(value)
+			if err != nil {
+				return streamSource{}, err
+			}
+			return streamSource{Reader: file}, nil
 		case "IOBuffer":
 			buffer, err := e.bufferHandle(value.ID)
 			if err != nil {
@@ -1809,9 +1817,8 @@ func (e *Evaluator) streamSourceReader(call *ast.CallExpression, value runtime.V
 		default:
 			return streamSource{}, fmt.Errorf("%s source native object must be IOBuffer or IOStream, got %s", call.Callee.String(), value.Kind)
 		}
-	default:
-		return streamSource{}, fmt.Errorf("%s source must be string, bytes, file handle, IOBuffer, or IOStream", call.Callee.String())
 	}
+	return streamSource{}, fmt.Errorf("%s source must be string, bytes, IOBuffer, or IOStream (got %s)", call.Callee.String(), value.TypeName())
 }
 
 func ioBufferObject(value runtime.Value) (runtime.NativeObject, error) {
@@ -2005,11 +2012,7 @@ func (e *Evaluator) ioStreamMethod(stream runtime.NativeObject, name string, arg
 }
 
 func fileHandleID(value runtime.Value) (int64, error) {
-	id, ok := native.AsInt64(value)
-	if !ok {
-		return 0, fmt.Errorf("file handle must be int")
-	}
-	return id, nil
+	return native.FileHandle.ID(value)
 }
 
 func fileOpenFlags(mode string) (int, error) {

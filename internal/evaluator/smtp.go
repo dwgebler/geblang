@@ -15,6 +15,7 @@ import (
 	"net/textproto"
 	"os"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -212,8 +213,13 @@ func smtpMessageFromValue(value runtime.Value) (smtpMessage, error) {
 
 func buildSMTPMessage(message smtpMessage) ([]byte, error) {
 	if message.from != "" {
-		if _, err := mail.ParseAddress(message.from); err != nil {
-			return nil, fmt.Errorf("invalid from address: %w", err)
+		if err := validateAddressList("from", []string{message.from}); err != nil {
+			return nil, err
+		}
+	}
+	if message.replyTo != "" {
+		if err := validateAddressList("replyTo", []string{message.replyTo}); err != nil {
+			return nil, err
 		}
 	}
 	if err := validateAddressList("to", message.to); err != nil {
@@ -243,6 +249,9 @@ func buildSMTPMessage(message smtpMessage) ([]byte, error) {
 	headers.Set("Date", time.Now().Format(time.RFC1123Z))
 	headers.Set("MIME-Version", "1.0")
 	for key, values := range message.headers {
+		if !validHeaderName(key) {
+			return nil, fmt.Errorf("invalid header name %q", key)
+		}
 		canonical := textproto.CanonicalMIMEHeaderKey(key)
 		if reservedSMTPHeader(canonical) {
 			continue
@@ -467,6 +476,10 @@ func addressListField(dict runtime.Dict, key string) ([]string, error) {
 
 func validateAddressList(label string, addresses []string) error {
 	for _, address := range addresses {
+		// An address comment may hold a line break that would start a new header.
+		if strings.ContainsAny(address, "\r\n") {
+			return fmt.Errorf("invalid %s address %q: contains a line break", label, address)
+		}
 		if _, err := mail.ParseAddress(address); err != nil {
 			return fmt.Errorf("invalid %s address %q: %w", label, address, err)
 		}
@@ -529,7 +542,14 @@ func smtpAttachmentsFromValue(value runtime.Value) ([]smtpAttachment, error) {
 func smtpAttachmentFromDict(dict runtime.Dict) (smtpAttachment, error) {
 	var attachment smtpAttachment
 	attachment.filename, _ = dictStringField(dict, "filename")
-	attachment.contentType, _ = dictStringField(dict, "contentType")
+	if contentType, _ := dictStringField(dict, "contentType"); contentType != "" {
+		mediaType, params, err := mime.ParseMediaType(contentType)
+		if err != nil {
+			return smtpAttachment{}, fmt.Errorf("attachment contentType %q is not a valid media type", contentType)
+		}
+		delete(params, "name")
+		attachment.contentType = mime.FormatMediaType(mediaType, params)
+	}
 	attachment.inline = dictBoolFieldDefault(dict, "inline", false)
 	attachment.contentID, _ = dictStringField(dict, "contentId")
 	if attachment.contentID == "" {
@@ -594,6 +614,19 @@ func reservedSMTPHeader(key string) bool {
 	}
 }
 
+// validHeaderName reports an RFC 5322 field name: printable ASCII without a colon.
+func validHeaderName(name string) bool {
+	if name == "" {
+		return false
+	}
+	for i := 0; i < len(name); i++ {
+		if name[i] < 33 || name[i] > 126 || name[i] == ':' {
+			return false
+		}
+	}
+	return true
+}
+
 func sanitizeHeaderValue(value string) string {
 	value = strings.ReplaceAll(value, "\r", " ")
 	value = strings.ReplaceAll(value, "\n", " ")
@@ -605,6 +638,7 @@ func writeHeaders(buf *bytes.Buffer, headers textproto.MIMEHeader) {
 	for key := range headers {
 		keys = append(keys, key)
 	}
+	sort.Strings(keys)
 	for _, key := range keys {
 		for _, value := range headers[key] {
 			buf.WriteString(key)

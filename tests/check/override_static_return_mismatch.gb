@@ -1,0 +1,7 @@
+class Maker {
+    static func make(): int { return 1; }
+}
+
+class Child extends Maker {
+    static func make(): string { return "x"; }
+}

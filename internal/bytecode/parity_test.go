@@ -2780,21 +2780,6 @@ demo();
 `, "hello\n")
 }
 
-// TestParityTickerStops verifies time.scheduler.Ticker stops after
-// stop() and ticks() reports the accumulated count.
-func TestParityTickerStops(t *testing.T) {
-	runParityWithStdlib(t, `import time.scheduler as sched;
-import async;
-import io;
-let n = 0;
-let ticker = sched.Ticker(20, func(): void { n = n + 1; });
-async.await(async.sleep(75));
-ticker.stop();
-io.println(ticker.ticks() >= 2);
-io.println(n >= 2);
-`, "true\ntrue\n")
-}
-
 // TestParityBase32RoundTrip verifies base32 encode/decode round-trips
 // a UTF-8 string identically on both backends.
 func TestParityBase32RoundTrip(t *testing.T) {

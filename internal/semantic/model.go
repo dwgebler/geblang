@@ -60,8 +60,11 @@ func methodSignatureFromFunc(m *ast.FunctionStatement) MethodSignature {
 			sig.Required++
 		}
 	}
-	if len(m.Decorators) == 0 && !m.Async && !ast.BlockContainsYield(m.Body) {
-		sig.Return = m.ReturnType
+	if !m.Async && !ast.BlockContainsYield(m.Body) {
+		sig.Declared = m.ReturnType
+		if len(m.Decorators) == 0 {
+			sig.Return = m.ReturnType
+		}
 	}
 	return sig
 }
@@ -80,6 +83,10 @@ type MethodSignature struct {
 	Decorated  bool
 	// Return is the declared result type; nil when untyped or when a decorator, async or yield changes the value a call yields.
 	Return *ast.TypeRef
+	// Declared is the written return type, nil for async and generator methods, kept even when a decorator withholds Return.
+	Declared *ast.TypeRef
+	// Wraps marks a decorator that resolves to a callable and so may replace the method.
+	Wraps bool
 }
 
 // InterfaceDecl is the resolved shape of an interface. Methods include
@@ -175,6 +182,7 @@ func ExtractModel(program *ast.Program) ModuleModel {
 	if program == nil {
 		return model
 	}
+	scope := decoratorScope(program.Statements)
 	var walk func(stmt ast.Statement)
 	walk = func(stmt ast.Statement) {
 		switch s := stmt.(type) {
@@ -221,7 +229,7 @@ func ExtractModel(program *ast.Program) ModuleModel {
 						decl.Instance[name] = true
 					}
 					sig := methodSignatureFromFunc(m)
-					sig.Static, sig.Decorated = m.Static, len(m.Decorators) > 0
+					sig.Static, sig.Decorated, sig.Wraps = m.Static, len(m.Decorators) > 0, wrapsResult(m.Decorators, scope)
 					decl.MethodSigs[name] = append(decl.MethodSigs[name], sig)
 					if name == "__call" || name == "__callstatic" {
 						decl.HasCall = true
@@ -260,7 +268,7 @@ func ExtractModel(program *ast.Program) ModuleModel {
 				decl.Methods[name] = true
 				decl.Instance[name] = true
 				sig := methodSignatureFromFunc(m)
-				sig.Decorated = len(m.Decorators) > 0
+				sig.Decorated, sig.Wraps = len(m.Decorators) > 0, wrapsResult(m.Decorators, scope)
 				decl.MethodSigs[name] = append(decl.MethodSigs[name], sig)
 			}
 			model.Enums[s.Name.Value] = decl
@@ -284,6 +292,7 @@ func ExtractModel(program *ast.Program) ModuleModel {
 					decl.Methods[name] = true
 					// No result type: an implementer may be async or a generator.
 					sig := methodSignatureFromFunc(&ast.FunctionStatement{Generics: method.Generics, Parameters: method.Parameters})
+					sig.Declared = method.ReturnType
 					decl.AbstractSigs[name] = append(decl.AbstractSigs[name], sig)
 				}
 			}
@@ -292,7 +301,7 @@ func ExtractModel(program *ast.Program) ModuleModel {
 					name := strings.ToLower(def.Name.Value)
 					decl.Methods[name] = true
 					sig := methodSignatureFromFunc(def)
-					sig.Static, sig.Decorated = def.Static, len(def.Decorators) > 0
+					sig.Static, sig.Decorated, sig.Wraps = def.Static, len(def.Decorators) > 0, wrapsResult(def.Decorators, scope)
 					decl.DefaultSigs[name] = append(decl.DefaultSigs[name], sig)
 				}
 			}

@@ -6,6 +6,7 @@ import (
 	"math"
 	"math/big"
 	"slices"
+	"sort"
 	"strings"
 
 	"geblang/internal/ast"
@@ -48,13 +49,14 @@ type Analyzer struct {
 	typeParamValues typeParamValueState
 	diagnostics     []Diagnostic
 	// branchTypes types the branch values substituted into a call while its conditional arguments are checked.
-	branchTypes map[ast.Expression]typeInfo
-	scopes      []map[string]typeInfo
-	functions   map[string][]methodInfo
-	classes     map[string]classInfo
-	interfaces  map[string]interfaceInfo
-	enums       map[string]enumInfo
-	aliases     map[string]typeInfo
+	branchTypes         map[ast.Expression]typeInfo
+	scopes              []map[string]typeInfo
+	functions           map[string][]methodInfo
+	classes             map[string]classInfo
+	decoratorScopeNames map[string]bool
+	interfaces          map[string]interfaceInfo
+	enums               map[string]enumInfo
+	aliases             map[string]typeInfo
 	// typeParamScope counts in-scope generic type-param names so the
 	// unknown-type check accepts `func f<T>(T x)`.
 	typeParamScope map[string]int
@@ -264,8 +266,9 @@ type interfaceInfo struct {
 	parentArgs [][]*ast.TypeRef
 	methods    map[string][]methodInfo
 	// defaults names the interface's default-bodied methods, which implementers may override but need not declare.
-	defaults map[string]bool
-	fields   []interfaceField
+	defaults       map[string]bool
+	defaultMethods map[string][]methodInfo
+	fields         []interfaceField
 }
 
 type interfaceField struct {
@@ -287,6 +290,7 @@ type enumInfo struct {
 type methodInfo struct {
 	async      bool
 	decorated  bool
+	wraps      bool
 	generator  bool
 	variadic   bool
 	name       string
@@ -376,14 +380,17 @@ func (a *Analyzer) Analyze(program *ast.Program) []Diagnostic {
 	collectDeclaredNames(program.Statements, a.declaredNames)
 	a.reassignedNames = reassignedNames(program)
 	a.validateTypeAnnotations(program.Statements)
+	declarationChecks := len(a.diagnostics)
 	a.validateTopLevelOverloads()
 	a.validateClassOverloads()
 	a.validateInterfaceOverloads()
 	a.validateInterfaceImplementations()
+	sortDiagnostics(a.diagnostics[declarationChecks:])
 	a.validateCastDunderReturns(program.Statements)
 	a.validateCloneHooks(program.Statements)
 	a.collectDeprecations(program.Statements)
 	a.validateOverrides(program.Statements)
+	a.validateOverrideReturns(program.Statements)
 	a.topLevelConsts = collectTopLevelConsts(program.Statements)
 	isModule := fileIsModule(program.Statements)
 	seenInit := false
@@ -617,8 +624,11 @@ func (a *Analyzer) collectTypeDeclarations(stmts []ast.Statement) {
 				}
 				if info.defaults == nil {
 					info.defaults = map[string]bool{}
+					info.defaultMethods = map[string][]methodInfo{}
 				}
-				info.defaults[strings.ToLower(def.Name.Value)] = true
+				key := strings.ToLower(def.Name.Value)
+				info.defaults[key] = true
+				info.defaultMethods[key] = append(info.defaultMethods[key], a.methodInfoFromFunction(def))
 			}
 			for _, field := range stmt.Fields {
 				if field.Name != nil && field.Type != nil {
@@ -5549,27 +5559,11 @@ func (a *Analyzer) methodCompatible(expected, actual methodInfo) bool {
 			return false
 		}
 	}
-	if !expected.returnType.known {
-		return true
-	}
-	if !actual.returnType.known {
-		return false
-	}
-	if expected.returnType.nullable != actual.returnType.nullable {
-		return false
-	}
-	// Returns never convert, so an int return does not satisfy a float or decimal one.
-	strict := a.strictNumerics
-	a.strictNumerics = true
-	defer func() { a.strictNumerics = strict }()
-	if expected.returnType.signature != nil {
-		return a.isAssignable(expected.returnType, actual.returnType)
-	}
-	return a.isAssignableType(expected.returnType.name, actual.returnType.name)
+	return a.returnOverrides(expected.returnType, actual.returnType)
 }
 
 func (a *Analyzer) methodInfoFromFunction(fn *ast.FunctionStatement) methodInfo {
-	info := methodInfo{async: fn.Async, decorated: len(fn.Decorators) > 0, generator: ast.BlockContainsYield(fn.Body), name: fn.Name.Value, returnType: a.typeInfoFromRef(fn.ReturnType), untypedReturn: fn.ReturnType == nil, pos: fn.Name.Token}
+	info := methodInfo{async: fn.Async, decorated: len(fn.Decorators) > 0, wraps: len(fn.Decorators) > 0 && wrapsResult(fn.Decorators, a.decoratorNames()), generator: ast.BlockContainsYield(fn.Body), name: fn.Name.Value, returnType: a.typeInfoFromRef(fn.ReturnType), untypedReturn: fn.ReturnType == nil, pos: fn.Name.Token}
 	info.minArgs = len(fn.Parameters)
 	for i, param := range fn.Parameters {
 		info.variadic = info.variadic || param.Variadic
@@ -5997,6 +5991,30 @@ func (a *Analyzer) lookup(name string) (typeInfo, bool) {
 }
 
 // errorAt records a semantic error at tok; a zero token leaves it without a position.
+func (a *Analyzer) decoratorNames() map[string]bool {
+	if a.decoratorScopeNames == nil {
+		a.decoratorScopeNames = map[string]bool{}
+		if a.program != nil {
+			a.decoratorScopeNames = decoratorScope(a.program.Statements)
+		}
+	}
+	return a.decoratorScopeNames
+}
+
+// sortDiagnostics orders diagnostics from passes that walk declaration maps, whose iteration order is random.
+func sortDiagnostics(diagnostics []Diagnostic) {
+	sort.SliceStable(diagnostics, func(i, j int) bool {
+		a, b := diagnostics[i], diagnostics[j]
+		if a.Line != b.Line {
+			return a.Line < b.Line
+		}
+		if a.Column != b.Column {
+			return a.Column < b.Column
+		}
+		return a.Message < b.Message
+	})
+}
+
 func (a *Analyzer) errorAt(tok token.Token, format string, args ...any) {
 	a.diagnostics = append(a.diagnostics, Diagnostic{
 		Message:  fmt.Sprintf(format, args...),

@@ -189,11 +189,13 @@ list tag TypeError: cannot push string to list<int>
 func TestParityProvenResultCrossModule(t *testing.T) {
 	dir := t.TempDir()
 	donor := `module provendonor;
+func passthrough(any next): any { return next; }
 export class RBox {
     func get(): int { return 1; }
     func leak(any v): any { return v; }
 }
 export class RSub extends RBox {
+    @passthrough
     func get(): string { return "remote"; }
 }
 `

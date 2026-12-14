@@ -203,7 +203,9 @@ let base = http.request(url).withMethod("POST").withJson(payload);
 let withAuth = base.withBearer(token);   # base is unchanged
 ```
 
-`withBodyFile(path)` streams a file from disk as the request body
+A request body is a string, bytes, an `io.open` file handle or an `IOStream`;
+any other value, including an `int`, is an error, so a number is never read as
+a file (see [Sending and serving files](#sending-and-serving-files)). `withBodyFile(path)` streams a file from disk as the request body
 (1.16.0). The file is opened at `send()` time, `Content-Length` comes
 from the file size, and the contents never load into memory - use it for
 large uploads. `withBody`, `withJson`, and `withBodyFile` replace each
@@ -219,6 +221,64 @@ let resp = http.request(uploadUrl)
 
 The older mutating builder from `http.build(url)` (`.method`, `.header`,
 `.body`, `.timeout`) still works.
+
+### Sending and serving files
+
+File contents travel as a stream, never as a number. `io.open` returns an
+opaque `io.FileHandle`, which a request body accepts; an `int` is never read
+as a file:
+
+| Direction | Use | Notes |
+|-----------|-----|-------|
+| Request body | `.withBodyFile(path)` on the request builder | Opened at `send()`, sets `Content-Length`, never loaded into memory |
+| Request body | `"body": io.open(path, "r")`, `streams.open(path)` or `file.open(path)` | Works with `requestWithOptions`, `post`, `request`, `requestStream`; close the handle or stream afterwards |
+| Response body | `web.http.serveFile(path, opts?)` | Streams from disk with `Content-Length`, `HEAD`, `Range`, `ETag` and `304` handling; see [Serving files](15-web-router.md#serving-files) |
+| Response body | `"body": io.readBytes(path)` | Loads the whole file into memory; fine for small files |
+| Response body | `http.stream(handler)` / `web.sse.streaming` | For content you generate incrementally, not for files on disk |
+
+A resource handle is never a response body: a handler that returns an
+`io.FileHandle` (or any other handle), directly or as `body`, gets a `500` and
+the reason on stderr. `serveFile` works from a plain `http.listen` handler as
+well as from the web router. It does not resolve `..`, so validate any path built from request
+data before serving it.
+
+<!-- doctest:run -->
+```gb
+import io;
+import http;
+import streams;
+import web.http as wh;
+
+string path = io.tempFile("report");
+io.writeText(path, "quarterly figures");
+
+let server = http.listen("127.0.0.1:0", func(dict<string, any> req): any {
+    if (req["method"] == "GET") {
+        return wh.serveFile(path, {"contentType": "text/plain"});
+    }
+    return {"status": 200, "body": "received " + (req["body"] as string)};
+});
+string url = "http://" + http.serverAddr(server);
+
+let sent = http.request(url).withMethod("PUT").withBodyFile(path).send();
+io.println(sent.text());
+
+let upload = streams.open(path);
+let streamed = http.requestWithOptions({"url": url, "method": "POST", "body": upload});
+upload.close();
+io.println(streamed.text());
+
+io.println(http.get(url).text());
+http.close(server);
+```
+
+Output:
+
+```text
+received quarterly figures
+received quarterly figures
+quarterly figures
+```
 
 ### Parallel requests
 
@@ -626,7 +686,11 @@ let resp = client.request({
 });
 ```
 
-`http.stream(handler)` creates a low-level streaming response. The source-level
+`http.stream(handler)` creates a low-level streaming response. Its handler takes
+one `http.StreamHandle` argument. The status and headers are sent before the
+handler runs, so a handler error cannot change the status; it ends the response
+and is logged to stderr as `http.serve: stream handler error: <Class>: <message>`.
+The source-level
 `web.sse.streaming(handler)` wrapper gives the handler an `sse.EventStream`
 that can write and flush chunks while the request remains open:
 
@@ -833,6 +897,14 @@ A handler receives a plain request dict by default. To opt into a rich
 `Request` object, declare the handler parameter as `Request`; everything
 else stays the same. The handler may return a `Response` (from
 `http.response`, `http.jsonResponse`, or `http.redirect`) or a plain dict.
+
+A response `status` outside 100-999 is answered with `500` and logged as a
+handler error, so a bad value never drops the connection.
+
+A response `body` that is a string or bytes is sent as is; any other value,
+including an `int`, is sent as its text. A response body is never read as a
+file: to send one, see
+[Sending and serving files](#sending-and-serving-files).
 
 The dict form carries `method`, `path`, `query`, `headers`, `body`, and
 `remoteAddr`, plus the proxy-aware `scheme`, `host`, and `clientIp` keys
@@ -1061,6 +1133,7 @@ GEBLANG_DEBUG=1 geblang server.gb
 
 #### Graceful shutdown
 
+`http.listen` returns an opaque `http.ServerHandle`.
 `http.shutdown(server, timeoutMs = 5000)` stops accepting new
 connections and lets in-flight requests finish within the deadline.
 `http.wait(server)` blocks until the server stops serving, however
@@ -1096,7 +1169,9 @@ listener startup (bad address, missing certificate) are still returned from
 
 ## Net
 
-Import `net` for DNS, TCP, and UDP:
+Import `net` for DNS, TCP, and UDP. `listenTcp` returns a `net.ListenerHandle`
+and the connect, accept and UDP functions return a `net.SocketHandle`; each
+function accepts only the kind it works on:
 
 - address helpers: `joinHostPort`, `splitHostPort`, `lookupHost`.
   `joinHostPort(host, port)` takes the port as an int (0-65535) or a string and
@@ -1107,7 +1182,10 @@ Import `net` for DNS, TCP, and UDP:
   `timeoutMs` (connect timeout) and `tls`: `true`, or a dict of `verify`,
   `caCerts`, `caCertsOnly`, `clientCert`, `clientKey` (as the HTTP client's
   `tls` option) and `serverName`. `close` treats a handle that is already
-  closed, or a TLS connection the peer already reset, as a clean close
+  closed, or a TLS connection the peer already reset, as a clean close.
+  `connectTcp` returns a `net.SocketHandle`; `dial` returns a dict with the
+  socket as `handle`, a `stream` for line and chunk reads, and `localAddr` /
+  `remoteAddr`
 - UDP: `listenUdp`, `dialUdp`, `readFrom`, `writeTo`
 
 For task-returning socket calls, import `async.net`.
@@ -1118,7 +1196,7 @@ the accepted socket immediately (the same effect for `reject` and
 `drop`). `idleTimeoutMs` (default `0`, off) makes a read or write on an
 accepted connection that makes no progress for that long raise
 `TimeoutError`, so a silent client cannot hold a handler forever; see
-[sockets](14a-sockets.md#server-side) for when to set it. `net.serve` returns `{"handle": int, "localAddr": string}`; pass the
+[sockets](14a-sockets.md#server-side) for when to set it. `net.serve` returns `{"handle": net.NetServerHandle, "localAddr": string}`; pass the
 `handle` to `net.serverStats(handle)` to poll counters and to
 `net.closeListener(handle)` to stop the server. `localAddr` reports the bound
 address, useful with port `0`.
@@ -1155,7 +1233,7 @@ binary protocols. Backed by Go's `net/netip`.
 |----------|---------|-------------|
 | `net.parseIp(s)` | `dict<string, any>` | `{version: 4\|6, address: canonical, bytes: 4 or 16}` for any valid IPv4 / IPv6 address. Throws on malformed input. |
 | `net.parseCidr(s)` | `dict<string, any>` | `{network, prefixLen, version, first, last, count}`. The network field is the masked base; count is the total host count and lifts to bigint for IPv6 ranges. Throws on malformed input. |
-| `net.cidrContains(cidr, ip)` | `bool` | True when `ip` falls within `cidr`. |
+| `net.cidrContains(cidr, ip)` | `bool` | True when `ip` falls within `cidr`. IPv4-mapped IPv6 addresses (`::ffff:10.0.0.1`) match their IPv4 form. |
 | `net.cidrRange(cidr)` | `dict<string, any>` | `{first, last, count}` for the CIDR's inclusive range. |
 | `net.isIpv4(s)` | `bool` | True when `s` parses as IPv4. Never throws. |
 | `net.isIpv6(s)` | `bool` | True when `s` parses as a native IPv6 address. Never throws; returns false for IPv4-mapped addresses. |
@@ -1260,7 +1338,8 @@ with the client limits described under
 
 For scripts that don't use the router, import the native `websocket` module
 directly. `upgrade(handler)` works the same way - it returns a response dict
-- but the handler receives a raw opaque handle rather than a `Connection`:
+- but the handler receives a `websocket.WebSocketHandle` rather than a
+`Connection`:
 
 ```gb
 import http;

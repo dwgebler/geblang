@@ -17,18 +17,6 @@ func TestNativeIntHelpersAcceptBothIntRepresentations(t *testing.T) {
 		if n, err := runtimeInt64(v, "port"); err != nil || n != 1025 {
 			t.Errorf("runtimeInt64(%T) = %d, %v", v, n, err)
 		}
-		if n, err := handleID(v, "x"); err != nil || n != 1025 {
-			t.Errorf("handleID(%T) = %d, %v", v, n, err)
-		}
-		if n, err := fileHandleID(v); err != nil || n != 1025 {
-			t.Errorf("fileHandleID(%T) = %d, %v", v, n, err)
-		}
-		if n, err := logHandleID(v); err != nil || n != 1025 {
-			t.Errorf("logHandleID(%T) = %d, %v", v, n, err)
-		}
-		if n, err := traceHandleID(v); err != nil || n != 1025 {
-			t.Errorf("traceHandleID(%T) = %d, %v", v, n, err)
-		}
 		if n, err := collectionsIntArg(v, "end"); err != nil || n.Int64() != 1025 {
 			t.Errorf("collectionsIntArg(%T) = %v, %v", v, n, err)
 		}

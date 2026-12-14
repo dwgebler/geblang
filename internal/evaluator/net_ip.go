@@ -60,7 +60,11 @@ func netCIDRContains(call *ast.CallExpression, args []runtime.Value) (runtime.Va
 	if err != nil {
 		return nil, fmt.Errorf("%s: invalid IP %q", call.Callee.String(), ipStr.Value)
 	}
-	return runtime.Bool{Value: prefix.Contains(addr)}, nil
+	// Compare IPv4-mapped IPv6 as IPv4, as IPSet does, so ::ffff:10.0.0.1 is inside 10.0.0.0/8.
+	if prefix.Addr().Is4In6() && prefix.Bits() >= 96 {
+		prefix = netip.PrefixFrom(prefix.Addr().Unmap(), prefix.Bits()-96)
+	}
+	return runtime.Bool{Value: prefix.Contains(addr.Unmap())}, nil
 }
 
 func netCIDRRange(call *ast.CallExpression, args []runtime.Value) (runtime.Value, error) {

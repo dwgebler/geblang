@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -238,7 +239,7 @@ func TestWriteHTTPResponseAcceptsResponseObject(t *testing.T) {
 	}
 }
 
-func TestWriteHTTPResponseStreamsFileAndBufferBodies(t *testing.T) {
+func TestWriteHTTPResponseRendersFileHandlesAsTextAndStreamsBuffers(t *testing.T) {
 	e := New(io.Discard)
 	env := gruntime.NewEnvironment()
 	if err := e.installBuiltinTypes(env); err != nil {
@@ -268,8 +269,8 @@ func TestWriteHTTPResponseStreamsFileAndBufferBodies(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read file response: %v", err)
 	}
-	if string(fileBody) != "file-body" {
-		t.Fatalf("file response body: got %q, want file-body", string(fileBody))
+	if want := strconv.FormatInt(fileID, 10); string(fileBody) != want {
+		t.Fatalf("file handle response body: got %q, want %q", string(fileBody), want)
 	}
 
 	e.bufferMu.Lock()

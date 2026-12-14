@@ -1,0 +1,9 @@
+# A native handle result passed to a constructor's int parameter is reported statically.
+import db;
+
+class Counter {
+    func Counter(int start) {
+    }
+}
+
+Counter(db.open("sqlite", ":memory:"));

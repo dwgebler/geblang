@@ -11,6 +11,16 @@ import ffi;
 import io;
 
 class FFICallbackTest extends test.Test {
+    func ffiAllowed(): bool {
+        try {
+            ffi.free(ffi.alloc(1));
+            return true;
+        } catch (PermissionError e) {
+            this.skip("FFI not permitted; run with --allow-ffi");
+            return false;
+        }
+    }
+
     func tryOpenLibc(): ?ffi.Library {
         try {
             return ffi.dlopen("libc.so.6");
@@ -25,9 +35,14 @@ class FFICallbackTest extends test.Test {
 
     @test
     func returnsNonZeroPointer(): void {
-        let cb = ffi.callback(func(int a, int b): int {
-            return (a as int) + (b as int);
-        }, [ffi.INT32, ffi.INT32], ffi.INT32);
+        if (!this.ffiAllowed()) {
+            return;
+        }
+        let cb = ffi.callback(
+            func(int a, int b): int { return (a as int) + (b as int); },
+            [ffi.INT32, ffi.INT32],
+            ffi.INT32
+        );
         this.assertTrue(cb != 0);
     }
 
@@ -55,7 +70,9 @@ class FFICallbackTest extends test.Test {
     @test
     func qsortWithGeblangComparator(): void {
         let libc = this.tryOpenLibc();
-        if (libc == null) { return; }
+        if (libc == null) {
+            return;
+        }
         let qsort = libc.symbol("qsort", [ffi.PTR, ffi.UINT64, ffi.UINT64, ffi.PTR], ffi.VOID);
         let Item = ffi.StructOf([["v", ffi.INT32]]);
 

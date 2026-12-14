@@ -181,6 +181,63 @@ are useful for quick exported-signature lookup, but the module reference pages
 above are the primary documentation because they include behavior notes and
 examples.
 
+## Resource Handles
+
+A native function that opens a resource returns an opaque handle of its own
+type. A handle is created only by the runtime: it has no numeric value, cannot
+be built from or cast to an `int`, and is accepted only by the functions of
+its own kind. Passing anything else throws `TypeError`, for example
+`io.read expects io.FileHandle, got int`. Annotate a handle with its type or
+use `let`; `typeof` reports the bare name.
+
+| Created by | Type |
+|------------|------|
+| `io.open` | `io.FileHandle` |
+| `db.open`, `db.begin`, `db.prepare` | `db.ConnectionHandle`, `db.TransactionHandle`, `db.StatementHandle` |
+| `http.listen` | `http.ServerHandle` |
+| `http.stream` handler argument | `http.StreamHandle` |
+| `websocket.connect`, `websocket.upgrade` handler argument | `websocket.WebSocketHandle` |
+| `web.new` | `web.AppHandle` |
+| `sys.start` | `sys.ProcessHandle` |
+| `net.listenTcp` | `net.ListenerHandle` |
+| `net.connectTcp`, `net.accept`, `net.listenUdp`, `net.dialUdp`, `net.dial` (the `handle` key) | `net.SocketHandle` |
+| `net.serve` (the `handle` key) | `net.NetServerHandle` |
+| `watch.start` | `watch.WatcherHandle` |
+| `trace.start` | `trace.SpanHandle` |
+| `ext.load`, `ext.connect` | `ext.ExtensionHandle` |
+| `amqp.dial`, `amqp.channel` | `amqp.AmqpConnectionHandle`, `amqp.AmqpChannelHandle` |
+| `kafka.writer`, `kafka.reader` | `kafka.KafkaWriterHandle`, `kafka.KafkaReaderHandle` |
+
+A handle type can be used wherever a type goes: as an element type
+(`list<io.FileHandle>`, `dict<string, db.ConnectionHandle>`), in a union
+(`io.FileHandle|string`), for a variadic parameter (`io.FileHandle ...handles`),
+and as a field, return or type argument. It matches handles of its own kind
+under any alias of its module, so `list<fsx.FileHandle>` after
+`import io as fsx;` accepts `io.open` results:
+
+```gb
+import io;
+
+func closeAll(io.FileHandle ... handles): int {
+    for (handle in handles) {
+        io.close(handle);
+    }
+    return handles.length();
+}
+
+list<io.FileHandle> open = [io.open(io.tempFile("a"), "w"), io.open(io.tempFile("b"), "w")];
+io.println(open instanceof list<io.FileHandle>);
+io.println(closeAll(...open));
+```
+
+`geblang check` reports a handle used as another type when the handle's type
+is known before the program runs. See "Static Checks" in the tooling chapter
+for which cases those are.
+
+The class-based wrappers (`file.File`, `streams.IOStream`, `db.Connection`,
+`proc.Process`, `sockets.Socket` and the rest) hold the matching handle in
+their `handle` field.
+
 ## Import And Resolution Notes
 
 Native modules are always available in a normal Geblang binary. Source modules

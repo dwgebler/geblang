@@ -11,13 +11,13 @@ import streams;
 ## Construct via `sockets.dial(host, port, opts?)`; for server-side
 ## sockets you receive a Socket via the `sockets.serve(...)` callback.
 export class Socket {
-    int handle;
+    net.SocketHandle handle;
     streams.IOStream stream;
     string _localAddr;
     string _remoteAddr;
     bool _closed;
 
-    func Socket(int handle, streams.IOStream stream, string localAddr, string remoteAddr) {
+    func Socket(net.SocketHandle handle, streams.IOStream stream, string localAddr, string remoteAddr) {
         this.handle = handle;
         this.stream = stream;
         this._localAddr = localAddr;
@@ -59,11 +59,11 @@ export class Socket {
 ## accepting and waits for the in-flight handler call (if any) to
 ## finish before returning.
 export class Listener {
-    int handle;
+    net.NetServerHandle handle;
     string _localAddr;
     bool _closed;
 
-    func Listener(int handle, string localAddr) {
+    func Listener(net.NetServerHandle handle, string localAddr) {
         this.handle = handle;
         this._localAddr = localAddr;
         this._closed = false;
@@ -88,7 +88,7 @@ export func dial(string host, int port, dict<string, any> opts = {}): Socket {
 
 func socketFromDict(dict<string, any> raw): Socket {
     return Socket(
-        raw["handle"] as int,
+        raw["handle"] as net.SocketHandle,
         streams.IOStream(raw["stream"]),
         raw["localAddr"] as string,
         raw["remoteAddr"] as string
@@ -111,7 +111,7 @@ export func serve(string host, int port, any handler, dict<string, any> opts = {
     serveOpts["shareHandler"] = true;
     let raw = net.serve(host, port, wrapped, serveOpts);
     return Listener(
-        raw["handle"] as int,
+        raw["handle"] as net.NetServerHandle,
         raw["localAddr"] as string
     );
 }

@@ -138,7 +138,7 @@ func TestSignatureHelpForModuleFunction(t *testing.T) {
 	if len(help.Signatures) != 1 {
 		t.Fatalf("expected one signature, got %#v", help)
 	}
-	if help.Signatures[0].Label != "query(Connection conn, string sql, ...any args): list<dict<string, any>>" {
+	if help.Signatures[0].Label != "query(ConnectionHandle|Connection conn, string sql, ...any args): list<dict<string, any>>" {
 		t.Fatalf("unexpected signature label %q", help.Signatures[0].Label)
 	}
 	if help.ActiveParameter != 1 {

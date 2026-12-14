@@ -1,0 +1,9 @@
+# A let bound to a native handle result keeps its handle type when passed to a string parameter.
+import io as fsx;
+
+func takesString(string s): string {
+    return s;
+}
+
+let handle = fsx.open("/tmp/geblang-check.txt", "r");
+takesString(handle);

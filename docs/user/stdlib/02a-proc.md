@@ -54,7 +54,7 @@ method names such as `wait`, `kill` and `signal`:
 | Member | Type | Description |
 |--------|------|-------------|
 | `pid` | `int` | The child's process id |
-| `handle` | `int` | Opaque native handle |
+| `handle` | `procnative.ProcessHandle` | Opaque native handle |
 | `stdin` | `streams.IOStream` | Write-only stream to the child's stdin |
 | `stdout` | `streams.IOStream` | Read-only stream from the child's stdout |
 | `stderr` | `streams.IOStream` or `null` | Read-only stream from stderr (null in PTY mode) |

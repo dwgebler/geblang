@@ -1,0 +1,19 @@
+module scalar_collection_donor;
+
+export func grow(list<int> xs): int {
+    xs.push(99);
+    return xs.length();
+}
+
+export func tag(dict<string, int> d): int {
+    d["seen"] = 1;
+    return d.length();
+}
+
+export func callAll(list<any> fs): string {
+    string out = "";
+    for (f in fs) {
+        out = out + ((f as callable)() as string);
+    }
+    return out;
+}

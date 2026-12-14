@@ -1,0 +1,50 @@
+/**
+ * @title Handles are not response bodies
+ * @summary An HTTP handler that returns a resource handle as its body gets a
+ * 500 with the reason on stderr; a file is served with web.http.serveFile.
+ */
+import test;
+import io;
+import http;
+import web.http as wh;
+
+class HttpHandleBodyTest extends test.Test {
+    func serve(string mode, string path): http.Response {
+        let server = http.listen("127.0.0.1:0", func(dict<string, any> req): any {
+            if (mode == "bare") {
+                return io.open(path, "r");
+            }
+            if (mode == "serveFile") {
+                return wh.serveFile(path, {"contentType": "text/plain"});
+            }
+            return {"status": 200, "body": io.open(path, "r")};
+        });
+        let response = http.get("http://" + http.serverAddr(server) + "/");
+        http.close(server);
+        return response;
+    }
+
+    @test
+    func fileHandleBodiesAreRejected(): void {
+        string path = io.tempFile("body");
+        io.writeText(path, "contents");
+
+        let inDict = this.serve("dict", path);
+        let bare = this.serve("bare", path);
+
+        this.assertEquals(500, inDict.status());
+        this.assertEquals("", inDict.text());
+        this.assertEquals(500, bare.status());
+    }
+
+    @test
+    func serveFileStillServesTheFile(): void {
+        string path = io.tempFile("body");
+        io.writeText(path, "contents");
+
+        let served = this.serve("serveFile", path);
+
+        this.assertEquals(200, served.status());
+        this.assertEquals("contents", served.text());
+    }
+}

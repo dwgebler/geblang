@@ -565,6 +565,11 @@ try {
 }
 ```
 
+`errors.StackTrace` and `errors.Frame` are types, so they can annotate
+variables, parameters, fields and collections
+(`errors.StackTrace trace = e.stackTrace();`,
+`list<errors.Frame> frames = trace.frames();`).
+
 `errors.StackTrace` methods:
 
 | Method | Returns | Description |

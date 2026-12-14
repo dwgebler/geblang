@@ -1,0 +1,76 @@
+/**
+ * @title STOMP framing against a live broker
+ * @summary Payloads are framed by byte length, so multibyte text arrives
+ *          intact, a NUL inside a payload cannot start a smuggled frame, and a
+ *          large body is read in full. Gated on GEBLANG_JOBS_STOMP_PORT
+ *          (run make test-jobs-backends): skips when unset.
+ */
+import test;
+import sys;
+import messaging;
+import secrets;
+
+func stompQueue(string port, string destination): any {
+    return messaging.connect({
+        "driver": "stomp",
+        "host": "127.0.0.1",
+        "port": port.toInt(),
+        "destination": destination,
+        "login": "geblang",
+        "passcode": "queue_test",
+    });
+}
+
+class MessagingStompFramingLiveTest extends test.Test {
+    @test
+    func multibyteAndLargeBodiesArriveIntact(): void {
+        string port = sys.getenv("GEBLANG_JOBS_STOMP_PORT") ?? "";
+        if (port == "") {
+            this.skip("run make test-jobs-backends");
+            return;
+        }
+        let q = stompQueue(port, "/queue/framing-" + secrets.randomHex(8));
+        string large = "";
+        for (int i = 0; i < 100000; i++) {
+            large = large + "é✓";
+        }
+
+        q.publish("naïve café ✓");
+        q.publish(large);
+        let first = q.receive(5000);
+        let second = q.receive(5000);
+
+        this.assertEquals("naïve café ✓", first["body"]);
+        this.assertEquals(large.length(), (second["body"] as string).length());
+        this.assertEquals(large, second["body"]);
+        q.close();
+    }
+
+    @test
+    func nulInsidePayloadCannotSmuggleAFrame(): void {
+        string port = sys.getenv("GEBLANG_JOBS_STOMP_PORT") ?? "";
+        if (port == "") {
+            this.skip("run make test-jobs-backends");
+            return;
+        }
+        string other = "/queue/admin-" + secrets.randomHex(8);
+        let q = stompQueue(port, "/queue/framing-" + secrets.randomHex(8));
+        let admin = stompQueue(port, other);
+        string rest = "SEND\ndestination:" + other + "\n\nsmuggled";
+        string padding = "";
+        for (int i = 0; i < rest.length() + 1; i++) {
+            padding = padding + "é";
+        }
+        string payload = padding + "\u{0}" + rest;
+
+        q.publish(payload);
+        admin.publish("sentinel");
+        let delivered = q.receive(5000);
+        let next = admin.receive(5000);
+
+        this.assertEquals(payload, delivered["body"]);
+        this.assertEquals("sentinel", next["body"]);
+        q.close();
+        admin.close();
+    }
+}

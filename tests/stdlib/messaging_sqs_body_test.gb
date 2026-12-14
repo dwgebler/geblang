@@ -1,0 +1,62 @@
+/**
+ * @title messaging.sqs message bodies
+ * @summary receive() returns the body XML-unescaped, so JSON and other text
+ * containing &, <, > or quotes arrives as it was published. The live test
+ * runs against an SQS-compatible server when GEBLANG_SQS_TEST_URL is set.
+ */
+import test;
+import http;
+import messaging;
+import sys;
+import json;
+
+class MessagingSqsBodyTest extends test.Test {
+    @test
+    func receiveUnescapesTheBody(): void {
+        let server = http.listen("127.0.0.1:0", func(dict<string, any> req): dict<string, any> {
+            return {
+                "status": 200,
+                "headers": {},
+                "body": "<ReceiveMessageResponse><ReceiveMessageResult><Message>"
+                    + "<MessageId>m-1</MessageId><ReceiptHandle>h-1</ReceiptHandle>"
+                    + "<Body>{&quot;name&quot;:&quot;Tom &amp; Jerry &lt;tj&gt;&quot;}</Body>"
+                    + "</Message></ReceiveMessageResult></ReceiveMessageResponse>",
+            };
+        });
+        let q = messaging.connect({
+            "driver": "sqs",
+            "region": "us-east-1",
+            "queueUrl": "http://${http.serverAddr(server)}/123/q",
+            "accessKey": "a",
+            "secretKey": "s",
+        });
+
+        let message = q.receive(1000) as dict<string, any>;
+
+        http.shutdown(server);
+        this.assertEquals("{\"name\":\"Tom & Jerry <tj>\"}", message["body"]);
+    }
+
+    @test
+    func liveRoundTripKeepsSpecialCharacters(): void {
+        string queueUrl = sys.getenv("GEBLANG_SQS_TEST_URL") ?? "";
+        if (queueUrl == "") {
+            this.skip("GEBLANG_SQS_TEST_URL unset");
+            return;
+        }
+        let q = messaging.connect({
+            "driver": "sqs",
+            "region": "us-east-1",
+            "queueUrl": queueUrl,
+            "accessKey": "a",
+            "secretKey": "s",
+        });
+        string body = json.stringify({"name": "Tom & Jerry <tj>", "quote": "it's \"here\""});
+
+        q.publish(body);
+        let message = q.receive(5000) as dict<string, any>;
+        q.ack(message);
+
+        this.assertEquals(body, message["body"]);
+    }
+}

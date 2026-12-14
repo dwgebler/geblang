@@ -9,7 +9,6 @@ import net;
 import bytes;
 
 class NetIPTest extends test.Test {
-
     @test
     func parseIpv4Address(): void {
         let ip = net.parseIp("10.0.0.1");
@@ -29,7 +28,11 @@ class NetIPTest extends test.Test {
     @test
     func parseIpRejectsGarbage(): void {
         let threw = false;
-        try { net.parseIp("not-an-ip"); } catch (Error e) { threw = true; }
+        try {
+            net.parseIp("not-an-ip");
+        } catch (Error e) {
+            threw = true;
+        }
         this.assertTrue(threw);
     }
 
@@ -65,7 +68,11 @@ class NetIPTest extends test.Test {
     @test
     func parseCidrRejectsGarbage(): void {
         let threw = false;
-        try { net.parseCidr("nope"); } catch (Error e) { threw = true; }
+        try {
+            net.parseCidr("nope");
+        } catch (Error e) {
+            threw = true;
+        }
         this.assertTrue(threw);
     }
 
@@ -137,7 +144,22 @@ class NetIPTest extends test.Test {
     @test
     func ipFromBytesRejectsWrongLength(): void {
         let threw = false;
-        try { net.ipFromBytes(bytes.fromHex("aabbcc")); } catch (Error e) { threw = true; }
+        try {
+            net.ipFromBytes(bytes.fromHex("aabbcc"));
+        } catch (Error e) {
+            threw = true;
+        }
         this.assertTrue(threw);
+    }
+
+    @test
+    func cidrContainsMatchesIpv4MappedAddresses(): void {
+        bool mapped = net.cidrContains("10.0.0.0/8", "::ffff:10.0.0.1");
+        bool loopback = net.cidrContains("127.0.0.0/8", "::ffff:127.0.0.1");
+        bool outside = net.cidrContains("10.0.0.0/8", "::ffff:11.0.0.1");
+
+        this.assertTrue(mapped);
+        this.assertTrue(loopback);
+        this.assertFalse(outside);
     }
 }

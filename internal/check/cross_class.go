@@ -614,6 +614,7 @@ func (g *classGraph) boundSignature(scope *moduleScope, sig semantic.MethodSigna
 		bound.Params[i] = g.boundParamRef(scope, ref, params, sig.TypeParams, bindings)
 	}
 	bound.Return = g.boundMethodRef(scope, sig.Return, params, sig.TypeParams, bindings)
+	bound.Declared = g.boundMethodRef(scope, sig.Declared, params, sig.TypeParams, bindings)
 	return bound
 }
 

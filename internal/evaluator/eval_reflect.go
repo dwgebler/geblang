@@ -64,6 +64,31 @@ func (e *Evaluator) evalReflectLookupCall(call *ast.CallExpression, env *runtime
 	if err != nil {
 		return nil, err
 	}
+	return e.reflectLookup(args, env, name)
+}
+
+// reflectLookupBuiltin serves reflect lookups used as function values, which have no call-site scope, from the entry scope.
+func (e *Evaluator) reflectLookupBuiltin(name string) builtinFunc {
+	return func(_ *ast.CallExpression, args []runtime.Value) (runtime.Value, error) {
+		env := runtime.NewEnvironment()
+		for cur := e; cur != nil; cur = cur.parent {
+			if cur.entryEnv != nil {
+				env = cur.entryEnv
+				break
+			}
+		}
+		return e.reflectLookup(args, env, name)
+	}
+}
+
+func (e *Evaluator) reflectClassesBuiltin(_ *ast.CallExpression, args []runtime.Value) (runtime.Value, error) {
+	if len(args) != 0 {
+		return nil, fmt.Errorf("reflect.classes takes no arguments")
+	}
+	return &runtime.List{Elements: e.reflectClassList()}, nil
+}
+
+func (e *Evaluator) reflectLookup(args []runtime.Value, env *runtime.Environment, name string) (runtime.Value, error) {
 	if len(args) != 1 {
 		return nil, fmt.Errorf("reflect.%s expects exactly one argument", name)
 	}
@@ -1592,10 +1617,6 @@ func sortedStringMapValues(values map[string]string) []string {
 		out = append(out, values[key])
 	}
 	return out
-}
-
-func reflectLookupRequiresEvaluator(call *ast.CallExpression, _ []runtime.Value) (runtime.Value, error) {
-	return nil, fmt.Errorf("%s requires evaluator context", call.Callee.String())
 }
 
 func reflectedMethodOverloads(class *runtime.Class, name string) []runtime.Function {

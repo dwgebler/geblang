@@ -1,0 +1,117 @@
+/**
+ * @title Handle types inside collections, unions and generics
+ * @summary Opaque handle types work as element, union, variadic and type
+ * arguments, own and inherited, in one module and across modules.
+ */
+import test;
+import io;
+import io as fsx;
+import db;
+import net;
+import handle_collections_donor as donor;
+
+class LoggedPool extends donor.HandlePool {
+    int added = 0;
+
+    func add(io.FileHandle handle): LoggedPool {
+        this.added = this.added + 1;
+        parent.add(handle);
+        return this;
+    }
+}
+
+class Slot<T> {
+    T value;
+
+    func Slot(T value) {
+        this.value = value;
+    }
+}
+
+func variadic(io.FileHandle ...handles): int {
+    return handles.length();
+}
+
+func either(io.FileHandle|db.ConnectionHandle handle): string {
+    return "${typeof(handle)}";
+}
+
+class HandleCollectionsTest extends test.Test {
+    ?io.FileHandle file = null;
+
+    func open(): io.FileHandle {
+        io.FileHandle handle = io.open(io.tempFile("hc"), "r");
+        this.file = handle;
+        return handle;
+    }
+
+    func tearDown(): void {
+        if (this.file != null) {
+            io.close(this.file as io.FileHandle);
+        }
+    }
+
+    @test
+    func collectionsAcceptMatchingHandles(): void {
+        let h = this.open();
+        list<io.FileHandle> xs = [h];
+        xs.push(h);
+        dict<string, fsx.FileHandle> named = {"main": h};
+        set<io.FileHandle> unique = {h};
+
+        this.assertEquals(2, xs.length());
+        this.assertEquals(1, named.length());
+        this.assertEquals(1, unique.length());
+        this.assertTrue([h] instanceof list<io.FileHandle>);
+        this.assertTrue(named instanceof dict<string, io.FileHandle>);
+    }
+
+    @test
+    func variadicAndUnionParametersAcceptHandles(): void {
+        let h = this.open();
+        let conn = db.open("sqlite", ":memory:");
+
+        this.assertEquals(2, variadic(h, h));
+        this.assertEquals("FileHandle", either(h));
+        this.assertEquals("ConnectionHandle", either(conn));
+        db.close(conn);
+    }
+
+    @test
+    func genericsAndFieldsHoldHandles(): void {
+        let h = this.open();
+        Slot<io.FileHandle> slot = Slot<io.FileHandle>(h);
+        Slot<list<io.FileHandle>> many = Slot<list<io.FileHandle>>([h, h]);
+
+        this.assertEquals("FileHandle", "${typeof(slot.value)}");
+        this.assertEquals(2, many.value.length());
+    }
+
+    @test
+    func crossModuleShapesAcceptHandles(): void {
+        let h = this.open();
+        let pool = donor.HandlePool().add(h);
+        let logged = LoggedPool().add(h).add(h);
+
+        this.assertEquals(1, pool.all().length());
+        this.assertEquals(2, logged.all().length());
+        this.assertEquals(2, logged.added);
+        this.assertEquals("FileHandle", "${typeof(donor.byName({"a": h}, "a"))}");
+        this.assertEquals(3, donor.count(h, h, h));
+    }
+
+    @test
+    func wrongKindsAreRejected(): void {
+        let h = this.open();
+        let conn = db.open("sqlite", ":memory:");
+        any value = h;
+        any wrong = conn;
+
+        this.assertThrows(func(): void { list<net.SocketHandle> xs = []; xs.push(value); }, "cannot push FileHandle to list<net.SocketHandle>");
+        this.assertThrows(func(): void { list<int> xs = []; xs.push(value); }, "cannot push FileHandle to list<int>");
+        this.assertThrows(func(): void { donor.HandlePool().add(wrong); }, "got ConnectionHandle");
+        this.assertThrows(func(): void { dict<string, io.FileHandle> d = {}; d["k"] = wrong; }, "ConnectionHandle");
+        this.assertFalse([h] instanceof list<net.SocketHandle>);
+        db.close(conn);
+    }
+}

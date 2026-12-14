@@ -1,0 +1,62 @@
+/**
+ * @title YAML alias expansion budget
+ * @summary Aliases may expand to at most 100,000 values per document, so a
+ * small hostile document cannot exhaust memory; reusing an anchor is fine.
+ */
+import test;
+import yaml;
+
+class YamlAliasBudgetTest extends test.Test {
+    func bomb(): string {
+        string doc = "a: &a [x,x,x,x,x,x,x,x,x,x]\n";
+        string previous = "a";
+        for (name in ["b", "c", "d", "e", "f"]) {
+            list<string> refs = [];
+            for (int i = 0; i < 10; i++) {
+                refs.push("*" + previous);
+            }
+            doc = doc + name + ": &" + name + " [" + refs.join(",") + "]\n";
+            previous = name;
+        }
+        return doc;
+    }
+
+    @test
+    func parseRejectsAnAliasBomb(): void {
+        string message = "";
+
+        try {
+            yaml.parse(this.bomb());
+        } catch (Error e) {
+            message = e.message;
+        }
+
+        this.assertEquals("yaml: aliases expand to more than 100000 values", message);
+    }
+
+    @test
+    func readerEndsAnAliasBombWithAnError(): void {
+        let reader = yaml.reader(this.bomb());
+
+        dict<string, any> last = {};
+        while (reader.hasNext()) {
+            last = reader.next() as dict<string, any>;
+        }
+
+        this.assertEquals("error", last["type"]);
+    }
+
+    @test
+    func readerAcceptsAReusedAnchor(): void {
+        let reader = yaml.reader("base: &b {x: 1}\none: *b\ntwo: *b\n");
+
+        int values = 0;
+        while (reader.hasNext()) {
+            if (reader.next()["type"] == "value") {
+                values = values + 1;
+            }
+        }
+
+        this.assertEquals(3, values);
+    }
+}

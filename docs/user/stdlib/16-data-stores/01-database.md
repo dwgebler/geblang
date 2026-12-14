@@ -19,7 +19,9 @@ selected driver and binds parameters in the correct order.
 The low-level functional API (`db.open`, `db.query`, `db.exec`, and friends)
 remains available for adapter code that wants raw handles. It is intentionally
 closer to the underlying driver and should not be the default for application
-code.
+code. `db.open`, `db.begin` and `db.prepare` return opaque
+`db.ConnectionHandle`, `db.TransactionHandle` and `db.StatementHandle` values;
+a number is never accepted in their place.
 
 ## Connecting
 
@@ -239,6 +241,12 @@ PostgreSQL options support `host`, `port`, `database`/`dbname`, `user`,
 `password`, and `sslmode`. MySQL/MariaDB options support `host`, `port`,
 `database`/`dbname`, `user`, `password`, `socket`, `parseTime`, `charset`, and
 `loc`.
+
+Each option is passed to the driver as one value, so a password or database
+name may contain spaces, quotes, `/`, `?` or `=` without changing other
+connection settings. PostgreSQL `sslmode` defaults to `prefer`, the same as a
+`postgres://` URL: TLS when the server offers it, plaintext otherwise. Set
+`"sslmode": "verify-full"` to require TLS with a verified certificate.
 
 ## Query Parameters
 

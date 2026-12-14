@@ -470,6 +470,11 @@ at `/.well-known/oauth-protected-resource/<path>` (mount the handler on that
 path too) and names it in the `WWW-Authenticate` header of each `401`. Issuing
 and validating the tokens is up to you, for example with `crypt.jwtVerify`.
 
+A session belongs to the caller that initialized it: a later request with that
+`Mcp-Session-Id` must authenticate to an equal value (compared with `==`), or
+it gets the same `404` as an unknown session. Return a stable identity such as
+a user id, not the token or a value that changes when the token is refreshed.
+
 <!-- doctest:run -->
 ```gb
 import http;

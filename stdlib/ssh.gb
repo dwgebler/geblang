@@ -23,12 +23,12 @@ export class ExecResult {
 ## connection. Mirrors `proc.Process` from F4 so users can
 ## reuse muscle memory.
 export class SSHSession {
-    int handle;
+    sshnative.SshSessionHandle handle;
     streams.IOStream stdin;
     streams.IOStream stdout;
     streams.IOStream stderr;
 
-    func SSHSession(int handle, streams.IOStream stdin, streams.IOStream stdout, streams.IOStream stderr) {
+    func SSHSession(sshnative.SshSessionHandle handle, streams.IOStream stdin, streams.IOStream stdout, streams.IOStream stderr) {
         this.handle = handle;
         this.stdin = stdin;
         this.stdout = stdout;
@@ -44,11 +44,11 @@ export class SSHSession {
 ## `client.forwardLocal(...)` or `client.forwardRemote(...)`.
 ## `close()` stops the accept loop and joins the goroutine.
 export class SSHTunnel {
-    int handle;
+    sshnative.SshTunnelHandle handle;
     string _addr;
     bool _closed;
 
-    func SSHTunnel(int handle, string addr) {
+    func SSHTunnel(sshnative.SshTunnelHandle handle, string addr) {
         this.handle = handle;
         this._addr = addr;
         this._closed = false;
@@ -71,12 +71,12 @@ export class SSHTunnel {
 ## `sftpMkdir` / `sftpOpen` family for file transfer, and
 ## `forwardLocal` / `forwardRemote` for port forwarding.
 export class SSHClient {
-    int handle;
+    sshnative.SshClientHandle handle;
     string user;
     string remoteAddr;
     bool _closed;
 
-    func SSHClient(int handle, string user, string remoteAddr) {
+    func SSHClient(sshnative.SshClientHandle handle, string user, string remoteAddr) {
         this.handle = handle;
         this.user = user;
         this.remoteAddr = remoteAddr;
@@ -99,7 +99,7 @@ export class SSHClient {
     func spawn(string command): SSHSession {
         let raw = sshnative.spawn(this.handle, command);
         return SSHSession(
-            raw["handle"] as int,
+            raw["handle"] as sshnative.SshSessionHandle,
             streams.IOStream(raw["stdin"]),
             streams.IOStream(raw["stdout"]),
             streams.IOStream(raw["stderr"])
@@ -142,7 +142,7 @@ export class SSHClient {
     ## server. Returns an SSHTunnel; close it to stop the loop.
     func forwardLocal(int localPort, string remoteTarget): SSHTunnel {
         let raw = sshnative.forwardLocal(this.handle, localPort, remoteTarget);
-        return SSHTunnel(raw["handle"] as int, raw["localAddr"] as string);
+        return SSHTunnel(raw["handle"] as sshnative.SshTunnelHandle, raw["localAddr"] as string);
     }
 
     ## Forwards a remote port back to a local target. The remote
@@ -150,7 +150,7 @@ export class SSHClient {
     ## host. Returns an SSHTunnel; close it to stop the loop.
     func forwardRemote(int remotePort, string localTarget): SSHTunnel {
         let raw = sshnative.forwardRemote(this.handle, remotePort, localTarget);
-        return SSHTunnel(raw["handle"] as int, raw["remoteAddr"] as string);
+        return SSHTunnel(raw["handle"] as sshnative.SshTunnelHandle, raw["remoteAddr"] as string);
     }
 
     func close(): void {
@@ -183,7 +183,7 @@ export class SSHClient {
 export func connect(string target, dict<string, any> opts = {}): SSHClient {
     let raw = sshnative.connect(target, opts);
     return SSHClient(
-        raw["handle"] as int,
+        raw["handle"] as sshnative.SshClientHandle,
         raw["user"] as string,
         raw["remoteAddr"] as string
     );

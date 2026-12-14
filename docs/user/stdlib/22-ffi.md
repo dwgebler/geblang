@@ -37,6 +37,13 @@ geblang --allow-ffi 'libm.so.*' script.gb
 geblang --allow-ffi /usr/lib/libcurl.so.4 --allow-ffi 'libssl.so.*' script.gb
 ```
 
+While FFI is off, every `ffi` function except `sizeOf` and
+`structSize` throws `PermissionError`, including the memory functions
+(`alloc`, `readBytes`, `writeBytes`, `cString` and the rest), because
+they take raw addresses. The library allow-list applies to `dlopen`;
+once FFI is enabled, the memory functions are available to the whole
+program.
+
 Patterns containing `*`, `?`, or `[` are treated as globs; bare
 paths are exact-match. Either form works in the manifest or on
 the CLI; the CLI overlay additively extends what the manifest

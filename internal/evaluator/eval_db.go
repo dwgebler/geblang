@@ -10,11 +10,11 @@ import (
 	"geblang/internal/runtime"
 	"geblang/pkg/dburl"
 	"math/big"
-	neturl "net/url"
 	"sort"
-	"strconv"
 	"strings"
 	"time"
+
+	"github.com/go-sql-driver/mysql"
 )
 
 func (e *Evaluator) dbConnectionObject(call *ast.CallExpression, args []runtime.Value) (runtime.Value, error) {
@@ -56,7 +56,7 @@ func (e *Evaluator) dbOpen(call *ast.CallExpression, args []runtime.Value) (runt
 	if pinned {
 		ensureMap(&e.dbPinned)[hid] = true
 	}
-	return runtime.NewInt64(hid), nil
+	return native.DBConnectionHandle.Value(hid), nil
 }
 
 // dbPinSingleConnection keeps a per-connection sqlite database alive: closing its only connection would discard the data.
@@ -259,7 +259,7 @@ func (e *Evaluator) dbBegin(call *ast.CallExpression, args []runtime.Value) (run
 	defer e.dbMu.Unlock()
 	hid := e.newHandleIDFor(e.callOwner(call))
 	ensureMap(&e.txs)[hid] = &dbTxHandle{tx: tx, driver: driver, cancel: cancel, ctx: ctx, db: db, owner: owner}
-	return runtime.NewInt64(hid), nil
+	return native.DBTransactionHandle.Value(hid), nil
 }
 
 func (e *Evaluator) dbTxExec(call *ast.CallExpression, args []runtime.Value) (runtime.Value, error) {
@@ -415,7 +415,7 @@ func (e *Evaluator) dbPrepare(call *ast.CallExpression, args []runtime.Value) (r
 	defer e.dbMu.Unlock()
 	hid := e.newHandleIDFor(e.callOwner(call))
 	ensureMap(&e.stmts)[hid] = &dbStmtHandle{db: db, stmt: stmt, driver: driver, paramNames: paramNames}
-	return runtime.NewInt64(hid), nil
+	return native.DBStatementHandle.Value(hid), nil
 }
 
 func (e *Evaluator) dbStmtExec(call *ast.CallExpression, args []runtime.Value) (runtime.Value, error) {
@@ -602,7 +602,7 @@ func (e *Evaluator) dbConfigure(call *ast.CallExpression, args []runtime.Value) 
 	if err != nil {
 		return nil, err
 	}
-	handle, err := dbHandleID(args[0])
+	handle, err := dbHandleID(args[0], native.DBConnectionHandle)
 	if err != nil {
 		return nil, err
 	}
@@ -660,7 +660,7 @@ func (e *Evaluator) dbOptimize(call *ast.CallExpression, args []runtime.Value) (
 	if len(args) != 1 {
 		return nil, fmt.Errorf("%s expects exactly one argument", call.Callee.String())
 	}
-	handle, err := dbHandleID(args[0])
+	handle, err := dbHandleID(args[0], native.DBConnectionHandle)
 	if err != nil {
 		return nil, err
 	}
@@ -710,7 +710,7 @@ func (e *Evaluator) dbMigrate(call *ast.CallExpression, args []runtime.Value) (r
 	if len(args) != 2 {
 		return nil, fmt.Errorf("%s expects database handle and migrations", call.Callee.String())
 	}
-	handle, err := dbHandleID(args[0])
+	handle, err := dbHandleID(args[0], native.DBConnectionHandle)
 	if err != nil {
 		return nil, err
 	}
@@ -925,7 +925,7 @@ func (e *Evaluator) dbClose(call *ast.CallExpression, args []runtime.Value) (run
 	if len(args) != 1 {
 		return nil, fmt.Errorf("%s expects exactly one argument", call.Callee.String())
 	}
-	handle, err := dbHandleID(args[0])
+	handle, err := dbHandleID(args[0], native.DBConnectionHandle)
 	if err != nil {
 		return nil, err
 	}
@@ -945,7 +945,7 @@ func (e *Evaluator) dbClose(call *ast.CallExpression, args []runtime.Value) (run
 }
 
 func (e *Evaluator) dbHandle(value runtime.Value) (*sql.DB, error) {
-	handle, err := dbHandleID(value)
+	handle, err := dbHandleID(value, native.DBConnectionHandle)
 	if err != nil {
 		return nil, err
 	}
@@ -969,7 +969,7 @@ func (e *Evaluator) dbDriver(handle int64) (string, error) {
 }
 
 func (e *Evaluator) dbDriverFromValue(value runtime.Value) (string, error) {
-	handle, err := dbHandleID(value)
+	handle, err := dbHandleID(value, native.DBConnectionHandle)
 	if err != nil {
 		return "", err
 	}
@@ -977,7 +977,7 @@ func (e *Evaluator) dbDriverFromValue(value runtime.Value) (string, error) {
 }
 
 func (e *Evaluator) txHandle(value runtime.Value) (*dbTxHandle, error) {
-	handle, err := dbHandleID(value)
+	handle, err := dbHandleID(value, native.DBTransactionHandle)
 	if err != nil {
 		return nil, err
 	}
@@ -991,7 +991,7 @@ func (e *Evaluator) txHandle(value runtime.Value) (*dbTxHandle, error) {
 }
 
 func (e *Evaluator) takeTxHandle(value runtime.Value) (*dbTxHandle, error) {
-	handle, err := dbHandleID(value)
+	handle, err := dbHandleID(value, native.DBTransactionHandle)
 	if err != nil {
 		return nil, err
 	}
@@ -1009,7 +1009,7 @@ func (e *Evaluator) takeTxHandle(value runtime.Value) (*dbTxHandle, error) {
 }
 
 func (e *Evaluator) stmtHandle(value runtime.Value) (*dbStmtHandle, error) {
-	handle, err := dbHandleID(value)
+	handle, err := dbHandleID(value, native.DBStatementHandle)
 	if err != nil {
 		return nil, err
 	}
@@ -1023,7 +1023,7 @@ func (e *Evaluator) stmtHandle(value runtime.Value) (*dbStmtHandle, error) {
 }
 
 func (e *Evaluator) takeStmtHandle(value runtime.Value) (*dbStmtHandle, error) {
-	handle, err := dbHandleID(value)
+	handle, err := dbHandleID(value, native.DBStatementHandle)
 	if err != nil {
 		return nil, err
 	}
@@ -1080,23 +1080,14 @@ func (d dictDBOptions) String(name string) (string, bool) {
 	return dictStringField(runtime.Dict(d), name)
 }
 
-func dbHandleID(value runtime.Value) (int64, error) {
-	// Class-API objects (db.Connection / Transaction / Statement / Rows)
-	// carry their raw id in a handle field; unwrap so the functional API
-	// composes with them.
+// dbHandleID also unwraps the class API objects, which carry their handle in a handle field.
+func dbHandleID(value runtime.Value, kind native.HandleKind) (int64, error) {
 	if inst, ok := value.(*runtime.Instance); ok {
 		if h, ok := inst.GetField("handle"); ok {
-			return dbHandleID(h)
+			return kind.ID(h)
 		}
 	}
-	if small, ok := value.(runtime.SmallInt); ok {
-		return small.Value, nil
-	}
-	id, ok := value.(runtime.Int)
-	if !ok || !id.Value.IsInt64() {
-		return 0, fmt.Errorf("database handle must be int")
-	}
-	return id.Value.Int64(), nil
+	return kind.ID(value)
 }
 
 // dbConnectionSpec returns the SQL driver, its DSN and the args whose options dict drives sqlite and pool tuning.
@@ -1253,30 +1244,30 @@ func dbBuildDSN(driver string, options runtime.Dict) (string, error) {
 		password, _ := dictStringField(options, "password")
 		sslmode, _ := dictStringField(options, "sslmode")
 		if sslmode == "" {
-			sslmode = "disable"
+			sslmode = "prefer"
 		}
-		parts := []string{fmt.Sprintf("host=%s", host), fmt.Sprintf("port=%d", port)}
+		parts := []string{"host=" + pgDSNValue(host), fmt.Sprintf("port=%d", port)}
 		if user != "" {
-			parts = append(parts, fmt.Sprintf("user=%s", user))
+			parts = append(parts, "user="+pgDSNValue(user))
 		}
 		if password != "" {
-			parts = append(parts, fmt.Sprintf("password=%s", password))
+			parts = append(parts, "password="+pgDSNValue(password))
 		}
 		if database != "" {
-			parts = append(parts, fmt.Sprintf("dbname=%s", database))
+			parts = append(parts, "dbname="+pgDSNValue(database))
 		}
-		parts = append(parts, fmt.Sprintf("sslmode=%s", sslmode))
+		parts = append(parts, "sslmode="+pgDSNValue(sslmode))
 		return strings.Join(parts, " "), nil
 	case "mysql":
-		user, _ := dictStringField(options, "user")
-		password, _ := dictStringField(options, "password")
-		database, _ := firstDictStringField(options, "database", "dbname")
-		protocol := "tcp"
+		cfg := mysql.NewConfig()
+		cfg.User, _ = dictStringField(options, "user")
+		cfg.Passwd, _ = dictStringField(options, "password")
+		cfg.DBName, _ = firstDictStringField(options, "database", "dbname")
 		host, _ := dictStringField(options, "host")
 		socket, _ := dictStringField(options, "socket")
 		if socket != "" {
-			protocol = "unix"
-			host = socket
+			cfg.Net = "unix"
+			cfg.Addr = socket
 		} else {
 			if host == "" {
 				host = "127.0.0.1"
@@ -1289,28 +1280,33 @@ func dbBuildDSN(driver string, options runtime.Dict) (string, error) {
 				}
 				port = n
 			}
-			host = fmt.Sprintf("%s:%d", host, port)
+			cfg.Net = "tcp"
+			cfg.Addr = fmt.Sprintf("%s:%d", host, port)
 		}
-		auth := user
-		if password != "" {
-			auth += ":" + password
-		}
-		query := []string{}
+		cfg.ParseTime = true
 		if parseTime, ok := dictBoolField(options, "parseTime"); ok {
-			query = append(query, "parseTime="+strconv.FormatBool(parseTime))
-		} else {
-			query = append(query, "parseTime=true")
+			cfg.ParseTime = parseTime
 		}
 		if charset, ok := dictStringField(options, "charset"); ok && charset != "" {
-			query = append(query, "charset="+neturl.QueryEscape(charset))
+			if err := cfg.Apply(mysql.Charset(charset, "")); err != nil {
+				return "", err
+			}
 		}
 		if loc, ok := dictStringField(options, "loc"); ok && loc != "" {
-			query = append(query, "loc="+neturl.QueryEscape(loc))
+			location, err := time.LoadLocation(loc)
+			if err != nil {
+				return "", fmt.Errorf("invalid loc %q: %v", loc, err)
+			}
+			cfg.Loc = location
 		}
-		return fmt.Sprintf("%s@%s(%s)/%s?%s", auth, protocol, host, database, strings.Join(query, "&")), nil
+		return cfg.FormatDSN(), nil
 	default:
 		return "", fmt.Errorf("unsupported database driver %q", driver)
 	}
+}
+
+func pgDSNValue(value string) string {
+	return "'" + strings.NewReplacer(`\`, `\\`, `'`, `\'`).Replace(value) + "'"
 }
 
 func dbPlaceholder(driver string, index int) string {

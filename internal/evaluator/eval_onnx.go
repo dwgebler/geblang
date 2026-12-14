@@ -45,7 +45,7 @@ func (e *Evaluator) onnxSession(call *ast.CallExpression, args []runtime.Value) 
 	id := e.newHandleIDFor(e.callOwner(call))
 	ensureMap(&e.onnxSessions)[id] = sess
 	e.onnxMu.Unlock()
-	return runtime.NewInstance(e.onnxSessionClass(), map[string]runtime.Value{"handle": runtime.NewInt64(id)}), nil
+	return runtime.NewInstance(e.onnxSessionClass(), map[string]runtime.Value{"handle": native.ONNXSessionHandle.Value(id)}), nil
 }
 
 func (e *Evaluator) onnxSessionClass() *runtime.Class {
@@ -53,13 +53,13 @@ func (e *Evaluator) onnxSessionClass() *runtime.Class {
 		return e.onnxClass
 	}
 	get := func(this *runtime.Instance) (*native.ONNXSession, error) {
-		id, ok := this.Field("handle").(runtime.Int)
+		id, ok := handleField(this, native.ONNXSessionHandle)
 		if !ok {
 			return nil, fmt.Errorf("invalid onnx session handle")
 		}
 		e.onnxMu.Lock()
 		defer e.onnxMu.Unlock()
-		s, ok := e.onnxSessions[id.Value.Int64()]
+		s, ok := e.onnxSessions[id]
 		if !ok {
 			return nil, fmt.Errorf("onnx session is closed")
 		}
@@ -135,16 +135,16 @@ func (e *Evaluator) onnxSessionClass() *runtime.Class {
 		return onnxStringList(s.OutputNames()), nil
 	}}}
 	cls.Methods["close"] = []runtime.Function{{Name: "close", Native: func(this *runtime.Instance, _ []runtime.Value) (runtime.Value, error) {
-		id, ok := this.Field("handle").(runtime.Int)
+		id, ok := handleField(this, native.ONNXSessionHandle)
 		if !ok {
 			return runtime.Null{}, nil
 		}
 		e.onnxMu.Lock()
 		defer e.onnxMu.Unlock()
-		if s, ok := e.onnxSessions[id.Value.Int64()]; ok {
+		if s, ok := e.onnxSessions[id]; ok {
 			s.Close()
-			delete(e.onnxSessions, id.Value.Int64())
-			e.releaseHandle(id.Value.Int64())
+			delete(e.onnxSessions, id)
+			e.releaseHandle(id)
 		}
 		return runtime.Null{}, nil
 	}}}

@@ -13,13 +13,13 @@ import streams;
 ## the exit code; `process.kill()` or `process.signal("SIGTERM")`
 ## terminate it.
 export class Process {
-    int handle;
+    procnative.ProcessHandle handle;
     int pid;
     streams.IOStream stdin;
     streams.IOStream stdout;
     any stderr;
 
-    func Process(int handle, int pid, streams.IOStream stdin, streams.IOStream stdout, any stderr) {
+    func Process(procnative.ProcessHandle handle, int pid, streams.IOStream stdin, streams.IOStream stdout, any stderr) {
         this.handle = handle;
         this.pid = pid;
         this.stdin = stdin;
@@ -59,7 +59,7 @@ export class Process {
 export func spawn(string command, list<string> args = [], dict<string, any> opts = {}): Process {
     let raw = procnative.spawn(command, args, opts);
     return Process(
-        raw["handle"] as int,
+        raw["handle"] as procnative.ProcessHandle,
         raw["pid"] as int,
         streams.IOStream(raw["stdin"]),
         streams.IOStream(raw["stdout"]),

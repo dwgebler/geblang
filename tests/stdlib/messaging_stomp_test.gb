@@ -70,4 +70,18 @@ class MessagingStompTest extends test.Test {
             });
         });
     }
+
+    @test
+    func headerValuesWithLineBreaksAreRejected(): void {
+        let connect = func(): void {
+            messaging.connect({
+                "driver":      "stomp",
+                "host":        "127.0.0.1",
+                "port":        1,
+                "destination": "/queue/a\ndestination:/queue/admin"
+            });
+        };
+
+        this.assertThrows(connect, "opts.destination must not contain CR, LF or NUL");
+    }
 }

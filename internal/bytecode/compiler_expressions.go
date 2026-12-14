@@ -3418,12 +3418,43 @@ func (c *Compiler) expressionStaticType(expr ast.Expression) string {
 				}
 			}
 		}
+		if selector, ok := expr.Callee.(*ast.SelectorExpression); ok {
+			return c.nativeHandleResult(selector)
+		}
 	case *ast.FunctionLiteral:
 		return "func"
 	case *ast.CastExpression:
 		return c.bytecodeTypeName(expr.Type)
 	}
 	return ""
+}
+
+// nativeHandleResult types `mod.fn(...)` by its catalogued result when that is a resource handle.
+func (c *Compiler) nativeHandleResult(selector *ast.SelectorExpression) string {
+	ident, ok := selector.Object.(*ast.Identifier)
+	if !ok || selector.Name == nil || selector.Optional || c.sourceModuleAliases[ident.Value] {
+		return ""
+	}
+	if _, shadowed := c.resolveName(ident.Value); shadowed {
+		return ""
+	}
+	module, ok := c.moduleAliases[ident.Value]
+	if !ok {
+		return ""
+	}
+	doc, ok := native.StdlibModuleDoc(module)
+	if !ok {
+		return ""
+	}
+	fn, ok := doc.Functions[selector.Name.Value]
+	if !ok {
+		return ""
+	}
+	class := strings.TrimPrefix(strings.TrimSpace(fn.Result), module+".")
+	if kind, isHandle := native.HandleKindNamed(class); !isHandle || kind.Module != module || doc.Classes[class] == "" {
+		return ""
+	}
+	return module + "." + class
 }
 
 func (c *Compiler) staticTypeAssignable(target string, actual string) bool {

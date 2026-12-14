@@ -6,6 +6,7 @@ import (
 
 	"geblang/internal/ast"
 	"geblang/internal/binding"
+	"geblang/internal/native"
 )
 
 // callResultType types a call by its callee's declared return (a class method, an imported function or, when local, a same-file function).
@@ -317,6 +318,11 @@ func (a *Analyzer) staticKind(name string) string {
 	}
 	if a.isClassName(name) {
 		return "class"
+	}
+	if canonical := a.canonicalNativeType(name); strings.Contains(canonical, ".") {
+		if kind, ok := native.HandleKindNamed(canonical); ok && kind.String() == canonical {
+			return "handle"
+		}
 	}
 	return ""
 }

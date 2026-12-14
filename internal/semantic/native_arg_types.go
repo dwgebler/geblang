@@ -120,16 +120,32 @@ func (a *Analyzer) nativeArgAccepts(param nativeParam, actual typeInfo) bool {
 	if got == "null" {
 		return param.hasDefault || strings.Contains(param.typ, "?") || strings.Contains(param.typ, "null")
 	}
-	for _, branch := range strings.Split(param.typ, "|") {
-		if nativeTypeAccepts(a, strings.TrimSpace(branch), got, actual) {
+	branches := strings.Split(param.typ, "|")
+	takesHandle := false
+	for _, branch := range branches {
+		if _, ok := native.HandleKindNamed(nativeBranchName(branch)); ok {
+			takesHandle = true
+		}
+	}
+	for _, branch := range branches {
+		if nativeTypeAccepts(a, strings.TrimSpace(branch), got, actual, takesHandle) {
 			return true
 		}
 	}
 	return false
 }
 
-func nativeTypeAccepts(a *Analyzer, target, got string, actual typeInfo) bool {
-	want := strings.ToLower(baseTypeName(strings.TrimPrefix(target, "?")))
+func nativeBranchName(branch string) string {
+	return baseTypeName(strings.TrimPrefix(strings.TrimSpace(branch), "?"))
+}
+
+var nativePrimitiveNames = map[string]bool{
+	"int": true, "float": true, "decimal": true, "string": true, "bool": true, "bytes": true, "list": true, "dict": true, "set": true,
+}
+
+// nativeTypeAccepts is strict for a parameter that takes a resource handle: data cannot stand in for one.
+func nativeTypeAccepts(a *Analyzer, target, got string, actual typeInfo, takesHandle bool) bool {
+	want := strings.ToLower(nativeBranchName(target))
 	numeric := got == "int" || got == "float" || got == "decimal"
 	switch want {
 	case "number", "float", "decimal":
@@ -138,6 +154,20 @@ func nativeTypeAccepts(a *Analyzer, target, got string, actual typeInfo) bool {
 		return got == want
 	case "func", "callable":
 		return a.isAssignableType("func", actual.name)
+	}
+	if !takesHandle {
+		return true
+	}
+	if nativePrimitiveNames[got] {
+		return false
+	}
+	passed := baseTypeName(actual.name)
+	if dot := strings.LastIndexByte(passed, '.'); dot >= 0 {
+		passed = passed[dot+1:]
+	}
+	if _, isHandle := native.HandleKindNamed(passed); isHandle {
+		kind, wantsHandle := native.HandleKindNamed(nativeBranchName(target))
+		return wantsHandle && kind.Name == passed
 	}
 	return true
 }

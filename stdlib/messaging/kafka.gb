@@ -19,8 +19,8 @@ import kafka;
  * record assigned to this group member.
  */
 export class KafkaQueue implements contract.MessageQueue, contract.ManagedMessageQueue {
-    int writer;
-    int reader;
+    kafka.KafkaWriterHandle writer;
+    kafka.KafkaReaderHandle reader;
     string topic;
     bool _closed;
 
@@ -127,7 +127,7 @@ func payloadToBytes(any payload): bytes {
  * subscriber gets a fresh group id rather than sharing one.
  */
 export class KafkaTopic implements contract.MessageTopic, contract.ManagedMessageTopic {
-    int writer;
+    kafka.KafkaWriterHandle writer;
     string topic;
     list<string> brokers;
     int subSeq;

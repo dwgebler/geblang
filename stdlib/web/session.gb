@@ -271,7 +271,7 @@ export class FileSessionStore implements SessionStore {
         this.cookieName = cookieName;
         this.directory = directory;
         this.ttl = ttl;
-        io.mkdir(directory, 493);
+        io.mkdir(directory, 448);
     }
 
     func path(string id): string {
@@ -300,12 +300,14 @@ export class FileSessionStore implements SessionStore {
             id = secrets.randomHex(32);
         }
         io.writeText(this.path(id), sessionPayload(data, this.ttl));
+        io.chmod(this.path(id), 384);
         return http.withCookieOptions(response, this.cookieName, id, sessionCookieOptions(options, this.ttl));
     }
 
     func regenerate(dict<string, any> response, dict<string, any> data, dict<string, any> options, dict<string, any> request = {}): dict<string, any> {
         string id = secrets.randomHex(32);
         io.writeText(this.path(id), sessionPayload(data, this.ttl));
+        io.chmod(this.path(id), 384);
         for (old in previousSessionIds(this.cookieName, response, request)) {
             if (isValidSessionId(old) && io.exists(this.path(old))) {
                 io.remove(this.path(old));

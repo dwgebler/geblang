@@ -1,0 +1,83 @@
+/**
+ * @title Connection option values against live servers
+ * @summary Passwords with quotes, spaces, slashes and backslashes authenticate
+ * through the options-dict form. Gated on GEBLANG_PG_DSN (a postgres:// URL
+ * whose user may create roles) and GEBLANG_MYSQL_URL (a mysql:// URL).
+ */
+import test;
+import sys;
+import db;
+import url;
+
+class DbConnectionOptionsLiveTest extends test.Test {
+    func env(string name): string {
+        return sys.getenv(name) ?? "";
+    }
+
+    @test
+    func postgresPasswordWithQuotesAndSpacesAuthenticates(): void {
+        string dsn = this.env("GEBLANG_PG_DSN");
+        if (!dsn.startsWith("postgres://") && !dsn.startsWith("postgresql://")) {
+            this.skip("GEBLANG_PG_DSN is not a postgres:// URL");
+            return;
+        }
+        let parts = url.URL(dsn);
+        let admin = db.connect(dsn);
+        admin.exec("DROP ROLE IF EXISTS gb_options_user");
+        admin.exec("CREATE ROLE gb_options_user LOGIN PASSWORD 'it''s a/b \\c'");
+        string port = parts.port().isEmpty() ? "5432" : parts.port();
+        let options = {
+            "driver": "postgres",
+            "host": parts.host(),
+            "port": port as int,
+            "user": "gb_options_user",
+            "password": "it's a/b \\c",
+            "database": parts.path().substring(1),
+            "sslmode": parts.query().get("sslmode") ?? "prefer",
+        };
+
+        let conn = db.Connection(options);
+        let row = conn.queryOne("select current_user as u, current_database() as d");
+        conn.close();
+        admin.exec("DROP ROLE gb_options_user");
+
+        this.assertEquals("gb_options_user", row["u"]);
+        this.assertEquals(parts.path().substring(1), row["d"]);
+    }
+
+    @test
+    func mysqlPasswordWithSlashesAndQuotesAuthenticates(): void {
+        string raw = this.env("GEBLANG_MYSQL_URL");
+        if (!raw.startsWith("mysql://")) {
+            this.skip("GEBLANG_MYSQL_URL unset");
+            return;
+        }
+        let parts = url.URL(raw);
+        let admin = db.connect(raw);
+        admin.exec("DROP USER IF EXISTS 'gb_options_user'@'%'");
+        admin.exec("CREATE USER 'gb_options_user'@'%' IDENTIFIED BY 'pa/ss@x''q \\\\z'");
+        string database = parts.path().substring(1);
+        admin.exec("GRANT ALL ON `" + database + "`.* TO 'gb_options_user'@'%'");
+        string port = parts.port().isEmpty() ? "3306" : parts.port();
+        let options = {
+            "driver": "mysql",
+            "host": parts.host(),
+            "port": port as int,
+            "user": "gb_options_user",
+            "password": "pa/ss@x'q \\z",
+            "database": database,
+            "loc": "Europe/London",
+        };
+
+        let conn = db.Connection(options);
+        let row = conn.queryOne(
+            "select substring_index(current_user(), '@', 1) as u, database() as d"
+        );
+        conn.close();
+        admin.exec("DROP USER 'gb_options_user'@'%'");
+        admin.close();
+
+        this.assertEquals("gb_options_user", row["u"]);
+        this.assertEquals(database, row["d"]);
+    }
+}

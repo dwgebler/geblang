@@ -12,7 +12,7 @@ import io;
  * when a low-level handle is more convenient.
  */
 export class File {
-    int handle;
+    io.FileHandle handle;
     bool _closed;
 
     func File(string path, string mode = "r") {

@@ -12,6 +12,16 @@ import ffi;
 import io;
 
 class FFIStructTest extends test.Test {
+    func ffiAllowed(): bool {
+        try {
+            ffi.free(ffi.alloc(1));
+            return true;
+        } catch (PermissionError e) {
+            this.skip("FFI not permitted; run with --allow-ffi");
+            return false;
+        }
+    }
+
     func tryOpenLibc(): ?ffi.Library {
         try {
             return ffi.dlopen("libc.so.6");
@@ -26,6 +36,9 @@ class FFIStructTest extends test.Test {
 
     @test
     func sizeMatchesPackedLayout(): void {
+        if (!this.ffiAllowed()) {
+            return;
+        }
         let Point = ffi.StructOf([
             ["x", ffi.INT32],
             ["y", ffi.INT32],
@@ -35,6 +48,9 @@ class FFIStructTest extends test.Test {
 
     @test
     func sizeRespectsAlignment(): void {
+        if (!this.ffiAllowed()) {
+            return;
+        }
         /* { int8 a; int32 b; int8 c; int64 d; } -> 24 bytes */
         let S = ffi.StructOf([
             ["a", ffi.INT8],
@@ -47,6 +63,9 @@ class FFIStructTest extends test.Test {
 
     @test
     func getSetRoundTrip(): void {
+        if (!this.ffiAllowed()) {
+            return;
+        }
         let S = ffi.StructOf([
             ["i", ffi.INT32],
             ["u", ffi.UINT64],
@@ -66,6 +85,9 @@ class FFIStructTest extends test.Test {
 
     @test
     func unknownFieldRejected(): void {
+        if (!this.ffiAllowed()) {
+            return;
+        }
         let S = ffi.StructOf([["x", ffi.INT32]]);
         let ptr = S.alloc();
         this.assertThrows(func(): void {
@@ -87,7 +109,9 @@ class FFIStructTest extends test.Test {
     @test
     func gettimeofdayFillsStruct(): void {
         let libc = this.tryOpenLibc();
-        if (libc == null) { return; }
+        if (libc == null) {
+            return;
+        }
         let gettimeofday = libc.symbol("gettimeofday", [ffi.PTR, ffi.PTR], ffi.INT32);
         let Timeval = ffi.StructOf([
             ["tv_sec", ffi.INT64],

@@ -1,0 +1,4 @@
+# A statically typed int cannot be passed where a native takes a resource handle.
+import io;
+
+io.read(5, 16);

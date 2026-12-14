@@ -1,0 +1,52 @@
+/**
+ * @title Connection option values stay single values
+ * @summary In the options-dict form a password or database name is passed to
+ * the driver as one value, so it cannot add connection keywords or parameters.
+ */
+import test;
+import db;
+
+class DbConnectionOptionsTest extends test.Test {
+    func connectError(dict<string, any> options): string {
+        try {
+            db.Connection(options).query("SELECT 1");
+            return "connected";
+        } catch (Error e) {
+            return e.message;
+        }
+    }
+
+    @test
+    func postgresPasswordCannotChangeThePort(): void {
+        let options = {
+            "driver": "postgres",
+            "host": "127.0.0.1",
+            "port": 1,
+            "user": "app",
+            "password": "x port=2",
+            "database": "app",
+        };
+
+        string message = this.connectError(options);
+
+        this.assertContains(message, "127.0.0.1:1");
+        this.assertNotContains(message, "127.0.0.1:2");
+    }
+
+    @test
+    func mysqlDatabaseNameCannotAddParameters(): void {
+        let options = {
+            "driver": "mysql",
+            "host": "127.0.0.1",
+            "port": 1,
+            "user": "app",
+            "password": "pw",
+            "database": "app?timeout=bogus",
+        };
+
+        string message = this.connectError(options);
+
+        this.assertNotContains(message, "invalid duration");
+        this.assertContains(message, "127.0.0.1:1");
+    }
+}

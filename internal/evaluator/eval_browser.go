@@ -318,7 +318,7 @@ func (e *Evaluator) browserLaunch(call *ast.CallExpression, args []runtime.Value
 	}
 	e.browserSetups[b] = setup
 	e.browserMu.Unlock()
-	return runtime.NewInstance(e.browserClass(), map[string]runtime.Value{"handle": runtime.NewInt64(id)}), nil
+	return runtime.NewInstance(e.browserClass(), map[string]runtime.Value{"handle": native.BrowserHandle.Value(id)}), nil
 }
 
 func imageArg(v runtime.Value, name string) ([]byte, error) {
@@ -394,10 +394,6 @@ func (e *Evaluator) browserCompareImages(call *ast.CallExpression, args []runtim
 	return compareResultDict(r), nil
 }
 
-func handleOf(this *runtime.Instance) (int64, bool) {
-	return native.AsInt64(this.Field("handle"))
-}
-
 func nativeMethod(cls *runtime.Class, name string, fn func(this *runtime.Instance, args []runtime.Value) (runtime.Value, error)) {
 	cls.Methods[strings.ToLower(name)] = []runtime.Function{{Name: name, Native: func(this *runtime.Instance, args []runtime.Value) (runtime.Value, error) {
 		v, err := fn(this, args)
@@ -417,12 +413,12 @@ func (e *Evaluator) pageInstance(owner *Evaluator, p *cdp.Page) runtime.Value {
 	defer e.browserMu.Unlock()
 	for pid, existing := range e.pages {
 		if existing == p {
-			return runtime.NewInstance(e.pageClass(), map[string]runtime.Value{"handle": runtime.NewInt64(pid)})
+			return runtime.NewInstance(e.pageClass(), map[string]runtime.Value{"handle": native.PageHandle.Value(pid)})
 		}
 	}
 	pid := e.newHandleIDFor(owner)
 	ensureMap(&e.pages)[pid] = p
-	return runtime.NewInstance(e.pageClass(), map[string]runtime.Value{"handle": runtime.NewInt64(pid)})
+	return runtime.NewInstance(e.pageClass(), map[string]runtime.Value{"handle": native.PageHandle.Value(pid)})
 }
 
 func (e *Evaluator) openPage(b *cdp.Browser, contextID string, setup pageSetup) (runtime.Value, error) {
@@ -473,7 +469,7 @@ func (e *Evaluator) browserClass() *runtime.Class {
 		return e.browserClassCache
 	}
 	get := func(this *runtime.Instance) (*cdp.Browser, error) {
-		id, ok := handleOf(this)
+		id, ok := handleField(this, native.BrowserHandle)
 		if !ok {
 			return nil, fmt.Errorf("invalid browser handle")
 		}
@@ -531,7 +527,7 @@ func (e *Evaluator) browserClass() *runtime.Class {
 		id := e.newHandleID()
 		e.browserContexts[id] = &browserContext{browser: b, id: cid, setup: setup}
 		e.browserMu.Unlock()
-		return runtime.NewInstance(e.contextClass(), map[string]runtime.Value{"handle": runtime.NewInt64(id)}), nil
+		return runtime.NewInstance(e.contextClass(), map[string]runtime.Value{"handle": native.BrowserContextHandle.Value(id)}), nil
 	})
 	nativeMethod(cls, "version", func(this *runtime.Instance, args []runtime.Value) (runtime.Value, error) {
 		b, err := get(this)
@@ -552,7 +548,7 @@ func (e *Evaluator) browserClass() *runtime.Class {
 		return e.listPages(b, func(cdp.TargetInfo) bool { return true })
 	})
 	nativeMethod(cls, "close", func(this *runtime.Instance, args []runtime.Value) (runtime.Value, error) {
-		id, ok := handleOf(this)
+		id, ok := handleField(this, native.BrowserHandle)
 		if !ok {
 			return runtime.Null{}, nil
 		}
@@ -623,7 +619,7 @@ func (e *Evaluator) contextClass() *runtime.Class {
 		return e.contextClassCache
 	}
 	get := func(this *runtime.Instance) (*browserContext, error) {
-		id, ok := handleOf(this)
+		id, ok := handleField(this, native.BrowserContextHandle)
 		if !ok {
 			return nil, fmt.Errorf("invalid context handle")
 		}
@@ -685,7 +681,7 @@ func (e *Evaluator) contextClass() *runtime.Class {
 		return runtime.Null{}, err
 	})
 	nativeMethod(cls, "close", func(this *runtime.Instance, args []runtime.Value) (runtime.Value, error) {
-		id, ok := handleOf(this)
+		id, ok := handleField(this, native.BrowserContextHandle)
 		if !ok {
 			return runtime.Null{}, nil
 		}

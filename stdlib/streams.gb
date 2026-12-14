@@ -305,7 +305,7 @@ export func stderr(): IOStream {
 
 ## Wraps a native io handle in an IOStream so the helpers accept io.open/io.memory results.
 func adapt(any value): any {
-    if (value instanceof int) {
+    if (value instanceof io.FileHandle) {
         return IOStream(value);
     }
     try {

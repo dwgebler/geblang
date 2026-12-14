@@ -536,7 +536,7 @@ func (e *Evaluator) traceStart(call *ast.CallExpression, args []runtime.Value) (
 		if parentEnt, ok := opts.GetEntry(native.DictKey(runtime.String{Value: "parent"})); ok {
 			parentID, err := traceHandleID(parentEnt.Value)
 			if err != nil {
-				return nil, fmt.Errorf("%s opts.parent: %v", call.Callee.String(), err)
+				return nil, err
 			}
 			e.traceMu.Lock()
 			parent = e.traces[parentID]
@@ -563,7 +563,7 @@ func (e *Evaluator) traceStart(call *ast.CallExpression, args []runtime.Value) (
 	defer e.traceMu.Unlock()
 	hid := e.newDataID()
 	ensureMap(&e.traces)[hid] = span
-	return runtime.NewInt64(hid), nil
+	return native.SpanHandle.Value(hid), nil
 }
 
 func (e *Evaluator) traceEvent(call *ast.CallExpression, args []runtime.Value) (runtime.Value, error) {
@@ -944,11 +944,7 @@ func optionalAttrs(call *ast.CallExpression, args []runtime.Value, index int) (m
 }
 
 func traceHandleID(value runtime.Value) (int64, error) {
-	id, ok := native.AsInt64(value)
-	if !ok {
-		return 0, fmt.Errorf("trace span handle must be int")
-	}
-	return id, nil
+	return native.SpanHandle.ID(value)
 }
 
 func traceSpanValue(id int64, span *traceSpan) runtime.Dict {

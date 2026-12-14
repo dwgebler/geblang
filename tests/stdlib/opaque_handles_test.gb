@@ -1,0 +1,211 @@
+/**
+ * @title Resource handles are opaque types
+ * @summary io.open, db.open, http.listen and the other natives that hand out
+ * a resource return a typed handle, not an int. A number is never accepted as
+ * a handle, one kind is never accepted for another, and a file handle works
+ * as a source for the data readers and an HTTP request body.
+ */
+import test;
+import io;
+import db;
+import http;
+import net;
+import web;
+import trace;
+import json;
+import csv;
+import cli;
+import async;
+import file;
+import streams;
+import opaque_handles_donor as donor;
+
+class Holder { any handle; func Holder(any handle) { this.handle = handle; } }
+
+class OpaqueHandlesTest extends test.Test {
+    string path = "";
+
+    func setup(): void {
+        this.path = io.tempFile("opaque");
+        io.writeText(this.path, "first\nsecond\n");
+    }
+
+    func teardown(): void {
+        io.remove(this.path);
+    }
+
+    @test
+    func handlesAreTypedAndNotInts(): void {
+        io.FileHandle handle = io.open(this.path, "r");
+        db.ConnectionHandle conn = db.open("sqlite", ":memory:");
+        db.StatementHandle stmt = db.prepare(conn, "select 1");
+        db.TransactionHandle tx = db.begin(conn);
+        web.AppHandle app = web.new();
+        trace.SpanHandle span = trace.start("work");
+
+        this.assertEquals("FileHandle", "${typeof(handle)}");
+        this.assertTrue(handle instanceof io.FileHandle);
+        this.assertFalse(handle instanceof int);
+        this.assertFalse(handle instanceof db.ConnectionHandle);
+        this.assertTrue(conn instanceof db.ConnectionHandle);
+        this.assertTrue(tx instanceof db.TransactionHandle);
+        this.assertTrue(stmt instanceof db.StatementHandle);
+        this.assertTrue(app instanceof web.AppHandle);
+        this.assertTrue(span instanceof trace.SpanHandle);
+
+        trace.end(span);
+        db.rollback(tx);
+        db.stmtClose(stmt);
+        db.close(conn);
+        io.close(handle);
+    }
+
+    @test
+    func handleCannotBeCastFromOrToAnInt(): void {
+        any handle = io.open(this.path, "r");
+        any number = "3" as int;
+
+        this.assertThrowsOf(func(): void { int n = handle as int; }, "TypeError");
+        this.assertThrowsOf(func(): void { io.FileHandle h = number as io.FileHandle; }, "TypeError");
+
+        io.close(handle);
+    }
+
+    @test
+    func intsAreRejectedWithATypeErrorNamingTheHandleType(): void {
+        any number = "3" as int;
+
+        this.assertThrows(func(): void { io.read(number, 1); }, "io.read expects io.FileHandle, got int");
+        this.assertThrows(func(): void { io.close(number); }, "io.close expects io.FileHandle, got int");
+        this.assertThrows(func(): void { db.query(number, "select 1"); }, "db.query expects db.ConnectionHandle, got int");
+        this.assertThrows(func(): void { http.close(number); }, "http.close expects http.ServerHandle, got int");
+        this.assertThrows(func(): void { net.read(number, 1); }, "net.read expects net.SocketHandle, got int");
+        this.assertThrows(func(): void { trace.end(number); }, "trace.end expects trace.SpanHandle, got int");
+        this.assertThrowsOf(func(): void { io.read(number, 1); }, "TypeError");
+    }
+
+    @test
+    func oneKindIsNotAcceptedForAnother(): void {
+        any handle = io.open(this.path, "r");
+        any conn = db.open("sqlite", ":memory:");
+
+        this.assertThrows(func(): void { net.read(handle, 1); }, "net.read expects net.SocketHandle, got FileHandle");
+        this.assertThrows(func(): void { db.query(handle, "select 1"); }, "db.query expects db.ConnectionHandle, got FileHandle");
+        this.assertThrows(func(): void { io.read(conn, 1); }, "io.read expects io.FileHandle, got ConnectionHandle");
+        this.assertThrows(func(): void { db.commit(conn); }, "db.commit expects db.TransactionHandle, got ConnectionHandle");
+
+        db.close(conn);
+        io.close(handle);
+    }
+
+    @test
+    func fileHandleIsAReaderSource(): void {
+        string data = io.tempFile("rows");
+        io.writeText(data, "a,b\n1,2\n");
+        let handle = io.open(data, "r");
+
+        let rows = csv.reader(handle);
+        int count = 0;
+        while (rows.hasNext()) { rows.next(); count += 1; }
+        rows.close();
+        io.close(handle);
+        io.writeText(data, "[1, 2]");
+        let again = io.open(data, "r");
+        let events = json.reader(Holder(again));
+        let first = events.next();
+        events.close();
+        io.close(again);
+        io.remove(data);
+
+        this.assertEquals(2, count);
+        this.assertEquals("startArray", first["type"]);
+        this.assertThrows(func(): void { json.reader(Holder(3)); }, "(got Holder)");
+    }
+
+    @test
+    func fileHandleIsAnHttpRequestBodyAndStaysOpen(): void {
+        let server = http.listen("127.0.0.1:0", func(dict<string, any> req): dict<string, any> {
+            return {"status": 200, "body": "got " + (req["body"] as string)};
+        });
+        string url = "http://" + http.serverAddr(server);
+        let handle = io.open(this.path, "r");
+
+        string sent = http.post(url, handle).text();
+        io.seek(handle, 0);
+        string reread = io.readLine(handle) as string;
+
+        io.close(handle);
+        http.shutdown(server);
+        this.assertEquals("got first\nsecond\n", sent);
+        this.assertEquals("first", reread);
+    }
+
+    @test
+    func fileHandleRedirectsCliStreams(): void {
+        string target = io.tempFile("out");
+        let out = io.open(target, "w");
+
+        cli.withContext({"stdout": out}, func(): void { io.println("captured"); });
+        io.close(out);
+        string written = io.readText(target);
+        io.remove(target);
+
+        this.assertEquals("captured\n", written);
+        this.assertThrows(
+            func(): void { cli.withContext({"stdout": "3" as int}, func(): void { }); },
+            "cli.withContext expects io.FileHandle, got int"
+        );
+    }
+
+    @test
+    func handlesCrossModuleBoundaries(): void {
+        io.FileHandle out = donor.openForWrite(this.path);
+        let journal = donor.Journal(out);
+        journal.record("from another module");
+        io.close(out);
+        let handle = io.open(this.path, "r");
+        string line = donor.firstLine(handle);
+        io.close(handle);
+        let conn = db.open("sqlite", ":memory:");
+        db.exec(conn, "create table t (x int)");
+        db.exec(conn, "insert into t values (1), (2)");
+        int rows = donor.countRows(conn, "t");
+        db.close(conn);
+
+        this.assertEquals("from another module", line);
+        this.assertEquals(2, rows);
+        this.assertThrowsOf(func(): void { donor.firstLine("3" as int); }, "TypeError");
+        this.assertThrows(func(): void { donor.readAny("3" as int, 1); }, "io.read expects io.FileHandle, got int");
+    }
+
+    @test
+    func handlesPassIntoAsyncTasks(): void {
+        let handle = io.open(this.path, "r");
+
+        let first = async.run(func(): string { return io.readLine(handle) as string; });
+        string line = await first;
+        let second = async.run(func(): string { return donor.firstLine(handle); });
+        string next = await second;
+
+        io.close(handle);
+        this.assertEquals("first", line);
+        this.assertEquals("second", next);
+    }
+
+    @test
+    func wrappersHoldTypedHandles(): void {
+        let f = file.open(this.path);
+        let s = streams.open(this.path);
+        let c = db.connect("sqlite", ":memory:");
+
+        this.assertTrue(f.handle instanceof io.FileHandle);
+        this.assertTrue(s.handle instanceof io.FileHandle);
+        this.assertTrue(c.handle instanceof db.ConnectionHandle);
+        this.assertEquals("first", f.readLine());
+        this.assertEquals("first", s.readLine());
+
+        c.close();
+        s.close();
+        f.close();
+    }
+}

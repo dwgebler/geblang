@@ -1,0 +1,114 @@
+/**
+ * @title native types under an import alias
+ * @summary Qualified native types such as datetime.Instant and
+ * errors.StackTrace match when written with an import alias, in every type
+ * position and across modules.
+ */
+import test;
+import datetime;
+import datetime as dt;
+import errors;
+import errors as ex;
+import native_type_alias_donor as donor;
+
+class Holder {
+    dt.Instant at;
+    list<dt.Instant> history = [];
+
+    func Holder(dt.Instant at) {
+        this.at = at;
+    }
+
+    func add(dt.Instant next): dt.Instant {
+        this.history.push(next);
+        return next;
+    }
+}
+
+func newest(dt.Instant ... stamps): ?dt.Instant {
+    if (stamps.length() == 0) {
+        return null;
+    }
+    return stamps[stamps.length() - 1];
+}
+
+func captured(): ex.StackTrace {
+    try {
+        throw ValueError("captured");
+    } catch (Error e) {
+        return e.stackTrace();
+    }
+    return errors.stackTrace(ValueError("unreachable"));
+}
+
+class NativeTypeAliasTest extends test.Test {
+    @test
+    func aliasedNamesAcceptValuesInEveryPosition(): void {
+        dt.Instant now = dt.nowInstant();
+        ?dt.Instant maybe = now;
+        dt.Instant|string either = now;
+        dict<string, dt.Instant> byName = {"now": now};
+        set<dt.Duration> spans = {dt.Duration(5)};
+        let holder = Holder(now);
+        holder.add(now);
+
+        this.assertEquals(now, maybe);
+        this.assertEquals(now, either);
+        this.assertEquals(now, byName["now"]);
+        this.assertEquals(1, spans.length());
+        this.assertEquals(now, holder.history[0]);
+        this.assertEquals(now, newest(now, now));
+        this.assertNull(newest());
+        this.assertTrue(now instanceof dt.Instant);
+        this.assertTrue([now] instanceof list<dt.Instant>);
+        this.assertTrue(byName instanceof dict<string, dt.Instant>);
+        this.assertFalse(now instanceof dt.Duration);
+    }
+
+    @test
+    func stackTraceTypesAreNameable(): void {
+        ex.StackTrace stack = captured();
+        errors.StackTrace same = stack;
+        list<errors.Frame> frames = stack.frames();
+        ?ex.Frame first = stack.first();
+
+        this.assertTrue(stack.length() > 0);
+        this.assertEquals(stack.length(), same.length());
+        this.assertEquals(frames.length(), stack.length());
+        this.assertEquals("captured", first?.function());
+        this.assertTrue(stack instanceof errors.StackTrace);
+        this.assertTrue(frames instanceof list<ex.Frame>);
+        this.assertFalse(stack instanceof ex.Frame);
+    }
+
+    @test
+    func aliasedNamesRejectOtherKinds(): void {
+        any notAStamp = "text";
+        any duration = dt.Duration(1);
+
+        this.assertThrows(() => Holder(notAStamp), "dt.Instant");
+        this.assertThrows(() => Holder(duration), "dt.Instant");
+        this.assertThrows(() => newest(duration), "dt.Instant");
+        this.assertThrows(() => donor.latest([duration]), "Instant");
+    }
+
+    @test
+    func aliasesDeclaredInAnotherModuleMatch(): void {
+        datetime.Instant now = datetime.nowInstant();
+        let stamped = donor.LabeledStamp(now, "a");
+        ex.StackTrace stack = captured();
+
+        this.assertEquals(now, stamped.at);
+        this.assertEquals(stack.length(), stamped.record(stack).length());
+        this.assertEquals(now, donor.latest([now]));
+        this.assertTrue(donor.isStampList([now]));
+        this.assertFalse(donor.isStampList([dt.Duration(1)]));
+        this.assertTrue(stamped instanceof donor.Stamped);
+        list<dt.Instant> fromDonor = donor.stampsOf(now);
+        fromDonor.push(now);
+        this.assertTrue(fromDonor instanceof list<dt.Instant>);
+        this.assertEquals(2, fromDonor.length());
+        any duration = dt.Duration(1);
+        this.assertThrows(() => fromDonor.push(duration), "Instant");
+    }
+}

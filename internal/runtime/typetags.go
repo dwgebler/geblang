@@ -59,6 +59,8 @@ func ValueSatisfiesHierarchyLeaf(value Value, leaf string) bool {
 				return true
 			}
 		}
+	case NativeObject:
+		return TypeNamesMatch(v.Kind, bareTypeName(leaf))
 	case EnumVariant:
 		if v.Enum != nil && (strings.EqualFold(v.Enum.Name, leaf) || EnumImplements(v.Enum, leaf)) {
 			return true

@@ -11,7 +11,7 @@ import async.channel as ch;
 
 let release = ch.Channel<bool>(1);
 let s = http.listen("127.0.0.1:0", func(dict<string, any> r): dict<string, any> {
-    return http.stream(func(int handle): void {
+    return http.stream(func(http.StreamHandle handle): void {
         if (r["path"] == "/stall") {
             http.streamWrite(handle, "first\n");
             http.streamFlush(handle);

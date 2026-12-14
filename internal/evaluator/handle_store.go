@@ -210,3 +210,8 @@ func (e *Evaluator) nativeScopeCaller() scopedNativeCaller {
 	}
 	return scopedNativeCaller{root: root, scope: e}
 }
+
+func handleField(instance *runtime.Instance, kind native.HandleKind) (int64, bool) {
+	obj, ok := instance.Field("handle").(runtime.NativeObject)
+	return obj.ID, ok && obj.Kind == kind.Name
+}

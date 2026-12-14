@@ -1,0 +1,40 @@
+module native_type_alias_donor;
+
+import datetime as when;
+import errors as fault;
+
+export class Stamped {
+    when.Instant at;
+    ?fault.StackTrace trace = null;
+
+    func Stamped(when.Instant at) {
+        this.at = at;
+    }
+
+    func record(fault.StackTrace trace): fault.StackTrace {
+        this.trace = trace;
+        return trace;
+    }
+}
+
+export class LabeledStamp extends Stamped {
+    string label;
+
+    func LabeledStamp(when.Instant at, string label) {
+        parent(at);
+        this.label = label;
+    }
+}
+
+export func latest(list<when.Instant> stamps): when.Instant {
+    return stamps[stamps.length() - 1];
+}
+
+export func isStampList(any value): bool {
+    return value instanceof list<when.Instant>;
+}
+
+export func stampsOf(when.Instant at): list<when.Instant> {
+    list<when.Instant> out = [at];
+    return out;
+}

@@ -612,6 +612,10 @@ bye L
   subclasses to override. `@immutable` makes fields set-once in the
   constructor.
 - `func __clone(): void` adjusts a copy made by `clone.deep` / `deepCopy()`.
+- An override (same name and parameter types) may narrow its parent's return
+  type (subclass, `int` for `?int`, anything for `any`) but not change it; an
+  override returning `any`, no type, `?T` for `T`, or `int` for `decimal` is a
+  compile-time error. Methods with wrapping decorators are exempt.
 
 Manual: [classes-interfaces](https://geblang.com/docs/classes-interfaces.html)
 

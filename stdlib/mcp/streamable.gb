@@ -52,7 +52,7 @@ func serveRequest(func(dict<string, any>, Session, ?func(dict<string, any>): voi
         }
     }
     if (verb == "DELETE") {
-        if (sessionId != null && sessions.get(sessionId) != null) {
+        if (sessionId != null && sessions.get(sessionId, auth) != null) {
             sessions.forget(sessionId);
             return {"status": 204, "body": ""};
         }
@@ -77,7 +77,7 @@ func serveRequest(func(dict<string, any>, Session, ?func(dict<string, any>): voi
         return initialize(handle, sessions, message, session);
     }
     if (sessionId != null) {
-        let state = sessions.get(sessionId);
+        let state = sessions.get(sessionId, auth);
         if (state == null) {
             return rpcError(404, message["id"] ?? null, p.INVALID_REQUEST, "session not found");
         }
@@ -116,7 +116,7 @@ func initialize(func(dict<string, any>, Session, ?func(dict<string, any>): void)
     if (response.contains("error")) {
         return jsonResponse(400, response);
     }
-    string id = sessions.create({"version": session.legacyVersion(), "initialized": false, "logRank": -1});
+    string id = sessions.create({"version": session.legacyVersion(), "initialized": false, "logRank": -1}, session.auth);
     let out = jsonResponse(200, response);
     out["headers"]["Mcp-Session-Id"] = id;
     return out;
@@ -297,44 +297,47 @@ class SessionTable {
         this.state.set("sweptAt", time.monotonic());
     }
 
-    func create(dict<string, any> data): string {
+    func create(dict<string, any> data, any owner): string {
         this._maybeSweep();
         string id = secrets.randomHex(16);
         int seq = this.state.incr("next");
         this.order.set(seq, id);
-        this.records.set(id, {"data": data, "seenAt": time.monotonic(), "seq": seq});
+        this.records.set(id, {"data": data, "seenAt": time.monotonic(), "seq": seq, "owner": owner});
         while (this.records.len() > this.maxSessions && this._evictOldest()) {
         }
         return id;
     }
 
-    /** The session's state, or null when it is unknown or idle past the TTL; reading it counts as use. */
-    func get(string id): ?dict<string, any> {
+    /** The session's state, or null when it is unknown, idle past the TTL or opened by another caller; reading it counts as use. */
+    func get(string id, any caller): ?dict<string, any> {
         let record = this.records.get(id);
         if (record == null) {
             return null;
         }
         let entry = record as dict<string, any>;
+        if (entry["owner"] != caller) {
+            return null;
+        }
         if (time.monotonic() - (entry["seenAt"] as int) > this.ttlMs) {
             this.forget(id);
             return null;
         }
-        this._touch(id, entry["data"] as dict<string, any>, entry["seq"] as int);
+        this._touch(id, entry["data"] as dict<string, any>, entry["seq"] as int, entry["owner"]);
         return entry["data"] as dict<string, any>;
     }
 
     func update(string id, dict<string, any> data): void {
         let record = this.records.get(id);
         if (record != null) {
-            this._touch(id, data, (record as dict<string, any>)["seq"] as int);
+            this._touch(id, data, (record as dict<string, any>)["seq"] as int, (record as dict<string, any>)["owner"]);
         }
     }
 
     # A fresh sequence number moves the session to the back of the eviction order.
-    func _touch(string id, dict<string, any> data, int oldSeq): void {
+    func _touch(string id, dict<string, any> data, int oldSeq, any owner): void {
         int seq = this.state.incr("next");
         this.order.set(seq, id);
-        this.records.set(id, {"data": data, "seenAt": time.monotonic(), "seq": seq});
+        this.records.set(id, {"data": data, "seenAt": time.monotonic(), "seq": seq, "owner": owner});
         this.order.delete(oldSeq);
     }
 

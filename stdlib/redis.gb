@@ -12,7 +12,8 @@ func encodeCommand(list<string> parts): string {
     string out = "*" + (parts.length() as string) + "\r\n";
     for (part in parts) {
         string value = part as string;
-        out = out + "$" + (value.length() as string) + "\r\n" + value + "\r\n";
+        # RESP lengths count bytes; string length counts code points.
+        out = out + "$" + (bytes.fromString(value).length() as string) + "\r\n" + value + "\r\n";
     }
     return out;
 }

@@ -66,8 +66,8 @@ language (the string-cast hook is `__string`, not `toString`).
    is false.
 10. **Import every module you use**, stdlib included (`import io;`). Never
     name a source file after a stdlib module it imports: the local file wins.
-11. **`io.open` returns an int handle.** For an object with methods and `with`
-    auto-close, use `file.open(path, mode)`.
+11. **`io.open` returns an opaque `io.FileHandle`, not an int.** For an object
+    with methods and `with` auto-close, use `file.open(path, mode)`.
 12. **`async.sleep(ms)` returns a Task**; `await async.sleep(ms);` pauses.
     Never mutate a plain list, dict or object from several tasks; use
     `store.Store`, channels, or one owner.
@@ -1252,7 +1252,7 @@ geblang build --entry app.main --out build/app --native     # experimental
 
 | Module | Purpose | Page |
 |---|---|---|
-| `io` | console output, whole-file read/write, directories, copy/move, stat, temp files, int file handles | [io](stdlib/01-io.md) |
+| `io` | console output, whole-file read/write, directories, copy/move, stat, temp files, file handles | [io](stdlib/01-io.md) |
 | `file` | `File` objects (`file.open(path, mode)`) with methods, line iteration and `with` auto-close | [io](stdlib/01-io.md) |
 | `sys` | arguments, environment, exit, platform, signals, `sys.appInfo()`, subprocesses | [sys](stdlib/02-sys.md) |
 | `proc` | streaming subprocess handles | [proc](stdlib/02a-proc.md) |

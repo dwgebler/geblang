@@ -16,6 +16,203 @@
   `methods` option now takes case-insensitive patterns. A class with no
   selected tests is not constructed, so its `setupClass` does not run.
 
+### Changed
+
+- An HTTP handler that returns a resource handle such as an `io.FileHandle`,
+  directly or as the response `body`, now gets a `500` with the reason on
+  stderr; the body used to be the text `<FileHandle>`. Serve files with
+  `web.http.serveFile(path)`.
+- PostgreSQL options dicts default `sslmode` to `prefer` instead of
+  `disable`, matching `postgres://` URLs. Pass `"sslmode": "disable"` to keep
+  plaintext connections.
+- The process-control docs state that `--allow-process-control` guards only
+  `setuid`, `setgid`, `kill` and `signal`, and is not a sandbox: `sys.run`
+  can still run programs such as `kill`.
+- Calling a function in another module with a list or dict whose element
+  types are scalars (such as `list<int>` or `dict<string, string>`) no longer
+  scans the whole collection on every call; a 10,000-element list argument went
+  from about 14 seconds to under 0.2 seconds per million calls.
+- An overriding method must return a type compatible with the method it
+  overrides: the same type, a subclass, the non-null form of a nullable type,
+  or a member of a union, and anything when the parent returns `any` or
+  `void`. Returning a different type, `any` or no declared type under any other
+  typed parent is now a compile-time error reported by `geblang check`, `run`,
+  `test` and `build`.
+  The rule covers static methods, generic parents, parents and interfaces from
+  other modules, and interface default methods.
+- A class implementing an interface method may now return the non-null form of
+  a nullable return type, or any type for an `any` return.
+- Breaking: resource handles are opaque typed values, not `int`. `io.open`
+  returns an `io.FileHandle`; `db.open`, `db.begin` and `db.prepare` return
+  `db.ConnectionHandle`, `db.TransactionHandle` and `db.StatementHandle`;
+  `http.listen` returns `http.ServerHandle` and an `http.stream` handler
+  receives an `http.StreamHandle`; `websocket.connect` and a
+  `websocket.upgrade` handler give a `websocket.WebSocketHandle`; `web.new`
+  returns `web.AppHandle`; `sys.start` returns `sys.ProcessHandle`;
+  `net.listenTcp` returns `net.ListenerHandle`, the `net` connect, accept
+  and UDP functions return `net.SocketHandle`, and `net.serve` puts a
+  `net.NetServerHandle` under `handle`; `watch.start` returns
+  `watch.WatcherHandle`; `trace.start` returns `trace.SpanHandle`;
+  `ext.load` and `ext.connect` return `ext.ExtensionHandle`; `amqp` and
+  `kafka` return `amqp.AmqpConnectionHandle`, `amqp.AmqpChannelHandle`,
+  `kafka.KafkaWriterHandle` and `kafka.KafkaReaderHandle`. The `handle` field
+  of `file.File`, `streams.IOStream`, `proc.Process`, `sockets.Socket`,
+  `sockets.Listener`, the `ssh` and `ffi` classes, and the native `db`,
+  `http`, `process`, `onnx` and `browser` classes holds a handle of the
+  matching type.
+  Migration: replace `int h = io.open(...)` with `io.FileHandle h = ...` or
+  `let h = ...`, and do the same for the other handles, including fields,
+  parameters, return types and `as int` casts. A handle has no numeric value:
+  it cannot be compared with a number, used in arithmetic or cast to `int`.
+- Each handle type names its module (`io.FileHandle`) in annotations,
+  `instanceof` and casts, and `typeof` reports the bare name (`FileHandle`).
+- A native function that takes a handle accepts only its own handle type and
+  throws `TypeError` for anything else, for example
+  `io.read expects io.FileHandle, got int`. `geblang check`, `run`, `test` and
+  `build` report a statically typed mismatch before the program runs:
+  `cannot assign io.FileHandle to int h`.
+- `net.closeListener` accepts only the handle from `net.serve`. Passing a
+  `net.listenTcp` listener was silently ignored and left the listener open;
+  it is now a `TypeError`. Close such a listener with `net.close`.
+- The `json`, `csv`, `yaml` and `xml` readers, `json.write`, HTTP client
+  request bodies and the `cli.withContext` stream options accept an
+  `io.FileHandle`. An object is read as a file when its `handle` field holds
+  one, whatever its class. An HTTP request body given as a file handle or
+  stream wrapper is left open for the caller to close.
+
+### Security
+
+- A number can no longer address an open resource. File, database, server,
+  socket, process, WebSocket, extension and other handles were plain `int`
+  values taken from one small sequential counter, and every function that
+  took a handle accepted any integer. A value from input (a JSON field, a
+  query parameter, a YAML or database value, a cast) passed where a handle
+  was expected could therefore read, write or close a file, connection or
+  process the program had open. Handles are now opaque values that only the
+  runtime can create, and an `int` is rejected everywhere a handle is
+  expected.
+- With `authenticate`, an `mcp` HTTP session answers only requests that
+  authenticate to the same value as the request that opened it. Another caller
+  holding the `Mcp-Session-Id` could use, cancel requests on, or delete the
+  session; it now gets `404`.
+- `db.Connection` options dicts pass each value to the driver as a single
+  value. A PostgreSQL password or database name containing `key=value` text
+  could change the host or port, and a MySQL database name containing `?`
+  could add driver parameters such as `allowAllFiles`. The same holds for a
+  percent-encoded `?` in a `mysql://` URL database name.
+- The file session and file cache stores create their directory with mode
+  `0700` and their files with mode `0600`. They were world-readable, and a
+  session file is named after its session id, so another local user could
+  list the ids and take over sessions. An existing directory is not changed.
+- `net.cidrContains` matches an IPv4-mapped IPv6 address (`::ffff:10.0.0.1`)
+  against its IPv4 form, as `net.IPSet` already did. An allow or deny check
+  built on it could be bypassed by writing an IPv4 address in mapped form.
+- YAML aliases may expand to at most 100,000 values per document. A
+  300-byte document of nested aliases could otherwise make `yaml.parse` or
+  `yaml.reader` exhaust memory and kill the process.
+- With FFI disabled, the `ffi` memory and symbol functions (`alloc`,
+  `readBytes`, `writeBytes`, `cString`, `structGet`, `bytesView` and the
+  rest) throw `PermissionError`. Only `dlopen` was gated, so a script could
+  read and write any process memory, including the launch-flag settings,
+  without `--allow-ffi`. `sizeOf` and `structSize` stay available.
+- `crypt.jwtVerify` pins a public key given as `bytes` to its algorithm
+  family, as it already did for a string. A bytes PEM key (for example from
+  `io.readBytes`) defaulted to HMAC, so a token signed with the public key as
+  the HMAC secret verified, and genuine RS/ES/EdDSA tokens failed. PEM keys
+  for `jwtSign` and the other PEM functions may now also be bytes.
+- `json.reader`, `csv.reader`, `yaml.reader` and `xml.reader` (and their
+  `stream` functions) no longer treat a bare `int` as an open file handle, so
+  a number from input can no longer make them read a file the program has
+  open. Read files with `io.open(path, "r")`, `streams.open(path)` or
+  `file.open(path)`.
+- A dict passed to `ext.call` is sent to the extension as a handle only when
+  the engine created it from an extension result. Before, a dict with a
+  `$ext_handle` key built from data could reference an arbitrary extension
+  object, on the evaluator only. A handle's `$ext_handle` entry is now an
+  opaque value.
+- An HTTP server response with a status outside 100-999 is answered with
+  `500` instead of dropping the connection, so a handler that echoes a client
+  number as its status can no longer be made to cut connections.
+- `smtp.message` and `smtp.send` reject a line break in `replyTo` and in any
+  other address, a custom header name that is not a valid field name, and an
+  attachment `contentType` that is not a valid media type.
+  Either could add headers such as `Bcc` from caller data. Headers are written
+  in a fixed order.
+- The `redis` client sends each argument's length in bytes. It counted
+  characters, so a key or value containing multibyte UTF-8 was misframed, and
+  text after it could run as a separate Redis command.
+- `messaging.stomp` sends `content-length` in bytes and reads a body with a
+  `content-length` in full. A multibyte payload containing a NUL could
+  otherwise smuggle a second frame to another destination, and a large body
+  could arrive truncated. Connection options containing CR, LF or NUL are
+  rejected.
+- An HTTP server response whose `body` is an `int` is sent as text. Before, an
+  integer equal to the handle of a file the program had open (`io.open`)
+  streamed that file to the client. The evaluator did this for any integer,
+  so a handler returning a client-supplied number could disclose a file; the
+  VM did it only when the value was the handle itself.
+- An HTTP client request body that is an `int` is rejected with
+  `body must be string, bytes, or IOStream (got int)` instead of being read as
+  an open file handle and uploaded. Use `withBodyFile(path)`,
+  `io.open(path, "r")`, `streams.open(path)` or `file.open(path)` to send a
+  file.
+
+### Fixed
+
+- Handle types work inside other types: `list<io.FileHandle>`,
+  `dict<string, db.ConnectionHandle>`, `set<...>`, unions such as
+  `io.FileHandle|string`, variadic `io.FileHandle ...handles`, fields and type
+  arguments accept handles of their kind, and `instanceof list<io.FileHandle>`
+  matches. These were rejected, and unions behaved differently on the VM and
+  the evaluator.
+- Editor completion, hover and `geblang check` now show the types these functions
+  really return: the `uuid` functions return UUID strings, and `uuid.v3` and
+  `uuid.v5` take the namespace as a UUID string (check rejected one before);
+  `collections.take` returns a generator, `collections.partition` returns
+  `[matching, rest]`; `re.find`, `re.match` and their `Pattern` methods,
+  `io.readLine`, `io.stdinReadLine`, `crypt.jwtVerify`, `reflect.class`,
+  `reflect.interface` and `reflect.location` can return null;
+  `errors.stackTrace` returns an `errors.StackTrace`; `io.buffer`, `io.memory`
+  and the standard streams return `IOBuffer` / `IOStream`; `IOStream.lines()`
+  and `Socket.lines()` return generators; `SSHClient.upload` and `download`
+  return the bytes transferred; and `Channel.recv`, `Channel.tryRecv` and
+  `Option.orNull` are nullable.
+- `errors.StackTrace` and `errors.Frame` can be written as types, for example
+  `errors.StackTrace trace = e.stackTrace();`.
+- On the VM, a native type written with an import alias of its module
+  (`import datetime as dt; dt.Instant now = dt.nowInstant();`) is accepted in
+  declarations, parameters, fields, typed collections and `instanceof`. The VM
+  rejected it with "cannot assign datetime.Instant to dt.Instant" while the
+  evaluator accepted it.
+- On the evaluator, `reflect.class`, `reflect.interface`, `reflect.function`,
+  `reflect.module` and `reflect.classes` work through an import alias
+  (`import reflect as r; r.class("User")`) and as function values
+  (`let find = reflect.class;`). They failed with "requires evaluator context"
+  or "unknown function", while the VM ran them.
+- `geblang check` reports a handle passed to a parameter of another type in
+  your own functions, methods and constructors, directly or through a `let`
+  (`takesInt(io.open(path, "r"))`), and a function from another module whose
+  declared handle return is assigned to another type
+  (`int n = helper.openFile(path)`). Both failed only when the program ran.
+- An error in an `http.stream` handler is logged to stderr as
+  `http.serve: stream handler error: ...`. It was discarded, so a failing
+  stream ended with an empty body and no log line.
+- A PostgreSQL options-dict password or database name containing a quote,
+  backslash or space now authenticates; it was split into separate settings.
+- `messaging.sqs` `receive()` returns the message body as it was published.
+  It returned the XML-escaped text, so a body containing `&`, `<`, `>` or
+  quotes, including any JSON payload, arrived corrupted.
+- `yaml.reader` accepts an anchor used by more than one alias, and its last
+  event after a failure is the `error` event. Before, a reused anchor was
+  reported as a cycle and the reader stopped after the first event without
+  delivering the error.
+- On the evaluator, `ffi` libraries and permissions now carry into async
+  tasks and callbacks: a library opened outside a task can be called inside
+  it, and `ffi.dlopen` inside a task honours `--allow-ffi`.
+- Errors for interface implementations and duplicate overloads are reported in
+  source order. Their order, and so the first error `geblang run` shows, could
+  change from run to run and differ between the VM and the evaluator.
+
 ## 1.51.0
 
 ### Changed

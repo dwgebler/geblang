@@ -77,7 +77,7 @@ class RedisTlsTest extends test.Test {
             let conn = net.accept(listener);
             try { net.write(conn, "+PONG\r\n"); } catch { }
             try { net.close(conn); } catch { }
-            net.closeListener(listener);
+            net.close(listener);
         });
         string caught = "";
         try {

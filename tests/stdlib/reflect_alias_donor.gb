@@ -1,0 +1,24 @@
+module reflect_alias_donor;
+
+import reflect as rr;
+
+export class DonorThing {}
+
+interface Hidden {}
+
+export func findClass(string name): any {
+    return rr.class(name);
+}
+
+export func findThroughValue(string name): any {
+    let finder = rr.class;
+    return finder(name);
+}
+
+export func hiddenInterface(): any {
+    return rr.interface("Hidden");
+}
+
+export func classCount(): int {
+    return rr.classes().length();
+}

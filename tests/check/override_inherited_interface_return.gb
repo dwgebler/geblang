@@ -1,0 +1,11 @@
+interface Counter {
+    func count(): int;
+}
+
+class Base implements Counter {
+    func count(): int { return 1; }
+}
+
+class Child extends Base {
+    func count(): string { return "x"; }
+}

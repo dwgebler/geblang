@@ -34,10 +34,16 @@ func (a *Analyzer) nativeClassResult(call *ast.CallExpression, selector *ast.Sel
 		return typeInfo{}
 	}
 	fn, ok := doc.Functions[selector.Name.Value]
-	if !ok || len(fn.Alternates) > 0 && !onlyPrimaryCall(fn, call) {
+	if !ok {
 		return typeInfo{}
 	}
 	class := strings.TrimPrefix(strings.TrimSpace(fn.Result), module+".")
+	if _, isHandle := native.HandleKindNamed(class); isHandle && doc.Classes[class] != "" {
+		return typeInfo{name: ident.Value + "." + class, known: true}
+	}
+	if len(fn.Alternates) > 0 && !onlyPrimaryCall(fn, call) {
+		return typeInfo{}
+	}
 	if _, exact := native.ExactClassMethods(module, class); !exact {
 		return typeInfo{}
 	}

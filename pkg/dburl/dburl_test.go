@@ -48,6 +48,7 @@ var cases = []struct {
 	{name: "mysql decodes credentials", raw: "mysql://app%40corp:p%40ss%3Aw%2Frd@localhost/shop", driver: MySQL, dsn: "app@corp:p@ss:w/rd@tcp(localhost)/shop?parseTime=true"},
 	{name: "mysql no credentials", raw: "mysql://localhost:3307/shop", driver: MySQL, dsn: "tcp(localhost:3307)/shop?parseTime=true"},
 	{name: "mysql user only", raw: "mysql://root@localhost/shop", driver: MySQL, dsn: "root@tcp(localhost)/shop?parseTime=true"},
+	{name: "mysql database name stays one value", raw: "mysql://root@localhost/shop%3FallowAllFiles=true", driver: MySQL, dsn: "root@tcp(localhost)/shop%3FallowAllFiles=true?parseTime=true"},
 	{
 		name: "mysql params", raw: "mysql://app:secret@localhost/shop?charset=utf8mb4&maxOpenConns=5&loc=Europe%2FLondon",
 		driver: MySQL, dsn: "app:secret@tcp(localhost)/shop?charset=utf8mb4&loc=Europe%2FLondon&parseTime=true",
@@ -194,6 +195,8 @@ func TestScrubErrorMasksEveryPasswordSpelling(t *testing.T) {
 		{"postgres://db/shop?password=s3cret&sslmode=bogus", "cannot parse `postgres://db/shop?password=s3cret&sslmode=bogus`: sslmode is invalid"},
 		{"host=db user=app password='s3 cret' dbname=shop", "cannot parse `host=db password='s3 cret'`"},
 		{"host=db user=app password=s3cret dbname=shop", "password=s3cret rejected"},
+		{`host='db' password='it\'s3 a\\b' dbname='shop'`, `auth failed for password it's3 a\b`},
+		{`host='db' password='\'s3edge\'' dbname='shop'`, `auth failed for password 's3edge'`},
 		{"app:s3cret@tcp(db:3306)/shop?parseTime=true", "dial app:s3cret@tcp(db:3306)"},
 		{"app:s3@cret@tcp(db:3306)/shop", "access denied for s3@cret"},
 	} {

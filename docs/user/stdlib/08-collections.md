@@ -536,7 +536,7 @@ interchangeable.
 
 `take`, `lazyMap`, and `lazyFilter` exist only in module form:
 `collections.take(xs, n)`, `collections.lazyMap(xs, fn)`, and
-`collections.lazyFilter(xs, fn)`, the last two producing a generator.
+`collections.lazyFilter(xs, fn)`, and all three produce a generator.
 
 ```gb
 import io;

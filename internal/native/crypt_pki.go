@@ -934,15 +934,15 @@ func jwtKeyBytes(key runtime.Value, label string) ([]byte, error) {
 	}
 }
 
-// jwtKeyPEM extracts a PEM-encoded key string. PEM is text by
-// convention so we require runtime.String here; bytes values are
-// converted with `bytes.toString` at the call site if needed.
+// jwtKeyPEM extracts a PEM-encoded key from a string or bytes key.
 func jwtKeyPEM(key runtime.Value, label string) (string, error) {
-	s, ok := key.(runtime.String)
-	if !ok {
-		return "", fmt.Errorf("%s key must be a PEM string", label)
+	switch k := key.(type) {
+	case runtime.String:
+		return k.Value, nil
+	case runtime.Bytes:
+		return string(k.Value), nil
 	}
-	return s.Value, nil
+	return "", fmt.Errorf("%s key must be a PEM string or bytes", label)
 }
 
 // jwtSignWithAlg dispatches the payload + key onto the alg-specific
@@ -1048,11 +1048,12 @@ func jwtSignWithAlg(payloadVal runtime.Value, key runtime.Value, alg string, all
 // HMAC tokens (closes the HS-with-public-PEM alg-confusion forgery),
 // raw secrets verify only the HMAC family.
 func jwtDefaultAllowedAlgs(key runtime.Value) []string {
-	s, ok := key.(runtime.String)
-	if !ok || !strings.Contains(s.Value, "-----BEGIN") {
+	// A PEM in either form must never default to HMAC, or its public half becomes a forging secret.
+	text, err := jwtKeyPEM(key, "jwt")
+	if err != nil || !strings.Contains(text, "-----BEGIN") {
 		return []string{"HS256", "HS384", "HS512"}
 	}
-	pub, err := parsePublicKeyPEM(s.Value, "jwt")
+	pub, err := parsePublicKeyPEM(text, "jwt")
 	if err != nil {
 		// Unparseable PEM: keep the loud per-family parse errors but
 		// never fall back to HMAC.

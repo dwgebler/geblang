@@ -10,8 +10,19 @@ import test;
 import ffi;
 import bytes;
 import io;
+import async;
 
 class FFILibCTest extends test.Test {
+    func ffiAllowed(): bool {
+        try {
+            ffi.free(ffi.alloc(1));
+            return true;
+        } catch (PermissionError e) {
+            this.skip("FFI not permitted; run with --allow-ffi");
+            return false;
+        }
+    }
+
     func tryOpen(): ?ffi.Library {
         try {
             return ffi.dlopen("libc.so.6");
@@ -27,7 +38,9 @@ class FFILibCTest extends test.Test {
     @test
     func getpidReturnsPositiveInt(): void {
         let lib = this.tryOpen();
-        if (lib == null) { return; }
+        if (lib == null) {
+            return;
+        }
         let getpid = lib.symbol("getpid", [], ffi.INT32);
         let pid = getpid() as int;
         this.assertTrue(pid > 0);
@@ -37,7 +50,9 @@ class FFILibCTest extends test.Test {
     @test
     func strlenAcceptsCString(): void {
         let lib = this.tryOpen();
-        if (lib == null) { return; }
+        if (lib == null) {
+            return;
+        }
         let strlen = lib.symbol("strlen", [ffi.CSTRING], ffi.UINT64);
         this.assertEquals(0 as int, strlen("") as int);
         this.assertEquals(5 as int, strlen("hello") as int);
@@ -48,7 +63,9 @@ class FFILibCTest extends test.Test {
     @test
     func strerrorReturnsCString(): void {
         let lib = this.tryOpen();
-        if (lib == null) { return; }
+        if (lib == null) {
+            return;
+        }
         let strerror = lib.symbol("strerror", [ffi.INT32], ffi.CSTRING);
         /* EINVAL == 22 on Linux / macOS. */
         let msg = strerror(22) as string;
@@ -60,7 +77,9 @@ class FFILibCTest extends test.Test {
     @test
     func mallocFreeRoundTrip(): void {
         let lib = this.tryOpen();
-        if (lib == null) { return; }
+        if (lib == null) {
+            return;
+        }
         let malloc = lib.symbol("malloc", [ffi.UINT64], ffi.PTR);
         let memfree = lib.symbol("free", [ffi.PTR], ffi.VOID);
         let ptr = malloc(64) as int;
@@ -71,6 +90,9 @@ class FFILibCTest extends test.Test {
 
     @test
     func writeAndReadBytesRoundTrip(): void {
+        if (!this.ffiAllowed()) {
+            return;
+        }
         let ptr = ffi.alloc(8);
         this.assertTrue(ptr != 0);
         let payload = bytes.fromHex("0102030405060708");
@@ -85,6 +107,9 @@ class FFILibCTest extends test.Test {
 
     @test
     func cStringRoundTrip(): void {
+        if (!this.ffiAllowed()) {
+            return;
+        }
         let ptr = ffi.cString("hello geblang");
         this.assertTrue(ptr != 0);
         this.assertEquals("hello geblang", ffi.readCString(ptr));
@@ -93,6 +118,9 @@ class FFILibCTest extends test.Test {
 
     @test
     func cStringEmpty(): void {
+        if (!this.ffiAllowed()) {
+            return;
+        }
         let ptr = ffi.cString("");
         this.assertEquals("", ffi.readCString(ptr));
         ffi.free(ptr);
@@ -101,7 +129,9 @@ class FFILibCTest extends test.Test {
     @test
     func memcmpWithBytesArgs(): void {
         let lib = this.tryOpen();
-        if (lib == null) { return; }
+        if (lib == null) {
+            return;
+        }
         let memcmp = lib.symbol("memcmp", [ffi.BYTES, ffi.BYTES, ffi.UINT64], ffi.INT32);
         let a = bytes.fromHex("01020304");
         let b = bytes.fromHex("01020304");
@@ -114,7 +144,9 @@ class FFILibCTest extends test.Test {
     @test
     func errnoSetByFailingOpen(): void {
         let lib = this.tryOpen();
-        if (lib == null) { return; }
+        if (lib == null) {
+            return;
+        }
         let open = lib.symbol("open", [ffi.CSTRING, ffi.INT32], ffi.INT32);
         let fd = open("/definitely-not-a-real-path-zxqwy", 0) as int;
         this.assertEquals(-1 as int, fd);
@@ -126,7 +158,9 @@ class FFILibCTest extends test.Test {
     @test
     func errnoStableAcrossRepeatedCalls(): void {
         let lib = this.tryOpen();
-        if (lib == null) { return; }
+        if (lib == null) {
+            return;
+        }
         let open = lib.symbol("open", [ffi.CSTRING, ffi.INT32], ffi.INT32);
         /* Capture errno after each failing open; must be non-zero every iteration. */
         for (i in 0..49) {
@@ -136,5 +170,25 @@ class FFILibCTest extends test.Test {
             this.assertTrue(e != 0);
         }
         lib.close();
+    }
+
+    @test
+    func librariesWorkInsideAsyncTasks(): void {
+        let lib = this.tryOpen();
+        if (lib == null) {
+            return;
+        }
+        let strlen = lib.symbol("strlen", [ffi.CSTRING], ffi.UINT64);
+
+        int length = await async.run(func(): int { return strlen("inside") as int; });
+        string reopened = await async.run(func(): string {
+            let other = ffi.dlopen("libc.so.6");
+            other.close();
+            return "reopened";
+        });
+
+        lib.close();
+        this.assertEquals(6, length);
+        this.assertEquals("reopened", reopened);
     }
 }

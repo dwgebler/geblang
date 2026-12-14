@@ -618,7 +618,15 @@ func withTestPatches(modules map[string]map[string]builtinFunc) map[string]map[s
 				if patch := native.LookupPatch(key); patch != nil {
 					return patch(args)
 				}
-				return inner(call, args)
+				result, err := inner(call, args)
+				var handleErr native.HandleTypeError
+				if err != nil && errors.As(err, &handleErr) {
+					if handleErr.Callee == "" {
+						handleErr.Callee = key
+					}
+					return result, handleErr
+				}
+				return result, err
 			}
 		}
 	}

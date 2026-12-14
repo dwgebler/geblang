@@ -67,7 +67,7 @@ func serveOnce(bytes reply): string {
         try { let _ = net.read(conn, 65536); } catch { }
         net.write(conn, reply);
         net.close(conn);
-        net.closeListener(listener);
+        net.close(listener);
     });
     return addr;
 }

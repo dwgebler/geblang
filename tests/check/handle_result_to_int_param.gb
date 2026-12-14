@@ -1,0 +1,8 @@
+# A native handle result passed straight to a user function's int parameter is reported statically.
+import io;
+
+func takesInt(int n): int {
+    return n;
+}
+
+takesInt(io.open("/tmp/geblang-check.txt", "r"));

@@ -934,6 +934,7 @@ func (e *Evaluator) childForCallback() *Evaluator {
 	child.messaging = e.messaging
 	child.rowMapCache = e.rowMapCache
 	child.handleStore = e.handleStore
+	child.ffi = e.ffi
 	child.maxCallDepth = e.maxCallDepth
 	child.imports = maps.Clone(e.imports)
 	child.importNames = maps.Clone(e.importNames)
@@ -3978,10 +3979,23 @@ func (e *Evaluator) evalCallWithExpectedType(call *ast.CallExpression, env *runt
 		}
 		return e.applyCallableValue(callee, call, env, expected)
 	}
-	if strings.EqualFold(module, "reflect") && (name == "function" || name == "class" || name == "interface" || name == "module") {
+	// An env-local Module binding is authoritative; do not consult the global
+	// last-write-wins importNames alias map when one is present in scope.
+	canonical, hasImportName := e.importNames[module]
+	if envValue, ok := env.Get(module); ok {
+		if mod, ok := envValue.(*runtime.Module); ok {
+			canonical = mod.Canonical
+			hasImportName = true
+		}
+	}
+	isReflect := strings.EqualFold(module, "reflect")
+	if hasImportName {
+		isReflect = strings.EqualFold(canonical, "reflect")
+	}
+	if isReflect && (name == "function" || name == "class" || name == "interface" || name == "module") {
 		return e.evalReflectLookupCall(call, env, name)
 	}
-	if strings.EqualFold(module, "reflect") && name == "classes" {
+	if isReflect && name == "classes" {
 		return e.evalReflectClassesCall(call, env)
 	}
 	// reflect is fully ambient on the VM (compiler special form); an
@@ -4006,15 +4020,6 @@ func (e *Evaluator) evalCallWithExpectedType(call *ast.CallExpression, env *runt
 		return nil, fmt.Errorf("module %q has not been imported", module)
 	}
 
-	// An env-local Module binding is authoritative; do not consult the global
-	// last-write-wins importNames alias map when one is present in scope.
-	canonical, hasImportName := e.importNames[module]
-	if envValue, ok := env.Get(module); ok {
-		if mod, ok := envValue.(*runtime.Module); ok {
-			canonical = mod.Canonical
-			hasImportName = true
-		}
-	}
 	functions, ok := map[string]builtinFunc(nil), false
 	e.ensureBuiltinFunctions()
 	if hasImportName {
@@ -4599,14 +4604,6 @@ func runtimeInt64(value runtime.Value, name string) (int64, error) {
 		return 0, fmt.Errorf("%s must be int", name)
 	}
 	return intValue, nil
-}
-
-func handleID(value runtime.Value, label string) (int64, error) {
-	handle, ok := native.AsInt64(value)
-	if !ok {
-		return 0, fmt.Errorf("%s handle must be int", label)
-	}
-	return handle, nil
 }
 
 func toInt64(v runtime.Value) (int64, bool) {

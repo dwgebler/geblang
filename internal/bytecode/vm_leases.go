@@ -49,11 +49,29 @@ func leaseArgNeedsBridge(value runtime.VMValue) bool {
 		return false
 	}
 	switch value.Boxed.(type) {
-	case runtime.BytecodeFunction, runtime.BytecodeClosure, runtime.OverloadedFunction, *runtime.List, runtime.Dict:
+	case runtime.BytecodeFunction, runtime.BytecodeClosure, runtime.OverloadedFunction:
 		return true
+	case *runtime.List, runtime.Dict:
+		return !scalarCollection(value.Boxed)
 	}
 	return false
 }
+
+// scalarCollection reports a collection whose enforced element types cannot hold a callable needing a bridge.
+func scalarCollection(value runtime.Value) bool {
+	declared := runtime.CollectionDeclaredType(value)
+	if declared == nil || len(declared.Arguments) == 0 {
+		return false
+	}
+	for _, arg := range declared.Arguments {
+		if arg == nil || arg.Operator != "" || arg.Signature || arg.ListAlias || len(arg.Arguments) > 0 || !scalarTypeNames[strings.ToLower(arg.Name)] {
+			return false
+		}
+	}
+	return true
+}
+
+var scalarTypeNames = map[string]bool{"int": true, "float": true, "decimal": true, "string": true, "bool": true, "bytes": true}
 
 // leasedModuleCall runs a plain imported function on the worker this VM leases for its module, with the arguments taken from the stack; handled is false when the pooled path must run.
 func (vm *VM) leasedModuleCall(instruction Instruction, ip int, function *runtime.BytecodeFunction, base, argc int, literals []bool) (int, error, bool) {

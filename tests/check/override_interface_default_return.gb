@@ -1,0 +1,7 @@
+interface Counter {
+    func count(): int { return 1; }
+}
+
+class Broken implements Counter {
+    func count(): string { return "x"; }
+}

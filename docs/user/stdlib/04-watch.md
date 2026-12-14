@@ -21,7 +21,7 @@ watch.stop(handle);
 Functions:
 
 - `watch.start(path, callback)`: register a watcher on a file or
-  directory; returns a handle. The callback receives an event
+  directory; returns a `watch.WatcherHandle`. The callback receives an event
   dict for each filesystem event.
 - `watch.start(path, callback, {recursive: true})`: walk
   subdirectories at start time and register each one (new

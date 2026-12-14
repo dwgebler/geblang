@@ -256,7 +256,7 @@ func (e *Evaluator) httpListen(call *ast.CallExpression, args []runtime.Value) (
 		handle.done <- err
 		close(handle.done)
 	}()
-	return runtime.NewInt64(id), nil
+	return native.HTTPServerHandle.Value(id), nil
 }
 
 // serverPoolFromArgs pulls the maxConcurrent/queueSize/onOverload
@@ -320,9 +320,9 @@ func (e *Evaluator) netServerStats(call *ast.CallExpression, args []runtime.Valu
 	if len(args) != 1 {
 		return nil, fmt.Errorf("%s expects a server handle", call.Callee.String())
 	}
-	id, ok := native.AsInt64(args[0])
-	if !ok {
-		return nil, fmt.Errorf("%s server handle must be int", call.Callee.String())
+	id, err := native.NetServerHandle.ID(args[0])
+	if err != nil {
+		return nil, err
 	}
 	e.netServerMu.Lock()
 	server, ok := e.netServers[id]
@@ -372,7 +372,7 @@ func (e *Evaluator) httpClose(call *ast.CallExpression, args []runtime.Value) (r
 	if len(args) != 1 {
 		return nil, fmt.Errorf("%s expects a server handle", call.Callee.String())
 	}
-	id, err := rawInt64(args[0], "http server handle")
+	id, err := native.HTTPServerHandle.ID(args[0])
 	if err != nil {
 		return nil, err
 	}
@@ -387,7 +387,7 @@ func (e *Evaluator) httpShutdown(call *ast.CallExpression, args []runtime.Value)
 	if len(args) != 1 && len(args) != 2 {
 		return nil, fmt.Errorf("%s expects server handle and optional timeoutMs", call.Callee.String())
 	}
-	id, err := rawInt64(args[0], "http server handle")
+	id, err := native.HTTPServerHandle.ID(args[0])
 	if err != nil {
 		return nil, err
 	}
@@ -427,7 +427,7 @@ func (e *Evaluator) httpWait(call *ast.CallExpression, args []runtime.Value) (ru
 	if len(args) != 1 {
 		return nil, fmt.Errorf("%s expects a server handle", call.Callee.String())
 	}
-	id, err := rawInt64(args[0], "http server handle")
+	id, err := native.HTTPServerHandle.ID(args[0])
 	if err != nil {
 		return nil, err
 	}
@@ -444,7 +444,7 @@ func (e *Evaluator) httpWait(call *ast.CallExpression, args []runtime.Value) (ru
 }
 
 func (e *Evaluator) httpServerHandle(value runtime.Value) (*httpServerHandle, error) {
-	id, err := rawInt64(value, "http server handle")
+	id, err := native.HTTPServerHandle.ID(value)
 	if err != nil {
 		return nil, err
 	}
@@ -1318,7 +1318,7 @@ func (e *Evaluator) writeHTTPResponse(w http.ResponseWriter, r *http.Request, re
 		w = pw
 	}
 	if outer, desc, ok := serveFileDescriptor(response); ok {
-		writeHTTPServeFile(w, r, outer, desc)
+		writeHTTPServeFile(w, r, outer, desc, e.stderr)
 		return
 	}
 	e.writeHTTPResponseValue(w, response)
@@ -1392,7 +1392,7 @@ func serveFileDescriptor(response runtime.Value) (runtime.Dict, runtime.Dict, bo
 }
 
 // Serves the marker file via http.ServeContent (HEAD/Range/conditional/Content-Length); any open or stat failure is a 404 that never leaks the path.
-func writeHTTPServeFile(w http.ResponseWriter, r *http.Request, outer runtime.Dict, desc runtime.Dict) {
+func writeHTTPServeFile(w http.ResponseWriter, r *http.Request, outer runtime.Dict, desc runtime.Dict, stderr io.Writer) {
 	path, _ := dictStringField(desc, "path")
 	if path == "" {
 		http.Error(w, "Not Found", http.StatusNotFound)
@@ -1428,7 +1428,7 @@ func writeHTTPServeFile(w http.ResponseWriter, r *http.Request, outer runtime.Di
 	}
 	if status, ok := dictField(outer, "status"); ok {
 		if code, ok := toInt64(status); ok && code != 0 && int(code) != http.StatusOK {
-			w = &statusOverrideWriter{ResponseWriter: w, override: int(code)}
+			w = &statusOverrideWriter{ResponseWriter: w, override: checkedStatus(stderr, int(code))}
 		}
 	}
 	http.ServeContent(w, r, name, info.ModTime(), file)
@@ -1535,7 +1535,7 @@ func (e *Evaluator) writeHTTPStreamResponse(w http.ResponseWriter, response runt
 		}
 	}
 	flusher, _ := w.(http.Flusher)
-	w.WriteHeader(status)
+	w.WriteHeader(checkedStatus(e.stderr, status))
 	if flusher != nil {
 		flusher.Flush()
 	}
@@ -1547,7 +1547,10 @@ func (e *Evaluator) writeHTTPStreamResponse(w http.ResponseWriter, response runt
 	handleValue := callbackEval.registerHTTPStream(callbackEval.scope, w, flusher)
 	handleID, _ := httpStreamHandleID(handleValue)
 	defer callbackEval.closeHTTPStreamID(handleID)
-	_, _ = callbackEval.applyFunction(callbackHandler, []runtime.Value{handleValue})
+	if _, err := callbackEval.applyFunction(callbackHandler, []runtime.Value{handleValue}); err != nil {
+		headline, _ := serveErrorParts(err)
+		fmt.Fprintf(e.stderr, "http.serve: stream handler error: %s\n", headline)
+	}
 }
 
 func writeHTTPResponse(w http.ResponseWriter, response runtime.Value) {
@@ -1590,15 +1593,43 @@ func (e *Evaluator) writeHTTPResponseValue(w http.ResponseWriter, response runti
 		if value, ok := dict.GetEntry(native.DictKey(runtime.String{Value: "body"})); ok {
 			body = value.Value
 		}
+	} else if obj, ok := response.(runtime.NativeObject); ok && isResourceHandle(obj) {
+		body = obj
 	} else if _, ok := response.(runtime.Null); !ok {
 		body = runtime.String{Value: response.Inspect()}
+	}
+	if obj, ok := body.(runtime.NativeObject); ok && isResourceHandle(obj) {
+		kind, _ := native.HandleKindNamed(obj.Kind)
+		fmt.Fprintf(e.stderr, "http.serve: handler error: response body cannot be %s; use web.http.serveFile(path) or the file's bytes\n", kind)
+		w.Header().Del("Content-Length")
+		w.WriteHeader(http.StatusInternalServerError)
+		return
 	}
 	// A known-length body gets an explicit Content-Length so the response is not chunked and the connection can be kept alive (the cached-page and static-asset hot paths).
 	if n := httpBodyByteLen(body); n >= 0 && w.Header().Get("Content-Length") == "" {
 		w.Header().Set("Content-Length", strconv.Itoa(n))
 	}
+	if checked := checkedStatus(e.stderr, status); checked != status {
+		w.Header().Del("Content-Length")
+		w.WriteHeader(checked)
+		return
+	}
 	w.WriteHeader(status)
 	_ = e.writeHTTPBody(w, body)
+}
+
+func isResourceHandle(obj runtime.NativeObject) bool {
+	_, ok := native.HandleKindNamed(obj.Kind)
+	return ok
+}
+
+// checkedStatus maps a status net/http would panic on to 500, so the client gets a response instead of a dropped connection.
+func checkedStatus(stderr io.Writer, status int) int {
+	if status >= 100 && status <= 999 {
+		return status
+	}
+	fmt.Fprintf(stderr, "http.serve: handler error: invalid response status %d\n", status)
+	return http.StatusInternalServerError
 }
 
 // httpBodyByteLen returns the byte length of a fully-buffered body, or -1 when the length is not known up front (e.g. a streamed file handle).
@@ -1619,14 +1650,6 @@ func (e *Evaluator) writeHTTPBody(w http.ResponseWriter, body runtime.Value) err
 		return err
 	case runtime.Bytes:
 		_, err := w.Write(body.Value)
-		return err
-	case runtime.Int:
-		file, err := e.fileHandle(body)
-		if err != nil {
-			_, _ = io.WriteString(w, body.Inspect())
-			return err
-		}
-		_, err = io.Copy(w, file)
 		return err
 	case runtime.NativeObject:
 		if body.Kind == "IOBuffer" {

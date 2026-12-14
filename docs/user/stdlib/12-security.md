@@ -253,7 +253,7 @@ let claims = crypt.jwtVerify(token, pub);
 
 When `opts.allowedAlgs` is not given, the verify policy is pinned to
 the key type: a raw secret verifies only the HS family, an RSA public
-key only RS256/384/512, an EC public key only ES256/384/512, and an
+key (a PEM given as a string or as bytes) only RS256/384/512, an EC public key only ES256/384/512, and an
 Ed25519 key only EdDSA (`none` is always excluded). A token whose
 header names an algorithm outside the key's family fails verification,
 which closes the classic forgery where an HS token is minted using a

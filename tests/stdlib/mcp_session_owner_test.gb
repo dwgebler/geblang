@@ -1,0 +1,120 @@
+/**
+ * @title mcp sessions belong to the caller that opened them
+ * @summary With `authenticate`, a legacy session answers only requests that
+ * authenticate as the identity that initialized it; anyone else gets 404.
+ */
+import test;
+import http;
+import json;
+import mcp;
+
+class Caller {
+    string id;
+
+    func Caller(string id) {
+        this.id = id;
+    }
+}
+
+func post(string url, dict<string, any> message, dict<string, string> hdrs): http.Response {
+    return http.requestWithOptions({
+        "method": "POST",
+        "url": url,
+        "headers": hdrs,
+        "body": json.stringify(message),
+    });
+}
+
+func initialize(): dict<string, any> {
+    return {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "initialize",
+        "params": {
+            "protocolVersion": "2025-11-25",
+            "capabilities": {},
+            "clientInfo": {"name": "c", "version": "1"},
+        },
+    };
+}
+
+func setLevel(int id): dict<string, any> {
+    return {"jsonrpc": "2.0", "id": id, "method": "logging/setLevel", "params": {"level": "info"}};
+}
+
+class McpSessionOwnerTest extends test.Test {
+    func headers(string token, string sid = ""): dict<string, string> {
+        dict<string, string> out = {
+            "Content-Type": "application/json",
+            "Accept": "application/json, text/event-stream",
+            "Authorization": "Bearer ${token}",
+        };
+        if (!sid.isEmpty()) {
+            out["Mcp-Session-Id"] = sid;
+            out["MCP-Protocol-Version"] = "2025-11-25";
+        }
+        return out;
+    }
+
+    func serve(func(string, dict<string, any>): any authenticate): any {
+        return http.listen(
+            "127.0.0.1:0",
+            mcp.server({"name": "owned"}).httpHandler({"authenticate": authenticate})
+        );
+    }
+
+    @test
+    func anotherCallerCannotUseCancelOrDeleteTheSession(): void {
+        let srv = this.serve(func(string token, dict<string, any> request): any {
+            return token == "a" ? "alice" : (token == "b" ? "bob" : null);
+        });
+        string url = "http://${http.serverAddr(srv)}/mcp";
+        string sid = post(url, initialize(), this.headers("a")).header("Mcp-Session-Id") ?? "";
+
+        let used = post(url, setLevel(2), this.headers("b", sid));
+        let cancelled = post(
+            url,
+            {"jsonrpc": "2.0", "method": "notifications/cancelled", "params": {"requestId": 7}},
+            this.headers("b", sid)
+        );
+        let deleted = http.requestWithOptions({
+            "method": "DELETE",
+            "url": url,
+            "headers": this.headers("b", sid),
+        });
+        let own = post(url, setLevel(3), this.headers("a", sid));
+        let ownDelete = http.requestWithOptions({
+            "method": "DELETE",
+            "url": url,
+            "headers": this.headers("a", sid),
+        });
+        http.close(srv);
+
+        this.assertEquals(32, sid.length());
+        this.assertEquals(404, used.status());
+        this.assertEquals(
+            "session not found",
+            (used.json() as dict<string, any>)["error"]["message"]
+        );
+        this.assertEquals(404, cancelled.status());
+        this.assertEquals(404, deleted.status());
+        this.assertEquals(200, own.status());
+        this.assertEquals(204, ownDelete.status());
+    }
+
+    @test
+    func instanceIdentitiesCompareByValue(): void {
+        let srv = this.serve(func(string token, dict<string, any> request): any {
+            return token.isEmpty() ? null : Caller(token);
+        });
+        string url = "http://${http.serverAddr(srv)}/mcp";
+        string sid = post(url, initialize(), this.headers("ada")).header("Mcp-Session-Id") ?? "";
+
+        let own = post(url, setLevel(2), this.headers("ada", sid));
+        let other = post(url, setLevel(3), this.headers("bob", sid));
+        http.close(srv);
+
+        this.assertEquals(200, own.status());
+        this.assertEquals(404, other.status());
+    }
+}

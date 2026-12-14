@@ -1,0 +1,32 @@
+module opaque_handles_donor;
+
+import io;
+import db;
+
+export class Journal {
+    io.FileHandle out;
+
+    func Journal(io.FileHandle out) {
+        this.out = out;
+    }
+
+    func record(string line): int {
+        return io.writeln(this.out, line);
+    }
+}
+
+export func openForWrite(string path): io.FileHandle {
+    return io.open(path, "w");
+}
+
+export func firstLine(io.FileHandle handle): string {
+    return io.readLine(handle) as string;
+}
+
+export func countRows(db.ConnectionHandle conn, string table): int {
+    return db.query(conn, "select count(*) as n from " + table)[0]["n"] as int;
+}
+
+export func readAny(any handle, int n): string {
+    return io.read(handle, n);
+}

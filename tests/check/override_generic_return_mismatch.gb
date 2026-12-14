@@ -1,0 +1,7 @@
+class Box<T> {
+    func get(): ?T { return null; }
+}
+
+class IntBox extends Box<int> {
+    func get(): string { return "x"; }
+}

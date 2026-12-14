@@ -16,14 +16,14 @@ import async.channel as ch;
 import web.websocket as ws;
 
 class WebSocketClientLimitsTest extends test.Test {
-    func serverWith(dict<string, any> opts, callable onConn): int {
+    func serverWith(dict<string, any> opts, callable onConn): http.ServerHandle {
         opts["shareHandler"] = true;
         return http.listen("127.0.0.1:0", func(dict<string, any> request): dict<string, any> {
             return ws.upgrade(func(ws.Connection conn): void { onConn(conn); });
         }, opts);
     }
 
-    func sendsBig(int size): int {
+    func sendsBig(int size): http.ServerHandle {
         return this.serverWith({}, func(ws.Connection conn): void {
             try { conn.sendText("x".repeat(size)); conn.readText(); } catch (IOError e) { }
         });

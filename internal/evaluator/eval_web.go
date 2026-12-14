@@ -22,7 +22,7 @@ func (e *Evaluator) webNew(call *ast.CallExpression, args []runtime.Value) (runt
 	defer e.webMu.Unlock()
 	hid := e.newHandleIDFor(e.callOwner(call))
 	e.webApps[hid] = &webApp{routes: []webRoute{}, beforeMiddlewares: []runtime.Value{}, middlewares: []runtime.Value{}}
-	return runtime.NewInt64(hid), nil
+	return native.WebAppHandle.Value(hid), nil
 }
 
 func (e *Evaluator) webUse(call *ast.CallExpression, args []runtime.Value) (runtime.Value, error) {
@@ -562,9 +562,9 @@ func webParseMultipart(call *ast.CallExpression, args []runtime.Value) (runtime.
 }
 
 func (e *Evaluator) webApp(value runtime.Value) (*webApp, error) {
-	id, ok := native.AsInt64(value)
-	if !ok {
-		return nil, fmt.Errorf("web app handle must be int")
+	id, err := native.WebAppHandle.ID(value)
+	if err != nil {
+		return nil, err
 	}
 	app, ok := e.lookupWebApp(id)
 	if !ok {

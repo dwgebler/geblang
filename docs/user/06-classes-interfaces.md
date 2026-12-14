@@ -557,6 +557,96 @@ The rules:
   argument reports the precise parameter error
   (`Child.only expects int for parameter 'x', got string`).
 
+### Override return types
+
+An override must return something its parent's callers can use. Code that holds
+a `Shelter` and calls `adopt()` relies on `Shelter.adopt`'s declared type, so an
+override may narrow that type but never change it:
+
+<!-- doctest:run -->
+```gb
+import io;
+
+class Animal {
+    func name(): string {
+        return "animal";
+    }
+}
+
+class Dog extends Animal {
+    func name(): string {
+        return "dog";
+    }
+}
+
+class Shelter {
+    func adopt(): Animal {
+        return Animal();
+    }
+    func count(): ?int {
+        return null;
+    }
+}
+
+class DogShelter extends Shelter {
+    func adopt(): Dog {
+        return Dog();
+    }
+    func count(): int {
+        return 3;
+    }
+}
+
+Shelter shelter = DogShelter();
+io.println(shelter.adopt().name());
+io.println(shelter.count());
+```
+
+Output:
+
+```text
+dog
+3
+```
+
+An override's return type is accepted when it is:
+
+- the same type, or a subclass or implementer of it (`Dog` for `Animal`);
+- the non-null form of a nullable type (`int` for `?int`);
+- one member, or a narrower union, of a union (`int` for `int|string`);
+- anything, when the parent returns `any` or `void` or declares no type
+  (callers of a `void` method ignore its result).
+
+Everything else is a compile-time error, reported by `geblang check` and by
+`geblang run`, `test` and `build` before the program starts:
+
+```text
+error[semantic]: method Child.value returns string but overrides Base.value, which returns int
+```
+
+In particular, an override under a typed parent cannot return `any` or leave
+its return type off, cannot add `?`, and an `int` does not override `decimal`
+or `float` (returns never convert, the same rule as typed callables).
+
+The rule applies to every override, including:
+- instance and static methods;
+- parents and interfaces imported from other modules;
+- a generic parent, with its type arguments substituted (`IntBox extends Box<int>` may return `int` for `Box`'s `?T`);
+- an interface's default methods;
+- methods inherited through an ancestor that implements the interface.
+
+A class that implements an interface method directly follows the same return
+rule.
+
+Some methods are not compared, because their call result is not simply
+their declared return:
+- a method with a decorator that resolves to a function (it may replace the method);
+- `async` and generator methods;
+- methods with their own type parameters;
+- methods of a class that has class-level decorators.
+
+Metadata decorators such as `@override` and `@deprecated` do not exempt a method.
+
 ### Cross-module inheritance
 
 A class can extend a parent defined in another module. Two forms are
@@ -946,6 +1036,10 @@ class Dog extends Animal {
 The check is by method name. When the parent class is not visible (for example,
 imported from another module the analyzer cannot resolve), the assertion is
 skipped rather than reported, so it never false-positives.
+
+`@override` checks only that the name exists. Every override, annotated or not,
+must also keep a compatible return type; see
+[Override return types](#override-return-types).
 
 ## @deprecated
 

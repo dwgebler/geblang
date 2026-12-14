@@ -1,0 +1,49 @@
+/**
+ * @title reflect lookups through an import alias
+ * @summary reflect.class, interface, function, module and classes behave the
+ * same through `import reflect as r`, as function values, and across modules.
+ */
+import test;
+import reflect;
+import reflect as rr;
+import reflect_alias_donor as donor;
+
+class LocalThing {}
+
+class SubThing extends LocalThing {}
+
+interface Named {}
+
+func helper(): int {
+    return 1;
+}
+
+class ReflectAliasTest extends test.Test {
+    @test
+    func aliasedLookupsMatchPlainImport(): void {
+        this.assertEquals("${reflect.class("LocalThing")}", "${rr.class("LocalThing")}");
+        this.assertEquals("${reflect.class("SubThing")}", "${rr.class(SubThing())}");
+        this.assertEquals("${reflect.interface("Named")}", "${rr.interface("Named")}");
+        this.assertTrue(rr.function("helper") != null);
+        this.assertTrue(rr.module("test") != null);
+        this.assertEquals(reflect.classes().length(), rr.classes().length());
+    }
+
+    @test
+    func lookupsWorkAsFunctionValues(): void {
+        let findClass = rr.class;
+        let listClasses = reflect.classes;
+
+        this.assertEquals("<class LocalThing>", "${findClass("LocalThing")}");
+        this.assertEquals(reflect.classes().length(), listClasses().length());
+    }
+
+    @test
+    func aliasedLookupsWorkInsideAnotherModule(): void {
+        this.assertEquals("<class DonorThing>", "${donor.findClass("DonorThing")}");
+        this.assertEquals("<class LocalThing>", "${donor.findClass("LocalThing")}");
+        this.assertEquals("<class DonorThing>", "${donor.findThroughValue("DonorThing")}");
+        this.assertEquals("<interface Hidden>", "${donor.hiddenInterface()}");
+        this.assertEquals(reflect.classes().length(), donor.classCount());
+    }
+}

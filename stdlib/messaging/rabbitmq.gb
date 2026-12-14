@@ -14,8 +14,8 @@ import json;
  * through the channel.
  */
 export class RabbitQueue implements contract.MessageQueue, contract.ManagedMessageQueue {
-    int conn;
-    int ch;
+    amqp.AmqpConnectionHandle conn;
+    amqp.AmqpChannelHandle ch;
     string queue;
     string exchange;
     string routingKey;
@@ -152,8 +152,8 @@ func payloadToBytes(any payload): bytes {
  * active.
  */
 export class RabbitTopic implements contract.MessageTopic, contract.ManagedMessageTopic {
-    int conn;
-    int ch;
+    amqp.AmqpConnectionHandle conn;
+    amqp.AmqpChannelHandle ch;
     string exchange;
     bool _closed;
 

@@ -1,0 +1,32 @@
+/**
+ * @title Covariant overrides of imported classes and interfaces
+ * @summary An override of a method from another module may narrow its return:
+ * a subclass, a non-null form of a nullable type, anything for any, and one
+ * member of a union.
+ */
+import test;
+import override_return_donor as donor;
+
+class DogShelter extends donor.Shelter {
+    func adopt(): donor.Dog { return donor.Dog(); }
+    func count(): int { return 3; }
+    func tag(): string { return "t"; }
+    static func open(): DogShelter { return DogShelter(); }
+}
+
+class Plate implements donor.Labelled {
+    func label(): int { return 7; }
+    func size(): int { return 2; }
+}
+
+class OverrideReturnCrossmoduleTest extends test.Test {
+    @test
+    func narrowedOverridesRunThroughTheBaseType(): void {
+        donor.Shelter shelter = DogShelter.open();
+        donor.Labelled plate = Plate();
+
+        let summary = "${shelter.adopt().name()} ${shelter.count()} ${shelter.tag()} ${plate.label()} ${plate.size()}";
+
+        this.assertEquals("dog 3 t 7 2", summary);
+    }
+}

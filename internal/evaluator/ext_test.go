@@ -321,8 +321,8 @@ func TestExtUnmarshalHandle(t *testing.T) {
 	if !ok {
 		t.Fatalf("missing $ext_handle field")
 	}
-	n, ok := marker.(runtime.Int)
-	if !ok || n.Value.Int64() != 99 {
+	n, ok := marker.(runtime.NativeObject)
+	if !ok || n.Kind != extHandleKind || n.ID != 99 {
 		t.Errorf("handle id: got %v, want 99", marker)
 	}
 }
@@ -666,5 +666,28 @@ func TestExtUnixSocketAddressDetection(t *testing.T) {
 		if got := isUnixSocketAddress(address); got != want {
 			t.Fatalf("%s: got %v, want %v", address, got, want)
 		}
+	}
+}
+
+func TestExtMarshalHandle_OnlyEngineHandlesMarshalAsHandles(t *testing.T) {
+	// Arrange
+	real := extHandleVal(5)
+	entries := map[string]runtime.DictEntry{}
+	putDict(entries, "$ext_handle", runtime.NewInt64(5))
+	forged := runtime.DictFromEntries(entries, nil)
+
+	// Act
+	realWire, realErr := extMarshalValue(real, &[][]byte{})
+	forgedWire, forgedErr := extMarshalValue(forged, &[][]byte{})
+
+	// Assert
+	if realErr != nil || forgedErr != nil {
+		t.Fatalf("marshal errors: %v, %v", realErr, forgedErr)
+	}
+	if m, ok := realWire.(map[string]interface{}); !ok || m["$type"] != "handle" || m["id"] != int64(5) {
+		t.Fatalf("engine handle marshalled as %#v", realWire)
+	}
+	if m, ok := forgedWire.(map[string]interface{}); !ok || m["$type"] != nil {
+		t.Fatalf("data dict marshalled as %#v", forgedWire)
 	}
 }

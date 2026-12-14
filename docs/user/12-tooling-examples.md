@@ -298,6 +298,29 @@ parameter typed as a built-in class such as a database connection are checked
 when the program runs. Named arguments are matched by name. Calls through a
 `from` import or a function value are checked when the program runs.
 
+Resource handles (see "Resource Handles" in the standard library index) are
+checked wherever their type is known:
+
+- the result of a native that returns a handle, such as `io.open`, passed to a
+  native, function, method or constructor parameter, either directly or
+  through a `let` variable, or assigned to a typed variable;
+- a call to a function in another module whose declared return type is a
+  handle, assigned to a typed variable;
+- a variable, parameter or field declared with a handle type.
+
+```sh
+$ geblang check app.gb
+app.gb:8:13: error[type]: takesInt expects int for parameter 'n', got io.FileHandle
+```
+
+Other native results are typed only partly. A built-in method on a string,
+list or other built-in type, such as `"abc".upper()`, is checked when it is
+assigned to a typed variable, but not when it is passed to your own function.
+The result of any other native module function, such as `json.stringify`, is
+not checked at all. A `let` bound to a call into another module is untyped
+too. All of these, and any value that arrives through `any`, are checked when
+the program runs, and a mismatch raises `TypeError`.
+
 Passing arguments to a class that declares no constructor is an error too,
 since both runtimes reject it. The check stays silent when an ancestor
 outside the module, such as a built-in error class, may supply the

@@ -297,6 +297,10 @@ Import `yaml`:
 - `validate(text)` - returns `bool`; `validateDetailed(text)` - returns detail dict
 - `reader(source)`, `stream(source, handler)`
 
+Anchors and aliases are expanded into copies. One document may produce at most
+100,000 values through aliases; beyond that `parse` throws and `reader` ends
+with an `error` event, so a small document cannot exhaust memory.
+
 ```gb
 import yaml;
 import io;
@@ -859,8 +863,11 @@ while (r.hasNext()) {
 r.close();
 ```
 
-The reader accepts a `string`, `bytes`, or an open `IOStream` (`io.open(...)`)
-as its source.
+The `json`, `csv`, `yaml` and `xml` readers accept a `string` or `bytes` as
+content, or a stream: an `io.open(path, mode)` handle, `streams.open(path)`,
+`file.open(path)`, an `io.buffer()`, or an `IOStream`. An `int` is never a
+source: `io.open` returns an opaque `io.FileHandle`, which no number can
+stand in for.
 
 ## Serde - format-agnostic serialization
 

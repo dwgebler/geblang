@@ -1,0 +1,74 @@
+/**
+ * @title native result types
+ * @summary Native functions return the types their signatures declare, so typed
+ * declarations of their results pass `geblang check` and hold at runtime.
+ */
+import test;
+import io;
+import uuid;
+import collections;
+import errors;
+import re;
+import reflect;
+
+class CatalogResultsTest extends test.Test {
+    @test
+    func uuidFunctionsReturnCanonicalStrings(): void {
+        string ns = uuid.namespaceDNS();
+        string named = uuid.v5(ns, "example.com");
+        string md5 = uuid.v3(uuid.namespaceURL(), "x");
+        string parsed = uuid.parse("6BA7B810-9DAD-11D1-80B4-00C04FD430C8");
+
+        this.assertEquals("6ba7b810-9dad-11d1-80b4-00c04fd430c8", ns);
+        this.assertEquals(named, uuid.v5("6ba7b810-9dad-11d1-80b4-00c04fd430c8", "example.com"));
+        this.assertTrue(uuid.isValid(md5));
+        this.assertEquals(ns, parsed);
+        this.assertEquals("00000000-0000-0000-0000-000000000000", uuid.nil());
+        this.assertTrue(uuid.isValid(uuid.v4()) && uuid.isValid(uuid.v7()) && uuid.isValid(uuid.v1()));
+        this.assertEquals(16, uuid.toBytes(ns).length());
+    }
+
+    @test
+    func collectionsHelpersReturnDeclaredShapes(): void {
+        list<list<any>> parts = collections.partition([1, 2, 3, 4], (int x) => x % 2 == 0);
+        generator<any> firstTwo = collections.take([5, 6, 7], 2);
+        list<any> taken = [];
+        for (value in firstTwo) {
+            taken.push(value);
+        }
+
+        this.assertEquals("[[2, 4], [1, 3]]", "${parts}");
+        this.assertEquals("[5, 6]", "${taken}");
+        this.assertEquals("cba", collections.reverse("abc"));
+    }
+
+    @test
+    func lookupsReturnNullOnMiss(): void {
+        ?string missing = re.find("z", "abc");
+        ?dict<string, any> noMatch = re.match("z", "abc");
+        string path = io.tempFile("eof");
+        let file = io.open(path, "r");
+        ?string line = io.readLine(file);
+        io.close(file);
+
+        this.assertNull(missing);
+        this.assertNull(noMatch);
+        this.assertNull(line);
+        this.assertNull(reflect.class("NoSuchClass"));
+        this.assertNull(re.compile("z").find("abc"));
+    }
+
+    @test
+    func stackTraceAndFramesHaveDistinctShapes(): void {
+        try {
+            throw ValueError("boom");
+        } catch (Error e) {
+            let stack = errors.stackTrace(e);
+            list<dict<string, any>> frames = errors.frames(e);
+
+            this.assertEquals("errors.StackTrace", "${typeof(stack)}");
+            this.assertEquals(frames.length(), stack.length());
+            this.assertEquals("CatalogResultsTest.stackTraceAndFramesHaveDistinctShapes", stack.first().function());
+        }
+    }
+}

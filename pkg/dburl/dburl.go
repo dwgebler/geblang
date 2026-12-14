@@ -158,7 +158,7 @@ func parseMySQL(raw string) (Spec, error) {
 	if !hasParseTime {
 		kept = append(kept, "parseTime=true")
 	}
-	dsn := fmt.Sprintf("%stcp(%s)/%s?%s", auth, u.Host, strings.TrimPrefix(u.Path, "/"), strings.Join(kept, "&"))
+	dsn := fmt.Sprintf("%stcp(%s)/%s?%s", auth, u.Host, url.PathEscape(strings.TrimPrefix(u.Path, "/")), strings.Join(kept, "&"))
 	return Spec{Driver: MySQL, DSN: dsn, Options: options}, nil
 }
 
@@ -321,6 +321,8 @@ func userinfoEnd(rest string) int {
 
 var keywordPassword = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`(?i)\bpassword\s*=\s*('(?:[^'\\]|\\.)*'|[^\s&]*)`) })
 
+var keywordEscape = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`\\(.)`) })
+
 // Secrets returns the password spellings a connection string may carry, for scrubbing driver errors.
 func Secrets(dsn string) []string {
 	var out []string
@@ -344,7 +346,17 @@ func Secrets(dsn string) []string {
 		}
 	}
 	for _, match := range keywordPassword().FindAllStringSubmatch(dsn, -1) {
-		add(match[1])
+		value := match[1]
+		if len(value) >= 2 && strings.HasPrefix(value, "'") && strings.HasSuffix(value, "'") {
+			inner := value[1 : len(value)-1]
+			for _, secret := range []string{inner, keywordEscape().ReplaceAllString(inner, "$1")} {
+				if secret != "" {
+					out = append(out, secret)
+				}
+			}
+			continue
+		}
+		add(value)
 	}
 	return out
 }

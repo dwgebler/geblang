@@ -185,16 +185,16 @@ func (e *Evaluator) sshConnect(call *ast.CallExpression, args []runtime.Value) (
 	ensureMap(&e.sshClients)[id] = handle
 	e.sshMu.Unlock()
 	entries := map[string]runtime.DictEntry{}
-	putDict(entries, "handle", runtime.NewInt64(id))
+	putDict(entries, "handle", native.SSHClientHandle.Value(id))
 	putDict(entries, "user", runtime.String{Value: user})
 	putDict(entries, "remoteAddr", runtime.String{Value: addr})
 	return runtime.DictFromEntries(entries, nil), nil
 }
 
 func (e *Evaluator) sshClient(value runtime.Value) (*sshClientHandle, error) {
-	id, ok := native.AsInt64(value)
-	if !ok {
-		return nil, fmt.Errorf("ssh handle must be int")
+	id, err := native.SSHClientHandle.ID(value)
+	if err != nil {
+		return nil, err
 	}
 	e.sshMu.Lock()
 	handle, ok := e.sshClients[id]
@@ -287,7 +287,7 @@ func (e *Evaluator) sshSpawn(call *ast.CallExpression, args []runtime.Value) (ru
 	stdoutStream := e.registerIOStream(e.callOwner(call), &ioStreamHandle{name: "ssh stdout", reader: stdout, network: true})
 	stderrStream := e.registerIOStream(e.callOwner(call), &ioStreamHandle{name: "ssh stderr", reader: stderr, network: true})
 	entries := map[string]runtime.DictEntry{}
-	putDict(entries, "handle", runtime.NewInt64(sid))
+	putDict(entries, "handle", native.SSHSessionHandle.Value(sid))
 	putDict(entries, "stdin", stdinStream)
 	putDict(entries, "stdout", stdoutStream)
 	putDict(entries, "stderr", stderrStream)
@@ -295,9 +295,9 @@ func (e *Evaluator) sshSpawn(call *ast.CallExpression, args []runtime.Value) (ru
 }
 
 func (e *Evaluator) sshSession(value runtime.Value) (*sshSessionHandle, error) {
-	id, ok := native.AsInt64(value)
-	if !ok {
-		return nil, fmt.Errorf("ssh session handle must be int")
+	id, err := native.SSHSessionHandle.ID(value)
+	if err != nil {
+		return nil, err
 	}
 	e.sshMu.Lock()
 	handle, ok := e.sshSessions[id]
@@ -612,7 +612,7 @@ func (e *Evaluator) sshForwardLocal(call *ast.CallExpression, args []runtime.Val
 		}
 	}()
 	entries := map[string]runtime.DictEntry{}
-	putDict(entries, "handle", runtime.NewInt64(tid))
+	putDict(entries, "handle", native.SSHTunnelHandle.Value(tid))
 	putDict(entries, "localAddr", runtime.String{Value: listener.Addr().String()})
 	return runtime.DictFromEntries(entries, nil), nil
 }
@@ -665,7 +665,7 @@ func (e *Evaluator) sshForwardRemote(call *ast.CallExpression, args []runtime.Va
 		}
 	}()
 	entries := map[string]runtime.DictEntry{}
-	putDict(entries, "handle", runtime.NewInt64(tid))
+	putDict(entries, "handle", native.SSHTunnelHandle.Value(tid))
 	putDict(entries, "remoteAddr", runtime.String{Value: listener.Addr().String()})
 	return runtime.DictFromEntries(entries, nil), nil
 }
@@ -674,9 +674,9 @@ func (e *Evaluator) sshTunnelClose(call *ast.CallExpression, args []runtime.Valu
 	if len(args) != 1 {
 		return nil, fmt.Errorf("%s expects (tunnel handle)", call.Callee.String())
 	}
-	id, ok := native.AsInt64(args[0])
-	if !ok {
-		return nil, fmt.Errorf("%s tunnel handle must be int", call.Callee.String())
+	id, err := native.SSHTunnelHandle.ID(args[0])
+	if err != nil {
+		return nil, err
 	}
 	e.sshMu.Lock()
 	tunnel, ok := e.sshTunnels[id]
@@ -708,9 +708,9 @@ func (e *Evaluator) sshClose(call *ast.CallExpression, args []runtime.Value) (ru
 	if len(args) != 1 {
 		return nil, fmt.Errorf("%s expects (handle)", call.Callee.String())
 	}
-	id, ok := native.AsInt64(args[0])
-	if !ok {
-		return nil, fmt.Errorf("%s handle must be int", call.Callee.String())
+	id, err := native.SSHClientHandle.ID(args[0])
+	if err != nil {
+		return nil, err
 	}
 	e.sshMu.Lock()
 	handle, ok := e.sshClients[id]

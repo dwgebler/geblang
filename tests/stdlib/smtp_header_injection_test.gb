@@ -1,0 +1,68 @@
+/**
+ * @title smtp.message rejects header injection
+ * @summary A line break in any address field or a header name that is not an
+ * RFC 5322 field name is rejected, so caller data cannot add headers.
+ */
+import test;
+import smtp;
+
+func message(dict<string, any> extra): dict<string, any> {
+    dict<string, any> m = {
+        "from": "app@example.com",
+        "to": ["ops@example.com"],
+        "subject": "s",
+        "text": "hello",
+    };
+    for (k, v in extra) {
+        m[k as string] = v;
+    }
+    return m;
+}
+
+class SmtpHeaderInjectionTest extends test.Test {
+    @test
+    func lineBreaksInAddressesAreRejected(): void {
+        let replyTo = message({"replyTo": "a@example.com\r\nBcc: x@evil.example"});
+        let to = message({"to": ["a@example.com (c\r\nBcc: x@evil.example)"]});
+
+        this.assertThrows(func(): void {
+            smtp.message(replyTo);
+        }, "invalid replyTo address");
+        this.assertThrows(func(): void {
+            smtp.message(to);
+        }, "invalid to address");
+    }
+
+    @test
+    func invalidHeaderNamesAreRejected(): void {
+        let bad = message({"headers": {"X-Tag\r\nBcc: x@evil.example": "v"}});
+        let good = message({"replyTo": "Jo <jo@example.com>", "headers": {"X-Tag": "v"}});
+
+        this.assertThrows(func(): void {
+            smtp.message(bad);
+        }, "invalid header name");
+        let built = smtp.message(good) as string;
+        this.assertTrue(built.contains("\r\nX-Tag: v\r\n"));
+        this.assertFalse(built.contains("Bcc:"));
+    }
+
+    @test
+    func attachmentContentTypeMustBeAMediaType(): void {
+        let bad = message({
+            "attachments": [
+                {"filename": "a.txt", "content": "x", "contentType": "text/plain\r\nX-Injected: 1"},
+            ],
+        });
+        let good = message({
+            "attachments": [
+                {"filename": "a.csv", "content": "x", "contentType": "text/csv; charset=UTF-8"},
+            ],
+        });
+
+        this.assertThrows(func(): void {
+            smtp.message(bad);
+        }, "is not a valid media type");
+        let built = smtp.message(good) as string;
+        this.assertTrue(built.contains("Content-Type: text/csv; charset=UTF-8; name=\"a.csv\""));
+    }
+}

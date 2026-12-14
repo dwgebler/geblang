@@ -80,7 +80,7 @@ class MessagingStompTlsTest extends test.Test {
             let conn = net.accept(listener);
             try { net.write(conn, "CONNECTED\n\n"); } catch { }
             try { net.close(conn); } catch { }
-            net.closeListener(listener);
+            net.close(listener);
         });
         let got = connectError(stompOpts(addr, {"verify": false}));
         this.assertEquals("TlsError", got[0]);

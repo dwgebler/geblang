@@ -287,7 +287,9 @@ let result = sys.runWithOptions({
 
 ## Streaming Subprocess Handles
 
-Use `sys.start` when you need to interact with a process while it runs.
+Use `sys.start` when you need to interact with a process while it runs. It
+returns an opaque `sys.ProcessHandle`, the only value the `process*` functions
+accept.
 
 | Function | Returns | Description |
 |----------|---------|-------------|
@@ -467,6 +469,10 @@ platform. `exists` is available on all platforms.
 Changing credentials or signalling an arbitrary process is dangerous, so these
 operations are gated behind the `--allow-process-control` launch flag. Without
 it, each throws a catchable `PermissionError` whose message names the flag.
+
+The flag guards only these four in-process calls. It is not a sandbox: a
+script can still run programs with `sys.run` or `proc`, including `kill`, so
+run untrusted code with operating-system isolation instead.
 
 | Function | Returns | Description |
 |----------|---------|-------------|

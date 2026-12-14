@@ -1,0 +1,21 @@
+module override_return_donor;
+
+export class Animal {
+    func name(): string { return "animal"; }
+}
+
+export class Dog extends Animal {
+    func name(): string { return "dog"; }
+}
+
+export class Shelter {
+    func adopt(): Animal { return Animal(); }
+    func count(): ?int { return null; }
+    func tag(): any { return 0; }
+    static func open(): Shelter { return Shelter(); }
+}
+
+export interface Labelled {
+    func label(): int|string;
+    func size(): int { return 1; }
+}

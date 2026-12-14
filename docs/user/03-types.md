@@ -853,6 +853,12 @@ both interfaces are called `Named`. This holds wherever the code runs: a list
 created as `list<Named>` in one module keeps checking that module's `Named`
 after it is passed to another.
 
+Types that native modules export, such as `datetime.Instant`,
+`errors.StackTrace` and `io.FileHandle`, match under any import alias of their
+module: after `import datetime as dt;`, `dt.Instant`, `list<dt.Instant>` and
+`now instanceof dt.Instant` accept the values `datetime` returns, on both
+runtimes and across modules.
+
 ### Conversion methods
 
 `value as type` is the idiomatic cast. Primitives also carry conversion

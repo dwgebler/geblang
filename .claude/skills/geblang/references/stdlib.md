@@ -15,7 +15,7 @@ Import every module you use (`import io;`, `import async.channel as ch;`).
 
 | Module | Purpose | Page |
 |---|---|---|
-| `io` | console output, whole-file read/write, directories, copy/move, stat, temp files, int file handles | [io](https://geblang.com/docs/stdlib/io.html) |
+| `io` | console output, whole-file read/write, directories, copy/move, stat, temp files, file handles | [io](https://geblang.com/docs/stdlib/io.html) |
 | `file` | `File` objects (`file.open(path, mode)`) with methods, line iteration and `with` auto-close | [io](https://geblang.com/docs/stdlib/io.html) |
 | `sys` | arguments, environment, exit, platform, signals, `sys.appInfo()`, subprocesses | [sys](https://geblang.com/docs/stdlib/sys.html) |
 | `proc` | streaming subprocess handles | [proc](https://geblang.com/docs/stdlib/proc.html) |
@@ -131,7 +131,7 @@ it under `permissions:`. A denied call throws `PermissionError`.
 | `io.exists(path)`, `io.stat(path)` (`size`, `isDir`, `isFile`, `modUnix`, ...) | `bool`, `dict` |
 | `io.mkdir(path, mode)` (with parents), `io.remove(path)` (tree), `io.listDir(path)`, `io.walkDir(path)` | `void`, `void`, `list<string>`, `list<dict>` |
 | `io.copy`, `io.copyTree`, `io.move`, `io.rename`, `io.tempFile(pattern)`, `io.tempDir(pattern)` | |
-| `io.open(path, mode)` | `int` handle for `io.readLine(h)`, `io.write(h, s)`, `io.close(h)` |
+| `io.open(path, mode)` | `io.FileHandle` for `io.readLine(h)`, `io.write(h, s)`, `io.close(h)` |
 | `file.open(path, mode)` | `File` with `readAll()`, `readLine()`, `write(s)`, `close()`; works with `with` and `for (line in f)` |
 
 <!-- doctest:run -->

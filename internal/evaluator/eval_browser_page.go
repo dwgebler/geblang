@@ -363,7 +363,7 @@ func (e *Evaluator) pageClass() *runtime.Class {
 		return e.pageClassCache
 	}
 	get := func(this *runtime.Instance) (*cdp.Page, error) {
-		id, ok := handleOf(this)
+		id, ok := handleField(this, native.PageHandle)
 		if !ok {
 			return nil, fmt.Errorf("invalid page handle")
 		}
@@ -1356,7 +1356,7 @@ func (e *Evaluator) pageClass() *runtime.Class {
 		return runtime.Null{}, nil
 	})
 	nativeMethod(cls, "close", func(this *runtime.Instance, _ []runtime.Value) (runtime.Value, error) {
-		id, ok := handleOf(this)
+		id, ok := handleField(this, native.PageHandle)
 		if !ok {
 			return runtime.Null{}, nil
 		}

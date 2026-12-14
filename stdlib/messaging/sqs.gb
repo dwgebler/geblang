@@ -273,5 +273,5 @@ func extractTag(string xml, string tag): string {
     let bodyStart = start + open.length();
     let end = xml.indexOf(close);
     if (end < 0 || end < bodyStart) { return ""; }
-    return xml.substring(bodyStart, end);
+    return encoding.htmlUnescape(xml.substring(bodyStart, end));
 }

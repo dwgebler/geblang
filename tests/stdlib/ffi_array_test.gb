@@ -13,6 +13,16 @@ import bytes;
 import io;
 
 class FFIArrayTest extends test.Test {
+    func ffiAllowed(): bool {
+        try {
+            ffi.free(ffi.alloc(1));
+            return true;
+        } catch (PermissionError e) {
+            this.skip("FFI not permitted; run with --allow-ffi");
+            return false;
+        }
+    }
+
     func tryOpenLibc(): ?ffi.Library {
         try {
             return ffi.dlopen("libc.so.6");
@@ -38,6 +48,9 @@ class FFIArrayTest extends test.Test {
 
     @test
     func writeReadInt32Array(): void {
+        if (!this.ffiAllowed()) {
+            return;
+        }
         let n = 4;
         let buf = ffi.alloc(n * ffi.sizeOf(ffi.INT32));
         ffi.writeArray(buf, ffi.INT32, [1, -2, 3, -4]);
@@ -52,6 +65,9 @@ class FFIArrayTest extends test.Test {
 
     @test
     func writeReadDoubleArray(): void {
+        if (!this.ffiAllowed()) {
+            return;
+        }
         let n = 3;
         let buf = ffi.alloc(n * ffi.sizeOf(ffi.DOUBLE));
         ffi.writeArray(buf, ffi.DOUBLE, [1.5, -2.25, 3.141592653589793]);
@@ -65,12 +81,18 @@ class FFIArrayTest extends test.Test {
 
     @test
     func readArrayZeroLength(): void {
+        if (!this.ffiAllowed()) {
+            return;
+        }
         let got = ffi.readArray(0, ffi.INT32, 0);
         this.assertEquals(0 as int, got.length());
     }
 
     @test
     func bytesViewAliasesCMemory(): void {
+        if (!this.ffiAllowed()) {
+            return;
+        }
         let buf = ffi.alloc(4);
         ffi.writeBytes(buf, bytes.fromHex("01020304"));
         let view = ffi.bytesView(buf, 4);
@@ -82,6 +104,9 @@ class FFIArrayTest extends test.Test {
 
     @test
     func bytesViewZeroLength(): void {
+        if (!this.ffiAllowed()) {
+            return;
+        }
         let view = ffi.bytesView(0, 0);
         this.assertEquals(0 as int, view.length());
     }
@@ -89,7 +114,9 @@ class FFIArrayTest extends test.Test {
     @test
     func qsortInt32ArrayViaWriteReadArray(): void {
         let libc = this.tryOpenLibc();
-        if (libc == null) { return; }
+        if (libc == null) {
+            return;
+        }
         let qsort = libc.symbol("qsort", [ffi.PTR, ffi.UINT64, ffi.UINT64, ffi.PTR], ffi.VOID);
         let cmp = ffi.callback(func(int pa, int pb): int {
             let a = ffi.readArray(pa as int, ffi.INT32, 1);
