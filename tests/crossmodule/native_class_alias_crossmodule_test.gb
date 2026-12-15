@@ -1,0 +1,39 @@
+/**
+ * @title Qualified construction through a native class alias
+ * @summary A module's alias of a native-module class constructs when called
+ * through the module, positionally, with a dict or with spread arguments.
+ */
+import test;
+import http;
+import native_class_alias_donor as donor;
+
+class NativeClassAliasTest extends test.Test {
+    @test
+    func qualifiedAliasConstructsPositionally(): void {
+        let reply = donor.Reply("denied", 403);
+
+        this.assertEquals(403, reply.status());
+        this.assertEquals("denied", reply.text());
+        this.assertTrue(reply instanceof http.Response);
+    }
+
+    @test
+    func qualifiedAliasConstructsFromDictAndSpread(): void {
+        list<any> args = ["spread", 405];
+
+        let keyed = donor.Reply({"status": 404, "body": "gone"});
+        let spread = donor.Reply(...args);
+
+        this.assertEquals(404, keyed.status());
+        this.assertEquals(405, spread.status());
+    }
+
+    @test
+    func qualifiedAliasPassedAsValueStillConstructs(): void {
+        let make = donor.Reply;
+
+        let reply = make("v", 406) as http.Response;
+
+        this.assertEquals(406, reply.status());
+    }
+}

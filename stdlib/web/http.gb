@@ -71,6 +71,14 @@ export class Request {
         return "/" + this.path().trim("/");
     }
 
+    /** The path as the client sent it, still percent-encoded; for inspection and signatures, never for routing or file access. */
+    func rawPath(): string {
+        if (this.data.hasKey("rawPath")) {
+            return this.data["rawPath"] as string;
+        }
+        return this.path();
+    }
+
     func body(): any {
         return this.data["body"];
     }
@@ -309,6 +317,7 @@ export class Context {
     func method(): string { return this.request.method(); }
     func path(): string { return this.request.path(); }
     func routePath(): string { return this.request.routePath(); }
+    func rawPath(): string { return this.request.rawPath(); }
     func body(): any { return this.request.body(); }
     func query(): dict<string, any> { return this.request.query(); }
     func queryParam(string name): string { return this.request.queryParam(name); }

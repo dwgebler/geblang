@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"net"
 	"net/netip"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -144,6 +145,33 @@ func (s *ipSet) size() int {
 	return n
 }
 
+func (s *ipSet) entries() []string {
+	now := time.Now()
+	s.mu.RLock()
+	live := make([]netip.Prefix, 0, len(s.prefixes))
+	for p, expires := range s.prefixes {
+		if expires.IsZero() || now.Before(expires) {
+			live = append(live, p)
+		}
+	}
+	s.mu.RUnlock()
+	sort.Slice(live, func(i, j int) bool {
+		if c := live[i].Addr().Compare(live[j].Addr()); c != 0 {
+			return c < 0
+		}
+		return live[i].Bits() < live[j].Bits()
+	})
+	out := make([]string, len(live))
+	for i, p := range live {
+		if p.IsSingleIP() {
+			out[i] = p.Addr().String()
+		} else {
+			out[i] = p.String()
+		}
+	}
+	return out
+}
+
 func (s *ipSet) clear() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -217,6 +245,17 @@ func buildIPSetClass() *runtime.Class {
 	})
 	method("size", func(set *ipSet, args []runtime.Value) (runtime.Value, error) {
 		return runtime.NewInt64(int64(set.size())), nil
+	})
+	method("entries", func(set *ipSet, args []runtime.Value) (runtime.Value, error) {
+		if len(args) != 0 {
+			return nil, fmt.Errorf("net.IpSet.entries expects no arguments")
+		}
+		entries := set.entries()
+		values := make([]runtime.Value, len(entries))
+		for i, e := range entries {
+			values[i] = runtime.String{Value: e}
+		}
+		return &runtime.List{Elements: values}, nil
 	})
 	method("clear", func(set *ipSet, args []runtime.Value) (runtime.Value, error) {
 		set.clear()

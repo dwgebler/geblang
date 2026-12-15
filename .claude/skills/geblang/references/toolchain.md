@@ -177,8 +177,11 @@ geblang resolve --explain <module>              # why an import resolves where i
 geblang doc [--format markdown|json] [--out f] <file-or-dir>   # API docs from doc comments
 ```
 
-Commit `geblang.lock`; `vendor/` can be regenerated. Tests sit next to the
-source as `*_test.gb`.
+Commit `geblang.lock`; `vendor/` can be regenerated. Tests are `*_test.gb`,
+beside the source or in a `tests/` directory. Test-only helpers in `tests/`
+are named `<package>.tests.<path>` (`tests/support/db.gb` is
+`module tally.tests.support.db;`) and resolve only for code that starts in
+`tests/`, never from `src/` or a build.
 
 ## geblang build
 

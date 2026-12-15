@@ -1,0 +1,60 @@
+/**
+ * @title Request raw path
+ * @summary Server requests carry rawPath, the path as the client sent it and
+ * still percent-encoded, beside the decoded and cleaned path; web.http Request
+ * and Context expose rawPath() and fall back to path() when it is absent.
+ */
+import test;
+import http;
+import web.http as wh;
+import web.router as router;
+
+class HttpRawPathTest extends test.Test {
+    func served(string target): string {
+        let s = http.listen("127.0.0.1:0", func(http.Request r): http.Response {
+            return http.response(r.path + " " + r.rawPath, 200);
+        });
+        defer http.close(s);
+        return http.get("http://" + http.serverAddr(s) + target).text();
+    }
+
+    @tag("integration")
+    @test
+    func encodedDotSegmentsStayInRawPathOnly(): void {
+        let seen = this.served("/a/%2e%2e/b");
+
+        this.assertEquals("/b /a/%2e%2e/b", seen);
+    }
+
+    @tag("integration")
+    @test
+    func encodedSlashAndUtf8KeepTheirSpelling(): void {
+        let slash = this.served("/files/..%2fsecret");
+        let utf8 = this.served("/caf%C3%A9");
+
+        this.assertEquals("/secret /files/..%2fsecret", slash);
+        this.assertEquals("/caf\u{E9} /caf%C3%A9", utf8);
+    }
+
+    @test
+    func handBuiltRequestFallsBackToPath(): void {
+        let r = wh.Request({"method": "GET", "path": "/built", "headers": {}});
+
+        let raw = r.rawPath();
+
+        this.assertEquals("/built", raw);
+    }
+
+    @test
+    func routedContextKeepsRawPath(): void {
+        let app = router.newRouter();
+        router.get(app, "/b", func(dict<string, any> req): dict<string, any> {
+            let ctx = wh.Context(req);
+            return {"status": 200, "body": ctx.path() + " " + ctx.rawPath()};
+        });
+
+        let response = router.handle(app, {"method": "GET", "path": "/b", "rawPath": "/a/%2e%2e/b", "headers": {}, "body": ""});
+
+        this.assertEquals("/b /a/%2e%2e/b", response["body"] as string);
+    }
+}

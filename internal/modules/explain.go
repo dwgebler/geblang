@@ -111,12 +111,50 @@ func (r *Resolver) walkProjectCandidates(canonical, base string, searchPaths []s
 			}
 		}
 	}
+	if done, err := r.walkTestRootCandidates(canonical, try); done || err != nil {
+		return err
+	}
 	for _, relative := range []string{base + ".gb", filepath.Join(base, "init.gb")} {
 		if try(".", relative, "working directory", "") {
 			return nil
 		}
 	}
 	return nil
+}
+
+// walkTestRootCandidates maps <package>.tests.<rest> to the package's tests/ directory, only when resolution starts inside it.
+func (r *Resolver) walkTestRootCandidates(canonical string, try func(base, relative, origin, manifest string) bool) (bool, error) {
+	seen := map[string]bool{}
+	for _, start := range r.ModulePaths {
+		manifest, err := r.FindManifest(start)
+		if err != nil {
+			return false, err
+		}
+		if manifest == nil || manifest.Name == "" || seen[manifest.Path] {
+			continue
+		}
+		seen[manifest.Path] = true
+		testsDir := filepath.Join(manifest.Root, "tests")
+		if !pathWithin(absOrClean(start), absOrClean(testsDir)) {
+			continue
+		}
+		rest, ok := strings.CutPrefix(canonical, manifest.Name+".tests.")
+		if !ok {
+			continue
+		}
+		base := filepath.Join(strings.Split(rest, ".")...)
+		for _, relative := range []string{base + ".gb", filepath.Join(base, "init.gb")} {
+			if try(testsDir, relative, "tests of package "+manifest.Name, manifest.Path) {
+				return true, nil
+			}
+		}
+	}
+	return false, nil
+}
+
+func pathWithin(path, dir string) bool {
+	rel, err := filepath.Rel(dir, path)
+	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) && !filepath.IsAbs(rel)
 }
 
 // ShadowedSource returns the project source file that would provide canonical were its name not reserved for a built-in, or "".

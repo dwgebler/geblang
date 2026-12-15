@@ -1,0 +1,5 @@
+module testroot.tests.support.fixtures;
+
+export func sides(): list<int> {
+    return [2, 3];
+}

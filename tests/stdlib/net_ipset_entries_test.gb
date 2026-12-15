@@ -1,0 +1,40 @@
+/**
+ * @title net.IpSet entries
+ * @summary entries() lists the unexpired entries sorted by address, a single
+ * address without a prefix length and IPv4-mapped addresses unmapped.
+ */
+import test;
+import net;
+
+class NetIpSetEntriesTest extends test.Test {
+    @test
+    func listsSortedNormalisedEntries(): void {
+        let set = net.ipSet(["10.0.0.0/8", "192.0.2.7", "::ffff:198.51.100.1", "2001:db8::/32"]);
+        set.add("203.0.113.0/24", 3600);
+
+        let entries = set.entries();
+
+        this.assertEquals(["10.0.0.0/8", "192.0.2.7", "198.51.100.1", "203.0.113.0/24", "2001:db8::/32"], entries);
+    }
+
+    @test
+    func removedAndClearedEntriesAreGone(): void {
+        let set = net.ipSet(["192.0.2.7", "192.0.2.8"]);
+
+        set.remove("192.0.2.7");
+        let afterRemove = set.entries();
+        set.clear();
+
+        this.assertEquals(["192.0.2.8"], afterRemove);
+        this.assertEquals(0, set.entries().length());
+    }
+
+    @test
+    func zeroTtlEntryDoesNotExpire(): void {
+        let set = net.ipSet();
+
+        set.add("192.0.2.9", 0);
+
+        this.assertEquals(["192.0.2.9"], set.entries());
+    }
+}

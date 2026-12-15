@@ -1,0 +1,7 @@
+module reexported_alias_facade_donor;
+
+import alias_types_leaf_donor as leaf;
+from alias_types_leaf_donor import Widget, Shade;
+
+export type Widget = leaf.Widget;
+export type Shade = leaf.Shade;

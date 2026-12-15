@@ -1191,6 +1191,16 @@ func (vm *VM) dispatchMethodCall(instruction Instruction, ip int, callTypeArgs [
 			vm.push(result)
 			return ip, nil
 		}
+		if class, ok := value.(*runtime.Class); ok {
+			if constructor, ok := vm.statefulNative.(nativeClassConstructor); ok {
+				result, err := constructor.ConstructNativeClass(class, vm.wrapStatefulNativeArgs("", "", args))
+				if err != nil {
+					return vm.propagateModuleError(instruction, ip, bridgedError(err))
+				}
+				vm.push(vm.OwnBridgedValue(result))
+				return ip, nil
+			}
+		}
 		if vm.isCallableValue(value) {
 			result, err := vm.callCallable(value, args)
 			if err != nil {

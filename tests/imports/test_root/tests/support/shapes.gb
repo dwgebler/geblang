@@ -1,0 +1,15 @@
+module testroot.tests.support.shapes;
+import testroot.shapes as shapes;
+
+export class Square extends shapes.Shape {
+    int side;
+
+    func Square(int side) {
+        parent("square");
+        this.side = side;
+    }
+
+    func area(): int {
+        return this.side * this.side;
+    }
+}

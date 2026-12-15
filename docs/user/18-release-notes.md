@@ -1,5 +1,62 @@
 # Release Notes
 
+## 1.53.0
+
+### Added
+
+- Server requests carry `rawPath`, the path as the client sent it and still
+  percent-encoded, beside the decoded and cleaned `path`: `/a/%2e%2e/b` has
+  `path` `/b` and `rawPath` `/a/%2e%2e/b`. It is the `rawPath` field of
+  `http.Request`, the `rawPath` key of the request dict, and `rawPath()` on
+  `web.http`'s `Request` and `Context`. Use it to detect encoded tricks, for
+  logging, or to verify signatures over the URL as sent; keep routing and file
+  access on `path`.
+- `net.IpSet.entries()` lists the unexpired entries, sorted by address.
+- A package's `tests/` directory is a module root for code that starts there:
+  `tests/fixtures.gb` declares `module tally.tests.fixtures;` and test files,
+  test helpers and scripts under `tests/` import it by that name. Programs
+  that start in `src/`, and `geblang build`, cannot see it.
+
+### Fixed
+
+- On the VM, calling a module's alias of a native class through the module,
+  such as `shop.Reply("denied", 403)` where `shop` declares
+  `export type Reply = http.Response;`, raised "is not callable". It now
+  constructs the class, as on the evaluator.
+- A module that both from-imports a class or enum and exports a type alias for
+  it (`from leaf import Widget;` with `export type Widget = leaf.Widget;`) no
+  longer makes values built through the alias fail their own type: returning,
+  assigning or storing `facade.Widget("a")` or `facade.Shade.Dark` where
+  `facade.Widget` or `facade.Shade` is declared was rejected as
+  "cannot return facade.Widget from ... returning facade.Widget".
+
+## 1.52.1
+
+### Security
+
+- `geblang -m http.server` no longer serves a file through a symlink that
+  resolves outside the served directory; such requests get 404. Symlinks that
+  stay inside the directory still work.
+- Behind a trusted proxy, an `X-Forwarded-For` entry with a port
+  (`198.51.100.7:4711`, `[2001:db8::7]:4711`) was skipped, so `clientIp` came
+  from an address further left, which the client controls. Such entries are
+  now read as the client address, and an entry that is not an address stops
+  the walk at the nearest trusted proxy instead of being skipped. A client
+  behind a proxy that appends ports could otherwise get past IP allowlists,
+  bans and rate limits.
+
+### Fixed
+
+- `geblang -m http.server` decoded the request path a second time, so a file
+  whose name contains `%` (such as `a%41.txt`) could not be served, and a name
+  containing `?` was cut short. Directory listings now percent-encode their
+  links, so names with spaces, `#` or `%` link correctly.
+
+### Added
+
+- `http.server.handler(root)` returns a request handler that serves files under
+  `root`, for use with `http.serve` or `http.listen`.
+
 ## 1.52.0
 
 ### Changed

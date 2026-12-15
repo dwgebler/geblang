@@ -5184,11 +5184,22 @@ func (a *Analyzer) importedConstructorType(call *ast.CallExpression) (typeInfo, 
 	if !a.sourceTypes.isClass(name) {
 		return typeInfo{}, false
 	}
-	info := typeInfo{name: name, known: true}
+	info := a.importedTypeInfo(name)
 	for _, arg := range call.TypeArguments {
 		info.args = append(info.args, a.typeInfoFromRef(arg))
 	}
 	return info, true
+}
+
+// importedTypeInfo spells an imported type name as a declared annotation of it resolves, so an alias compares equal to its target.
+func (a *Analyzer) importedTypeInfo(name string) typeInfo {
+	if a.typeAliasLookup != nil {
+		ref := &ast.TypeRef{Name: name}
+		if expanded := typealias.Expand(ref, a.typeAliasLookup); expanded != ref && expanded.Operator == "" && len(expanded.Arguments) == 0 && !expanded.Nullable && !expanded.ListAlias && !expanded.Signature {
+			return typeInfo{name: expanded.Name, known: true}
+		}
+	}
+	return typeInfo{name: name, known: true}
 }
 
 // importedEnumVariantType types `Enum.Variant` for a from-imported enum and `mod.Enum.Variant` by the enum name as written.
@@ -5218,7 +5229,7 @@ func (a *Analyzer) importedEnumVariantType(expr *ast.SelectorExpression) (typeIn
 	if !a.sourceTypes.isEnumVariant(name, expr.Name.Value) {
 		return typeInfo{}, false
 	}
-	return typeInfo{name: name, known: true}, true
+	return a.importedTypeInfo(name), true
 }
 
 // A payload variant is a constructor, not a value of the enum.

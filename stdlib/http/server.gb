@@ -42,26 +42,42 @@ func contentType(string filePath): string {
     return "application/octet-stream";
 }
 
+/* The server has already percent-decoded and cleaned the path; decoding again would corrupt names containing %. */
 func requestPath(dict<string, any> request): string {
-    string raw = request["path"] as string;
-    if (raw.contains("?")) {
-        let parts = raw.split("?");
-        raw = parts[0] as string;
+    list<string> kept = [];
+    for (segment in (request["path"] as string).split("/")) {
+        string s = segment as string;
+        if (s == "..") {
+            return "";
+        }
+        if (!s.isEmpty() && s != ".") {
+            kept.push(s);
+        }
     }
-    if (raw.startsWith("/")) {
-        raw = raw[1..];
-    }
-    if (raw.isEmpty()) {
+    if (kept.isEmpty()) {
         return ".";
     }
-    string cleaned = path.clean(url.decode(raw));
-    if (cleaned == ".") {
-        return ".";
-    }
-    if (cleaned.startsWith("/") || cleaned == ".." || cleaned.startsWith("../")) {
+    return kept.join("/");
+}
+
+func containedPath(string realRoot, string target): string {
+    try {
+        string real = path.real(target);
+        if (real == realRoot) {
+            return real;
+        }
+        string rel = path.rel(realRoot, real);
+        if (rel == ".." || rel.startsWith("../") || rel.startsWith("..\\")) {
+            return "";
+        }
+        return real;
+    } catch (Error e) {
         return "";
     }
-    return cleaned;
+}
+
+func escapeSegment(string segment): string {
+    return url.encode(segment).replace("+", "%20");
 }
 
 func textResponse(int status, string body): dict<string, any> {
@@ -89,40 +105,50 @@ func fileResponse(string filePath): dict<string, any> {
 }
 
 func directoryListing(string requestPath, string directory): dict<string, any> {
-    string prefix = requestPath;
-    if (prefix.isEmpty() || prefix == ".") {
-        prefix = "/";
-    }
-    if (!prefix.endsWith("/")) {
-        prefix = prefix + "/";
+    string prefix = "/";
+    if (requestPath != ".") {
+        for (segment in requestPath.split("/")) {
+            prefix = prefix + escapeSegment(segment as string) + "/";
+        }
     }
     string body = "<!doctype html><meta charset=\"utf-8\"><title>Directory listing</title><h1>Directory listing</h1><ul>";
     for (name in io.listDir(directory)) {
         string item = name as string;
-        string href = prefix + item;
+        string href = prefix + escapeSegment(item);
         body = body + "<li><a href=\"" + encoding.htmlEscape(href) + "\">" + encoding.htmlEscape(item) + "</a></li>";
     }
     return htmlResponse(body + "</ul>");
 }
 
-export func handle(dict<string, any> request): dict<string, any> {
+func serveFrom(string realRoot, dict<string, any> request): dict<string, any> {
     string relative = requestPath(request);
     if (relative.isEmpty()) {
         return textResponse(403, "forbidden\n");
     }
-    string target = path.join(sys.cwd(), relative);
-    if (!io.exists(target)) {
+    string target = containedPath(realRoot, path.join(realRoot, relative));
+    if (target.isEmpty()) {
         return textResponse(404, "not found\n");
     }
-    let info = io.stat(target);
-    if (info["isDir"] as bool) {
-        string index = path.join(target, "index.html");
-        if (io.exists(index)) {
+    if (io.stat(target)["isDir"] as bool) {
+        string index = containedPath(realRoot, path.join(target, "index.html"));
+        if (!index.isEmpty() && (io.stat(index)["isFile"] as bool)) {
             return fileResponse(index);
         }
         return directoryListing(relative, target);
     }
     return fileResponse(target);
+}
+
+/** Returns a request handler serving files under root; symlinks resolving outside root are not served. */
+export func handler(string root): callable {
+    string realRoot = path.real(root);
+    return func(dict<string, any> request): dict<string, any> {
+        return serveFrom(realRoot, request);
+    };
+}
+
+export func handle(dict<string, any> request): dict<string, any> {
+    return serveFrom(path.real(sys.cwd()), request);
 }
 
 export func main(list<string> args): int {

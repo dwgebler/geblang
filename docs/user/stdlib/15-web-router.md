@@ -76,13 +76,16 @@ Route paths are segments separated by `/`; a segment starting with `:` is a
 parameter that matches any single segment and is available in
 `request["params"]`. A request path matches a route with the same number of
 segments, ignoring a trailing slash (`/users/7/` matches `/users/:id`).
-The request keeps its raw `path`, so middleware can still tell `/docs` from
+The request keeps its `path` unchanged, so middleware can still tell `/docs` from
 `/docs/` (for example, to redirect to the slashed form). The router also adds
 `routePath`, the path it matches on (`/admin/` and `/admin//` give `/admin`;
 `/` stays `/`). Write path guards against `routePath`, so `/admin/` cannot slip
 past a check for `/admin`. It is `request["routePath"]` in a dict middleware,
 `req.routePath` on an `http.Request`, and `routePath()` on a `web.http`
-`Request` or `Context`. The query string is not changed.
+`Request` or `Context`. The query string is not changed. `rawPath()` on a
+`web.http` `Request` or `Context` returns the path as the client sent it, still
+percent-encoded, or `path()` for a request built by hand without one; see
+[Server request and response objects](14-http-net.md#server-request-and-response-objects).
 
 When several routes match, the most specific one wins, whatever order they
 were registered in: at the first segment where two routes differ, a fixed

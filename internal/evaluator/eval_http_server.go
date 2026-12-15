@@ -711,6 +711,7 @@ func httpRequestEntries(request *http.Request, body []byte) map[string]runtime.D
 	}
 	put("method", runtime.String{Value: request.Method})
 	put("path", runtime.String{Value: cleanRequestPath(request.URL.Path)})
+	put("rawPath", runtime.String{Value: request.URL.EscapedPath()})
 	put("query", runtime.String{Value: request.URL.RawQuery})
 	put("remoteAddr", runtime.String{Value: request.RemoteAddr})
 	put("body", runtime.String{Value: string(body)})
@@ -1024,11 +1025,12 @@ func clientIPFromForwarded(xff, fallback string, tp *trustedProxies) string {
 	parts := strings.Split(xff, ",")
 	leftmost := ""
 	for i := len(parts) - 1; i >= 0; i-- {
-		candidate := strings.TrimSpace(parts[i])
-		ip := net.ParseIP(candidate)
+		ip := forwardedEntryIP(strings.TrimSpace(parts[i]))
 		if ip == nil {
-			continue
+			// Entries further left are client-supplied; never skip past one we cannot read.
+			break
 		}
+		candidate := ip.String()
 		if !tp.trusts(ip) {
 			return candidate
 		}
@@ -1038,6 +1040,20 @@ func clientIPFromForwarded(xff, fallback string, tp *trustedProxies) string {
 		return leftmost
 	}
 	return fallback
+}
+
+// forwardedEntryIP accepts ip, ip:port, [ipv6] and [ipv6]:port, the forms proxies append.
+func forwardedEntryIP(entry string) net.IP {
+	if ip := net.ParseIP(entry); ip != nil {
+		return ip
+	}
+	if host, _, err := net.SplitHostPort(entry); err == nil {
+		return net.ParseIP(host)
+	}
+	if strings.HasPrefix(entry, "[") && strings.HasSuffix(entry, "]") {
+		return net.ParseIP(entry[1 : len(entry)-1])
+	}
+	return nil
 }
 
 func requestStringField(this *runtime.Instance, name string) string {

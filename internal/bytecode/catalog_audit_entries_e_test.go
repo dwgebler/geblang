@@ -361,6 +361,7 @@ func init() {
 		"method:net.IpSet.remove":   {setup: `let s = net.ipSet(["1.2.3.4"]);`, probes: []string{`s.remove("1.2.3.4")`}},
 		"method:net.IpSet.contains": {setup: `let s = net.ipSet(["10.0.0.0/8"]);`, probes: []string{`s.contains("10.1.1.1")`}},
 		"method:net.IpSet.size":     {setup: `let s = net.ipSet(["10.0.0.0/8"]);`, probes: []string{"s.size()"}},
+		"method:net.IpSet.entries":  {setup: `let s = net.ipSet(["10.0.0.0/8", "1.2.3.4"]);`, probes: []string{"s.entries()"}},
 		"method:net.IpSet.clear":    {setup: `let s = net.ipSet(["10.0.0.0/8"]);`, probes: []string{"s.clear()"}},
 
 		// web

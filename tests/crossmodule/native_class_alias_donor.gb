@@ -1,0 +1,5 @@
+module native_class_alias_donor;
+
+import http;
+
+export type Reply = http.Response;

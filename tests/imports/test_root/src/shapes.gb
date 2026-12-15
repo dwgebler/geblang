@@ -1,0 +1,17 @@
+module testroot.shapes;
+
+export class Shape {
+    string name;
+
+    func Shape(string name) {
+        this.name = name;
+    }
+
+    func describe(): string {
+        return this.name + " with area " + (this.area() as string);
+    }
+
+    func area(): int {
+        return 0;
+    }
+}

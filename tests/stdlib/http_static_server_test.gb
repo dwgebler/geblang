@@ -1,0 +1,113 @@
+/**
+ * @title http.server static file confinement and path names
+ * @summary The static server serves the decoded request path once, keeps files
+ * whose names contain % or ?, refuses dot-dot and symlinks resolving outside its
+ * root, and percent-encodes directory-listing links.
+ */
+import test;
+import http;
+import io;
+import path;
+import http.server as staticserver;
+
+class HttpStaticServerTest extends test.Test {
+    func fixture(string base): string {
+        let root = path.join(base, "pub");
+        io.mkdir(path.join(root, "sub"), 493);
+        io.writeText(path.join(base, "secret.txt"), "secret");
+        io.writeText(path.join(root, "ok.txt"), "ok");
+        io.writeText(path.join(root, "a%41.txt"), "percent");
+        io.writeText(path.join(root, "aA.txt"), "decoded");
+        io.writeText(path.join(root, "a?b.txt"), "question");
+        io.writeText(path.join(root, "sub", "my file#1.txt"), "spaced");
+        io.symlink(path.join(base, "secret.txt"), path.join(root, "leak.txt"));
+        io.symlink(base, path.join(root, "up"));
+        io.symlink(path.join("..", "ok.txt"), path.join(root, "sub", "inner.txt"));
+        return root;
+    }
+
+    func get(callable serve, string p): dict<string, any> {
+        return serve({"method": "GET", "path": p}) as dict<string, any>;
+    }
+
+    func text(dict<string, any> response): string {
+        let body = response["body"];
+        return body instanceof bytes ? (body as bytes).toString() : body as string;
+    }
+
+    @test
+    func servesNamesContainingPercentAndQuestionMarkUnchanged(): void {
+        let base = io.tempDir("geb-static-*");
+        defer io.remove(base);
+        let serve = staticserver.handler(this.fixture(base));
+
+        let percent = this.get(serve, "/a%41.txt");
+        let question = this.get(serve, "/a?b.txt");
+
+        this.assertEquals(200, percent["status"]);
+        this.assertEquals("percent", this.text(percent));
+        this.assertEquals(200, question["status"]);
+        this.assertEquals("question", this.text(question));
+    }
+
+    @test
+    func refusesSymlinksResolvingOutsideRoot(): void {
+        let base = io.tempDir("geb-static-*");
+        defer io.remove(base);
+        let serve = staticserver.handler(this.fixture(base));
+
+        let fileLink = this.get(serve, "/leak.txt");
+        let dirLink = this.get(serve, "/up/secret.txt");
+        let inner = this.get(serve, "/sub/inner.txt");
+
+        this.assertEquals(404, fileLink["status"]);
+        this.assertEquals(404, dirLink["status"]);
+        this.assertEquals(200, inner["status"]);
+        this.assertEquals("ok", this.text(inner));
+    }
+
+    @test
+    func refusesDotDotSegments(): void {
+        let base = io.tempDir("geb-static-*");
+        defer io.remove(base);
+        let serve = staticserver.handler(this.fixture(base));
+
+        let direct = this.get(serve, "/../secret.txt");
+        let nested = this.get(serve, "/sub/../../secret.txt");
+
+        this.assertEquals(403, direct["status"]);
+        this.assertEquals(403, nested["status"]);
+    }
+
+    @test
+    func listingLinksArePercentEncoded(): void {
+        let base = io.tempDir("geb-static-*");
+        defer io.remove(base);
+        let serve = staticserver.handler(this.fixture(base));
+
+        let listing = this.text(this.get(serve, "/sub/"));
+
+        this.assertTrue(listing.contains("href=\"/sub/my%20file%231.txt\""));
+        this.assertTrue(listing.contains(">my file#1.txt<"));
+    }
+
+    @tag("integration")
+    @test
+    func encodedRequestPathsDecodeOnceOverHttp(): void {
+        let base = io.tempDir("geb-static-*");
+        defer io.remove(base);
+        let server = http.listen("127.0.0.1:0", staticserver.handler(this.fixture(base)));
+        defer http.close(server);
+        let origin = "http://" + http.serverAddr(server);
+
+        let percent = http.get(origin + "/a%2541.txt");
+        let question = http.get(origin + "/a%3Fb.txt");
+        let traversal = http.get(origin + "/%2e%2e/secret.txt");
+        let doubled = http.get(origin + "/%252e%252e/secret.txt");
+
+        this.assertEquals("percent", percent.text());
+        this.assertEquals("question", question.text());
+        this.assertEquals(404, traversal.status());
+        this.assertEquals(404, doubled.status());
+    }
+}

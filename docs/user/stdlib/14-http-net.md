@@ -950,6 +950,7 @@ io.println(req.method + " " + req.header("X-Id"));   # POST 7
 | `req.method` | field: "GET", "POST", ... |
 | `req.path` | field: the URL path |
 | `req.routePath` | field set by `web` routing: the path the router matched, without a trailing slash; null otherwise |
+| `req.rawPath` | field: the path as the client sent it, still percent-encoded; null on a request built by hand without one (1.53.0) |
 | `req.isMethod("POST")` | Whether the method is POST. |
 | `req.scheme()` | "http" or "https" |
 | `req.isSecure()` | scheme is https |
@@ -970,6 +971,14 @@ io.println(req.method + " " + req.header("X-Id"));   # POST 7
 | `req.routeParams()` | dict<string, string>: all path parameters |
 | `req.bodyBytes()` | body as raw bytes (text()/bodyText() give a string) |
 | `req.toDict()` | a plain dict<string, any> snapshot |
+
+`req.path` is percent-decoded and cleaned: dot segments are resolved and
+repeated slashes collapsed, so `/a/%2e%2e/b` arrives as `/b`. `req.rawPath`
+keeps the client's spelling (`/a/%2e%2e/b`), for inspecting requests, logging
+and verifying signatures computed over the URL as sent. Route, serve files and
+make access decisions with `path` or `routePath`, never by decoding `rawPath`
+yourself: a second decode is how encoded `..` and `/` slip past a check. The
+request dict has the same `rawPath` key.
 
 Server Response builders all return a `Response` (the same object the
 client returns, with the `status()` / `ok()` / status-predicate methods):
@@ -1026,9 +1035,11 @@ http.listen(":8080", handler, {"trustedProxies": ["private"]});
 Entries are IPs or CIDRs; the keyword `"private"` expands to loopback,
 link-local, and RFC 1918 / ULA ranges. When the immediate peer is trusted,
 `clientIp()` is taken from `X-Forwarded-For` (the rightmost address that is
-not itself a trusted proxy; entries that are not IP addresses are skipped,
-and when every address is a trusted proxy the leftmost one is used, or the
-peer's own address if there are none), `scheme()`/`isSecure()` from
+not itself a trusted proxy; an entry may carry a port, as in
+`198.51.100.7:4711` or `[2001:db8::7]:4711`; the walk stops at an entry that
+is not an address and uses the nearest trusted proxy, since entries further
+left are client-supplied; when every address is a trusted proxy the leftmost
+one is used, or the peer's own address if there are none), `scheme()`/`isSecure()` from
 `X-Forwarded-Proto`, and `host()` from `X-Forwarded-Host`. A header sent on
 several lines is read as one comma-separated list in line order, so an
 address a proxy appends on its own line is still the rightmost. From an
@@ -1253,6 +1264,7 @@ while servers use it:
 | `remove(entry)` | `bool` | Removes an IP or CIDR; returns whether it was present. |
 | `contains(ip)` | `bool` | True when `ip` is in the set or one of its prefixes; false for an invalid address. IPv4-mapped IPv6 addresses match their IPv4 form. |
 | `size()` | `int` | Number of unexpired entries. |
+| `entries()` | `list<string>` | The unexpired entries sorted by address: a single address as `192.0.2.7`, a prefix as `10.0.0.0/8`, IPv4-mapped addresses in IPv4 form (1.53.0). |
 | `clear()` | `void` | Removes every entry. |
 
 ```gb
@@ -1289,6 +1301,20 @@ geblang -m http.server 8080
 The optional port defaults to `8000`. The server binds to `127.0.0.1`, serves
 `index.html` for directories when present, and otherwise renders a simple
 directory listing.
+
+The server refuses `..` segments with 403 and does not serve symlinks that
+resolve outside the served directory (404). To serve another directory from
+your own program, pass `http.server.handler(root)` to `http.serve` or
+`http.listen`:
+
+```gb
+import http;
+import http.server as staticserver;
+
+http.serve("127.0.0.1:8000", staticserver.handler("public"));
+```
+
+`root` must exist; `handler` resolves it once, when called.
 
 ## WebSocket
 

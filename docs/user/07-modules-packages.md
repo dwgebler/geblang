@@ -839,7 +839,11 @@ local files. For other names, resolution preserves these existing stages:
 2. Package manifests found from those directories: `source`, then `paths`,
    followed by dependencies recursively. Within a package root, try the full
    dotted path, then the path with that package's declared name removed.
-3. A direct dotted path relative to the current working directory.
+3. When resolution starts inside a package's `tests/` directory, names under
+   `<package>.tests.` map to that directory: `tally.tests.support.db` is
+   `tests/support/db.gb` or `tests/support/db/init.gb`. Only the package whose
+   `tests/` holds the starting file gets this stage, not its dependencies.
+4. A direct dotted path relative to the current working directory.
 
 Each candidate base tries `.gb` before `/init.gb`; the first existing file
 wins. Dependency entries are traversed by alphabetical key, depth first. Use
@@ -1121,36 +1125,108 @@ stdlib externally and the native internally:
 The two surfaces of a bundled dual-name module are always disjoint, so
 a member resolves the same way on both runtimes.
 
-## Multi-Module Layout
+## Project Layout
 
-An idiomatic project keeps executable entry points thin and moves reusable code
-into modules:
+Geblang does not impose a layout. Start with the smallest shape that fits and
+move to the next one when the code asks for it; each shape below keeps working
+as the project grows into the next.
+
+### A script
+
+One file and no manifest. Run it with `geblang run hello.gb`. Imports reach
+built-in modules and files beside the script.
 
 ```text
-geblang.yaml
-src/
-  main.gb
-  config.gb
-  domain.gb
-  repository.gb
-  service.gb
+hello.gb
 ```
 
-See `examples/expense_tracker/` for a small multi-module application.
+### A package with flat modules
 
-Recommended shape:
+When the program outgrows one file, run `geblang init` to write a
+`geblang.yaml` and keep one module per concern in `src/`. The entry point stays
+thin: it reads arguments, wires the modules together and calls into them, so
+the rest of the program can be imported and tested without running it.
 
 ```text
+geblang.yaml       # name: tally, source: src
 src/
-  main.gb          # entry point, wiring, command dispatch
-  config.gb        # config loading
+  main.gb          # module main; export func main(list<string> args): int
+  counter.gb       # module counter;
+  report.gb        # module report;
+tests/
+  counter_test.gb  # import counter;
+```
+
+`geblang run -m main` calls the exported `main`, and `geblang test tests/` runs
+the tests. A short module name works only while it differs from every built-in
+module: `module config;` in `src/config.gb` loses `import config` to the
+built-in `config` module, and `config`, `log`, `http`, `web` and the other
+[reserved names](#reserved-built-in-module-names) are taken. `geblang resolve
+NAME` prints `builtin: NAME` or a stdlib path for a reserved name.
+
+### A package with namespaced modules
+
+Naming every module under the package namespace, the `name` in `geblang.yaml`,
+removes the collision for good and is the better default for anything you
+publish or expect to grow: `src/config.gb` declares `module tally.config;` and
+is imported as `import tally.config as config;`, from `src/` and from `tests/`
+alike. A short declaration such as `module config;` in a package is also
+reachable by its full name, `tally.config`.
+
+### Subdirectories by concern
+
+As the domain grows, group modules into directories by concern. The directory
+becomes part of the module name, which must carry the namespace:
+`module web.routes;` is rejected because `web` is reserved, while
+`module expense.web.routes;` is fine.
+
+```text
+geblang.yaml       # name: expense
+src/
+  main.gb          # module main;
+  config.gb        # module expense.config;
   domain/
-    expense.gb     # classes and domain rules
+    expense.gb     # module expense.domain.expense; classes and domain rules
   storage/
-    repository.gb  # database or file persistence
+    repository.gb  # module expense.storage.repository; persistence
   web/
-    routes.gb      # HTTP route registration
+    routes.gb      # module expense.web.routes; HTTP route registration
+tests/
+  domain/
+    expense_test.gb
+  storage/
+    repository_test.gb
 ```
 
-Keep entry points thin. The rest of the application should be importable and
-testable without running the program.
+Name directories after what the code is about, such as `domain`, `storage` or
+`billing`, rather than one directory per kind of file, and keep each module
+small enough to read in one sitting. `examples/expense_tracker/` is a small
+multi-module application.
+
+### Where tests go
+
+`geblang test DIR` runs every `*_test.gb` file under `DIR`. A separate `tests/`
+directory, mirroring `src/`, keeps test files out of the source tree; a
+`counter_test.gb` beside `counter.gb` also works and suits small packages.
+
+Helpers that only tests use, such as fixtures or a schema loader, live in
+`tests/` under the `<package>.tests` namespace:
+
+```text
+tests/
+  fixtures.gb        # module tally.tests.fixtures;
+  support/db.gb      # module tally.tests.support.db;
+  counter_test.gb    # import tally.tests.fixtures as fixtures;
+```
+
+These names resolve only for code that starts inside `tests/`: a test file, a
+helper, or a script run as `geblang run tests/try.gb`. A program that starts in
+`src/` cannot import them, and `geblang build`, which resolves from the package
+directory, never includes them. Test files are never bundled either:
+`geblang build` includes only the modules the entry point imports.
+
+### Several packages
+
+When parts of a project need their own manifests, versions or dependencies,
+such as a shared domain package used by an API and a worker, make it a
+[workspace](#workspaces) of packages, each with one of the layouts above.

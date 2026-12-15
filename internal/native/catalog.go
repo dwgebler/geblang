@@ -913,7 +913,7 @@ var stdlibCatalog = map[string]*lazyDoc[ModuleDoc]{
 			"fetchStream":        Fn([]string{"list<any> requests"}, "FetchStream", "Performs multiple requests (dict specs or Builders) concurrently and yields each Response as it completes."),
 			"parseJson":          Fn([]string{"Response response"}, "any", "Parses a response body as JSON."),
 		}, Classes: map[string]string{
-			"Request":        "HTTP request; http.Request(dict) builds one from a request dict. Fields: method, path, routePath (the path the router matched, set by web routing), query, remoteAddr, body, headers.",
+			"Request":        "HTTP request; http.Request(dict) builds one from a request dict. Fields: method, path, routePath (the path the router matched, set by web routing), rawPath (the path as sent, still percent-encoded), query, remoteAddr, body, headers.",
 			"Response":       "HTTP response. Fields: status, body, headers, and url (the final URL after redirects, for client responses).",
 			"Client":         "Reusable HTTP client. Build via http.newClient(opts).",
 			"Builder":        "Fluent request builder. Start with http.build(url) and chain header/body/send/timeoutMs/etc.",
@@ -1291,6 +1291,7 @@ var stdlibCatalog = map[string]*lazyDoc[ModuleDoc]{
 				"remove":   Fn([]string{"string entry"}, "bool", "Removes an IP or CIDR; returns whether it was present."),
 				"contains": Fn([]string{"string ip"}, "bool", "True when ip is in the set or inside one of its prefixes; false for an invalid address."),
 				"size":     Fn([]string{}, "int", "Number of unexpired entries."),
+				"entries":  Fn([]string{}, "list<string>", "Unexpired entries, sorted: a single address as 1.2.3.4, a prefix as 10.0.0.0/8."),
 				"clear":    Fn([]string{}, "void", "Removes every entry."),
 			},
 		}}
@@ -3925,8 +3926,9 @@ var stdlibCatalog = map[string]*lazyDoc[ModuleDoc]{
 	}),
 	"http.server": module(func() ModuleDoc {
 		return ModuleDoc{Functions: map[string]FunctionDoc{
-			"handle": Fn([]string{"dict<string, any> request"}, "dict<string, any>", "Handles a request and returns a response."),
-			"main":   Fn([]string{"list<string> args"}, "int", "Program entry point."),
+			"handle":  Fn([]string{"dict<string, any> request"}, "dict<string, any>", "Handles a request and returns a response."),
+			"handler": Fn([]string{"string root"}, "callable", "Returns a request handler serving files under root; symlinks resolving outside root are not served."),
+			"main":    Fn([]string{"list<string> args"}, "int", "Program entry point."),
 		}}
 	}),
 	"web.auth": module(func() ModuleDoc {
@@ -4075,6 +4077,7 @@ var stdlibCatalog = map[string]*lazyDoc[ModuleDoc]{
 				"params":       Fn([]string{}, "dict<string, any>", "Returns route parameters."),
 				"path":         Fn([]string{}, "string", "Returns the request path."),
 				"routePath":    Fn([]string{}, "string", "Returns the path the router matched: no trailing slash, except for /."),
+				"rawPath":      Fn([]string{}, "string", "Returns the path as the client sent it, still percent-encoded; falls back to path()."),
 				"query":        Fn([]string{}, "dict<string, any>", "Returns parsed query parameters."),
 				"queryParam":   Fn([]string{"string name"}, "string", "Returns a single query parameter value."),
 				"redirect":     Fn([]string{"string location"}, "dict<string, any>", "Returns a redirect response."),
@@ -4102,6 +4105,7 @@ var stdlibCatalog = map[string]*lazyDoc[ModuleDoc]{
 				"params":       Fn([]string{}, "dict<string, any>", "Returns route parameters."),
 				"path":         Fn([]string{}, "string", "Returns the request path."),
 				"routePath":    Fn([]string{}, "string", "Returns the path the router matched: no trailing slash, except for /."),
+				"rawPath":      Fn([]string{}, "string", "Returns the path as the client sent it, still percent-encoded; falls back to path()."),
 				"query":        Fn([]string{}, "dict<string, any>", "Returns parsed query parameters."),
 				"queryParam":   Fn([]string{"string name"}, "string", "Returns a single query parameter value."),
 				"toDict":       Fn([]string{}, "dict<string, any>", "Returns the underlying dictionary."),

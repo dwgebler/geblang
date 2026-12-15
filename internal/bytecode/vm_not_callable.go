@@ -62,7 +62,7 @@ func (vm *VM) checkInvokable(instruction Instruction, ip int) (int, error) {
 		return ip, nil
 	}
 	switch value.(type) {
-	case runtime.BytecodeFunction, runtime.OverloadedFunction, runtime.BytecodeClass:
+	case runtime.BytecodeFunction, runtime.OverloadedFunction, runtime.BytecodeClass, *runtime.Class:
 		return ip, nil
 	}
 	if vm.isCallableValue(value) {

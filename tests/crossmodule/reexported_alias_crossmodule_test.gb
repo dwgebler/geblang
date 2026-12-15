@@ -1,0 +1,68 @@
+/**
+ * @title Aliases that also from-import their target
+ * @summary A module that both from-imports a class or enum and exports a type
+ * alias for it lets callers construct, return, pass and store values through
+ * the alias with the alias as the declared type.
+ */
+import test;
+import reexported_alias_facade_donor as facade;
+
+func build(string label): facade.Widget {
+    return facade.Widget(label);
+}
+
+func buildViaLocal(string label): facade.Widget {
+    let widget = facade.Widget(label);
+    return widget;
+}
+
+func labelOf(facade.Widget widget): string {
+    return widget.label;
+}
+
+func dark(): facade.Shade {
+    return facade.Shade.Dark;
+}
+
+class Holder {
+    facade.Widget widget;
+
+    func Holder() {
+        this.widget = facade.Widget("held");
+    }
+
+    func make(): facade.Widget {
+        return facade.Widget("method");
+    }
+}
+
+class ReexportedAliasTest extends test.Test {
+    @test
+    func constructedValueReturnsThroughTheAlias(): void {
+        let direct = build("direct");
+        let viaLocal = buildViaLocal("local");
+
+        this.assertEquals("direct", direct.label);
+        this.assertEquals("local", viaLocal.label);
+    }
+
+    @test
+    func constructedValuePassesAndStoresAsTheAlias(): void {
+        facade.Widget typed = facade.Widget("typed");
+
+        let passed = labelOf(facade.Widget("passed"));
+        let holder = Holder();
+
+        this.assertEquals("typed", typed.label);
+        this.assertEquals("passed", passed);
+        this.assertEquals("held", holder.widget.label);
+        this.assertEquals("method", holder.make().label);
+    }
+
+    @test
+    func enumVariantReturnsThroughTheAlias(): void {
+        let shade = dark();
+
+        this.assertTrue(shade == facade.Shade.Dark);
+    }
+}
