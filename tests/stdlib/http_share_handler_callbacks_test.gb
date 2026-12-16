@@ -1,0 +1,110 @@
+import crypt;
+import http;
+import sys;
+import test;
+import web.websocket as ws;
+
+class Tally {
+    list<string> seen = [];
+}
+
+class ShareHandlerCallbacksTest extends test.Test {
+    func streamServer(Tally tally, dict<string, any> opts): any {
+        return http.listen("127.0.0.1:0", func(dict<string, any> request): dict<string, any> {
+            return http.stream(func(http.StreamHandle handle): void {
+                tally.seen.push("stream");
+                http.streamWrite(handle, "ok");
+                http.streamClose(handle);
+            });
+        }, opts);
+    }
+
+    func socketServer(Tally tally, dict<string, any> opts): any {
+        return http.listen("127.0.0.1:0", func(dict<string, any> request): dict<string, any> {
+            return ws.upgrade(func(ws.Connection conn): void {
+                tally.seen.push("socket");
+                conn.sendText("hi");
+                conn.close();
+            });
+        }, opts);
+    }
+
+    func fetch(any server): string {
+        try {
+            return http.get("http://" + http.serverAddr(server) + "/").text();
+        } finally {
+            http.close(server);
+        }
+    }
+
+    func talk(any server): string {
+        try {
+            let conn = ws.connect("ws://" + http.serverAddr(server) + "/");
+            let reply = conn.readText();
+            conn.close();
+            return reply;
+        } finally {
+            http.close(server);
+        }
+    }
+
+    @test
+    func aSharedHandlersStreamCallbackSharesItsState(): void {
+        let tally = Tally();
+
+        let body = this.fetch(this.streamServer(tally, {"shareHandler": true}));
+
+        this.assertEquals("ok", body);
+        this.assertEquals(["stream"], tally.seen);
+    }
+
+    @test
+    func aSharedHandlersWebSocketCallbackSharesItsState(): void {
+        let tally = Tally();
+
+        let reply = this.talk(this.socketServer(tally, {"shareHandler": true}));
+
+        this.assertEquals("hi", reply);
+        this.assertEquals(["socket"], tally.seen);
+    }
+
+    @test
+    func anIsolatedHandlersCallbacksStayIsolated(): void {
+        let tally = Tally();
+
+        let body = this.fetch(this.streamServer(tally, {}));
+        let reply = this.talk(this.socketServer(tally, {}));
+
+        this.assertEquals(["ok", "hi"], [body, reply]);
+        this.assertEquals([], tally.seen);
+    }
+
+    @test
+    func onErrorSharesProgramStateOnAnIsolatedServer(): void {
+        let tally = Tally();
+        let ca = crypt.generateSelfSignedCert({
+            "subject": {"commonName": "CA"},
+            "key": crypt.generateEcKey("P-256"),
+        });
+        let server = this.streamServer(tally, {
+            "tls": {"selfSigned": true, "clientCa": ca["cert"], "clientAuth": "require"},
+            "onError": func(string msg): void {
+                tally.seen.push("error");
+            },
+        });
+
+        try {
+            http.newClient({"tls": {"verify": false}}).get(
+                "https://" + http.serverAddr(server) + "/"
+            );
+        } catch (Error e) {
+            /* The handshake fails without a client certificate. */
+        }
+        for (int i = 0; i < 200 && tally.seen.isEmpty(); i += 1) {
+            sys.sleep(10);
+        }
+        http.close(server);
+
+        this.assertEquals(["error"], tally.seen);
+    }
+}

@@ -81,6 +81,11 @@ func yamlStringifyCtx(ctx ConversionContext, args []runtime.Value) (runtime.Valu
 
 // yamlNodeFor builds an ordered node tree so mappings keep the dict's key order.
 func yamlNodeFor(ctx ConversionContext, value runtime.Value) (*yamllib.Node, error) {
+	outer := ctx
+	ctx, err := GuardNesting(ctx, value, "yaml")
+	if err != nil {
+		return nil, err
+	}
 	switch v := value.(type) {
 	case *runtime.List:
 		node := &yamllib.Node{Kind: yamllib.SequenceNode}
@@ -122,7 +127,7 @@ func yamlNodeFor(ctx ConversionContext, value runtime.Value) (*yamllib.Node, err
 	case runtime.Set:
 		return yamlNodeFor(ctx, setAsList(v))
 	}
-	scalar, err := ValueToYAMLCtx(ctx, value)
+	scalar, err := ValueToYAMLCtx(outer, value)
 	if err != nil {
 		return nil, err
 	}

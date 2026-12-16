@@ -31,6 +31,9 @@ func DeepCopy(value Value, hooks *CopyHooks) (Value, error) {
 	state.keepInstanceFrozen = true
 	state.hooks = hooks
 	copied := state.cloneValue(value)
+	if state.tooDeep {
+		return nil, ErrValueTooDeep
+	}
 	if len(state.copied) == 0 {
 		return copied, nil
 	}

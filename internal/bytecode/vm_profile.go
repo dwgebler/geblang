@@ -83,5 +83,26 @@ func (vm *VM) callNativeMethod(method runtime.Function, instance *runtime.Instan
 	if method.NativeFrom != nil {
 		return method.NativeFrom(vm, instance, args)
 	}
+	if instance != nil && native.IsNativeModule(instance.Class.Module) {
+		args = vm.bridgeFunctionArgs(args)
+	}
 	return method.Native(instance, args)
+}
+
+// bridgeFunctionArgs makes VM functions callable by a native method; the callee shares program state, as module natives do.
+func (vm *VM) bridgeFunctionArgs(args []runtime.Value) []runtime.Value {
+	var bridged []runtime.Value
+	for i, arg := range args {
+		switch arg.(type) {
+		case runtime.BytecodeFunction, runtime.BytecodeClosure, runtime.OverloadedFunction:
+			if bridged == nil {
+				bridged = append([]runtime.Value(nil), args...)
+			}
+			bridged[i] = vm.wrapStatefulNativeValue(arg, false, &visitedContainers{})
+		}
+	}
+	if bridged == nil {
+		return args
+	}
+	return bridged
 }

@@ -291,14 +291,18 @@ func makeMessage(clientSeed string, nonce int64, method string, args []runtime.V
 }
 
 // protocolArgJSON encodes draw arguments for the message; decimals keep their original ten-place form so recorded draws replay identically whatever the display default.
-func protocolArgJSON(value runtime.Value) (any, error) {
+func protocolArgJSON(ctx ConversionContext, value runtime.Value) (any, error) {
+	ctx, err := GuardNesting(ctx, value, "browser")
+	if err != nil {
+		return nil, err
+	}
 	switch v := value.(type) {
 	case runtime.Decimal:
 		return json.Number(v.Value.FloatString(10)), nil
 	case *runtime.List:
 		items := make([]any, 0, len(v.Elements))
 		for _, item := range v.Elements {
-			converted, err := protocolArgJSON(item)
+			converted, err := protocolArgJSON(ctx, item)
 			if err != nil {
 				return nil, err
 			}
@@ -313,7 +317,7 @@ func protocolArgJSON(value runtime.Value) (any, error) {
 			if !ok {
 				return ValueToJSON(value)
 			}
-			converted, err := protocolArgJSON(entry.Value)
+			converted, err := protocolArgJSON(ctx, entry.Value)
 			if err != nil {
 				return nil, err
 			}
@@ -327,7 +331,7 @@ func protocolArgJSON(value runtime.Value) (any, error) {
 func mustValuesToJSON(args []runtime.Value) []any {
 	out := make([]any, 0, len(args))
 	for _, a := range args {
-		v, err := protocolArgJSON(a)
+		v, err := protocolArgJSON(ConversionContext{}, a)
 		if err != nil {
 			v = nil
 		}

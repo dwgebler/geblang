@@ -10,7 +10,10 @@ import browser;
 class BrowserLiveTest extends test.Test {
     func launch(): any {
         try {
-            return browser.launch({"args": ["--no-sandbox"], "viewport": {"width": 400, "height": 300}});
+            return browser.launch({
+                "args": ["--no-sandbox"],
+                "viewport": {"width": 400, "height": 300},
+            });
         } catch (PermissionError e) {
             this.skip("needs --allow-browser");
         } catch (Error e) {
@@ -23,7 +26,9 @@ class BrowserLiveTest extends test.Test {
     func capturesAndComparesScreenshots(): void {
         let b = this.launch();
         let p = b.newPage();
-        p.setContent("<body style='margin:0;background:white'><div id='d' style='width:30px;height:20px;background:blue'></div></body>");
+        p.setContent(
+            "<body style='margin:0;background:white'><div id='d' style='width:30px;height:20px;background:blue'></div></body>"
+        );
         let png = p.screenshotBytes({"selector": "#d"});
         let jpeg = p.screenshotBytes({"selector": "#d", "format": "jpeg", "quality": 90});
         this.assertGreaterThan(0, png.length());
@@ -35,9 +40,15 @@ class BrowserLiveTest extends test.Test {
         this.assertEquals(0, lossy["diffPixels"]);
         let full = p.screenshotBytes();
         this.assertFalse(browser.compareImages(png, full)["sameSize"]);
-        this.assertThrows(func(): void { p.screenshotBytes({"format": "gif"}); }, "png, jpeg or webp");
-        this.assertThrows(func(): void { p.screenshotBytes({"selector": "#d", "fullPage": true}); }, "only one");
-        this.assertThrows(func(): void { browser.compareImages(png, png, {"threshold": 2}); }, "between 0 and 1");
+        this.assertThrows(func(): void {
+            p.screenshotBytes({"format": "gif"});
+        }, "png, jpeg or webp");
+        this.assertThrows(func(): void {
+            p.screenshotBytes({"selector": "#d", "fullPage": true});
+        }, "only one");
+        this.assertThrows(func(): void {
+            browser.compareImages(png, png, {"threshold": 2});
+        }, "between 0 and 1");
         b.close();
     }
 
@@ -50,9 +61,15 @@ class BrowserLiveTest extends test.Test {
         this.assertEquals(42, p.waitForFunction("window.ready"));
         p.evaluate("setTimeout(() => document.getElementById('x').remove(), 100); null");
         p.waitFor("#x", {"state": "detached"});
-        this.assertThrowsOf(func(): void { p.waitFor("#x", {"state": "visible", "timeoutMs": 100}); }, "TimeoutError");
-        this.assertThrowsOf(func(): void { p.waitForFunction("false", {"timeoutMs": 100}); }, "TimeoutError");
-        this.assertThrows(func(): void { p.waitFor("#x", {"state": "gone"}); }, "attached, detached, visible or hidden");
+        this.assertThrowsOf(func(): void {
+            p.waitFor("#x", {"state": "visible", "timeoutMs": 100});
+        }, "TimeoutError");
+        this.assertThrowsOf(func(): void {
+            p.waitForFunction("false", {"timeoutMs": 100});
+        }, "TimeoutError");
+        this.assertThrows(func(): void {
+            p.waitFor("#x", {"state": "gone"});
+        }, "attached, detached, visible or hidden");
         b.close();
     }
 
@@ -60,8 +77,12 @@ class BrowserLiveTest extends test.Test {
     func drivesMouseAndKeyboardAndQueries(): void {
         let b = this.launch();
         let p = b.newPage();
-        p.setContent("<body style='margin:0'><div id='pad' style='width:200px;height:100px'></div><input id='t' value='hello'><input id='c' type='checkbox'><span class='i'>one</span><span class='i'>two</span><button id='off' disabled>x</button></body>");
-        p.evaluate("window.log = []; pad.addEventListener('click', e => log.push(e.offsetX + ',' + e.offsetY)); null");
+        p.setContent(
+            "<body style='margin:0'><div id='pad' style='width:200px;height:100px'></div><input id='t' value='hello'><input id='c' type='checkbox'><span class='i'>one</span><span class='i'>two</span><button id='off' disabled>x</button></body>"
+        );
+        p.evaluate(
+            "window.log = []; pad.addEventListener('click', e => log.push(e.offsetX + ',' + e.offsetY)); null"
+        );
         p.mouseClick(12, 34);
         p.drag(1, 1, 50, 50);
         this.assertEquals("12,34", p.evaluate("log[0]"));
@@ -80,8 +101,12 @@ class BrowserLiveTest extends test.Test {
         this.assertFalse(p.isEnabled("#off"));
         this.assertEquals(200, p.boundingBox("#pad")["width"]);
         this.assertNull(p.boundingBox("#missing"));
-        this.assertThrows(func(): void { p.press("Hyper"); }, "unknown key");
-        this.assertThrows(func(): void { p.mouseClick(1, 1, {"button": "side"}); }, "left, right or middle");
+        this.assertThrows(func(): void {
+            p.press("Hyper");
+        }, "unknown key");
+        this.assertThrows(func(): void {
+            p.mouseClick(1, 1, {"button": "side"});
+        }, "left, right or middle");
         b.close();
     }
 
@@ -115,7 +140,10 @@ class BrowserLiveTest extends test.Test {
         p.emulateMedia({"colorScheme": "dark"});
         this.assertTrue(p.evaluate("matchMedia('(prefers-color-scheme: dark)').matches"));
         p.setTimezone("Asia/Tokyo");
-        this.assertEquals("Asia/Tokyo", p.evaluate("Intl.DateTimeFormat().resolvedOptions().timeZone"));
+        this.assertEquals(
+            "Asia/Tokyo",
+            p.evaluate("Intl.DateTimeFormat().resolvedOptions().timeZone")
+        );
         let one = b.newContext({"userAgent": "One"});
         let two = b.newContext();
         this.assertEquals("One", one.newPage().evaluate("navigator.userAgent"));
@@ -126,5 +154,23 @@ class BrowserLiveTest extends test.Test {
         one.close();
         two.close();
         b.close();
+    }
+
+    @test
+    func routeHandlersStubResponsesAndShareState(): void {
+        let b = this.launch();
+        let p = b.newPage();
+        list<string> seen = [];
+        p.route("*/api/*", func(dict<string, any> req): ?dict<string, any> {
+            seen.push(req["url"] as string);
+            return {"status": 200, "headers": {"Content-Type": "text/plain"}, "body": "stubbed"};
+        });
+
+        p.goto("http://example.invalid/api/users");
+        let text = p.evaluate("document.body.innerText");
+        b.close();
+
+        this.assertEquals("stubbed", text);
+        this.assertEquals(["http://example.invalid/api/users"], seen);
     }
 }

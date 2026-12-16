@@ -4684,7 +4684,7 @@ func (vm *VM) runWrapperNative(args []runtime.Value, wrapper []Instruction, rawI
 			callVM = pooled
 		} else {
 			chunk.Instructions = meta.wrapperInstructions(base)
-			callVM = NewVMWithModuleLoader(chunk, vm.stdout, vm.moduleLoader)
+			callVM = NewWorkerVMWithModuleLoader(chunk, vm.stdout, vm.moduleLoader)
 			callVM.wrapperBase = base
 		}
 		callVM.wrapperTail = translated
@@ -4726,7 +4726,7 @@ func (vm *VM) runWrapperNative(args []runtime.Value, wrapper []Instruction, rawI
 		}
 	}
 	if callVM == nil {
-		callVM = NewVMWithModuleLoader(chunk, vm.stdout, vm.moduleLoader)
+		callVM = NewWorkerVMWithModuleLoader(chunk, vm.stdout, vm.moduleLoader)
 	}
 	callVM.wrapperArgPrefix = 0
 	if meta == nil {

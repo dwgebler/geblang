@@ -27,11 +27,12 @@ type storeEntry struct {
 
 // newStoreEntry snapshots value for storage: deeply frozen values are kept
 // by reference, anything else is deep-copied.
-func newStoreEntry(key, value runtime.Value) storeEntry {
+func newStoreEntry(key, value runtime.Value) (storeEntry, error) {
 	if runtime.IsDeepFrozen(value) {
-		return storeEntry{key: key, value: value, shared: true}
+		return storeEntry{key: key, value: value, shared: true}, nil
 	}
-	return storeEntry{key: key, value: runtime.CloneSnapshot(value)}
+	copied, err := runtime.CloneSnapshotChecked(value)
+	return storeEntry{key: key, value: copied}, err
 }
 
 // read returns the stored value for a caller: the value itself when it is
@@ -66,8 +67,12 @@ func registerStore(r *Registry) {
 		if err != nil {
 			return nil, err
 		}
+		entry, err := newStoreEntry(args[1], args[2])
+		if err != nil {
+			return nil, err
+		}
 		s.mu.Lock()
-		s.data[ks] = newStoreEntry(args[1], args[2])
+		s.data[ks] = entry
 		s.mu.Unlock()
 		return runtime.Null{}, nil
 	})
@@ -218,7 +223,10 @@ func registerStore(r *Registry) {
 		if entry, ok := s.data[ks]; ok {
 			return entry.read(), nil
 		}
-		entry := newStoreEntry(args[1], args[2])
+		entry, err := newStoreEntry(args[1], args[2])
+		if err != nil {
+			return nil, err
+		}
 		s.data[ks] = entry
 		return entry.read(), nil
 	})
@@ -244,7 +252,11 @@ func registerStore(r *Registry) {
 		if !runtime.ValuesEqual(current, args[2]) {
 			return runtime.Bool{Value: false}, nil
 		}
-		s.data[ks] = newStoreEntry(args[1], args[3])
+		entry, err := newStoreEntry(args[1], args[3])
+		if err != nil {
+			return nil, err
+		}
+		s.data[ks] = entry
 		return runtime.Bool{Value: true}, nil
 	})
 }

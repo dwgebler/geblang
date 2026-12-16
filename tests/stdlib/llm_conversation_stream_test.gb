@@ -1,0 +1,167 @@
+/**
+ * @title llm conversation streaming
+ * @summary run(input, {stream: true}) sends each model call through chatStream and reports text and thinking as onEvent events, with the tool loop and history unchanged.
+ */
+import llm;
+import test;
+
+/** Add two numbers. */
+func add(int a, int b): int {
+    return a + b;
+}
+
+/** Streams two pieces of thinking and text; can fail after the first text piece. */
+class Thinker implements llm.Client {
+    bool failMidway;
+    list<string> providerEvents = [];
+
+    func Thinker(bool failMidway = false) {
+        this.failMidway = failMidway;
+    }
+
+    func chat(list<dict<string, any>> messages, dict<string, any> opts): dict<string, any> {
+        throw RuntimeError("chat should not be called while streaming");
+    }
+
+    func chatStream(list<dict<string, any>> messages, dict<string, any> opts, callable callback): dict<string, any> {
+        let onEvent = opts["onEvent"] as callable;
+        onEvent({"type": "thinking", "text": "hmm"});
+        callback("Hel");
+        if (this.failMidway) {
+            throw llm.LlmError("stream broke", 0, "overloaded_error", false, 0, "", "");
+        }
+        callback("lo");
+        return {
+            "content": "Hello",
+            "model": "m",
+            "stopReason": "end_turn",
+            "usage": {"inputTokens": 1, "outputTokens": 2, "totalTokens": 3},
+        };
+    }
+
+    func embed(string text, dict<string, any> opts): dict<string, any> {
+        throw RuntimeError("no");
+    }
+
+    func analyzeImage(bytes image, string prompt, dict<string, any> opts): dict<string, any> {
+        throw RuntimeError("no");
+    }
+
+    func generateImage(string prompt, dict<string, any> opts): dict<string, any> {
+        throw RuntimeError("no");
+    }
+}
+
+/** Implements only the required methods, so chatStream is the interface default. */
+class ChatOnly implements llm.Client {
+    func chat(list<dict<string, any>> messages, dict<string, any> opts): dict<string, any> {
+        return {"content": "ok", "model": "m", "stopReason": "end_turn", "usage": {}};
+    }
+
+    func embed(string text, dict<string, any> opts): dict<string, any> {
+        throw RuntimeError("no");
+    }
+
+    func analyzeImage(bytes image, string prompt, dict<string, any> opts): dict<string, any> {
+        throw RuntimeError("no");
+    }
+
+    func generateImage(string prompt, dict<string, any> opts): dict<string, any> {
+        throw RuntimeError("no");
+    }
+}
+
+class Transcript {
+    list<string> lines = [];
+
+    func record(dict<string, any> event): void {
+        string kind = event["type"] as string;
+        if (kind == "text" || kind == "thinking") {
+            this.lines.push("${event["turn"]} ${kind} ${event["text"]}");
+        } else if (kind == "tool_call") {
+            this.lines.push("call ${event["call"]["name"]}");
+        }
+    }
+}
+
+class ConversationStreamTest extends test.Test {
+    @test
+    func streamsTextForEveryTurnOfTheToolLoop(): void {
+        let fake = llm.fake([
+            llm.textTurn("Let me check.", {"stopReason": "pause_turn"}),
+            llm.toolTurn("add", {"a": 2, "b": 3}),
+            llm.textTurn("It is 5."),
+        ]);
+        let transcript = Transcript();
+        let convo = llm.conversation(fake, {"model": "m", "tools": llm.tools([add])});
+
+        let result = convo.run("2 + 3?", {"stream": true, "onEvent": transcript.record});
+
+        this.assertEquals(["1 text Let me check.", "call add", "3 text It is 5."], transcript.lines);
+        this.assertEquals("It is 5.", result["content"]);
+        this.assertEquals(3, result["turns"]);
+        this.assertEquals(
+            ["chatStream", "chatStream", "chatStream"],
+            fake.requests.map((any r) => r["method"])
+        );
+    }
+
+    @test
+    func forwardsThinkingAndKeepsTheProvidersOwnEvents(): void {
+        list<string> seen = [];
+        let client = Thinker();
+        let convo = llm.conversation(client, {
+            "model": "m",
+            "onEvent": func(dict<string, any> e): void {
+                seen.push(e["type"] as string);
+            },
+        });
+        let transcript = Transcript();
+
+        let result = convo.run("hi", {"stream": true, "onEvent": transcript.record});
+
+        this.assertEquals(["1 thinking hmm", "1 text Hel", "1 text lo"], transcript.lines);
+        this.assertEquals(["thinking"], seen);
+        this.assertEquals("Hello", result["content"]);
+        this.assertEquals(3, result["usage"]["totalTokens"]);
+    }
+
+    @test
+    func withoutStreamingTheLoopStillCallsChat(): void {
+        let fake = llm.fake([llm.textTurn("plain")]);
+
+        let result = llm.conversation(fake, {"model": "m"}).run("hi");
+
+        this.assertEquals("plain", result["content"]);
+        this.assertEquals("chat", fake.requests[0]["method"]);
+    }
+
+    @test
+    func aClientWithoutChatStreamFailsClearly(): void {
+        let convo = llm.conversation(ChatOnly(), {"model": "m"});
+
+        this.assertThrows(func(): void {
+            convo.run("hi", {"stream": true});
+        }, "does not support chatStream()");
+    }
+
+    @test
+    func aFailedStreamLeavesTheHistoryBeforeTheTurn(): void {
+        let convo = llm.conversation(Thinker(true), {"model": "m"});
+        list<string> pieces = [];
+
+        this.assertThrows(func(): void {
+            convo.run("hi", {
+                "stream": true,
+                "onEvent": func(dict<string, any> e): void {
+                    if (e["type"] == "text") {
+                        pieces.push(e["text"] as string);
+                    }
+                },
+            });
+        });
+
+        this.assertEquals(["Hel"], pieces);
+        this.assertEquals([{"role": "user", "content": "hi"}], convo.messages);
+    }
+}

@@ -8,26 +8,51 @@ import (
 // ValuePath holds the lists, dicts, sets and instances on the path being rendered, so a renderer can mark one it meets again.
 type ValuePath struct {
 	ids []uintptr
+	// held indexes ids once the path is long enough that scanning it would make deep values quadratic.
+	held map[uintptr]int
 }
 
-// Enter reports false when v is already on the path; otherwise a reference value is pushed and the caller must Leave.
+const valuePathScanLimit = 64
+
+// Enter reports false when v is already on the path or the path is MaxValueDepth long; otherwise v is pushed and the caller must Leave.
 func (p *ValuePath) Enter(v Value) bool {
+	if len(p.ids) >= MaxValueDepth {
+		return false
+	}
 	id, ok := referenceIdentity(v)
 	if !ok {
-		p.ids = append(p.ids, 0)
-		return true
-	}
-	for _, held := range p.ids {
-		if held == id {
+		id = 0
+	} else if p.held != nil {
+		if p.held[id] > 0 {
 			return false
+		}
+	} else {
+		for _, held := range p.ids {
+			if held == id {
+				return false
+			}
 		}
 	}
 	p.ids = append(p.ids, id)
+	if p.held == nil && len(p.ids) > valuePathScanLimit {
+		p.held = make(map[uintptr]int, len(p.ids))
+		for _, held := range p.ids {
+			if held != 0 {
+				p.held[held]++
+			}
+		}
+	} else if p.held != nil && id != 0 {
+		p.held[id]++
+	}
 	return true
 }
 
 func (p *ValuePath) Leave() {
+	id := p.ids[len(p.ids)-1]
 	p.ids = p.ids[:len(p.ids)-1]
+	if p.held != nil && id != 0 {
+		p.held[id]--
+	}
 }
 
 type inspectWalk struct {

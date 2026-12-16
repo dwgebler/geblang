@@ -743,7 +743,7 @@ func (e *Evaluator) handleFetchPaused(sessionID string, params json.RawMessage) 
 
 	go func() {
 		reqDict := fetchRequestDict(ev.Request.URL, ev.Request.Method, ev.Request.Headers, ev.ResourceType)
-		callbackEval, callbackHandler := e.callbackEvaluator(handler)
+		callbackEval, callbackHandler := e.sharedCallbackEvaluator(handler, true)
 		if callbackEval != e {
 			defer callbackEval.Cleanup()
 			defer callbackEval.startDebugThread("browser fetch")()

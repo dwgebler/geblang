@@ -58,6 +58,14 @@ type ConversionContext struct {
 
 const maxJSONDepth = 512
 
+// GuardNesting refuses a cycle or a value nested deeper than maxJSONDepth before a converter recurses into it.
+func GuardNesting(ctx ConversionContext, value runtime.Value, label string) (ConversionContext, error) {
+	if !isJSONContainer(value) {
+		return ctx, nil
+	}
+	return descend(ctx, value, label)
+}
+
 // isJSONContainer spares scalars the context copy of a jsonDescend call.
 func isJSONContainer(value runtime.Value) bool {
 	switch value.(type) {
@@ -69,18 +77,22 @@ func isJSONContainer(value runtime.Value) bool {
 
 // Track ancestors, not all visited values: repeated sibling aliases are valid JSON.
 func jsonDescend(ctx ConversionContext, value runtime.Value) (ConversionContext, error) {
+	return descend(ctx, value, "json")
+}
+
+func descend(ctx ConversionContext, value runtime.Value, label string) (ConversionContext, error) {
 	identity, container := runtime.ContainerIdentity(value)
 	if !container {
 		return ctx, nil
 	}
 	if len(ctx.jsonPath) >= maxJSONDepth {
-		return ctx, fmt.Errorf("json: maximum nesting depth exceeded")
+		return ctx, fmt.Errorf("%s: maximum nesting depth exceeded", label)
 	}
 	// A nil identity is an empty literal dict, which cannot contain its ancestor.
 	if identity != nil {
 		for _, ancestor := range ctx.jsonPath {
 			if ancestor == identity {
-				return ctx, fmt.Errorf("json: cyclic value")
+				return ctx, fmt.Errorf("%s: cyclic value", label)
 			}
 		}
 	}
@@ -173,27 +185,34 @@ const CyclicKeyMessage = "cannot use a value that contains itself as a dict key 
 
 // DictKeyChecked is DictKey for stores: a value that contains itself has no key.
 func DictKeyChecked(value runtime.Value) (string, error) {
-	key, cyclic := guardedDictKey(value)
-	if cyclic {
-		return "", runtime.ClassifiedError{Class: "ValueError", Message: CyclicKeyMessage}
+	key, err := guardedDictKey(value)
+	if err != nil {
+		return "", err
 	}
 	return key, nil
 }
 
-func guardedDictKey(value runtime.Value) (string, bool) {
+func guardedDictKey(value runtime.Value) (string, error) {
 	switch value.(type) {
 	case *runtime.List, runtime.Dict, runtime.EnumVariant, *runtime.Instance:
 		var k cycleKeyer
 		key := k.key(value)
-		return key, k.cyclic
+		if k.tooDeep {
+			return key, runtime.ErrValueTooDeep
+		}
+		if k.cyclic {
+			return key, runtime.ClassifiedError{Class: "ValueError", Message: CyclicKeyMessage}
+		}
+		return key, nil
 	}
-	return valueKey(value, DictKey), false
+	return valueKey(value, DictKey), nil
 }
 
 // cycleKeyer keys like DictKey, cutting a value that contains itself so keying always terminates.
 type cycleKeyer struct {
-	path   containerPath
-	cyclic bool
+	path    containerPath
+	cyclic  bool
+	tooDeep bool
 }
 
 func (k *cycleKeyer) key(value runtime.Value) string {
@@ -201,6 +220,10 @@ func (k *cycleKeyer) key(value runtime.Value) string {
 	case *runtime.List, runtime.Dict, runtime.EnumVariant, *runtime.Instance:
 	default:
 		return valueKey(value, k.key)
+	}
+	if len(k.path.ids) >= runtime.MaxValueDepth {
+		k.tooDeep = true
+		return dictKeyPrefixCycle
 	}
 	cyclic, pushed := k.path.enter(value)
 	if cyclic {
@@ -216,6 +239,8 @@ func (k *cycleKeyer) key(value runtime.Value) string {
 type containerPath struct {
 	ids []unsafe.Pointer
 	buf [8]unsafe.Pointer
+	// held replaces the scan once the path is long enough that scanning would make deep values quadratic.
+	held map[unsafe.Pointer]struct{}
 }
 
 func (p *containerPath) enter(value runtime.Value) (cyclic, pushed bool) {
@@ -223,19 +248,35 @@ func (p *containerPath) enter(value runtime.Value) (cyclic, pushed bool) {
 	if !ok || id == nil {
 		return false, false
 	}
-	for _, held := range p.ids {
-		if held == id {
+	if p.held != nil {
+		if _, ok := p.held[id]; ok {
 			return true, false
+		}
+		p.held[id] = struct{}{}
+	} else {
+		for _, held := range p.ids {
+			if held == id {
+				return true, false
+			}
 		}
 	}
 	if p.ids == nil {
 		p.ids = p.buf[:0]
 	}
 	p.ids = append(p.ids, id)
+	if p.held == nil && len(p.ids) > 64 {
+		p.held = make(map[unsafe.Pointer]struct{}, len(p.ids))
+		for _, held := range p.ids {
+			p.held[held] = struct{}{}
+		}
+	}
 	return false, true
 }
 
 func (p *containerPath) leave() {
+	if p.held != nil {
+		delete(p.held, p.ids[len(p.ids)-1])
+	}
 	p.ids = p.ids[:len(p.ids)-1]
 }
 
@@ -996,6 +1037,14 @@ func ValueToJSONCtx(ctx ConversionContext, value runtime.Value) (any, error) {
 
 // ValueToTemplateData converts a runtime.Value to data suitable for html/template.
 func ValueToTemplateData(value runtime.Value) (any, error) {
+	return valueToTemplateData(ConversionContext{}, value)
+}
+
+func valueToTemplateData(ctx ConversionContext, value runtime.Value) (any, error) {
+	ctx, err := GuardNesting(ctx, value, "template")
+	if err != nil {
+		return nil, err
+	}
 	switch value := value.(type) {
 	case runtime.Dict:
 		items := map[string]any{}
@@ -1005,7 +1054,7 @@ func ValueToTemplateData(value runtime.Value) (any, error) {
 			if !ok {
 				return nil, fmt.Errorf("template data only supports dicts with string keys")
 			}
-			converted, err := ValueToTemplateData(entry.Value)
+			converted, err := valueToTemplateData(ctx, entry.Value)
 			if err != nil {
 				return nil, err
 			}
@@ -1015,7 +1064,7 @@ func ValueToTemplateData(value runtime.Value) (any, error) {
 	case *runtime.List:
 		items := make([]any, 0, len(value.Elements))
 		for _, item := range value.Elements {
-			converted, err := ValueToTemplateData(item)
+			converted, err := valueToTemplateData(ctx, item)
 			if err != nil {
 				return nil, err
 			}
@@ -1057,6 +1106,10 @@ func ValueToTOML(value runtime.Value) (any, error) {
 
 // ValueToTOMLCtx is ValueToTOML with the backend's serialize context for instance __serialize dispatch.
 func ValueToTOMLCtx(ctx ConversionContext, value runtime.Value) (any, error) {
+	ctx, err := GuardNesting(ctx, value, "toml")
+	if err != nil {
+		return nil, err
+	}
 	switch value := value.(type) {
 	case runtime.Null:
 		return nil, fmt.Errorf("toml.stringify does not support null")
@@ -1126,6 +1179,10 @@ func ValueToYAML(value runtime.Value) (any, error) {
 
 // ValueToYAMLCtx is ValueToYAML with the backend's serialize context for instance __serialize dispatch.
 func ValueToYAMLCtx(ctx ConversionContext, value runtime.Value) (any, error) {
+	ctx, err := GuardNesting(ctx, value, "yaml")
+	if err != nil {
+		return nil, err
+	}
 	switch value := value.(type) {
 	case runtime.Null:
 		return nil, nil

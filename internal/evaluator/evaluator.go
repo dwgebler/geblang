@@ -5,7 +5,6 @@ import (
 	"context"
 	"crypto/rand"
 	"database/sql"
-	"encoding/base64"
 	"encoding/csv"
 	"encoding/json"
 	"encoding/xml"
@@ -4684,57 +4683,6 @@ func jsonToValue(value any) (runtime.Value, error) {
 	}
 }
 
-func valueToYAML(value runtime.Value) (any, error) {
-	switch value := value.(type) {
-	case runtime.Null:
-		return nil, nil
-	case runtime.Bool:
-		return value.Value, nil
-	case runtime.SmallInt:
-		return value.Value, nil
-	case runtime.Int:
-		if value.Value.IsInt64() {
-			return value.Value.Int64(), nil
-		}
-		return value.Value.String(), nil
-	case runtime.Decimal:
-		return runtime.FormatDecimal(value.Value), nil
-	case runtime.Float:
-		return value.Value, nil
-	case runtime.String:
-		return value.Value, nil
-	case runtime.Bytes:
-		return base64.StdEncoding.EncodeToString(value.Value), nil
-	case *runtime.List:
-		items := make([]any, 0, len(value.Elements))
-		for _, item := range value.Elements {
-			converted, err := valueToYAML(item)
-			if err != nil {
-				return nil, err
-			}
-			items = append(items, converted)
-		}
-		return items, nil
-	case runtime.Dict:
-		items := map[string]any{}
-		for _, __dk := range value.EntryKeys() {
-			entry, _ := value.GetEntry(__dk)
-			key, ok := entry.Key.(runtime.String)
-			if !ok {
-				return nil, fmt.Errorf("yaml.stringify only supports dicts with string keys")
-			}
-			converted, err := valueToYAML(entry.Value)
-			if err != nil {
-				return nil, err
-			}
-			items[key.Value] = converted
-		}
-		return items, nil
-	default:
-		return nil, fmt.Errorf("yaml.stringify does not support %s", value.TypeName())
-	}
-}
-
 func tomlParseError(err error, text string) native.ParseError {
 	var parseErr tomllib.ParseError
 	if errors.As(err, &parseErr) {
@@ -4834,57 +4782,6 @@ func nativeToValue(value any) (runtime.Value, error) {
 		return runtime.DictFromEntries(entries, nil), nil
 	default:
 		return nil, fmt.Errorf("unsupported native value %T", value)
-	}
-}
-
-func valueToTOML(value runtime.Value) (any, error) {
-	switch value := value.(type) {
-	case runtime.Null:
-		return nil, fmt.Errorf("toml.stringify does not support null")
-	case runtime.Bool:
-		return value.Value, nil
-	case runtime.SmallInt:
-		return value.Value, nil
-	case runtime.Int:
-		if value.Value.IsInt64() {
-			return value.Value.Int64(), nil
-		}
-		return value.Value.String(), nil
-	case runtime.Decimal:
-		return runtime.FormatDecimal(value.Value), nil
-	case runtime.Float:
-		return value.Value, nil
-	case runtime.String:
-		return value.Value, nil
-	case runtime.Bytes:
-		return base64.StdEncoding.EncodeToString(value.Value), nil
-	case *runtime.List:
-		items := make([]any, 0, len(value.Elements))
-		for _, item := range value.Elements {
-			converted, err := valueToTOML(item)
-			if err != nil {
-				return nil, err
-			}
-			items = append(items, converted)
-		}
-		return items, nil
-	case runtime.Dict:
-		items := map[string]any{}
-		for _, __dk := range value.EntryKeys() {
-			entry, _ := value.GetEntry(__dk)
-			key, ok := entry.Key.(runtime.String)
-			if !ok {
-				return nil, fmt.Errorf("toml.stringify only supports dicts with string keys")
-			}
-			converted, err := valueToTOML(entry.Value)
-			if err != nil {
-				return nil, err
-			}
-			items[key.Value] = converted
-		}
-		return items, nil
-	default:
-		return nil, fmt.Errorf("toml.stringify does not support %s", value.TypeName())
 	}
 }
 
@@ -7218,9 +7115,17 @@ func (e *Evaluator) lazyGenerator(fn runtime.Function, args []runtime.Value, thi
 		child.pushYieldPipe(pipe, check)
 		endThread := child.startDebugThread("generator")
 		go func() {
+			ended := false
+			// An abandoned generator's body leaves by Goexit from its parked yield.
+			defer func() {
+				if !ended {
+					endThread()
+				}
+			}()
 			_, err := runtime.CallRecovering(func() (runtime.Value, error) { return child.applyFunctionWithThisSync(runner, args, this) })
 			child.popYieldFrame()
 			endThread()
+			ended = true
 			pipe.Finish(err)
 		}()
 	}, detached)
@@ -7951,6 +7856,9 @@ func (e *Evaluator) valuesEqual(left runtime.Value, right runtime.Value) (bool, 
 }
 
 func (e *Evaluator) valuesEqualIn(left runtime.Value, right runtime.Value, guard *runtime.EqualityGuard, depth int) (bool, error) {
+	if depth >= runtime.MaxValueDepth {
+		return false, runtime.ErrValueTooDeep
+	}
 	// Equality with null never consults __eq: a user dunder typed for its own class must not receive null.
 	if leftNull, rightNull := runtime.IsNull(left), runtime.IsNull(right); leftNull || rightNull {
 		return leftNull && rightNull, nil

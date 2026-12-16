@@ -701,7 +701,8 @@ consumer asks for the value after the last one, and when the generator is
 closed. A `for-in` loop closes its generator when it is left early by
 `break`, `return`, a thrown error or `sys.exit`, and `close()` does the same.
 A `catch` in the generator does not see the close. A generator that is
-neither finished nor closed never runs its cleanup:
+neither finished nor closed never runs its cleanup; once nothing refers to it,
+its memory is reclaimed without running any more of its body:
 
 ```gb
 func numbered(): generator<int> {

@@ -794,6 +794,7 @@ io.println(r["content"]);
 | `onEvent` | `func(dict<string, any> event): void`, called with `turn` (`turn`, `result`), `usage` (`usage` so far this run), `tool_call` (`call`) and `tool_result` (`call`, `content`, `isError`) |
 | `price` | `func(dict<string, any> usage): decimal`, the cost of the usage so far, from your own rates |
 | `maxCost` | Stops with `"max_cost"` once `price` exceeds it; needs `price` |
+| `stream` | `true` sends each model call through `chatStream`; see below |
 
 `run` returns `{content, stopReason, turns, usage, messages}`: the last
 reply's text, why the run stopped (the model's own stop reason when it simply
@@ -837,6 +838,43 @@ let result = convo.run("Review src/app.gb", {
     },
 });
 io.println("${result["stopReason"]} after ${result["turns"]} turns: ${review}");
+```
+
+With `stream: true`, `onEvent` also receives the reply as it arrives:
+`text` events (`turn`, `text`) carry pieces of reply text and `thinking`
+events (`turn`, `text`) pieces of reasoning. Tools, limits and the result are
+the same as without streaming; an `onEvent` in the conversation's chat
+options still receives the provider's own stream events. A client without
+`chatStream` raises its "does not support chatStream()" error. If a stream
+fails partway, `run` raises the error and the history keeps nothing of that
+turn, so `run` can be called again.
+
+<!-- doctest:run -->
+```gb
+import io;
+import llm;
+
+func add(int a, int b): int {
+    return a + b;
+}
+
+let fake = llm.fake([llm.toolTurn("add", {"a": 2, "b": 3}), llm.textTurn("It is 5.")]);
+let convo = llm.conversation(fake, {"tools": llm.tools([add])});
+convo.run("2 + 3?", {
+    "stream": true,
+    "onEvent": func(dict<string, any> e): void {
+        if (e["type"] == "text") {
+            io.println("turn ${e["turn"]}: ${e["text"]}");
+        } else if (e["type"] == "tool_call") {
+            io.println("calling ${e["call"]["name"]}");
+        }
+    },
+});
+```
+
+```text
+calling add
+turn 2: It is 5.
 ```
 
 Tool results reach each provider in its own form. A failed call is

@@ -1,0 +1,103 @@
+/**
+ * @title Abandoned generators are reclaimed
+ * @summary A generator stepped with next() and then dropped without close()
+ * no longer keeps its body running forever; a generator still in use keeps
+ * working however often memory is collected, and close() still runs the
+ * body's finally block.
+ */
+import test;
+import profile;
+import time;
+
+list<string> journal = [];
+
+func counter(): generator<int> {
+    int i = 0;
+    while (true) {
+        yield i;
+        i = i + 1;
+    }
+}
+
+func guarded(): generator<int> {
+    try {
+        yield 1;
+        yield 2;
+    } finally {
+        journal.push("finally");
+    }
+}
+
+func collecting(): generator<int> {
+    profile.gc();
+    yield 1;
+    profile.gc();
+    yield 2;
+}
+
+func stepAndDrop(): int {
+    let g = counter();
+    return g.next();
+}
+
+func goroutines(): int {
+    return profile.memStats()["goroutines"] as int;
+}
+
+class GeneratorAbandonedTest extends test.Test {
+    @test
+    func droppedGeneratorsStopRunning(): void {
+        profile.gc();
+        int before = goroutines();
+        for (int n = 0; n < 300; n = n + 1) {
+            stepAndDrop();
+        }
+
+        int after = goroutines();
+        for (int round = 0; round < 100 && after > before + 10; round = round + 1) {
+            profile.gc();
+            time.sleep(10);
+            after = goroutines();
+        }
+
+        this.assertTrue(after <= before + 10);
+    }
+
+    @test
+    func aGeneratorInUseSurvivesCollection(): void {
+        let g = counter();
+        list<any> held = [counter()];
+        g.next();
+        (held[0] as generator<int>).next();
+
+        for (int round = 0; round < 5; round = round + 1) {
+            profile.gc();
+            time.sleep(5);
+        }
+
+        this.assertEquals(1, g.next());
+        this.assertEquals(1, (held[0] as generator<int>).next());
+    }
+
+    @test
+    func aGeneratorSteppedWithoutBeingHeldReturnsItsValue(): void {
+        int total = 0;
+
+        for (int n = 0; n < 30; n = n + 1) {
+            total = total + collecting().next();
+        }
+
+        this.assertEquals(30, total);
+    }
+
+    @test
+    func closeStillRunsFinally(): void {
+        journal = [];
+        let g = guarded();
+        g.next();
+
+        g.close();
+
+        this.assertEquals(["finally"], journal);
+    }
+}

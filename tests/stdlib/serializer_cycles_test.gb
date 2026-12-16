@@ -1,0 +1,137 @@
+/**
+ * @title Serializers refuse cyclic and runaway values
+ * @summary yaml, toml, msgpack, xml and template conversion throw a catchable
+ * error on a value that contains itself or nests too deeply, msgpack.decode
+ * rejects length headers its input cannot hold, and schema.validate stops at
+ * the nesting limit.
+ */
+import test;
+import bytes;
+import msgpack;
+import schema;
+import template;
+import toml;
+import xml;
+import yaml;
+
+class Echo {
+    func __serialize(): any {
+        return this;
+    }
+}
+
+func selfList(): list<any> {
+    list<any> items = [1];
+    items.push(items);
+    return items;
+}
+
+func selfDict(): dict<string, any> {
+    dict<string, any> d = {"a": 1};
+    d["self"] = d;
+    return d;
+}
+
+func nestedHex(int depth): string {
+    string hex = "";
+    for (int i = 0; i < depth; i = i + 1) {
+        hex = hex + "91";
+    }
+    return hex + "c0";
+}
+
+class SerializerCyclesTest extends test.Test {
+    @test
+    func cyclicValuesAreRefused(): void {
+        this.assertThrows(func(): void {
+            yaml.stringify(selfList());
+        }, "yaml: cyclic value");
+        this.assertThrows(func(): void {
+            yaml.stringify(selfDict());
+        }, "yaml: cyclic value");
+        this.assertThrows(func(): void {
+            toml.stringify(selfDict());
+        }, "toml: cyclic value");
+        this.assertThrows(func(): void {
+            msgpack.encode(selfList());
+        }, "msgpack.encode: cyclic value");
+        this.assertThrows(func(): void {
+            template.renderString("{{.a}}", selfDict());
+        }, "template: cyclic value");
+    }
+
+    @test
+    func aSerializeHookReturningItsInstanceIsRefused(): void {
+        this.assertThrows(func(): void {
+            yaml.stringify(Echo());
+        }, "yaml: cyclic value");
+        this.assertThrows(func(): void {
+            toml.stringify({"echo": Echo()});
+        }, "toml: cyclic value");
+    }
+
+    @test
+    func aCyclicXmlElementIsRefused(): void {
+        list<any> children = [];
+        dict<string, any> element = {"name": "a", "children": children};
+        children.push(element);
+
+        this.assertThrows(func(): void {
+            xml.stringify(element);
+        }, "xml: cyclic value");
+    }
+
+    @test
+    func repeatedChildrenAreNotCycles(): void {
+        let child = {"n": 1};
+
+        let text = yaml.stringify({"left": child, "right": child});
+        let packed = msgpack.decode(msgpack.encode([child, child]));
+
+        this.assertEquals({"left": {"n": 1}, "right": {"n": 1}}, yaml.parse(text));
+        this.assertEquals([{"n": 1}, {"n": 1}], packed);
+    }
+
+    @test
+    func deepNestingIsRefused(): void {
+        list<any> deep = [];
+        for (int i = 0; i < 600; i = i + 1) {
+            deep = [deep];
+        }
+
+        this.assertThrows(func(): void {
+            yaml.stringify(deep);
+        }, "maximum nesting depth exceeded");
+        this.assertThrows(func(): void {
+            msgpack.encode(deep);
+        }, "maximum nesting depth exceeded");
+    }
+
+    @test
+    func msgpackDecodeChecksLengthsBeforeAllocating(): void {
+        this.assertThrows(func(): void {
+            msgpack.decode(bytes.fromHex("ddffffffff"));
+        }, "unexpected end of input");
+        this.assertThrows(func(): void {
+            msgpack.decode(bytes.fromHex("dfffffffff"));
+        }, "unexpected end of input");
+        this.assertThrows(func(): void {
+            msgpack.decode(bytes.fromHex(nestedHex(600)));
+        }, "maximum nesting depth exceeded");
+        this.assertEquals([[[null]]], msgpack.decode(bytes.fromHex(nestedHex(3))));
+    }
+
+    @test
+    func schemaValidationStopsAtTheNestingLimit(): void {
+        dict<string, any> properties = {};
+        dict<string, any> rules = {"properties": properties};
+        properties["self"] = rules;
+
+        let result = schema.validate(selfDict(), rules);
+
+        this.assertFalse(result["valid"] as bool);
+        this.assertTrue(
+            (result["errors"] as list<string>)[0].endsWith(": maximum nesting depth exceeded")
+        );
+    }
+}

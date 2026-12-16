@@ -3571,6 +3571,9 @@ func (vm *VM) deepEqual(left runtime.Value, right runtime.Value) (bool, error) {
 }
 
 func (vm *VM) deepEqualIn(left runtime.Value, right runtime.Value, guard *runtime.EqualityGuard, depth int) (bool, error) {
+	if depth >= runtime.MaxValueDepth {
+		return false, runtime.ErrValueTooDeep
+	}
 	if leftNull, rightNull := runtime.IsNull(left), runtime.IsNull(right); leftNull || rightNull {
 		return leftNull && rightNull, nil
 	}

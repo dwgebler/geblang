@@ -689,7 +689,8 @@ is XSS-safe by default. (For escaping a single string outside a template, see
 Module functions:
 
 - `renderString(source, data)` - render a template string against `data`,
-  returning the result string.
+  returning the result string. A cyclic `data` value, or one nested more than 512 levels
+  deep, raises an error.
 - `Template(string source)` or `Template(string source, string name)` - compile a
   reusable `Template` value; the name defaults to `"inline"`.
 - `load(path)` - read and compile a template from a file.

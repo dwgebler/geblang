@@ -343,7 +343,9 @@ p.goto("https://app.example.com/users");
 b.close();
 ```
 
-Use interception to supply a test response or block selected requests.
+Use interception to supply a test response or block selected requests. The
+handler runs on a browser event while the page loads and shares the program's
+state, so a list it appends to holds every intercepted request afterwards.
 
 ## A functional test
 

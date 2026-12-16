@@ -3,7 +3,7 @@
 **Geblang is a statically typed scripting language**: quick to write, checked
 before it runs, parallel on every core, and built into a single self-contained
 executable. It is a general-purpose language implemented in Go. Current
-version: **1.53.0**. It combines the ergonomics of PHP and Python with strong
+version: **1.53.1**. It combines the ergonomics of PHP and Python with strong
 static typing, generics, decorators, async, and runtime reflection.
 
 [Website](https://geblang.com) | [Documentation](https://geblang.com/docs/) |
@@ -255,7 +255,7 @@ docker run --rm -v "$PWD":/app dwgebler/geblang hello.gb
 docker run --rm -it dwgebler/geblang repl
 
 # Pin a version instead of latest:
-docker run --rm -v "$PWD":/app dwgebler/geblang:1.53.0 hello.gb
+docker run --rm -v "$PWD":/app dwgebler/geblang:1.53.1 hello.gb
 ```
 
 The entrypoint is `geblang`, so anything after the image name is passed

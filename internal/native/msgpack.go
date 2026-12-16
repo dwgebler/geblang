@@ -83,10 +83,14 @@ func registerMsgpack(r *Registry) {
 
 func msgpackEncode(value runtime.Value) ([]byte, error) {
 	out := make([]byte, 0, 32)
-	return appendMsgpackValue(out, value)
+	return appendMsgpackValue(ConversionContext{}, out, value)
 }
 
-func appendMsgpackValue(out []byte, value runtime.Value) ([]byte, error) {
+func appendMsgpackValue(ctx ConversionContext, out []byte, value runtime.Value) ([]byte, error) {
+	ctx, err := GuardNesting(ctx, value, "msgpack.encode")
+	if err != nil {
+		return nil, err
+	}
 	switch v := value.(type) {
 	case nil, runtime.Null:
 		return append(out, 0xc0), nil
@@ -122,9 +126,9 @@ func appendMsgpackValue(out []byte, value runtime.Value) ([]byte, error) {
 	case runtime.Bytes:
 		return appendMsgpackBytes(out, v.Value)
 	case *runtime.List:
-		return appendMsgpackList(out, v.Elements)
+		return appendMsgpackList(ctx, out, v.Elements)
 	case runtime.Dict:
-		return appendMsgpackDict(out, v)
+		return appendMsgpackDict(ctx, out, v)
 	default:
 		return nil, fmt.Errorf("msgpack.encode: unsupported type %s", value.TypeName())
 	}
@@ -190,7 +194,7 @@ func appendMsgpackBytes(out []byte, data []byte) ([]byte, error) {
 	return append(out, data...), nil
 }
 
-func appendMsgpackList(out []byte, elements []runtime.Value) ([]byte, error) {
+func appendMsgpackList(ctx ConversionContext, out []byte, elements []runtime.Value) ([]byte, error) {
 	n := len(elements)
 	switch {
 	case n <= 15:
@@ -206,7 +210,7 @@ func appendMsgpackList(out []byte, elements []runtime.Value) ([]byte, error) {
 	}
 	for _, el := range elements {
 		var err error
-		out, err = appendMsgpackValue(out, el)
+		out, err = appendMsgpackValue(ctx, out, el)
 		if err != nil {
 			return nil, err
 		}
@@ -214,7 +218,7 @@ func appendMsgpackList(out []byte, elements []runtime.Value) ([]byte, error) {
 	return out, nil
 }
 
-func appendMsgpackDict(out []byte, d runtime.Dict) ([]byte, error) {
+func appendMsgpackDict(ctx ConversionContext, out []byte, d runtime.Dict) ([]byte, error) {
 	// Iterate via the dict's Order slice so insertion order is
 	// preserved on the wire. For all-string-key dicts the encoder
 	// sorts by key to keep encode output reproducible across
@@ -254,11 +258,11 @@ func appendMsgpackDict(out []byte, d runtime.Dict) ([]byte, error) {
 	}
 	for i := range keys {
 		var err error
-		out, err = appendMsgpackValue(out, keys[i])
+		out, err = appendMsgpackValue(ctx, out, keys[i])
 		if err != nil {
 			return nil, err
 		}
-		out, err = appendMsgpackValue(out, values[i])
+		out, err = appendMsgpackValue(ctx, out, values[i])
 		if err != nil {
 			return nil, err
 		}
@@ -289,8 +293,21 @@ func allStringKeys(keys []runtime.Value) bool {
 // ---- decode ----
 
 type msgpackDecoder struct {
-	buf []byte
-	pos int
+	buf   []byte
+	pos   int
+	depth int
+}
+
+// enter refuses a container that claims more items than the input could hold, before anything is allocated for it.
+func (d *msgpackDecoder) enter(n, minItemBytes int) error {
+	if n < 0 || n > (len(d.buf)-d.pos)/minItemBytes {
+		return errors.New("msgpack.decode: unexpected end of input")
+	}
+	if d.depth >= maxJSONDepth {
+		return errors.New("msgpack.decode: maximum nesting depth exceeded")
+	}
+	d.depth++
+	return nil
 }
 
 func (d *msgpackDecoder) require(n int) ([]byte, error) {
@@ -473,6 +490,10 @@ func (d *msgpackDecoder) readBin(n int) (runtime.Value, error) {
 }
 
 func (d *msgpackDecoder) readArray(n int) (runtime.Value, error) {
+	if err := d.enter(n, 1); err != nil {
+		return nil, err
+	}
+	defer func() { d.depth-- }()
 	elements := make([]runtime.Value, n)
 	for i := 0; i < n; i++ {
 		v, err := d.readValue()
@@ -485,6 +506,10 @@ func (d *msgpackDecoder) readArray(n int) (runtime.Value, error) {
 }
 
 func (d *msgpackDecoder) readMap(n int) (runtime.Value, error) {
+	if err := d.enter(n, 2); err != nil {
+		return nil, err
+	}
+	defer func() { d.depth-- }()
 	out := runtime.NewDictHint(n)
 	for i := 0; i < n; i++ {
 		k, err := d.readValue()

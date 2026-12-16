@@ -107,6 +107,8 @@ func secretComparableBytes(value runtime.Value) ([]byte, error) {
 	}
 }
 
+const maxSchemaDepth = 512
+
 func schemaValidate(call *ast.CallExpression, args []runtime.Value) (runtime.Value, error) {
 	if len(args) != 2 {
 		return nil, fmt.Errorf("%s expects value and schema", call.Callee.String())
@@ -116,14 +118,18 @@ func schemaValidate(call *ast.CallExpression, args []runtime.Value) (runtime.Val
 		return nil, fmt.Errorf("%s schema must be dict", call.Callee.String())
 	}
 	errors := []runtime.Value{}
-	validateValueAgainstSchema(args[0], schema, "$", &errors)
+	validateValueAgainstSchema(args[0], schema, "$", &errors, 0)
 	entries := map[string]runtime.DictEntry{}
 	putDict(entries, "valid", runtime.Bool{Value: len(errors) == 0})
 	putDict(entries, "errors", &runtime.List{Elements: errors})
 	return runtime.DictFromEntries(entries, nil), nil
 }
 
-func validateValueAgainstSchema(value runtime.Value, schema runtime.Dict, path string, errors *[]runtime.Value) {
+func validateValueAgainstSchema(value runtime.Value, schema runtime.Dict, path string, errors *[]runtime.Value, depth int) {
+	if depth >= maxSchemaDepth {
+		*errors = append(*errors, runtime.String{Value: path + ": maximum nesting depth exceeded"})
+		return
+	}
 	if _, isNull := value.(runtime.Null); isNull {
 		if nullable, ok := dictField(schema, "nullable"); ok {
 			if allowed, ok := nullable.(runtime.Bool); ok && allowed.Value {
@@ -182,7 +188,7 @@ func validateValueAgainstSchema(value runtime.Value, schema runtime.Dict, path s
 				}
 				return true
 			}
-			validateValueAgainstSchema(propertyValue.Value, propertySchema, path+"."+key.Value, errors)
+			validateValueAgainstSchema(propertyValue.Value, propertySchema, path+"."+key.Value, errors, depth+1)
 			return true
 		})
 	}
@@ -198,7 +204,7 @@ func validateValueAgainstSchema(value runtime.Value, schema runtime.Dict, path s
 			return
 		}
 		for i, item := range list.Elements {
-			validateValueAgainstSchema(item, itemSchema, fmt.Sprintf("%s[%d]", path, i), errors)
+			validateValueAgainstSchema(item, itemSchema, fmt.Sprintf("%s[%d]", path, i), errors, depth+1)
 		}
 	}
 }

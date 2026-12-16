@@ -1,0 +1,154 @@
+/**
+ * @title freeze.deep on cyclic values
+ * @summary freeze.deep terminates on values that refer back to themselves and
+ * keeps the cycle: each reference lands on the frozen copy or instance.
+ */
+import freeze;
+import test;
+
+class Node {
+    string name;
+    any next = null;
+    list<any> items = [];
+
+    func Node(string name) {
+        this.name = name;
+    }
+}
+
+class Leaf extends Node {
+    func Leaf(string name) {
+        parent(name);
+    }
+}
+
+class FreezeCyclesTest extends test.Test {
+    @test
+    func instancesThatReferToEachOtherFreezeInPlace(): void {
+        let a = Node("a");
+        let b = Leaf("b");
+        a.next = b;
+        b.next = a;
+
+        let frozen = freeze.deep(a) as Node;
+
+        this.assertTrue(frozen is a);
+        this.assertTrue((frozen.next as Node).next is a);
+        this.assertTrue(freeze.isFrozen(a) && freeze.isFrozen(b));
+        this.assertThrows(func(): void {
+            b.name = "changed";
+        });
+    }
+
+    @test
+    func aListThatContainsItselfBecomesAFrozenCopyThatContainsItself(): void {
+        list<any> items = [1];
+        items.push(items);
+
+        let frozen = freeze.deep(items) as list<any>;
+
+        this.assertTrue(frozen[1] is frozen);
+        this.assertTrue(!(frozen is items));
+        this.assertTrue(freeze.isFrozen(frozen) && !freeze.isFrozen(items));
+        this.assertThrows(func(): void {
+            (frozen[1] as list<any>).push(2);
+        });
+    }
+
+    @test
+    func aDictThatContainsItselfBecomesAFrozenCopyThatContainsItself(): void {
+        dict<string, any> config = {"name": "root"};
+        config["self"] = config;
+
+        let frozen = freeze.deep(config) as dict<string, any>;
+
+        this.assertTrue(frozen["self"] is frozen);
+        this.assertEquals("root", frozen["self"]["name"]);
+        this.assertThrows(func(): void {
+            (frozen["self"] as dict<string, any>)["name"] = "changed";
+        });
+    }
+
+    @test
+    func cyclesThroughCollectionsAndInstancesKeepTheirShape(): void {
+        let owner = Node("owner");
+        dict<string, any> index = {"owner": owner};
+        owner.items.push(index);
+        owner.next = {owner};
+
+        freeze.deep(owner);
+
+        let copied = owner.items[0] as dict<string, any>;
+        this.assertTrue(copied["owner"] is owner);
+        this.assertTrue(freeze.isFrozen(copied) && freeze.isFrozen(owner.next));
+        this.assertEquals(1, (owner.next as set<any>).length());
+        for (member in owner.next as set<any>) {
+            this.assertTrue(member is owner);
+        }
+    }
+
+    @test
+    func frozenSetsAndDictsFindTheInstancesTheyHold(): void {
+        let item = Node("item");
+        let bag = {item};
+        dict<any, string> labels = {};
+        labels[item] = "first";
+
+        let frozenBag = freeze.deep(bag) as set<any>;
+        let frozenLabels = freeze.deep(labels) as dict<any, string>;
+
+        this.assertTrue(frozenBag.contains(item));
+        this.assertEquals("first", frozenLabels[item]);
+    }
+
+    @test
+    func dictKeysAreFrozenLikeSetElements(): void {
+        let key = Leaf("key");
+        dict<any, string> labels = {};
+        labels[key] = "value";
+
+        let frozen = freeze.deep(labels) as dict<any, string>;
+
+        this.assertTrue(freeze.isFrozen(key));
+        this.assertEquals("value", frozen[key]);
+        this.assertThrows(func(): void {
+            key.name = "changed";
+        });
+    }
+
+    @test
+    func keysThatBecomeEqualWhenFrozenAreRefused(): void {
+        dict<any, string> owners = {};
+        owners[Leaf("a")] = "alice";
+        owners[Leaf("a")] = "bob";
+        let twins = {Leaf("x"), Leaf("x")};
+
+        this.assertThrows(func(): void {
+            freeze.deep(owners);
+        }, "become equal once frozen");
+        this.assertThrows(func(): void {
+            freeze.deep(twins);
+        }, "become equal once frozen");
+    }
+
+    @test
+    func distinctKeysSurviveFreezing(): void {
+        dict<any, string> owners = {};
+        owners[Leaf("a")] = "alice";
+        owners[Leaf("b")] = "bob";
+
+        let frozen = freeze.deep(owners) as dict<any, string>;
+
+        this.assertEquals(2, frozen.length());
+    }
+
+    @test
+    func aSharedValueIsCopiedOnce(): void {
+        list<int> shared = [1, 2];
+        list<any> pair = [shared, shared];
+
+        let frozen = freeze.deep(pair) as list<any>;
+
+        this.assertTrue(frozen[0] is frozen[1]);
+    }
+}

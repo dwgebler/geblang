@@ -2,6 +2,7 @@ package runtime
 
 import (
 	"bytes"
+	"errors"
 	"reflect"
 	"strconv"
 	"strings"
@@ -238,6 +239,11 @@ func sameInterface(left, right *Interface) bool {
 }
 
 // EqualityGuard keeps structural equality finite and polynomial on cyclic and shared values: a container pair reached again counts as equal, since a pair found unequal ends the whole comparison.
+// MaxValueDepth bounds the recursive value walkers, keeping their Go stacks below the runtime's fatal limit; a variable only so tests can lower it.
+var MaxValueDepth = 100000
+
+var ErrValueTooDeep = errors.New("maximum nesting depth exceeded")
+
 type EqualityGuard struct {
 	visits int
 	pairs  map[[2]uintptr]struct{}

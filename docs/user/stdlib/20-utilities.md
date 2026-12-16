@@ -26,6 +26,21 @@ is a subclass of `Error` and is catchable with `try/catch`.
 
 All three functions work on both the evaluator and VM execution paths.
 
+`freeze.deep` handles values that refer back to themselves: each value is
+frozen or copied once, and a reference back to it lands on the frozen copy,
+so a list that contains itself becomes a frozen list that contains itself.
+Dict keys are frozen like set elements, so an instance used as a key is frozen
+in place too. Two distinct instances that are equal once frozen (two
+`Node("a")` keys, for example) would collapse into one key, so `freeze.deep`
+raises `ValueError` instead of dropping one.
+A frozen instance is a set element or dict key by value, not by identity, so
+the copied sets and dicts are keyed again once their contents are frozen:
+`freeze.deep({item}).contains(item)` is `true`. A set or dict that is not
+part of the frozen value keeps the key an instance had when it was added, so
+freeze an instance before adding it to a mutable collection you will search.
+An instance that contains itself has no value key, so a frozen set cannot
+find it with `contains`, though iterating the set still yields it.
+
 ### Sharing frozen values between tasks
 
 A deeply frozen value can never change, so concurrent tasks and server

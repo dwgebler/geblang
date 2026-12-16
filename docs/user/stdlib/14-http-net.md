@@ -827,7 +827,9 @@ By default each request (`http.serve` / `http.listen`) or connection
 deep-cloned, so concurrent invocations cannot see or race each other's
 mutations. Set `shareHandler: true` in the opts dict to share one handler
 across all invocations instead - this is how a framework keeps a single
-application graph (one router, one pool, one config):
+application graph (one router, one pool, one config). The callback of an
+`http.stream` response or a WebSocket upgrade that a handler returns follows
+the handler: shared when it is shared, the request's copy otherwise.
 
 An `ndarray` in the isolated copy shares its storage with the original until
 the request first writes it with `set` (directly or through a view); the request
@@ -1176,7 +1178,9 @@ http.listen(":8080", handler, {"onError": func(string msg): void {
 ```
 
 The callback receives one message string per failure and runs in the task that
-serves the connection; its return value is ignored. Errors from genuine
+serves the connection; its return value is ignored. It runs outside any
+request, so it is never isolated: it sees and updates the program's own state,
+with or without `shareHandler`. Errors from genuine
 listener startup (bad address, missing certificate) are still returned from
 `http.serve` / `http.listen` and surface as ordinary catchable Geblang errors.
 
@@ -1467,6 +1471,32 @@ a timeout too.
 When a handler throws, the error is logged to stderr and the client sees a
 close with status 1011 and the reason `internal error`; the error text is not
 sent to the client.
+
+### Allowed origins
+
+A browser sends an `Origin` header with every WebSocket upgrade. The server
+accepts the upgrade when that origin's host is the host the request was sent
+to, and refuses it with `403` otherwise, so a page on another site cannot
+open a connection that carries the user's cookies. Clients that send no
+`Origin`, such as `websocket.connect` without headers, are accepted.
+
+List other origins a browser page may connect from in
+`webSocketAllowedOrigins`:
+
+```gb
+http.listen(":8080", handler, {
+    "webSocketAllowedOrigins": ["https://app.example.com", "http://localhost:5173"],
+});
+```
+
+Each entry is a scheme, host and optional port, such as
+`https://app.example.com`; a path, query or other scheme raises an error when
+the server starts. Matching is exact apart from letter case:
+`https://app.example.com` does not allow `http://app.example.com` or
+`https://app.example.com:8443`. A scheme's default port is ignored, as
+browsers leave it out of `Origin`: `https://app.example.com:443` is the same
+entry as `https://app.example.com`, and `:80` likewise for `http`. The
+same-host rule always applies.
 
 ### Client limits
 

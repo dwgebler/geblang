@@ -1070,6 +1070,15 @@ and error messages. `dump` prints `list[...]`, `dict{...}` or `ClassName{...}`.
 Only a value that contains itself is marked; one that appears twice side by
 side prints in full both times.
 
+Values nested more than 100,000 levels deep (a list holding a list holding a
+list, or a long chain of objects) are walked only that far. Past the limit,
+`==`, `contains`, `indexOf` and the other comparisons, using the value as a
+dict key or set element, `deepCopy`, `clone.deep`, `freeze.deep` and storing
+it in a `store.Store` raise `maximum nesting depth exceeded`; printing it
+marks the cut like a repeat (`[...]`); `assertEquals` and
+`store.compareAndSet` treat it as unequal, and `freeze.isFrozen` as not
+frozen.
+
 <!-- doctest:run -->
 ```gb
 import io;

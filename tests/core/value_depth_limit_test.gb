@@ -1,0 +1,51 @@
+/**
+ * @title Values nested past the depth limit
+ * @summary Walking a value nested more than 100,000 levels deep raises a
+ * catchable error instead of exhausting the stack; shallower values compare
+ * and freeze as before.
+ */
+import test;
+import freeze;
+
+func nest(int depth): list<any> {
+    list<any> l = [];
+    for (int i = 0; i < depth; i = i + 1) {
+        l = [l];
+    }
+    return l;
+}
+
+class ValueDepthLimitTest extends test.Test {
+    @test
+    func comparingPastTheLimitRaises(): void {
+        let a = nest(100001);
+        let b = nest(100001);
+
+        this.assertThrows(func(): void {
+            bool same = a == b;
+        }, "maximum nesting depth exceeded");
+        this.assertThrows(func(): void {
+            [a].contains(b);
+        }, "maximum nesting depth exceeded");
+    }
+
+    @test
+    func freezingPastTheLimitRaises(): void {
+        let a = nest(100001);
+
+        this.assertThrows(func(): void {
+            freeze.deep(a);
+        }, "maximum nesting depth exceeded");
+    }
+
+    @test
+    func deepValuesWithinTheLimitStillWork(): void {
+        let a = nest(5000);
+        let b = nest(5000);
+
+        let frozen = freeze.deep(nest(5000));
+
+        this.assertTrue(a == b);
+        this.assertTrue(freeze.isFrozen(frozen));
+    }
+}

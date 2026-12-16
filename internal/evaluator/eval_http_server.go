@@ -58,7 +58,7 @@ type serverErrorWriter struct {
 func (w *serverErrorWriter) Write(p []byte) (int, error) {
 	msg := strings.TrimRight(string(p), "\n")
 	defer func() { _ = recover() }()
-	ev, fn := w.e.callbackEvaluator(w.fn)
+	ev, fn := w.e.sharedCallbackEvaluator(w.fn, true)
 	if ev != w.e {
 		defer ev.Cleanup()
 		defer ev.startDebugThread("server error log")()
@@ -500,10 +500,12 @@ type handlerLimits struct {
 	ws           wsOptions
 	blocklist    *ipSet
 	logTraces    bool
+	shared       bool
 }
 
 func (e *Evaluator) httpHandler(handler runtime.Function, pool *concurrent.Pool, tp *trustedProxies, maxBody int64, debug bool, shareHandler bool, limits handlerLimits) http.Handler {
 	bodyTimeout := limits.bodyTimeout
+	limits.shared = shareHandler
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		// Re-checked per request so a kept-alive connection, or a client behind a trusted proxy, is dropped before its body is read.
 		if limits.blocklist != nil {
@@ -669,6 +671,14 @@ func (e *Evaluator) callbackEvaluator(handler runtime.Function) (*Evaluator, run
 	return child, runtime.CloneFunction(handler)
 }
 
+// sharedCallbackEvaluator runs a callback outside the call that registered it; shared ones keep program state, as on the VM.
+func (e *Evaluator) sharedCallbackEvaluator(handler runtime.Function, shared bool) (*Evaluator, runtime.Function) {
+	if shared && handler.Native == nil {
+		return e.childForCallback(), handler
+	}
+	return e.callbackEvaluator(handler)
+}
+
 // httpRequestDict builds the dict-form server request. It mirrors the rich
 // Request instance: proxy-aware scheme/host/clientIp (honouring trustedProxies)
 // and _clientCert when a verified peer certificate is present.
@@ -770,9 +780,10 @@ type wsOptions struct {
 	pingInterval    time.Duration
 	idleTimeout     time.Duration
 	writeTimeout    time.Duration
+	allowedOrigins  map[string]bool
 }
 
-// parseWebSocketOptions reads the maxWebSocketMessageBytes and webSocket*Ms opts for http.serve/listen.
+// parseWebSocketOptions reads the maxWebSocketMessageBytes, webSocket*Ms and webSocketAllowedOrigins opts for http.serve/listen.
 func parseWebSocketOptions(opts runtime.Value, label string) (wsOptions, error) {
 	ws := wsOptions{
 		maxMessageBytes: defaultWebSocketMessageBytes,
@@ -810,7 +821,66 @@ func parseWebSocketOptions(opts runtime.Value, label string) (wsOptions, error) 
 		}
 		*field.target = time.Duration(n) * time.Millisecond
 	}
+	if v, ok := dictField(dict, "webSocketAllowedOrigins"); ok {
+		origins, err := parseAllowedOrigins(v)
+		if err != nil {
+			return wsOptions{}, fmt.Errorf("%s opts.webSocketAllowedOrigins %s", label, err)
+		}
+		ws.allowedOrigins = origins
+	}
 	return ws, nil
+}
+
+func parseAllowedOrigins(v runtime.Value) (map[string]bool, error) {
+	list, ok := v.(*runtime.List)
+	if !ok {
+		return nil, fmt.Errorf("must be a list of origins such as \"https://app.example.com\"")
+	}
+	origins := map[string]bool{}
+	for _, item := range list.Elements {
+		s, ok := item.(runtime.String)
+		if !ok {
+			return nil, fmt.Errorf("must be a list of origins such as \"https://app.example.com\"")
+		}
+		u, err := neturl.Parse(s.Value)
+		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" ||
+			u.User != nil || (u.Path != "" && u.Path != "/") || u.RawQuery != "" || u.Fragment != "" {
+			return nil, fmt.Errorf("entry %q is not an origin such as \"https://app.example.com\"", s.Value)
+		}
+		origins[originKey(u)] = true
+	}
+	return origins, nil
+}
+
+// originChecker keeps gorilla's same-host rule and adds the configured cross-site origins.
+func originChecker(allowed map[string]bool) func(*http.Request) bool {
+	if len(allowed) == 0 {
+		return nil
+	}
+	return func(r *http.Request) bool {
+		origin := r.Header.Get("Origin")
+		if origin == "" {
+			return true
+		}
+		u, err := neturl.Parse(origin)
+		if err != nil {
+			return false
+		}
+		if strings.EqualFold(u.Host, r.Host) {
+			return true
+		}
+		return allowed[originKey(u)]
+	}
+}
+
+// originKey drops the scheme's default port, as browsers do when they send Origin.
+func originKey(u *neturl.URL) string {
+	scheme := strings.ToLower(u.Scheme)
+	host := strings.ToLower(u.Host)
+	if (scheme == "https" && strings.HasSuffix(host, ":443")) || (scheme == "http" && strings.HasSuffix(host, ":80")) {
+		host = host[:strings.LastIndex(host, ":")]
+	}
+	return scheme + "://" + host
 }
 
 // parseServerTimeouts reads the read/idle timeout opts for http.serve/listen; 0 disables one.
@@ -1324,11 +1394,11 @@ func handlerWantsRequestObject(handler runtime.Function) bool {
 
 func (e *Evaluator) writeHTTPResponse(w http.ResponseWriter, r *http.Request, response runtime.Value, limits handlerLimits) {
 	if handler, ok := streamResponseHandler(response); ok {
-		e.writeHTTPStreamResponse(w, response, handler, limits.writeTimeout)
+		e.writeHTTPStreamResponse(w, response, handler, limits.writeTimeout, limits.shared)
 		return
 	}
 	if handler, ok := websocketResponseHandler(response); ok {
-		e.writeWebSocketResponse(w, r, response, handler, limits.ws)
+		e.writeWebSocketResponse(w, r, response, handler, limits.ws, limits.shared)
 		return
 	}
 	if limits.writeTimeout > 0 {
@@ -1502,13 +1572,13 @@ func websocketResponseHandler(response runtime.Value) (runtime.Function, bool) {
 	return handler, ok
 }
 
-func (e *Evaluator) writeWebSocketResponse(w http.ResponseWriter, r *http.Request, response runtime.Value, handler runtime.Function, opts wsOptions) {
+func (e *Evaluator) writeWebSocketResponse(w http.ResponseWriter, r *http.Request, response runtime.Value, handler runtime.Function, opts wsOptions, shared bool) {
 	if dict, ok := response.(runtime.Dict); ok {
 		if value, ok := dictField(dict, "headers"); ok {
 			writeHTTPHeaders(w.Header(), value)
 		}
 	}
-	upgrader := websocket.Upgrader{}
+	upgrader := websocket.Upgrader{CheckOrigin: originChecker(opts.allowedOrigins)}
 	conn, err := upgrader.Upgrade(w, r, nil)
 	if err != nil {
 		return
@@ -1516,7 +1586,7 @@ func (e *Evaluator) writeWebSocketResponse(w http.ResponseWriter, r *http.Reques
 	if opts.maxMessageBytes > 0 {
 		conn.SetReadLimit(opts.maxMessageBytes)
 	}
-	callbackEval, callbackHandler := e.callbackEvaluator(handler)
+	callbackEval, callbackHandler := e.sharedCallbackEvaluator(handler, shared)
 	if callbackEval != e {
 		defer callbackEval.Cleanup()
 		defer callbackEval.startDebugThread("websocket")()
@@ -1536,7 +1606,7 @@ func (e *Evaluator) writeWebSocketResponse(w http.ResponseWriter, r *http.Reques
 	}
 }
 
-func (e *Evaluator) writeHTTPStreamResponse(w http.ResponseWriter, response runtime.Value, handler runtime.Function, writeTimeout time.Duration) {
+func (e *Evaluator) writeHTTPStreamResponse(w http.ResponseWriter, response runtime.Value, handler runtime.Function, writeTimeout time.Duration, shared bool) {
 	if writeTimeout > 0 {
 		pw := &progressWriter{ResponseWriter: w, rc: http.NewResponseController(w), timeout: writeTimeout}
 		defer pw.finish()
@@ -1558,7 +1628,7 @@ func (e *Evaluator) writeHTTPStreamResponse(w http.ResponseWriter, response runt
 	if flusher != nil {
 		flusher.Flush()
 	}
-	callbackEval, callbackHandler := e.callbackEvaluator(handler)
+	callbackEval, callbackHandler := e.sharedCallbackEvaluator(handler, shared)
 	if callbackEval != e {
 		defer callbackEval.Cleanup()
 		defer callbackEval.startDebugThread("stream")()

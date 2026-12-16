@@ -38,6 +38,8 @@ type cloneState struct {
 	keepInstanceFrozen bool
 	// isolate marks a per-request VM copy, where function values follow their copied receiver or closure.
 	isolate bool
+	depth   int
+	tooDeep bool
 }
 
 // dictIdentity returns a stable pointer key for a dict's shared backing (the data store, or the literal Entries map), so aliases clone once and self-referential dicts terminate.
@@ -60,20 +62,38 @@ func CloneEnvironment(env *Environment) *Environment {
 }
 
 func CloneValue(value Value) Value {
+	out, _ := CloneValueChecked(value)
+	return out
+}
+
+func CloneValueChecked(value Value) (Value, error) {
 	state := newCloneState()
 	state.shareTypes = true
 	state.keepInstanceFrozen = true
-	return state.cloneValue(value)
+	out := state.cloneValue(value)
+	if state.tooDeep {
+		return value, ErrValueTooDeep
+	}
+	return out, nil
 }
 
 // CloneSnapshot deep-clones value for a copy-in/copy-out container such as
 // store.Store. Unlike CloneValue, frozen collections and instances stay
 // frozen in the copy.
 func CloneSnapshot(value Value) Value {
+	out, _ := CloneSnapshotChecked(value)
+	return out
+}
+
+func CloneSnapshotChecked(value Value) (Value, error) {
 	state := newCloneState()
 	state.keepFrozen = true
 	state.shareTypes = true
-	return state.cloneValue(value)
+	out := state.cloneValue(value)
+	if state.tooDeep {
+		return value, ErrValueTooDeep
+	}
+	return out, nil
 }
 
 // CloneVMValues deep-clones a globals snapshot for per-request isolation through one cloneState.
@@ -192,7 +212,19 @@ func (s *cloneState) cloneEnvironment(env *Environment) *Environment {
 	return cloned
 }
 
+// cloneValue stops copying past MaxValueDepth; the checked entry points report it.
 func (s *cloneState) cloneValue(value Value) Value {
+	if s.depth >= MaxValueDepth {
+		s.tooDeep = true
+		return value
+	}
+	s.depth++
+	out := s.cloneValueAt(value)
+	s.depth--
+	return out
+}
+
+func (s *cloneState) cloneValueAt(value Value) Value {
 	switch value := value.(type) {
 	case nil:
 		return nil

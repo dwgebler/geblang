@@ -111,6 +111,11 @@ func tomlParseAsCtx(ctx ConversionContext, args []runtime.Value) (runtime.Value,
 
 // tomlOrderedValue turns dicts into generated structs, whose field order the TOML encoder keeps.
 func tomlOrderedValue(ctx ConversionContext, value runtime.Value) (any, error) {
+	outer := ctx
+	ctx, err := GuardNesting(ctx, value, "toml")
+	if err != nil {
+		return nil, err
+	}
 	switch v := value.(type) {
 	case *runtime.List:
 		items := make([]any, 0, len(v.Elements))
@@ -131,7 +136,7 @@ func tomlOrderedValue(ctx ConversionContext, value runtime.Value) (any, error) {
 		converted := make([]any, len(keys))
 		for i, key := range keys {
 			if strings.Contains(key, ",") {
-				return ValueToTOMLCtx(ctx, value)
+				return ValueToTOMLCtx(outer, value)
 			}
 			if converted[i], err = tomlOrderedValue(ctx, values[i]); err != nil {
 				return nil, err
@@ -161,5 +166,5 @@ func tomlOrderedValue(ctx ConversionContext, value runtime.Value) (any, error) {
 	case runtime.Set:
 		return tomlOrderedValue(ctx, setAsList(v))
 	}
-	return ValueToTOMLCtx(ctx, value)
+	return ValueToTOMLCtx(outer, value)
 }

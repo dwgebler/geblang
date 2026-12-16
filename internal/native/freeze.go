@@ -6,6 +6,10 @@ import (
 	"geblang/internal/runtime"
 )
 
+func init() {
+	runtime.ElementKey = DictKey
+}
+
 func registerFreeze(r *Registry) {
 	r.Register("freeze", "shallow", func(args []runtime.Value) (runtime.Value, error) {
 		if len(args) != 1 {
@@ -23,7 +27,7 @@ func registerFreeze(r *Registry) {
 		}
 		locked := runtime.LockProgramWrite()
 		defer runtime.UnlockProgramWrite(locked)
-		return runtime.DeepFreeze(args[0]), nil
+		return runtime.DeepFreezeChecked(args[0])
 	})
 
 	r.Register("freeze", "isFrozen", func(args []runtime.Value) (runtime.Value, error) {

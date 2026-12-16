@@ -1,26 +1,31 @@
 package runtime
 
 import (
+	goruntime "runtime"
 	"sync"
 	"sync/atomic"
 )
 
 // GeneratorPipe hands control between a generator body on its own goroutine and its consumer, so only one of them runs at a time.
 type GeneratorPipe struct {
-	items    chan generatorPipeItem
-	resume   chan struct{}
-	done     chan struct{}
-	finished chan struct{}
-	stop     sync.Once
-	mu       sync.Mutex
-	started  bool
-	ended    bool
-	endErr   error
-	closeErr error
-	mapErr   func(error) error
-	parked   atomic.Bool
-	consumer any
+	items     chan generatorPipeItem
+	resume    chan struct{}
+	done      chan struct{}
+	finished  chan struct{}
+	stop      sync.Once
+	mu        sync.Mutex
+	started   bool
+	ended     bool
+	endErr    error
+	closeErr  error
+	mapErr    func(error) error
+	parked    atomic.Bool
+	abandoned atomic.Bool
+	consumer  any
 }
+
+// pipeHandle is what a generator's closures hold, so a copied Generator keeps the body alive too.
+type pipeHandle struct{ pipe *GeneratorPipe }
 
 type generatorPipeItem struct {
 	value Value
@@ -41,14 +46,27 @@ func (p *GeneratorPipe) Yield(value Value) bool {
 	select {
 	case p.items <- generatorPipeItem{value: value}:
 	case <-p.done:
-		return false
+		return p.closed()
 	}
 	select {
 	case <-p.resume:
 		return true
 	case <-p.done:
-		return false
+		return p.closed()
 	}
+}
+
+// closed ends an abandoned body's goroutine outright: no program code may run once nothing can step the generator.
+func (p *GeneratorPipe) closed() bool {
+	if p.abandoned.Load() {
+		goruntime.Goexit()
+	}
+	return false
+}
+
+func (p *GeneratorPipe) abandon() {
+	p.abandoned.Store(true)
+	p.stop.Do(func() { close(p.done) })
 }
 
 // Finish ends the body; it must be the body goroutine's last step.
@@ -67,8 +85,16 @@ func (p *GeneratorPipe) Finish(err error) {
 // Generator wraps the pipe; start launches the body goroutine on the first step and mapErr converts a body error for the consumer.
 func (p *GeneratorPipe) Generator(start func(), mapErr func(error) error) *Generator {
 	p.mapErr = mapErr
-	gen := NewClosableGenerator(nil, p.close)
+	h := &pipeHandle{pipe: p}
+	goruntime.AddCleanup(h, (*GeneratorPipe).abandon, p)
+	gen := NewClosableGenerator(nil, func() error {
+		defer goruntime.KeepAlive(h)
+		return h.pipe.close()
+	})
 	gen.nextFor = func(consumer any) (Value, bool, error) {
+		p := h.pipe
+		// The consumer may hold nothing else while it waits, so a collection mid-step must not abandon the body.
+		defer goruntime.KeepAlive(h)
 		p.mu.Lock()
 		defer p.mu.Unlock()
 		if p.ended {
@@ -85,6 +111,7 @@ func (p *GeneratorPipe) Generator(start func(), mapErr func(error) error) *Gener
 			}
 		}
 		item, ok := <-p.items
+		p.consumer = nil
 		if !ok {
 			p.ended = true
 			return nil, false, nil

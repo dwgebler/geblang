@@ -550,6 +550,14 @@ func extMarshalCall(id int64, fn string, positional []runtime.Value, named map[s
 // extMarshalValue converts a Geblang value to a JSON-serializable form.
 // runtime.Bytes values are replaced with {"$type":"bytes","slot":N} and appended to slots.
 func extMarshalValue(v runtime.Value, slots *[][]byte) (interface{}, error) {
+	return extMarshalIn(native.ConversionContext{}, v, slots)
+}
+
+func extMarshalIn(ctx native.ConversionContext, v runtime.Value, slots *[][]byte) (interface{}, error) {
+	ctx, err := native.GuardNesting(ctx, v, "extension")
+	if err != nil {
+		return nil, err
+	}
 	switch val := v.(type) {
 	case runtime.Null:
 		return nil, nil
@@ -581,7 +589,7 @@ func extMarshalValue(v runtime.Value, slots *[][]byte) (interface{}, error) {
 	case *runtime.List:
 		arr := make([]interface{}, len(val.Elements))
 		for i, elem := range val.Elements {
-			m, err := extMarshalValue(elem, slots)
+			m, err := extMarshalIn(ctx, elem, slots)
 			if err != nil {
 				return nil, err
 			}
@@ -603,7 +611,7 @@ func extMarshalValue(v runtime.Value, slots *[][]byte) (interface{}, error) {
 			if !ok {
 				return nil, fmt.Errorf("extension dict keys must be strings, got %s", entry.Key.TypeName())
 			}
-			m, err := extMarshalValue(entry.Value, slots)
+			m, err := extMarshalIn(ctx, entry.Value, slots)
 			if err != nil {
 				return nil, err
 			}

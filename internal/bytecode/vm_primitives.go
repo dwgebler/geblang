@@ -784,7 +784,7 @@ func (vm *VM) checkedPrimitiveMethod(receiver runtime.Value, name string, args [
 		}
 		switch receiver.(type) {
 		case *runtime.List, runtime.Dict, runtime.Set:
-			return runtime.CloneValue(receiver), nil
+			return runtime.CloneValueChecked(receiver)
 		default:
 			return nil, native.UnknownMethodError(receiver.TypeName(), "deepCopy")
 		}
@@ -1579,6 +1579,9 @@ func valuesEqual(left runtime.Value, right runtime.Value) bool {
 }
 
 func valuesEqualIn(left runtime.Value, right runtime.Value, guard *runtime.EqualityGuard, depth int) bool {
+	if depth >= runtime.MaxValueDepth {
+		return false
+	}
 	if runtime.SameReference(left, right) {
 		return true
 	}

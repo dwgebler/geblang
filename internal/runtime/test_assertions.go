@@ -195,6 +195,9 @@ func ValuesEqual(left Value, right Value) bool {
 }
 
 func valuesEqualIn(left Value, right Value, guard *EqualityGuard, depth int) bool {
+	if depth >= MaxValueDepth {
+		return false
+	}
 	if SameReference(left, right) {
 		return true
 	}

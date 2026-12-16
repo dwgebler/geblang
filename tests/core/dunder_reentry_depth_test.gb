@@ -1,0 +1,35 @@
+/**
+ * @title Deeply nested dunder re-entry
+ * @summary A __string that interpolates itself re-enters the runtime once per
+ * level; thousands of levels finish with the right text, and unbounded
+ * self-reference stops at the call-depth limit.
+ */
+import test;
+
+class Chain {
+    int depth = 0;
+    int limit = 0;
+
+    func Chain(int limit) {
+        this.limit = limit;
+    }
+
+    func __string(): string {
+        this.depth = this.depth + 1;
+        if (this.depth >= this.limit) {
+            return "end";
+        }
+        return "(${this})";
+    }
+}
+
+class DunderReentryDepthTest extends test.Test {
+    @test
+    func thousandsOfNestedLevelsFinish(): void {
+        let chain = Chain(3000);
+
+        let text = "${chain}";
+
+        this.assertEquals("(".repeat(2999) + "end" + ")".repeat(2999), text);
+    }
+}

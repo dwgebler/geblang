@@ -125,16 +125,20 @@ func ParseXML(text string) (runtime.Value, *ParseError) {
 
 func StringifyXML(value runtime.Value) (string, error) {
 	var out bytes.Buffer
-	if err := writeXMLValue(&out, value); err != nil {
+	if err := writeXMLValue(ConversionContext{}, &out, value); err != nil {
 		return "", err
 	}
 	return out.String(), nil
 }
 
-func writeXMLValue(out *bytes.Buffer, value runtime.Value) error {
+func writeXMLValue(ctx ConversionContext, out *bytes.Buffer, value runtime.Value) error {
 	dict, ok := value.(runtime.Dict)
 	if !ok {
 		return fmt.Errorf("xml.stringify expects an element dict")
+	}
+	ctx, err := descend(ctx, value, "xml")
+	if err != nil {
+		return err
 	}
 	name, err := xmlStringField(dict, "name")
 	if err != nil {
@@ -171,7 +175,7 @@ func writeXMLValue(out *bytes.Buffer, value runtime.Value) error {
 	if childrenValue, ok := dict.GetEntry(dictKey("children")); ok {
 		if children, ok := childrenValue.Value.(*runtime.List); ok {
 			for _, child := range children.Elements {
-				if err := writeXMLValue(out, child); err != nil {
+				if err := writeXMLValue(ctx, out, child); err != nil {
 					return err
 				}
 			}

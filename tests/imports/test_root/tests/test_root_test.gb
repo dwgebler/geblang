@@ -1,0 +1,20 @@
+import testroot.shapes as shapes;
+import testroot.tests.support.fixtures as fixtures;
+import testroot.tests.support.shapes as support;
+import test;
+
+class TestRootTest extends test.Test {
+    @test
+    func helperModulesResolveUnderTheTestsNamespace(): void {
+        let squares = fixtures.sides().map((int side) => support.Square(side));
+        this.assertEquals("square with area 4", squares[0].describe());
+        this.assertEquals(9, squares[1].area());
+    }
+
+    @test
+    func helperSubclassesKeepTheirSourceParent(): void {
+        let square = support.Square(5);
+        this.assertTrue(square instanceof shapes.Shape);
+        this.assertEquals("square", square.name);
+    }
+}

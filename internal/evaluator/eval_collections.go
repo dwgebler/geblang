@@ -408,6 +408,9 @@ func valuesEqualSimple(left runtime.Value, right runtime.Value) bool {
 }
 
 func valuesEqualSimpleIn(left runtime.Value, right runtime.Value, guard *runtime.EqualityGuard, depth int) bool {
+	if depth >= runtime.MaxValueDepth {
+		return false
+	}
 	if runtime.SameReference(left, right) {
 		return true
 	}

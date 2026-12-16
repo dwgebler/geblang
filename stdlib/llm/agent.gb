@@ -397,6 +397,20 @@ export class Conversation {
         }
     }
 
+    func _streamTurn(int turn, any onEvent): dict<string, any> {
+        dict<string, any> opts = this.opts.copy();
+        let providerEvents = opts["onEvent"] ?? null;
+        opts["onEvent"] = func(dict<string, any> e): void {
+            emit(providerEvents, e);
+            if (e["type"] == "thinking") {
+                emit(onEvent, {"type": "thinking", "turn": turn, "text": e["text"]});
+            }
+        };
+        return this.client.chatStream(this.messages, opts, func(string piece): void {
+            emit(onEvent, {"type": "text", "turn": turn, "text": piece});
+        });
+    }
+
     /**
      * Send `input` (a string, a message dict or a list of messages) and run
      * requested tools until the model stops calling them. Returns
@@ -407,6 +421,7 @@ export class Conversation {
         int maxTurns = (runOpts["maxTurns"] ?? 20) as int;
         let onEvent = runOpts["onEvent"] ?? null;
         let stopWhen = runOpts["stopWhen"] ?? null;
+        bool stream = (runOpts["stream"] ?? false) as bool;
         let price = runOpts["price"] ?? null;
         if (runOpts.contains("maxCost") && price == null) {
             throw RuntimeError("llm.conversation: maxCost needs a price callable");
@@ -425,7 +440,11 @@ export class Conversation {
                 stopReason = "max_turns";
                 break;
             }
-            last = this.client.chat(this.messages, this.opts);
+            if (stream) {
+                last = this._streamTurn(turns + 1, onEvent);
+            } else {
+                last = this.client.chat(this.messages, this.opts);
+            }
             turns += 1;
             addUsage(runUsage, (last["usage"] ?? {}) as dict<string, any>);
             addUsage(this.usage, (last["usage"] ?? {}) as dict<string, any>);
@@ -508,7 +527,9 @@ export class Conversation {
             return failed("tool ${name} has no function or handler to run");
         }
         if (call.contains("invalidArguments")) {
-            return failed("arguments for ${name} were not valid JSON; the call may have been cut off, so call ${name} again with complete arguments");
+            return failed(
+                "arguments for ${name} were not valid JSON; the call may have been cut off, so call ${name} again with complete arguments"
+            );
         }
         let args = call["arguments"] ?? {};
         if (!(args instanceof dict)) {

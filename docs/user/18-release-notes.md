@@ -1,5 +1,61 @@
 # Release Notes
 
+## 1.53.1
+
+### Added
+
+- `http.serve` and `http.listen` take `webSocketAllowedOrigins`, a list of
+  origins such as `https://app.example.com` whose browser pages may open
+  WebSocket connections. Upgrades from the server's own host and from clients
+  that send no `Origin` are accepted as before; other origins are still
+  refused with 403. A malformed entry raises an error when the server starts.
+- `llm.conversation(...).run(input, {"stream": true})` sends each model call
+  through `chatStream` and reports reply text and reasoning to `onEvent` as
+  `text` and `thinking` events while the tool loop runs. A stream that fails
+  partway leaves the history as it was before that turn.
+
+### Fixed
+
+- `yaml.stringify`, `toml.stringify`, `xml.stringify`, `msgpack.encode` and
+  template rendering crashed the process on a value that contained itself;
+  they now throw a catchable error, as `json.stringify` does, and refuse
+  values nested more than 512 levels deep.
+- `msgpack.decode` could be made to allocate gigabytes by a few bytes of input
+  claiming a huge array or map; lengths are now checked against the input and
+  nesting is limited to 512 levels.
+- `schema.validate` no longer recurses forever when a schema and the value
+  both refer to themselves.
+- Comparing, copying, freezing, keying or storing a value nested millions of
+  levels deep (such as a very long chain of objects) crashed the process. These
+  now raise `maximum nesting depth exceeded` past 100,000 levels, and printing
+  such a value marks the cut with `[...]`.
+- A `__string` or other special method that re-enters itself thousands of
+  levels deep uses less than half the memory it did on the VM.
+- A generator stepped with `next()` or `done()` and then dropped without
+  `close()` kept its body and its memory forever, so a server that did this per
+  request grew until it ran out of memory. Once nothing refers to the
+  generator its memory is reclaimed; its cleanup still runs only on `close()`
+  or when a `for-in` loop leaves it.
+- With `shareHandler: true`, the callback of an `http.stream` response or a
+  WebSocket upgrade now shares the handler's state on the evaluator, as it
+  already did on the VM. Before, the evaluator ran it on a private copy, so a
+  connection joined to a shared list or hub was never seen by the rest of the
+  program.
+- A server's `onError` callback now shares program state on the evaluator, as
+  on the VM, so a counter or buffer it updates is visible to the program.
+- `page.route` accepts a function handler on the VM; it used to fail with
+  "Page.route: (urlPattern, handler) expected". On both backends the handler
+  shares program state, so values it records are visible after the page loads.
+- `freeze.deep` no longer crashes the process on a value that refers back to
+  itself (two instances that point at each other, a list or dict that
+  contains itself); the frozen result keeps the same shape.
+- A set or dict copied by `freeze.deep` now finds the instances it holds:
+  `freeze.deep({item}).contains(item)` used to be `false`.
+- `freeze.deep` now freezes dict keys as it freezes set elements; an instance
+  used as a key stayed mutable, so the result was not deeply frozen. Two
+  distinct instances that become equal keys once frozen raise `ValueError`
+  instead of one being dropped.
+
 ## 1.53.0
 
 ### Added

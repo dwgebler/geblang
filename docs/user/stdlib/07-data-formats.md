@@ -212,6 +212,11 @@ every level of nesting. Pass `{"sortKeys": true}` to sort them instead, for
 output that does not depend on how a dict was built (stable diffs, hashes,
 caches). A class instance writes its public fields sorted by name.
 
+As with JSON, `yaml.stringify`, `toml.stringify`, `xml.stringify` and
+`msgpack.encode` throw a catchable error on a cyclic value (including a
+`__serialize` hook that returns its own instance) and on a value nested more
+than 512 levels deep; a child shared by two siblings is written twice.
+
 `json.stringify(value, {"indent": 2})` pretty-prints with that many spaces
 per level (0 to 16); a string value such as `"\t"` is used as the indent
 itself. Without `indent` the output is compact:
@@ -751,6 +756,9 @@ recover the typed Decimal.
   value raises an error.
 - The timestamp extension (ext type -1) is not recognised.
 - `int` values whose magnitude exceeds 64 bits raise on encode.
+- `decode` checks each array and map length against the bytes left before
+  building it and allows 512 levels of nesting, so a short hostile payload
+  raises instead of allocating.
 
 ## Push streaming
 
@@ -924,6 +932,8 @@ if (result["valid"] as bool) {
   violation. Every violation is reported, each prefixed with its path from the
   root `$`, for example `$.age: -1 is below minimum 0`,
   `$.name: length 0 is below minLength 1` or `$.roles[2]: expected string, got int`.
+  Validation stops 512 levels down with `maximum nesting depth exceeded`, so a
+  schema and value that both refer to themselves still finish.
 
 ### Schema keywords
 

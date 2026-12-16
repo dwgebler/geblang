@@ -1,0 +1,105 @@
+/**
+ * @title WebSocket allowed origins
+ * @summary A browser WebSocket upgrade is accepted when its `Origin` names
+ * the server's own host, and otherwise refused with 403 unless the origin is
+ * listed in `webSocketAllowedOrigins`. Clients that send no `Origin` are
+ * accepted.
+ */
+import test;
+import http;
+import websocket;
+
+func echo(dict<string, any> request): dict<string, any> {
+    return websocket.upgrade(func(any conn): void {
+        try {
+            websocket.sendText(conn, "hello");
+        } catch (Error e) {
+            /* The client went away. */
+        }
+    });
+}
+
+class HttpWebSocketAllowedOriginsTest extends test.Test {
+    func greeting(any server, dict<string, string> headers): string {
+        let conn = websocket.connect("ws://" + http.serverAddr(server) + "/", headers);
+        string text = websocket.readText(conn);
+        websocket.close(conn);
+        return text;
+    }
+
+    func refused(any server, string origin): bool {
+        try {
+            this.greeting(server, {"Origin": origin});
+        } catch (IOError e) {
+            return true;
+        }
+        return false;
+    }
+
+    @test
+    func crossSiteOriginsAreRefusedByDefault(): void {
+        let server = http.listen("127.0.0.1:0", echo, {});
+        try {
+            this.assertTrue(this.refused(server, "https://app.example.com"));
+            this.assertEquals(
+                "hello",
+                this.greeting(server, {"Origin": "http://" + http.serverAddr(server)})
+            );
+            this.assertEquals("hello", this.greeting(server, {}));
+        } finally {
+            http.close(server);
+        }
+    }
+
+    @test
+    func listedOriginsAreAccepted(): void {
+        let server = http.listen(
+            "127.0.0.1:0",
+            echo,
+            {
+                "webSocketAllowedOrigins": [
+                    "https://App.Example.com",
+                    "http://localhost:5173/",
+                    "https://docs.example.com:443",
+                    "http://intranet.example.com:80",
+                ],
+            }
+        );
+        try {
+            this.assertEquals("hello", this.greeting(server, {"Origin": "https://app.example.com"}));
+            this.assertEquals("hello", this.greeting(server, {"Origin": "http://localhost:5173"}));
+            this.assertTrue(this.refused(server, "http://app.example.com"));
+            this.assertEquals(
+                "hello",
+                this.greeting(server, {"Origin": "https://docs.example.com"})
+            );
+            this.assertEquals(
+                "hello",
+                this.greeting(server, {"Origin": "http://intranet.example.com"})
+            );
+            this.assertEquals(
+                "hello",
+                this.greeting(server, {"Origin": "https://app.example.com:443"})
+            );
+            this.assertTrue(this.refused(server, "http://docs.example.com:443"));
+            this.assertTrue(this.refused(server, "https://app.example.com:8443"));
+            this.assertTrue(this.refused(server, "https://evil.example.com"));
+            this.assertEquals(
+                "hello",
+                this.greeting(server, {"Origin": "http://" + http.serverAddr(server)})
+            );
+            this.assertEquals("hello", this.greeting(server, {}));
+        } finally {
+            http.close(server);
+        }
+    }
+
+    @test
+    func invalidOriginListsAreRejected(): void {
+        for (bad in ["https://app.example.com", ["app.example.com"], ["https://app.example.com/path"], ["ftp://files.example.com"], [42]]) {
+            this.assertThrows(func(): void {
+                http.listen("127.0.0.1:0", echo, {"webSocketAllowedOrigins": bad});
+            });
+        }
+    }
+}
