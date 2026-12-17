@@ -1,0 +1,88 @@
+/**
+ * @title mcp HTTP transport limits
+ * @summary The HTTP transport raises IOError for a JSON response body over
+ * 64 MiB and TimeoutError when a request takes longer than timeoutMs
+ * (default 300000, 0 for none).
+ *
+ * Tagged "integration" (binds local ports).
+ */
+import test;
+import http;
+import sys;
+import mcp.transports as tr;
+
+const dict<string, any> PING = {"jsonrpc": "2.0", "id": 1, "method": "ping"};
+
+func streamedLines(int count): any {
+    return http.listen("127.0.0.1:0", func(dict<string, any> r): any {
+        return http.stream(func(any stream): void {
+            for (i in 0..<count) {
+                http.streamWrite(stream, " ".repeat(1000000) + "\n");
+            }
+            http.streamWrite(stream, "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{}}\n");
+        });
+    });
+}
+
+func slow(dict<string, any> r): dict<string, any> {
+    sys.sleep(1000);
+    return {
+        "status": 200,
+        "headers": {"Content-Type": "application/json"},
+        "body": "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{}}",
+    };
+}
+
+func endpoint(any server): string {
+    return "http://" + http.serverAddr(server) + "/mcp";
+}
+
+func sendError(tr.HttpTransport transport): string {
+    try {
+        transport.send(PING, null);
+    } catch (TimeoutError e) {
+        return "TimeoutError";
+    } catch (IOError e) {
+        return "IOError: " + e.message;
+    }
+    return "no error";
+}
+
+class McpHttpTransportLimitsTest extends test.Test {
+    @tag("integration")
+    @test
+    func bodyUnderTheCapIsParsed(): void {
+        let server = streamedLines(3);
+
+        let response = tr.HttpTransport(endpoint(server)).send(PING, null);
+        http.close(server);
+
+        this.assertEquals({}, (response as dict<string, any>)["result"]);
+    }
+
+    @tag("integration")
+    @test
+    func bodyOverTheCapRaisesIOError(): void {
+        let server = streamedLines(68);
+
+        let got = sendError(tr.HttpTransport(endpoint(server)));
+        http.close(server);
+
+        this.assertEquals("IOError: mcp: the server's response body exceeds 67108864 bytes", got);
+    }
+
+    @tag("integration")
+    @test
+    func slowRequestRaisesTimeoutError(): void {
+        let server = http.listen("127.0.0.1:0", slow);
+
+        let defaulted = tr.HttpTransport(endpoint(server));
+        let timedOut = sendError(tr.HttpTransport(endpoint(server), {"timeoutMs": 200}));
+        let patient = tr.HttpTransport(endpoint(server), {"timeoutMs": 5000}).send(PING, null);
+        http.close(server);
+
+        this.assertEquals(300000, defaulted.timeoutMs);
+        this.assertEquals("TimeoutError", timedOut);
+        this.assertEquals({}, (patient as dict<string, any>)["result"]);
+    }
+}

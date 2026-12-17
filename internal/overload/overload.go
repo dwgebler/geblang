@@ -169,7 +169,7 @@ func collectionMatches(typeParams map[string]bool, arg runtime.Value, base strin
 		if base != "set" || len(genArgs) != 1 {
 			return true, false
 		}
-		for _, e := range v.Elements {
+		for _, e := range v.All() {
 			if !valueMatchesTypeString(typeParams, e.Value, genArgs[0]) {
 				return true, false
 			}

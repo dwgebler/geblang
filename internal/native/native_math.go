@@ -569,8 +569,9 @@ func mathNumericListSingle(v runtime.Value, label string) ([]float64, error) {
 	if !ok {
 		return nil, fmt.Errorf("%s: argument must be a list", label)
 	}
-	nums := make([]float64, len(list.Elements))
-	for i, elem := range list.Elements {
+	items := list.Items()
+	nums := make([]float64, len(items))
+	for i, elem := range items {
 		f, err := FloatLike(elem)
 		if err != nil {
 			return nil, fmt.Errorf("%s: list element %d: %v", label, i, err)

@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"unsafe"
 
 	"geblang/internal/ast"
 )
@@ -297,6 +298,7 @@ type dictHeader struct {
 type dictLegacyState struct {
 	keys   atomic.Int32
 	sorted atomic.Pointer[[]string]
+	mu     sync.Mutex
 }
 
 func NewDict() Dict {
@@ -356,8 +358,7 @@ func NewDictHint(n int) Dict {
 	return dictFromData(&s.header, &s.d)
 }
 
-// HasOnlyStringKeys uses live store metadata; aliases and mutations share it.
-func (v Dict) HasOnlyStringKeys() bool {
+func (v Dict) hasOnlyStringKeys() bool {
 	if v.dictHeader == nil {
 		return true
 	}
@@ -389,16 +390,15 @@ func (v Dict) HasOnlyStringKeys() bool {
 	return only
 }
 
-// AppendDistinctEntry adds a string-keyed entry the caller knows is not present yet, skipping the duplicate scan.
-func (v Dict) AppendDistinctEntry(key string, entry DictEntry) {
+func (v Dict) appendDistinctEntry(key string, entry DictEntry) {
 	if d := v.data; d != nil && d.m == nil && len(d.items) < cap(d.items) && len(d.items) < dictInlineMax {
 		d.items = append(d.items, dictItem{key, entry})
 		return
 	}
-	v.PutEntry(key, entry)
+	v.putEntry(key, entry)
 }
 
-func (v Dict) PutEntry(key string, entry DictEntry) {
+func (v Dict) putEntry(key string, entry DictEntry) {
 	if v.dictHeader == nil {
 		panic("runtime: write to zero Dict; construct with NewDict")
 	}
@@ -428,7 +428,7 @@ func (v Dict) PutEntry(key string, entry DictEntry) {
 	}
 }
 
-func (v Dict) DelEntry(key string) {
+func (v Dict) delEntry(key string) {
 	if v.dictHeader == nil {
 		return
 	}
@@ -458,8 +458,7 @@ func (v Dict) DelEntry(key string) {
 	}
 }
 
-// Clear removes all entries.
-func (v Dict) Clear() {
+func (v Dict) clearEntries() {
 	if v.dictHeader == nil {
 		return
 	}
@@ -481,11 +480,7 @@ func (v Dict) Clear() {
 	}
 }
 
-// GetEntry looks up an entry by its DictKey string. The accessor
-// (with PutEntry / DelEntry / Len / ForEachEntry / EntryKeys) is the
-// stable surface that lets the storage representation change without
-// touching consumers.
-func (v Dict) GetEntry(key string) (DictEntry, bool) {
+func (v Dict) getEntry(key string) (DictEntry, bool) {
 	if v.dictHeader == nil {
 		return DictEntry{}, false
 	}
@@ -502,8 +497,7 @@ func (v Dict) GetEntry(key string) (DictEntry, bool) {
 // DictStringKeyPrefix separates string keys from other key types.
 const DictStringKeyPrefix = "s"
 
-// GetStringEntry avoids allocating an encoded key for read-only lookups.
-func (v Dict) GetStringEntry(key string) (DictEntry, bool) {
+func (v Dict) getStringEntry(key string) (DictEntry, bool) {
 	if v.dictHeader == nil {
 		return DictEntry{}, false
 	}
@@ -546,8 +540,7 @@ func lookupStringSlot(m map[string]dictSlot, key string) (dictSlot, bool) {
 	return slot, ok
 }
 
-// Len reports the number of entries.
-func (v Dict) Len() int {
+func (v Dict) length() int {
 	if v.dictHeader == nil {
 		return 0
 	}
@@ -557,9 +550,7 @@ func (v Dict) Len() int {
 	return len(v.Entries)
 }
 
-// EntryValue returns the value for key, or nil when absent. For
-// call sites that index then take .Value and assume presence.
-func (v Dict) EntryValue(key string) Value {
+func (v Dict) entryValue(key string) Value {
 	if v.dictHeader == nil {
 		return nil
 	}
@@ -573,10 +564,7 @@ func (v Dict) EntryValue(key string) Value {
 	return v.Entries[key].Value
 }
 
-// ForEachEntry visits entries in insertion order. The callback returns
-// false to stop early. Order falls back to sorted keys when the Order
-// list is unpopulated (legacy construction paths), matching OrderedKeys.
-func (v Dict) ForEachEntry(fn func(key string, entry DictEntry) bool) {
+func (v Dict) forEachEntry(fn func(key string, entry DictEntry) bool) {
 	if v.dictHeader == nil {
 		return
 	}
@@ -604,8 +592,7 @@ func (v Dict) ForEachEntry(fn func(key string, entry DictEntry) bool) {
 	}
 }
 
-// RangeEntries visits entries in no particular order, for callers whose result does not depend on order.
-func (v Dict) RangeEntries(fn func(key string, entry DictEntry) bool) {
+func (v Dict) rangeEntries(fn func(key string, entry DictEntry) bool) {
 	if v.dictHeader == nil {
 		return
 	}
@@ -626,9 +613,7 @@ func (v Dict) RangeEntries(fn func(key string, entry DictEntry) bool) {
 // not fit a callback.
 func (v Dict) EntryKeys() []string { return v.OrderedKeys() }
 
-// OrderedKeys returns keys in insertion order; falls back to a sort
-// when Order is unpopulated (legacy construction paths).
-func (v Dict) OrderedKeys() []string {
+func (v Dict) orderedKeys() []string {
 	if v.dictHeader == nil {
 		return []string{}
 	}
@@ -644,6 +629,152 @@ func (v Dict) OrderedKeys() []string {
 	out := make([]string, len(sorted))
 	copy(out, sorted)
 	return out
+}
+
+// storeMu is the lock shared by every header over this dict's storage.
+func (v Dict) storeMu() *sync.Mutex {
+	if v.dictHeader == nil {
+		return nil
+	}
+	if v.data != nil {
+		return &v.data.mu
+	}
+	if v.legacy != nil {
+		return &v.legacy.mu
+	}
+	return nil
+}
+
+// lockStore locks the dict's storage while async tasks or shared servers run; the result is the lock to release, or nil.
+func (v Dict) lockStore() *sync.Mutex {
+	if !asyncActive() {
+		return nil
+	}
+	mu := v.storeMu()
+	if mu != nil {
+		mu.Lock()
+	}
+	return mu
+}
+
+// HasOnlyStringKeys uses live store metadata; aliases and mutations share it.
+func (v Dict) HasOnlyStringKeys() bool {
+	if mu := v.lockStore(); mu != nil {
+		defer mu.Unlock()
+	}
+	return v.hasOnlyStringKeys()
+}
+
+// AppendDistinctEntry adds a string-keyed entry the caller knows is not present yet, skipping the duplicate scan.
+func (v Dict) AppendDistinctEntry(key string, entry DictEntry) {
+	if mu := v.lockStore(); mu != nil {
+		defer mu.Unlock()
+	}
+	v.appendDistinctEntry(key, entry)
+}
+
+func (v Dict) PutEntry(key string, entry DictEntry) {
+	if mu := v.lockStore(); mu != nil {
+		defer mu.Unlock()
+	}
+	v.putEntry(key, entry)
+}
+
+func (v Dict) DelEntry(key string) {
+	if mu := v.lockStore(); mu != nil {
+		defer mu.Unlock()
+	}
+	v.delEntry(key)
+}
+
+// Clear removes all entries.
+func (v Dict) Clear() {
+	if mu := v.lockStore(); mu != nil {
+		defer mu.Unlock()
+	}
+	v.clearEntries()
+}
+
+// GetEntry looks up an entry by its DictKey string; with the other exported accessors it is the stable storage surface.
+func (v Dict) GetEntry(key string) (DictEntry, bool) {
+	if mu := v.lockStore(); mu != nil {
+		defer mu.Unlock()
+	}
+	return v.getEntry(key)
+}
+
+// GetStringEntry avoids allocating an encoded key for read-only lookups.
+func (v Dict) GetStringEntry(key string) (DictEntry, bool) {
+	if mu := v.lockStore(); mu != nil {
+		defer mu.Unlock()
+	}
+	return v.getStringEntry(key)
+}
+
+// Len reports the number of entries.
+func (v Dict) Len() int {
+	if mu := v.lockStore(); mu != nil {
+		defer mu.Unlock()
+	}
+	return v.length()
+}
+
+// EntryValue returns the value for key, or nil when absent.
+func (v Dict) EntryValue(key string) Value {
+	if mu := v.lockStore(); mu != nil {
+		defer mu.Unlock()
+	}
+	return v.entryValue(key)
+}
+
+// ForEachEntry visits entries in insertion order; the callback returns false to stop early.
+func (v Dict) ForEachEntry(fn func(key string, entry DictEntry) bool) {
+	if mu := v.lockStore(); mu != nil {
+		keys, entries := v.snapshot(v.forEachEntry)
+		mu.Unlock()
+		visitSnapshot(keys, entries, fn)
+		return
+	}
+	v.forEachEntry(fn)
+}
+
+// RangeEntries visits entries in no particular order, for callers whose result does not depend on order.
+func (v Dict) RangeEntries(fn func(key string, entry DictEntry) bool) {
+	if mu := v.lockStore(); mu != nil {
+		keys, entries := v.snapshot(v.rangeEntries)
+		mu.Unlock()
+		visitSnapshot(keys, entries, fn)
+		return
+	}
+	v.rangeEntries(fn)
+}
+
+// OrderedKeys returns keys in insertion order; falls back to a sort when Order is unpopulated.
+func (v Dict) OrderedKeys() []string {
+	if mu := v.lockStore(); mu != nil {
+		defer mu.Unlock()
+	}
+	return v.orderedKeys()
+}
+
+// snapshot copies entries under the lock so callbacks may touch the dict without deadlocking.
+func (v Dict) snapshot(walk func(func(string, DictEntry) bool)) ([]string, []DictEntry) {
+	keys := make([]string, 0, v.length())
+	entries := make([]DictEntry, 0, cap(keys))
+	walk(func(k string, e DictEntry) bool {
+		keys = append(keys, k)
+		entries = append(entries, e)
+		return true
+	})
+	return keys, entries
+}
+
+func visitSnapshot(keys []string, entries []DictEntry, fn func(string, DictEntry) bool) {
+	for i, k := range keys {
+		if !fn(k, entries[i]) {
+			return
+		}
+	}
 }
 
 // sortedLegacyKeys returns a shared slice that callers must not modify.
@@ -1739,6 +1870,35 @@ type Error struct {
 	TopLevelLine int
 	// CallerLinked marks TraceFrames as already running through every calling module up to the top level.
 	CallerLinked bool
+	traceTip     *traceTip
+	traceSealed  bool
+	traceBody    uint64
+}
+
+// traceTip records the end of the last append to a TraceFrames backing array, so only the copy holding that end may extend it in place.
+type traceTip struct {
+	mu   sync.Mutex
+	base *StackFrame
+	n    int
+}
+
+// AppendOuterFrames appends caller frames to the trace; repeated appends as an error unwinds cost linear, not quadratic, copying.
+func (v *Error) AppendOuterFrames(outer []StackFrame) {
+	n := len(v.TraceFrames)
+	if t := v.traceTip; t != nil && cap(v.TraceFrames)-n >= len(outer) {
+		t.mu.Lock()
+		if t.base == unsafe.SliceData(v.TraceFrames) && t.n == n {
+			v.TraceFrames = append(v.TraceFrames, outer...)
+			t.n = len(v.TraceFrames)
+			t.mu.Unlock()
+			return
+		}
+		t.mu.Unlock()
+	}
+	frames := make([]StackFrame, n, 2*(n+len(outer))+8)
+	copy(frames, v.TraceFrames)
+	v.TraceFrames = append(frames, outer...)
+	v.traceTip = &traceTip{base: unsafe.SliceData(v.TraceFrames), n: len(v.TraceFrames)}
 }
 
 func (v Error) TypeName() string { return v.Class }
@@ -1762,7 +1922,7 @@ func (v Error) FramesTrace() string {
 	if len(v.TraceFrames) == 0 && v.TopLevelLine == 0 {
 		return ""
 	}
-	u := UncaughtError{Class: v.Class, ErrorLine: v.ErrorLine, Frames: v.TraceFrames, TopLevelLine: v.TopLevelLine}
+	u := UncaughtError{Class: v.Class, ErrorLine: v.ErrorLine, Frames: CollapseFrames(v.TraceFrames), TopLevelLine: v.TopLevelLine}
 	full := u.Render()
 	idx := strings.Index(full, "\n")
 	if idx < 0 {

@@ -21,7 +21,7 @@ func TestReadSSEEvent_FollowsTheEventStreamFormat(t *testing.T) {
 
 	var got []sseEvent
 	for {
-		ev, err := readSSEEvent(r, &lastID)
+		ev, err := readSSEEvent(r, &lastID, 0)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -51,7 +51,7 @@ func TestReadSSEEvent_HandlesCRLFLineEndings(t *testing.T) {
 	r := bufio.NewReader(strings.NewReader("event: ping\r\ndata: {}\r\n\r\n"))
 	lastID := ""
 
-	ev, err := readSSEEvent(r, &lastID)
+	ev, err := readSSEEvent(r, &lastID, 0)
 
 	if err != nil || ev == nil || ev.event != "ping" || ev.data != "{}" {
 		t.Fatalf("got %+v, %v", ev, err)

@@ -341,7 +341,7 @@ func yamlScalarValue(node *yamllib.Node) runtime.Value {
 	case "!!bool":
 		return runtime.Bool{Value: strings.EqualFold(node.Value, "true")}
 	case "!!int":
-		value, err := runtime.NewIntLiteral(strings.ReplaceAll(node.Value, "_", ""))
+		value, err := runtime.ParseIntText(strings.ReplaceAll(node.Value, "_", ""))
 		if err == nil {
 			return value
 		}

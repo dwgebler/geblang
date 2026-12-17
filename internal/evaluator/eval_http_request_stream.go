@@ -18,12 +18,31 @@ import (
 // httpResponseStreamHandle keeps a response body open for line-at-a-time reads (read() yields lines, null at EOF).
 // httpResponseStreamHandle serialises reads per stream; closing takes only stateMu so it can interrupt a blocked read.
 type httpResponseStreamHandle struct {
-	resp        *http.Response
-	reader      *bufio.Reader
-	readMu      sync.Mutex
-	stateMu     sync.Mutex
-	closed      bool
-	lastEventID string
+	resp          *http.Response
+	reader        *bufio.Reader
+	readMu        sync.Mutex
+	stateMu       sync.Mutex
+	closed        bool
+	lastEventID   string
+	maxEventBytes int
+}
+
+const (
+	defaultStreamIdleTimeoutMs = 300000
+	defaultMaxSSEEventBytes    = 8 << 20
+)
+
+// streamLimitOption reads a non-negative int option; 0 disables the limit.
+func streamLimitOption(opts runtime.Dict, key string, fallback int64, label string) (int64, error) {
+	v, ok := dictField(opts, key)
+	if !ok {
+		return fallback, nil
+	}
+	n, ok := toInt64(v)
+	if !ok || n < 0 {
+		return 0, fmt.Errorf("%s options.%s must be a non-negative int", label, key)
+	}
+	return n, nil
 }
 
 func (h *httpResponseStreamHandle) closeBody() {
@@ -106,11 +125,20 @@ func (e *Evaluator) httpRequestStream(call *ast.CallExpression, args []runtime.V
 	if err != nil {
 		return nil, err
 	}
+	idleMs, err := streamLimitOption(options, "idleTimeoutMs", defaultStreamIdleTimeoutMs, call.Callee.String())
+	if err != nil {
+		return nil, err
+	}
+	phase.idle = time.Duration(idleMs) * time.Millisecond
+	maxEvent, err := streamLimitOption(options, "maxEventBytes", defaultMaxSSEEventBytes, call.Callee.String())
+	if err != nil {
+		return nil, err
+	}
 	resp, err := doWatchedHTTP(client, req, phase)
 	if err != nil {
 		return nil, err
 	}
-	handle := &httpResponseStreamHandle{resp: resp, reader: bufio.NewReader(resp.Body)}
+	handle := &httpResponseStreamHandle{resp: resp, reader: bufio.NewReader(resp.Body), maxEventBytes: int(maxEvent)}
 	e.httpResponseStreamMu.Lock()
 	id := e.newHandleIDFor(e.callOwner(call))
 	ensureMap(&e.httpResponseStreams)[id] = handle
@@ -171,7 +199,7 @@ func (e *Evaluator) responseStreamClass() *runtime.Class {
 		if h.isClosed() {
 			return runtime.Null{}, nil
 		}
-		ev, rerr := readSSEEvent(h.reader, &h.lastEventID)
+		ev, rerr := readSSEEvent(h.reader, &h.lastEventID, h.maxEventBytes)
 		if rerr != nil || ev == nil {
 			e.closeResponseStream(this, h)
 			if rerr != nil {

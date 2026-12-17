@@ -70,7 +70,7 @@ follows the `math` module's NaN convention rather than throwing.
 - `sample(n)` - draw `n` samples, returned as a one-dimensional ndarray (`float64` for
   continuous distributions, `int64` for discrete).
 - `sample(n, {"seed": k})` - reproducible draw; the same seed produces the
-  same sequence on both the evaluator and the VM.
+  same sequence.
 - `sample()` - single scalar draw (float for continuous, int for discrete).
 
 ## Reproducibility

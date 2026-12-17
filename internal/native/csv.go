@@ -69,6 +69,7 @@ func registerCSV(r *Registry) {
 		if !ok {
 			return nil, fmt.Errorf("csv.stringify expects a list of rows")
 		}
+		list = list.Snapshot()
 		if len(list.Elements) == 0 {
 			return runtime.String{Value: ""}, nil
 		}
@@ -163,8 +164,9 @@ func csvStringifyRows(w *csv.Writer, elements []runtime.Value) error {
 		if !ok {
 			return fmt.Errorf("csv.stringify rows must be lists")
 		}
-		cells := make([]string, len(rowList.Elements))
-		for j, cell := range rowList.Elements {
+		rowCells := rowList.Items()
+		cells := make([]string, len(rowCells))
+		for j, cell := range rowCells {
 			cells[j] = csvCellString(cell)
 		}
 		if err := w.Write(cells); err != nil {

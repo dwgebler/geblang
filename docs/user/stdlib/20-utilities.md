@@ -24,8 +24,6 @@ is a subclass of `Error` and is catchable with `try/catch`.
 | `freeze.deep(v)` | same type | Returns a deeply frozen value: all nested collections and instances are frozen recursively. Collections are copied (keeping insertion order and element types); class instances are frozen in place. |
 | `freeze.isFrozen(v)` | `bool` | Returns `true` if `v` is frozen or is a primitive (always immutable). |
 
-All three functions work on both the evaluator and VM execution paths.
-
 `freeze.deep` handles values that refer back to themselves: each value is
 frozen or copied once, and a reference back to it lands on the frozen copy,
 so a list that contains itself becomes a frozen list that contains itself.
@@ -207,8 +205,7 @@ io.println(original.v);   # 1   (independent)
 ```
 
 `clone.deep` accepts any value, including user-defined objects and nested
-graphs (self-referential lists and object cycles are handled). It works
-identically on the evaluator and the VM.
+graphs (self-referential lists and object cycles are handled).
 
 An enum variant's payload values are copied too, so a list or object carried by
 `Shape.Circle(xs)` is independent in the copy.
@@ -313,8 +310,7 @@ io.println(h.get("missing", "n/a"));  # n/a
 ```
 
 The default methods call only the abstract `keys()` / `__index()` you provide,
-so an implementer needs just those two (plus `__setIndex` for writes). Works
-identically on the evaluator and the VM.
+so an implementer needs just those two (plus `__setIndex` for writes).
 
 ---
 
@@ -519,7 +515,7 @@ let double = func(int n): int { return n * 2; };
 let square = func(int n): int { return n * n; };
 
 let f = functools.pipe([inc, double, square]);
-io.println(f(1));                      # ((1+1)*2)^2 = 16
+io.println(f(1));                      # 16, from ((1 + 1) * 2) squared
 
 let add = func(int a, int b): int { return a + b; };
 let add10 = functools.partial(add, 10);
@@ -534,7 +530,7 @@ let fast = functools.memoize(expensive);
 fast(5);
 fast(5);
 fast(5);
-io.println(calls);                     # 1 - only first call executed
+io.println(calls);                     # 1 (only the first call ran expensive)
 ```
 
 `memoize` is best for pure functions of primitive or

@@ -60,6 +60,9 @@ func StringParseBase(text string, base int, label string) (runtime.Value, error)
 	if n, err := strconv.ParseInt(trimmed, base, 64); err == nil {
 		return runtime.SmallInt{Value: n}, nil
 	}
+	if len(strings.TrimLeft(trimmed, "+-")) > runtime.MaxNumberTextDigits {
+		return nil, runtime.ClassifiedError{Class: "ValueError", Message: fmt.Sprintf("%s: number has more than %d digits", label, runtime.MaxNumberTextDigits)}
+	}
 	bi, ok := new(big.Int).SetString(trimmed, base)
 	if !ok {
 		return nil, runtime.ClassifiedError{Class: "ValueError", Message: fmt.Sprintf("%s: invalid digit in %q for base %d", label, text, base)}
@@ -78,14 +81,14 @@ func FloatIsInt(f float64) bool {
 // StringIsInt reports whether text would parse via string.toInt() (no base),
 // reusing the exact toInt parse so the predicate cannot drift from the cast.
 func StringIsInt(text string) bool {
-	_, err := runtime.NewIntLiteral(text)
+	_, err := runtime.ParseIntText(text)
 	return err == nil
 }
 
 // StringIsDecimal reports whether text would parse via string.toDecimal(),
 // reusing the exact toDecimal parse so the predicate cannot drift from the cast.
 func StringIsDecimal(text string) bool {
-	_, err := runtime.NewDecimalLiteral(text)
+	_, err := runtime.ParseDecimalText(text)
 	return err == nil
 }
 
@@ -636,6 +639,12 @@ func DecimalPow(base *big.Rat, exponent *big.Rat) (*big.Rat, error) {
 	if exponent.IsInt() {
 		if !exponent.Num().IsInt64() {
 			return nil, fmt.Errorf("decimal exponent is out of int64 range")
+		}
+		if err := CheckPowBits(base.Num(), exponent.Num()); err != nil {
+			return nil, err
+		}
+		if err := CheckPowBits(base.Denom(), exponent.Num()); err != nil {
+			return nil, err
 		}
 		exp := exponent.Num().Int64()
 		if exp == 0 {

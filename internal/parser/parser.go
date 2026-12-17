@@ -100,7 +100,32 @@ type Parser struct {
 	grouped map[ast.Expression]token.Token
 	// noArrow stops `(x) =>` reading as an arrow function inside a match case head, where `=>` ends the pattern.
 	noArrow bool
+
+	nesting int
+	// tooDeep holds the nesting error's index; errors after it are cascades of the skip to EOF.
+	tooDeep int
 }
+
+// maxNesting bounds expression and block nesting; deeper source is rejected instead of exhausting the stack.
+const maxNesting = 1000
+
+// enterNesting reports whether one more level is allowed; past the limit it records one error and skips to EOF.
+func (p *Parser) enterNesting() bool {
+	p.nesting++
+	if p.nesting <= maxNesting {
+		return true
+	}
+	if p.tooDeep == 0 {
+		p.errorf(p.curToken, "code is nested more than %d levels deep", maxNesting)
+		p.tooDeep = len(p.errors)
+	}
+	p.position = len(p.tokens)
+	p.curToken = token.Token{Type: token.EOF, Line: p.curToken.Line, Column: p.curToken.Column}
+	p.peekToken = p.curToken
+	return false
+}
+
+func (p *Parser) leaveNesting() { p.nesting-- }
 
 // TrackGrouping records every parenthesized expression so a formatter can keep the author's parentheses.
 func (p *Parser) TrackGrouping() { p.grouped = map[ast.Expression]token.Token{} }
@@ -140,11 +165,15 @@ func ParseTypeRef(source string) (*ast.TypeRef, error) {
 func (p *Parser) Comments() []lexer.Comment { return p.l.Comments() }
 
 func (p *Parser) Errors() []string {
+	if p.tooDeep > 0 {
+		p.errors = p.errors[:p.tooDeep]
+	}
 	return p.errors
 }
 
 // ErrorsIn renders the parse errors as file:line:col lines.
 func (p *Parser) ErrorsIn(file string) string {
+	p.Errors()
 	lines := make([]string, len(p.errors))
 	for i, msg := range p.errors {
 		lines[i] = file + ":" + msg
@@ -1316,6 +1345,11 @@ func (p *Parser) atBodyEnd() bool {
 
 func (p *Parser) parseBlockStatement() *ast.BlockStatement {
 	block := &ast.BlockStatement{Token: p.curToken}
+	defer p.leaveNesting()
+	if !p.enterNesting() {
+		block.End = p.curToken
+		return block
+	}
 	for {
 		p.nextToken()
 		if p.atBodyEnd() {
@@ -1347,6 +1381,10 @@ func (p *Parser) parseBlockStatement() *ast.BlockStatement {
 }
 
 func (p *Parser) parseExpression(precedence int) ast.Expression {
+	defer p.leaveNesting()
+	if !p.enterNesting() {
+		return nil
+	}
 	left := p.parsePrefix()
 	if left == nil {
 		return nil

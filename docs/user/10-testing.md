@@ -252,6 +252,8 @@ method without failing it. The runner records it as skipped and moves
 on. Statements after `skip` do not run:
 
 ```gb
+import test;
+
 class PlatformTest extends test.Test {
     @test
     func usesAFeatureNotAlwaysPresent(): void {
@@ -272,6 +274,8 @@ separately in the summary line (see Running tests in CI below).
 on your subclass:
 
 ```gb
+import test;
+
 class DatabaseTest extends test.Test {
     int conn;
 
@@ -309,6 +313,9 @@ prepare, such as a connection opened once for the whole class, keep it in a
 `static` field:
 
 ```gb
+import db;
+import test;
+
 class SharedConnectionTest extends test.Test {
     static ?db.Connection conn = null;
 
@@ -397,6 +404,8 @@ automatically before the next method runs, so one test cannot leak a
 mock into another:
 
 ```gb
+import datetime;
+
 @test
 func seesRealTimeAgain(): void {
     # the patch from the previous method is already gone
@@ -408,6 +417,8 @@ Replacement callables receive the real arguments, so a mock can return
 different values per input:
 
 ```gb
+import test;
+
 test.mock("crypt", {"sha256": func(string s): string {
     if (s == "key") {
         return "matched";
@@ -445,6 +456,8 @@ how patches interact with subclasses, `parent` calls and other modules.
 Decorate `@test` methods with `@tag("name")` to put them into a category:
 
 ```gb
+import test;
+
 class WebTest extends test.Test {
     @tag("integration")
     @test
@@ -588,8 +601,7 @@ Geblang has two execution backends: the bytecode VM (used by `geblang run` and
 default, so the tests gate the same backend a release ships.
 
 A test file the VM cannot run fails loudly, naming the file and the gap, instead
-of silently falling back to the evaluator. This is deliberate: a green test run
-must mean the code works on the backend it ships on.
+of silently falling back to the evaluator.
 
 To run the whole suite on the evaluator instead, pass `--runtime=evaluator`
 (the alias `--disable-vm` also works):
@@ -633,15 +645,14 @@ possible; an entry is a promise to fix the gap, not a permanent waiver.
 If your project uses a Makefile, add:
 
 ```makefile
-test-lang: build
-	./geblang test tests/                       # VM (default, authoritative)
+test-lang:
+	geblang test tests/                       # VM (default)
 
-test-lang-eval: build
-	./geblang test --runtime=evaluator tests/   # evaluator lane
+test-lang-eval:
+	geblang test --runtime=evaluator tests/   # evaluator lane
+
+test: test-lang test-lang-eval
 ```
-
-and depend `make test` on both lanes plus the Go test target. The Geblang
-reference repo's own `Makefile` is a working example.
 
 ## Running tests in CI
 
@@ -709,7 +720,17 @@ func normalizeId(string id): string {
     return id.trim().lower();
 }
 
-export func findUser(string id): ?User { ... }
+export class User {
+    string id;
+
+    func User(string id) {
+        this.id = id;
+    }
+}
+
+export func findUser(string id): ?User {
+    return User(normalizeId(id));
+}
 ```
 
 ```gb

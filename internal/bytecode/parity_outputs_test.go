@@ -80,10 +80,12 @@ func parityOutputsStdlib(t *testing.T, source string) (string, string) {
 	if _, err := evaluator.New(&evOut).Eval(program); err != nil {
 		t.Fatalf("evaluator error: %v", err)
 	}
-	chunk, err := bytecode.Compile(program, []byte(source), "parity")
+	aliases := bcloader.SourceTypeAliasLookup(program, "", nil)
+	chunk, err := bytecode.CompileWithOptions(program, []byte(source), "parity", bytecode.CompileOptions{TypeAliasLookup: aliases})
 	if err != nil {
 		t.Fatalf("compile error: %v", err)
 	}
+	bytecode.ResolveClassTypeAliases(&chunk, aliases)
 	var vmOut bytes.Buffer
 	stateful := evaluator.New(&vmOut)
 	loader := newHarnessLoader(&vmOut, stateful)

@@ -30,7 +30,7 @@ func MatchesCheckedCast(value Value, typ *ast.TypeRef, match func(Value, *ast.Ty
 		if typ.ListAlias {
 			element := *typ
 			element.Nullable, element.ListAlias = false, false
-			for _, item := range v.Elements {
+			for _, item := range v.Items() {
 				if !MatchesCheckedCast(item, &element, match) {
 					return false
 				}
@@ -38,7 +38,7 @@ func MatchesCheckedCast(value Value, typ *ast.TypeRef, match func(Value, *ast.Ty
 			return true
 		}
 		if name == "list" && len(typ.Arguments) == 1 {
-			for _, item := range v.Elements {
+			for _, item := range v.Items() {
 				if !MatchesCheckedCast(item, typ.Arguments[0], match) {
 					return false
 				}
@@ -47,7 +47,7 @@ func MatchesCheckedCast(value Value, typ *ast.TypeRef, match func(Value, *ast.Ty
 		}
 	case Set:
 		if name == "set" && len(typ.Arguments) == 1 {
-			for _, item := range v.Elements {
+			for _, item := range v.All() {
 				if !MatchesCheckedCast(item.Value, typ.Arguments[0], match) {
 					return false
 				}
@@ -148,7 +148,7 @@ func findCastMismatch(value Value, typ *ast.TypeRef, match func(Value, *ast.Type
 		if elementType == nil {
 			return castMismatch{}, false
 		}
-		for i, item := range v.Elements {
+		for i, item := range v.Items() {
 			if m, ok := element(item, elementType, path+"["+strconv.Itoa(i)+"]"); ok {
 				return m, true
 			}
@@ -158,7 +158,7 @@ func findCastMismatch(value Value, typ *ast.TypeRef, match func(Value, *ast.Type
 			// Set order differs between the runtimes, so name the failing
 			// member that sorts first by its rendering.
 			var culprit Value
-			for _, item := range v.Elements {
+			for _, item := range v.All() {
 				if !MatchesCheckedCast(item.Value, typ.Arguments[0], match) {
 					if culprit == nil || castShowValue(item.Value) < castShowValue(culprit) {
 						culprit = item.Value

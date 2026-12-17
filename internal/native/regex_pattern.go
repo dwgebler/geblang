@@ -192,22 +192,28 @@ func registerRegexCompile(r *Registry) {
 	})
 
 	r.Register("pcre", "compile", func(args []runtime.Value) (runtime.Value, error) {
-		if len(args) < 1 || len(args) > 2 {
-			return nil, fmt.Errorf("pcre.compile expects a pattern string and optional flags")
+		if len(args) < 1 || len(args) > 3 {
+			return nil, fmt.Errorf("pcre.compile expects a pattern string, optional flags and options")
 		}
 		pattern, ok := args[0].(runtime.String)
 		if !ok {
 			return nil, fmt.Errorf("pcre.compile pattern must be a string")
 		}
 		flags := runtime.String{Value: ""}
-		if len(args) == 2 {
+		if len(args) >= 2 {
 			f, ok := args[1].(runtime.String)
 			if !ok {
 				return nil, fmt.Errorf("pcre.compile flags must be a string")
 			}
 			flags = f
 		}
-		compiled, err := compileCachedPCRE(pattern.Value, flags.Value)
+		var compiled *regexp2.Regexp
+		var err error
+		if len(args) == 3 {
+			compiled, err = compilePCREWithOptions(pattern.Value, flags.Value, args[2])
+		} else {
+			compiled, err = compileCachedPCRE(pattern.Value, flags.Value)
+		}
 		if err != nil {
 			return nil, fmt.Errorf("pcre.compile: %v", err)
 		}

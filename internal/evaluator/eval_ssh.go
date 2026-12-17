@@ -2,6 +2,7 @@ package evaluator
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"geblang/internal/ast"
 	"geblang/internal/native"
@@ -11,6 +12,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/pkg/sftp"
@@ -208,9 +210,11 @@ func (e *Evaluator) sshClient(value runtime.Value) (*sshClientHandle, error) {
 	return handle, nil
 }
 
+const defaultSSHExecMaxOutputBytes = 64 << 20
+
 func (e *Evaluator) sshExec(call *ast.CallExpression, args []runtime.Value) (runtime.Value, error) {
-	if len(args) != 2 {
-		return nil, fmt.Errorf("%s expects (handle, command)", call.Callee.String())
+	if len(args) < 2 || len(args) > 3 {
+		return nil, fmt.Errorf("%s expects (handle, command, options?)", call.Callee.String())
 	}
 	handle, err := e.sshClient(args[0])
 	if err != nil {
@@ -220,20 +224,59 @@ func (e *Evaluator) sshExec(call *ast.CallExpression, args []runtime.Value) (run
 	if !ok {
 		return nil, fmt.Errorf("%s command must be string", call.Callee.String())
 	}
+	opts := runtime.Dict{}
+	if len(args) == 3 {
+		if opts, ok = args[2].(runtime.Dict); !ok {
+			return nil, fmt.Errorf("%s options must be dict", call.Callee.String())
+		}
+	}
+	maxOutput, err := streamLimitOption(opts, "maxOutputBytes", defaultSSHExecMaxOutputBytes, call.Callee.String())
+	if err != nil {
+		return nil, err
+	}
+	timeoutMs, err := streamLimitOption(opts, "timeoutMs", 0, call.Callee.String())
+	if err != nil {
+		return nil, err
+	}
 	session, err := handle.client.NewSession()
 	if err != nil {
 		return nil, err
 	}
 	defer session.Close()
-	var stdout, stderr bytes.Buffer
-	session.Stdout = &stdout
-	session.Stderr = &stderr
+	overflow := make(chan struct{})
+	var overflowOnce sync.Once
+	stdout := &cappedBuffer{limit: maxOutput, overflow: overflow, once: &overflowOnce}
+	stderr := &cappedBuffer{limit: maxOutput, overflow: overflow, once: &overflowOnce}
+	session.Stdout = stdout
+	session.Stderr = stderr
+	done := make(chan error, 1)
+	go func() { done <- session.Run(cmd.Value) }()
+	var timeout <-chan time.Time
+	if timeoutMs > 0 {
+		timer := time.NewTimer(time.Duration(timeoutMs) * time.Millisecond)
+		defer timer.Stop()
+		timeout = timer.C
+	}
+	tooLarge := runtime.ClassifiedError{Class: "IOError", Message: fmt.Sprintf("ssh exec output exceeds %d bytes", maxOutput)}
+	var runErr error
+	select {
+	case runErr = <-done:
+	case <-overflow:
+		return nil, tooLarge
+	case <-timeout:
+		return nil, runtime.ClassifiedError{Class: "TimeoutError", Message: fmt.Sprintf("ssh exec did not finish within timeoutMs (%dms)", timeoutMs)}
+	}
+	select {
+	case <-overflow:
+		return nil, tooLarge
+	default:
+	}
 	exitCode := int64(0)
-	if err := session.Run(cmd.Value); err != nil {
-		if ee, ok := err.(*ssh.ExitError); ok {
+	if runErr != nil {
+		if ee, ok := runErr.(*ssh.ExitError); ok {
 			exitCode = int64(ee.ExitStatus())
 		} else {
-			return nil, err
+			return nil, runErr
 		}
 	}
 	entries := map[string]runtime.DictEntry{}
@@ -241,6 +284,31 @@ func (e *Evaluator) sshExec(call *ast.CallExpression, args []runtime.Value) (run
 	putDict(entries, "stderr", runtime.String{Value: stderr.String()})
 	putDict(entries, "exitCode", runtime.NewInt64(exitCode))
 	return runtime.DictFromEntries(entries, nil), nil
+}
+
+// cappedBuffer fails writes past limit (0 = unlimited) and signals overflow once.
+type cappedBuffer struct {
+	mu       sync.Mutex
+	buf      bytes.Buffer
+	limit    int64
+	overflow chan struct{}
+	once     *sync.Once
+}
+
+func (b *cappedBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.limit > 0 && int64(b.buf.Len()+len(p)) > b.limit {
+		b.once.Do(func() { close(b.overflow) })
+		return 0, errors.New("ssh exec output limit reached")
+	}
+	return b.buf.Write(p)
+}
+
+func (b *cappedBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
 }
 
 func (e *Evaluator) sshSpawn(call *ast.CallExpression, args []runtime.Value) (runtime.Value, error) {

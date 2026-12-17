@@ -13,9 +13,11 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"geblang/internal/ast"
 	"geblang/internal/bcloader"
@@ -389,6 +391,11 @@ func (s *sshTestServer) runCommand(ch ssh.Channel, cmd string) {
 	case strings.HasPrefix(cmd, "cat"):
 		// Stream stdin to stdout so spawn/stdin tests can pipe.
 		_, _ = io.Copy(ch, ch)
+	case strings.HasPrefix(cmd, "emit "):
+		n, _ := strconv.Atoi(strings.TrimPrefix(cmd, "emit "))
+		_, _ = ch.Write(bytes.Repeat([]byte("e"), n))
+	case cmd == "hang":
+		time.Sleep(2 * time.Second)
 	}
 }
 

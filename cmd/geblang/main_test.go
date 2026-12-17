@@ -1331,7 +1331,7 @@ func TestCompleteREPLLineSuggestsCommandsNamesAndModuleMembers(t *testing.T) {
 	if name.Replacement != "sampleName" {
 		t.Fatalf("name completion: %#v", name)
 	}
-	member := completeREPLLine("sys.ex", session)
+	member := completeREPLLine("sys.exi", session)
 	if member.Replacement != "sys.exit" {
 		t.Fatalf("member completion: %#v", member)
 	}

@@ -17,9 +17,18 @@ import (
 type httpPhaseTimeouts struct {
 	connect time.Duration
 	read    time.Duration
+	idle    time.Duration
 }
 
-func (t httpPhaseTimeouts) active() bool { return t.connect > 0 || t.read > 0 }
+func (t httpPhaseTimeouts) active() bool { return t.connect > 0 || t.read > 0 || t.idle > 0 }
+
+// bodyLimit picks the tighter of readTimeoutMs and the streamed-body idleTimeoutMs.
+func (t httpPhaseTimeouts) bodyLimit() (time.Duration, string) {
+	if t.idle > 0 && (t.read <= 0 || t.idle < t.read) {
+		return t.idle, "idleTimeoutMs"
+	}
+	return t.read, "readTimeoutMs"
+}
 
 // parseHTTPPhaseTimeouts reads connectTimeoutMs / readTimeoutMs over base, so per-request keys override client defaults.
 func parseHTTPPhaseTimeouts(opts runtime.Dict, label string, base httpPhaseTimeouts) (httpPhaseTimeouts, error) {
@@ -121,7 +130,8 @@ type httpPhaseBody struct {
 }
 
 func (b *httpPhaseBody) Read(p []byte) (int, error) {
-	b.w.arm(b.w.limits.read, "readTimeoutMs", "waiting for response body data from")
+	limit, option := b.w.limits.bodyLimit()
+	b.w.arm(limit, option, "waiting for response body data from")
 	n, err := b.rc.Read(p)
 	b.w.disarm()
 	if err != nil && !errors.Is(err, io.EOF) {

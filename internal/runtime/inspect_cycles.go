@@ -85,8 +85,9 @@ func (w *inspectWalk) list(x *List) string {
 	if !w.path.Enter(x) {
 		return "[...]"
 	}
-	parts := make([]string, 0, len(x.Elements))
-	for _, el := range x.Elements {
+	items := x.Items()
+	parts := make([]string, 0, len(items))
+	for _, el := range items {
 		parts = append(parts, w.element(el))
 	}
 	w.path.Leave()
@@ -111,8 +112,8 @@ func (w *inspectWalk) set(x Set) string {
 	if !w.path.Enter(x) {
 		return "set{...}"
 	}
-	parts := make([]string, 0, len(x.Elements))
-	for _, entry := range x.Elements {
+	parts := make([]string, 0, x.Len())
+	for _, entry := range x.All() {
 		parts = append(parts, w.element(entry.Value))
 	}
 	w.path.Leave()

@@ -16,6 +16,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/gorilla/websocket"
@@ -34,11 +35,11 @@ import (
 func (e *Evaluator) serverErrorLog(opts runtime.Value, label string) (*log.Logger, error) {
 	dict, ok := opts.(runtime.Dict)
 	if !ok {
-		return log.New(io.Discard, "", 0), nil
+		return log.New(e.stderr, label+": ", 0), nil
 	}
 	v, ok := dictField(dict, "onError")
 	if !ok {
-		return log.New(io.Discard, "", 0), nil
+		return log.New(e.stderr, label+": ", 0), nil
 	}
 	fn, ok := v.(runtime.Function)
 	if !ok {
@@ -55,9 +56,17 @@ type serverErrorWriter struct {
 	fn runtime.Function
 }
 
+// runsProgramCallbacks reports whether the server's error log calls program code, which runs on server goroutines even when requests are isolated.
+func runsProgramCallbacks(errLog *log.Logger) bool {
+	_, ok := errLog.Writer().(*serverErrorWriter)
+	return ok
+}
+
 func (w *serverErrorWriter) Write(p []byte) (int, error) {
 	msg := strings.TrimRight(string(p), "\n")
 	defer func() { _ = recover() }()
+	runtime.AsyncEnter()
+	defer runtime.AsyncLeave()
 	ev, fn := w.e.sharedCallbackEvaluator(w.fn, true)
 	if ev != w.e {
 		defer ev.Cleanup()
@@ -123,11 +132,22 @@ func (e *Evaluator) httpServe(call *ast.CallExpression, args []runtime.Value) (r
 	if err != nil {
 		return nil, err
 	}
-	maxConns, err := parseMaxConnections(serverOpts, call.Callee.String())
+	maxConns, err := parseMaxConnections(serverOpts, call.Callee.String(), 0)
 	if err != nil {
 		return nil, err
 	}
-	limits := handlerLimits{bodyTimeout: timeouts.body, writeTimeout: timeouts.write, ws: wsOpts, blocklist: blocklist, logTraces: envDebugEnabled()}
+	maxBodyValues, err := parseMaxBodyValues(serverOpts, call.Callee.String())
+	if err != nil {
+		return nil, err
+	}
+	maxStreams, err := parseMaxStreams(serverOpts, call.Callee.String())
+	if err != nil {
+		return nil, err
+	}
+	limits := handlerLimits{bodyTimeout: timeouts.body, writeTimeout: timeouts.write, ws: wsOpts, blocklist: blocklist, logTraces: envDebugEnabled(), maxBodyValues: maxBodyValues}
+	if maxStreams > 0 {
+		limits.streams = make(chan struct{}, maxStreams)
+	}
 	server := &http.Server{
 		Addr:     addr.Value,
 		Handler:  e.httpHandler(handler, pool, tp, maxBody, debug, share, limits),
@@ -150,6 +170,10 @@ func (e *Evaluator) httpServe(call *ast.CallExpression, args []runtime.Value) (r
 	if !share {
 		runtime.BeginIsolation()
 		defer runtime.EndIsolation()
+	}
+	if share || runsProgramCallbacks(errLog) {
+		runtime.AsyncEnter()
+		defer runtime.AsyncLeave()
 	}
 	if tlsCfg != nil {
 		server.TLSConfig = tlsCfg
@@ -219,11 +243,22 @@ func (e *Evaluator) httpListen(call *ast.CallExpression, args []runtime.Value) (
 	if err != nil {
 		return nil, err
 	}
-	maxConns, err := parseMaxConnections(serverOpts, call.Callee.String())
+	maxConns, err := parseMaxConnections(serverOpts, call.Callee.String(), 0)
 	if err != nil {
 		return nil, err
 	}
-	limits := handlerLimits{bodyTimeout: timeouts.body, writeTimeout: timeouts.write, ws: wsOpts, blocklist: blocklist, logTraces: envDebugEnabled()}
+	maxBodyValues, err := parseMaxBodyValues(serverOpts, call.Callee.String())
+	if err != nil {
+		return nil, err
+	}
+	maxStreams, err := parseMaxStreams(serverOpts, call.Callee.String())
+	if err != nil {
+		return nil, err
+	}
+	limits := handlerLimits{bodyTimeout: timeouts.body, writeTimeout: timeouts.write, ws: wsOpts, blocklist: blocklist, logTraces: envDebugEnabled(), maxBodyValues: maxBodyValues}
+	if maxStreams > 0 {
+		limits.streams = make(chan struct{}, maxStreams)
+	}
 	listener, err := net.Listen("tcp", addr.Value)
 	if err != nil {
 		return nil, err
@@ -237,12 +272,19 @@ func (e *Evaluator) httpListen(call *ast.CallExpression, args []runtime.Value) (
 	id := e.newHandleIDFor(e.callOwner(call))
 	ensureMap(&e.httpServers)[id] = handle
 	e.httpServerMu.Unlock()
+	locking := share || runsProgramCallbacks(errLog)
 	if !share {
 		runtime.BeginIsolation()
+	}
+	if locking {
+		runtime.AsyncEnter()
 	}
 	go func() {
 		if !share {
 			defer runtime.EndIsolation()
+		}
+		if locking {
+			defer runtime.AsyncLeave()
 		}
 		var err error
 		if tlsCfg != nil {
@@ -495,12 +537,14 @@ func waitHTTPServerDone(handle *httpServerHandle) error {
 
 // handlerLimits are the per-request limits a server applies to each connection it hands a handler.
 type handlerLimits struct {
-	bodyTimeout  time.Duration
-	writeTimeout time.Duration
-	ws           wsOptions
-	blocklist    *ipSet
-	logTraces    bool
-	shared       bool
+	bodyTimeout   time.Duration
+	writeTimeout  time.Duration
+	ws            wsOptions
+	blocklist     *ipSet
+	logTraces     bool
+	shared        bool
+	maxBodyValues int64
+	streams       chan struct{}
 }
 
 func (e *Evaluator) httpHandler(handler runtime.Function, pool *concurrent.Pool, tp *trustedProxies, maxBody int64, debug bool, shareHandler bool, limits handlerLimits) http.Handler {
@@ -522,6 +566,7 @@ func (e *Evaluator) httpHandler(handler runtime.Function, pool *concurrent.Pool,
 			r.Body = http.MaxBytesReader(w, r.Body, maxBody)
 		}
 		// The slot is taken before the body is read so maxConcurrent also bounds buffered request bodies.
+		releaseSlot := func() {}
 		if pool != nil && !pool.IsUnbounded() {
 			if err := pool.Acquire(r.Context()); err != nil {
 				switch pool.Policy() {
@@ -542,7 +587,9 @@ func (e *Evaluator) httpHandler(handler runtime.Function, pool *concurrent.Pool,
 				}
 				return
 			}
-			defer pool.Release()
+			var once sync.Once
+			releaseSlot = func() { once.Do(pool.Release) }
+			defer releaseSlot()
 		}
 		// The deadline covers only this read, so streaming responses and upgraded connections are not cut off.
 		readDeadline := http.NewResponseController(w)
@@ -568,7 +615,12 @@ func (e *Evaluator) httpHandler(handler runtime.Function, pool *concurrent.Pool,
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
-		response, err := e.callHTTPHandler(handler, r, body, tp, shareHandler)
+		if shareHandler {
+			// Shared handlers write program state concurrently; graceful shutdown can outlive Serve.
+			runtime.AsyncEnter()
+			defer runtime.AsyncLeave()
+		}
+		response, err := e.callHTTPHandler(handler, r, body, tp, shareHandler, limits.maxBodyValues)
 		if err != nil {
 			headline, rendered := serveErrorParts(err)
 			if debug {
@@ -583,11 +635,51 @@ func (e *Evaluator) httpHandler(handler runtime.Function, pool *concurrent.Pool,
 			}
 			return
 		}
+		if isLongLivedResponse(response) {
+			// A stream or WebSocket gives its maxConcurrent slot back and counts against maxStreams instead.
+			releaseSlot()
+			if limits.streams != nil {
+				select {
+				case limits.streams <- struct{}{}:
+					defer func() { <-limits.streams }()
+				default:
+					http.Error(w, "server at capacity", http.StatusServiceUnavailable)
+					return
+				}
+			}
+		}
 		e.writeHTTPResponse(w, r, response, limits)
 	})
 }
 
-func (e *Evaluator) callHTTPHandler(handler runtime.Function, request *http.Request, body []byte, tp *trustedProxies, shareHandler bool) (runtime.Value, error) {
+func isLongLivedResponse(response runtime.Value) bool {
+	if _, ok := streamResponseHandler(response); ok {
+		return true
+	}
+	_, ok := websocketResponseHandler(response)
+	return ok
+}
+
+const defaultMaxStreams = 10000
+
+// parseMaxStreams reads opts.maxStreams, the cap on open stream and WebSocket responses; 0 means unlimited.
+func parseMaxStreams(opts runtime.Value, label string) (int, error) {
+	dict, ok := opts.(runtime.Dict)
+	if !ok {
+		return defaultMaxStreams, nil
+	}
+	v, ok := dictField(dict, "maxStreams")
+	if !ok {
+		return defaultMaxStreams, nil
+	}
+	n, ok := toInt64(v)
+	if !ok || n < 0 {
+		return 0, fmt.Errorf("%s opts.maxStreams must be a non-negative int", label)
+	}
+	return int(n), nil
+}
+
+func (e *Evaluator) callHTTPHandler(handler runtime.Function, request *http.Request, body []byte, tp *trustedProxies, shareHandler bool, maxBodyValues int64) (runtime.Value, error) {
 	// Per-request isolation: a child evaluator isolates eval-side dispatch state; an eval handler is also deep-cloned (shareHandler opts out; a VM handler is a trampoline that isolates itself).
 	if !shareHandler {
 		runtime.BeginIsolation()
@@ -602,7 +694,7 @@ func (e *Evaluator) callHTTPHandler(handler runtime.Function, request *http.Requ
 	if handler.Native == nil && !shareHandler {
 		callbackHandler = e.isolateHandler(child, handler)
 	}
-	requestArg, err := child.httpRequestArgument(callbackHandler, request, body, tp)
+	requestArg, err := child.httpRequestArgument(callbackHandler, request, body, tp, maxBodyValues)
 	if err != nil {
 		return nil, err
 	}
@@ -744,6 +836,25 @@ func parseMaxBodyBytes(opts runtime.Value, label string) (int64, error) {
 	n, ok := toInt64(v)
 	if !ok || n < 0 {
 		return 0, fmt.Errorf("%s opts.maxBodyBytes must be a non-negative int", label)
+	}
+	return n, nil
+}
+
+const defaultMaxBodyValues = 1_000_000
+
+// parseMaxBodyValues reads opts.maxBodyValues, the value budget for Request.json(); 0 means unlimited.
+func parseMaxBodyValues(opts runtime.Value, label string) (int64, error) {
+	dict, ok := opts.(runtime.Dict)
+	if !ok {
+		return defaultMaxBodyValues, nil
+	}
+	v, ok := dictField(dict, "maxBodyValues")
+	if !ok {
+		return defaultMaxBodyValues, nil
+	}
+	n, ok := toInt64(v)
+	if !ok || n < 0 {
+		return 0, fmt.Errorf("%s opts.maxBodyValues must be a non-negative int", label)
 	}
 	return n, nil
 }
@@ -1288,7 +1399,11 @@ func nativeRequestQueryInt(this *runtime.Instance, args []runtime.Value) (runtim
 	if !values.Has(name.Value) {
 		return runtime.Null{}, nil
 	}
-	n, ok := new(big.Int).SetString(strings.TrimSpace(values.Get(name.Value)), 10)
+	text := strings.TrimSpace(values.Get(name.Value))
+	if runtime.CheckNumberTextDigits(text) != nil {
+		return runtime.Null{}, nil
+	}
+	n, ok := new(big.Int).SetString(text, 10)
 	if !ok {
 		return runtime.Null{}, nil
 	}
@@ -1361,7 +1476,7 @@ func nativeRequestRouteParams(this *runtime.Instance, args []runtime.Value) (run
 	return runtime.DictFromEntries(map[string]runtime.DictEntry{}, nil), nil
 }
 
-func (e *Evaluator) httpRequestArgument(handler runtime.Function, request *http.Request, body []byte, tp *trustedProxies) (runtime.Value, error) {
+func (e *Evaluator) httpRequestArgument(handler runtime.Function, request *http.Request, body []byte, tp *trustedProxies, maxBodyValues int64) (runtime.Value, error) {
 	if !handlerWantsRequestObject(handler) {
 		return httpRequestDict(request, body, tp), nil
 	}
@@ -1378,6 +1493,7 @@ func (e *Evaluator) httpRequestArgument(handler runtime.Function, request *http.
 	fields["host"] = runtime.String{Value: host}
 	fields["clientIp"] = runtime.String{Value: clientIP}
 	fields["_headerValues"] = rawHeaderValuesDict(request.Header)
+	fields["_maxBodyValues"] = runtime.SmallInt{Value: maxBodyValues}
 	if request.TLS != nil && len(request.TLS.PeerCertificates) > 0 {
 		fields["_clientCert"] = clientCertDict(request.TLS.PeerCertificates[0])
 	}

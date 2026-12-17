@@ -34,7 +34,12 @@ func init() {
 // integers become runtime.Int, anything with `.` / `e` / `E` becomes
 // runtime.Decimal.
 func parseJSONDirect(text string, allowDuplicateKeys bool) (runtime.Value, *ParseError) {
-	p := jsonParser{src: text, pos: 0, allowDuplicateKeys: allowDuplicateKeys}
+	return parseJSONLimited(text, allowDuplicateKeys, 0)
+}
+
+// parseJSONLimited fails once the document holds more than maxValues values; 0 is unlimited.
+func parseJSONLimited(text string, allowDuplicateKeys bool, maxValues int64) (runtime.Value, *ParseError) {
+	p := jsonParser{src: text, pos: 0, allowDuplicateKeys: allowDuplicateKeys, maxValues: maxValues}
 	p.skipWhitespace()
 	value, err := p.parseValue()
 	if err != nil {
@@ -92,6 +97,8 @@ type jsonParser struct {
 	// unboundedly.
 	keyCache           map[string]jsonKeyEntry
 	allowDuplicateKeys bool
+	maxValues          int64
+	values             int64
 }
 
 // jsonKeyEntry interns both the dict map-key and the boxed runtime.Value
@@ -108,6 +115,12 @@ type jsonKeyEntry struct {
 const jsonKeyCacheLimit = 256
 
 func (p *jsonParser) parseValue() (runtime.Value, error) {
+	if p.maxValues > 0 {
+		p.values++
+		if p.values > p.maxValues {
+			return nil, fmt.Errorf("json: document has more than %d values", p.maxValues)
+		}
+	}
 	if p.pos < len(p.src) && (p.src[p.pos] == '{' || p.src[p.pos] == '[') {
 		if p.depth >= maxJSONDepth {
 			return nil, fmt.Errorf("json: maximum nesting depth exceeded")
@@ -448,7 +461,7 @@ func (p *jsonParser) parseNumber() (runtime.Value, error) {
 	}
 	text := p.src[start:p.pos]
 	if isFloat {
-		return runtime.NewDecimalLiteral(text)
+		return runtime.ParseDecimalText(text)
 	}
 	// Fast path: integers that fit int64 (the JSON common case for
 	// ids, counts, scores) skip the big.Int parse via SetString and
@@ -465,6 +478,9 @@ func (p *jsonParser) parseNumber() (runtime.Value, error) {
 			}
 			return runtime.SmallInt{Value: v}, nil
 		}
+	}
+	if err := runtime.CheckNumberTextDigits(text); err != nil {
+		return nil, err
 	}
 	value, ok := new(big.Int).SetString(text, 10)
 	if !ok {

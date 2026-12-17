@@ -149,10 +149,10 @@ io.println(math.sin(math.pi() / 2.0f));   # 1
 io.println(math.cos(0.0f));               # 1
 io.println(math.tan(math.pi() / 4.0f));   # ~1.0
 
-io.println(math.asin(1.0f));              # ~1.5707963...  (π/2)
+io.println(math.asin(1.0f));              # ~1.5707963...  (pi/2)
 io.println(math.acos(1.0f));              # 0
-io.println(math.atan(1.0f));              # ~0.7853...      (π/4)
-io.println(math.atan2(1.0f, 1.0f));       # ~0.7853...      (π/4)
+io.println(math.atan(1.0f));              # ~0.7853...      (pi/4)
+io.println(math.atan2(1.0f, 1.0f));       # ~0.7853...      (pi/4)
 ```
 
 Convert degrees to radians and back:

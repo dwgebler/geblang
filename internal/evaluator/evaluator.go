@@ -27,6 +27,7 @@ import (
 
 	"geblang/internal/ast"
 	"geblang/internal/binding"
+	"geblang/internal/bytecode"
 	"geblang/internal/concurrent"
 	"geblang/internal/desugar"
 	"geblang/internal/inheritance"
@@ -162,6 +163,8 @@ type Evaluator struct {
 	debugSuppressed       int // > 0: callDebugHook/startDebugThread are no-ops
 	debugEvalCancel       <-chan struct{}
 	parent                *Evaluator
+	// detachedID names the task, generator or callback body this child runs, for rethrow tracking.
+	detachedID uint64
 	// isolation is the isolated server request this evaluator runs inside, nil outside one.
 	isolation *requestIsolation
 	// entryEnv is the entry program's top-level scope.
@@ -275,6 +278,7 @@ type ioStreamHandle struct {
 	closed    bool
 	bufReader *bufio.Reader
 	network   bool
+	process   bool
 }
 
 type netHandle struct {
@@ -496,7 +500,7 @@ func uncaughtFromThrown(v runtime.Error) *runtime.UncaughtError {
 		Class:        v.Class,
 		Message:      v.Message,
 		ErrorLine:    v.ErrorLine,
-		Frames:       v.TraceFrames,
+		Frames:       runtime.CollapseFrames(v.TraceFrames),
 		TopLevelLine: v.TopLevelLine,
 	}
 }
@@ -930,6 +934,7 @@ func (e *Evaluator) childForCallback() *Evaluator {
 	child.processStdout, child.processStderr = e.processStdout, e.processStderr
 	child.input = e.input
 	child.parent = e
+	child.detachedID = runtime.NextTraceBody()
 	child.messaging = e.messaging
 	child.rowMapCache = e.rowMapCache
 	child.handleStore = e.handleStore
@@ -1338,24 +1343,29 @@ func (e *Evaluator) evalStatementInList(stmt ast.Statement, env *runtime.Environ
 	e.callDebugHook(stmt, env, "step")
 	sig, err := e.evalStatement(stmt, env)
 	if err != nil {
-		if errors.Is(err, ErrDebugEvaluationCancelled) {
-			return signal{kind: "debugCancelled"}, true
-		}
-		if exit, ok := asExitError(err); ok {
-			return signal{exited: true, exitCode: exit.code}, true
-		}
-		var thrown thrownError
-		if errors.As(err, &thrown) {
-			errValue := e.withTrace(e.withConsumerFrames(err, thrown.value))
-			return signal{kind: "throw", thrown: &errValue}, true
-		}
-		errValue := e.traceRaw(err)
-		return signal{kind: "throw", thrown: &errValue}, true
+		return e.statementErrorSignal(err), true
 	}
 	if sig.kind != "" || sig.exited {
 		return sig, true
 	}
 	return signal{}, false
+}
+
+//go:noinline
+func (e *Evaluator) statementErrorSignal(err error) signal {
+	if errors.Is(err, ErrDebugEvaluationCancelled) {
+		return signal{kind: "debugCancelled"}
+	}
+	if exit, ok := asExitError(err); ok {
+		return signal{exited: true, exitCode: exit.code}
+	}
+	var thrown thrownError
+	if errors.As(err, &thrown) {
+		errValue := e.withTrace(e.withConsumerFrames(err, thrown.value))
+		return signal{kind: "throw", thrown: &errValue}
+	}
+	errValue := e.traceRaw(err)
+	return signal{kind: "throw", thrown: &errValue}
 }
 
 // evalTopLevelStatements runs declarations (in source order) before imperative
@@ -1475,180 +1485,31 @@ func (e *Evaluator) evalStatement(stmt ast.Statement, env *runtime.Environment) 
 	case *ast.InitStatement:
 		return e.evalBlock(stmt.Body, env)
 	case *ast.TypeAliasStatement:
-		env.DefineTypeAlias(stmt.Name.Value, e.resolveTypeRef(stmt.Type, env))
-		return signal{}, nil
+		return e.evalTypeAliasStatement(stmt, env)
 	case *ast.DeclarationStatement:
-		value := runtime.Value(runtime.Null{})
-		expectedType := e.resolveTypeRef(stmt.Type, env)
-		if stmt.Value != nil {
-			prevDecl := e.declAnnotation
-			e.declAnnotation = expectedType
-			evaluated, err := e.evalExpressionWithExpectedType(stmt.Value, env, expectedType)
-			e.declAnnotation = prevDecl
-			if err != nil {
-				return signal{}, err
-			}
-			value = evaluated
-			checked, err := e.checkTypedVariable(expectedType, value, env)
-			if err != nil {
-				return signal{}, err
-			}
-			value = checked
-		}
-		constant := stmt.Kind == "const" || stmt.Kind == "static const"
-		if stmt.Type == nil {
-			return signal{}, env.Define(stmt.Name.Value, value, constant)
-		}
-		return signal{}, env.DefineTyped(stmt.Name.Value, value, constant, expectedType)
+		return e.evalDeclarationStatement(stmt, env)
 	case *ast.DestructuringStatement:
 		return e.evalDestructuringStatement(stmt, env)
 	case *hoistedFunction:
-		fn := e.functionStatementValue(stmt.FunctionStatement, env)
-		if e.undecoratedTopLevel == nil {
-			e.undecoratedTopLevel = map[*ast.FunctionStatement]runtime.Function{}
-		}
-		e.undecoratedTopLevel[stmt.FunctionStatement] = fn
-		return signal{}, env.DefineFunction(stmt.Name.Value, fn)
+		return e.evalHoistedFunction(stmt, env)
 	case *sourceOrderDecoration:
-		fn, ok := e.undecoratedTopLevel[stmt.FunctionStatement]
-		if !ok {
-			return signal{}, nil
-		}
-		delete(e.undecoratedTopLevel, stmt.FunctionStatement)
-		e.currentLine = stmt.Token.Line
-		decorated, err := e.applyCallableFunctionDecorators(fn, stmt.Decorators, env)
-		if err != nil {
-			return signal{}, err
-		}
-		return signal{}, env.ReplaceFunction(stmt.Name.Value, fn.Body, decorated)
+		return e.evalSourceOrderDecoration(stmt, env)
 	case *ast.FunctionStatement:
-		if stmt.Static {
-			return signal{}, fmt.Errorf("static functions are parsed but not evaluated yet")
-		}
-		fn := e.functionStatementValue(stmt, env)
-		decorated, err := e.applyCallableFunctionDecorators(fn, stmt.Decorators, env)
-		if err != nil {
-			return signal{}, err
-		}
-		fn = decorated
-		return signal{}, env.DefineFunction(stmt.Name.Value, fn)
+		return e.evalFunctionStatement(stmt, env)
 	case *ast.ExpressionStatement:
-		if stmt.Expression == nil {
-			return signal{}, nil
-		}
-		_, err := e.evalExpression(stmt.Expression, env)
-		return signal{}, err
+		return e.evalExpressionStatement(stmt, env)
 	case *ast.IfStatement:
-		condition, err := e.evalBoolCondition(stmt.Condition, env)
-		if err != nil {
-			return signal{}, err
-		}
-		if condition {
-			return e.evalBlock(stmt.Consequence, env)
-		}
-		for _, elseif := range stmt.ElseIfs {
-			condition, err := e.evalBoolCondition(elseif.Condition, env)
-			if err != nil {
-				return signal{}, err
-			}
-			if condition {
-				return e.evalBlock(elseif.Body, env)
-			}
-		}
-		if stmt.Alternative != nil {
-			return e.evalBlock(stmt.Alternative, env)
-		}
-		return signal{}, nil
+		return e.evalIfStatement(stmt, env)
 	case *ast.WhileStatement:
-		for {
-			if e.debugEvaluationCancelled() {
-				return signal{kind: "debugCancelled"}, nil
-			}
-			condition, err := e.evalBoolCondition(stmt.Condition, env)
-			if err != nil {
-				return signal{}, err
-			}
-			if !condition {
-				return signal{}, nil
-			}
-			sig, err := e.evalBlock(stmt.Body, env)
-			if err != nil {
-				return signal{}, err
-			}
-			switch sig.kind {
-			case "break":
-				return signal{}, nil
-			case "continue":
-				continue
-			case "":
-			default:
-				return sig, nil
-			}
-			if sig.exited {
-				return sig, nil
-			}
-		}
+		return e.evalWhileStatement(stmt, env)
 	case *ast.ForStatement:
 		return e.evalForStatement(stmt, env)
 	case *ast.SimpleStatement:
-		switch stmt.Kind {
-		case "break", "continue":
-			return signal{kind: stmt.Kind}, nil
-		case "defer":
-			frozen, err := e.freezeDeferredCall(stmt.Value, env)
-			if err != nil {
-				return signal{}, err
-			}
-			e.registerDefer(frozen, env, stmt.Token.Line)
-			return signal{}, nil
-		case "throw":
-			if stmt.Token.Line > 0 {
-				e.currentLine = stmt.Token.Line
-			}
-			value, err := e.evalExpression(stmt.Value, env)
-			if err != nil {
-				return signal{}, err
-			}
-			errValue, ok := runtime.AsError(value)
-			if !ok {
-				return signal{}, fmt.Errorf("throw expects Error, got %s", value.TypeName())
-			}
-			errValue = e.withTrace(errValue)
-			return signal{kind: "throw", thrown: &errValue}, nil
-		default:
-			return signal{}, fmt.Errorf("unsupported simple statement %q", stmt.Kind)
-		}
+		return e.evalSimpleStatement(stmt, env)
 	case *ast.ReturnStatement:
-		value := runtime.Value(runtime.Null{})
-		if stmt.Value != nil {
-			var expected *ast.TypeRef
-			if fn := e.currentFunction(); fn != nil {
-				expected = fn.ReturnType
-			}
-			evaluated, err := e.evalExpressionWithExpectedType(stmt.Value, env, expected)
-			if err != nil {
-				return signal{}, err
-			}
-			value = evaluated
-		}
-		return signal{kind: "return", value: value}, nil
+		return e.evalReturnStatement(stmt, env)
 	case *ast.YieldStatement:
-		value := runtime.Value(runtime.Null{})
-		if stmt.Value != nil {
-			evaluated, err := e.evalExpressionWithExpectedType(stmt.Value, env, e.currentYieldElem())
-			if err != nil {
-				return signal{}, err
-			}
-			value = evaluated
-		}
-		closed, err := e.appendYield(value)
-		if err != nil {
-			return signal{}, err
-		}
-		if closed {
-			return signal{kind: "generatorClosed"}, nil
-		}
-		return signal{}, nil
+		return e.evalYieldStatement(stmt, env)
 	case *ast.TryStatement:
 		return e.evalTryStatement(stmt, env)
 	case *ast.WithStatement:
@@ -1660,61 +1521,281 @@ func (e *Evaluator) evalStatement(stmt ast.Statement, env *runtime.Environment) 
 	case *ast.SelectStatement:
 		return e.evalSelectStatement(stmt, env)
 	case *ast.ClassStatement:
-		var class *runtime.Class
-		prebuilt, effects, ok := e.prebuiltType(stmt, env)
-		if ok {
-			class = prebuilt.(*runtime.Class)
-		} else {
-			built, builtEffects, err := e.buildClass(stmt, env)
-			if err != nil {
-				return signal{}, err
-			}
-			class, effects = built, builtEffects
-		}
-		if err := e.runClassBodyEffects(stmt.Name.Value, class, effects, env); err != nil {
-			return signal{}, err
-		}
-		callableDecorators := make([]ast.Decorator, 0, len(stmt.Decorators))
-		for _, dec := range stmt.Decorators {
-			if dec.Name.Value == "immutable" && len(dec.Arguments) == 0 {
-				class.Immutable = true
-			} else {
-				callableDecorators = append(callableDecorators, dec)
-			}
-		}
-		decorated, err := e.applyCallableClassDecorators(class, callableDecorators, env)
-		if err != nil {
-			return signal{}, err
-		}
-		if decoratedClass, ok := decorated.(*runtime.Class); ok {
-			class = decoratedClass
-		} else {
-			e.decoratedClassIdents[stmt.Name.Value] = class.Name
-		}
-		e.registerGlobalClass(class)
-		return signal{}, env.Define(stmt.Name.Value, decorated, true)
+		return e.evalClassStatement(stmt, env)
 	case *ast.InterfaceStatement:
-		if prebuilt, _, ok := e.prebuiltType(stmt, env); ok {
-			if iface, isIface := prebuilt.(*runtime.Interface); isIface {
-				e.registerGlobalInterface(iface)
-			}
-			return signal{}, env.Define(stmt.Name.Value, prebuilt, true)
-		}
-		iface, err := e.buildInterface(stmt, env)
-		if err != nil {
-			return signal{}, err
-		}
-		e.registerGlobalInterface(iface)
-		return signal{}, env.Define(stmt.Name.Value, iface, true)
+		return e.evalInterfaceStatement(stmt, env)
 	case *ast.EnumStatement:
-		enum, err := e.buildEnum(stmt, env)
-		if err != nil {
-			return signal{}, err
-		}
-		return signal{}, env.Define(stmt.Name.Value, enum, true)
+		return e.evalEnumStatement(stmt, env)
 	default:
 		return signal{}, fmt.Errorf("unsupported statement %T", stmt)
 	}
+}
+
+//go:noinline
+func (e *Evaluator) evalTypeAliasStatement(stmt *ast.TypeAliasStatement, env *runtime.Environment) (signal, error) {
+	env.DefineTypeAlias(stmt.Name.Value, e.resolveTypeRef(stmt.Type, env))
+	return signal{}, nil
+}
+
+//go:noinline
+func (e *Evaluator) evalDeclarationStatement(stmt *ast.DeclarationStatement, env *runtime.Environment) (signal, error) {
+	value := runtime.Value(runtime.Null{})
+	expectedType := e.resolveTypeRef(stmt.Type, env)
+	if stmt.Value != nil {
+		prevDecl := e.declAnnotation
+		e.declAnnotation = expectedType
+		evaluated, err := e.evalExpressionWithExpectedType(stmt.Value, env, expectedType)
+		e.declAnnotation = prevDecl
+		if err != nil {
+			return signal{}, err
+		}
+		value = evaluated
+		checked, err := e.checkTypedVariable(expectedType, value, env)
+		if err != nil {
+			return signal{}, err
+		}
+		value = checked
+	}
+	constant := stmt.Kind == "const" || stmt.Kind == "static const"
+	if stmt.Type == nil {
+		return signal{}, env.Define(stmt.Name.Value, value, constant)
+	}
+	return signal{}, env.DefineTyped(stmt.Name.Value, value, constant, expectedType)
+}
+
+//go:noinline
+func (e *Evaluator) evalHoistedFunction(stmt *hoistedFunction, env *runtime.Environment) (signal, error) {
+	fn := e.functionStatementValue(stmt.FunctionStatement, env)
+	if e.undecoratedTopLevel == nil {
+		e.undecoratedTopLevel = map[*ast.FunctionStatement]runtime.Function{}
+	}
+	e.undecoratedTopLevel[stmt.FunctionStatement] = fn
+	return signal{}, env.DefineFunction(stmt.Name.Value, fn)
+}
+
+//go:noinline
+func (e *Evaluator) evalSourceOrderDecoration(stmt *sourceOrderDecoration, env *runtime.Environment) (signal, error) {
+	fn, ok := e.undecoratedTopLevel[stmt.FunctionStatement]
+	if !ok {
+		return signal{}, nil
+	}
+	delete(e.undecoratedTopLevel, stmt.FunctionStatement)
+	e.currentLine = stmt.Token.Line
+	decorated, err := e.applyCallableFunctionDecorators(fn, stmt.Decorators, env)
+	if err != nil {
+		return signal{}, err
+	}
+	return signal{}, env.ReplaceFunction(stmt.Name.Value, fn.Body, decorated)
+}
+
+//go:noinline
+func (e *Evaluator) evalFunctionStatement(stmt *ast.FunctionStatement, env *runtime.Environment) (signal, error) {
+	if stmt.Static {
+		return signal{}, fmt.Errorf("static functions are parsed but not evaluated yet")
+	}
+	fn := e.functionStatementValue(stmt, env)
+	decorated, err := e.applyCallableFunctionDecorators(fn, stmt.Decorators, env)
+	if err != nil {
+		return signal{}, err
+	}
+	fn = decorated
+	return signal{}, env.DefineFunction(stmt.Name.Value, fn)
+}
+
+//go:noinline
+func (e *Evaluator) evalExpressionStatement(stmt *ast.ExpressionStatement, env *runtime.Environment) (signal, error) {
+	if stmt.Expression == nil {
+		return signal{}, nil
+	}
+	_, err := e.evalExpression(stmt.Expression, env)
+	return signal{}, err
+}
+
+//go:noinline
+func (e *Evaluator) evalIfStatement(stmt *ast.IfStatement, env *runtime.Environment) (signal, error) {
+	condition, err := e.evalBoolCondition(stmt.Condition, env)
+	if err != nil {
+		return signal{}, err
+	}
+	if condition {
+		return e.evalBlock(stmt.Consequence, env)
+	}
+	for _, elseif := range stmt.ElseIfs {
+		condition, err := e.evalBoolCondition(elseif.Condition, env)
+		if err != nil {
+			return signal{}, err
+		}
+		if condition {
+			return e.evalBlock(elseif.Body, env)
+		}
+	}
+	if stmt.Alternative != nil {
+		return e.evalBlock(stmt.Alternative, env)
+	}
+	return signal{}, nil
+}
+
+//go:noinline
+func (e *Evaluator) evalWhileStatement(stmt *ast.WhileStatement, env *runtime.Environment) (signal, error) {
+	for {
+		if e.debugEvaluationCancelled() {
+			return signal{kind: "debugCancelled"}, nil
+		}
+		condition, err := e.evalBoolCondition(stmt.Condition, env)
+		if err != nil {
+			return signal{}, err
+		}
+		if !condition {
+			return signal{}, nil
+		}
+		sig, err := e.evalBlock(stmt.Body, env)
+		if err != nil {
+			return signal{}, err
+		}
+		switch sig.kind {
+		case "break":
+			return signal{}, nil
+		case "continue":
+			continue
+		case "":
+		default:
+			return sig, nil
+		}
+		if sig.exited {
+			return sig, nil
+		}
+	}
+}
+
+//go:noinline
+func (e *Evaluator) evalSimpleStatement(stmt *ast.SimpleStatement, env *runtime.Environment) (signal, error) {
+	switch stmt.Kind {
+	case "break", "continue":
+		return signal{kind: stmt.Kind}, nil
+	case "defer":
+		frozen, err := e.freezeDeferredCall(stmt.Value, env)
+		if err != nil {
+			return signal{}, err
+		}
+		e.registerDefer(frozen, env, stmt.Token.Line)
+		return signal{}, nil
+	case "throw":
+		if stmt.Token.Line > 0 {
+			e.currentLine = stmt.Token.Line
+		}
+		value, err := e.evalExpression(stmt.Value, env)
+		if err != nil {
+			return signal{}, err
+		}
+		errValue, ok := runtime.AsError(value)
+		if !ok {
+			return signal{}, fmt.Errorf("throw expects Error, got %s", value.TypeName())
+		}
+		errValue.SealOnRethrow(e.detachedID, e.detachedID == 0)
+		errValue = e.withTrace(errValue)
+		return signal{kind: "throw", thrown: &errValue}, nil
+	default:
+		return signal{}, fmt.Errorf("unsupported simple statement %q", stmt.Kind)
+	}
+}
+
+//go:noinline
+func (e *Evaluator) evalReturnStatement(stmt *ast.ReturnStatement, env *runtime.Environment) (signal, error) {
+	value := runtime.Value(runtime.Null{})
+	if stmt.Value != nil {
+		var expected *ast.TypeRef
+		if fn := e.currentFunction(); fn != nil {
+			expected = fn.ReturnType
+		}
+		evaluated, err := e.evalExpressionWithExpectedType(stmt.Value, env, expected)
+		if err != nil {
+			return signal{}, err
+		}
+		value = evaluated
+	}
+	return signal{kind: "return", value: value}, nil
+}
+
+//go:noinline
+func (e *Evaluator) evalYieldStatement(stmt *ast.YieldStatement, env *runtime.Environment) (signal, error) {
+	value := runtime.Value(runtime.Null{})
+	if stmt.Value != nil {
+		evaluated, err := e.evalExpressionWithExpectedType(stmt.Value, env, e.currentYieldElem())
+		if err != nil {
+			return signal{}, err
+		}
+		value = evaluated
+	}
+	closed, err := e.appendYield(value)
+	if err != nil {
+		return signal{}, err
+	}
+	if closed {
+		return signal{kind: "generatorClosed"}, nil
+	}
+	return signal{}, nil
+}
+
+//go:noinline
+func (e *Evaluator) evalClassStatement(stmt *ast.ClassStatement, env *runtime.Environment) (signal, error) {
+	var class *runtime.Class
+	prebuilt, effects, ok := e.prebuiltType(stmt, env)
+	if ok {
+		class = prebuilt.(*runtime.Class)
+	} else {
+		built, builtEffects, err := e.buildClass(stmt, env)
+		if err != nil {
+			return signal{}, err
+		}
+		class, effects = built, builtEffects
+	}
+	if err := e.runClassBodyEffects(stmt.Name.Value, class, effects, env); err != nil {
+		return signal{}, err
+	}
+	callableDecorators := make([]ast.Decorator, 0, len(stmt.Decorators))
+	for _, dec := range stmt.Decorators {
+		if dec.Name.Value == "immutable" && len(dec.Arguments) == 0 {
+			class.Immutable = true
+		} else {
+			callableDecorators = append(callableDecorators, dec)
+		}
+	}
+	decorated, err := e.applyCallableClassDecorators(class, callableDecorators, env)
+	if err != nil {
+		return signal{}, err
+	}
+	if decoratedClass, ok := decorated.(*runtime.Class); ok {
+		class = decoratedClass
+	} else {
+		e.decoratedClassIdents[stmt.Name.Value] = class.Name
+	}
+	e.registerGlobalClass(class)
+	return signal{}, env.Define(stmt.Name.Value, decorated, true)
+}
+
+//go:noinline
+func (e *Evaluator) evalInterfaceStatement(stmt *ast.InterfaceStatement, env *runtime.Environment) (signal, error) {
+	if prebuilt, _, ok := e.prebuiltType(stmt, env); ok {
+		if iface, isIface := prebuilt.(*runtime.Interface); isIface {
+			e.registerGlobalInterface(iface)
+		}
+		return signal{}, env.Define(stmt.Name.Value, prebuilt, true)
+	}
+	iface, err := e.buildInterface(stmt, env)
+	if err != nil {
+		return signal{}, err
+	}
+	e.registerGlobalInterface(iface)
+	return signal{}, env.Define(stmt.Name.Value, iface, true)
+}
+
+//go:noinline
+func (e *Evaluator) evalEnumStatement(stmt *ast.EnumStatement, env *runtime.Environment) (signal, error) {
+	enum, err := e.buildEnum(stmt, env)
+	if err != nil {
+		return signal{}, err
+	}
+	return signal{}, env.Define(stmt.Name.Value, enum, true)
 }
 
 func (e *Evaluator) evalBlock(block *ast.BlockStatement, outer *runtime.Environment) (signal, error) {
@@ -1762,372 +1843,37 @@ func (e *Evaluator) evalExpressionWithExpectedType(expr ast.Expression, env *run
 		}
 		return nil, fmt.Errorf("%q is not declared", expr.Value)
 	case *ast.IntegerLiteral:
-		parsed, err := expr.ParsedValue()
-		if err != nil {
-			return nil, err
-		}
-		value := runtime.Int{Value: parsed}
-		if expected != nil {
-			switch ast.IntegerLiteralTarget(expected) {
-			case "decimal":
-				return intToDecimal(value), nil
-			case "float":
-				if runtime.IntFitsFloat(value) {
-					f, _ := new(big.Rat).SetInt(value.Value).Float64()
-					return runtime.Float{Value: f}, nil
-				}
-			}
-		}
-		return value, nil
+		return e.evalIntegerLiteralCase(expr, env, expected, track)
 	case *ast.DecimalLiteral:
-		parsed, err := expr.ParsedValue()
-		if err != nil {
-			return nil, err
-		}
-		return runtime.Decimal{Value: parsed}, nil
+		return e.evalDecimalLiteralCase(expr, env, expected, track)
 	case *ast.FloatLiteral:
-		parsed, err := expr.ParsedValue()
-		if err != nil {
-			return nil, err
-		}
-		return runtime.Float{Value: parsed}, nil
+		return e.evalFloatLiteralCase(expr, env, expected, track)
 	case *ast.StringLiteral:
 		return runtime.String{Value: expr.Value}, nil
 	case *ast.EmbeddedLiteral:
-		if expr.Binary {
-			return runtime.Bytes{Value: expr.Content}, nil
-		}
-		return runtime.String{Value: string(expr.Content)}, nil
+		return e.evalEmbeddedLiteralCase(expr, env, expected, track)
 	case *ast.InterpolatedString:
-		var sb strings.Builder
-		for _, part := range expr.Parts {
-			val, err := e.evalExpression(part, env)
-			if err != nil {
-				return nil, err
-			}
-			if s, ok := val.(runtime.String); ok {
-				sb.WriteString(s.Value)
-			} else {
-				text, err := e.displayString(val)
-				if err != nil {
-					return nil, err
-				}
-				sb.WriteString(text)
-			}
-		}
-		return runtime.String{Value: sb.String()}, nil
+		return e.evalInterpolatedStringCase(expr, env, expected, track)
 	case *ast.FormattedInterpolation:
-		val, err := e.evalExpression(expr.Value, env)
-		if err != nil {
-			return nil, err
-		}
-		formatted, err := native.FormatValueWithSpec(val, expr.Spec)
-		if err != nil {
-			return nil, err
-		}
-		return runtime.String{Value: formatted}, nil
+		return e.evalFormattedInterpolationCase(expr, env, expected, track)
 	case *ast.Literal:
-		switch v := expr.Value.(type) {
-		case bool:
-			return runtime.Bool{Value: v}, nil
-		case nil:
-			return runtime.Null{}, nil
-		default:
-			return nil, fmt.Errorf("unsupported literal %v", expr.Value)
-		}
+		return e.evalLiteralCase(expr, env, expected, track)
 	case *ast.ListLiteral:
-		elements := make([]runtime.Value, 0, len(expr.Elements))
-		for _, element := range expr.Elements {
-			if spread, ok := element.(*ast.SpreadExpression); ok {
-				value, err := e.evalExpression(spread.Value, env)
-				if err != nil {
-					return nil, err
-				}
-				list, ok := value.(*runtime.List)
-				if !ok {
-					e.faultLine = spread.Token.Line
-					return nil, fmt.Errorf("spread element must be a list")
-				}
-				elements = append(elements, list.Elements...)
-				continue
-			}
-			value, err := e.evalExpression(element, env)
-			if err != nil {
-				return nil, err
-			}
-			elements = append(elements, value)
-		}
-		return &runtime.List{Elements: elements}, nil
+		return e.evalListLiteralCase(expr, env, expected, track)
 	case *ast.DictLiteral:
-		d := runtime.NewDict()
-		for _, entry := range expr.Entries {
-			if entry.Spread {
-				src, err := e.evalExpression(entry.Value, env)
-				if err != nil {
-					return nil, err
-				}
-				srcDict, ok := src.(runtime.Dict)
-				if !ok {
-					e.faultLine = entry.SpreadLine(expr.Token.Line)
-					return nil, fmt.Errorf("dict literal spread source must be dict, got %s", src.TypeName())
-				}
-				srcDict.ForEachEntry(func(k string, srcEntry runtime.DictEntry) bool {
-					d.PutEntry(k, runtime.DictEntry{Key: srcEntry.Key, Value: srcEntry.Value})
-					return true
-				})
-				continue
-			}
-			key, err := e.evalExpression(entry.Key, env)
-			if err != nil {
-				return nil, err
-			}
-			value, err := e.evalExpression(entry.Value, env)
-			if err != nil {
-				return nil, err
-			}
-			k, err := native.DictKeyChecked(key)
-			if err != nil {
-				return nil, err
-			}
-			d.PutEntry(k, runtime.DictEntry{Key: key, Value: value})
-		}
-		return d, nil
+		return e.evalDictLiteralCase(expr, env, expected, track)
 	case *ast.SetLiteral:
-		elements := map[string]runtime.SetEntry{}
-		for _, element := range expr.Elements {
-			if spread, ok := element.(*ast.SpreadExpression); ok {
-				src, err := e.evalExpression(spread.Value, env)
-				if err != nil {
-					return nil, err
-				}
-				switch s := src.(type) {
-				case runtime.Set:
-					for k, entry := range s.Elements {
-						elements[k] = entry
-					}
-				case *runtime.List:
-					for _, v := range s.Elements {
-						k, err := native.DictKeyChecked(v)
-						if err != nil {
-							return nil, err
-						}
-						elements[k] = runtime.SetEntry{Value: v}
-					}
-				default:
-					e.faultLine = spread.Token.Line
-					return nil, fmt.Errorf("set literal spread source must be set or list, got %s", src.TypeName())
-				}
-				continue
-			}
-			value, err := e.evalExpression(element, env)
-			if err != nil {
-				return nil, err
-			}
-			k, err := native.DictKeyChecked(value)
-			if err != nil {
-				return nil, err
-			}
-			elements[k] = runtime.SetEntry{Value: value}
-		}
-		return runtime.NewSet(elements), nil
+		return e.evalSetLiteralCase(expr, env, expected, track)
 	case *ast.RangeExpression:
-		value, err := e.evalRangeExpression(expr, env)
-		if err != nil {
-			return value, e.fault(expr.Token.Line, err)
-		}
-		return value, nil
+		return e.evalRangeCase(expr, env, expected, track)
 	case *ast.PrefixExpression:
-		if ast.IsIncrementOperator(expr.Operator) {
-			value, err := e.evalIncrement(expr.Right, expr.Operator, true, expr.Token, env)
-			if err != nil {
-				return value, e.fault(expr.Token.Line, err)
-			}
-			return value, nil
-		}
-		var operandExpected *ast.TypeRef
-		if expr.Operator == "-" && ast.IsIntegerLiteral(expr) {
-			operandExpected = expected
-		}
-		right, err := e.evalExpressionWithExpectedType(expr.Right, env, operandExpected)
-		if err != nil {
-			return nil, e.fault(expr.Token.Line, err)
-		}
-		value, err := e.evalPrefix(expr.Operator, right)
-		if err != nil {
-			return value, e.fault(expr.Token.Line, err)
-		}
-		return value, nil
+		return e.evalPrefixCase(expr, env, expected, track)
 	case *ast.PostfixExpression:
-		value, err := e.evalIncrement(expr.Left, expr.Operator, false, expr.Token, env)
-		if err != nil {
-			return value, e.fault(expr.Token.Line, err)
-		}
-		return value, nil
+		return e.evalPostfixCase(expr, env, expected, track)
 	case *ast.InfixExpression:
-		if expr.Operator == "instanceof" {
-			left, err := e.evalExpression(expr.Left, env)
-			if err != nil {
-				return nil, e.fault(expr.Token.Line, err)
-			}
-			typeName, err := typeNameFromExpression(expr.Right)
-			if err != nil {
-				return nil, e.fault(expr.Token.Line, err)
-			}
-			value, err := e.instanceofTarget(left, typeName, env)
-			if err != nil {
-				return value, e.fault(expr.Token.Line, err)
-			}
-			return value, nil
-		}
-		if expr.Operator == "&&" || expr.Operator == "||" {
-			left, err := e.evalExpression(expr.Left, env)
-			if err != nil {
-				return nil, e.fault(expr.Token.Line, err)
-			}
-			leftBool, ok := left.(runtime.Bool)
-			if !ok {
-				return nil, e.fault(expr.Token.Line, runtime.ClassifiedError{Class: "TypeError", Message: fmt.Sprintf("condition must be bool, got %s", left.TypeName())})
-			}
-			if expr.Operator == "&&" && !leftBool.Value {
-				return runtime.Bool{Value: false}, nil
-			}
-			if expr.Operator == "||" && leftBool.Value {
-				return runtime.Bool{Value: true}, nil
-			}
-			right, err := e.evalExpression(expr.Right, env)
-			if err != nil {
-				return nil, e.fault(expr.Token.Line, err)
-			}
-			rightBool, ok := right.(runtime.Bool)
-			if !ok {
-				return nil, e.fault(expr.Token.Line, runtime.ClassifiedError{Class: "TypeError", Message: fmt.Sprintf("condition must be bool, got %s", right.TypeName())})
-			}
-			return runtime.Bool{Value: rightBool.Value}, nil
-		}
-		if expr.Operator == "??" {
-			e.literalResult = track
-			left, err := e.evalExpressionWithExpectedType(expr.Left, env, expected)
-			if err != nil {
-				return nil, e.fault(expr.Token.Line, err)
-			}
-			if _, isNull := left.(runtime.Null); !isNull {
-				return left, nil
-			}
-			e.literalResult = track
-			value, err := e.evalExpressionWithExpectedType(expr.Right, env, expected)
-			if err != nil {
-				return value, e.fault(expr.Token.Line, err)
-			}
-			return value, nil
-		}
-		left, err := e.evalExpression(expr.Left, env)
-		if err != nil {
-			return nil, e.fault(expr.Token.Line, err)
-		}
-		right, err := e.evalExpression(expr.Right, env)
-		if err != nil {
-			return nil, e.fault(expr.Token.Line, err)
-		}
-		value, err := e.evalInfix(expr.Operator, left, right)
-		if err != nil {
-			return value, e.fault(expr.Token.Line, err)
-		}
-		return value, nil
+		return e.evalInfixCase(expr, env, expected, track)
 	case *ast.AssignmentExpression:
-		if lowering, ok := ast.LowerCompound(expr); ok {
-			scope := runtime.NewEnclosedEnvironment(env)
-			for _, temp := range lowering.Temps {
-				value, err := e.evalExpression(temp.Value, scope)
-				if err != nil {
-					return nil, e.fault(expr.Token.Line, err)
-				}
-				if err := scope.Define(temp.Name, value, false); err != nil {
-					return nil, e.fault(expr.Token.Line, err)
-				}
-			}
-			value, err := e.evalExpression(lowering.Assign, scope)
-			if err != nil {
-				return value, e.fault(expr.Token.Line, err)
-			}
-			return value, nil
-		}
-		// Selector and index targets evaluate left to right (target, then value), matching the VM.
-		var value runtime.Value
-		evalValue := func() (runtime.Value, error) {
-			v, err := e.evalExpression(expr.Value, env)
-			value = v
-			return v, err
-		}
-		evalTyped := func(expected *ast.TypeRef) (runtime.Value, error) {
-			if expected == nil {
-				return evalValue()
-			}
-			v, err := e.evalExpressionWithExpectedType(expr.Value, env, expected)
-			value = v
-			return v, err
-		}
-		switch left := expr.Left.(type) {
-		case *ast.IndexExpression:
-			if err := e.assignIndex(left, evalValue, env); err != nil {
-				return nil, e.fault(expr.Token.Line, err)
-			}
-			return value, nil
-		case *ast.SelectorExpression:
-			value, err := e.assignSelector(left, evalTyped, ast.IsIntegerLiteral(expr.Value), env)
-			if err != nil {
-				return value, e.fault(expr.Token.Line, err)
-			}
-			return value, nil
-		}
-		if ident, ok := expr.Left.(*ast.Identifier); ok {
-			declared := env.DeclaredType(ident.Value)
-			if _, err := evalTyped(declared); err != nil {
-				return nil, e.fault(expr.Token.Line, err)
-			}
-			checked, err := e.checkTypedVariable(declared, value, env)
-			if err != nil {
-				return nil, e.fault(expr.Token.Line, err)
-			}
-			if err := env.Assign(ident.Value, checked); err != nil {
-				return nil, e.fault(expr.Token.Line, err)
-			}
-			return checked, nil
-		}
-		if targets, ok := expr.Left.(*ast.ListLiteral); ok {
-			names := make([]*ast.Identifier, len(targets.Elements))
-			for i, element := range targets.Elements {
-				names[i], _ = element.(*ast.Identifier)
-			}
-			v, err := e.evalDestructuringValue(names, nil, true, expr.Value, env)
-			if err != nil {
-				return nil, e.fault(expr.Token.Line, err)
-			}
-			value = v
-		} else if _, err := evalValue(); err != nil {
-			return nil, e.fault(expr.Token.Line, err)
-		}
-		switch left := expr.Left.(type) {
-		case *ast.ListLiteral:
-			list, ok := value.(*runtime.List)
-			if !ok {
-				return nil, e.fault(expr.Token.Line, fmt.Errorf("cannot list-destructure %s", value.TypeName()))
-			}
-			if len(list.Elements) < len(left.Elements) {
-				return nil, e.fault(expr.Token.Line, fmt.Errorf("list has %d elements, destructuring expects %d", len(list.Elements), len(left.Elements)))
-			}
-			for i, element := range left.Elements {
-				ident, ok := element.(*ast.Identifier)
-				if !ok {
-					return nil, e.fault(expr.Token.Line, fmt.Errorf("list destructuring target must be identifier"))
-				}
-				if err := e.assignDestructuredName(env, ident.Value, list.Elements[i]); err != nil {
-					return nil, e.fault(expr.Token.Line, err)
-				}
-			}
-		default:
-			return nil, e.fault(expr.Token.Line, fmt.Errorf("unsupported assignment target %T", expr.Left))
-		}
-		return value, nil
+		return e.evalAssignmentCase(expr, env, expected, track)
 	case *ast.CallExpression:
 		value, err := e.evalCallWithExpectedType(expr, env, expected)
 		if err != nil {
@@ -2147,193 +1893,649 @@ func (e *Evaluator) evalExpressionWithExpectedType(expr ast.Expression, env *run
 		}
 		return value, nil
 	case *ast.CastExpression:
-		value, err := e.evalExpression(expr.Value, env)
-		if err != nil {
-			return nil, e.fault(expr.Token.Line, err)
-		}
-		if castIsIdentity(value, expr.Type, env) {
-			return value, nil
-		}
-		target := typealias.Qualified(e.resolveTypeRef(typealias.Expand(e.resolveTypeRef(expr.Type, env), e.castTypeParamLookup(env)), env))
-		finish := func(converted runtime.Value) (runtime.Value, error) {
-			matches := func(value runtime.Value, typ *ast.TypeRef) bool { return matchValueToTypeRef(nil, value, typ) }
-			if !runtime.MatchesCheckedCast(converted, target, matches) {
-				e.stampLine(expr.Token.Line)
-				expanded := runtime.ExpandListAliasRef(target)
-				message := runtime.CastFailureMessage(converted, expanded.String(), expanded, matches, func(text string, value runtime.Value, got ...string) (string, []string) {
-					return qualifyMismatch(target, text, value, got...)
-				}, nil)
-				return nil, thrownError{value: e.withTrace(runtime.Error{Class: "TypeError", Message: message})}
-			}
-			return tagCollectionWithTypeRef(converted, target), nil
-		}
-		baseTarget := target.Name
-		if target.ListAlias {
-			baseTarget = "list"
-		}
-		if target.Operator != "" || target.Signature {
-			return finish(value)
-		}
-		// Nullable cast: `null as ?T` is null; `value as ?T` for
-		// non-null falls through to the underlying type's cast logic.
-		// Must check before the class-chain match below, otherwise
-		// null/T mismatches reject what the user explicitly opted into
-		// by writing the `?` prefix.
-		if target.Nullable {
-			if _, isNull := value.(runtime.Null); isNull {
-				return runtime.Null{}, nil
-			}
-		}
-		// Class / interface / parent-chain widening: a value whose
-		// class chain contains the target (with the module prefix
-		// stripped) is already an instance of the target, so cast
-		// is a no-op. Falls through to castValue for primitive
-		// conversions when the chain doesn't match.
-		if e.valueMatchesType(value, baseTarget) {
-			return finish(value)
-		}
-		if variant, ok := value.(runtime.EnumVariant); ok {
-			if dunder := castDunderName(target.Name); dunder != "" {
-				if result, handled, err := e.enumDunder(variant, dunder); err != nil {
-					return nil, e.fault(expr.Token.Line, err)
-				} else if handled {
-					if err := checkCastDunderReturn(target.Name, result); err != nil {
-						e.stampLine(expr.Token.Line)
-						return nil, thrownError{value: e.withTrace(runtime.Error{Class: "TypeError", Message: err.Error()})}
-					}
-					return finish(result)
-				}
-			}
-		}
-		if instance, ok := value.(*runtime.Instance); ok {
-			if dunder := castDunderName(target.Name); dunder != "" {
-				if result, handled, err := e.invokeInstanceMethod(instance, dunder, nil); err != nil {
-					return nil, e.fault(expr.Token.Line, err)
-				} else if handled {
-					if err := checkCastDunderReturn(target.Name, result); err != nil {
-						e.stampLine(expr.Token.Line)
-						return nil, thrownError{value: e.withTrace(runtime.Error{Class: "TypeError", Message: err.Error()})}
-					}
-					return finish(result)
-				}
-			}
-		}
-		converted, err := castValue(value, baseTarget)
-		if err != nil {
-			return nil, e.fault(expr.Token.Line, err)
-		}
-		return finish(converted)
+		return e.evalCastCase(expr, env, expected, track)
 	case *ast.FunctionLiteral:
-		// Capture the enclosing scope's type bindings so an inner `T x`
-		// parameter or `instanceof T` check can resolve against the
-		// outer generic frame's concrete bindings. snapshotTypeBindings
-		// walks the env chain so all reachable bindings come along.
-		captured := snapshotEnvTypeBindings(env)
-		return runtime.Function{Identity: runtime.NewFunctionIdentity(), Parameters: e.resolveParameters(expr.Parameters, env), ReturnType: e.resolveTypeRef(expr.ReturnType, env), Body: expr.Body, Env: env.MarkShared(), Async: expr.Async, IsGenerator: ast.BlockContainsYield(expr.Body), TypeBindings: captured, OuterTypeParameters: e.enclosingTypeParameters(), ClassTypeParameters: e.lexicalClassTypeParams(), DefinitionPath: e.currentDebugPath(), DefinitionModule: e.currentModule, DefinitionLine: expr.Token.Line, DefinitionColumn: expr.Token.Column}, nil
+		return e.evalFunctionLiteralCase(expr, env, expected, track)
 	case *ast.AwaitExpression:
-		value, err := e.evalExpression(expr.Value, env)
-		if err != nil {
-			return nil, e.fault(expr.Token.Line, err)
-		}
-		e.stampLine(expr.Token.Line)
-		value, err = awaitValue(value)
-		if err != nil {
-			return value, e.fault(expr.Token.Line, err)
-		}
-		return value, nil
+		return e.evalAwaitCase(expr, env, expected, track)
 	case *ast.MatchExpression:
 		return e.evalMatchExpression(expr, env, expected, track)
 	case *ast.PipeExpression:
-		call, ok := ast.LowerPipe(expr)
-		if !ok {
-			return nil, fmt.Errorf("`|>` right side must be a call, identifier, or selector")
-		}
-		return e.evalExpression(call, env)
+		return e.evalPipeCase(expr, env, expected, track)
 	case *ast.PartialExpression:
 		return e.evalExpression(ast.LowerPartial(expr), env)
 	case *ast.GeneratorComprehension:
 		return e.evalExpression(ast.LowerGeneratorComprehension(expr), env)
 	case *ast.IterableSource:
-		value, err := e.evalExpression(expr.Value, env)
-		if err != nil {
-			return nil, e.fault(expr.Token.Line, err)
-		}
-		if !forInAccepts(value) {
-			return nil, e.fault(expr.Token.Line, runtime.ClassifiedError{Class: "TypeError", Message: fmt.Sprintf("%s is not iterable", descriptiveTypeName(value))})
-		}
-		return value, nil
+		return e.evalIterableSourceCase(expr, env, expected, track)
 	case *ast.ListComprehension:
-		acc := []runtime.Value{}
-		if err := e.walkComprehensionClauses(expr.Clauses, 0, env, func(itEnv *runtime.Environment) error {
-			v, err := e.evalExpression(expr.Body, itEnv)
-			if err != nil {
-				return err
-			}
-			acc = append(acc, v)
-			return nil
-		}); err != nil {
-			return nil, err
-		}
-		return &runtime.List{Elements: acc}, nil
+		return e.evalListComprehensionCase(expr, env, expected, track)
 	case *ast.SetComprehension:
-		elements := map[string]runtime.SetEntry{}
-		if err := e.walkComprehensionClauses(expr.Clauses, 0, env, func(itEnv *runtime.Environment) error {
-			v, err := e.evalExpression(expr.Body, itEnv)
-			if err != nil {
-				return err
-			}
-			k, err := native.DictKeyChecked(v)
-			if err != nil {
-				return err
-			}
-			elements[k] = runtime.SetEntry{Value: v}
-			return nil
-		}); err != nil {
-			return nil, err
-		}
-		return runtime.NewSet(elements), nil
+		return e.evalSetComprehensionCase(expr, env, expected, track)
 	case *ast.DictComprehension:
-		out := runtime.NewDict()
-		if err := e.walkComprehensionClauses(expr.Clauses, 0, env, func(itEnv *runtime.Environment) error {
-			key, err := e.evalExpression(expr.KeyBody, itEnv)
-			if err != nil {
-				return err
+		return e.evalDictComprehensionCase(expr, env, expected, track)
+	case *ast.TernaryExpression:
+		return e.evalTernaryCase(expr, env, expected, track)
+	default:
+		return nil, fmt.Errorf("unsupported expression %T", expr)
+	}
+}
+
+//go:noinline
+func (e *Evaluator) evalIntegerLiteralCase(expr *ast.IntegerLiteral, env *runtime.Environment, expected *ast.TypeRef, track *bool) (runtime.Value, error) {
+	parsed, err := expr.ParsedValue()
+	if err != nil {
+		return nil, err
+	}
+	value := runtime.Int{Value: parsed}
+	if expected != nil {
+		switch ast.IntegerLiteralTarget(expected) {
+		case "decimal":
+			return intToDecimal(value), nil
+		case "float":
+			if runtime.IntFitsFloat(value) {
+				f, _ := new(big.Rat).SetInt(value.Value).Float64()
+				return runtime.Float{Value: f}, nil
 			}
-			val, err := e.evalExpression(expr.ValueBody, itEnv)
-			if err != nil {
-				return err
-			}
-			k, err := native.DictKeyChecked(key)
-			if err != nil {
-				return err
-			}
-			out.PutEntry(k, runtime.DictEntry{Key: key, Value: val})
-			return nil
-		}); err != nil {
+		}
+	}
+	return value, nil
+}
+
+//go:noinline
+func (e *Evaluator) evalDecimalLiteralCase(expr *ast.DecimalLiteral, env *runtime.Environment, expected *ast.TypeRef, track *bool) (runtime.Value, error) {
+	parsed, err := expr.ParsedValue()
+	if err != nil {
+		return nil, err
+	}
+	return runtime.Decimal{Value: parsed}, nil
+}
+
+//go:noinline
+func (e *Evaluator) evalFloatLiteralCase(expr *ast.FloatLiteral, env *runtime.Environment, expected *ast.TypeRef, track *bool) (runtime.Value, error) {
+	parsed, err := expr.ParsedValue()
+	if err != nil {
+		return nil, err
+	}
+	return runtime.Float{Value: parsed}, nil
+}
+
+//go:noinline
+func (e *Evaluator) evalEmbeddedLiteralCase(expr *ast.EmbeddedLiteral, env *runtime.Environment, expected *ast.TypeRef, track *bool) (runtime.Value, error) {
+	if expr.Binary {
+		return runtime.Bytes{Value: expr.Content}, nil
+	}
+	return runtime.String{Value: string(expr.Content)}, nil
+}
+
+//go:noinline
+func (e *Evaluator) evalInterpolatedStringCase(expr *ast.InterpolatedString, env *runtime.Environment, expected *ast.TypeRef, track *bool) (runtime.Value, error) {
+	var sb strings.Builder
+	for _, part := range expr.Parts {
+		val, err := e.evalExpression(part, env)
+		if err != nil {
 			return nil, err
 		}
-		return out, nil
-	case *ast.TernaryExpression:
-		b, err := e.evalBoolCondition(expr.Condition, env)
-		if err != nil {
-			return nil, e.fault(expr.Token.Line, err)
-		}
-		e.literalResult = track
-		if b {
-			value, err := e.evalExpressionWithExpectedType(expr.ThenExpr, env, expected)
+		if s, ok := val.(runtime.String); ok {
+			sb.WriteString(s.Value)
+		} else {
+			text, err := e.displayString(val)
 			if err != nil {
-				return value, e.fault(expr.Token.Line, err)
+				return nil, err
 			}
-			return value, nil
+			sb.WriteString(text)
 		}
-		value, err := e.evalExpressionWithExpectedType(expr.ElseExpr, env, expected)
+	}
+	return runtime.String{Value: sb.String()}, nil
+}
+
+//go:noinline
+func (e *Evaluator) evalFormattedInterpolationCase(expr *ast.FormattedInterpolation, env *runtime.Environment, expected *ast.TypeRef, track *bool) (runtime.Value, error) {
+	val, err := e.evalExpression(expr.Value, env)
+	if err != nil {
+		return nil, err
+	}
+	formatted, err := native.FormatValueWithSpec(val, expr.Spec)
+	if err != nil {
+		return nil, err
+	}
+	return runtime.String{Value: formatted}, nil
+}
+
+//go:noinline
+func (e *Evaluator) evalLiteralCase(expr *ast.Literal, env *runtime.Environment, expected *ast.TypeRef, track *bool) (runtime.Value, error) {
+	switch v := expr.Value.(type) {
+	case bool:
+		return runtime.Bool{Value: v}, nil
+	case nil:
+		return runtime.Null{}, nil
+	default:
+		return nil, fmt.Errorf("unsupported literal %v", expr.Value)
+	}
+}
+
+//go:noinline
+func (e *Evaluator) evalListLiteralCase(expr *ast.ListLiteral, env *runtime.Environment, expected *ast.TypeRef, track *bool) (runtime.Value, error) {
+	elements := make([]runtime.Value, 0, len(expr.Elements))
+	for _, element := range expr.Elements {
+		if spread, ok := element.(*ast.SpreadExpression); ok {
+			value, err := e.evalExpression(spread.Value, env)
+			if err != nil {
+				return nil, err
+			}
+			list, ok := value.(*runtime.List)
+			if !ok {
+				e.faultLine = spread.Token.Line
+				return nil, fmt.Errorf("spread element must be a list")
+			}
+			elements = append(elements, list.Items()...)
+			continue
+		}
+		value, err := e.evalExpression(element, env)
+		if err != nil {
+			return nil, err
+		}
+		elements = append(elements, value)
+	}
+	return &runtime.List{Elements: elements}, nil
+}
+
+//go:noinline
+func (e *Evaluator) evalDictLiteralCase(expr *ast.DictLiteral, env *runtime.Environment, expected *ast.TypeRef, track *bool) (runtime.Value, error) {
+	d := runtime.NewDict()
+	for _, entry := range expr.Entries {
+		if entry.Spread {
+			src, err := e.evalExpression(entry.Value, env)
+			if err != nil {
+				return nil, err
+			}
+			srcDict, ok := src.(runtime.Dict)
+			if !ok {
+				e.faultLine = entry.SpreadLine(expr.Token.Line)
+				return nil, fmt.Errorf("dict literal spread source must be dict, got %s", src.TypeName())
+			}
+			srcDict.ForEachEntry(func(k string, srcEntry runtime.DictEntry) bool {
+				d.PutEntry(k, runtime.DictEntry{Key: srcEntry.Key, Value: srcEntry.Value})
+				return true
+			})
+			continue
+		}
+		key, err := e.evalExpression(entry.Key, env)
+		if err != nil {
+			return nil, err
+		}
+		value, err := e.evalExpression(entry.Value, env)
+		if err != nil {
+			return nil, err
+		}
+		k, err := native.DictKeyChecked(key)
+		if err != nil {
+			return nil, err
+		}
+		d.PutEntry(k, runtime.DictEntry{Key: key, Value: value})
+	}
+	return d, nil
+}
+
+//go:noinline
+func (e *Evaluator) evalSetLiteralCase(expr *ast.SetLiteral, env *runtime.Environment, expected *ast.TypeRef, track *bool) (runtime.Value, error) {
+	elements := map[string]runtime.SetEntry{}
+	for _, element := range expr.Elements {
+		if spread, ok := element.(*ast.SpreadExpression); ok {
+			src, err := e.evalExpression(spread.Value, env)
+			if err != nil {
+				return nil, err
+			}
+			switch s := src.(type) {
+			case runtime.Set:
+				for k, entry := range s.All() {
+					elements[k] = entry
+				}
+			case *runtime.List:
+				for _, v := range s.Items() {
+					k, err := native.DictKeyChecked(v)
+					if err != nil {
+						return nil, err
+					}
+					elements[k] = runtime.SetEntry{Value: v}
+				}
+			default:
+				e.faultLine = spread.Token.Line
+				return nil, fmt.Errorf("set literal spread source must be set or list, got %s", src.TypeName())
+			}
+			continue
+		}
+		value, err := e.evalExpression(element, env)
+		if err != nil {
+			return nil, err
+		}
+		k, err := native.DictKeyChecked(value)
+		if err != nil {
+			return nil, err
+		}
+		elements[k] = runtime.SetEntry{Value: value}
+	}
+	return runtime.NewSet(elements), nil
+}
+
+//go:noinline
+func (e *Evaluator) evalRangeCase(expr *ast.RangeExpression, env *runtime.Environment, expected *ast.TypeRef, track *bool) (runtime.Value, error) {
+	value, err := e.evalRangeExpression(expr, env)
+	if err != nil {
+		return value, e.fault(expr.Token.Line, err)
+	}
+	return value, nil
+}
+
+//go:noinline
+func (e *Evaluator) evalPrefixCase(expr *ast.PrefixExpression, env *runtime.Environment, expected *ast.TypeRef, track *bool) (runtime.Value, error) {
+	if ast.IsIncrementOperator(expr.Operator) {
+		value, err := e.evalIncrement(expr.Right, expr.Operator, true, expr.Token, env)
 		if err != nil {
 			return value, e.fault(expr.Token.Line, err)
 		}
 		return value, nil
-	default:
-		return nil, fmt.Errorf("unsupported expression %T", expr)
 	}
+	var operandExpected *ast.TypeRef
+	if expr.Operator == "-" && ast.IsIntegerLiteral(expr) {
+		operandExpected = expected
+	}
+	right, err := e.evalExpressionWithExpectedType(expr.Right, env, operandExpected)
+	if err != nil {
+		return nil, e.fault(expr.Token.Line, err)
+	}
+	value, err := e.evalPrefix(expr.Operator, right)
+	if err != nil {
+		return value, e.fault(expr.Token.Line, err)
+	}
+	return value, nil
+}
+
+//go:noinline
+func (e *Evaluator) evalPostfixCase(expr *ast.PostfixExpression, env *runtime.Environment, expected *ast.TypeRef, track *bool) (runtime.Value, error) {
+	value, err := e.evalIncrement(expr.Left, expr.Operator, false, expr.Token, env)
+	if err != nil {
+		return value, e.fault(expr.Token.Line, err)
+	}
+	return value, nil
+}
+
+//go:noinline
+func (e *Evaluator) evalInfixCase(expr *ast.InfixExpression, env *runtime.Environment, expected *ast.TypeRef, track *bool) (runtime.Value, error) {
+	if expr.Operator == "instanceof" {
+		left, err := e.evalExpression(expr.Left, env)
+		if err != nil {
+			return nil, e.fault(expr.Token.Line, err)
+		}
+		typeName, err := typeNameFromExpression(expr.Right)
+		if err != nil {
+			return nil, e.fault(expr.Token.Line, err)
+		}
+		value, err := e.instanceofTarget(left, typeName, env)
+		if err != nil {
+			return value, e.fault(expr.Token.Line, err)
+		}
+		return value, nil
+	}
+	if expr.Operator == "&&" || expr.Operator == "||" {
+		left, err := e.evalExpression(expr.Left, env)
+		if err != nil {
+			return nil, e.fault(expr.Token.Line, err)
+		}
+		leftBool, ok := left.(runtime.Bool)
+		if !ok {
+			return nil, e.fault(expr.Token.Line, runtime.ClassifiedError{Class: "TypeError", Message: fmt.Sprintf("condition must be bool, got %s", left.TypeName())})
+		}
+		if expr.Operator == "&&" && !leftBool.Value {
+			return runtime.Bool{Value: false}, nil
+		}
+		if expr.Operator == "||" && leftBool.Value {
+			return runtime.Bool{Value: true}, nil
+		}
+		right, err := e.evalExpression(expr.Right, env)
+		if err != nil {
+			return nil, e.fault(expr.Token.Line, err)
+		}
+		rightBool, ok := right.(runtime.Bool)
+		if !ok {
+			return nil, e.fault(expr.Token.Line, runtime.ClassifiedError{Class: "TypeError", Message: fmt.Sprintf("condition must be bool, got %s", right.TypeName())})
+		}
+		return runtime.Bool{Value: rightBool.Value}, nil
+	}
+	if expr.Operator == "??" {
+		e.literalResult = track
+		left, err := e.evalExpressionWithExpectedType(expr.Left, env, expected)
+		if err != nil {
+			return nil, e.fault(expr.Token.Line, err)
+		}
+		if _, isNull := left.(runtime.Null); !isNull {
+			return left, nil
+		}
+		e.literalResult = track
+		value, err := e.evalExpressionWithExpectedType(expr.Right, env, expected)
+		if err != nil {
+			return value, e.fault(expr.Token.Line, err)
+		}
+		return value, nil
+	}
+	left, err := e.evalExpression(expr.Left, env)
+	if err != nil {
+		return nil, e.fault(expr.Token.Line, err)
+	}
+	right, err := e.evalExpression(expr.Right, env)
+	if err != nil {
+		return nil, e.fault(expr.Token.Line, err)
+	}
+	value, err := e.evalInfix(expr.Operator, left, right)
+	if err != nil {
+		return value, e.fault(expr.Token.Line, err)
+	}
+	return value, nil
+}
+
+//go:noinline
+func (e *Evaluator) evalAssignmentCase(expr *ast.AssignmentExpression, env *runtime.Environment, expected *ast.TypeRef, track *bool) (runtime.Value, error) {
+	if lowering, ok := ast.LowerCompound(expr); ok {
+		scope := runtime.NewEnclosedEnvironment(env)
+		for _, temp := range lowering.Temps {
+			value, err := e.evalExpression(temp.Value, scope)
+			if err != nil {
+				return nil, e.fault(expr.Token.Line, err)
+			}
+			if err := scope.Define(temp.Name, value, false); err != nil {
+				return nil, e.fault(expr.Token.Line, err)
+			}
+		}
+		value, err := e.evalExpression(lowering.Assign, scope)
+		if err != nil {
+			return value, e.fault(expr.Token.Line, err)
+		}
+		return value, nil
+	}
+	// Selector and index targets evaluate left to right (target, then value), matching the VM.
+	var value runtime.Value
+	evalValue := func() (runtime.Value, error) {
+		v, err := e.evalExpression(expr.Value, env)
+		value = v
+		return v, err
+	}
+	evalTyped := func(expected *ast.TypeRef) (runtime.Value, error) {
+		if expected == nil {
+			return evalValue()
+		}
+		v, err := e.evalExpressionWithExpectedType(expr.Value, env, expected)
+		value = v
+		return v, err
+	}
+	switch left := expr.Left.(type) {
+	case *ast.IndexExpression:
+		if err := e.assignIndex(left, evalValue, env); err != nil {
+			return nil, e.fault(expr.Token.Line, err)
+		}
+		return value, nil
+	case *ast.SelectorExpression:
+		value, err := e.assignSelector(left, evalTyped, ast.IsIntegerLiteral(expr.Value), env)
+		if err != nil {
+			return value, e.fault(expr.Token.Line, err)
+		}
+		return value, nil
+	}
+	if ident, ok := expr.Left.(*ast.Identifier); ok {
+		declared := env.DeclaredType(ident.Value)
+		if _, err := evalTyped(declared); err != nil {
+			return nil, e.fault(expr.Token.Line, err)
+		}
+		checked, err := e.checkTypedVariable(declared, value, env)
+		if err != nil {
+			return nil, e.fault(expr.Token.Line, err)
+		}
+		if err := env.Assign(ident.Value, checked); err != nil {
+			return nil, e.fault(expr.Token.Line, err)
+		}
+		return checked, nil
+	}
+	if targets, ok := expr.Left.(*ast.ListLiteral); ok {
+		names := make([]*ast.Identifier, len(targets.Elements))
+		for i, element := range targets.Elements {
+			names[i], _ = element.(*ast.Identifier)
+		}
+		v, err := e.evalDestructuringValue(names, nil, true, expr.Value, env)
+		if err != nil {
+			return nil, e.fault(expr.Token.Line, err)
+		}
+		value = v
+	} else if _, err := evalValue(); err != nil {
+		return nil, e.fault(expr.Token.Line, err)
+	}
+	switch left := expr.Left.(type) {
+	case *ast.ListLiteral:
+		list, ok := value.(*runtime.List)
+		if !ok {
+			return nil, e.fault(expr.Token.Line, fmt.Errorf("cannot list-destructure %s", value.TypeName()))
+		}
+		items := list.Items()
+		if len(items) < len(left.Elements) {
+			return nil, e.fault(expr.Token.Line, fmt.Errorf("list has %d elements, destructuring expects %d", len(items), len(left.Elements)))
+		}
+		for i, element := range left.Elements {
+			ident, ok := element.(*ast.Identifier)
+			if !ok {
+				return nil, e.fault(expr.Token.Line, fmt.Errorf("list destructuring target must be identifier"))
+			}
+			if err := e.assignDestructuredName(env, ident.Value, items[i]); err != nil {
+				return nil, e.fault(expr.Token.Line, err)
+			}
+		}
+	default:
+		return nil, e.fault(expr.Token.Line, fmt.Errorf("unsupported assignment target %T", expr.Left))
+	}
+	return value, nil
+}
+
+//go:noinline
+func (e *Evaluator) evalCastCase(expr *ast.CastExpression, env *runtime.Environment, expected *ast.TypeRef, track *bool) (runtime.Value, error) {
+	value, err := e.evalExpression(expr.Value, env)
+	if err != nil {
+		return nil, e.fault(expr.Token.Line, err)
+	}
+	if castIsIdentity(value, expr.Type, env) {
+		return value, nil
+	}
+	target := typealias.Qualified(e.resolveTypeRef(typealias.Expand(e.resolveTypeRef(expr.Type, env), e.castTypeParamLookup(env)), env))
+	finish := func(converted runtime.Value) (runtime.Value, error) {
+		matches := func(value runtime.Value, typ *ast.TypeRef) bool { return matchValueToTypeRef(nil, value, typ) }
+		if !runtime.MatchesCheckedCast(converted, target, matches) {
+			e.stampLine(expr.Token.Line)
+			expanded := runtime.ExpandListAliasRef(target)
+			message := runtime.CastFailureMessage(converted, expanded.String(), expanded, matches, func(text string, value runtime.Value, got ...string) (string, []string) {
+				return qualifyMismatch(target, text, value, got...)
+			}, nil)
+			return nil, thrownError{value: e.withTrace(runtime.Error{Class: "TypeError", Message: message})}
+		}
+		return tagCollectionWithTypeRef(converted, target), nil
+	}
+	baseTarget := target.Name
+	if target.ListAlias {
+		baseTarget = "list"
+	}
+	if target.Operator != "" || target.Signature {
+		return finish(value)
+	}
+	// Nullable cast: `null as ?T` is null; `value as ?T` for
+	// non-null falls through to the underlying type's cast logic.
+	// Must check before the class-chain match below, otherwise
+	// null/T mismatches reject what the user explicitly opted into
+	// by writing the `?` prefix.
+	if target.Nullable {
+		if _, isNull := value.(runtime.Null); isNull {
+			return runtime.Null{}, nil
+		}
+	}
+	// Class / interface / parent-chain widening: a value whose
+	// class chain contains the target (with the module prefix
+	// stripped) is already an instance of the target, so cast
+	// is a no-op. Falls through to castValue for primitive
+	// conversions when the chain doesn't match.
+	if e.valueMatchesType(value, baseTarget) {
+		return finish(value)
+	}
+	if variant, ok := value.(runtime.EnumVariant); ok {
+		if dunder := castDunderName(target.Name); dunder != "" {
+			if result, handled, err := e.enumDunder(variant, dunder); err != nil {
+				return nil, e.fault(expr.Token.Line, err)
+			} else if handled {
+				if err := checkCastDunderReturn(target.Name, result); err != nil {
+					e.stampLine(expr.Token.Line)
+					return nil, thrownError{value: e.withTrace(runtime.Error{Class: "TypeError", Message: err.Error()})}
+				}
+				return finish(result)
+			}
+		}
+	}
+	if instance, ok := value.(*runtime.Instance); ok {
+		if dunder := castDunderName(target.Name); dunder != "" {
+			if result, handled, err := e.invokeInstanceMethod(instance, dunder, nil); err != nil {
+				return nil, e.fault(expr.Token.Line, err)
+			} else if handled {
+				if err := checkCastDunderReturn(target.Name, result); err != nil {
+					e.stampLine(expr.Token.Line)
+					return nil, thrownError{value: e.withTrace(runtime.Error{Class: "TypeError", Message: err.Error()})}
+				}
+				return finish(result)
+			}
+		}
+	}
+	converted, err := castValue(value, baseTarget)
+	if err != nil {
+		return nil, e.fault(expr.Token.Line, err)
+	}
+	return finish(converted)
+}
+
+//go:noinline
+func (e *Evaluator) evalFunctionLiteralCase(expr *ast.FunctionLiteral, env *runtime.Environment, expected *ast.TypeRef, track *bool) (runtime.Value, error) {
+	// Capture the enclosing scope's type bindings so an inner `T x`
+	// parameter or `instanceof T` check can resolve against the
+	// outer generic frame's concrete bindings. snapshotTypeBindings
+	// walks the env chain so all reachable bindings come along.
+	captured := snapshotEnvTypeBindings(env)
+	return runtime.Function{Identity: runtime.NewFunctionIdentity(), Parameters: e.resolveParameters(expr.Parameters, env), ReturnType: e.resolveTypeRef(expr.ReturnType, env), Body: expr.Body, Env: env.MarkShared(), Async: expr.Async, IsGenerator: ast.BlockContainsYield(expr.Body), TypeBindings: captured, OuterTypeParameters: e.enclosingTypeParameters(), ClassTypeParameters: e.lexicalClassTypeParams(), DefinitionPath: e.currentDebugPath(), DefinitionModule: e.currentModule, DefinitionLine: expr.Token.Line, DefinitionColumn: expr.Token.Column}, nil
+}
+
+//go:noinline
+func (e *Evaluator) evalAwaitCase(expr *ast.AwaitExpression, env *runtime.Environment, expected *ast.TypeRef, track *bool) (runtime.Value, error) {
+	value, err := e.evalExpression(expr.Value, env)
+	if err != nil {
+		return nil, e.fault(expr.Token.Line, err)
+	}
+	e.stampLine(expr.Token.Line)
+	value, err = awaitValue(value)
+	if err != nil {
+		return value, e.fault(expr.Token.Line, err)
+	}
+	return value, nil
+}
+
+//go:noinline
+func (e *Evaluator) evalPipeCase(expr *ast.PipeExpression, env *runtime.Environment, expected *ast.TypeRef, track *bool) (runtime.Value, error) {
+	call, ok := ast.LowerPipe(expr)
+	if !ok {
+		return nil, fmt.Errorf("`|>` right side must be a call, identifier, or selector")
+	}
+	return e.evalExpression(call, env)
+}
+
+//go:noinline
+func (e *Evaluator) evalIterableSourceCase(expr *ast.IterableSource, env *runtime.Environment, expected *ast.TypeRef, track *bool) (runtime.Value, error) {
+	value, err := e.evalExpression(expr.Value, env)
+	if err != nil {
+		return nil, e.fault(expr.Token.Line, err)
+	}
+	if !forInAccepts(value) {
+		return nil, e.fault(expr.Token.Line, runtime.ClassifiedError{Class: "TypeError", Message: fmt.Sprintf("%s is not iterable", descriptiveTypeName(value))})
+	}
+	return value, nil
+}
+
+//go:noinline
+func (e *Evaluator) evalListComprehensionCase(expr *ast.ListComprehension, env *runtime.Environment, expected *ast.TypeRef, track *bool) (runtime.Value, error) {
+	acc := []runtime.Value{}
+	if err := e.walkComprehensionClauses(expr.Clauses, 0, env, func(itEnv *runtime.Environment) error {
+		v, err := e.evalExpression(expr.Body, itEnv)
+		if err != nil {
+			return err
+		}
+		acc = append(acc, v)
+		return nil
+	}); err != nil {
+		return nil, err
+	}
+	return &runtime.List{Elements: acc}, nil
+}
+
+//go:noinline
+func (e *Evaluator) evalSetComprehensionCase(expr *ast.SetComprehension, env *runtime.Environment, expected *ast.TypeRef, track *bool) (runtime.Value, error) {
+	elements := map[string]runtime.SetEntry{}
+	if err := e.walkComprehensionClauses(expr.Clauses, 0, env, func(itEnv *runtime.Environment) error {
+		v, err := e.evalExpression(expr.Body, itEnv)
+		if err != nil {
+			return err
+		}
+		k, err := native.DictKeyChecked(v)
+		if err != nil {
+			return err
+		}
+		elements[k] = runtime.SetEntry{Value: v}
+		return nil
+	}); err != nil {
+		return nil, err
+	}
+	return runtime.NewSet(elements), nil
+}
+
+//go:noinline
+func (e *Evaluator) evalDictComprehensionCase(expr *ast.DictComprehension, env *runtime.Environment, expected *ast.TypeRef, track *bool) (runtime.Value, error) {
+	out := runtime.NewDict()
+	if err := e.walkComprehensionClauses(expr.Clauses, 0, env, func(itEnv *runtime.Environment) error {
+		key, err := e.evalExpression(expr.KeyBody, itEnv)
+		if err != nil {
+			return err
+		}
+		val, err := e.evalExpression(expr.ValueBody, itEnv)
+		if err != nil {
+			return err
+		}
+		k, err := native.DictKeyChecked(key)
+		if err != nil {
+			return err
+		}
+		out.PutEntry(k, runtime.DictEntry{Key: key, Value: val})
+		return nil
+	}); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+//go:noinline
+func (e *Evaluator) evalTernaryCase(expr *ast.TernaryExpression, env *runtime.Environment, expected *ast.TypeRef, track *bool) (runtime.Value, error) {
+	b, err := e.evalBoolCondition(expr.Condition, env)
+	if err != nil {
+		return nil, e.fault(expr.Token.Line, err)
+	}
+	e.literalResult = track
+	if b {
+		value, err := e.evalExpressionWithExpectedType(expr.ThenExpr, env, expected)
+		if err != nil {
+			return value, e.fault(expr.Token.Line, err)
+		}
+		return value, nil
+	}
+	value, err := e.evalExpressionWithExpectedType(expr.ElseExpr, env, expected)
+	if err != nil {
+		return value, e.fault(expr.Token.Line, err)
+	}
+	return value, nil
 }
 
 func (e *Evaluator) evalSelectStatement(stmt *ast.SelectStatement, env *runtime.Environment) (signal, error) {
@@ -2516,13 +2718,14 @@ func (e *Evaluator) matchCase(value runtime.Value, c ast.MatchCase, env *runtime
 			matched = false
 			break
 		}
-		if len(list.Elements) != len(c.ListPattern.Bindings) {
+		items := list.Items()
+		if len(items) != len(c.ListPattern.Bindings) {
 			matched = false
 			break
 		}
 		matched = true
 		for i, binding := range c.ListPattern.Bindings {
-			elem := list.Elements[i]
+			elem := items[i]
 			if binding.Literal != nil {
 				pattern, err := e.evalExpression(binding.Literal, env)
 				if err != nil {
@@ -2764,6 +2967,7 @@ func (e *Evaluator) evalTryStatement(stmt *ast.TryStatement, env *runtime.Enviro
 				continue
 			}
 			catchEnv := runtime.NewLocalEnclosedEnvironment(env)
+			sig.thrown.SealOnCatch(e.detachedID)
 			if clause.Name != nil {
 				if err := catchEnv.Define(clause.Name.Value, runtime.ErrorObject(*sig.thrown), false); err != nil {
 					return signal{}, err
@@ -2982,7 +3186,7 @@ func (e *Evaluator) catchTypeMatches(ref *ast.TypeRef, err runtime.Error, env *r
 // evalSmallRangeLoop runs a for-in loop over a range whose bounds fit in
 // int64, counting in an int64 (no big.Int per value). Like the VM's range
 // iterator it stops instead of wrapping when the next value would overflow.
-func (e *Evaluator) evalSmallRangeLoop(stmt *ast.ForStatement, loopEnv *runtime.Environment, names []*ast.Identifier, cur, end, step int64, exclusive bool) (signal, error) {
+func (e *Evaluator) evalSmallRangeLoop(stmt *ast.ForStatement, loopEnv *runtime.Environment, names []*ast.Identifier, fresh bool, cur, end, step int64, exclusive bool) (signal, error) {
 	for {
 		var inRange bool
 		switch {
@@ -2998,7 +3202,7 @@ func (e *Evaluator) evalSmallRangeLoop(stmt *ast.ForStatement, loopEnv *runtime.
 		if !inRange {
 			return signal{}, nil
 		}
-		sig, err := e.evalForInIteration(stmt, loopEnv, names, runtime.SmallInt{Value: cur})
+		sig, err := e.evalForInIteration(stmt, loopEnv, names, fresh, runtime.SmallInt{Value: cur})
 		if err != nil {
 			return signal{}, err
 		}
@@ -3039,7 +3243,7 @@ func closeUnlessFatal(generator *runtime.Generator, sig *signal, err *error) {
 	}
 }
 
-func (e *Evaluator) evalForInStatement(stmt *ast.ForStatement, loopEnv *runtime.Environment) (result signal, resultErr error) {
+func (e *Evaluator) evalForInStatement(stmt *ast.ForStatement, loopEnv *runtime.Environment) (signal, error) {
 	iterable, err := e.evalExpression(stmt.Iterable, loopEnv)
 	if err != nil {
 		return signal{}, err
@@ -3060,74 +3264,15 @@ func (e *Evaluator) evalForInStatement(stmt *ast.ForStatement, loopEnv *runtime.
 			return signal{}, err
 		}
 	}
+	fresh := bytecode.LoopBodyCapturesVariables(stmt)
 	if r, ok := iterable.(runtime.Range); ok {
 		if r.Start.IsInt64() && r.End.IsInt64() && r.Step.IsInt64() {
-			return e.evalSmallRangeLoop(stmt, loopEnv, names, r.Start.Int64(), r.End.Int64(), r.Step.Int64(), r.Exclusive)
+			return e.evalSmallRangeLoop(stmt, loopEnv, names, fresh, r.Start.Int64(), r.End.Int64(), r.Step.Int64(), r.Exclusive)
 		}
-		current := new(big.Int).Set(r.Start)
-		step := new(big.Int).Set(r.Step)
-		for {
-			cmp := current.Cmp(r.End)
-			if step.Sign() > 0 {
-				if r.Exclusive && cmp >= 0 {
-					break
-				}
-				if !r.Exclusive && cmp > 0 {
-					break
-				}
-			} else {
-				if r.Exclusive && cmp <= 0 {
-					break
-				}
-				if !r.Exclusive && cmp < 0 {
-					break
-				}
-			}
-			sig, err := e.evalForInIteration(stmt, loopEnv, names, runtime.Int{Value: new(big.Int).Set(current)})
-			if err != nil {
-				return signal{}, err
-			}
-			switch sig.kind {
-			case "break":
-				return signal{}, nil
-			case "continue", "":
-			default:
-				return sig, nil
-			}
-			if sig.exited {
-				return sig, nil
-			}
-			current.Add(current, step)
-		}
-		return signal{}, nil
+		return e.evalBigRangeLoop(stmt, loopEnv, names, fresh, r)
 	}
 	if generator, ok := iterable.(*runtime.Generator); ok {
-		defer closeUnlessFatal(generator, &result, &resultErr)
-		for {
-			e.stampLine(stmt.Token.Line)
-			value, ok, err := generator.Next()
-			if err != nil {
-				return signal{}, err
-			}
-			if !ok {
-				break
-			}
-			sig, err := e.evalForInIteration(stmt, loopEnv, names, value)
-			if err != nil {
-				return signal{}, err
-			}
-			switch sig.kind {
-			case "break":
-				return signal{}, nil
-			case "continue", "":
-			default:
-				return sig, nil
-			}
-			if sig.exited {
-				return sig, nil
-			}
-		}
-		return signal{}, nil
+		return e.evalGeneratorLoop(stmt, loopEnv, names, fresh, generator)
 	}
 	if instance, ok := iterable.(*runtime.Instance); ok {
 		iter, passthrough, iterableOk, err := e.resolveUserIterator(instance)
@@ -3139,88 +3284,69 @@ func (e *Evaluator) evalForInStatement(stmt *ast.ForStatement, loopEnv *runtime.
 				iterable = passthrough
 				goto dispatchPassthrough
 			}
-			for {
-				if doneFn, ok := lookupMethod(iter.Class, "__done"); ok {
-					doneResult, err := e.applyFunctionWithThis(doneFn, nil, iter)
-					if err != nil {
-						return signal{}, err
-					}
-					doneBool, ok := doneResult.(runtime.Bool)
-					if !ok {
-						return signal{}, fmt.Errorf("%s.__done must return bool, got %s", iter.Class.Name, doneResult.TypeName())
-					}
-					if doneBool.Value {
-						break
-					}
-				}
-				nextFn, ok := lookupMethod(iter.Class, "__next")
-				if !ok {
-					return signal{}, fmt.Errorf("%s is not an iterator: define __next()", iter.Class.Name)
-				}
-				value, err := e.applyFunctionWithThis(nextFn, nil, iter)
-				if err != nil {
-					return signal{}, err
-				}
-				sig, err := e.evalForInIteration(stmt, loopEnv, names, value)
-				if err != nil {
-					return signal{}, err
-				}
-				switch sig.kind {
-				case "break":
-					return signal{}, nil
-				case "continue", "":
-				default:
-					return sig, nil
-				}
-				if sig.exited {
-					return sig, nil
-				}
-			}
-			return signal{}, nil
+			return e.evalUserIteratorLoop(stmt, loopEnv, names, fresh, iter)
 		}
 	}
 dispatchPassthrough:
 	if generator, ok := iterable.(*runtime.Generator); ok {
-		defer closeUnlessFatal(generator, &result, &resultErr)
-		for {
-			e.stampLine(stmt.Token.Line)
-			value, ok, err := generator.Next()
-			if err != nil {
-				return signal{}, err
-			}
-			if !ok {
+		return e.evalGeneratorLoop(stmt, loopEnv, names, fresh, generator)
+	}
+	return e.evalValuesLoop(stmt, loopEnv, names, fresh, iterable)
+}
+
+//go:noinline
+func (e *Evaluator) evalBigRangeLoop(stmt *ast.ForStatement, loopEnv *runtime.Environment, names []*ast.Identifier, fresh bool, r runtime.Range) (signal, error) {
+	current := new(big.Int).Set(r.Start)
+	step := new(big.Int).Set(r.Step)
+	for {
+		cmp := current.Cmp(r.End)
+		if step.Sign() > 0 {
+			if r.Exclusive && cmp >= 0 {
 				break
 			}
-			sig, err := e.evalForInIteration(stmt, loopEnv, names, value)
-			if err != nil {
-				return signal{}, err
-			}
-			switch sig.kind {
-			case "break":
-				return signal{}, nil
-			case "continue", "":
-			default:
-				return sig, nil
-			}
-			if sig.exited {
-				return sig, nil
-			}
-		}
-		return signal{}, nil
-	}
-	values, err := e.iterableValues(iterable)
-	if err != nil {
-		return signal{}, err
-	}
-	list, _ := iterable.(*runtime.List)
-	for i, value := range values {
-		if list != nil {
-			if i >= len(list.Elements) {
+			if !r.Exclusive && cmp > 0 {
 				break
 			}
-			value = list.Elements[i]
+		} else {
+			if r.Exclusive && cmp <= 0 {
+				break
+			}
+			if !r.Exclusive && cmp < 0 {
+				break
+			}
 		}
-		sig, err := e.evalForInIteration(stmt, loopEnv, names, value)
+		sig, err := e.evalForInIteration(stmt, loopEnv, names, fresh, runtime.Int{Value: new(big.Int).Set(current)})
+		if err != nil {
+			return signal{}, err
+		}
+		switch sig.kind {
+		case "break":
+			return signal{}, nil
+		case "continue", "":
+		default:
+			return sig, nil
+		}
+		if sig.exited {
+			return sig, nil
+		}
+		current.Add(current, step)
+	}
+	return signal{}, nil
+}
+
+//go:noinline
+func (e *Evaluator) evalGeneratorLoop(stmt *ast.ForStatement, loopEnv *runtime.Environment, names []*ast.Identifier, fresh bool, generator *runtime.Generator) (result signal, resultErr error) {
+	defer closeUnlessFatal(generator, &result, &resultErr)
+	for {
+		e.stampLine(stmt.Token.Line)
+		value, ok, err := generator.Next()
+		if err != nil {
+			return signal{}, err
+		}
+		if !ok {
+			break
+		}
+		sig, err := e.evalForInIteration(stmt, loopEnv, names, fresh, value)
 		if err != nil {
 			return signal{}, err
 		}
@@ -3238,14 +3364,102 @@ dispatchPassthrough:
 	return signal{}, nil
 }
 
-func (e *Evaluator) evalForInIteration(stmt *ast.ForStatement, loopEnv *runtime.Environment, names []*ast.Identifier, value runtime.Value) (signal, error) {
+//go:noinline
+func (e *Evaluator) evalUserIteratorLoop(stmt *ast.ForStatement, loopEnv *runtime.Environment, names []*ast.Identifier, fresh bool, iter *runtime.Instance) (signal, error) {
+	for {
+		if doneFn, ok := lookupMethod(iter.Class, "__done"); ok {
+			doneResult, err := e.applyFunctionWithThis(doneFn, nil, iter)
+			if err != nil {
+				return signal{}, err
+			}
+			doneBool, ok := doneResult.(runtime.Bool)
+			if !ok {
+				return signal{}, fmt.Errorf("%s.__done must return bool, got %s", iter.Class.Name, doneResult.TypeName())
+			}
+			if doneBool.Value {
+				break
+			}
+		}
+		nextFn, ok := lookupMethod(iter.Class, "__next")
+		if !ok {
+			return signal{}, fmt.Errorf("%s is not an iterator: define __next()", iter.Class.Name)
+		}
+		value, err := e.applyFunctionWithThis(nextFn, nil, iter)
+		if err != nil {
+			return signal{}, err
+		}
+		sig, err := e.evalForInIteration(stmt, loopEnv, names, fresh, value)
+		if err != nil {
+			return signal{}, err
+		}
+		switch sig.kind {
+		case "break":
+			return signal{}, nil
+		case "continue", "":
+		default:
+			return sig, nil
+		}
+		if sig.exited {
+			return sig, nil
+		}
+	}
+	return signal{}, nil
+}
+
+//go:noinline
+func (e *Evaluator) evalValuesLoop(stmt *ast.ForStatement, loopEnv *runtime.Environment, names []*ast.Identifier, fresh bool, iterable runtime.Value) (signal, error) {
+	values, err := e.iterableValues(iterable)
+	if err != nil {
+		return signal{}, err
+	}
+	list, _ := iterable.(*runtime.List)
+	for i, value := range values {
+		if list != nil {
+			live, ok := list.At(i)
+			if !ok {
+				break
+			}
+			value = live
+		}
+		sig, err := e.evalForInIteration(stmt, loopEnv, names, fresh, value)
+		if err != nil {
+			return signal{}, err
+		}
+		switch sig.kind {
+		case "break":
+			return signal{}, nil
+		case "continue", "":
+		default:
+			return sig, nil
+		}
+		if sig.exited {
+			return sig, nil
+		}
+	}
+	return signal{}, nil
+}
+
+func (e *Evaluator) evalForInIteration(stmt *ast.ForStatement, loopEnv *runtime.Environment, names []*ast.Identifier, fresh bool, value runtime.Value) (signal, error) {
+	if fresh {
+		passEnv := runtime.NewEnclosedEnvironment(loopEnv)
+		for _, name := range names {
+			if err := passEnv.DefineTyped(name.Value, runtime.Null{}, false, loopEnv.DeclaredType(name.Value)); err != nil {
+				return signal{}, err
+			}
+		}
+		loopEnv = passEnv
+	}
 	if len(names) == 1 {
 		if err := e.assignLoopVar(stmt, loopEnv, names[0].Value, value); err != nil {
 			return signal{}, err
 		}
 	} else {
 		list, ok := value.(*runtime.List)
-		if !ok || len(list.Elements) != len(names) {
+		var items []runtime.Value
+		if ok {
+			items = list.Items()
+		}
+		if !ok || len(items) != len(names) {
 			kind := "loop"
 			if stmt.Comprehension {
 				kind = "comprehension"
@@ -3253,7 +3467,7 @@ func (e *Evaluator) evalForInIteration(stmt *ast.ForStatement, loopEnv *runtime.
 			return signal{}, fmt.Errorf("cannot destructure %s into %d %s variables", value.TypeName(), len(names), kind)
 		}
 		for i, name := range names {
-			if err := e.assignLoopVar(stmt, loopEnv, name.Value, list.Elements[i]); err != nil {
+			if err := e.assignLoopVar(stmt, loopEnv, name.Value, items[i]); err != nil {
 				return signal{}, err
 			}
 		}
@@ -3282,7 +3496,11 @@ func (e *Evaluator) walkComprehensionClauses(clauses []ast.ComprehensionClause, 
 		if err != nil {
 			return err
 		}
-		if !isTruthy(v) {
+		keep, ok := v.(runtime.Bool)
+		if !ok {
+			return e.fault(c.Token.Line, runtime.ClassifiedError{Class: "TypeError", Message: "condition must be bool, got " + v.TypeName()})
+		}
+		if !keep.Value {
 			return nil
 		}
 		return e.walkComprehensionClauses(clauses, idx+1, env, body)
@@ -3344,12 +3562,16 @@ func (e *Evaluator) iterateComprehensionFor(c *ast.ComprehensionFor, env *runtim
 			}
 		} else {
 			list, ok := value.(*runtime.List)
-			if !ok || len(list.Elements) != len(names) {
+			var items []runtime.Value
+			if ok {
+				items = list.Items()
+			}
+			if !ok || len(items) != len(names) {
 				e.faultLine = c.Token.Line
 				return fmt.Errorf("cannot destructure %s into %d comprehension variables", value.TypeName(), len(names))
 			}
 			for i, name := range names {
-				if err := itEnv.Define(name.Value, list.Elements[i], false); err != nil {
+				if err := itEnv.Define(name.Value, items[i], false); err != nil {
 					return err
 				}
 			}
@@ -3370,9 +3592,13 @@ func (e *Evaluator) iterateComprehensionFor(c *ast.ComprehensionFor, env *runtim
 	}
 	switch it := iterable.(type) {
 	case *runtime.List:
-		limit := len(it.Elements)
-		for i := 0; i < limit && i < len(it.Elements); i++ {
-			if err := step(it.Elements[i]); err != nil {
+		limit := it.Len()
+		for i := 0; i < limit; i++ {
+			element, ok := it.At(i)
+			if !ok {
+				break
+			}
+			if err := step(element); err != nil {
 				return err
 			}
 		}
@@ -3469,11 +3695,12 @@ func (e *Evaluator) evalDestructuringStatement(stmt *ast.DestructuringStatement,
 		if !ok {
 			return signal{}, fmt.Errorf("cannot list-destructure %s", val.TypeName())
 		}
-		if len(list.Elements) < len(stmt.Names) {
-			return signal{}, fmt.Errorf("list has %d elements, destructuring expects %d", len(list.Elements), len(stmt.Names))
+		items := list.Items()
+		if len(items) < len(stmt.Names) {
+			return signal{}, fmt.Errorf("list has %d elements, destructuring expects %d", len(items), len(stmt.Names))
 		}
 		for i, name := range stmt.Names {
-			if err := e.bindDestructuredName(env, name.Value, list.Elements[i], stmt); err != nil {
+			if err := e.bindDestructuredName(env, name.Value, items[i], stmt); err != nil {
 				return signal{}, err
 			}
 		}
@@ -3655,7 +3882,7 @@ func (e *Evaluator) sortElements(elements []runtime.Value, args []runtime.Value)
 func (e *Evaluator) iterableValues(value runtime.Value) ([]runtime.Value, error) {
 	switch value := value.(type) {
 	case *runtime.List:
-		return value.Elements, nil
+		return value.Items(), nil
 	case *runtime.Generator:
 		values := []runtime.Value{}
 		for {
@@ -4348,11 +4575,11 @@ func (e *Evaluator) evalSelectorExpression(expr *ast.SelectorExpression, env *ru
 		case runtime.Bytes:
 			return runtime.SmallInt{Value: int64(len(v.Value))}, nil
 		case *runtime.List:
-			return runtime.SmallInt{Value: int64(len(v.Elements))}, nil
+			return runtime.SmallInt{Value: int64(v.Len())}, nil
 		case runtime.Dict:
 			return runtime.SmallInt{Value: int64(v.Len())}, nil
 		case runtime.Set:
-			return runtime.SmallInt{Value: int64(len(v.Elements))}, nil
+			return runtime.SmallInt{Value: int64(v.Len())}, nil
 		}
 	}
 	if native.IsPrimitiveMethod(object.TypeName(), expr.Name.Value) {
@@ -4650,13 +4877,13 @@ func jsonToValue(value any) (runtime.Value, error) {
 	case json.Number:
 		text := value.String()
 		if strings.ContainsAny(text, ".eE") {
-			decimal, err := runtime.NewDecimalLiteral(text)
+			decimal, err := runtime.ParseDecimalText(text)
 			if err != nil {
 				return nil, err
 			}
 			return decimal, nil
 		}
-		return runtime.NewIntLiteral(text)
+		return runtime.ParseIntText(text)
 	case []any:
 		elements := make([]runtime.Value, 0, len(value))
 		for _, item := range value {
@@ -4857,22 +5084,7 @@ func (e *Evaluator) evalMethodCallExpression(receiver runtime.Value, name string
 		return nil, native.NullReceiverError(name)
 	}
 	if enumDef, ok := receiver.(*runtime.EnumDef); ok {
-		args, err := e.evalCallArguments(call, env)
-		if err != nil {
-			return nil, err
-		}
-		for _, v := range enumDef.Variants {
-			if strings.EqualFold(v.Name, name) {
-				if v.FieldCount != len(args) {
-					return nil, fmt.Errorf("enum variant %s.%s expects %d argument(s), got %d", enumDef.Name, v.Name, v.FieldCount, len(args))
-				}
-				return runtime.EnumVariant{Enum: enumDef, Variant: v.Name, Fields: args}, nil
-			}
-		}
-		if value, handled, err := runtime.EnumStaticMethod(enumDef, name, args); handled {
-			return value, err
-		}
-		return nil, fmt.Errorf("enum %s has no variant %s", enumDef.Name, name)
+		return e.evalEnumDefMethodCall(enumDef, name, call, env)
 	}
 	if module, ok := receiver.(*runtime.Module); ok {
 		if _, exported := module.Export(name); exported {
@@ -4949,6 +5161,31 @@ func (e *Evaluator) evalMethodCallExpression(receiver runtime.Value, name string
 		}
 		return nil, native.UnknownMethodError(instance.Class.Name, name)
 	}
+	return e.evalValueMethodCall(receiver, name, call, env)
+}
+
+//go:noinline
+func (e *Evaluator) evalEnumDefMethodCall(enumDef *runtime.EnumDef, name string, call *ast.CallExpression, env *runtime.Environment) (runtime.Value, error) {
+	args, err := e.evalCallArguments(call, env)
+	if err != nil {
+		return nil, err
+	}
+	for _, v := range enumDef.Variants {
+		if strings.EqualFold(v.Name, name) {
+			if v.FieldCount != len(args) {
+				return nil, fmt.Errorf("enum variant %s.%s expects %d argument(s), got %d", enumDef.Name, v.Name, v.FieldCount, len(args))
+			}
+			return runtime.EnumVariant{Enum: enumDef, Variant: v.Name, Fields: args}, nil
+		}
+	}
+	if value, handled, err := runtime.EnumStaticMethod(enumDef, name, args); handled {
+		return value, err
+	}
+	return nil, fmt.Errorf("enum %s has no variant %s", enumDef.Name, name)
+}
+
+//go:noinline
+func (e *Evaluator) evalValueMethodCall(receiver runtime.Value, name string, call *ast.CallExpression, env *runtime.Environment) (runtime.Value, error) {
 	args, bound, err := e.evalCatalogNamedArguments(receiver, name, call, env)
 	if !bound {
 		args, err = e.evalCallArguments(call, env)
@@ -5142,13 +5379,14 @@ func (e *Evaluator) evalIndexExpression(expr *ast.IndexExpression, env *runtime.
 func (e *Evaluator) evalSliceExpression(left runtime.Value, rng *ast.RangeExpression, env *runtime.Environment) (runtime.Value, error) {
 	switch value := left.(type) {
 	case *runtime.List:
-		indices, err := e.sliceIndices(rng, len(value.Elements), env)
+		items := value.Items()
+		indices, err := e.sliceIndices(rng, len(items), env)
 		if err != nil {
 			return nil, err
 		}
 		elements := make([]runtime.Value, len(indices))
 		for i, idx := range indices {
-			elements[i] = value.Elements[idx]
+			elements[i] = items[idx]
 		}
 		return &runtime.List{Elements: elements}, nil
 	case runtime.String:
@@ -5367,17 +5605,20 @@ func (e *Evaluator) assignIndex(expr *ast.IndexExpression, evalValue func() (run
 			return err
 		}
 		if i < 0 {
-			i = len(value.Elements) + i
+			i = value.Len() + i
 		}
-		if i < 0 || i >= len(value.Elements) {
+		if i < 0 || i >= value.Len() {
 			return runtime.ClassifiedError{Class: "ValueError", Message: "list index out of range"}
 		}
 		if len(runtime.CollectionElementTypes(value)) > 0 && !collectionWriteMatches(value, 0, newValue) {
 			return thrownError{value: runtime.Error{Class: "TypeError", Message: fmt.Sprintf("cannot assign %s to list<%s>", runtime.ElementValueName(newValue, runtime.CollectionElementTypes(value)[0]), runtime.ElementTagFor(newValue, runtime.CollectionElementTypes(value)[0]))}}
 		}
 		locked := e.lockProgramWrite()
-		value.Elements[i] = newValue
+		stored := value.SetAt(i, newValue)
 		runtime.UnlockProgramWrite(locked)
+		if !stored {
+			return runtime.ClassifiedError{Class: "ValueError", Message: "list index out of range"}
+		}
 		return nil
 	case runtime.Dict:
 		if value.Frozen {
@@ -5504,7 +5745,11 @@ func (e *Evaluator) evalAssertCall(call *ast.CallExpression, env *runtime.Enviro
 	if err != nil {
 		return nil, err
 	}
-	if isTruthy(condValue) {
+	condBool, ok := condValue.(runtime.Bool)
+	if !ok {
+		return nil, runtime.ClassifiedError{Class: "TypeError", Message: "assert condition must be bool, got " + condValue.TypeName()}
+	}
+	if condBool.Value {
 		return runtime.Null{}, nil
 	}
 	message := "assertion failed: " + call.Arguments[0].Value.String()
@@ -5515,7 +5760,7 @@ func (e *Evaluator) evalAssertCall(call *ast.CallExpression, env *runtime.Enviro
 		}
 		msgStr, ok := msgValue.(runtime.String)
 		if !ok {
-			return nil, fmt.Errorf("assert message must be string")
+			return nil, fmt.Errorf("AssertionError message must be string")
 		}
 		message = msgStr.Value
 	}
@@ -5569,6 +5814,9 @@ func (e *Evaluator) evalRangeLike(call *ast.CallExpression, env *runtime.Environ
 	}
 	if step.Sign() == 0 {
 		return nil, fmt.Errorf("%s step cannot be zero", name)
+	}
+	if err := native.CheckRangeList(name, startBig, endBig, step, exclusive); err != nil {
+		return nil, err
 	}
 	rng := runtime.Range{Start: new(big.Int).Set(startBig), End: new(big.Int).Set(endBig), Exclusive: exclusive, Step: new(big.Int).Set(step)}
 	return rangeToList(rng), nil
@@ -5821,7 +6069,7 @@ func (e *Evaluator) evalCallArguments(call *ast.CallExpression, env *runtime.Env
 			if !ok {
 				return nil, fmt.Errorf("spread argument must be a list")
 			}
-			args = append(args, list.Elements...)
+			args = append(args, list.Items()...)
 			continue
 		}
 		args = append(args, value)
@@ -5865,7 +6113,7 @@ func (e *Evaluator) evalDetailedCallArguments(call *ast.CallExpression, env *run
 		if arg.Spread {
 			switch value := value.(type) {
 			case *runtime.List:
-				for _, elem := range value.Elements {
+				for _, elem := range value.Items() {
 					args = append(args, evaluatedCallArg{name: "", value: elem})
 				}
 			case runtime.Dict:
@@ -5911,6 +6159,15 @@ func dictSpreadCallArguments(dict runtime.Dict) ([]evaluatedCallArg, error) {
 }
 
 func (e *Evaluator) applyOverloadedFunction(label string, overloads []runtime.Function, call *ast.CallExpression, env *runtime.Environment, this *runtime.Instance, expected *ast.TypeRef) (runtime.Value, error) {
+	chosen, args, err := e.selectOverloadCall(label, overloads, call, env, this, expected)
+	if err != nil {
+		return nil, err
+	}
+	return e.applyFunctionWithThis(chosen, args, this)
+}
+
+//go:noinline
+func (e *Evaluator) selectOverloadCall(label string, overloads []runtime.Function, call *ast.CallExpression, env *runtime.Environment, this *runtime.Instance, expected *ast.TypeRef) (runtime.Function, []runtime.Value, error) {
 	// Build per-argument expected-type hints from overloads that match the outer
 	// expected return type. If all candidate overloads agree on a parameter type
 	// for a given position, propagate it when evaluating that argument so that
@@ -5918,7 +6175,7 @@ func (e *Evaluator) applyOverloadedFunction(label string, overloads []runtime.Fu
 	hints := overloadParamTypeHints(overloads, call.Arguments, expected, this)
 	provided, err := e.evalDetailedCallArgumentsWithHints(call, env, hints)
 	if err != nil {
-		return nil, err
+		return runtime.Function{}, nil, err
 	}
 	literalMask := e.callLiteralMask(call)
 	// Re-stamp: argument evaluation can move currentLine off this call site, and selection errors are attributed to it.
@@ -5979,14 +6236,14 @@ func (e *Evaluator) applyOverloadedFunction(label string, overloads []runtime.Fu
 		if len(overloads) == 1 {
 			if args, _, ok := bindEvaluatedFunctionCallArgumentsDetail(overloads[0], provided); ok {
 				if err := functionArgumentsMatchError(overloads[0], args, this); err != nil {
-					return nil, err
+					return runtime.Function{}, nil, err
 				}
 			}
 		}
 		if nativeOnlyOverloads(overloads) && hasNamedCallArg(provided) {
-			return nil, errors.New(runtime.NamedArgsUnsupported)
+			return runtime.Function{}, nil, errors.New(runtime.NamedArgsUnsupported)
 		}
-		return nil, fmt.Errorf("no matching overload for %s", label)
+		return runtime.Function{}, nil, fmt.Errorf("no matching overload for %s", label)
 	}
 	if len(matches) > 1 {
 		minDropped := matchedDropped[0]
@@ -6010,20 +6267,20 @@ func (e *Evaluator) applyOverloadedFunction(label string, overloads []runtime.Fu
 		matches, matchedArgs = matches[pick:pick+1], matchedArgs[pick:pick+1]
 	}
 	if len(matches) > 1 {
-		return nil, fmt.Errorf("ambiguous overload for %s", label)
+		return runtime.Function{}, nil, fmt.Errorf("ambiguous overload for %s", label)
 	}
 	if this != nil && this.Class != nil {
 		owner := matches[0].OwnerClass
 		if owner == nil || owner == this.Class {
 			if strings.EqualFold(label, this.Class.Name) {
 				if err := e.applyAutoParentConstructor(this, matches[0]); err != nil {
-					return nil, err
+					return runtime.Function{}, nil, err
 				}
 			}
 		} else if strings.EqualFold(label, owner.Name) && strings.EqualFold(matches[0].Name, owner.Name) {
 			// parent(...) into an ancestor constructor still runs that constructor's automatic parent.
 			if err := e.applyAncestorAutoParent(this, owner, matches[0]); err != nil {
-				return nil, err
+				return runtime.Function{}, nil, err
 			}
 		}
 	}
@@ -6053,7 +6310,7 @@ func (e *Evaluator) applyOverloadedFunction(label string, overloads []runtime.Fu
 	if call.Token.Line > 0 {
 		e.currentLine = call.Token.Line
 	}
-	return e.applyFunctionWithThis(chosen, matchedArgs[0], this)
+	return chosen, matchedArgs[0], nil
 }
 
 // overloadParamTypeHints returns a per-position expected TypeRef when every
@@ -6109,7 +6366,7 @@ func (e *Evaluator) evalDetailedCallArgumentsWithHints(call *ast.CallExpression,
 		if arg.Spread {
 			switch value := value.(type) {
 			case *runtime.List:
-				for _, elem := range value.Elements {
+				for _, elem := range value.Items() {
 					args = append(args, evaluatedCallArg{name: "", value: elem})
 				}
 			case runtime.Dict:
@@ -6595,7 +6852,7 @@ func (e *Evaluator) evalCallArgumentsWithHints(call *ast.CallExpression, env *ru
 			if !ok {
 				return nil, fmt.Errorf("spread argument must be a list")
 			}
-			args = append(args, list.Elements...)
+			args = append(args, list.Items()...)
 			continue
 		}
 		args = append(args, value)
@@ -6640,16 +6897,20 @@ func (e *Evaluator) inferGenericBindingsFromTypeRef(spec *ast.TypeRef, value run
 	switch strings.ToLower(spec.Name) {
 	case "list":
 		list, ok := value.(*runtime.List)
-		if !ok || len(list.Elements) == 0 || len(spec.Arguments) == 0 {
+		if !ok || len(spec.Arguments) == 0 {
 			return
 		}
-		e.inferGenericBindingsFromTypeRef(spec.Arguments[0], list.Elements[0], typeParamSet, callEnv, this)
+		first, ok := list.At(0)
+		if !ok {
+			return
+		}
+		e.inferGenericBindingsFromTypeRef(spec.Arguments[0], first, typeParamSet, callEnv, this)
 	case "set":
 		set, ok := value.(runtime.Set)
-		if !ok || len(set.Elements) == 0 || len(spec.Arguments) == 0 {
+		if !ok || set.Len() == 0 || len(spec.Arguments) == 0 {
 			return
 		}
-		for _, entry := range set.Elements {
+		for _, entry := range set.All() {
 			e.inferGenericBindingsFromTypeRef(spec.Arguments[0], entry.Value, typeParamSet, callEnv, this)
 			break
 		}
@@ -6773,6 +7034,7 @@ func (e *Evaluator) startDecoratedAsync(fn runtime.Function, args []runtime.Valu
 	task := runtime.NewTask()
 	child := e.childInScope()
 	child.pendingEnumThis = e.enumThisForChild
+	child.callDepth = e.callDepth
 	endThread := child.startDebugThread("async worker")
 	runtime.AsyncEnter()
 	go func() {
@@ -6834,23 +7096,11 @@ func (e *Evaluator) applyFunctionWithThisSync(fn runtime.Function, args []runtim
 	e.currentModule = fn.DefinitionModule
 	defer func() { e.currentModule = previousModule }()
 	if fn.OriginalEnv != nil {
-		signature := fn
-		signature.Parameters, signature.Env = fn.OriginalParameters, fn.OriginalEnv
-		signature.OriginalEnv, signature.OriginalParameters, signature.OriginalReturnType = nil, nil, nil
-		signature.Native, signature.NativeTyped, signature.NativeNamed, signature.NativeFrom = nil, nil, nil, nil
-		signature.ScopedInvoke, signature.BridgeInvoke, signature.Bound = nil, nil, nil
-		signature.Async, signature.IsGenerator, signature.ParameterOnly = false, false, true
-		signature.WrapperLabel = ""
-		signature.ReturnType = nil
-		signature.ReceiverBound = false
-		enumThis := e.pendingEnumThis
-		e.pendingEnumThis = nil
-		prepared, err := e.applyFunctionWithThisSync(signature, args, this)
-		e.pendingEnumThis = enumThis
+		prepared, err := e.prepareWrapperArguments(&fn, args, this)
 		if err != nil {
 			return nil, err
 		}
-		args = prepared.(*runtime.List).Elements
+		args = prepared
 	}
 	if fn.ReceiverBound {
 		if wrapper, ok := fn.Env.Get("this"); ok && this != nil {
@@ -6885,7 +7135,7 @@ func (e *Evaluator) applyFunctionWithThisSync(fn runtime.Function, args []runtim
 		maxDepth = DefaultMaxCallDepth
 	}
 	if e.callDepth >= maxDepth {
-		return nil, thrownError{value: e.withTrace(runtime.Error{Class: "FatalError", Message: fmt.Sprintf("maximum call depth exceeded (%d)", maxDepth), Fatal: true})}
+		return nil, e.callDepthExceeded(maxDepth)
 	}
 	e.callDepth++
 	defer func() {
@@ -6897,6 +7147,35 @@ func (e *Evaluator) applyFunctionWithThisSync(fn runtime.Function, args []runtim
 			e.classStack = e.classStack[:len(e.classStack)-1]
 		}()
 	}
+	callEnv, err := e.prepareCallEnvironment(&fn, args, this)
+	if err != nil {
+		return nil, err
+	}
+	e.pushFunction(&fn, callEnv)
+	defer e.popFunction()
+	prepared, err := e.bindFunctionParameters(&fn, args, this, callEnv)
+	if err != nil {
+		return nil, err
+	}
+	if prepared != nil {
+		return prepared, nil
+	}
+	e.pushDeferFrame()
+	sig, err := e.evalBlock(fn.Body, callEnv)
+	if err != nil {
+		return nil, err
+	}
+	return e.completeFunctionSignal(&fn, this, callEnv, sig)
+}
+
+//go:noinline
+func (e *Evaluator) callDepthExceeded(maxDepth int) error {
+	return thrownError{value: e.withTrace(runtime.Error{Class: "FatalError", Message: fmt.Sprintf("maximum call depth exceeded (%d)", maxDepth), Fatal: true})}
+}
+
+//go:noinline
+func (e *Evaluator) prepareCallEnvironment(fnp *runtime.Function, args []runtime.Value, this *runtime.Instance) (*runtime.Environment, error) {
+	fn := *fnp
 	isVariadic := len(fn.Parameters) > 0 && fn.Parameters[len(fn.Parameters)-1].Variadic
 	if !isVariadic && len(args) > len(fn.Parameters) {
 		return nil, fmt.Errorf("%s expects at most %d arguments, got %d", functionDisplayName(fn), len(fn.Parameters), len(args))
@@ -6911,9 +7190,7 @@ func (e *Evaluator) applyFunctionWithThisSync(fn runtime.Function, args []runtim
 		}
 	}
 	// A decorator wrapper's own parameters bind here, after the public signature was checked above.
-	own := fn
-	own.OriginalEnv = nil
-	if err := functionArgumentsMatchError(own, args, this); err != nil {
+	if err := ownArgumentsMatchError(fnp, args, this); err != nil {
 		return nil, err
 	}
 	callEnv := runtime.NewLocalEnclosedEnvironment(fn.Env)
@@ -6964,8 +7241,70 @@ func (e *Evaluator) applyFunctionWithThisSync(fn runtime.Function, args []runtim
 	if err := e.checkTypeParamConstraints(fn, callEnv); err != nil {
 		return nil, err
 	}
-	e.pushFunction(&fn, callEnv)
-	defer e.popFunction()
+	return callEnv, nil
+}
+
+//go:noinline
+func (e *Evaluator) completeFunctionSignal(fnp *runtime.Function, this *runtime.Instance, callEnv *runtime.Environment, sig signal) (runtime.Value, error) {
+	fn := *fnp
+	var err error
+	sig, err = e.runAndPopDefers(sig)
+	if err != nil {
+		return nil, err
+	}
+	if sig.exited {
+		return nil, exitError{code: sig.exitCode}
+	}
+	if sig.kind == "break" || sig.kind == "continue" {
+		return nil, fmt.Errorf("%s cannot leave a function body", sig.kind)
+	}
+	if sig.kind == "generatorClosed" {
+		return runtime.Null{}, nil
+	}
+	if sig.kind == "debugCancelled" {
+		return nil, ErrDebugEvaluationCancelled
+	}
+	if sig.kind == "throw" && sig.thrown != nil {
+		return nil, thrownError{value: *sig.thrown}
+	}
+	result := runtime.Value(runtime.Null{})
+	if sig.kind == "return" {
+		result = sig.value
+	}
+	return e.finishFunctionResult(fn, this, callEnv, result)
+}
+
+//go:noinline
+func (e *Evaluator) prepareWrapperArguments(fn *runtime.Function, args []runtime.Value, this *runtime.Instance) ([]runtime.Value, error) {
+	signature := *fn
+	signature.Parameters, signature.Env = fn.OriginalParameters, fn.OriginalEnv
+	signature.OriginalEnv, signature.OriginalParameters, signature.OriginalReturnType = nil, nil, nil
+	signature.Native, signature.NativeTyped, signature.NativeNamed, signature.NativeFrom = nil, nil, nil, nil
+	signature.ScopedInvoke, signature.BridgeInvoke, signature.Bound = nil, nil, nil
+	signature.Async, signature.IsGenerator, signature.ParameterOnly = false, false, true
+	signature.WrapperLabel = ""
+	signature.ReturnType = nil
+	signature.ReceiverBound = false
+	enumThis := e.pendingEnumThis
+	e.pendingEnumThis = nil
+	prepared, err := e.applyFunctionWithThisSync(signature, args, this)
+	e.pendingEnumThis = enumThis
+	if err != nil {
+		return nil, err
+	}
+	return prepared.(*runtime.List).Elements, nil
+}
+
+//go:noinline
+func ownArgumentsMatchError(fn *runtime.Function, args []runtime.Value, this *runtime.Instance) error {
+	own := *fn
+	own.OriginalEnv = nil
+	return functionArgumentsMatchError(own, args, this)
+}
+
+//go:noinline
+func (e *Evaluator) bindFunctionParameters(fnp *runtime.Function, args []runtime.Value, this *runtime.Instance, callEnv *runtime.Environment) (*runtime.List, error) {
+	fn := *fnp
 	var collectionArguments []runtime.CollectionBoundary
 	var checkBindings map[string]string
 	bindingsResolved := false
@@ -7043,34 +7382,11 @@ func (e *Evaluator) applyFunctionWithThisSync(fn runtime.Function, args []runtim
 		}
 		return prepared, nil
 	}
-	e.pushDeferFrame()
-	sig, err := e.evalBlock(fn.Body, callEnv)
-	if err != nil {
-		return nil, err
-	}
-	sig, err = e.runAndPopDefers(sig)
-	if err != nil {
-		return nil, err
-	}
-	if sig.exited {
-		return nil, exitError{code: sig.exitCode}
-	}
-	if sig.kind == "break" || sig.kind == "continue" {
-		return nil, fmt.Errorf("%s cannot leave a function body", sig.kind)
-	}
-	if sig.kind == "generatorClosed" {
-		return runtime.Null{}, nil
-	}
-	if sig.kind == "debugCancelled" {
-		return nil, ErrDebugEvaluationCancelled
-	}
-	if sig.kind == "throw" && sig.thrown != nil {
-		return nil, thrownError{value: *sig.thrown}
-	}
-	result := runtime.Value(runtime.Null{})
-	if sig.kind == "return" {
-		result = sig.value
-	}
+	return nil, nil
+}
+
+//go:noinline
+func (e *Evaluator) finishFunctionResult(fn runtime.Function, this *runtime.Instance, callEnv *runtime.Environment, result runtime.Value) (runtime.Value, error) {
 	if returnTypeChecked(fn) {
 		result = widenIntFor(fn.ReturnType, result)
 		if mayNameTypeParameter(fn.ReturnType) {
@@ -7099,6 +7415,7 @@ func (e *Evaluator) lazyGenerator(fn runtime.Function, args []runtime.Value, thi
 	enumThis := e.childEnumThis()
 	// The generator body starts after this call returns, when its bound-wrapper frames are already popped.
 	wrapperCalls := slices.Clone(e.boundWrapperCalls)
+	depth := e.callDepth
 	pipe := runtime.NewGeneratorPipe()
 	return pipe.Generator(func() {
 		// Construct the child evaluator on the parent goroutine to keep
@@ -7107,6 +7424,7 @@ func (e *Evaluator) lazyGenerator(fn runtime.Function, args []runtime.Value, thi
 		child := e.childInScope()
 		child.pendingEnumThis = enumThis
 		child.boundWrapperCalls = wrapperCalls
+		child.callDepth = depth
 		check := newYieldCheck(fn, this)
 		runner := fn
 		runner.IsGenerator = false
@@ -7138,6 +7456,7 @@ func (e *Evaluator) startAsyncFunction(fn runtime.Function, args []runtime.Value
 	// package-level native callbacks (InstanceInvoker, ClassDeserializer).
 	child := e.childInScope()
 	child.pendingEnumThis = e.childEnumThis()
+	child.callDepth = e.callDepth
 	endThread := child.startDebugThread("async worker")
 	runtime.AsyncEnter()
 	go func() {
@@ -7685,7 +8004,7 @@ func (e *Evaluator) evalInfix(operator string, left runtime.Value, right runtime
 func (e *Evaluator) evalContains(needle, container runtime.Value) (runtime.Value, error) {
 	switch c := container.(type) {
 	case *runtime.List:
-		for _, el := range c.Elements {
+		for _, el := range c.Items() {
 			eq, err := e.valuesEqual(needle, el)
 			if err != nil {
 				return nil, err
@@ -7699,7 +8018,7 @@ func (e *Evaluator) evalContains(needle, container runtime.Value) (runtime.Value
 		_, ok := native.LookupDictEntry(c, needle)
 		return runtime.Bool{Value: ok}, nil
 	case runtime.Set:
-		_, ok := c.Elements[native.DictKey(needle)]
+		_, ok := c.Lookup(native.DictKey(needle))
 		return runtime.Bool{Value: ok}, nil
 	case runtime.String:
 		s, ok := needle.(runtime.String)
@@ -7929,11 +8248,15 @@ func (e *Evaluator) valuesEqualIn(left runtime.Value, right runtime.Value, guard
 	switch leftValue := left.(type) {
 	case *runtime.List:
 		rightValue, ok := right.(*runtime.List)
-		if !ok || len(leftValue.Elements) != len(rightValue.Elements) {
+		if !ok {
 			return false, nil
 		}
-		for i, element := range leftValue.Elements {
-			equal, err := e.valuesEqualIn(element, rightValue.Elements[i], guard, depth+1)
+		leftItems, rightItems := leftValue.Items(), rightValue.Items()
+		if len(leftItems) != len(rightItems) {
+			return false, nil
+		}
+		for i, element := range leftItems {
+			equal, err := e.valuesEqualIn(element, rightItems[i], guard, depth+1)
 			if err != nil || !equal {
 				return equal, err
 			}
@@ -7971,11 +8294,11 @@ func (e *Evaluator) valuesEqualIn(left runtime.Value, right runtime.Value, guard
 		return equal, iterErr
 	case runtime.Set:
 		rightValue, ok := right.(runtime.Set)
-		if !ok || len(leftValue.Elements) != len(rightValue.Elements) {
+		if !ok || leftValue.Len() != rightValue.Len() {
 			return false, nil
 		}
-		for key, entry := range leftValue.Elements {
-			other, ok := rightValue.Elements[key]
+		for key, entry := range leftValue.All() {
+			other, ok := rightValue.Lookup(key)
 			if !ok {
 				return false, nil
 			}
@@ -7996,11 +8319,15 @@ func primitiveEqual(left runtime.Value, right runtime.Value) bool {
 	switch leftValue := left.(type) {
 	case *runtime.List:
 		rightValue, ok := right.(*runtime.List)
-		if !ok || len(leftValue.Elements) != len(rightValue.Elements) {
+		if !ok {
 			return false
 		}
-		for i, element := range leftValue.Elements {
-			if !primitiveEqual(element, rightValue.Elements[i]) {
+		leftItems, rightItems := leftValue.Items(), rightValue.Items()
+		if len(leftItems) != len(rightItems) {
+			return false
+		}
+		for i, element := range leftItems {
+			if !primitiveEqual(element, rightItems[i]) {
 				return false
 			}
 		}
@@ -8022,11 +8349,11 @@ func primitiveEqual(left runtime.Value, right runtime.Value) bool {
 		return equal
 	case runtime.Set:
 		rightValue, ok := right.(runtime.Set)
-		if !ok || len(leftValue.Elements) != len(rightValue.Elements) {
+		if !ok || leftValue.Len() != rightValue.Len() {
 			return false
 		}
-		for key, entry := range leftValue.Elements {
-			other, ok := rightValue.Elements[key]
+		for key, entry := range leftValue.All() {
+			other, ok := rightValue.Lookup(key)
 			if !ok || !primitiveEqual(entry.Value, other.Value) {
 				return false
 			}
@@ -8244,6 +8571,9 @@ func evalSmallIntInfix(operator string, l int64, r int64) (runtime.Value, bool, 
 		if r < 0 {
 			return nil, true, fmt.Errorf("exponent must be a non-negative int64")
 		}
+		if err := native.CheckPowBits(big.NewInt(l), big.NewInt(r)); err != nil {
+			return nil, true, err
+		}
 		result := new(big.Int).Exp(big.NewInt(l), big.NewInt(r), nil)
 		if result.IsInt64() {
 			return runtime.SmallInt{Value: result.Int64()}, true, nil
@@ -8279,6 +8609,9 @@ func evalIntInfix(operator string, left runtime.Int, right runtime.Int) (runtime
 		if !right.Value.IsInt64() || right.Value.Sign() < 0 {
 			return nil, fmt.Errorf("exponent must be a non-negative int64")
 		}
+		if err := native.CheckPowBits(left.Value, right.Value); err != nil {
+			return nil, err
+		}
 		return runtime.Int{Value: new(big.Int).Exp(left.Value, big.NewInt(right.Value.Int64()), nil)}, nil
 	case "&":
 		return runtime.Int{Value: new(big.Int).And(left.Value, right.Value)}, nil
@@ -8289,6 +8622,9 @@ func evalIntInfix(operator string, left runtime.Int, right runtime.Int) (runtime
 	case "<<":
 		if !right.Value.IsUint64() {
 			return nil, runtime.ClassifiedError{Class: "ValueError", Message: fmt.Sprintf("shift amount must be a non-negative int, got %s", right.Value.String())}
+		}
+		if err := native.CheckShiftBits(left.Value, right.Value); err != nil {
+			return nil, err
 		}
 		return runtime.Int{Value: new(big.Int).Lsh(left.Value, uint(right.Value.Uint64()))}, nil
 	case ">>":
@@ -8408,11 +8744,6 @@ func evalComparison(operator string, left runtime.Value, right runtime.Value) (r
 	}
 }
 
-func isTruthy(v runtime.Value) bool {
-	b, ok := v.(runtime.Bool)
-	return ok && b.Value
-}
-
 func (e *Evaluator) callValue(fn runtime.Value, args []runtime.Value) (runtime.Value, error) {
 	if e.hofCallLine != 0 {
 		// Stamp the callback frame with the HOF call site; reset for the body so an inner callback does not inherit it, restore for the next element.
@@ -8500,23 +8831,15 @@ func isComparison(operator string) bool {
 	return operator == "<" || operator == "<=" || operator == ">" || operator == ">="
 }
 
-func cloneSetEntries(elements map[string]runtime.SetEntry) map[string]runtime.SetEntry {
-	out := make(map[string]runtime.SetEntry, len(elements))
-	for key, entry := range elements {
-		out[key] = entry
-	}
-	return out
-}
-
 func orderedSetValues(value runtime.Set) []runtime.Value {
-	keys := make([]string, 0, len(value.Elements))
-	for key := range value.Elements {
+	keys := make([]string, 0, value.Len())
+	for key := range value.All() {
 		keys = append(keys, key)
 	}
 	sort.Strings(keys)
 	values := make([]runtime.Value, 0, len(keys))
 	for _, key := range keys {
-		values = append(values, value.Elements[key].Value)
+		values = append(values, value.Entry(key).Value)
 	}
 	return values
 }
@@ -8537,12 +8860,13 @@ func indexInt(value runtime.Value) (int, error) {
 
 func listElement(value *runtime.List, i int) (runtime.Value, error) {
 	if i < 0 {
-		i = len(value.Elements) + i
+		i = value.Len() + i
 	}
-	if i < 0 || i >= len(value.Elements) {
+	element, ok := value.At(i)
+	if !ok {
 		return nil, runtime.ClassifiedError{Class: "ValueError", Message: "list index out of range"}
 	}
-	return value.Elements[i], nil
+	return element, nil
 }
 
 func stringElement(value runtime.String, i int) (runtime.Value, error) {
@@ -8753,7 +9077,7 @@ func (e *Evaluator) instanceofCanonical(value runtime.Value, target string) bool
 		if base != "list" || len(args) != 1 {
 			return false
 		}
-		for _, elem := range v.Elements {
+		for _, elem := range v.Items() {
 			if !element(elem, args[0]) {
 				return false
 			}
@@ -8763,7 +9087,7 @@ func (e *Evaluator) instanceofCanonical(value runtime.Value, target string) bool
 		if base != "set" || len(args) != 1 {
 			return false
 		}
-		for _, entry := range v.Elements {
+		for _, entry := range v.All() {
 			if !element(entry.Value, args[0]) {
 				return false
 			}

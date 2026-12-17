@@ -42,7 +42,8 @@ let buf = streams.memory();
 let capture = log.toStream(buf);
 log.info(capture, "captured", {"k": "v"});
 log.close(capture);
-io.println(buf.toString());     # the JSON line(s) just written
+io.println(buf.toString());
+# e.g. {"fields":{"k":"v"},"level":"info","message":"captured","time":"2026-01-02T03:04:05Z"}
 ```
 
 ```gb
@@ -128,7 +129,9 @@ method has this shape:
 
 <!-- doctest:skip (callback signature illustration, not a full program) -->
 ```gb
-func handle(string level, string message, dict<string, any> fields): void;
+func handle(string level, string message, dict<string, any> fields): void {
+    /* ... */
+}
 ```
 
 Use it when a class should be accepted by logging-aware code or when you want

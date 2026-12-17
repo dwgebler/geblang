@@ -231,6 +231,9 @@ Config dictionary keys:
 | `requireTLS` | `bool` | Fail rather than send unencrypted to a non-loopback host. Defaults to `true`. |
 | `hello` | `string` | Custom HELO/EHLO hostname. |
 | `insecureSkipVerify` | `bool` | Skip certificate verification. Defaults to `false`. |
+| `timeoutMs` | `int` | Bounds connecting and the whole session. Defaults to `30000`; `0` for no limit. A timeout raises `TimeoutError`. |
+
+A server reply longer than 1 MiB (1048576 bytes) raises `IOError`.
 
 ### Encryption
 

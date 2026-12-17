@@ -1,0 +1,147 @@
+/**
+ * @title Queue nack against live brokers (1.53.2)
+ * @summary RabbitMQ (AMQP and STOMP) requeues on nack and drops on nack(requeue false);
+ * delivery history marks the redelivery. Kafka refuses a requeue and
+ * commits past a rejected message. Run by make test-jobs-backends.
+ */
+import test;
+import messaging;
+import secrets;
+import sys;
+import bytes;
+
+func text(any body): string {
+    return body instanceof bytes ? bytes.toString(body as bytes) : body as string;
+}
+
+class NackBrokerLiveTest extends test.Test {
+    @test
+    func rabbitNackRequeuesThenRejectDrops(): void {
+        string url = sys.getenv("GEBLANG_JOBS_AMQP_URL") ?? "";
+        if (url == "") {
+            this.skip("run make test-jobs-backends");
+            return;
+        }
+        let q = messaging.connect({
+            "driver": "rabbitmq",
+            "url": url,
+            "queue": "nack-" + secrets.randomHex(8),
+            "durable": false,
+        });
+        q.publish("poison");
+
+        let first = q.receive(5000) as dict<string, any>;
+        q.nack(first);
+        let again = q.receive(5000) as dict<string, any>;
+        q.nack(again, false);
+        let gone = q.receive(500);
+        q.close();
+
+        this.assertEquals("poison", text(first["body"]));
+        this.assertEquals(false, first["redelivered"]);
+        this.assertEquals(1, first["deliveryCount"]);
+        this.assertEquals("poison", text(again["body"]));
+        this.assertEquals(true, again["redelivered"]);
+        this.assertEquals(first["id"], again["id"]);
+        this.assertEquals(32, (first["id"] as string).length());
+        this.assertEquals(null, gone);
+    }
+
+    @test
+    func rabbitHandlerSettledMessageKeepsTheChannelOpen(): void {
+        string url = sys.getenv("GEBLANG_JOBS_AMQP_URL") ?? "";
+        if (url == "") {
+            this.skip("run make test-jobs-backends");
+            return;
+        }
+        let q = messaging.connect({
+            "driver": "rabbitmq",
+            "url": url,
+            "queue": "settle-" + secrets.randomHex(8),
+            "durable": false,
+        });
+        q.publish("first");
+        q.publish("second");
+        list<string> seen = [];
+
+        q.consumeUntil(func(any msg): void {
+            seen.push(text((msg as dict<string, any>)["body"]));
+            if (seen.length() == 1) {
+                q.nack(msg, false);
+            }
+        }, func(): bool { return seen.length() == 2; });
+
+        this.assertEquals(["first", "second"], seen);
+    }
+
+    @test
+    func stompNackRequeuesThenRejectDrops(): void {
+        string port = sys.getenv("GEBLANG_JOBS_STOMP_PORT") ?? "";
+        if (port == "") {
+            this.skip("run make test-jobs-backends");
+            return;
+        }
+        let q = messaging.connect({
+            "driver": "stomp",
+            "host": "127.0.0.1",
+            "port": port.toInt(),
+            "destination": "/queue/nack-" + secrets.randomHex(8),
+            "login": "geblang",
+            "passcode": "queue_test",
+        });
+        q.publish("poison");
+
+        let first = q.receive(5000) as dict<string, any>;
+        q.nack(first);
+        let again = q.receive(5000) as dict<string, any>;
+        q.nack(again, false);
+        let gone = q.receive(500);
+        q.close();
+
+        this.assertEquals("poison", text(first["body"]));
+        this.assertEquals(false, first["redelivered"]);
+        this.assertEquals("poison", text(again["body"]));
+        this.assertEquals(true, again["redelivered"]);
+        this.assertEquals(first["id"], again["id"]);
+        this.assertEquals(null, gone);
+    }
+
+    @test
+    func kafkaRefusesRequeueAndCommitsOnReject(): void {
+        string broker = sys.getenv("GEBLANG_JOBS_KAFKA") ?? "";
+        if (broker == "") {
+            this.skip("run make test-jobs-backends");
+            return;
+        }
+        string id = secrets.randomHex(8);
+        dict<string, any> opts = {
+            "driver": "kafka",
+            "brokers": [broker],
+            "topic": "nack-" + id,
+            "groupId": "nack-" + id,
+            "autoCreateTopic": true,
+        };
+        let producer = messaging.connect(opts);
+        producer.publish("poison");
+        producer.close();
+        let consumer = messaging.connect(opts);
+        let msg = consumer.receive(20000) as dict<string, any>;
+
+        string refused = "";
+        try {
+            consumer.nack(msg);
+        } catch (messaging.NotSupportedError e) {
+            refused = e.message;
+        }
+        consumer.nack(msg, false);
+        consumer.close();
+        let after = messaging.connect(opts);
+        let next = after.receive(3000);
+        after.close();
+
+        this.assertEquals("poison", text(msg["body"]));
+        this.assertEquals(null, msg["deliveryCount"]);
+        this.assertTrue(refused.contains("cannot requeue"));
+        this.assertEquals(null, next);
+    }
+}

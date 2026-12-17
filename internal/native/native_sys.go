@@ -23,6 +23,16 @@ func registerSys(r *Registry) {
 		}
 		return runtime.NewInt64(int64(sysPid())), nil
 	})
+	r.Register("sys", "executable", func(args []runtime.Value) (runtime.Value, error) {
+		if len(args) != 0 {
+			return nil, fmt.Errorf("sys.executable expects no arguments")
+		}
+		path, err := sysExecutable()
+		if err != nil {
+			return nil, fmt.Errorf("sys.executable: %v", err)
+		}
+		return runtime.String{Value: path}, nil
+	})
 	r.Register("sys", "goroutineId", func(args []runtime.Value) (runtime.Value, error) {
 		if len(args) != 0 {
 			return nil, fmt.Errorf("sys.goroutineId expects no arguments")

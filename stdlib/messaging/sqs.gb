@@ -15,11 +15,12 @@ import json;
  * V4. No long-lived connection: each call is an independent HTTPS
  * request to the queue URL.
  */
-export class SqsQueue implements contract.MessageQueue, contract.ManagedMessageQueue {
+export class SqsQueue implements contract.MessageQueue, contract.ManagedMessageQueue, managed.SettlementTracking {
     string queueUrl;
     string region;
     string accessKey;
     string secretKey;
+    any _settled;
     string sessionToken = "";
 
     func publish(any payload): void {
@@ -38,7 +39,7 @@ export class SqsQueue implements contract.MessageQueue, contract.ManagedMessageQ
         int waitSec = (timeoutMs + 999) // 1000;
         if (waitSec < 0) { waitSec = 0; }
         if (waitSec > 20) { waitSec = 20; }
-        string params = "Action=ReceiveMessage&Version=2012-11-05&MaxNumberOfMessages=1&WaitTimeSeconds=" + (waitSec as string);
+        string params = "Action=ReceiveMessage&Version=2012-11-05&AttributeName.1=ApproximateReceiveCount&MaxNumberOfMessages=1&WaitTimeSeconds=" + (waitSec as string);
         let resp = this.request("POST", params, timeoutMs + 1500);
         let status = resp["status"] as int;
         if (status >= 400) {
@@ -51,10 +52,13 @@ export class SqsQueue implements contract.MessageQueue, contract.ManagedMessageQ
         }
         let handle = extractTag(xml, "ReceiptHandle");
         let messageId = extractTag(xml, "MessageId");
+        let count = receiveCount(xml);
         return {
-            "body":      bodyText,
-            "id":        messageId,
-            "handle":    handle
+            "body":          bodyText,
+            "id":            messageId,
+            "handle":        handle,
+            "redelivered":   count == null ? null : (count as int) > 1,
+            "deliveryCount": count
         };
     }
 
@@ -62,21 +66,43 @@ export class SqsQueue implements contract.MessageQueue, contract.ManagedMessageQ
         /* SQS acks via DeleteMessage on the ReceiptHandle that came
          * back with the original Receive call. Accept either the
          * handle directly or the dict returned by receive(). */
-        string handle = "";
-        if (messageId instanceof string) {
-            handle = messageId as string;
-        } else if (messageId instanceof dict) {
-            let d = messageId as dict<string, any>;
-            handle = d["handle"] as string;
-        } else {
-            throw RuntimeError("sqs.ack: messageId must be a receipt handle string or message dict");
+        string handle = receiptHandle("sqs.ack", messageId);
+        this._deleteMessage("sqs.ack", handle);
+        this._settled = handle;
+    }
+
+    ## requeue makes the message visible again at once; requeue false deletes it.
+    func nack(any message, bool requeue = true): void {
+        string handle = receiptHandle("sqs.nack", message);
+        if (!requeue) {
+            this._deleteMessage("sqs.nack", handle);
+            this._settled = handle;
+            return;
         }
+        string params = "Action=ChangeMessageVisibility&Version=2012-11-05&VisibilityTimeout=0&ReceiptHandle=" + encoding.urlEncode(handle);
+        let resp = this.request("POST", params);
+        let status = resp["status"] as int;
+        if (status >= 400) {
+            throw RuntimeError("sqs.nack failed: " + (status as string) + " " + (resp["body"] as string));
+        }
+        this._settled = handle;
+    }
+
+    func _deleteMessage(string label, string handle): void {
         string params = "Action=DeleteMessage&Version=2012-11-05&ReceiptHandle=" + encoding.urlEncode(handle);
         let resp = this.request("POST", params);
         let status = resp["status"] as int;
         if (status >= 400) {
-            throw RuntimeError("sqs.ack failed: " + (status as string) + " " + (resp["body"] as string));
+            throw RuntimeError(label + " failed: " + (status as string) + " " + (resp["body"] as string));
         }
+    }
+
+    func settledHandle(): any {
+        return this._settled;
+    }
+
+    func clearSettled(): void {
+        this._settled = null;
     }
 
     func consume(callable handler): void {
@@ -88,8 +114,7 @@ export class SqsQueue implements contract.MessageQueue, contract.ManagedMessageQ
             if (msg == null) {
                 continue;
             }
-            handler(msg);
-            this.ack(msg["handle"]);
+            managed.handle(this, handler, msg);
         }
     }
 
@@ -265,6 +290,23 @@ func joinSlice(list<string> parts, string sep): string {
 /* Tiny XML tag extractor. SQS responses are simple flat-ish XML; we
  * only need a handful of fields and avoid pulling in the full XML
  * parser for the hot path. */
+func receiptHandle(string label, any message): string {
+    if (message instanceof string) {
+        return message as string;
+    }
+    if (message instanceof dict) {
+        return (message as dict<string, any>)["handle"] as string;
+    }
+    throw RuntimeError(label + ": messageId must be a receipt handle string or message dict");
+}
+
+func receiveCount(string xml): ?int {
+    int at = xml.indexOf("<Name>ApproximateReceiveCount</Name>");
+    if (at < 0) { return null; }
+    string value = extractTag(xml.substring(at, xml.length()), "Value");
+    return value.isInt() ? value as int : null;
+}
+
 func extractTag(string xml, string tag): string {
     string open = "<" + tag + ">";
     string close = "</" + tag + ">";

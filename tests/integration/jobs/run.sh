@@ -24,3 +24,5 @@ cd "$repo_root"
 ./geblang test --runtime=evaluator tests/stdlib/jobs_backends_live_test.gb
 ./geblang test tests/stdlib/messaging_managed_live_test.gb
 ./geblang test --runtime=evaluator tests/stdlib/messaging_managed_live_test.gb
+./geblang test tests/stdlib/messaging_nack_live_test.gb
+./geblang test --runtime=evaluator tests/stdlib/messaging_nack_live_test.gb

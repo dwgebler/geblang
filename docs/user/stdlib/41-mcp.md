@@ -451,8 +451,10 @@ The handler follows the transport's rules:
 - A `2025-11-25` client gets an `Mcp-Session-Id` from `initialize` and sends
   it with every later request; an unknown session gets `404`. A session idle
   for `sessionTtlMs` (default one hour) expires, and past `maxSessions`
-  (default 10000) the least recently used session is dropped. A cancellation
-  is honoured only while its request is running.
+  (default 10000) the least recently used session is dropped, so on a server
+  that does not require authentication a flood of `initialize` requests can
+  push out real sessions; put such a server behind rate limiting. A
+  cancellation is honoured only while its request is running.
 
 Each HTTP request runs in its own isolated copy of the handler's state, as
 [Handler isolation](14-http-net.md#handler-isolation-sharehandler) describes,
@@ -546,7 +548,9 @@ mcp.server({"name": "calculator"}).tool(add).serveHttp("0.0.0.0:8080", {
   line by line to `onStderr`, a `func(string line): void`. `close()` closes
   its input and waits for it to exit.
 - `{"url": ...}` speaks Streamable HTTP; `token` sends a bearer token and
-  `headers` adds request headers.
+  `headers` adds request headers. A request that takes longer than
+  `timeoutMs` (default `300000`, `0` for no limit) raises `TimeoutError`, and
+  a JSON response body over 64 MiB raises `IOError`.
 
 With `protocolVersion` left at `"auto"`, the client asks for the
 `2026-07-28` revision and falls back to the `2025-11-25` handshake when the

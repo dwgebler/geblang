@@ -26,8 +26,8 @@ func dumpValue(value runtime.Value, path *runtime.ValuePath) string {
 			return "list[...]"
 		}
 		defer path.Leave()
-		parts := make([]string, 0, len(value.Elements))
-		for _, element := range value.Elements {
+		parts := make([]string, 0, value.Len())
+		for _, element := range value.Items() {
 			parts = append(parts, dumpValue(element, path))
 		}
 		return "list[" + strings.Join(parts, ", ") + "]"

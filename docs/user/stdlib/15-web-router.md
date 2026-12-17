@@ -643,13 +643,14 @@ implementations share the same interface:
 
 | Constructor | Description |
 |-------------|-------------|
-| `cache.memoryCacheStore(ttl, capacity = 0)` | Shared in-process store; optional LRU capacity, cleared on restart |
+| `cache.memoryCacheStore(ttl, capacity = 10000)` | Shared in-process store; LRU capacity, cleared on restart |
 | `cache.fileCacheStore(directory, ttl)` | File-backed store; `ttl` is in seconds |
 | `cache.redisCacheStore(client, prefix, ttl)` | Redis-backed; `client` from the `redis` module |
 | `cache.databaseCacheStore(conn, table, ttl)` | SQL-backed; call `.install()` once to create the table |
 
-`MemoryCacheStore(ttl, capacity = 0)` retains unlimited storage when capacity is
-omitted or zero. A positive capacity evicts the least recently used live entry;
+`MemoryCacheStore(ttl, capacity = 10000)` holds at most `capacity` entries; a
+capacity of zero is unlimited, with expired entries removed every 1024 writes.
+A positive capacity evicts the least recently used live entry;
 `get` and `has` refresh recency, and expired entries are reclaimed before live
 entries are evicted. Negative capacity raises `ValueError`. TTL remains in
 seconds, timed on the monotonic clock so a system clock adjustment does not

@@ -251,7 +251,7 @@ func collectionMatchesGenericType(value runtime.Value, base string, args []strin
 		if len(runtime.CollectionElementTypes(v)) >= 1 {
 			return elementTagSatisfies(runtime.CollectionElementTypes(v)[0], args[0])
 		}
-		for _, el := range v.Elements {
+		for _, el := range v.Items() {
 			if !elementValueMatches(el, args[0]) {
 				return false
 			}
@@ -264,7 +264,7 @@ func collectionMatchesGenericType(value runtime.Value, base string, args []strin
 		if len(runtime.CollectionElementTypes(v)) >= 1 {
 			return elementTagSatisfies(runtime.CollectionElementTypes(v)[0], args[0])
 		}
-		for _, e := range v.Elements {
+		for _, e := range v.All() {
 			if !elementValueMatches(e.Value, args[0]) {
 				return false
 			}
@@ -641,7 +641,7 @@ func castValue(value runtime.Value, target string) (runtime.Value, error) {
 	case "int":
 		switch v := value.(type) {
 		case runtime.String:
-			value, err := runtime.NewIntLiteral(v.Value)
+			value, err := runtime.ParseIntText(v.Value)
 			if err != nil {
 				return nil, runtime.ClassifiedError{Class: "ValueError", Message: err.Error()}
 			}
@@ -675,7 +675,7 @@ func castValue(value runtime.Value, target string) (runtime.Value, error) {
 			}
 			return value, nil
 		case runtime.String:
-			value, err := runtime.NewDecimalLiteral(v.Value)
+			value, err := runtime.ParseDecimalText(v.Value)
 			if err != nil {
 				return nil, runtime.ClassifiedError{Class: "ValueError", Message: err.Error()}
 			}
@@ -735,8 +735,8 @@ func castValue(value runtime.Value, target string) (runtime.Value, error) {
 		 * map's range order; not insertion order - sets are unordered
 		 * by design). To get a deterministic order, sort the result. */
 		if v, ok := value.(runtime.Set); ok {
-			out := make([]runtime.Value, 0, len(v.Elements))
-			for _, entry := range v.Elements {
+			out := make([]runtime.Value, 0, v.Len())
+			for _, entry := range v.All() {
 				out = append(out, entry.Value)
 			}
 			return &runtime.List{Elements: out}, nil
@@ -745,8 +745,9 @@ func castValue(value runtime.Value, target string) (runtime.Value, error) {
 		/* `list as set` de-duplicates. First occurrence wins; later
 		 * duplicates are dropped. */
 		if v, ok := value.(*runtime.List); ok {
-			elements := make(map[string]runtime.SetEntry, len(v.Elements))
-			for _, elem := range v.Elements {
+			items := v.Items()
+			elements := make(map[string]runtime.SetEntry, len(items))
+			for _, elem := range items {
 				k, err := native.DictKeyChecked(elem)
 				if err != nil {
 					return nil, err
@@ -1141,12 +1142,12 @@ func isGeneratorTypeName(name string) bool {
 func descriptiveTypeName(value runtime.Value) string {
 	switch v := value.(type) {
 	case *runtime.List:
-		if len(v.Elements) > 0 {
-			return "list<" + v.Elements[0].TypeName() + ">"
+		if first, ok := v.At(0); ok {
+			return "list<" + first.TypeName() + ">"
 		}
 		return "list"
 	case runtime.Set:
-		for _, entry := range v.Elements {
+		for _, entry := range v.All() {
 			return "set<" + entry.Value.TypeName() + ">"
 		}
 		return "set"
@@ -1236,7 +1237,7 @@ func matchValueToTypeRef(typeParams map[string]bool, value runtime.Value, typ *a
 		}
 		if elemType != nil && elemType.Name != "any" && !typeParams[strings.ToLower(elemType.Name)] {
 			lst := value.(*runtime.List)
-			for _, elem := range lst.Elements {
+			for _, elem := range lst.Items() {
 				if !matchValueToTypeRef(typeParams, elem, elemType) {
 					return false
 				}
@@ -1250,7 +1251,7 @@ func matchValueToTypeRef(typeParams map[string]bool, value runtime.Value, typ *a
 		}
 		if len(typ.Arguments) > 0 && typ.Arguments[0].Name != "any" && !typeParams[strings.ToLower(typ.Arguments[0].Name)] {
 			s := value.(runtime.Set)
-			for _, entry := range s.Elements {
+			for _, entry := range s.All() {
 				if !matchValueToTypeRef(typeParams, entry.Value, typ.Arguments[0]) {
 					return false
 				}
@@ -1311,7 +1312,7 @@ func collectionMismatchSuffix(value runtime.Value, typ *ast.TypeRef) string {
 		if elemType == nil {
 			return ""
 		}
-		for i, elem := range v.Elements {
+		for i, elem := range v.Items() {
 			if !matchValueToTypeRef(nil, elem, elemType) {
 				return fmt.Sprintf(" (element at index %d is %s)", i, runtime.CallableTypeName(elem, nil))
 			}
@@ -1320,7 +1321,7 @@ func collectionMismatchSuffix(value runtime.Value, typ *ast.TypeRef) string {
 		if len(typ.Arguments) == 0 {
 			return ""
 		}
-		for _, entry := range v.Elements {
+		for _, entry := range v.All() {
 			if !matchValueToTypeRef(nil, entry.Value, typ.Arguments[0]) {
 				return fmt.Sprintf(" (element %s is %s)", entry.Value.Inspect(), runtime.CallableTypeName(entry.Value, nil))
 			}

@@ -12,6 +12,7 @@ export type MessageQueue = contract.MessageQueue;
 export type MessageTopic = contract.MessageTopic;
 export type ManagedMessageQueue = contract.ManagedMessageQueue;
 export type ManagedMessageTopic = contract.ManagedMessageTopic;
+export type NotSupportedError = contract.NotSupportedError;
 
 /**
  * Build a queue handle from a backend-agnostic options dict. The

@@ -1,0 +1,35 @@
+module lazy_globals_donor;
+
+export let table = [10, 20, 30];
+let hidden = [1, 2, 3, 4];
+let unused = [];
+init {
+    for (i in 0..<5000) {
+        unused.push(i);
+    }
+}
+
+export func poke(): int {
+    table.push(40);
+    hidden.push(5);
+    return table.length() + hidden.length();
+}
+
+export func size(): int {
+    return table.length() + hidden.length();
+}
+
+export func unusedSize(): int {
+    return unused.length();
+}
+
+let seen = [];
+
+export func handler(dict<string, any> req): dict<string, any> {
+    seen.push(req["path"]);
+    return {"status": 200, "body": "${seen.length()} ${poke()}", "headers": {}};
+}
+
+export func seenCount(): int {
+    return seen.length();
+}

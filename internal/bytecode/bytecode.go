@@ -412,6 +412,8 @@ const (
 	OpMatchModuleMember
 	// OpJumpIfLocalCmpIntGlobal {target, slot, globalSlot, compareJumpOp} is OpJumpIfLocalCmpIntConst with an int global bound.
 	OpJumpIfLocalCmpIntGlobal
+	// OpCheckAssertBool rejects a non-bool assert condition on the stack top, leaving it in place.
+	OpCheckAssertBool
 )
 
 // Method IDs carried by OpPrimMethod.
@@ -1793,7 +1795,7 @@ func appendConstant(out []byte, value runtime.Value) ([]byte, error) {
 		}
 		return append(out, 11), nil
 	case runtime.Set:
-		if len(value.Elements) != 0 {
+		if value.Len() != 0 {
 			return nil, fmt.Errorf("unsupported bytecode constant: non-empty set literal")
 		}
 		return append(out, 12), nil
@@ -2000,8 +2002,8 @@ func appendMetadataValue(out []byte, value runtime.Value) ([]byte, error) {
 		return out, nil
 	case runtime.Set:
 		out = append(out, 9)
-		out = binary.BigEndian.AppendUint16(out, uint16(len(value.Elements)))
-		for _, entry := range value.Elements {
+		out = binary.BigEndian.AppendUint16(out, uint16(value.Len()))
+		for _, entry := range value.All() {
 			var err error
 			out, err = appendMetadataValue(out, entry.Value)
 			if err != nil {

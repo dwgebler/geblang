@@ -1,0 +1,84 @@
+module foreign_callback_trace_donor;
+import foreign_callback_trace_relay as relay;
+
+func deco(any next): any {
+    return func(callable cb): void {
+        next(cb);
+    };
+}
+
+export func run(callable cb): void {
+    cb();
+}
+
+export func twice(callable cb): void {
+    run(cb);
+}
+
+export func viaMap(callable cb): void {
+    let r = [1].map(func(int i): int {
+        cb();
+        return i;
+    });
+}
+
+export func mapped(callable cb): void {
+    let r = [1].map(cb);
+}
+
+export func sorted(callable key): void {
+    let s = [2, 1].sortBy(key);
+}
+
+export func viaRelay(callable cb): void {
+    relay.run(cb);
+}
+
+export func deferred(callable cb): void {
+    defer cb();
+}
+
+@deco
+export func decorated(callable cb): void {
+    cb();
+}
+
+export func render(any obj): string {
+    return "${obj}";
+}
+
+export func logRethrow(callable cb): void {
+    try {
+        cb();
+    } catch (ValueError e) {
+        throw e;
+    }
+}
+
+export class Box {
+    callable cb;
+
+    func Box(callable cb) {
+        this.cb = cb;
+        cb();
+    }
+
+    func go(): void {
+        let c = this.cb;
+        c();
+    }
+
+    static func st(callable cb): void {
+        cb();
+    }
+}
+
+export class SubBox extends Box {
+    func SubBox(callable cb) {
+        parent(cb);
+    }
+
+    func sub(): void {
+        this.go();
+    }
+}

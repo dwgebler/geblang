@@ -26,8 +26,8 @@ func registerString(r *Registry) {
 			return nil, fmt.Errorf("string.fromCodePoints expects a list of int codepoints")
 		}
 		var sb strings.Builder
-		sb.Grow(len(list.Elements) * 2)
-		for i, elem := range list.Elements {
+		sb.Grow(list.Len() * 2)
+		for i, elem := range list.Items() {
 			code, err := codePointInt(elem, fmt.Sprintf("string.fromCodePoints element %d", i))
 			if err != nil {
 				return nil, err

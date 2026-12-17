@@ -27,6 +27,9 @@ statics of the type and work with or without `import string;` /
 `import bytes;`.
 
 ```gb
+import io;
+import math;
+
 io.println(math.sqrt(4.0));   /* error[semantic]: module "math" is used
                                  without an import; add 'import math;' */
 ```
@@ -74,7 +77,7 @@ let round = math.round;
 io.println(round(value: 2.5));                      # 3
 io.println([1.0, 4.0, 9.0].map(math.sqrt));         # [1, 2, 3]
 let group = collections.groupBy;
-io.println(group([1, 2, 3], (int x) => x % 2));     # {0: [2], 1: [1, 3]}
+io.println(group([1, 2, 3], (int x) => x % 2));     # {1: [1, 3], 0: [2]}
 ```
 
 `from X import Y` binds the same values. `ext.call` and `ext.callWithOptions`
@@ -351,6 +354,9 @@ io.println([seen, tally.seen]);
 A local declaration with the same name, such as a parameter, a `let` or typed
 declaration, a `for` loop variable or a `catch` variable, shadows the imported
 name in its scope and can be reassigned as usual.
+`geblang check` warns when a local typed `any`, or of a type check cannot
+know, hides an imported module and is used like that module, as in `json.parse(text)` where `json` is an `any`
+parameter, since the call goes to the local, not the module.
 
 ### Exporting type aliases
 

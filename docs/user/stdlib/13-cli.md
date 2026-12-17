@@ -332,7 +332,7 @@ io.println(
     cli.table(
         [
             {"check": "build", "result": cli.style("ok", {"fg": "green"})},
-            {"check": "café", "result": cli.style("failed", {"fg": "red"})},
+            {"check": "caf\u{E9}", "result": cli.style("failed", {"fg": "red"})},
         ],
         {"columns": ["check", "result"]}
     )

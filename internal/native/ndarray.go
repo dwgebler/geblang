@@ -78,6 +78,9 @@ func registerNDArray(r *Registry) {
 		if !ok || n < 0 {
 			return nil, fmt.Errorf("ndarray.eye size must be a non-negative int")
 		}
+		if err := ndCheckShape("ndarray.eye", []int{int(min(n, MaxValueBytes)), int(min(n, MaxValueBytes))}); err != nil {
+			return nil, err
+		}
 		out := ndAllocF64([]int{int(n), int(n)})
 		for i := 0; i < int(n); i++ {
 			out.F64[i*int(n)+i] = 1
@@ -101,18 +104,13 @@ func registerNDArray(r *Registry) {
 		if !sok || !eok {
 			return nil, fmt.Errorf("ndarray.arange start and stop must be ints")
 		}
-		var vals []int64
-		if step > 0 {
-			for v := start; v < stop; v += step {
-				vals = append(vals, v)
-			}
-		} else {
-			for v := start; v > stop; v += step {
-				vals = append(vals, v)
-			}
+		count := ndArangeCount(start, stop, step)
+		if count > MaxValueBytes/8 {
+			return nil, SizeLimitError("ndarray.arange")
 		}
-		if vals == nil {
-			vals = []int64{}
+		vals := make([]int64, count)
+		for i := range vals {
+			vals[i] = start + int64(i)*step
 		}
 		return &runtime.NDArray{I64: vals, Dtype: runtime.NDInt64, Shape: []int{len(vals)}, Strides: []int{1}}, nil
 	})
@@ -125,6 +123,9 @@ func registerNDArray(r *Registry) {
 		count, cok := AsInt64(args[2])
 		if !sok || !eok || !cok || count < 2 {
 			return nil, fmt.Errorf("ndarray.linspace expects numeric start/stop and an int count >= 2")
+		}
+		if err := ndCheckShape("ndarray.linspace", []int{int(min(count, MaxValueBytes))}); err != nil {
+			return nil, err
 		}
 		out := ndAllocF64([]int{int(count)})
 		step := (stop - start) / float64(count-1)
@@ -635,7 +636,39 @@ func ndShapeArg(label string, args []runtime.Value, want, at int) ([]int, error)
 		}
 		shape[i] = int(n)
 	}
+	if err := ndCheckShape(label, shape); err != nil {
+		return nil, err
+	}
 	return shape, nil
+}
+
+// ndArangeCount counts start, start+step, ... before stop without overflowing int64.
+func ndArangeCount(start, stop, step int64) uint64 {
+	if step > 0 && start < stop {
+		return (uint64(stop)-uint64(start)-1)/uint64(step) + 1
+	}
+	if step < 0 && start > stop {
+		return (uint64(start)-uint64(stop)-1)/(uint64(-(step+1))+1) + 1
+	}
+	return 0
+}
+
+// ndCheckShape rejects shapes whose float64 storage would exceed MaxValueBytes.
+func ndCheckShape(label string, shape []int) error {
+	limit := MaxValueBytes / 8
+	for _, d := range shape {
+		if d == 0 {
+			return nil
+		}
+	}
+	n := 1
+	for _, d := range shape {
+		if d > limit/n {
+			return SizeLimitError(label)
+		}
+		n *= d
+	}
+	return nil
 }
 
 func ndIndexArg(label string, a *runtime.NDArray, args []runtime.Value) ([]int, error) {
@@ -731,6 +764,9 @@ func ndMatmul(a, b *runtime.NDArray) (*runtime.NDArray, error) {
 	am := ndMaterializeF64(a)
 	bm := ndMaterializeF64(b)
 	m, k, n := a.Shape[0], a.Shape[1], b.Shape[1]
+	if err := ndCheckShape("ndarray.matmul", []int{m, n}); err != nil {
+		return nil, err
+	}
 	out := ndAllocF64([]int{m, n})
 	const block = 64
 	for i0 := 0; i0 < m; i0 += block {

@@ -4533,14 +4533,14 @@ for (item in ["a", "b", "c"]) {
 for (h in hs) { io.println((h as callable)()); }
 `, "a\nb\nc\n")
 
-	// Loop variable captured directly: a single shared binding (last value).
+	// Loop variable captured directly: a fresh binding per pass.
 	runParity(t, `import io;
 let hs = [];
 for (item in ["a", "b", "c"]) {
     hs = hs.push(func(): string { return item; });
 }
 for (h in hs) { io.println((h as callable)()); }
-`, "c\nc\nc\n")
+`, "a\nb\nc\n")
 
 	// while-loop body-let: fresh per iteration.
 	runParity(t, `import io;

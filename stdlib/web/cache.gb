@@ -161,8 +161,9 @@ export class MemoryCacheStore {
     int ttl;
     any _bounded;
     sync.Mutex _lock;
+    int _setsSinceSweep = 0;
 
-    func MemoryCacheStore(int ttl, int capacity = 0) {
+    func MemoryCacheStore(int ttl, int capacity = 10000) {
         if (capacity < 0) { throw ValueError("MemoryCacheStore capacity must be non-negative"); }
         this.store = store.Store();
         this.ttl = ttl;
@@ -189,11 +190,25 @@ export class MemoryCacheStore {
         try {
             if (this._bounded == null) {
                 this.store.set(name, payload);
+                this._sweepExpired();
             } else {
                 store._cacheSet(this._bounded, name, payload, expiresAt);
             }
             return true;
         } finally { this._lock.unlock(); }
+    }
+
+    func _sweepExpired(): void {
+        this._setsSinceSweep += 1;
+        if (this._setsSinceSweep < 1024) { return; }
+        this._setsSinceSweep = 0;
+        int now = time.monotonic();
+        for (key in this.store.keys()) {
+            let payload = this.store.get(key);
+            if (payload != null && cacheValueFromPayload(payload as string, now) == null) {
+                this.store.delete(key);
+            }
+        }
     }
 
     func _delete(string name): bool {
@@ -212,8 +227,8 @@ export class MemoryCacheStore {
     func has(string name): bool { return this.get(name) != null; }
 }
 
-## Creates an isolated, thread-safe memory cache; capacity zero is unlimited.
-export func memoryCacheStore(int ttl, int capacity = 0): MemoryCacheStore {
+## Creates an isolated, thread-safe memory cache holding at most `capacity` entries; zero is unlimited.
+export func memoryCacheStore(int ttl, int capacity = 10000): MemoryCacheStore {
     return MemoryCacheStore(ttl, capacity);
 }
 

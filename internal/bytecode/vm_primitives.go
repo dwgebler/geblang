@@ -71,6 +71,11 @@ func (vm *VM) builtinPrimitiveMethod(receiver runtime.Value, name string, args [
 
 // checkedPrimitiveMethod runs a method whose name is known to belong to the receiver's type.
 func (vm *VM) checkedPrimitiveMethod(receiver runtime.Value, name string, args []runtime.Value) (runtime.Value, error) {
+	if runtime.AsyncActive() {
+		if list, ok := receiver.(*runtime.List); ok {
+			receiver = native.SharedListReceiver(list, name)
+		}
+	}
 	switch name {
 	case "toIntOrNull", "toDecimalOrNull", "toFloatOrNull":
 		if text, ok := receiver.(runtime.String); ok {
@@ -143,7 +148,7 @@ func (vm *VM) checkedPrimitiveMethod(receiver runtime.Value, name string, args [
 			_, ok := native.LookupDictEntry(value, args[0])
 			return runtime.Bool{Value: ok}, nil
 		case runtime.Set:
-			_, ok := value.Elements[native.DictKey(args[0])]
+			_, ok := value.Lookup(native.DictKey(args[0]))
 			return runtime.Bool{Value: ok}, nil
 		case runtime.Bytes:
 			if needle, ok := args[0].(runtime.Bytes); ok {
@@ -222,10 +227,11 @@ func (vm *VM) checkedPrimitiveMethod(receiver runtime.Value, name string, args [
 		if err != nil {
 			return nil, fmt.Errorf("string.repeat: %v", err)
 		}
-		if n < 0 {
-			n = 0
+		repeated, err := native.StringRepeat(value.Value, n)
+		if err != nil {
+			return nil, err
 		}
-		return runtime.String{Value: strings.Repeat(value.Value, n)}, nil
+		return runtime.String{Value: repeated}, nil
 	case "padStart", "padEnd":
 		value, ok := receiver.(runtime.String)
 		if !ok {
@@ -713,12 +719,12 @@ func (vm *VM) checkedPrimitiveMethod(receiver runtime.Value, name string, args [
 				return nil, err
 			}
 			if i < 0 {
-				i = len(value.Elements) + i
+				i = value.Len() + i
 			}
-			if i < 0 || i >= len(value.Elements) {
-				return runtime.Null{}, nil
+			if element, ok := value.At(i); ok {
+				return element, nil
 			}
-			return value.Elements[i], nil
+			return runtime.Null{}, nil
 		case runtime.Dict:
 			entry, ok := native.LookupDictEntry(value, args[0])
 			if !ok {
@@ -770,8 +776,8 @@ func (vm *VM) checkedPrimitiveMethod(receiver runtime.Value, name string, args [
 			})
 			return runtime.PreserveCollectionType(value, d), nil
 		case runtime.Set:
-			elements := make(map[string]runtime.SetEntry, len(value.Elements))
-			for k, v := range value.Elements {
+			elements := make(map[string]runtime.SetEntry, value.Len())
+			for k, v := range value.All() {
 				elements[k] = v
 			}
 			return runtime.PreserveCollectionType(value, runtime.NewSet(elements)), nil
@@ -802,15 +808,17 @@ func (vm *VM) checkedPrimitiveMethod(receiver runtime.Value, name string, args [
 				return nil, err
 			}
 			if i < 0 {
-				i = len(value.Elements) + i
+				i = value.Len() + i
 			}
-			if i < 0 || i >= len(value.Elements) {
+			if i < 0 || i >= value.Len() {
 				return nil, fmt.Errorf("list index out of range")
 			}
 			if len(runtime.CollectionElementTypes(value)) > 0 && !vm.collectionWriteMatches(value, 0, args[1]) {
 				return nil, vmTypedError{class: "TypeError", message: fmt.Sprintf("cannot assign %s to list<%s>", runtime.ElementValueNameWith(args[1], runtime.CollectionElementTypes(value)[0], vm.callableShapes), runtime.ElementTagFor(args[1], runtime.CollectionElementTypes(value)[0]))}
 			}
-			value.Elements[i] = args[1]
+			if !value.SetAt(i, args[1]) {
+				return nil, fmt.Errorf("list index out of range")
+			}
 			return runtime.Null{}, nil
 		case runtime.Dict:
 			if value.Frozen {
@@ -868,13 +876,10 @@ func (vm *VM) checkedPrimitiveMethod(receiver runtime.Value, name string, args [
 				return nil, err
 			}
 			if i < 0 {
-				i = len(list.Elements) + i
+				i = list.Len() + i
 			}
 			if i < 0 {
 				i = 0
-			}
-			if i > len(list.Elements) {
-				i = len(list.Elements)
 			}
 			if list.Frozen {
 				return nil, vmTypedError{class: "ImmutableError", message: "cannot modify frozen list"}
@@ -882,9 +887,7 @@ func (vm *VM) checkedPrimitiveMethod(receiver runtime.Value, name string, args [
 			if len(runtime.CollectionElementTypes(list)) > 0 && !vm.collectionWriteMatches(list, 0, args[1]) {
 				return nil, vmTypedError{class: "TypeError", message: fmt.Sprintf("cannot insert %s to list<%s>", runtime.ElementValueNameWith(args[1], runtime.CollectionElementTypes(list)[0], vm.callableShapes), runtime.ElementTagFor(args[1], runtime.CollectionElementTypes(list)[0]))}
 			}
-			list.Elements = append(list.Elements, nil)
-			copy(list.Elements[i+1:], list.Elements[i:])
-			list.Elements[i] = args[1]
+			list.InsertAt(i, args[1])
 			return list, nil
 		}
 		return nil, native.UnknownMethodError(receiver.TypeName(), "insert")
@@ -906,7 +909,7 @@ func (vm *VM) checkedPrimitiveMethod(receiver runtime.Value, name string, args [
 		if err != nil {
 			return nil, err
 		}
-		value.Elements[k] = runtime.SetEntry{Value: args[0]}
+		value.Put(k, runtime.SetEntry{Value: args[0]})
 		return value, nil
 	case "remove":
 		if len(args) != 1 {
@@ -917,7 +920,7 @@ func (vm *VM) checkedPrimitiveMethod(receiver runtime.Value, name string, args [
 			if v.Frozen {
 				return nil, vmTypedError{class: "ImmutableError", message: "cannot modify frozen set"}
 			}
-			delete(v.Elements, native.DictKey(args[0]))
+			v.Delete(native.DictKey(args[0]))
 			return v, nil
 		case runtime.Dict:
 			if v.Frozen {
@@ -938,6 +941,9 @@ func (vm *VM) checkedPrimitiveMethod(receiver runtime.Value, name string, args [
 		case runtime.Set:
 			return &runtime.List{Elements: orderedSetValues(value)}, nil
 		case runtime.Range:
+			if err := native.CheckRangeList("range.toList", value.Start, value.End, value.Step, value.Exclusive); err != nil {
+				return nil, err
+			}
 			var elements []runtime.Value
 			current := new(big.Int).Set(value.Start)
 			step := value.Step
@@ -967,8 +973,8 @@ func (vm *VM) checkedPrimitiveMethod(receiver runtime.Value, name string, args [
 		if !ok {
 			return nil, fmt.Errorf("set.union expects set")
 		}
-		elements := cloneSetEntries(value.Elements)
-		for key, entry := range other.Elements {
+		elements := value.CopyEntries()
+		for key, entry := range other.All() {
 			elements[key] = entry
 		}
 		return runtime.NewSet(elements), nil
@@ -985,8 +991,8 @@ func (vm *VM) checkedPrimitiveMethod(receiver runtime.Value, name string, args [
 			return nil, fmt.Errorf("set.intersection expects set")
 		}
 		elements := map[string]runtime.SetEntry{}
-		for key, entry := range value.Elements {
-			if _, exists := other.Elements[key]; exists {
+		for key, entry := range value.All() {
+			if _, exists := other.Lookup(key); exists {
 				elements[key] = entry
 			}
 		}
@@ -1004,8 +1010,8 @@ func (vm *VM) checkedPrimitiveMethod(receiver runtime.Value, name string, args [
 			return nil, fmt.Errorf("set.difference expects set")
 		}
 		elements := map[string]runtime.SetEntry{}
-		for key, entry := range value.Elements {
-			if _, exists := other.Elements[key]; !exists {
+		for key, entry := range value.All() {
+			if _, exists := other.Lookup(key); !exists {
 				elements[key] = entry
 			}
 		}
@@ -1115,7 +1121,11 @@ func (vm *VM) checkedPrimitiveMethod(receiver runtime.Value, name string, args [
 		if len(runtime.CollectionElementTypes(list)) > 0 && !vm.collectionWriteMatches(list, 0, args[0]) {
 			return nil, vmTypedError{class: "TypeError", message: fmt.Sprintf("cannot push %s to list<%s>", runtime.ElementValueNameWith(args[0], runtime.CollectionElementTypes(list)[0], vm.callableShapes), runtime.ElementTagFor(args[0], runtime.CollectionElementTypes(list)[0]))}
 		}
-		list.Elements = append(list.Elements, args[0])
+		if runtime.AsyncActive() {
+			list.Append(args[0])
+		} else {
+			list.Elements = append(list.Elements, args[0])
+		}
 		return list, nil
 	case "fill":
 		if len(args) != 2 {
@@ -1135,11 +1145,14 @@ func (vm *VM) checkedPrimitiveMethod(receiver runtime.Value, name string, args [
 		if count < 0 {
 			return nil, vmTypedError{class: "ValueError", message: "list.fill count must be >= 0"}
 		}
+		if err := native.CheckListGrowth("list.fill", list.Len(), count); err != nil {
+			return nil, err
+		}
 		if count > 0 && len(runtime.CollectionElementTypes(list)) > 0 && !vm.collectionWriteMatches(list, 0, args[0]) {
 			return nil, vmTypedError{class: "TypeError", message: fmt.Sprintf("cannot fill list<%s> with %s", runtime.ElementTagFor(args[0], runtime.CollectionElementTypes(list)[0]), runtime.ElementValueNameWith(args[0], runtime.CollectionElementTypes(list)[0], vm.callableShapes))}
 		}
 		for i := 0; i < count; i++ {
-			list.Elements = append(list.Elements, args[0])
+			list.Append(args[0])
 		}
 		return list, nil
 	case "append":
@@ -1161,7 +1174,7 @@ func (vm *VM) checkedPrimitiveMethod(receiver runtime.Value, name string, args [
 				}
 			}
 		}
-		list.Elements = append(list.Elements, args[0])
+		list.Append(args[0])
 		return runtime.Null{}, nil
 	case "extend":
 		if len(args) != 1 {
@@ -1178,10 +1191,11 @@ func (vm *VM) checkedPrimitiveMethod(receiver runtime.Value, name string, args [
 		if list.Frozen {
 			return nil, vmTypedError{class: "ImmutableError", message: "cannot modify frozen list"}
 		}
-		if matched, i := vm.collectionExtendMatches(list, other.Elements); !matched {
-			return nil, vmTypedError{class: "TypeError", message: fmt.Sprintf("cannot extend list<%s> with %s at index %d", runtime.ElementTagFor(other.Elements[i], runtime.CollectionElementTypes(list)[0]), runtime.ElementValueNameWith(other.Elements[i], runtime.CollectionElementTypes(list)[0], vm.callableShapes), i)}
+		added := other.Items()
+		if matched, i := vm.collectionExtendMatches(list, added); !matched {
+			return nil, vmTypedError{class: "TypeError", message: fmt.Sprintf("cannot extend list<%s> with %s at index %d", runtime.ElementTagFor(added[i], runtime.CollectionElementTypes(list)[0]), runtime.ElementValueNameWith(added[i], runtime.CollectionElementTypes(list)[0], vm.callableShapes), i)}
 		}
-		list.Elements = append(list.Elements, other.Elements...)
+		list.AppendAll(added)
 		return runtime.Null{}, nil
 	case "clear":
 		switch v := receiver.(type) {
@@ -1192,7 +1206,7 @@ func (vm *VM) checkedPrimitiveMethod(receiver runtime.Value, name string, args [
 			if v.Frozen {
 				return nil, vmTypedError{class: "ImmutableError", message: "cannot modify frozen list"}
 			}
-			v.Elements = v.Elements[:0]
+			v.Clear()
 			return runtime.Null{}, nil
 		case runtime.Dict:
 			if len(args) != 0 {
@@ -1226,9 +1240,7 @@ func (vm *VM) checkedPrimitiveMethod(receiver runtime.Value, name string, args [
 		if list.Frozen {
 			return nil, vmTypedError{class: "ImmutableError", message: "cannot modify frozen list"}
 		}
-		if len(list.Elements) > 0 {
-			list.Elements = list.Elements[:len(list.Elements)-1]
-		}
+		list.RemoveLast()
 		return list, nil
 	case "removeAt":
 		if len(args) != 1 {
@@ -1243,15 +1255,17 @@ func (vm *VM) checkedPrimitiveMethod(receiver runtime.Value, name string, args [
 			return nil, err
 		}
 		if i < 0 {
-			i = len(list.Elements) + i
+			i = list.Len() + i
 		}
-		if i < 0 || i >= len(list.Elements) {
+		if i < 0 || i >= list.Len() {
 			return nil, fmt.Errorf("list index out of range")
 		}
 		if list.Frozen {
 			return nil, vmTypedError{class: "ImmutableError", message: "cannot modify frozen list"}
 		}
-		list.Elements = append(list.Elements[:i], list.Elements[i+1:]...)
+		if _, ok := list.RemoveAt(i); !ok {
+			return nil, fmt.Errorf("list index out of range")
+		}
 		return list, nil
 	case "concat":
 		if len(args) != 1 {
@@ -1265,9 +1279,10 @@ func (vm *VM) checkedPrimitiveMethod(receiver runtime.Value, name string, args [
 		if !ok {
 			return nil, fmt.Errorf("list.concat expects a list argument")
 		}
-		newElements := make([]runtime.Value, len(list.Elements)+len(other.Elements))
+		tail := other.Items()
+		newElements := make([]runtime.Value, len(list.Elements)+len(tail))
 		copy(newElements, list.Elements)
-		copy(newElements[len(list.Elements):], other.Elements)
+		copy(newElements[len(list.Elements):], tail)
 		return &runtime.List{Elements: newElements}, nil
 	case "join":
 		list, ok := receiver.(*runtime.List)
@@ -1472,11 +1487,11 @@ func primitiveLength(receiver runtime.Value) (runtime.Value, error) {
 	case runtime.Bytes:
 		return runtime.SmallInt{Value: int64(len(value.Value))}, nil
 	case *runtime.List:
-		return runtime.SmallInt{Value: int64(len(value.Elements))}, nil
+		return runtime.SmallInt{Value: int64(value.Len())}, nil
 	case runtime.Dict:
 		return runtime.SmallInt{Value: int64(value.Len())}, nil
 	case runtime.Set:
-		return runtime.SmallInt{Value: int64(len(value.Elements))}, nil
+		return runtime.SmallInt{Value: int64(value.Len())}, nil
 	case runtime.Range:
 		return runtime.Int{Value: value.Length()}, nil
 	default:
@@ -1597,11 +1612,15 @@ func valuesEqualIn(left runtime.Value, right runtime.Value, guard *runtime.Equal
 	switch leftValue := left.(type) {
 	case *runtime.List:
 		rightValue, ok := right.(*runtime.List)
-		if !ok || len(leftValue.Elements) != len(rightValue.Elements) {
+		if !ok {
 			return false
 		}
-		for i, element := range leftValue.Elements {
-			if !valuesEqualIn(element, rightValue.Elements[i], guard, depth+1) {
+		leftItems, rightItems := leftValue.Items(), rightValue.Items()
+		if len(leftItems) != len(rightItems) {
+			return false
+		}
+		for i, element := range leftItems {
+			if !valuesEqualIn(element, rightItems[i], guard, depth+1) {
 				return false
 			}
 		}
@@ -1623,11 +1642,11 @@ func valuesEqualIn(left runtime.Value, right runtime.Value, guard *runtime.Equal
 		return equal
 	case runtime.Set:
 		rightValue, ok := right.(runtime.Set)
-		if !ok || len(leftValue.Elements) != len(rightValue.Elements) {
+		if !ok || leftValue.Len() != rightValue.Len() {
 			return false
 		}
-		for key, entry := range leftValue.Elements {
-			other, ok := rightValue.Elements[key]
+		for key, entry := range leftValue.All() {
+			other, ok := rightValue.Lookup(key)
 			if !ok || !valuesEqualIn(entry.Value, other.Value, guard, depth+1) {
 				return false
 			}
@@ -1660,23 +1679,15 @@ func valuesEqualIn(left runtime.Value, right runtime.Value, guard *runtime.Equal
 	return primitiveEqual(left, right)
 }
 
-func cloneSetEntries(elements map[string]runtime.SetEntry) map[string]runtime.SetEntry {
-	out := make(map[string]runtime.SetEntry, len(elements))
-	for key, entry := range elements {
-		out[key] = entry
-	}
-	return out
-}
-
 func orderedSetValues(value runtime.Set) []runtime.Value {
-	keys := make([]string, 0, len(value.Elements))
-	for key := range value.Elements {
+	keys := make([]string, 0, value.Len())
+	for key := range value.All() {
 		keys = append(keys, key)
 	}
 	sort.Strings(keys)
 	values := make([]runtime.Value, 0, len(keys))
 	for _, key := range keys {
-		values = append(values, value.Elements[key].Value)
+		values = append(values, value.Entry(key).Value)
 	}
 	return values
 }
@@ -1813,11 +1824,11 @@ func primitiveEqual(left runtime.Value, right runtime.Value) bool {
 	switch leftValue := left.(type) {
 	case runtime.Set:
 		rightValue, ok := right.(runtime.Set)
-		if !ok || len(leftValue.Elements) != len(rightValue.Elements) {
+		if !ok || leftValue.Len() != rightValue.Len() {
 			return false
 		}
-		for key, entry := range leftValue.Elements {
-			other, ok := rightValue.Elements[key]
+		for key, entry := range leftValue.All() {
+			other, ok := rightValue.Lookup(key)
 			if !ok || !primitiveEqual(entry.Value, other.Value) {
 				return false
 			}

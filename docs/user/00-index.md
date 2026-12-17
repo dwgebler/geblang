@@ -123,12 +123,9 @@ built-in standard library. The key differences are all additions:
 | Bytecode VM          | Zend Engine                               | Embedded Go VM - scripts, APIs, and CLI tools in one binary |
 | Distribution         | PHP runtime required                      | `geblang build` produces a self-contained executable |
 
-Geblang also drops `public`, `protected`, `private`, and `final`
-modifiers on classes and members. The reasoning follows the Python
-side of the inspiration: visibility modifiers exist mainly to
-enforce a convention that thoughtful API design and tooling already
-handle.  The discipline that visibility modifiers normally encode lives 
-in `export`, `@immutable`, interface contracts and being a responsible developer.
+Geblang has no `public`, `protected`, `private`, or `final` modifiers on
+classes and members. Use `export` to choose what a module exposes,
+`@immutable` to prevent mutation, and interfaces to define contracts.
 
 ### Coming From Python
 
@@ -286,10 +283,8 @@ runs them all:
 ### What Geblang is quick at
 
 `numeric_loop` runs a counted `for` loop two million times with a
-small if/else and integer arithmetic in the body. The VM keeps small
-integers unboxed and fuses the common compare-and-branch patterns, so
-Geblang runs this at roughly twice CPython's speed and ahead of every
-collection benchmark Node posts here.
+small if/else and integer arithmetic in the body. Geblang runs it in a
+little over half CPython's time, but behind PHP and Node.
 
 `list_pipeline`, `list_functional`, and `string_concat` are
 allocation-heavy patterns the VM has been tuned for: building lists
@@ -309,13 +304,8 @@ and Node.
 ### What it's slower at
 
 `recursive_fib(28)` is a large number of bare recursive calls and not
-much else; Geblang trails Python, PHP, and Node there. Call-heavy
-code pays for the per-call type validation that reified generics and
-enforced signatures require - 1.17.0's dispatch-loop work narrowed
-the gap, and further call-path tuning is ongoing. `regex_match` cost
-is dominated by the Go regex engine: the cached native dispatch
-puts it ahead of CPython, still behind PCRE (PHP) and V8's Irregexp
-(Node).
+much else; Geblang trails Python, PHP, and Node there. `regex_match`
+runs ahead of CPython but behind PHP and Node.
 
 For everyday application code - request handlers, parsing JSON,
 walking lists and dicts, modest loops - the per-call difference
@@ -422,7 +412,7 @@ chapter covers the full surface.
 
 ## Status
 
-Geblang is at version 1.53.1 and under active development, with
+Geblang is at version 1.53.2 and under active development, with
 regular minor releases since 1.0 (see the release notes chapter for
 the full history). The bytecode VM is the default execution path,
 including for `geblang test`; the tree-walking evaluator is a

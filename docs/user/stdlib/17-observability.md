@@ -277,8 +277,7 @@ io.println("elapsed ms: ${ms}");
 
 ## Profiler
 
-Import `profiler` for precise CPU time and heap measurements from a native
-Go runtime interface. Use `profiler.snapshot()` and `profiler.delta()` together
+Import `profiler` for precise CPU time and heap measurements. Use `profiler.snapshot()` and `profiler.delta()` together
 to bracket a section of code, or call `profiler.memory()` and `profiler.cpu()`
 for one-off readings.
 

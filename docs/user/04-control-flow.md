@@ -9,6 +9,8 @@ such as `score`, `items` or `person`. Declare them first (for example,
 Conditions must be `bool`.
 
 ```gb
+import io;
+
 if (score >= 90) {
     io.println("excellent");
 } else if (score >= 60) {
@@ -18,10 +20,18 @@ if (score >= 90) {
 }
 ```
 
-There is no implicit truthiness. Check length, nullability, or equality
-directly:
+There is no implicit truthiness. Every condition (`if`, `else if`, `while`,
+the `for` condition, the ternary, `!`, `&&`, `||`, `assert` and comprehension
+filters) must be a `bool`; any other value raises `TypeError` at run time.
+When the condition's type is a built-in that is never `bool`, such as `int`,
+`string` or `list<T>`, `geblang check` reports it as an error and the program
+does not start. The right operand of `&&` and `||` is reported as a warning,
+because it is not evaluated when the left operand decides the result. Check
+length, nullability, or equality directly:
 
 ```gb
+import io;
+
 if (items.length() > 0 && currentUser != null) {
     io.println("ready");
 }
@@ -30,6 +40,8 @@ if (items.length() > 0 && currentUser != null) {
 ## Loops
 
 ```gb
+import io;
+
 while (i < 10) {
     i++;
 }
@@ -56,10 +68,28 @@ name is rejected ("unknown type ..."). When the elements arrive through `any`,
 each one is checked as it is bound and a mismatch raises a `TypeError`. Omit the
 type to let it be inferred from the iterable.
 
+Each pass of a `for-in` loop has its own loop variable, so a closure created in
+the body keeps the value from its pass:
+
+```gb
+import io;
+
+list<callable> readers = [];
+for (n in [1, 2, 3]) {
+    readers.push(func(): int { return n; });
+}
+io.println([(r as callable)() for r in readers]); # [1, 2, 3]
+```
+
+A C-style `for` loop has one counter for the whole loop, so closures created in
+its body all see the counter's final value.
+
 Use `for-in` for collections and generators. Use C-style `for` loops when the
 index itself matters:
 
 ```gb
+import io;
+
 list<string> names = ["Ada", "Grace", "Linus"];
 
 for (int i = 0; i < names.length(); i++) {
@@ -74,6 +104,8 @@ Use this pattern when you need both the current value and its position.
 Range literals support an optional `by` step:
 
 ```gb
+import io;
+
 for (i in 0..10 by 2) {    # 0 2 4 6 8 10
     io.print("${i} ");
 }
@@ -110,6 +142,8 @@ directly:
 - A **string** yields single-character strings, matching `.chars()`.
 
 ```gb
+import io;
+
 for (k, v in {"a": 1, "b": 2}) {
     io.println("${k}=${v}");      # a=1  b=2
 }
@@ -153,7 +187,8 @@ Python-style counterpart: `zrange(0, 3)` is `[0, 1, 2]`, and the one-arg form
 optional step and infer a negative step when `start > end`. The `a..b` and
 `a..<b` operators are the inclusive and exclusive range-literal equivalents.
 `collections.range` is not a builtin but a module function that produces the
-same exclusive range lazily.
+same exclusive range lazily. `range` and `zrange` raise `ValueError` for a
+list over 67108864 elements.
 
 ## Range methods and properties
 
@@ -192,13 +227,16 @@ false
 ```
 
 `toList()` materialises the range into a list. Avoid it for large ranges -
-iterate with `for-in` instead.
+iterate with `for-in` instead. A range over 67108864 elements raises
+`ValueError`.
 
 `first` and `last` return `null` for empty ranges (e.g. `5..3`).
 
 A range converts to a string via `as string` or interpolation:
 
 ```gb
+import io;
+
 io.println(r as string);         # 0..10 by 2
 io.println("range: ${r}");       # range: 0..10 by 2
 ```
@@ -206,6 +244,8 @@ io.println("range: ${r}");       # range: 0..10 by 2
 ## Destructuring
 
 ```gb
+import io;
+
 let [first, second] = pair;
 let {name, age} = person;
 
@@ -251,6 +291,8 @@ Destructuring is best for small, well-known shapes. For request bodies, decoded
 JSON, or optional fields, check membership first so errors are clearer:
 
 ```gb
+import io;
+
 if (person.hasKey("name")) {
     let name = person["name"];
     io.println(name);
@@ -283,6 +325,7 @@ let byScore  = {p.name: p.score for p in players};
 
 A comprehension can carry zero or more `if` filters after the `for`. They
 chain as logical `AND` - the body fires only when every filter passes.
+Each filter must evaluate to `bool`; any other value raises `TypeError`.
 
 ```gb
 let primes = [x for x in range(2, 20) if x > 1 if x % 2 != 0 if x % 3 != 0];
@@ -456,6 +499,8 @@ a `MatchError` is thrown if no case matches and there is no default.
 Match expressions can appear anywhere a value is expected:
 
 ```gb
+import io;
+
 io.println(match (x % 2) {
     case 0 => "even";
     default => "odd";
@@ -534,6 +579,8 @@ any one of them does. Alternates are bindless - they cover literals,
 constants, bare types (or unions), and enum variants without payload.
 
 ```gb
+import io;
+
 match (x) {
     case 1 | 2 | 3 => io.println("small");
     case Color.Red | Color.Blue => io.println("warm-ish");
@@ -565,6 +612,8 @@ typed case with an internal `if/else`.
 An `if` guard filters a case with an additional boolean condition:
 
 ```gb
+import io;
+
 match (score) {
     case int n if (n >= 90) => io.println("A");
     case int n if (n >= 70) => io.println("B");
@@ -577,6 +626,8 @@ match (score) {
 `case` can match by type, binding the value to a name if it matches:
 
 ```gb
+import io;
+
 match (value) {
     case int n    => io.println("int: " + (n as string));
     case string s => io.println("string: " + s);
@@ -671,6 +722,8 @@ pattern; the case falls through to whichever later case (typed,
 literal, or default) can handle it.
 
 ```gb
+import io;
+
 let value = "hello";
 match (value) {
     case [int a, int b] => io.println("a pair");
@@ -716,6 +769,8 @@ it.
 script exits. Deferred calls run in last-in, first-out order.
 
 ```gb
+import io;
+
 func run(): void {
     defer io.println("done");
     io.println("working");
@@ -754,6 +809,8 @@ dropped and the original error continues to the caller. A deferred call that
 throws a `FatalError` stops at once, skipping the remaining deferred calls.
 
 ```gb
+import io;
+
 func close(string name): void {
     io.println("closing ${name}");
     throw IOError("${name} failed to close");
@@ -788,6 +845,9 @@ surrounding `try` can catch. A `return` or `break` inside such a `finally`
 discards the exit, as it discards a pending error.
 
 ```gb
+import io;
+import sys;
+
 func save(): void {
     defer io.println("deferred");
     try {
@@ -803,6 +863,8 @@ func save(): void {
 locks:
 
 ```gb
+import io;
+
 func writeLocked(any file, string text): void {
     io.lock(file);
     defer io.unlock(file);

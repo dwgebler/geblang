@@ -20,7 +20,8 @@ type sseEvent struct {
 }
 
 // readSSEEvent returns the next dispatched event, or nil at end of stream. lastID carries the id across events, as the SSE spec requires.
-func readSSEEvent(r *bufio.Reader, lastID *string) (*sseEvent, error) {
+// maxBytes bounds one event's accumulated data; 0 means unlimited.
+func readSSEEvent(r *bufio.Reader, lastID *string, maxBytes int) (*sseEvent, error) {
 	var data strings.Builder
 	hasData := false
 	eventType := ""
@@ -60,6 +61,9 @@ func readSSEEvent(r *bufio.Reader, lastID *string) (*sseEvent, error) {
 		case "data":
 			if hasData {
 				data.WriteByte('\n')
+			}
+			if maxBytes > 0 && data.Len()+len(value) > maxBytes {
+				return nil, runtime.ClassifiedError{Class: "IOError", Message: fmt.Sprintf("server-sent event data exceeds %d bytes", maxBytes)}
 			}
 			data.WriteString(value)
 			hasData = true

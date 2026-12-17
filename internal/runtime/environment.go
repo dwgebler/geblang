@@ -20,6 +20,15 @@ type Binding struct {
 	ImportSource string
 	// Type is the declared annotation; nil for an untyped binding.
 	Type *ast.TypeRef
+	// Lazy marks Value as a *LazyCopy standing in for the value.
+	Lazy bool
+}
+
+func (b Binding) settled() Binding {
+	if b.Lazy {
+		b.Value, b.Lazy = b.Value.(*LazyCopy).Settle(), false
+	}
+	return b
 }
 
 // Environment is the evaluator's lexical scope. The mutex guards
@@ -164,10 +173,10 @@ func (e *Environment) ForEachBinding(visit func(name string, b Binding)) {
 	e.mu.RLock()
 	defer e.mu.RUnlock()
 	for i := uint8(0); i < e.inlineCount; i++ {
-		visit(e.inline[i].name, e.inline[i].binding)
+		visit(e.inline[i].name, e.inline[i].binding.settled())
 	}
 	for name, b := range e.store {
-		visit(name, b)
+		visit(name, b.settled())
 	}
 }
 
@@ -236,6 +245,7 @@ func (e *Environment) DefineFunction(name string, fn Function) error {
 		if binding.Imported {
 			return fmt.Errorf("%q is already declared in this scope", name)
 		}
+		binding = binding.settled()
 		switch value := binding.Value.(type) {
 		case Function:
 			e.setLocked(name, Binding{Value: OverloadedFunction{Name: name, Overloads: []Function{value, fn}}, Constant: true})
@@ -260,6 +270,7 @@ func (e *Environment) ReplaceFunction(name string, body *ast.BlockStatement, rep
 	if !exists {
 		return fmt.Errorf("%q is not declared", name)
 	}
+	binding = binding.settled()
 	switch value := binding.Value.(type) {
 	case Function:
 		if value.Body == body {
@@ -287,7 +298,7 @@ func (e *Environment) Assign(name string, value Value) error {
 			e.writeUnlock(locked)
 			return fmt.Errorf("cannot assign to constant %q", name)
 		}
-		binding.Value = value
+		binding.Value, binding.Lazy = value, false
 		e.setLocked(name, binding)
 		e.writeUnlock(locked)
 		return nil
@@ -304,6 +315,9 @@ func (e *Environment) Get(name string) (Value, bool) {
 	locked := e.readLock()
 	if binding, exists := e.lookupLocked(name); exists {
 		e.readUnlock(locked)
+		if binding.Lazy {
+			binding = binding.settled()
+		}
 		if binding.Imported {
 			if ref, ok := binding.Value.(*ImportedVar); ok {
 				return ref.current(), true

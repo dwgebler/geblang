@@ -2,6 +2,8 @@ package native
 
 import (
 	"fmt"
+	"strings"
+	"unicode/utf8"
 
 	"geblang/internal/runtime"
 )
@@ -23,7 +25,10 @@ func StringPadMethod(method, s string, args []runtime.Value) (runtime.Value, err
 		}
 		pad = padStr.Value
 	}
-	fill := padFill(pad, width-len([]rune(s)))
+	fill, err := padFill("string."+method, pad, width, s)
+	if err != nil {
+		return nil, err
+	}
 	if method == "padStart" {
 		return runtime.String{Value: fill + s}, nil
 	}
@@ -43,15 +48,30 @@ func widthArg(v runtime.Value) (int, error) {
 	return 0, runtime.ClassifiedError{Class: "TypeError", Message: fmt.Sprintf("index must be int, got %s", v.TypeName())}
 }
 
-// padFill repeats pad from its first character to exactly n characters.
-func padFill(pad string, n int) string {
+// padFill repeats pad from its first character until s reaches width characters.
+func padFill(label, pad string, width int, s string) (string, error) {
+	count := utf8.RuneCountInString(s)
+	if width <= count {
+		return "", nil
+	}
+	if err := checkPadSize(label, pad, width-count, len(s)); err != nil {
+		return "", err
+	}
+	return padRunes(pad, width-count), nil
+}
+
+func checkPadSize(label, pad string, n, extra int) error {
+	if n/utf8.RuneCountInString(pad) >= (MaxValueBytes-extra)/len(pad) {
+		return SizeLimitError(label)
+	}
+	return nil
+}
+
+// padRunes repeats pad from its first character to exactly n characters.
+func padRunes(pad string, n int) string {
 	if n <= 0 {
 		return ""
 	}
-	padRunes := []rune(pad)
-	out := make([]rune, n)
-	for i := range out {
-		out[i] = padRunes[i%len(padRunes)]
-	}
-	return string(out)
+	runes := []rune(pad)
+	return strings.Repeat(pad, n/len(runes)) + string(runes[:n%len(runes)])
 }

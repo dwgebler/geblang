@@ -1,0 +1,10 @@
+/**
+ * @category Tests
+ * @summary geblang check MUST warn when an untyped local that hides an
+ *          imported module is used like that module.
+ */
+import json;
+
+func encode(any json): any {
+    return json.stringify([1]);
+}

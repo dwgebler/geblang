@@ -1,0 +1,276 @@
+/**
+ * @title Queue nack (1.53.2)
+ * @summary nack(message, requeue) against an in-process SQS mock:
+ * requeue makes the message visible again, requeue false deletes it,
+ * received messages carry deliveryCount, a throwing consume handler
+ * requeues the message before the error propagates, a message the handler
+ * settled itself is not acked or requeued again, and a queue without nack
+ * raises NotSupportedError.
+ */
+import test;
+import http;
+import io;
+import path;
+import messaging;
+import messaging.contract as contract;
+import messaging.managed as managed;
+import async;
+import net;
+
+func startMock(): dict<string, any> {
+    let dir = io.tempDir("sqsnack_");
+    let server = http.listen("127.0.0.1:0", func(dict<string, any> req): dict<string, any> {
+        string body = req["body"] as string;
+        string log = path.join(dir, "actions");
+        string action = body.split("&")[0] as string;
+        io.appendText(
+            log,
+            action + (body.contains("VisibilityTimeout=0") ? " visibility=0" : "") + "\n"
+        );
+        if (action == "Action=ReceiveMessage") {
+            return {
+                "status": 200,
+                "headers": {},
+                "body": "<ReceiveMessageResponse><ReceiveMessageResult><Message>"
+                    + "<MessageId>m-1</MessageId><ReceiptHandle>handle-abc</ReceiptHandle>"
+                    + "<Body>payload</Body><Attribute><Name>ApproximateReceiveCount</Name><Value>3</Value></Attribute>"
+                    + "</Message></ReceiveMessageResult></ReceiveMessageResponse>",
+            };
+        }
+        return {"status": 200, "headers": {}, "body": "<Response/>"};
+    });
+    return {"server": server, "url": "http://" + http.serverAddr(server) + "/123/q", "dir": dir};
+}
+
+func queueFor(dict<string, any> mock): any {
+    return messaging.connect({
+        "driver": "sqs",
+        "region": "us-east-1",
+        "queueUrl": mock["url"],
+        "accessKey": "AK",
+        "secretKey": "SK",
+    });
+}
+
+func actions(dict<string, any> mock): list<string> {
+    return io.readText(path.join(mock["dir"] as string, "actions")).trim().split("\n");
+}
+
+class Plain implements contract.MessageQueue {
+    func publish(any payload): void {}
+    func receive(int timeoutMs): ?dict<string, any> {
+        return null;
+    }
+    func ack(any messageId): void {}
+    func consume(callable handler): void {}
+    func close(): void {}
+}
+
+class Recording implements contract.MessageQueue {
+    list<string> calls = [];
+    func publish(any payload): void {}
+    func receive(int timeoutMs): ?dict<string, any> {
+        return null;
+    }
+    func ack(any messageId): void {
+        this.calls.push("ack ${messageId}");
+    }
+    func consume(callable handler): void {}
+    func close(): void {}
+}
+
+class MessagingNackTest extends test.Test {
+    @test
+    func receiveReportsDeliveryCount(): void {
+        let mock = startMock();
+        defer io.remove(mock["dir"] as string);
+
+        let msg = queueFor(mock).receive(0) as dict<string, any>;
+
+        http.shutdown(mock["server"]);
+        this.assertEquals(3, msg["deliveryCount"]);
+        this.assertEquals(true, msg["redelivered"]);
+    }
+
+    @test
+    func nackRequeueMakesTheMessageVisible(): void {
+        let mock = startMock();
+        defer io.remove(mock["dir"] as string);
+        let q = queueFor(mock);
+        let msg = q.receive(0) as dict<string, any>;
+
+        q.nack(msg);
+
+        http.shutdown(mock["server"]);
+        this.assertEquals(
+            ["Action=ReceiveMessage", "Action=ChangeMessageVisibility visibility=0"],
+            actions(mock)
+        );
+    }
+
+    @test
+    func nackWithoutRequeueDeletesTheMessage(): void {
+        let mock = startMock();
+        defer io.remove(mock["dir"] as string);
+        let q = queueFor(mock);
+        let msg = q.receive(0) as dict<string, any>;
+
+        q.nack(msg, false);
+
+        http.shutdown(mock["server"]);
+        this.assertEquals(["Action=ReceiveMessage", "Action=DeleteMessage"], actions(mock));
+    }
+
+    @test
+    func throwingConsumeHandlerRequeuesThenPropagates(): void {
+        let mock = startMock();
+        defer io.remove(mock["dir"] as string);
+        let q = queueFor(mock);
+        string seen = "";
+
+        try {
+            q.consume(func(any msg): void {
+                throw ValueError("bad message");
+            });
+        } catch (ValueError e) {
+            seen = e.message;
+        }
+
+        http.shutdown(mock["server"]);
+        this.assertEquals("bad message", seen);
+        this.assertEquals(
+            ["Action=ReceiveMessage", "Action=ChangeMessageVisibility visibility=0"],
+            actions(mock)
+        );
+    }
+
+    @test
+    func handlerThatSettlesTheMessageIsNotAckedAgain(): void {
+        let mock = startMock();
+        defer io.remove(mock["dir"] as string);
+        let q = queueFor(mock);
+        list<bool> done = [false];
+
+        q.consumeUntil(func(any msg): void {
+            q.nack(msg, false);
+            done[0] = true;
+        }, func(): bool { return done[0]; });
+
+        http.shutdown(mock["server"]);
+        this.assertEquals(["Action=ReceiveMessage", "Action=DeleteMessage"], actions(mock));
+    }
+
+    @test
+    func handlerThatSettlesThenThrowsIsNotRequeued(): void {
+        let mock = startMock();
+        defer io.remove(mock["dir"] as string);
+        let q = queueFor(mock);
+        string seen = "";
+
+        try {
+            q.consume(func(any msg): void {
+                q.ack(msg);
+                throw ValueError("after ack");
+            });
+        } catch (ValueError e) {
+            seen = e.message;
+        }
+
+        http.shutdown(mock["server"]);
+        this.assertEquals("after ack", seen);
+        this.assertEquals(["Action=ReceiveMessage", "Action=DeleteMessage"], actions(mock));
+    }
+
+    @test
+    func untrackedQueueIsAckedAfterTheHandlerReturns(): void {
+        let q = Recording();
+
+        managed.handle(q, func(any msg): void {}, {"handle": "h1"});
+
+        this.assertEquals(["ack h1"], q.calls);
+    }
+
+    @test
+    func queueWithoutNackRaisesNotSupportedError(): void {
+        this.assertThrowsOf(func(): void {
+            Plain().nack({"id": "1"});
+        }, contract.NotSupportedError, "nack is not supported");
+    }
+}
+
+const string NUL = "\u{0}";
+
+/** Accepts one STOMP client, sends CONNECTED and one redelivered MESSAGE, and returns everything the client wrote. */
+func recordingBroker(): dict<string, any> {
+    let listener = net.listenTcp("127.0.0.1:0");
+    let addr = net.localAddr(listener) as string;
+    let task = async.run(func(): string {
+        let conn = net.accept(listener);
+        net.write(conn, "CONNECTED\nversion:1.2\n\n" + NUL);
+        net.write(conn, "MESSAGE\nmessage-id:m1\nack:a1\nredelivered:true\n\nbody" + NUL);
+        string seen = "";
+        try {
+            string chunk = net.read(conn, 65536) as string;
+            while (chunk != "") {
+                seen = seen + chunk;
+                chunk = net.read(conn, 65536) as string;
+            }
+        } catch (IOError e) {}
+        net.close(conn);
+        net.close(listener);
+        return seen;
+    });
+    return {"addr": addr, "task": task};
+}
+
+func stompFor(dict<string, any> b): any {
+    let parts = net.splitHostPort(b["addr"] as string);
+    return messaging.connect({
+        "driver": "stomp",
+        "host": parts["host"],
+        "port": (parts["port"] as string).toInt(),
+        "destination": "/queue/orders",
+    });
+}
+
+class StompNackTest extends test.Test {
+    @tag("integration")
+    @test
+    func nackSendsNackFramesAndReportsRedelivery(): void {
+        let b = recordingBroker();
+        let q = stompFor(b);
+        let msg = q.receive(5000) as dict<string, any>;
+
+        q.nack(msg);
+        q.nack(msg, false);
+        q.close();
+        string written = async.await(b["task"]) as string;
+
+        this.assertEquals(true, msg["redelivered"]);
+        this.assertEquals(null, msg["deliveryCount"]);
+        this.assertContains(written, "NACK\nid:a1\n\n" + NUL);
+        this.assertContains(written, "NACK\nid:a1\nrequeue:false\n\n" + NUL);
+    }
+
+    @tag("integration")
+    @test
+    func throwingConsumeHandlerNacksBeforePropagating(): void {
+        let b = recordingBroker();
+        let q = stompFor(b);
+        string seen = "";
+
+        try {
+            q.consume(func(any msg): void {
+                throw ValueError("bad message");
+            });
+        } catch (ValueError e) {
+            seen = e.message;
+        }
+        q.close();
+        string written = async.await(b["task"]) as string;
+
+        this.assertEquals("bad message", seen);
+        this.assertContains(written, "NACK\nid:a1\n\n" + NUL);
+        this.assertFalse(written.contains(NUL + "ACK\n"));
+    }
+}

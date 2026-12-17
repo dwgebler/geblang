@@ -219,6 +219,9 @@ shape they're declared in. When a behaviour needs to vary, design for it:
   itself is the thing that varies:
 
 ```gb
+import datetime;
+import io;
+
 class Clock {
     callable now;
 
@@ -249,6 +252,8 @@ is reported under the class name, followed by the line that created the
 instance:
 
 ```gb
+import io;
+
 int nextId = 0;
 
 func allocate(): int {
@@ -445,6 +450,8 @@ counts the arguments it expands to, so spreading an empty list passes none.
 Automatic parent constructor example:
 
 ```gb
+import io;
+
 class Base {
     int count = 0;
 
@@ -763,6 +770,8 @@ declare a mutable class-level field that any code in scope can read
 and reassign.
 
 ```gb
+import io;
+
 class Build {
     static const VERSION = "0.1.0";
 
@@ -862,6 +871,8 @@ Apply the `@immutable` decorator to freeze every instance after its constructor
 returns. Fields are readable; any assignment to a field raises `ImmutableError`.
 
 ```gb
+import io;
+
 @immutable
 class Point {
     int x;
@@ -951,6 +962,8 @@ usually needs, from its declared fields:
   replaced.
 
 ```gb
+import io;
+
 @dataclass
 class Point {
     int x;
@@ -1151,6 +1164,8 @@ Classes that implement the interface and don't override the method
 inherit the body as-is. Classes that override get their own.
 
 ```gb
+import io;
+
 interface Greetable {
     string name;
     func greet(): string {
@@ -1499,6 +1514,8 @@ returned instance so it still satisfies `instanceof` against the
 original class name:
 
 ```gb
+import io;
+
 class JsonRepository {
     string conn;
 
@@ -1732,6 +1749,8 @@ as `"EU"`. A field without an initialiser holds `null` and the barrier does
 not run until its first write.
 
 ```gb
+import io;
+
 func upper(string v): string {
     return v.upper();
 }
@@ -1787,6 +1806,8 @@ in the module that declares the field, and its errors raise at the write as
 above. A static field with no initialiser keeps `null` until its first write.
 
 ```gb
+import io;
+
 func clamp(int v): int {
     return v > 10 ? 10 : v;
 }
@@ -1879,6 +1900,9 @@ composites, and type and function arguments.
 Reflection:
 
 ```gb
+import io;
+import reflect;
+
 for (p in reflect.parameters(show)) {
     if ((p as dict<string, any>).contains("decorators")) {
         for (d in p["decorators"] as list<any>) {
@@ -2120,6 +2144,8 @@ check and document.
 `__setIndex` for writes:
 
 ```gb
+import io;
+
 class Headers {
     dict<string, string> values;
 
@@ -2158,6 +2184,8 @@ useful for middleware, guards, predicates, command handlers, and strategy
 objects that need constructor state.
 
 ```gb
+import io;
+
 class Prefixer {
     string prefix;
 
@@ -2194,6 +2222,8 @@ Operator methods customize how instances interact with operators:
 Example:
 
 ```gb
+import io;
+
 class Money {
     int cents;
 
@@ -2283,6 +2313,8 @@ analyzer rejects mismatches at compile time, and the runtime checks
 the actual returned value as a defensive backstop.
 
 ```gb
+import io;
+
 class Money {
     int cents;
 
@@ -2444,24 +2476,24 @@ Managers* below).
 ```gb
 import io;
 
-class FileHandle {
+class LogFile {
     string path;
-    int fd;
+    io.FileHandle fd;
 
-    func FileHandle(string path) {
+    func LogFile(string path) {
         this.path = path;
         this.fd = io.open(path, "r");
     }
 
-    func ~FileHandle() {
+    func ~LogFile() {
         io.close(this.fd);
         io.println("closed " + this.path);
     }
 }
 
-let f = FileHandle("data.txt");
+let f = LogFile("data.txt");
 /* ... use f ... */
-/* At program exit (or when `del f;` runs), ~FileHandle fires. */
+/* At program exit (or when `del f;` runs), ~LogFile fires. */
 ```
 
 After the exit sweep, the runtime closes the native handles the program left
@@ -2567,6 +2599,8 @@ itself, also implement `__iter()` which returns the iterator (often a
 fresh instance, or `this` after resetting internal state):
 
 ```gb
+import io;
+
 class Range {
     int from;
     int to;
@@ -2623,6 +2657,8 @@ on the bound resource. It is a scoped-cleanup construct, distinct from the
 destructor lifecycle.
 
 ```gb
+import io;
+
 class Transaction {
     string label;
 
@@ -2711,6 +2747,9 @@ class Tagged {
 The symmetric `parseAs(text, ClassRef)` reconstructs an instance:
 
 ```gb
+import io;
+import json;
+
 let p = json.parseAs("{\"x\": 3, \"y\": 4}", Point);
 io.println(p.x);
 io.println(p.y);
@@ -2742,6 +2781,9 @@ missing parameter with no default raises a runtime error, even when the
 parameter is nullable:
 
 ```gb
+import io;
+import json;
+
 class Endpoint {
     string host;
     int port;
@@ -2782,6 +2824,8 @@ A variant with a payload, named without a call, is its constructor function. It
 can be stored, passed to a function, or used as a callback:
 
 ```gb
+import io;
+
 let ok = Result.Ok;
 io.println(ok("saved"));                # Result.Ok(saved)
 io.println(["a", "b"].map(Result.Err)); # [Result.Err(a), Result.Err(b)]

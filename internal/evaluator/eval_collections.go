@@ -17,11 +17,11 @@ func collectionsLength(call *ast.CallExpression, args []runtime.Value) (runtime.
 	}
 	switch value := args[0].(type) {
 	case *runtime.List:
-		return runtime.SmallInt{Value: int64(len(value.Elements))}, nil
+		return runtime.SmallInt{Value: int64(value.Len())}, nil
 	case runtime.Dict:
 		return runtime.SmallInt{Value: int64(value.Len())}, nil
 	case runtime.Set:
-		return runtime.SmallInt{Value: int64(len(value.Elements))}, nil
+		return runtime.SmallInt{Value: int64(value.Len())}, nil
 	case runtime.String:
 		return runtime.SmallInt{Value: int64(len([]rune(value.Value)))}, nil
 	case runtime.Bytes:
@@ -51,7 +51,7 @@ func (e *Evaluator) collectionsContains(call *ast.CallExpression, args []runtime
 	}
 	switch value := args[0].(type) {
 	case *runtime.List:
-		for _, element := range value.Elements {
+		for _, element := range value.Items() {
 			eq, err := e.valuesEqual(element, args[1])
 			if err != nil {
 				return nil, err
@@ -65,7 +65,7 @@ func (e *Evaluator) collectionsContains(call *ast.CallExpression, args []runtime
 		_, ok := value.GetEntry(native.DictKey(args[1]))
 		return runtime.Bool{Value: ok}, nil
 	case runtime.Set:
-		_, ok := value.Elements[native.DictKey(args[1])]
+		_, ok := value.Lookup(native.DictKey(args[1]))
 		return runtime.Bool{Value: ok}, nil
 	case runtime.String:
 		needle, ok := args[1].(runtime.String)
@@ -90,9 +90,10 @@ func collectionsReverse(call *ast.CallExpression, args []runtime.Value) (runtime
 	}
 	switch value := args[0].(type) {
 	case *runtime.List:
-		out := make([]runtime.Value, len(value.Elements))
-		for i := range value.Elements {
-			out[len(value.Elements)-1-i] = value.Elements[i]
+		items := value.Items()
+		out := make([]runtime.Value, len(items))
+		for i := range items {
+			out[len(items)-1-i] = items[i]
 		}
 		return &runtime.List{Elements: out}, nil
 	case runtime.String:
@@ -120,7 +121,7 @@ func (e *Evaluator) collectionsSort(call *ast.CallExpression, args []runtime.Val
 	if !ok {
 		return nil, fmt.Errorf("%s expects list", call.Callee.String())
 	}
-	out := append([]runtime.Value(nil), list.Elements...)
+	out := append([]runtime.Value(nil), list.Items()...)
 	var compareErr error
 	sort.SliceStable(out, func(i, j int) bool {
 		if compareErr != nil {
@@ -151,8 +152,9 @@ func collectionsJoin(call *ast.CallExpression, args []runtime.Value) (runtime.Va
 	if !ok {
 		return nil, fmt.Errorf("%s separator must be string", call.Callee.String())
 	}
-	parts := make([]string, 0, len(list.Elements))
-	for _, element := range list.Elements {
+	items := list.Items()
+	parts := make([]string, 0, len(items))
+	for _, element := range items {
 		if text, ok := element.(runtime.String); ok {
 			parts = append(parts, text.Value)
 		} else {
@@ -205,10 +207,10 @@ func collectionsIteratorFor(value runtime.Value, label string) (collectionsItera
 	case *runtime.List:
 		index := 0
 		return collectionsIterator{next: func() (runtime.Value, bool, error) {
-			if index >= len(v.Elements) {
+			next, ok := v.At(index)
+			if !ok {
 				return nil, false, nil
 			}
-			next := v.Elements[index]
 			index++
 			return next, true, nil
 		}}, nil
@@ -423,11 +425,15 @@ func valuesEqualSimpleIn(left runtime.Value, right runtime.Value, guard *runtime
 	switch leftValue := left.(type) {
 	case *runtime.List:
 		rightValue, ok := right.(*runtime.List)
-		if !ok || len(leftValue.Elements) != len(rightValue.Elements) {
+		if !ok {
 			return false
 		}
-		for i, element := range leftValue.Elements {
-			if !valuesEqualSimpleIn(element, rightValue.Elements[i], guard, depth+1) {
+		leftItems, rightItems := leftValue.Items(), rightValue.Items()
+		if len(leftItems) != len(rightItems) {
+			return false
+		}
+		for i, element := range leftItems {
+			if !valuesEqualSimpleIn(element, rightItems[i], guard, depth+1) {
 				return false
 			}
 		}
@@ -449,11 +455,11 @@ func valuesEqualSimpleIn(left runtime.Value, right runtime.Value, guard *runtime
 		return equal
 	case runtime.Set:
 		rightValue, ok := right.(runtime.Set)
-		if !ok || len(leftValue.Elements) != len(rightValue.Elements) {
+		if !ok || leftValue.Len() != rightValue.Len() {
 			return false
 		}
-		for key, entry := range leftValue.Elements {
-			other, ok := rightValue.Elements[key]
+		for key, entry := range leftValue.All() {
+			other, ok := rightValue.Lookup(key)
 			if !ok || !valuesEqualSimpleIn(entry.Value, other.Value, guard, depth+1) {
 				return false
 			}

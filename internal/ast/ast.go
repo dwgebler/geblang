@@ -1200,6 +1200,9 @@ func (e *DecimalLiteral) ParsedValue() (*big.Rat, error) {
 	return e.parsed, e.parseErr
 }
 
+// MaxDecimalExponent bounds the exponent so text cannot force a 10^N bignum.
+const MaxDecimalExponent = 10000
+
 // ParseDecimalLiteral parses a decimal literal body (underscore
 // separators) into a big.Rat.
 func ParseDecimalLiteral(lit string) (*big.Rat, error) {
@@ -1222,6 +1225,9 @@ func ParseDecimalLiteral(lit string) (*big.Rat, error) {
 		exponent, err := strconv.Atoi(exponentText)
 		if err != nil {
 			return nil, fmt.Errorf("invalid decimal literal %q", lit)
+		}
+		if absInt(exponent) > MaxDecimalExponent {
+			return nil, fmt.Errorf("decimal exponent %d out of range (limit %d)", exponent, MaxDecimalExponent)
 		}
 		scale := new(big.Int).Exp(big.NewInt(10), big.NewInt(int64(absInt(exponent))), nil)
 		if exponent >= 0 {

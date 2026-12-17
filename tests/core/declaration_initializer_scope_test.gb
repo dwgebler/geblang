@@ -1,0 +1,66 @@
+import test;
+
+func lengthOf(string s): int {
+    if (true) {
+        int s = s.length();
+        return s + 1;
+    }
+    return 0;
+}
+
+func joined(): string {
+    list<string> items = ["a", "b"];
+    if (true) {
+        let items = items.join(",");
+        return items.upper();
+    }
+    return "";
+}
+
+class Labeller {
+    func size(string label): int {
+        if (true) {
+            const label = label.length();
+            return label * 2;
+        }
+        return 0;
+    }
+}
+
+class SubLabeller extends Labeller {}
+
+class DeclarationInitializerScopeTest extends test.Test {
+    @test
+    func initializerReadsOuterBindingInFunction(): void {
+        this.assertEquals(4, lengthOf("abc"));
+        this.assertEquals("A,B", joined());
+    }
+
+    @test
+    func initializerReadsOuterBindingInOwnAndInheritedMethod(): void {
+        this.assertEquals(8, Labeller().size("four"));
+        this.assertEquals(8, SubLabeller().size("four"));
+    }
+
+    @test
+    func initializerReadsOuterBindingInClosure(): void {
+        let measure = func(string s): int {
+            if (true) {
+                int s = s.length();
+                return s;
+            }
+            return 0;
+        };
+        this.assertEquals(2, measure("ab"));
+    }
+
+    @test
+    func initializerReadsOuterLocalInNestedBlock(): void {
+        string text = "hello";
+        if (true) {
+            int text = text.length();
+            this.assertEquals(5, text);
+        }
+        this.assertEquals("hello", text);
+    }
+}

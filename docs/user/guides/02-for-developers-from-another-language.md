@@ -427,13 +427,13 @@ and return the receiver. Use the list methods `.sorted()`, `.reversed()`, or
 ```gb
 import io;
 
-let nums = [1, 2, 3];
-nums.push(4);
-io.println(nums);            /* [1, 2, 3, 4] */
+let nums = [3, 1, 2];
+nums.push(0);
+io.println(nums);            /* [3, 1, 2, 0] */
 
-let copy = nums.sorted();
-io.println(copy);            /* [1, 2, 3, 4] */
-io.println(nums);            /* [1, 2, 3, 4] - unchanged */
+let sortedNums = nums.sorted();
+io.println(sortedNums);      /* [0, 1, 2, 3] */
+io.println(nums);            /* [3, 1, 2, 0] - unchanged */
 ```
 
 **`decimal` and `float` do not mix in arithmetic**

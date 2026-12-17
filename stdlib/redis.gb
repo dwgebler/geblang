@@ -7,6 +7,8 @@ import time;
 # Reject an implausible bulk length instead of allocating toward the deadline (Redis proto-max-bulk-len default).
 let MAX_BULK_BYTES = 536870912;
 let DEFAULT_TIMEOUT_MS = 5000;
+let MAX_REPLY_DEPTH = 128;
+let MAX_LINE_BYTES = 65536;
 
 func encodeCommand(list<string> parts): string {
     string out = "*" + (parts.length() as string) + "\r\n";
@@ -105,6 +107,9 @@ class RespReader {
                 this.materialize();
                 continue;
             }
+            if (off > MAX_LINE_BYTES) {
+                throw IOError("redis: reply line exceeds ${MAX_LINE_BYTES} bytes");
+            }
             if (this.buf.get(this.pos + off) == 13 && this.buf.get(this.pos + off + 1) == 10) {
                 let line = this.buf.slice(this.pos, this.pos + off);
                 this.pos = this.pos + off + 2;
@@ -124,7 +129,7 @@ class RespReader {
         return value;
     }
 
-    func readValue(): any {
+    func readValue(int depth = 0): any {
         this.ensure(1);
         int kind = this.buf.get(this.pos);
         this.pos = this.pos + 1;
@@ -162,9 +167,12 @@ class RespReader {
             if (count < 0) {
                 return null;
             }
+            if (depth >= MAX_REPLY_DEPTH) {
+                throw IOError("redis: reply nesting exceeds ${MAX_REPLY_DEPTH} levels");
+            }
             list<any> values = [];
             for (let i = 0; i < count; i = i + 1) {
-                values.push(this.readValue());
+                values.push(this.readValue(depth + 1));
             }
             return values;
         }

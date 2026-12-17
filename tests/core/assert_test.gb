@@ -7,7 +7,6 @@
 import test;
 
 class AssertTest extends test.Test {
-
     @test
     func truthyConditionIsNoOp(): void {
         # Should not throw.
@@ -85,5 +84,33 @@ class AssertTest extends test.Test {
             threw = true;
         }
         this.assertTrue(threw);
+    }
+
+    @test
+    func nonBoolConditionThrowsTypeError(): void {
+        list<any> values = [1, "yes", null, [true]];
+        for (value in values) {
+            let message = "";
+            try {
+                assert(value);
+            } catch (TypeError e) {
+                message = e.message;
+            }
+            this.assertTrue(message.startsWith("assert condition must be bool, got "));
+        }
+    }
+
+    @test
+    func nonBoolConditionIsNotAnAssertionFailure(): void {
+        any value = 0;
+        let failed = false;
+        try {
+            assert(value, "unused");
+        } catch (AssertionError e) {
+            failed = true;
+        } catch (TypeError e) {
+            failed = false;
+        }
+        this.assertFalse(failed);
     }
 }

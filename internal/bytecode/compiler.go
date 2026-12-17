@@ -8,6 +8,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 
 	"geblang/internal/ast"
 	"geblang/internal/desugar"
@@ -117,6 +118,17 @@ type Compiler struct {
 	literalMarks map[ast.Expression]int64
 	literalMark  int64
 	branchMark   int64
+
+	// pendingLocals are local declarations whose initializer holds a closure that refers to the name being declared.
+	pendingLocals []pendingLocal
+}
+
+type pendingLocal struct {
+	name       string
+	slot       int64
+	declared   *ast.TypeRef
+	scopeDepth int
+	funcDepth  int
 }
 
 type binding struct {
@@ -1263,6 +1275,90 @@ func (c *Compiler) resolveName(name string) (binding, bool) {
 		return binding{kind: "global", slot: slot, typ: c.globalTypes[name], declared: c.globalDeclared[name], checked: c.globalChecked[name], exact: c.globalExact[name]}, true
 	}
 	return binding{}, false
+}
+
+// resolveCaptureName resolves a closure's free name, seeing a local whose initializer is still being compiled.
+func (c *Compiler) resolveCaptureName(name string) (binding, bool) {
+	for i := len(c.pendingLocals) - 1; i >= 0; i-- {
+		pending := c.pendingLocals[i]
+		if pending.name != name || pending.funcDepth != len(c.localsStack) {
+			continue
+		}
+		for j := len(c.scopes) - 1; j >= pending.scopeDepth; j-- {
+			if resolved, ok := c.scopes[j][name]; ok {
+				return resolved, true
+			}
+		}
+		return binding{kind: "local", slot: pending.slot, declared: pending.declared}, true
+	}
+	return c.resolveName(name)
+}
+
+// reserveLocal emits a null binding for name in a fresh slot without making name visible yet.
+func (c *Compiler) reserveLocal(name string, line, column int) int64 {
+	previous, existed := c.scopes[len(c.scopes)-1][name]
+	slot := c.allocateLocal()
+	c.emitConstant(runtime.Null{}, line, column)
+	if existed && previous.deleted {
+		nameIndex := int64(len(c.chunk.Constants))
+		c.chunk.Constants = append(c.chunk.Constants, runtime.String{Value: name})
+		c.emitAt(OpDefineLocal, line, column, slot, previous.slot, nameIndex)
+	} else {
+		c.emitAt(OpDefineLocal, line, column, slot)
+	}
+	return slot
+}
+
+// closureReferences reports whether a function literal within expr refers to name as a free variable.
+func closureReferences(expr ast.Expression, name string) bool {
+	found := false
+	ast.Inspect(expr, func(node any) {
+		lit, ok := node.(*ast.FunctionLiteral)
+		if !ok || found {
+			return
+		}
+		scanner := newFreeVarSet(lit.Parameters)
+		scanner.scanFunction(lit.Parameters, lit.Body)
+		found = scanner.free[name]
+	})
+	return found
+}
+
+var loopCaptureCache sync.Map
+
+// LoopBodyCapturesVariables reports whether a closure in a for-in body refers to a loop variable, which then needs a fresh binding per pass.
+func LoopBodyCapturesVariables(stmt *ast.ForStatement) bool {
+	if cached, ok := loopCaptureCache.Load(stmt); ok {
+		return cached.(bool)
+	}
+	names := stmt.VarNames
+	if len(names) == 0 && stmt.VarName != nil {
+		names = []*ast.Identifier{stmt.VarName}
+	}
+	found := false
+	ast.Inspect(stmt.Body, func(node any) {
+		if found {
+			return
+		}
+		var free map[string]bool
+		switch fn := node.(type) {
+		case *ast.FunctionLiteral:
+			scanner := newFreeVarSet(fn.Parameters)
+			scanner.scanFunction(fn.Parameters, fn.Body)
+			free = scanner.free
+		case *ast.FunctionStatement:
+			scanner := newFreeVarSet(fn.Parameters)
+			scanner.scanFunction(fn.Parameters, fn.Body)
+			free = scanner.free
+		}
+		for _, name := range names {
+			if name != nil && free[name.Value] {
+				found = true
+			}
+		}
+	})
+	loopCaptureCache.Store(stmt, found)
+	return found
 }
 
 func (c *Compiler) isBoundName(name string) bool {

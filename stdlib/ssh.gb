@@ -83,9 +83,11 @@ export class SSHClient {
         this._closed = false;
     }
 
-    ## Runs a single command and returns its full output.
-    func exec(string command): ExecResult {
-        let r = sshnative.exec(this.handle, command);
+    ## Runs a single command and returns its full output. `opts` may set
+    ## `maxOutputBytes` (default 64 MiB per stream, 0 = no limit; IOError
+    ## beyond) and `timeoutMs` (default 0 = no limit; TimeoutError beyond).
+    func exec(string command, dict<string, any> opts = {}): ExecResult {
+        let r = sshnative.exec(this.handle, command, opts);
         return ExecResult(
             r["stdout"] as string,
             r["stderr"] as string,

@@ -457,7 +457,7 @@ func (vm *VM) collectionElementsAreInstances(instruction Instruction, value runt
 		if base != "list" || len(args) != 1 {
 			return false, nil
 		}
-		for _, element := range v.Elements {
+		for _, element := range v.Items() {
 			if ok, err := check(element, args[0]); err != nil || !ok {
 				return false, err
 			}
@@ -467,7 +467,7 @@ func (vm *VM) collectionElementsAreInstances(instruction Instruction, value runt
 		if base != "set" || len(args) != 1 {
 			return false, nil
 		}
-		for _, entry := range v.Elements {
+		for _, entry := range v.All() {
 			if ok, err := check(entry.Value, args[0]); err != nil || !ok {
 				return false, err
 			}
@@ -600,7 +600,7 @@ func vmCollectionMatchesGeneric(value runtime.Value, base string, args []string)
 		if len(runtime.CollectionElementTypes(v)) >= 1 {
 			return elementTagSatisfies(runtime.CollectionElementTypes(v)[0], args[0])
 		}
-		for _, el := range v.Elements {
+		for _, el := range v.Items() {
 			if !elementValueMatches(el, args[0]) {
 				return false
 			}
@@ -613,7 +613,7 @@ func vmCollectionMatchesGeneric(value runtime.Value, base string, args []string)
 		if len(runtime.CollectionElementTypes(v)) >= 1 {
 			return elementTagSatisfies(runtime.CollectionElementTypes(v)[0], args[0])
 		}
-		for _, e := range v.Elements {
+		for _, e := range v.All() {
 			if !elementValueMatches(e.Value, args[0]) {
 				return false
 			}
@@ -1283,12 +1283,12 @@ func (vm *VM) runtimeArgumentsFit(function *FunctionInfo, args []runtime.Value, 
 func (vm *VM) descriptiveRuntimeTypeName(value runtime.Value) string {
 	switch v := value.(type) {
 	case *runtime.List:
-		if len(v.Elements) > 0 {
-			return "list<" + v.Elements[0].TypeName() + ">"
+		if first, ok := v.At(0); ok {
+			return "list<" + first.TypeName() + ">"
 		}
 		return "list"
 	case runtime.Set:
-		for _, entry := range v.Elements {
+		for _, entry := range v.All() {
 			return "set<" + entry.Value.TypeName() + ">"
 		}
 		return "set"
@@ -1784,7 +1784,7 @@ func (vm *VM) matchValueToTypeSpec(typeParams map[string]bool, value runtime.Val
 			break
 		}
 		lst := value.(*runtime.List)
-		for _, elem := range lst.Elements {
+		for _, elem := range lst.Items() {
 			if !vm.matchValueToTypeSpec(typeParams, elem, elemSpec) {
 				return false
 			}
@@ -1795,7 +1795,7 @@ func (vm *VM) matchValueToTypeSpec(typeParams map[string]bool, value runtime.Val
 			break
 		}
 		s := value.(runtime.Set)
-		for _, entry := range s.Elements {
+		for _, entry := range s.All() {
 			if !vm.matchValueToTypeSpec(typeParams, entry.Value, elemSpec) {
 				return false
 			}
@@ -1885,14 +1885,14 @@ func (vm *VM) collectionMismatchSuffixStr(value runtime.Value, typ string) strin
 	switch v := value.(type) {
 	case *runtime.List:
 		elemSpec := spec.args[0]
-		for i, elem := range v.Elements {
+		for i, elem := range v.Items() {
 			if !vm.matchValueToTypeSpec(nil, elem, elemSpec) {
 				return fmt.Sprintf(" (element at index %d is %s)", i, runtime.CallableTypeName(elem, vm.callableShapes))
 			}
 		}
 	case runtime.Set:
 		elemSpec := spec.args[0]
-		for _, entry := range v.Elements {
+		for _, entry := range v.All() {
 			if !vm.matchValueToTypeSpec(nil, entry.Value, elemSpec) {
 				return fmt.Sprintf(" (element %s is %s)", entry.Value.Inspect(), runtime.CallableTypeName(entry.Value, vm.callableShapes))
 			}
@@ -2176,7 +2176,7 @@ func castValue(value runtime.Value, target string) (runtime.Value, error) {
 		case runtime.Int:
 			return v, nil
 		case runtime.String:
-			value, err := runtime.NewIntLiteral(v.Value)
+			value, err := runtime.ParseIntText(v.Value)
 			if err != nil {
 				return nil, runtime.ClassifiedError{Class: "ValueError", Message: err.Error()}
 			}
@@ -2215,7 +2215,7 @@ func castValue(value runtime.Value, target string) (runtime.Value, error) {
 			}
 			return value, nil
 		case runtime.String:
-			value, err := runtime.NewDecimalLiteral(v.Value)
+			value, err := runtime.ParseDecimalText(v.Value)
 			if err != nil {
 				return nil, runtime.ClassifiedError{Class: "ValueError", Message: err.Error()}
 			}
@@ -2275,8 +2275,8 @@ func castValue(value runtime.Value, target string) (runtime.Value, error) {
 		 * means the resulting list ordering is unspecified (sets are
 		 * unordered by design). */
 		if v, ok := value.(runtime.Set); ok {
-			out := make([]runtime.Value, 0, len(v.Elements))
-			for _, entry := range v.Elements {
+			out := make([]runtime.Value, 0, v.Len())
+			for _, entry := range v.All() {
 				out = append(out, entry.Value)
 			}
 			return &runtime.List{Elements: out}, nil
@@ -2284,8 +2284,9 @@ func castValue(value runtime.Value, target string) (runtime.Value, error) {
 	case "set":
 		/* `list as set` de-duplicates. First occurrence wins. */
 		if v, ok := value.(*runtime.List); ok {
-			elements := make(map[string]runtime.SetEntry, len(v.Elements))
-			for _, elem := range v.Elements {
+			items := v.Items()
+			elements := make(map[string]runtime.SetEntry, len(items))
+			for _, elem := range items {
 				k, err := native.DictKeyChecked(elem)
 				if err != nil {
 					return nil, err

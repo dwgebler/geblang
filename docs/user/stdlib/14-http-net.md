@@ -379,6 +379,11 @@ connecting and receiving the response headers, so a stream can stay open.
 Set `readTimeoutMs` to make `read()` raise `TimeoutError` when the server
 goes quiet for longer than that.
 
+| Option | Default | Description |
+|--------|---------|-------------|
+| `idleTimeoutMs` | `300000` | A read that receives no body data for this long raises `TimeoutError`. `readTimeoutMs` applies instead when it is smaller. `0` disables it. |
+| `maxEventBytes` | `8388608` (8 MiB) | `nextEvent()` raises `IOError` and closes the stream when one event's data exceeds this many bytes. `0` disables it. |
+
 | Method | Description |
 |--------|-------------|
 | `read()` | The next line of the body (trailing newline stripped), or `null` at end of stream. |
@@ -740,10 +745,10 @@ let id = http.listen(":8080", handler, {
   rejection at all; the queue size becomes informational.
 - `"drop"` closes the connection silently without writing a body.
 
-WebSocket connections inherit the same cap because the upgrade happens
-inside an HTTP handler. A WebSocket holds its slot for the entire
-connection lifetime, which gives you a hard cap on simultaneous
-WebSocket clients.
+A WebSocket or stream response gives its slot back once the handler returns
+it, so open streams do not block ordinary requests. Open WebSockets and
+streams are capped separately by `maxStreams` (default 10000, `0`
+unlimited); a request that would open one more gets 503.
 
 `maxConcurrent` counts requests, not connections. To cap open TCP
 connections (including idle keep-alive connections and connections still
@@ -768,42 +773,22 @@ let stats = http.serverStats(id);
 
 #### Which concurrency model do I want?
 
-There are three points on the spectrum; this section picks one for you
-based on what your workload actually looks like.
+- **Default (no opts).** Each request runs concurrently with the others, and
+  a handler that waits on I/O does not hold up other requests. This handles
+  thousands of concurrent connections without any opt-in. Use it when your
+  handlers are fast, total active connections are moderate, and load is
+  bursty rather than sustained. Most apps stop here.
 
-- **Default (no opts).** Go's runtime spawns a goroutine per request
-  and multiplexes them onto OS threads via its M:N scheduler. The
-  scheduler uses epoll on Linux / kqueue on macOS / IOCP on Windows
-  under the hood, so blocking-looking handlers do not actually pin a
-  thread. This handles thousands of concurrent connections without
-  any opt-in. Use this when your handlers are fast (sub-100 ms),
-  total active connections are below ~10k, and load is bursty rather
-  than sustained. Most apps stop here.
+- **Bounded concurrency (`maxConcurrent` opt).** Caps how many handlers run
+  at once and queues the rest. Use it when handlers are slow or hold
+  expensive resources (database connections, large amounts of memory,
+  long-lived WebSocket sessions) and an unbounded number of in-flight
+  requests could run you out of memory or overload downstream services. The
+  cap gives you predictable peak memory and a clean `503` backpressure signal
+  instead of running out of memory.
 
-- **Bounded concurrency (`maxConcurrent` opt).** Adds a semaphore in
-  front of the handler. Same Go scheduler underneath; the cap is on
-  in-flight work, not on the runtime's I/O multiplexer. Use this
-  when handlers are slow or hold expensive resources (DB connections,
-  large memory buffers, long-lived WebSocket sessions) and an
-  unbounded goroutine pile can run you out of memory or starve
-  downstream services. The cap gives you predictable peak memory and
-  a clean backpressure signal (503) instead of an OOM.
-
-- **Full epoll/kqueue reactor.** Not built into Geblang. A real
-  reactor (gnet-style) would bypass `net/http` entirely, manage file
-  descriptors directly via the kernel poll APIs, and run each request
-  on a fixed-size worker pool. It only meaningfully helps past ~100k
-  persistent connections per box, where Go's per-goroutine stack
-  (~8 KB minimum) and scheduler overhead start to matter. Below that
-  scale the bounded-concurrency option above is the same wall-clock
-  performance with a fraction of the implementation surface. If you
-  hit a workload that needs more, the right move is dropping below
-  Geblang into a Go program that uses `gnet` or `evio` directly.
-
-Rule of thumb: start without opts, switch to `maxConcurrent` the first
-time a slow handler or a memory ceiling matters, and don't reach for a
-custom reactor until you have measurements proving the Go scheduler is
-the bottleneck (it usually isn't).
+Rule of thumb: start without opts, and switch to `maxConcurrent` the first
+time a slow handler or a memory ceiling matters.
 
 #### Concurrency limits and database pools
 
@@ -831,6 +816,12 @@ application graph (one router, one pool, one config). The callback of an
 `http.stream` response or a WebSocket upgrade that a handler returns follows
 the handler: shared when it is shared, the request's copy otherwise.
 
+A request copies a module variable the first time it reads or writes it, with
+the value the program holds at that moment. A variable the request never uses
+is not copied, however large it is. Two variables that refer to the same list,
+dict or object still refer to one copy inside the request, whichever is used
+first.
+
 An `ndarray` in the isolated copy shares its storage with the original until
 the request first writes it with `set` (directly or through a view); the request
 then gets a private copy that all its views of that array use, so a large array
@@ -847,11 +838,12 @@ copies too.
 Imported modules are isolated the same way. The first time a request touches a
 module (calling one of its functions, methods, static methods or interface
 defaults, calling a closure created there, or reading one of its variables or
-class statics), the request gets a private copy of that module's variables and
-class statics, taken from the program's state at that moment. Everything in
-the same request, including tasks it starts, shares that copy; writes never
-reach the program or another request, and a module the request never touches
-costs nothing. A module first imported inside a request is loaded for that
+class statics), the request gets a private view of that module. The module's
+exported variables are copied at that moment; its other variables and its
+class statics are copied one by one as the request first uses them. Everything
+in the same request, including tasks it starts, shares those copies; writes
+never reach the program or another request, and a module the request never
+touches costs nothing. A module first imported inside a request is loaded for that
 request only: its top-level code and `init` blocks run for each request that
 imports it, and again when the program itself first imports it. Its own
 imports of modules the program already loaded use the request's copies.
@@ -872,9 +864,76 @@ http.listen(":8080", handler, {"shareHandler": true});
 net.serve("127.0.0.1", 9000, handler, {"shareHandler": true});
 ```
 
-When a handler is shared, do not mutate a plain `dict`, `list`, `set`, or
-object reachable from more than one invocation; use a `store.Store` for
-shared mutable state. Both backends behave identically.
+When a handler is shared, each single operation on a `list`, `dict` or `set` (a
+read, write, removal or iteration) is safe while requests run concurrently, but
+a sequence of them, such as `hits[k] = (hits.get(k) ?? 0) + 1`, can lose
+updates. Use a `store.Store` or the `async.sync` primitives for shared counters
+and other read-modify-write state. Both backends behave identically.
+
+This shared handler counts requests in a `store.Store` and keeps the last five
+paths in a list guarded by a lock. The program takes a copy under the same lock
+before reading it:
+
+```gb
+import async;
+import async.sync as sync;
+import http;
+import io;
+import store;
+
+let stats = store.Store();
+let recentGuard = sync.Mutex();
+list<string> recent = [];
+
+func handle(Request req): Response {
+    stats.incr("requests");
+    recentGuard.lock();
+    try {
+        recent.push(req.path);
+        if (recent.length() > 5) {
+            recent.removeAt(0);
+        }
+    } finally {
+        recentGuard.unlock();
+    }
+    return http.response("ok", 200);
+}
+
+let server = http.listen("127.0.0.1:0", handle, {"shareHandler": true});
+let base = "http://" + http.serverAddr(server);
+
+list<Task<int>> clients = [];
+for (int i = 0; i < 20; i++) {
+    let page = i;
+    clients.push(async.run(func(): int { return http.get(base + "/page/${page}").status; }));
+}
+int ok = 0;
+for (task in clients) {
+    if (async.await(task) == 200) {
+        ok = ok + 1;
+    }
+}
+http.close(server);
+
+recentGuard.lock();
+let lastSeen = recent.copy();
+recentGuard.unlock();
+io.println(ok);
+io.println(stats.get("requests"));
+io.println(lastSeen.length());
+```
+
+Output:
+
+```text
+20
+20
+5
+```
+
+Pass a copy taken under the lock, rather than the shared list itself, to
+library calls such as a database insert or an HTTP request. See
+[Patterns for shared lists and objects](../09-async-generators.md#patterns-for-shared-lists-and-objects).
 
 On the VM, a shared handler's writes to module-level variables become
 visible to other requests when the writing call returns, not at the
@@ -1058,6 +1117,9 @@ The default is 10 MiB (10485760 bytes); `0` means unlimited:
 http.listen(":8080", handler, {"maxBodyBytes": 50 * 1024 * 1024});
 ```
 
+`maxBodyValues` is the `maxValues` budget `Request.json()` applies to the
+body (see `json.parse`). The default is 1000000; `0` means unlimited.
+
 #### Read and write timeouts
 
 The server bounds how long it waits on a slow client. All four options
@@ -1167,9 +1229,9 @@ http.wait(server);   # returns once the drain completes
 
 Connection-level failures (TLS handshake errors, malformed requests) happen
 before any handler runs, so they cannot be caught as Geblang errors. By
-default they are silent rather than being written to the process's standard
-error. Pass an `onError` callback in the server options to observe them (for
-logging, metrics, or alerting):
+default each one is written to standard error as a line starting with
+`http.serve: ` or `http.listen: `. Pass an `onError` callback in the server
+options to handle them yourself instead (for logging, metrics, or alerting):
 
 ```gb
 http.listen(":8080", handler, {"onError": func(string msg): void {
@@ -1180,7 +1242,18 @@ http.listen(":8080", handler, {"onError": func(string msg): void {
 The callback receives one message string per failure and runs in the task that
 serves the connection; its return value is ignored. It runs outside any
 request, so it is never isolated: it sees and updates the program's own state,
-with or without `shareHandler`. Errors from genuine
+with or without `shareHandler`. Each single list, dict or set operation it
+makes is safe alongside the program's own; a read-modify-write sequence needs
+a lock, a `store.Store` or an atomic:
+
+```gb
+let failures = store.Store();
+http.listen(":8080", handler, {"onError": func(string msg): void {
+    failures.incr("connection");
+}});
+```
+
+Errors from genuine
 listener startup (bad address, missing certificate) are still returned from
 `http.serve` / `http.listen` and surface as ordinary catchable Geblang errors.
 
@@ -1213,7 +1286,9 @@ the accepted socket immediately (the same effect for `reject` and
 `drop`). `idleTimeoutMs` (default `0`, off) makes a read or write on an
 accepted connection that makes no progress for that long raise
 `TimeoutError`, so a silent client cannot hold a handler forever; see
-[sockets](14a-sockets.md#server-side) for when to set it. `net.serve` returns `{"handle": net.NetServerHandle, "localAddr": string}`; pass the
+[sockets](14a-sockets.md#server-side) for when to set it. `maxConnections`
+(default 10000, `0` unlimited) caps open connections; further clients wait to
+be accepted until one closes. `net.serve` returns `{"handle": net.NetServerHandle, "localAddr": string}`; pass the
 `handle` to `net.serverStats(handle)` to poll counters and to
 `net.closeListener(handle)` to stop the server. `localAddr` reports the bound
 address, useful with port `0`.
@@ -1232,9 +1307,11 @@ stderr of an `ssh` session) accept at most 1 MiB
 `readAll` and `readLines` on such a stream stop at 64 MiB (67108864 bytes) in
 total and raise `IOError`, so a peer that never closes cannot exhaust memory
 either; pass `maxBytes` (`stream.readAll(maxBytes)`, `io.readLines(handle,
-maxBytes)`) to change the cap, or `0` for no limit. File and other streams
-have no line or total limit. The generic `streams.readAll(src)` reads through
-`__read` and is not capped; use the stream's own `readAll` for sockets.
+maxBytes)`) to change the cap, or `0` for no limit. Child process stdout and
+stderr streams have the same 1 MiB line limit but no total limit; file and
+other streams have neither. The generic `streams.readAll(src, chunk,
+maxBytes)` raises `IOError` past `maxBytes` (default 64 MiB, `0` for no
+limit) whatever the source.
 
 Socket operations use the same error model as HTTP: connection failures,
 deadline failures, and bind conflicts throw `IOError` so applications can

@@ -1241,11 +1241,11 @@ func (e *Evaluator) ioReadLines(call *ast.CallExpression, args []runtime.Value) 
 	return &runtime.List{Elements: lines}, nil
 }
 
-// maxNetworkLineBytes bounds one line read from a socket so a peer that never sends a newline cannot exhaust memory.
+// maxNetworkLineBytes bounds one line read from a socket or child process so a peer that never sends a newline cannot exhaust memory.
 const maxNetworkLineBytes = 1 << 20
 
 func (h *ioStreamHandle) lineLimit() int {
-	if h.network {
+	if h.network || h.process {
 		return maxNetworkLineBytes
 	}
 	return 0

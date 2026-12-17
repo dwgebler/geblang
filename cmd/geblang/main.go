@@ -1381,7 +1381,8 @@ func applyManifestCapabilities(dir string) {
 	}
 }
 
-func runScript(sourcePath string, scriptArgs []string, source []byte, program *ast.Program, mode executionMode, allowFFI []string, stdout io.Writer, trace io.Writer) (int, error) {
+func runScript(sourcePath string, scriptArgs []string, source []byte, program *ast.Program, mode executionMode, allowFFI []string, stdout io.Writer, trace io.Writer) (code int, err error) {
+	defer recoverInternalError(&code, &err)
 	applyManifestCapabilities(scriptDir(sourcePath))
 	memwatch.Start()
 	// Keep advisory analysis warnings off the program's stdout (stderr instead).
@@ -1469,6 +1470,14 @@ func runScript(sourcePath string, scriptArgs []string, source []byte, program *a
 		}
 	}
 	return runEvaluator(sourcePath, scriptArgs, program, allowFFI, stdout)
+}
+
+// recoverInternalError reports a Go panic as an uncaught RuntimeError instead of a stack dump.
+func recoverInternalError(code *int, err *error) {
+	if r := recover(); r != nil {
+		*code = 1
+		*err = &runtime.UncaughtError{Class: "RuntimeError", Message: fmt.Sprintf("internal error: %v", r)}
+	}
 }
 
 func runModule(moduleName string, moduleArgs []string, mode executionMode, traceExec bool, allowFFI []string, stdout io.Writer, stderr io.Writer) (int, error) {

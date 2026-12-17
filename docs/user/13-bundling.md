@@ -336,9 +336,7 @@ Alongside the binary, `geblang build` writes a `<output-path>.NOTICES.txt`
 file containing the third-party attribution notices for the components the
 binary embeds (the Geblang runtime and its dependencies). Ship this file with
 the binary to keep the distribution licence-compliant. The same notices are
-also available at runtime through the built-in `--geblang-notices` flag (below). The
-same applies to binaries produced by `gebweb build`, which delegates to
-`geblang build`.
+also available at runtime through the built-in `--geblang-notices` flag (below).
 
 ### Program arguments
 
@@ -618,7 +616,7 @@ export func main(list<string> args): void {
     io.println("Listening on :" + port);
     http.serve(
         "127.0.0.1:" + port,
-        func(dict<string, any> request): http.Response { return web.handle(app, request); }
+        func(dict<string, any> request): dict<string, any> { return web.handle(app, request); }
     );
 }
 ```

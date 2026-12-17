@@ -67,9 +67,15 @@ string s = b;       # TypeError: cannot assign int to string
 ```
 
 ```gb
+import json;
+
 let retries = 3;
 dict<string, any> payload = json.parse(text);
 ```
+
+The typed declaration checks the parsed value and tags it as
+`dict<string, any>`; see [Generic type parameters and built-in
+collections](03-types.md#generic-type-parameters-and-built-in-collections).
 
 ### Scope and shadowing
 
@@ -117,6 +123,15 @@ try {
 
 Shadowing hides the outer value for the rest of the block, so read what
 you need from a parameter or caught error before you reuse its name.
+The initializer of the shadowing declaration is the last place that sees
+the outer value, so a declaration can be built from what it replaces:
+
+```gb
+func size(string text): int {
+    int text = text.length();          # text.length() reads the parameter
+    return text;
+}
+```
 
 A local variable or parameter may also take the name of a class, interface,
 enum or imported class. A call of that name then calls the variable, not the
@@ -157,6 +172,8 @@ analyzer allows assignments from different runtime types, but it also means you
 must narrow or cast before using type-specific behaviour:
 
 ```gb
+import json;
+
 dict<string, any> payload = json.parse(text);
 string name = payload["name"] as string;
 int count = payload["count"] as int;
@@ -187,10 +204,12 @@ The escapes are:
 | `\u{HEX}` | the Unicode code point with that hex value |
 
 ```gb
+import io;
+
 io.println("tab\tend");
 io.println("\u{41}");      # A
-io.println("\u{20AC}");    # €
-io.println("\u{1F600}");   # 😀  (U+1F600)
+io.println("\u{20AC}");    # prints U+20AC, the euro sign
+io.println("\u{1F600}");   # prints U+1F600, a grinning-face emoji
 io.println("\e[1mbold\e[0m");
 io.println("cost: \$5");  # cost: $5
 ```
@@ -209,6 +228,8 @@ useful for regular expressions: `'\d+'`.
 Any expression can appear inside `${...}`:
 
 ```gb
+import io;
+
 io.println("${a} + ${b} = ${a + b}");
 io.println("count: ${items.length()}");
 ```
@@ -216,6 +237,8 @@ io.println("count: ${items.length()}");
 Non-string values are automatically converted to their string representation:
 
 ```gb
+import io;
+
 let n = 42;
 io.println("n = ${n}");  # n = 42
 ```
@@ -246,6 +269,8 @@ closing `}`. Single-quoted keys are equivalent, and the expression can be
 anything:
 
 ```gb
+import io;
+
 let foo = {"bar": 1};
 io.println("${foo["bar"]}");        # 1   (double-quoted key)
 io.println("${foo['bar']}");        # 1   (single-quoted key, equivalent)
@@ -276,6 +301,8 @@ with the following type characters:
 | `%`  | percentage (value * 100, suffixed with `%`) |
 
 ```gb
+import io;
+
 let pi    = 3.14159;
 let big   = 1234567;
 let label = "Ada";
@@ -296,13 +323,16 @@ io.println("${label:.3}");      # Ada
 ```
 
 A bare `${expr}` without a `:` behaves as before - the value is
-converted using its default representation.
+converted using its default representation. A width above 268435456 or a
+precision above 1073741824 raises `ValueError`.
 
 Numeric specs (`f`, `e`, `g`, `%`) on a `decimal` format from the
 decimal's exact value rather than a binary `float` approximation, so
 `${d:.Nf}` matches `d.toString(N)`:
 
 ```gb
+import io;
+
 let d = 3.1415926536 as decimal;
 io.println("${d:.13f}");      # 3.1415926536000
 io.println(d.toString(13));   # 3.1415926536000  (identical)
@@ -353,6 +383,11 @@ let exact = 1.5e-3;   # decimal
 let wide  = 1e308f;   # float
 ```
 
+A decimal exponent must lie between -10000 and 10000. Converting text to a
+number at run time (`as int`, `as decimal`, `toInt`, data parsers) also rejects an
+exponent outside that range or more than 10000 digits, with `ValueError`
+(`ParseError` in parsers). Source literals have no digit limit.
+
 ### The `decimal` type
 
 `decimal` stores values as exact rational numbers (numerator/denominator
@@ -360,6 +395,8 @@ pairs). Arithmetic never rounds - `0.1 + 0.2` is exactly `0.3`, not a
 floating-point approximation:
 
 ```gb
+import io;
+
 decimal a = 0.1;
 decimal b = 0.2;
 decimal c = a + b;
@@ -370,6 +407,8 @@ Because values are stored as fractions, dividing `1` by `3` produces the
 exact fraction `1/3`, not a truncated approximation:
 
 ```gb
+import io;
+
 decimal third = 1.0 / 3.0;
 io.println(third);   # 0.3333333333  (rounded to 10 places for display)
 io.println(third * 3);  # 1.0  (exactly 1, no rounding error)
@@ -387,6 +426,8 @@ other data formats all use this form.
 of decimal places:
 
 ```gb
+import io;
+
 decimal price = 4.0 / 3.0;
 
 io.println(price.toString());    # 1.3333333333  (default display)
@@ -408,6 +449,8 @@ When you need to display a currency value at exactly two places, always call
 `.format(2)` or `.toString(2)` explicitly:
 
 ```gb
+import io;
+
 decimal subtotal = 19.99;
 decimal tax      = subtotal * 0.2;
 io.println("Tax: " + tax.format(2));   # Tax: 4.00
@@ -431,6 +474,8 @@ takes an optional number of decimal places (default 0) and returns the
 same numeric type. `round` rounds half away from zero:
 
 ```gb
+import io;
+
 io.println((2.567).round(2));      # 2.57
 io.println((2.5).round());         # 3.0
 io.println((2.9).floor());         # 2.0
@@ -514,6 +559,8 @@ scores["ada"];
 Use `length()` to count the number of elements or entries in a collection:
 
 ```gb
+import io;
+
 list<int> nums = [1, 2, 3];
 set<int> unique = {1, 2, 2, 3};
 dict<string, int> scores = {"ada": 10, "grace": 12};
@@ -527,6 +574,8 @@ Use `isEmpty()` when you only need to know whether a collection has no
 elements:
 
 ```gb
+import io;
+
 if (!nums.isEmpty()) {
     io.println(nums.first());
 }
@@ -535,6 +584,8 @@ if (!nums.isEmpty()) {
 Use `hasKey` or `contains` for dictionary key membership:
 
 ```gb
+import io;
+
 let data = {"name": "Ada", "middle": null};
 io.println(data.contains("middle")); # true
 io.println(data.hasKey("missing"));  # false
@@ -568,6 +619,8 @@ the source collection's elements into the new collection. The pattern
 mirrors how `...args` works at function call sites.
 
 ```gb
+import io;
+
 let xs = [1, 2, 3];
 io.println([0, ...xs, 4]);                 # [0, 1, 2, 3, 4]
 
@@ -628,6 +681,8 @@ ranges. Negate with `!`. (A range literal needs parentheses because `..` binds
 looser than `in`: `x in (1..10)`.)
 
 ```gb
+import io;
+
 io.println(2 in [1, 2, 3]);        # true
 io.println("id" in {"id": 1});     # true (key membership)
 io.println("ell" in "hello");      # true (substring)
@@ -702,6 +757,8 @@ conditional. The condition must be a `bool` - values are never implicitly
 treated as truthy or falsy:
 
 ```gb
+import io;
+
 let status = isActive ? "on" : "off";
 io.println(score > 90 ? "A" : (score > 70 ? "B" : "C"));
 ```
@@ -757,9 +814,13 @@ The receiver and the index are evaluated once, so `next().count++` calls
 a variable, a field or an index expression; `5++` or `(a + b)++` is a compile
 error, and so is `obj?.count++`.
 
-Conditions are explicit. Values are not implicitly treated as truthy or falsy:
+Conditions are explicit. Values are not implicitly treated as truthy or falsy;
+a non-`bool` condition raises `TypeError` (see
+[Control flow](04-control-flow.md#conditionals)):
 
 ```gb
+import io;
+
 if (name != "") {
     io.println(name);
 }
@@ -774,3 +835,6 @@ if (items.length() > 0) {
 Every body opened with `{` must close with `}`, including the last declaration
 in a file. An unfinished class, function, interface, enum, match or select body
 is a syntax error at end of input.
+
+Expressions and blocks may nest at most 1000 levels deep; deeper source is a
+syntax error.

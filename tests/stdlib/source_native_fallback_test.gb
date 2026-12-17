@@ -1,0 +1,45 @@
+import test;
+import profiler;
+import profiler as prof;
+import store;
+from profiler import snapshot, delta;
+from store import new, get, set;
+
+class SourceNativeFallbackTest extends test.Test {
+    @test
+    func nativeOnlyFunctionsReadAsValues(): void {
+        let read = profiler.snapshot;
+        let aliased = prof.memory;
+
+        this.assertEquals("dict", typeof(read()) as string);
+        this.assertEquals("dict", typeof(aliased()) as string);
+    }
+
+    @test
+    func nativeOnlyFunctionsImportByName(): void {
+        let h = new();
+        set(h, "a", 4);
+
+        this.assertEquals(4, get(h, "a"));
+        this.assertEquals("dict", typeof(delta(snapshot())) as string);
+    }
+
+    @test
+    func nativeOnlyFunctionsAcceptNamedArguments(): void {
+        let start = profiler.snapshot();
+
+        let elapsed = profiler.delta(snapshot: start);
+
+        this.assertTrue(elapsed.contains("elapsed_ms"));
+    }
+
+    @test
+    func dirListsSourceAndNativeMembers(): void {
+        let names = dir(profiler);
+
+        this.assertTrue(names.contains("Timer"));
+        this.assertTrue(names.contains("snapshot"));
+        this.assertEquals(names, dir(prof));
+        this.assertTrue(dir(store).contains("incr"));
+    }
+}

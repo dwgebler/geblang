@@ -1019,7 +1019,7 @@ subclass with these fields:
 | `retryable` | `true` for 408, 409, 429 and any 5xx |
 | `retryAfterMs` | The wait the server asked for (`retry-after-ms` or `retry-after`), or `0` |
 | `requestId` | The provider's request ID, for support requests |
-| `body` | The raw response body |
+| `body` | The raw response body; for a streaming call, at most its first 1 MiB |
 
 The message names the operation, the status and the body.
 

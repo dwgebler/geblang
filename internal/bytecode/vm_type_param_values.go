@@ -30,6 +30,15 @@ func (vm *VM) execRareOp(instruction Instruction) error {
 	switch instruction.Op {
 	case OpWrapperTail:
 		return errWrapperEntry
+	case OpCheckAssertBool:
+		top, err := vm.peek()
+		if err != nil {
+			return vm.runtimeError(instruction, "%s", err.Error())
+		}
+		if _, ok := top.(runtime.Bool); !ok {
+			return vm.typedFault(instruction, "TypeError", "assert condition must be bool, got "+top.TypeName())
+		}
+		return nil
 	case OpMatchTypeKind:
 		top, err := vm.peek()
 		if err != nil {

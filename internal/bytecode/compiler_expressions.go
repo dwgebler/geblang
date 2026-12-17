@@ -1802,7 +1802,7 @@ func (c *Compiler) compileFunctionLiteralAt(expr *ast.FunctionLiteral, reserved 
 	}
 	var captures []upvalueCapture
 	for name := range scanner.free {
-		b, ok := c.resolveName(name)
+		b, ok := c.resolveCaptureName(name)
 		if !ok || b.kind != "local" {
 			continue
 		}
@@ -4030,6 +4030,7 @@ func (c *Compiler) compileAssertCall(expr *ast.CallExpression) error {
 	if err := c.compileExpression(cond); err != nil {
 		return err
 	}
+	c.emitAt(OpCheckAssertBool, line, col)
 	c.emitAt(OpNot, line, col)
 	jumpEnd := c.emitJump(OpJumpIfFalse, line, col)
 	if len(expr.Arguments) == 2 {

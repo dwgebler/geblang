@@ -408,6 +408,9 @@ func (vm *VM) getField(instruction Instruction, ip int) (int, error) {
 		if module, ok := receiver.(*runtime.Module); ok {
 			value, ok := vm.moduleExport(module, name)
 			if !ok {
+				value, ok = vm.nativeFallbackMember(module, name)
+			}
+			if !ok {
 				return 0, vm.runtimeError(instruction, "module %s has no export %s%s", moduleLabel(module), name, vm.shadowNote(module.Canonical))
 			}
 			vm.push(value)
@@ -531,13 +534,13 @@ func (vm *VM) getField(instruction Instruction, ip int) (int, error) {
 				vm.push(runtime.SmallInt{Value: int64(len(v.Value))})
 				return ip, nil
 			case *runtime.List:
-				vm.push(runtime.SmallInt{Value: int64(len(v.Elements))})
+				vm.push(runtime.SmallInt{Value: int64(v.Len())})
 				return ip, nil
 			case runtime.Dict:
 				vm.push(runtime.SmallInt{Value: int64(v.Len())})
 				return ip, nil
 			case runtime.Set:
-				vm.push(runtime.SmallInt{Value: int64(len(v.Elements))})
+				vm.push(runtime.SmallInt{Value: int64(v.Len())})
 				return ip, nil
 			}
 		}

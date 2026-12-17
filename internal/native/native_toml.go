@@ -118,8 +118,8 @@ func tomlOrderedValue(ctx ConversionContext, value runtime.Value) (any, error) {
 	}
 	switch v := value.(type) {
 	case *runtime.List:
-		items := make([]any, 0, len(v.Elements))
-		for _, item := range v.Elements {
+		items := make([]any, 0, v.Len())
+		for _, item := range v.Items() {
 			converted, err := tomlOrderedValue(ctx, item)
 			if err != nil {
 				return nil, err

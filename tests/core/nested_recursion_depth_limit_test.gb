@@ -1,0 +1,47 @@
+/**
+ * @title Deeply nested recursion reaches the depth limit
+ * @summary Method recursion through many nested blocks raises the call depth
+ * limit error on both runtimes instead of exhausting the process stack.
+ */
+import test;
+import io;
+import pathlib;
+import proc;
+import streams;
+import sys;
+
+func runSource(string name, string source, list<string> flags): string {
+    let path = pathlib.join(sys.tmpdir(), "geblang_nested_depth_${sys.pid()}_${name}.gb").toString();
+    io.writeText(path, source);
+    let p = proc.spawn(sys.executable(), ["run", ...flags, path]);
+    let out = p.stdout.readAll() + (p.stderr as streams.IOStream).readAll();
+    p.wait();
+    io.remove(path);
+    return out;
+}
+
+const NESTED_METHOD = "class Walker {\n    func walk(int n): int {\n        if (n >= 0) {\n            for (i in [1]) {\n                try {\n                    while (true) {\n                        if (n >= 0) {\n                            for (i in [1]) {\n                                try {\n                                    while (true) {\n                                        if (n >= 0) {\n                                            for (i in [1]) {\n                                                try {\n                                                    while (true) {\n                                                        if (n >= 0) {\n                                                            for (i in [1]) {\n                                                                try {\n                                                                    while (true) {\n                                                                        return this.walk(n + 1) + 1;\n                                                                    }\n                                                                } catch (ValueError e) { return 0; }\n                                                            }\n                                                        }\n                                                    }\n                                                } catch (ValueError e) { return 0; }\n                                            }\n                                        }\n                                    }\n                                } catch (ValueError e) { return 0; }\n                            }\n                        }\n                    }\n                } catch (ValueError e) { return 0; }\n            }\n        }\n        return 0;\n    }\n}\nWalker().walk(0);\n";
+
+const PLAIN = "func down(int n): int { return 1 + down(n + 1); }\ndown(0);\n";
+
+class NestedRecursionDepthLimitTest extends test.Test {
+    @test
+    func methodRecursionThroughNestedBlocksStopsAtTheLimit(): void {
+        for (flags in [[], ["--disable-vm"]]) {
+            let out = runSource("nested", NESTED_METHOD, flags);
+
+            this.assertContains(out, "uncaught FatalError: maximum call depth exceeded (10000)");
+            this.assertFalse(out.contains("fatal error"));
+        }
+    }
+
+    @test
+    func plainRecursionStopsAtTheLimit(): void {
+        for (flags in [[], ["--disable-vm"]]) {
+            let out = runSource("plain", PLAIN, flags);
+
+            this.assertContains(out, "uncaught FatalError: maximum call depth exceeded (10000)");
+            this.assertFalse(out.contains("fatal error"));
+        }
+    }
+}

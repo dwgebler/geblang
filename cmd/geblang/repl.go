@@ -904,11 +904,11 @@ func replFormatDict(v runtime.Dict, depth int, path *runtime.ValuePath) string {
 }
 
 func replFormatSet(v runtime.Set, depth int, path *runtime.ValuePath) string {
-	if len(v.Elements) == 0 {
+	if v.Len() == 0 {
 		return "set{}"
 	}
-	parts := make([]string, 0, len(v.Elements))
-	for _, entry := range v.Elements {
+	parts := make([]string, 0, v.Len())
+	for _, entry := range v.All() {
 		parts = append(parts, replNested(entry.Value, depth+1, path))
 	}
 	sort.Strings(parts)

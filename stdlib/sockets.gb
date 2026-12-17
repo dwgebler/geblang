@@ -100,7 +100,7 @@ func socketFromDict(dict<string, any> raw): Socket {
 ## with the original closure (mutations to module-level globals
 ## propagate). The handler receives a typed `Socket`. `opts` takes the
 ## `net.serve` options (maxConcurrent, queueSize, onOverload,
-## ipBlocklist, idleTimeoutMs). `close()` on the returned Listener stops
+## ipBlocklist, idleTimeoutMs, maxConnections). `close()` on the returned Listener stops
 ## the loop and waits for the current handler invocation to finish.
 export func serve(string host, int port, any handler, dict<string, any> opts = {}): Listener {
     let wrapped = func(dict<string, any> raw): any {

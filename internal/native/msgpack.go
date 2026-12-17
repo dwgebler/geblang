@@ -126,7 +126,7 @@ func appendMsgpackValue(ctx ConversionContext, out []byte, value runtime.Value) 
 	case runtime.Bytes:
 		return appendMsgpackBytes(out, v.Value)
 	case *runtime.List:
-		return appendMsgpackList(ctx, out, v.Elements)
+		return appendMsgpackList(ctx, out, v.Items())
 	case runtime.Dict:
 		return appendMsgpackDict(ctx, out, v)
 	default:

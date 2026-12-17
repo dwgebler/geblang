@@ -3,7 +3,7 @@
 Two source modules for working with embeddings: `vectorstore` stores dense
 vectors and ranks them by similarity, and `rag` layers chunking, indexing,
 retrieval, and prompt-context assembly on top for retrieval-augmented
-generation. Both are pure Geblang and run on the bytecode VM.
+generation. Both are written in Geblang.
 
 They build on the embedding vectors produced by the [`llm`](23-llm.md) module
 (`client.embed(text, opts)`), but `vectorstore` is independent of any provider

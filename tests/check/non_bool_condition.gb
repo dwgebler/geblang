@@ -1,0 +1,18 @@
+/**
+ * @category Tests
+ * @summary geblang check MUST flag a condition whose static type is a
+ *          built-in that is never bool (if, while, for, ternary, !, &&, ||,
+ *          assert and comprehension filters all raise TypeError at run time).
+ */
+func describe(int count, string name, list<int> items): string {
+    if (count) {
+        return "some";
+    }
+    while (items) {
+        break;
+    }
+    let ready = !name;
+    assert(count);
+    let firsts = [x for x in items if count];
+    return name ? "named" : "anonymous";
+}

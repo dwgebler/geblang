@@ -469,7 +469,7 @@ func (e *Evaluator) evalMethodCall(receiver runtime.Value, name string, args []r
 			if len(args) != 0 {
 				return nil, fmt.Errorf("set.copy expects no arguments")
 			}
-			return runtime.PreserveCollectionType(value, runtime.NewSet(cloneSetEntries(value.Elements))), nil
+			return runtime.PreserveCollectionType(value, runtime.NewSet(value.CopyEntries())), nil
 		case "deepCopy":
 			if len(args) != 0 {
 				return nil, fmt.Errorf("set.deepCopy expects no arguments")
@@ -479,17 +479,17 @@ func (e *Evaluator) evalMethodCall(receiver runtime.Value, name string, args []r
 			if len(args) != 0 {
 				return nil, fmt.Errorf("set.length expects no arguments")
 			}
-			return runtime.SmallInt{Value: int64(len(value.Elements))}, nil
+			return runtime.SmallInt{Value: int64(value.Len())}, nil
 		case "isEmpty":
 			if len(args) != 0 {
 				return nil, fmt.Errorf("set.isEmpty expects no arguments")
 			}
-			return runtime.Bool{Value: len(value.Elements) == 0}, nil
+			return runtime.Bool{Value: value.Len() == 0}, nil
 		case "contains":
 			if len(args) != 1 {
 				return nil, fmt.Errorf("set.contains expects one argument")
 			}
-			_, ok := value.Elements[native.DictKey(args[0])]
+			_, ok := value.Lookup(native.DictKey(args[0]))
 			return runtime.Bool{Value: ok}, nil
 		case "add":
 			if len(args) != 1 {
@@ -505,7 +505,7 @@ func (e *Evaluator) evalMethodCall(receiver runtime.Value, name string, args []r
 			if err != nil {
 				return nil, err
 			}
-			value.Elements[k] = runtime.SetEntry{Value: args[0]}
+			value.Put(k, runtime.SetEntry{Value: args[0]})
 			return value, nil
 		case "remove":
 			if len(args) != 1 {
@@ -514,7 +514,7 @@ func (e *Evaluator) evalMethodCall(receiver runtime.Value, name string, args []r
 			if value.Frozen {
 				return nil, thrownError{value: runtime.Error{Class: "ImmutableError", Message: "cannot modify frozen set"}}
 			}
-			delete(value.Elements, native.DictKey(args[0]))
+			value.Delete(native.DictKey(args[0]))
 			return value, nil
 		case "toList":
 			if len(args) != 0 {
@@ -529,8 +529,8 @@ func (e *Evaluator) evalMethodCall(receiver runtime.Value, name string, args []r
 			if !ok {
 				return nil, fmt.Errorf("set.union expects set")
 			}
-			elements := cloneSetEntries(value.Elements)
-			for key, entry := range other.Elements {
+			elements := value.CopyEntries()
+			for key, entry := range other.All() {
 				elements[key] = entry
 			}
 			return runtime.NewSet(elements), nil
@@ -543,8 +543,8 @@ func (e *Evaluator) evalMethodCall(receiver runtime.Value, name string, args []r
 				return nil, fmt.Errorf("set.intersection expects set")
 			}
 			elements := map[string]runtime.SetEntry{}
-			for key, entry := range value.Elements {
-				if _, exists := other.Elements[key]; exists {
+			for key, entry := range value.All() {
+				if _, exists := other.Lookup(key); exists {
 					elements[key] = entry
 				}
 			}
@@ -558,14 +558,17 @@ func (e *Evaluator) evalMethodCall(receiver runtime.Value, name string, args []r
 				return nil, fmt.Errorf("set.difference expects set")
 			}
 			elements := map[string]runtime.SetEntry{}
-			for key, entry := range value.Elements {
-				if _, exists := other.Elements[key]; !exists {
+			for key, entry := range value.All() {
+				if _, exists := other.Lookup(key); !exists {
 					elements[key] = entry
 				}
 			}
 			return runtime.NewSet(elements), nil
 		}
 	case *runtime.List:
+		if runtime.AsyncActive() {
+			value = native.SharedListReceiver(value, name)
+		}
 		switch name {
 		case "copy":
 			if len(args) != 0 {
@@ -583,12 +586,12 @@ func (e *Evaluator) evalMethodCall(receiver runtime.Value, name string, args []r
 			if len(args) != 0 {
 				return nil, fmt.Errorf("list.length expects no arguments")
 			}
-			return runtime.SmallInt{Value: int64(len(value.Elements))}, nil
+			return runtime.SmallInt{Value: int64(value.Len())}, nil
 		case "isEmpty":
 			if len(args) != 0 {
 				return nil, fmt.Errorf("list.isEmpty expects no arguments")
 			}
-			return runtime.Bool{Value: len(value.Elements) == 0}, nil
+			return runtime.Bool{Value: value.Len() == 0}, nil
 		case "get":
 			if len(args) != 1 {
 				return nil, fmt.Errorf("list.get expects one argument")
@@ -597,10 +600,13 @@ func (e *Evaluator) evalMethodCall(receiver runtime.Value, name string, args []r
 			if err != nil {
 				return nil, err
 			}
-			if n := len(value.Elements); i >= n || i < -n {
-				return runtime.Null{}, nil
+			if i < 0 {
+				i += value.Len()
 			}
-			return listElement(value, i)
+			if element, ok := value.At(i); ok {
+				return element, nil
+			}
+			return runtime.Null{}, nil
 		case "set":
 			if len(args) != 2 {
 				return nil, fmt.Errorf("list.set expects two arguments")
@@ -613,15 +619,17 @@ func (e *Evaluator) evalMethodCall(receiver runtime.Value, name string, args []r
 				return nil, err
 			}
 			if i < 0 {
-				i = len(value.Elements) + i
+				i = value.Len() + i
 			}
-			if i < 0 || i >= len(value.Elements) {
+			if i < 0 || i >= value.Len() {
 				return nil, fmt.Errorf("list index out of range")
 			}
 			if len(runtime.CollectionElementTypes(value)) > 0 && !collectionWriteMatches(value, 0, args[1]) {
 				return nil, thrownError{value: runtime.Error{Class: "TypeError", Message: fmt.Sprintf("cannot assign %s to list<%s>", runtime.ElementValueName(args[1], runtime.CollectionElementTypes(value)[0]), runtime.ElementTagFor(args[1], runtime.CollectionElementTypes(value)[0]))}}
 			}
-			value.Elements[i] = args[1]
+			if !value.SetAt(i, args[1]) {
+				return nil, fmt.Errorf("list index out of range")
+			}
 			return runtime.Null{}, nil
 		case "contains":
 			if len(args) != 1 {
@@ -793,7 +801,7 @@ func (e *Evaluator) evalMethodCall(receiver runtime.Value, name string, args []r
 			if len(runtime.CollectionElementTypes(value)) > 0 && !collectionWriteMatches(value, 0, args[0]) {
 				return nil, thrownError{value: runtime.Error{Class: "TypeError", Message: fmt.Sprintf("cannot push %s to list<%s>", runtime.ElementValueName(args[0], runtime.CollectionElementTypes(value)[0]), runtime.ElementTagFor(args[0], runtime.CollectionElementTypes(value)[0]))}}
 			}
-			value.Elements = append(value.Elements, args[0])
+			value.Append(args[0])
 			return value, nil
 		case "fill":
 			if len(args) != 2 {
@@ -809,11 +817,14 @@ func (e *Evaluator) evalMethodCall(receiver runtime.Value, name string, args []r
 			if count < 0 {
 				return nil, thrownError{value: runtime.Error{Class: "ValueError", Message: "list.fill count must be >= 0"}}
 			}
+			if err := native.CheckListGrowth("list.fill", value.Len(), count); err != nil {
+				return nil, err
+			}
 			if count > 0 && len(runtime.CollectionElementTypes(value)) > 0 && !collectionWriteMatches(value, 0, args[0]) {
 				return nil, thrownError{value: runtime.Error{Class: "TypeError", Message: fmt.Sprintf("cannot fill list<%s> with %s", runtime.ElementTagFor(args[0], runtime.CollectionElementTypes(value)[0]), runtime.ElementValueName(args[0], runtime.CollectionElementTypes(value)[0]))}}
 			}
 			for i := 0; i < count; i++ {
-				value.Elements = append(value.Elements, args[0])
+				value.Append(args[0])
 			}
 			return value, nil
 		case "append":
@@ -831,7 +842,7 @@ func (e *Evaluator) evalMethodCall(receiver runtime.Value, name string, args []r
 					}}
 				}
 			}
-			value.Elements = append(value.Elements, args[0])
+			value.Append(args[0])
 			return runtime.Null{}, nil
 		case "extend":
 			if len(args) != 1 {
@@ -844,10 +855,11 @@ func (e *Evaluator) evalMethodCall(receiver runtime.Value, name string, args []r
 			if value.Frozen {
 				return nil, thrownError{value: runtime.Error{Class: "ImmutableError", Message: "cannot modify frozen list"}}
 			}
-			if matched, i := collectionExtendMatches(value, other.Elements); !matched {
-				return nil, thrownError{value: runtime.Error{Class: "TypeError", Message: fmt.Sprintf("cannot extend list<%s> with %s at index %d", runtime.ElementTagFor(other.Elements[i], runtime.CollectionElementTypes(value)[0]), runtime.ElementValueName(other.Elements[i], runtime.CollectionElementTypes(value)[0]), i)}}
+			added := other.Items()
+			if matched, i := collectionExtendMatches(value, added); !matched {
+				return nil, thrownError{value: runtime.Error{Class: "TypeError", Message: fmt.Sprintf("cannot extend list<%s> with %s at index %d", runtime.ElementTagFor(added[i], runtime.CollectionElementTypes(value)[0]), runtime.ElementValueName(added[i], runtime.CollectionElementTypes(value)[0]), i)}}
 			}
-			value.Elements = append(value.Elements, other.Elements...)
+			value.AppendAll(added)
 			return runtime.Null{}, nil
 		case "clear":
 			if len(args) != 0 {
@@ -856,7 +868,7 @@ func (e *Evaluator) evalMethodCall(receiver runtime.Value, name string, args []r
 			if value.Frozen {
 				return nil, thrownError{value: runtime.Error{Class: "ImmutableError", Message: "cannot modify frozen list"}}
 			}
-			value.Elements = value.Elements[:0]
+			value.Clear()
 			return runtime.Null{}, nil
 		case "toList":
 			if len(args) != 0 {
@@ -874,9 +886,7 @@ func (e *Evaluator) evalMethodCall(receiver runtime.Value, name string, args []r
 			if value.Frozen {
 				return nil, thrownError{value: runtime.Error{Class: "ImmutableError", Message: "cannot modify frozen list"}}
 			}
-			if len(value.Elements) > 0 {
-				value.Elements = value.Elements[:len(value.Elements)-1]
-			}
+			value.RemoveLast()
 			return value, nil
 		case "insert":
 			if len(args) != 2 {
@@ -887,13 +897,10 @@ func (e *Evaluator) evalMethodCall(receiver runtime.Value, name string, args []r
 				return nil, err
 			}
 			if i < 0 {
-				i = len(value.Elements) + i
+				i = value.Len() + i
 			}
 			if i < 0 {
 				i = 0
-			}
-			if i > len(value.Elements) {
-				i = len(value.Elements)
 			}
 			if value.Frozen {
 				return nil, thrownError{value: runtime.Error{Class: "ImmutableError", Message: "cannot modify frozen list"}}
@@ -901,9 +908,7 @@ func (e *Evaluator) evalMethodCall(receiver runtime.Value, name string, args []r
 			if len(runtime.CollectionElementTypes(value)) > 0 && !collectionWriteMatches(value, 0, args[1]) {
 				return nil, thrownError{value: runtime.Error{Class: "TypeError", Message: fmt.Sprintf("cannot insert %s to list<%s>", runtime.ElementValueName(args[1], runtime.CollectionElementTypes(value)[0]), runtime.ElementTagFor(args[1], runtime.CollectionElementTypes(value)[0]))}}
 			}
-			value.Elements = append(value.Elements, nil)
-			copy(value.Elements[i+1:], value.Elements[i:])
-			value.Elements[i] = args[1]
+			value.InsertAt(i, args[1])
 			return value, nil
 		case "removeAt":
 			if len(args) != 1 {
@@ -914,15 +919,17 @@ func (e *Evaluator) evalMethodCall(receiver runtime.Value, name string, args []r
 				return nil, err
 			}
 			if i < 0 {
-				i = len(value.Elements) + i
+				i = value.Len() + i
 			}
-			if i < 0 || i >= len(value.Elements) {
+			if i < 0 || i >= value.Len() {
 				return nil, fmt.Errorf("list index out of range")
 			}
 			if value.Frozen {
 				return nil, thrownError{value: runtime.Error{Class: "ImmutableError", Message: "cannot modify frozen list"}}
 			}
-			value.Elements = append(value.Elements[:i], value.Elements[i+1:]...)
+			if _, ok := value.RemoveAt(i); !ok {
+				return nil, fmt.Errorf("list index out of range")
+			}
 			return value, nil
 		case "concat":
 			if len(args) != 1 {
@@ -932,6 +939,7 @@ func (e *Evaluator) evalMethodCall(receiver runtime.Value, name string, args []r
 			if !ok {
 				return nil, fmt.Errorf("list.concat expects a list argument")
 			}
+			other = other.Snapshot()
 			newElements := make([]runtime.Value, len(value.Elements)+len(other.Elements))
 			copy(newElements, value.Elements)
 			copy(newElements[len(value.Elements):], other.Elements)
@@ -1063,12 +1071,12 @@ func (e *Evaluator) evalMethodCall(receiver runtime.Value, name string, args []r
 					return nil, thrownError{value: runtime.Error{Class: "ImmutableError", Message: "cannot modify frozen list"}}
 				}
 				// Sorted apart because comparisons may run user code, which must not run under the program-state lock.
-				sorted := append([]runtime.Value(nil), value.Elements...)
+				sorted := append([]runtime.Value(nil), value.Items()...)
 				if sortErr := e.sortElements(sorted, args); sortErr != nil {
 					return nil, sortErr
 				}
 				locked := e.lockProgramWrite()
-				copy(value.Elements, sorted)
+				value.Overwrite(sorted)
 				runtime.UnlockProgramWrite(locked)
 				return value, nil
 			}
@@ -1086,9 +1094,7 @@ func (e *Evaluator) evalMethodCall(receiver runtime.Value, name string, args []r
 				if value.Frozen {
 					return nil, thrownError{value: runtime.Error{Class: "ImmutableError", Message: "cannot modify frozen list"}}
 				}
-				for i, j := 0, len(value.Elements)-1; i < j; i, j = i+1, j-1 {
-					value.Elements[i], value.Elements[j] = value.Elements[j], value.Elements[i]
-				}
+				value.Reverse()
 				return value, nil
 			}
 			newElements := make([]runtime.Value, len(value.Elements))
@@ -1106,9 +1112,7 @@ func (e *Evaluator) evalMethodCall(receiver runtime.Value, name string, args []r
 			if len(runtime.CollectionElementTypes(value)) > 0 && !collectionWriteMatches(value, 0, args[0]) {
 				return nil, thrownError{value: runtime.Error{Class: "TypeError", Message: fmt.Sprintf("cannot %s %s to list<%s>", name, runtime.ElementValueName(args[0], runtime.CollectionElementTypes(value)[0]), runtime.ElementTagFor(args[0], runtime.CollectionElementTypes(value)[0]))}}
 			}
-			value.Elements = append(value.Elements, nil)
-			copy(value.Elements[1:], value.Elements)
-			value.Elements[0] = args[0]
+			value.InsertAt(0, args[0])
 			return value, nil
 		case "remove":
 			if len(args) != 1 {
@@ -1117,14 +1121,14 @@ func (e *Evaluator) evalMethodCall(receiver runtime.Value, name string, args []r
 			if value.Frozen {
 				return nil, thrownError{value: runtime.Error{Class: "ImmutableError", Message: "cannot modify frozen list"}}
 			}
-			for i, el := range value.Elements {
+			for i, el := range value.Items() {
 				eq, err := e.valuesEqual(el, args[0])
 				if err != nil {
 					return nil, err
 				}
 				if eq {
 					locked := e.lockProgramWrite()
-					value.Elements = append(value.Elements[:i], value.Elements[i+1:]...)
+					value.RemoveAt(i)
 					runtime.UnlockProgramWrite(locked)
 					break
 				}
@@ -1137,7 +1141,7 @@ func (e *Evaluator) evalMethodCall(receiver runtime.Value, name string, args []r
 			var result []runtime.Value
 			for _, el := range value.Elements {
 				if nested, ok := el.(*runtime.List); ok {
-					result = append(result, nested.Elements...)
+					result = append(result, nested.Items()...)
 				} else {
 					result = append(result, el)
 				}
@@ -1175,6 +1179,7 @@ func (e *Evaluator) evalMethodCall(receiver runtime.Value, name string, args []r
 			if !ok {
 				return nil, fmt.Errorf("list.zip expects list argument")
 			}
+			other = other.Snapshot()
 			n := len(value.Elements)
 			if len(other.Elements) < n {
 				n = len(other.Elements)
@@ -1259,7 +1264,7 @@ func (e *Evaluator) evalMethodCall(receiver runtime.Value, name string, args []r
 				if !ok {
 					return nil, fmt.Errorf("list.flatMap function must return a list")
 				}
-				result = append(result, nested.Elements...)
+				result = append(result, nested.Items()...)
 			}
 			return &runtime.List{Elements: result}, nil
 		case "uniqueBy":
@@ -1354,8 +1359,11 @@ func (e *Evaluator) evalMethodCall(receiver runtime.Value, name string, args []r
 				return nil, fmt.Errorf("list.windowed size and step must be positive")
 			}
 			var windows []runtime.Value
-			for i := 0; i+size <= len(value.Elements); i += step {
+			for i := 0; i <= len(value.Elements)-size; i += step {
 				windows = append(windows, &runtime.List{Elements: append([]runtime.Value(nil), value.Elements[i:i+size]...)})
+				if step > len(value.Elements)-i {
+					break
+				}
 			}
 			return &runtime.List{Elements: windows}, nil
 		case "unzip":
@@ -1366,6 +1374,9 @@ func (e *Evaluator) evalMethodCall(receiver runtime.Value, name string, args []r
 			seconds := make([]runtime.Value, 0, len(value.Elements))
 			for _, el := range value.Elements {
 				pair, ok := el.(*runtime.List)
+				if ok {
+					pair = pair.Snapshot()
+				}
 				if !ok || len(pair.Elements) != 2 {
 					return nil, fmt.Errorf("list.unzip expects a list of 2-element lists")
 				}
@@ -1601,8 +1612,9 @@ func (e *Evaluator) evalMethodCall(receiver runtime.Value, name string, args []r
 				key runtime.Value
 				el  runtime.Value
 			}
-			pairs := make([]keyedEl, len(value.Elements))
-			for i, el := range value.Elements {
+			items := value.Items()
+			pairs := make([]keyedEl, len(items))
+			for i, el := range items {
 				key, err := e.callValue(args[0], []runtime.Value{el})
 				if err != nil {
 					return nil, err
@@ -1627,10 +1639,12 @@ func (e *Evaluator) evalMethodCall(receiver runtime.Value, name string, args []r
 			if sortErr != nil {
 				return nil, sortErr
 			}
-			locked := e.lockProgramWrite()
+			sorted := make([]runtime.Value, len(pairs))
 			for i, p := range pairs {
-				value.Elements[i] = p.el
+				sorted[i] = p.el
 			}
+			locked := e.lockProgramWrite()
+			value.Overwrite(sorted)
 			runtime.UnlockProgramWrite(locked)
 			return value, nil
 		case "topBy":
@@ -1829,6 +1843,7 @@ func (e *Evaluator) evalMethodCall(receiver runtime.Value, name string, args []r
 			if !ok {
 				return nil, fmt.Errorf("list.%s: second argument must be a list", name)
 			}
+			other = other.Snapshot()
 			result, err := e.listMatcher().Filter(value.Elements, value.Elements, other.Elements, name == "intersection")
 			if err != nil {
 				return nil, err
@@ -1842,6 +1857,7 @@ func (e *Evaluator) evalMethodCall(receiver runtime.Value, name string, args []r
 			if !ok {
 				return nil, fmt.Errorf("list.%s: second argument must be a list", name)
 			}
+			other = other.Snapshot()
 			otherKeys := make([]runtime.Value, len(other.Elements))
 			for i, el := range other.Elements {
 				key, err := e.callValue(args[1], []runtime.Value{el})
@@ -1871,6 +1887,7 @@ func (e *Evaluator) evalMethodCall(receiver runtime.Value, name string, args []r
 			if !ok {
 				return nil, fmt.Errorf("list.zipWith: second argument must be a list")
 			}
+			other = other.Snapshot()
 			fn := args[1]
 			n := len(value.Elements)
 			if len(other.Elements) < n {
@@ -1999,10 +2016,11 @@ func (e *Evaluator) evalMethodCall(receiver runtime.Value, name string, args []r
 			if err != nil {
 				return nil, fmt.Errorf("string.repeat: %v", err)
 			}
-			if n < 0 {
-				n = 0
+			repeated, err := native.StringRepeat(value.Value, n)
+			if err != nil {
+				return nil, err
 			}
-			return runtime.String{Value: strings.Repeat(value.Value, n)}, nil
+			return runtime.String{Value: repeated}, nil
 		case "padStart", "padEnd":
 			return native.StringPadMethod(name, value.Value, args)
 		case "chars":
@@ -2581,6 +2599,9 @@ func (e *Evaluator) evalMethodCall(receiver runtime.Value, name string, args []r
 		case "toList":
 			if len(args) != 0 {
 				return nil, fmt.Errorf("range.toList expects no arguments")
+			}
+			if err := native.CheckRangeList("range.toList", value.Start, value.End, value.Step, value.Exclusive); err != nil {
+				return nil, err
 			}
 			var elements []runtime.Value
 			current := new(big.Int).Set(value.Start)

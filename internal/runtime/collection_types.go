@@ -550,7 +550,7 @@ func (c *collectionCheck) match(value Value, typ *ast.TypeRef) bool {
 		if plainAny(ref.Arguments[0]) {
 			return true
 		}
-		for _, item := range v.Elements {
+		for _, item := range v.Items() {
 			if !c.match(item, ref.Arguments[0]) {
 				return false
 			}
@@ -559,7 +559,7 @@ func (c *collectionCheck) match(value Value, typ *ast.TypeRef) bool {
 		if plainAny(ref.Arguments[0]) {
 			return true
 		}
-		for _, item := range v.Elements {
+		for _, item := range v.All() {
 			if !c.match(item.Value, ref.Arguments[0]) {
 				return false
 			}

@@ -6,6 +6,7 @@ import (
 	argbinding "geblang/internal/binding"
 	"geblang/internal/native"
 	"geblang/internal/runtime"
+	"slices"
 	"strings"
 )
 
@@ -537,6 +538,11 @@ func (vm *VM) propagateDecoratedClassError(instruction Instruction, ip int, err 
 
 // restampDecoratedFrames labels a decorated call's frames as the evaluator does: the outermost wrapper takes the qualified decorated name, anonymous inner wrappers and the body the bare name.
 func (vm *VM) restampDecoratedFrames(fault *runtime.Error, decoratedName string) {
+	if fault.TraceSealed() {
+		return
+	}
+	// The backing array can be shared with copies of this error held elsewhere.
+	fault.TraceFrames = slices.Clone(fault.TraceFrames)
 	restampDecoratedTrace(fault.TraceFrames[:len(fault.TraceFrames)-vm.linkedTail(fault.CallerLinked, len(fault.TraceFrames))], decoratedName)
 }
 
@@ -1506,11 +1512,11 @@ func primMethodFast(id int64, receiver runtime.Value, args []runtime.VMValue) (r
 				n = runtime.StringRuneCount(r.Value)
 			}
 		case *runtime.List:
-			n = len(r.Elements)
+			n = r.Len()
 		case runtime.Dict:
 			n = r.Len()
 		case runtime.Set:
-			n = len(r.Elements)
+			n = r.Len()
 		case runtime.Bytes:
 			n = len(r.Value)
 		}
@@ -1530,7 +1536,7 @@ func primMethodFast(id int64, receiver runtime.Value, args []runtime.VMValue) (r
 				}
 			}
 		case *runtime.List:
-			if args[0].Kind == runtime.VMKindSmallInt && args[0].I64 >= 0 && args[0].I64 < int64(len(r.Elements)) {
+			if args[0].Kind == runtime.VMKindSmallInt && args[0].I64 >= 0 && !runtime.AsyncActive() && args[0].I64 < int64(len(r.Elements)) {
 				return runtime.VMValueFromValue(r.Elements[args[0].I64]), true
 			}
 		}
@@ -1977,6 +1983,17 @@ func (vm *VM) dispatchNamedCall(instruction Instruction, ip int, receiver runtim
 	if module, ok := receiver.(*runtime.Module); ok {
 		value, found := module.Exports[methodName]
 		if !found {
+			if module.Canonical != "" && vm.statefulNative != nil && native.IsNativeModule(module.Canonical) {
+				result, err := vm.statefulNative.CallBuiltin(module.Canonical, methodName, vm.wrapStatefulNativeArgs(module.Canonical, methodName, args), names)
+				err = bridgedError(err)
+				if err == nil {
+					vm.push(result)
+					return ip, nil
+				}
+				if !errors.Is(err, runtime.ErrUnknownBuiltin) {
+					return 0, vm.callPropagate(instruction, err)
+				}
+			}
 			return 0, vm.runtimeError(instruction, "module %s has no export %s%s", moduleLabel(module), methodName, vm.shadowNote(module.Canonical))
 		}
 		if function, ok := value.(runtime.BytecodeFunction); ok {

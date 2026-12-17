@@ -2086,8 +2086,15 @@ func (vm *VM) vmDirValue(value runtime.Value) runtime.Value {
 	var names []string
 	switch v := value.(type) {
 	case *runtime.Module:
+		seen := map[string]bool{}
 		for name := range v.Exports {
+			seen[name] = true
 			names = append(names, name)
+		}
+		for _, name := range vm.nativeFallbackDirNames(v) {
+			if !seen[name] {
+				names = append(names, name)
+			}
 		}
 	case runtime.BytecodeClass:
 		names = vm.dirClassNames(v)

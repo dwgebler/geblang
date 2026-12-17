@@ -193,7 +193,7 @@ func TestHTTPHandlerReceivesRequestObjectWhenTyped(t *testing.T) {
 		t.Fatalf("request: %v", err)
 	}
 	req.RemoteAddr = "127.0.0.1:1234"
-	response, err := e.callHTTPHandler(handler, req, []byte("body"), nil, false)
+	response, err := e.callHTTPHandler(handler, req, []byte("body"), nil, false, 0)
 	if err != nil {
 		t.Fatalf("handler: %v", err)
 	}

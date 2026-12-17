@@ -193,13 +193,13 @@ func xmlScalar(text string, declared string, field string) (runtime.Value, error
 		if v, err := strconv.ParseInt(text, 10, 64); err == nil {
 			return runtime.SmallInt{Value: v}, nil
 		}
-		v, err := runtime.NewIntLiteral(text)
+		v, err := runtime.ParseIntText(text)
 		if err != nil {
 			return nil, invalid()
 		}
 		return v, nil
 	case "decimal":
-		v, err := runtime.NewDecimalLiteral(text)
+		v, err := runtime.ParseDecimalText(text)
 		if err != nil {
 			return nil, invalid()
 		}

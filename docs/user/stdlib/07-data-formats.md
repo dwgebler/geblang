@@ -2,7 +2,7 @@
 
 Geblang includes native parsers and serializers for common data formats.
 
-### Parse errors
+## Parse errors
 
 When `parse` or `parseAs` in `json`, `yaml`, `toml` or `xml`, `csv.parse` or
 `csv.parseDict`, `dataframe.fromJson`, or a request's or response's `json()`
@@ -33,8 +33,9 @@ Import `json`:
   (calls static `__deserialize(dict)` when defined, else the
   constructor matched on parameter names)
 - `tryParse(text, opts = {})` - parse without throwing; returns a result dict
-  `{"ok": bool, "value": any, "error": any}` (on failure `ok` is
-  `false`, `value` is `null`, and `error` describes the problem)
+  `{"ok": bool, "value": any, "error": ?dict}` (on failure `ok` is
+  `false`, `value` is `null`, and `error` is a dict with `message`, `line`,
+  `column` and `offset`; on success `error` is `null`)
 - `stringify(value, opts = {})` - serialize to JSON string (accepts dicts,
   lists, scalars, and user-defined class instances; classes can override with
   `__serialize()`). `opts.indent` pretty-prints and `opts.sortKeys` sorts
@@ -42,7 +43,9 @@ Import `json`:
   [Key order and formatting](#key-order-and-formatting)
 - `write(value, stream)` - write JSON to an open writable stream, returning the byte count
 - `validate(text, opts = {})` - returns `bool` (`true` when valid)
-- `validateDetailed(text, opts = {})` - returns `{"valid": bool, "error": string|null}` with detail
+- `validateDetailed(text, opts = {})` - returns `{"valid": bool, "error": ?dict}`;
+  `error` is `null` when valid, otherwise the same `message`, `line`, `column`
+  and `offset` dict that `tryParse` reports
 - `reader(source)` - streaming reader (see below)
 - `stream(source, handler)` - dispatch events to a handler object and return
   the event count (see [Push streaming](#push-streaming))
@@ -57,7 +60,7 @@ io.println(json.stringify({"ok": true}));    # {"ok":true}
 
 let result = json.tryParse("not json");
 if (!(result["ok"] as bool)) {
-    io.println("invalid JSON: ${result["error"]}");
+    io.println("invalid JSON: ${result["error"]["message"]}");
 } else {
     io.println("parsed: ${result["value"]}");
 }
@@ -72,12 +75,50 @@ Whole-value JSON parsing, validation and encoding are limited to 512 nesting
 levels. Cyclic values and dictionary
 keys other than strings raise a catchable error when serialized; a shared child
 used in two sibling positions is valid. A failed encode does not affect later
-calls. Decimal output retains ten fractional places. When exact decimal wire
-precision matters, serialize a decimal as a string explicitly.
+calls. Decimal output is rounded to at most ten fractional places. When exact
+decimal wire precision matters, serialize a decimal as a string explicitly.
 
-Small unescaped strings extracted from documents larger than 1 MiB own their
-storage when shorter than 4 KiB, so retaining them does not retain the document.
-Other string storage choices are an implementation detail.
+### Typing parsed values
+
+`json.parse` returns a plain `dict` or `list` with no element types attached,
+and `typeof` reports only `dict` or `list`. To give the result a generic type,
+assign it to a typed declaration, parameter or declared return type: the value
+is checked and keeps that type, so `reflect.typeBindings` reports it and later
+writes are checked. A cast such as `as dict<string, int>` checks every entry
+and throws `TypeError` on a mismatch. An untyped result has empty type bindings
+but still passes `instanceof dict<string, any>`. See
+[Generic type parameters and built-in collections](../03-types.md#generic-type-parameters-and-built-in-collections).
+To build class instances, use
+[`parseAs`](#class-instances-stringify-and-parseas).
+
+<!-- doctest:run -->
+```gb
+import io;
+import json;
+import reflect;
+
+dict<string, any> config = json.parse('{"debug": true, "retries": 3}');
+io.println(reflect.typeBindings(config));
+
+let counts = json.parse('{"x": 1, "y": 2}') as dict<string, int>;
+try {
+    counts["z"] = "three";
+} catch (TypeError e) {
+    io.println("rejected write");
+}
+
+try {
+    json.parse('{"x": "one"}') as dict<string, int>;
+} catch (TypeError e) {
+    io.println(e.message);
+}
+```
+
+```text
+{"K": "string", "V": "any"}
+rejected write
+cannot cast dict to dict<string, int>: ["x"] is string, not int
+```
 
 ### Duplicate keys
 
@@ -88,14 +129,21 @@ point at the repeated key. Each object is checked on its own, so the same key
 in two different objects is fine.
 
 Pass `{"allowDuplicateKeys": true}` as the options dict to accept repeated
-keys; the last value wins. The options dict accepts only
-`allowDuplicateKeys` (a `bool`); any other key or a non-bool value is an error.
+keys; the last value wins. `{"maxValues": n}` makes a document holding more
+than `n` values (every array, object, string, number, boolean and null counts)
+a parse error. For `parse`, `tryParse`, `validate` and `validateDetailed` the
+options dict accepts only `allowDuplicateKeys` (a `bool`) and `maxValues` (a
+positive `int`); any other key or a wrongly typed value is an error. `parseAs`
+also accepts `allowMissingFields` (see
+[Class instances](#class-instances-stringify-and-parseas)).
 The same rule applies wherever the runtime parses JSON text for you, such as
 an HTTP request or response `json()` body, and to `dataframe.fromJson`.
 
 Numbers follow RFC 8259 strictly (1.49.0): a leading zero (`01`, `-01`), a
 bare `-`, and a missing fraction or exponent digit (`1.`, `1e`) are parse
-errors, and `validate` agrees with `parse`.
+errors, and `validate` agrees with `parse`. A number with an exponent outside
+-10000..10000 or more than 10000 digits is a parse error (an `error` event in
+`json.reader`).
 
 <!-- doctest:run -->
 ```gb
@@ -117,10 +165,8 @@ duplicate object key "a"
 ### Writing to a borrowed stream
 
 `json.write(value, stream)` matches `json.stringify` formatting, including its
-existing ten-fractional-place decimal policy and class serialization hooks. It
-emits output incrementally through a reusable 16 KiB buffer rather than building
-the complete document string. Large individual strings, bytes values and class
-serialization results can still require larger temporary storage.
+decimal rounding and class serialization hooks. It writes incrementally and does
+not build the whole document string.
 
 ```gb
 import json;
@@ -299,7 +345,8 @@ Import `yaml`:
   `{"ok", "value", "error"}` result dict; see JSON above),
   `stringify(value, opts = {})` (`opts.sortKeys`; see
   [Key order and formatting](#key-order-and-formatting))
-- `validate(text)` - returns `bool`; `validateDetailed(text)` - returns detail dict
+- `validate(text)` - returns `bool`; `validateDetailed(text)` - returns
+  `{"valid": bool, "error": ?dict}` as for JSON
 - `reader(source)`, `stream(source, handler)`
 
 Anchors and aliases are expanded into copies. One document may produce at most
@@ -322,9 +369,11 @@ Import `toml`:
   `{"ok", "value", "error"}` result dict; see JSON above),
   `stringify(value, opts = {})` (`opts.sortKeys`; see
   [Key order and formatting](#key-order-and-formatting))
-- `validate(text)` - returns `bool`; `validateDetailed(text)` - returns detail dict
+- `validate(text)` - returns `bool`; `validateDetailed(text)` - returns
+  `{"valid": bool, "error": ?dict}` as for JSON
 
 TOML is typically configuration-sized and does not expose a streaming reader.
+Key paths and nested tables or arrays deeper than 128 levels are a `ParseError`.
 
 `toml.parse` and `toml.parseAs` build dicts in document order (1.49.0): keys
 keep the order they appear in, a table created implicitly by a dotted key or a
@@ -346,13 +395,18 @@ io.println(cfg["database"]["url"]);
 
 Import `xml`:
 
-- `parse(text)`, `parseAs(text, ClassRef)`, `tryParse(text)` (returns a
-  `{"ok", "value", "error"}` result dict; see JSON above), `stringify(value)`
-- `validate(text)` - returns `bool`; `validateDetailed(text)` - returns detail dict
+- `parse(text, opts = {})`, `parseAs(text, ClassRef)`, `tryParse(text, opts = {})`
+  (returns a `{"ok", "value", "error"}` result dict; see JSON above),
+  `stringify(value)`
+- `validate(text)` - returns `bool`; `validateDetailed(text)` - returns
+  `{"valid": bool, "error": ?dict}` as for JSON
 - `reader(source)`, `stream(source, handler)`
 
 `parse` returns an element dict (`name`, `attributes`, `children`, `text`),
-and `stringify` accepts one back.
+and `stringify` accepts one back. `parse`, `tryParse`, `parseAs` and `validate`
+reject nesting deeper than 512 levels and documents with more than
+`opts.maxNodes` elements (default 1000000) with `ParseError`; `reader` and
+`stream` have no such limits.
 
 ### Classes and XML (1.41.3)
 

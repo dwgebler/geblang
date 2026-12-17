@@ -16,7 +16,7 @@ func registerJSON(r *Registry) {
 		if err != nil {
 			return nil, err
 		}
-		value, parseErr := parseJSONDirect(text, opts.allowDuplicateKeys)
+		value, parseErr := parseJSONLimited(text, opts.allowDuplicateKeys, opts.maxValues)
 		if parseErr != nil {
 			return nil, ParseFailure(parseErr)
 		}
@@ -33,10 +33,10 @@ func registerJSON(r *Registry) {
 		if !json.Valid([]byte(text)) {
 			return runtime.Bool{Value: false}, nil
 		}
-		if opts.allowDuplicateKeys {
+		if opts.allowDuplicateKeys && opts.maxValues == 0 {
 			return runtime.Bool{Value: jsonDepthWithinLimit(text)}, nil
 		}
-		_, parseErr := parseJSONDirect(text, false)
+		_, parseErr := parseJSONLimited(text, opts.allowDuplicateKeys, opts.maxValues)
 		return runtime.Bool{Value: parseErr == nil}, nil
 	})
 	r.Register("json", "tryParse", func(args []runtime.Value) (runtime.Value, error) {
@@ -44,7 +44,7 @@ func registerJSON(r *Registry) {
 		if err != nil {
 			return nil, err
 		}
-		value, parseErr := parseJSONDirect(text, opts.allowDuplicateKeys)
+		value, parseErr := parseJSONLimited(text, opts.allowDuplicateKeys, opts.maxValues)
 		if parseErr != nil {
 			return ParseResult(false, runtime.Null{}, parseErr), nil
 		}
@@ -55,7 +55,7 @@ func registerJSON(r *Registry) {
 		if err != nil {
 			return nil, err
 		}
-		_, parseErr := parseJSONDirect(text, opts.allowDuplicateKeys)
+		_, parseErr := parseJSONLimited(text, opts.allowDuplicateKeys, opts.maxValues)
 		if parseErr != nil {
 			return ValidationResult(false, parseErr), nil
 		}
@@ -143,7 +143,7 @@ func jsonParseAsCtx(ctx ConversionContext, args []runtime.Value) (runtime.Value,
 	if err != nil {
 		return nil, err
 	}
-	value, parseErr := parseJSONDirect(text, opts.allowDuplicateKeys)
+	value, parseErr := parseJSONLimited(text, opts.allowDuplicateKeys, opts.maxValues)
 	if parseErr != nil {
 		return nil, ParseFailure(parseErr)
 	}
@@ -162,6 +162,7 @@ func jsonParseAsCtx(ctx ConversionContext, args []runtime.Value) (runtime.Value,
 type jsonParseOptions struct {
 	allowDuplicateKeys bool
 	allowMissingFields bool
+	maxValues          int64
 }
 
 func jsonTextArgs(args []runtime.Value, label string) (string, jsonParseOptions, error) {
@@ -186,7 +187,7 @@ func jsonParseOptionsFrom(value runtime.Value, label string, extra ...string) (j
 	if !ok {
 		return opts, fmt.Errorf("%s options must be a dict", label)
 	}
-	if err := rejectUnknownOptions(dict, label, append([]string{"allowDuplicateKeys"}, extra...)...); err != nil {
+	if err := rejectUnknownOptions(dict, label, append([]string{"allowDuplicateKeys", "maxValues"}, extra...)...); err != nil {
 		return opts, err
 	}
 	var err error
@@ -194,6 +195,9 @@ func jsonParseOptionsFrom(value runtime.Value, label string, extra ...string) (j
 		return opts, err
 	}
 	if opts.allowMissingFields, err = boolOption(dict, label, "allowMissingFields"); err != nil {
+		return opts, err
+	}
+	if opts.maxValues, err = positiveIntOption(dict, label, "maxValues", 0); err != nil {
 		return opts, err
 	}
 	return opts, nil
@@ -221,4 +225,16 @@ func rejectUnknownOptions(dict runtime.Dict, label string, known ...string) erro
 		return false
 	})
 	return err
+}
+
+func positiveIntOption(dict runtime.Dict, label, key string, fallback int64) (int64, error) {
+	value, found := dictLookup(dict, key)
+	if !found {
+		return fallback, nil
+	}
+	n, ok := AsInt64(value)
+	if !ok || n <= 0 {
+		return 0, fmt.Errorf("%s options.%s must be a positive int", label, key)
+	}
+	return n, nil
 }

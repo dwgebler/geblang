@@ -15,3 +15,4 @@ not a permanent waiver.
 
 | key | file | reason | date |
 |-----|------|--------|------|
+| foreign-callback-caught-trace | crossmodule/foreign_callback_caught_trace_test.gb | An error caught inside a callback that an imported module calls: the VM trace at catch time stops at the callback; the evaluator lists the module frames and every caller. The trace after the error propagates matches. | 2026-12-17 |

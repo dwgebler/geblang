@@ -6,10 +6,10 @@ import "math/big"
 func IterableElementsToCheck(value Value) []Value {
 	switch v := value.(type) {
 	case *List:
-		return v.Elements
+		return v.Items()
 	case Set:
-		out := make([]Value, 0, len(v.Elements))
-		for _, entry := range v.Elements {
+		out := make([]Value, 0, v.Len())
+		for _, entry := range v.All() {
 			out = append(out, entry.Value)
 		}
 		return out

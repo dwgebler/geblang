@@ -112,6 +112,8 @@ handshake or certificate verification failed). Because they extend `IOError`,
 retry on a timeout but fail fast on a bad certificate:
 
 ```gb
+import http;
+
 try {
     let r = http.get(url);
 } catch (TimeoutError e) {
@@ -151,6 +153,8 @@ Define application error classes by extending `Error` or any built-in error
 subclass:
 
 ```gb
+import io;
+
 class AppError extends Error {}
 
 class NetworkError extends RuntimeError {}
@@ -203,8 +207,14 @@ Wherever the optional message is taken, the same checks apply:
 Caught error values expose `class` and `message` fields:
 
 ```gb
+import io;
+
+class AppError extends Error {}
+
+try {
+    throw AppError("config missing");
 } catch (AppError e) {
-    io.println(e.class + ": " + e.message);
+    io.println(e.class + ": " + e.message);   # AppError: config missing
 }
 ```
 
@@ -212,6 +222,8 @@ Error class inheritance is fully hierarchical. A class extending `RuntimeError`
 is also caught by `catch (Error e)`:
 
 ```gb
+import io;
+
 class DatabaseError extends RuntimeError {}
 
 class QueryError extends DatabaseError {}
@@ -230,6 +242,8 @@ Error classes can declare fields and a constructor. The constructor calls
 `this`:
 
 ```gb
+import io;
+
 class HttpError extends RuntimeError {
     int code;
     func HttpError(int code, string msg) {
@@ -305,7 +319,9 @@ user class takes the arguments its declaration allows.
 
 A `catch` clause binds the same instance that was thrown, so a handler that
 changes a field and rethrows passes the change on, and the rethrown error
-keeps the stack trace of its first throw. Reflection, `dir`, `json.stringify`
+keeps the stack trace of its first throw, wherever it is thrown again: in a
+callback, a dunder, a generator or task body, a decorated function or another
+module. Reflection, `dir`, `json.stringify`
 and the other functions that accept an instance treat an error instance the
 same way.
 
@@ -317,6 +333,8 @@ message passed there replaces one an ancestor constructor set with
 through `parent(msg)`:
 
 ```gb
+import io;
+
 class AppError extends Error {
     int code = 500;
     func AppError() {
@@ -371,6 +389,9 @@ one optional message, positionally, as `message:`, or from a list or dict
 spread.
 
 ```gb
+import io;
+import reflect;
+
 func build(any cls, string message): any {
     return cls(message);
 }
@@ -400,6 +421,8 @@ Errors come in two tiers:
   binaries.
 
 ```gb
+import io;
+
 try {
     let n = userInput.toInt();   # may fault on bad input
 } catch (Error e) {
@@ -415,8 +438,9 @@ try {
   meaningless. Stack-overflow (exceeding the maximum call depth of 10000
   nested calls) is also a `FatalError`. Every call counts toward the
   limit, including a call in `return` position, a method, constructor or
-  `__string` call, a callback a builtin makes, and a call into another
-  module.
+  `__string` call, a callback a builtin makes, a call into another
+  module, and calls made by an awaited task or a generator body, which
+  continue the depth of the call that started them.
 
 A `FatalError` also skips cleanup on its way out: `finally` blocks, `with`
 cleanup (`__exit`), deferred calls and the cleanup of generators that an
@@ -424,6 +448,8 @@ interrupted `for-in` loop was walking do not run. Destructors still run at
 the end of the program:
 
 ```gb
+import io;
+
 func work(): void {
     defer io.println("never printed");
     try {
@@ -464,8 +490,9 @@ func transfer(int amount, Account from, Account to): void {
 }
 ```
 
-The condition must be a `bool`, like every other Geblang condition.
-When the optional `message` is omitted, the thrown error includes the
+The condition must be a `bool`, like every other Geblang condition; any
+other value raises `TypeError` ("assert condition must be bool, got
+int"), not `AssertionError`. When the optional `message` is omitted, the thrown error includes the
 source text of the condition expression so failures are
 self-describing:
 
@@ -705,6 +732,9 @@ When you convert low-level failures into domain errors, preserve the useful
 message:
 
 ```gb
+import io;
+import json;
+
 func loadProfile(string path): dict<string, any> {
     try {
         return json.parse(io.readText(path));

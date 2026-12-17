@@ -1,0 +1,114 @@
+/**
+ * @title redis reply nesting and line limits
+ * @summary A reply nested more than 128 arrays deep, or with a line longer
+ * than 64 KiB, raises a catchable IOError; a client that hits either closes
+ * its connection.
+ */
+import test;
+import bytes;
+import net;
+import async;
+import redis;
+
+func decode(string text): any {
+    bool sent = false;
+    return redis.decodeReply(func(): bytes {
+        if (sent) {
+            return bytes.fromString("");
+        }
+        sent = true;
+        return bytes.fromString(text);
+    });
+}
+
+func nested(int depth): string {
+    return "*1\r\n".repeat(depth) + ":7\r\n";
+}
+
+func decodeError(string text): string {
+    try {
+        decode(text);
+    } catch (IOError e) {
+        return e.message;
+    }
+    return "no error";
+}
+
+# Loopback server that reads one command, writes `reply`, then waits for the client to hang up.
+func serveReply(string reply): string {
+    let listener = net.listenTcp("127.0.0.1:0");
+    let addr = net.localAddr(listener) as string;
+    let _ = async.run(func(): void {
+        let conn = net.accept(listener);
+        try {
+            net.setDeadline(conn, 5000);
+            let _ = net.read(conn, 65536);
+            net.write(conn, reply);
+            while (!(net.read(conn, 65536) as bytes).isEmpty()) {
+                continue;
+            }
+        } catch {}
+        try {
+            net.close(conn);
+        } catch {}
+        net.close(listener);
+    });
+    return addr;
+}
+
+class RedisLimitsTest extends test.Test {
+    @test
+    func repliesWithinTheLimitsDecode(): void {
+        let deep = decode(nested(128));
+        let line = decode("+" + "a".repeat(65536) + "\r\n") as string;
+
+        any inner = deep;
+        int levels = 0;
+        while (inner instanceof list) {
+            inner = (inner as list<any>)[0];
+            levels += 1;
+        }
+        this.assertEquals(128, levels);
+        this.assertEquals(7, inner);
+        this.assertEquals(65536, line.length());
+    }
+
+    @test
+    func deepNestingRaisesIOError(): void {
+        let tooDeep = decodeError(nested(129));
+        let hostile = decodeError(nested(100000));
+
+        this.assertEquals("redis: reply nesting exceeds 128 levels", tooDeep);
+        this.assertEquals("redis: reply nesting exceeds 128 levels", hostile);
+    }
+
+    @test
+    func longLineRaisesIOError(): void {
+        let simple = decodeError("+" + "a".repeat(65537) + "\r\n");
+        let bulkHeader = decodeError("$" + "1".repeat(70000) + "\r\n");
+
+        this.assertEquals("redis: reply line exceeds 65536 bytes", simple);
+        this.assertEquals("redis: reply line exceeds 65536 bytes", bulkHeader);
+    }
+
+    @test
+    func clientHittingALimitClosesTheConnection(): void {
+        let c = redis.connect(serveReply(nested(200)), {"timeoutMs": 2000});
+
+        string first = "";
+        try {
+            c.ping();
+        } catch (IOError e) {
+            first = e.message;
+        }
+        string second = "";
+        try {
+            c.ping();
+        } catch (RuntimeError e) {
+            second = e.message;
+        }
+
+        this.assertEquals("redis: reply nesting exceeds 128 levels", first);
+        this.assertTrue(second.contains("connection is closed"));
+    }
+}

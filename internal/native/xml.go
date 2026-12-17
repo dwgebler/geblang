@@ -10,6 +10,20 @@ import (
 	"geblang/internal/runtime"
 )
 
+const maxXMLDepth = 512
+
+// DefaultXMLMaxNodes bounds the element tree a whole-document parse builds.
+const DefaultXMLMaxNodes = 1_000_000
+
+func xmlLimitError(text string, offset int64, message string) *ParseError {
+	parseErr := NewParseError(message, text, offset)
+	return &parseErr
+}
+
+func xmlNodeLimitMessage(maxNodes int64) string {
+	return fmt.Sprintf("xml: document has more than %d elements", maxNodes)
+}
+
 func ValidateXML(text string) bool {
 	return ValidateXMLDetailed(text) == nil
 }
@@ -18,6 +32,7 @@ func ValidateXMLDetailed(text string) *ParseError {
 	decoder := xml.NewDecoder(strings.NewReader(text))
 	depth := 0
 	roots := 0
+	var nodes int64
 	for {
 		tok, err := decoder.Token()
 		if err == io.EOF {
@@ -44,6 +59,13 @@ func ValidateXMLDetailed(text string) *ParseError {
 				}
 			}
 			depth++
+			nodes++
+			if depth > maxXMLDepth {
+				return xmlLimitError(text, decoder.InputOffset(), "xml: maximum nesting depth exceeded")
+			}
+			if nodes > DefaultXMLMaxNodes {
+				return xmlLimitError(text, decoder.InputOffset(), xmlNodeLimitMessage(DefaultXMLMaxNodes))
+			}
 		case xml.EndElement:
 			depth--
 			if depth < 0 {
@@ -68,9 +90,15 @@ type xmlNode struct {
 }
 
 func ParseXML(text string) (runtime.Value, *ParseError) {
+	return ParseXMLLimit(text, DefaultXMLMaxNodes)
+}
+
+// ParseXMLLimit builds the element tree, refusing more than maxNodes elements.
+func ParseXMLLimit(text string, maxNodes int64) (runtime.Value, *ParseError) {
 	decoder := xml.NewDecoder(strings.NewReader(text))
 	stack := []*xmlNode{}
 	var root *xmlNode
+	var nodes int64
 	for {
 		tok, err := decoder.Token()
 		if err == io.EOF {
@@ -89,6 +117,13 @@ func ParseXML(text string) (runtime.Value, *ParseError) {
 		}
 		switch tok := tok.(type) {
 		case xml.StartElement:
+			if len(stack) >= maxXMLDepth {
+				return nil, xmlLimitError(text, decoder.InputOffset(), "xml: maximum nesting depth exceeded")
+			}
+			nodes++
+			if nodes > maxNodes {
+				return nil, xmlLimitError(text, decoder.InputOffset(), xmlNodeLimitMessage(maxNodes))
+			}
 			node := &xmlNode{name: tok.Name.Local, attrs: map[string]string{}}
 			for _, attr := range tok.Attr {
 				node.attrs[attr.Name.Local] = attr.Value
@@ -174,7 +209,7 @@ func writeXMLValue(ctx ConversionContext, out *bytes.Buffer, value runtime.Value
 	}
 	if childrenValue, ok := dict.GetEntry(dictKey("children")); ok {
 		if children, ok := childrenValue.Value.(*runtime.List); ok {
-			for _, child := range children.Elements {
+			for _, child := range children.Items() {
 				if err := writeXMLValue(ctx, out, child); err != nil {
 					return err
 				}

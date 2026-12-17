@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"crypto/tls"
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"io"
 	"mime"
@@ -57,7 +58,13 @@ type smtpConfig struct {
 	startTLS           bool
 	requireTLS         bool
 	insecureSkipVerify bool
+	timeout            time.Duration
 }
+
+const (
+	defaultSMTPTimeoutMs = 30000
+	maxSMTPReplyBytes    = 1 << 20
+)
 
 func smtpMessageBuiltin(call *ast.CallExpression, args []runtime.Value) (runtime.Value, error) {
 	if len(args) != 1 {
@@ -112,7 +119,7 @@ func smtpSendBuiltin(call *ast.CallExpression, args []runtime.Value) (runtime.Va
 		}
 	}
 	if err := sendSMTP(config, envelopeFrom, envelopeTo, data); err != nil {
-		return nil, fmt.Errorf("%s %v", call.Callee.String(), err)
+		return nil, smtpSendError(call.Callee.String(), err)
 	}
 	entries := map[string]runtime.DictEntry{}
 	putDict(entries, "ok", runtime.Bool{Value: true})
@@ -157,6 +164,15 @@ func smtpConfigFromValue(value runtime.Value) (smtpConfig, error) {
 		config.startTLS = false
 	}
 	config.insecureSkipVerify = dictBoolFieldDefault(dict, "insecureSkipVerify", false)
+	timeoutMs := int64(defaultSMTPTimeoutMs)
+	if value, found := dictField(dict, "timeoutMs"); found {
+		n, ok := toInt64(value)
+		if !ok || n < 0 {
+			return smtpConfig{}, fmt.Errorf("config.timeoutMs must be a non-negative int")
+		}
+		timeoutMs = n
+	}
+	config.timeout = time.Duration(timeoutMs) * time.Millisecond
 	config.requireTLS = true
 	if value, found := dictField(dict, "requireTLS"); found {
 		flag, ok := value.(runtime.Bool)
@@ -381,23 +397,66 @@ func writeAttachmentPart(writer *multipart.Writer, attachment smtpAttachment) er
 
 func sendSMTP(config smtpConfig, from string, recipients []string, data []byte) error {
 	addr := net.JoinHostPort(config.host, strconv.Itoa(config.port))
+	dialer := &net.Dialer{Timeout: config.timeout}
+	var conn net.Conn
+	var err error
 	if config.implicitTLS {
-		conn, err := tls.Dial("tcp", addr, smtpTLSConfig(config))
-		if err != nil {
-			return err
-		}
-		client, err := smtp.NewClient(conn, config.host)
-		if err != nil {
-			_ = conn.Close()
-			return err
-		}
-		return sendSMTPWithClient(client, config, from, recipients, data)
+		conn, err = tls.DialWithDialer(dialer, "tcp", addr, smtpTLSConfig(config))
+	} else {
+		conn, err = dialer.Dial("tcp", addr)
 	}
-	client, err := smtp.Dial(addr)
 	if err != nil {
 		return err
 	}
+	if config.timeout > 0 {
+		_ = conn.SetDeadline(time.Now().Add(config.timeout))
+	}
+	client, err := smtp.NewClient(&smtpReplyLimitConn{Conn: conn}, config.host)
+	if err != nil {
+		_ = conn.Close()
+		return err
+	}
 	return sendSMTPWithClient(client, config, from, recipients, data)
+}
+
+var errSMTPReplyTooLarge = runtime.ClassifiedError{Class: "IOError", Message: fmt.Sprintf("server reply exceeds %d bytes", maxSMTPReplyBytes)}
+
+// smtpReplyLimitConn caps the bytes read between client writes, so each server reply is bounded.
+type smtpReplyLimitConn struct {
+	net.Conn
+	read int
+}
+
+func (c *smtpReplyLimitConn) Read(p []byte) (int, error) {
+	if c.read >= maxSMTPReplyBytes {
+		return 0, errSMTPReplyTooLarge
+	}
+	if room := maxSMTPReplyBytes - c.read; len(p) > room {
+		p = p[:room]
+	}
+	n, err := c.Conn.Read(p)
+	c.read += n
+	return n, err
+}
+
+func (c *smtpReplyLimitConn) Write(p []byte) (int, error) {
+	c.read = 0
+	return c.Conn.Write(p)
+}
+
+// smtpSendError keeps the IOError and TimeoutError classes that callers catch.
+func smtpSendError(label string, err error) error {
+	switch class := runtime.RecoverableErrorClass(err); class {
+	case "IOError", "TimeoutError":
+		var classified runtime.ClassifiedError
+		if errors.As(err, &classified) {
+			return runtime.ClassifiedError{Class: class, Message: label + " " + classified.Message}
+		}
+		if class == "TimeoutError" {
+			return runtime.ClassifiedError{Class: class, Message: label + " " + err.Error()}
+		}
+	}
+	return fmt.Errorf("%s %v", label, err)
 }
 
 func sendSMTPWithClient(client *smtp.Client, config smtpConfig, from string, recipients []string, data []byte) error {

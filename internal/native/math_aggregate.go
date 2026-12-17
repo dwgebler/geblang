@@ -12,15 +12,16 @@ import (
 func numericCollection(v runtime.Value, label string) ([]runtime.Value, string, error) {
 	switch c := v.(type) {
 	case *runtime.List:
-		for i, elem := range c.Elements {
+		items := c.Items()
+		for i, elem := range items {
 			if !isNumber(elem) {
 				return nil, "", fmt.Errorf("%s: list element %d: expected numeric value, got %s", label, i, elem.TypeName())
 			}
 		}
-		return c.Elements, "list", nil
+		return items, "list", nil
 	case runtime.Set:
-		values := make([]runtime.Value, 0, len(c.Elements))
-		for _, entry := range c.Elements {
+		values := make([]runtime.Value, 0, c.Len())
+		for _, entry := range c.All() {
 			if !isNumber(entry.Value) {
 				return nil, "", fmt.Errorf("%s: set element: expected numeric value, got %s", label, entry.Value.TypeName())
 			}

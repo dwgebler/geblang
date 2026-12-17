@@ -5,6 +5,7 @@ import (
 	"math/big"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"geblang/internal/runtime"
 )
@@ -83,6 +84,9 @@ func parseFormatSpec(spec string) (formatSpec, error) {
 	for i < len(spec) && spec[i] >= '0' && spec[i] <= '9' {
 		s.width = s.width*10 + int(spec[i]-'0')
 		s.hasWidth = true
+		if s.width > MaxValueBytes/utf8.UTFMax {
+			return s, SizeLimitError("format width")
+		}
 		i++
 	}
 	if i < len(spec) && spec[i] == ',' {
@@ -94,6 +98,9 @@ func parseFormatSpec(spec string) (formatSpec, error) {
 		s.hasPrec = true
 		for i < len(spec) && spec[i] >= '0' && spec[i] <= '9' {
 			s.precision = s.precision*10 + int(spec[i]-'0')
+			if s.precision > MaxValueBytes {
+				return s, SizeLimitError("format precision")
+			}
 			i++
 		}
 	}

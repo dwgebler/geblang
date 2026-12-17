@@ -45,6 +45,9 @@ type Diagnostic struct {
 }
 
 type Analyzer struct {
+	// pendingLocals are declarations whose initializer is being analyzed; closures in it see the new name.
+	pendingLocals   []pendingLocal
+	literalDepth    int
 	strictNumerics  bool
 	typeParamValues typeParamValueState
 	diagnostics     []Diagnostic
@@ -316,56 +319,6 @@ type methodInfo struct {
 type typeParam struct {
 	name       string
 	constraint typeInfo
-}
-
-// builtinModuleNames is the set of names that resolve to a built-in
-// stdlib module. Declaring a local variable with any of these names
-// is legal (lexical scope: the local wins at the resolution site),
-// but the analyzer still surfaces a warning so a reader skimming
-// the code isn't misled by `json.parse(x)` on a shadowed local.
-//
-// Common parameter names like `args`, `path`, and `name` are
-// intentionally NOT in the list - they collide too often with
-// idiomatic Geblang variable naming to be useful warnings, and
-// the runtime resolution rule eliminates the actual bug surface.
-var builtinModuleNames = map[string]bool{
-	"io": true, "sys": true, "process": true, "async": true,
-	"json": true, "xml": true, "toml": true, "yaml": true, "csv": true,
-	"collections": true, "secrets": true, "random": true,
-	"strbuilder": true,
-	"schema":     true, "serde": true, "metrics": true,
-	"trace": true, "profile": true, "crypt": true,
-	"encoding": true, "compress": true, "template": true,
-	"re": true, "pcre": true, "markdown": true, "datetime": true, "uuid": true,
-	"dotenv": true, "cli": true, "http": true,
-	"websocket": true, "smtp": true, "db": true,
-	"reflect": true, "log": true,
-	"watch": true, "errors": true, "freeze": true,
-}
-
-// checkBuiltinModuleShadow emits a warning when `name` would shadow
-// a built-in stdlib module. We skip primitive-typed declarations
-// (`string path`, `int errors` etc.) where the user is plainly not
-// using the name as a module reference - the warning is reserved
-// for collection / class / any-typed shadows where a `.method()`
-// dispatch on the shadowed name would surface as the confusing
-// "X is not a module" runtime error.
-func (a *Analyzer) checkBuiltinModuleShadow(name *ast.Identifier, declaredType *ast.TypeRef) {
-	if name == nil || name.Value == "" {
-		return
-	}
-	if !builtinModuleNames[name.Value] {
-		return
-	}
-	if declaredType != nil {
-		switch strings.ToLower(declaredType.Name) {
-		case "string", "int", "float", "decimal", "bool", "bytes":
-			return
-		}
-	}
-	a.warningAt(name.Token,
-		"%q shadows the built-in stdlib module %q; identifier resolution may pick the module unexpectedly - rename the local",
-		name.Value, name.Value)
 }
 
 func New() *Analyzer {
@@ -1109,10 +1062,12 @@ func (a *Analyzer) analyzeStatement(stmt ast.Statement, fn *ast.FunctionStatemen
 		a.analyzeBlock(stmt.Body, fn)
 	case *ast.IfStatement:
 		a.analyzeExpression(stmt.Condition)
+		a.checkBoolCondition(stmt.Condition, stmt.Token, conditionMessage, false)
 		consequenceNarrowing, alternativeNarrowing := a.narrowingsForCondition(stmt.Condition)
 		a.analyzeBlockWithNarrowing(stmt.Consequence, fn, consequenceNarrowing)
 		for _, elseif := range stmt.ElseIfs {
 			a.analyzeExpression(elseif.Condition)
+			a.checkBoolCondition(elseif.Condition, stmt.Token, conditionMessage, false)
 			elseifCons, _ := a.narrowingsForCondition(elseif.Condition)
 			a.analyzeBlockWithNarrowing(elseif.Body, fn, elseifCons)
 		}
@@ -1120,6 +1075,7 @@ func (a *Analyzer) analyzeStatement(stmt ast.Statement, fn *ast.FunctionStatemen
 	case *ast.WhileStatement:
 		a.revertNarrowingsAssignedIn(stmt.Condition, stmt.Body)
 		a.analyzeExpression(stmt.Condition)
+		a.checkBoolCondition(stmt.Condition, stmt.Token, conditionMessage, false)
 		consequenceNarrowing, _ := a.narrowingsForCondition(stmt.Condition)
 		a.analyzeBlockWithNarrowing(stmt.Body, fn, consequenceNarrowing)
 	case *ast.ForStatement:
@@ -1135,6 +1091,7 @@ func (a *Analyzer) analyzeStatement(stmt ast.Statement, fn *ast.FunctionStatemen
 		a.analyzeExpression(stmt.Iterable)
 		a.analyzeExpression(stmt.Step)
 		a.analyzeExpression(stmt.Condition)
+		a.checkBoolCondition(stmt.Condition, stmt.Token, conditionMessage, false)
 		if stmt.Update != nil {
 			a.analyzeStatement(stmt.Update, fn)
 		}
@@ -1292,6 +1249,7 @@ func (a *Analyzer) analyzeComprehension(clauses []ast.ComprehensionClause, bodie
 			}
 		case *ast.ComprehensionIf:
 			a.analyzeExpression(c.Filter)
+			a.checkBoolCondition(c.Filter, c.Token, conditionMessage, false)
 		}
 	}
 	for _, body := range bodies {
@@ -1332,11 +1290,24 @@ func (a *Analyzer) analyzeMatchCase(mc *ast.MatchCase, fn *ast.FunctionStatement
 }
 
 // analyzeFunctionLiteral checks a closure body like a named function body.
+type pendingLocal struct {
+	name         string
+	typ          typeInfo
+	literalDepth int
+}
+
 func (a *Analyzer) analyzeFunctionLiteral(lit *ast.FunctionLiteral) {
 	fn := &ast.FunctionStatement{Token: lit.Token, Async: lit.Async, Name: &ast.Identifier{Token: lit.Token, Value: "<closure>"},
 		Parameters: lit.Parameters, ReturnType: lit.ReturnType, Body: lit.Body}
 	a.pushScope()
 	defer a.popScope()
+	for _, pending := range a.pendingLocals {
+		if pending.literalDepth == a.literalDepth {
+			a.declare(pending.name, pending.typ)
+		}
+	}
+	a.literalDepth++
+	defer func() { a.literalDepth-- }()
 	for _, param := range lit.Parameters {
 		if param.Default != nil {
 			a.checkAssignableBranches(param.Type, param.Default, fmt.Sprintf("cannot use %%s default for %s parameter %s", param.Type.String(), param.Name.Value))
@@ -1587,7 +1558,6 @@ func enumBackingLiteralInfo(expr ast.Expression) (string, string, bool) {
 }
 
 func (a *Analyzer) analyzeDeclaration(stmt *ast.DeclarationStatement) {
-	a.checkBuiltinModuleShadow(stmt.Name, stmt.Type)
 	a.checkAnnotationConstructorCall(stmt)
 	var declared typeInfo
 	if stmt.Type != nil {
@@ -1607,10 +1577,12 @@ func (a *Analyzer) analyzeDeclaration(stmt *ast.DeclarationStatement) {
 		declared.boundMethod = a.methodValueTarget(stmt.Value)
 	}
 	declared.constant = stmt.Kind == "const"
-	// Bind even when the initializer type is unknown so later scope lookups (del) resolve it.
-	a.declare(stmt.Name.Value, declared)
+	// Declared after the initializer, which sees the outer binding as at run time; bound even when untyped so del resolves it.
+	defer a.declare(stmt.Name.Value, declared)
 	if stmt.Value != nil {
+		a.pendingLocals = append(a.pendingLocals, pendingLocal{name: stmt.Name.Value, typ: declared, literalDepth: a.literalDepth})
 		a.analyzeExpression(stmt.Value)
+		a.pendingLocals = a.pendingLocals[:len(a.pendingLocals)-1]
 		if stmt.Type != nil {
 			a.recordSlotHints(declared, stmt.Value)
 		}
@@ -3801,6 +3773,49 @@ func primitiveOperatorAccepts(op, left, right string) (accepted, applies bool) {
 	return false, false
 }
 
+const (
+	conditionMessage = "condition must be bool, got %s"
+	notMessage       = "! expects bool, got %s"
+)
+
+// checkBoolCondition reports a condition whose static type is a built-in that is never bool; warn marks operands the runtime may skip.
+func (a *Analyzer) checkBoolCondition(expr ast.Expression, tok token.Token, format string, warn bool) {
+	if expr == nil {
+		return
+	}
+	t := a.expressionTypeName(expr)
+	if !t.known || len(t.union) > 0 || !isNeverBool(t.name) {
+		return
+	}
+	if warn {
+		a.warningAt(tok, format, t.name)
+		return
+	}
+	a.errorAt(tok, format, t.name)
+}
+
+func (a *Analyzer) checkAssertCondition(call *ast.CallExpression) {
+	ident, ok := call.Callee.(*ast.Identifier)
+	if !ok || ident.Value != "assert" || len(call.Arguments) == 0 {
+		return
+	}
+	if _, shadowed := a.lookup("assert"); shadowed {
+		return
+	}
+	if _, declared := a.functions["assert"]; declared {
+		return
+	}
+	a.checkBoolCondition(call.Arguments[0].Value, call.Token, "assert condition must be bool, got %s", false)
+}
+
+func isNeverBool(name string) bool {
+	switch name {
+	case "int", "float", "decimal", "string", "bytes", "list", "dict", "set", "null":
+		return true
+	}
+	return false
+}
+
 func isPrimitiveOperand(name string) bool {
 	switch name {
 	case "int", "float", "decimal", "string", "bool", "bytes":
@@ -3848,9 +3863,13 @@ func (a *Analyzer) analyzeExpression(expr ast.Expression) {
 		case "&&":
 			cons, _ := a.narrowingsForCondition(expr.Left)
 			a.analyzeExpressionWithNarrowing(expr.Right, cons)
+			a.checkBoolCondition(expr.Left, expr.Token, conditionMessage, false)
+			a.checkBoolCondition(expr.Right, expr.Token, conditionMessage, true)
 		case "||":
 			_, alt := a.narrowingsForCondition(expr.Left)
 			a.analyzeExpressionWithNarrowing(expr.Right, alt)
+			a.checkBoolCondition(expr.Left, expr.Token, conditionMessage, false)
+			a.checkBoolCondition(expr.Right, expr.Token, conditionMessage, true)
 		default:
 			a.analyzeExpression(expr.Right)
 		}
@@ -3868,6 +3887,9 @@ func (a *Analyzer) analyzeExpression(expr ast.Expression) {
 			break
 		}
 		a.analyzeExpression(expr.Right)
+		if expr.Operator == "!" {
+			a.checkBoolCondition(expr.Right, expr.Token, notMessage, false)
+		}
 	case *ast.PostfixExpression:
 		a.analyzeIncrement(expr.Left, expr.Operator, expr.Token)
 	case *ast.MatchExpression:
@@ -3878,6 +3900,7 @@ func (a *Analyzer) analyzeExpression(expr ast.Expression) {
 		}
 	case *ast.TernaryExpression:
 		a.analyzeExpression(expr.Condition)
+		a.checkBoolCondition(expr.Condition, expr.Token, conditionMessage, false)
 		cons, alt := a.narrowingsForCondition(expr.Condition)
 		a.analyzeExpressionWithNarrowing(expr.ThenExpr, cons)
 		a.analyzeExpressionWithNarrowing(expr.ElseExpr, alt)
@@ -3920,6 +3943,7 @@ func (a *Analyzer) analyzeExpression(expr ast.Expression) {
 		a.analyzeComprehension(expr.Clauses, expr.Body)
 	case *ast.SelectorExpression:
 		a.checkUnimportedModuleSelector(expr)
+		a.checkHiddenModuleMember(expr)
 		if !a.isModuleValueRef(expr.Object) {
 			a.analyzeExpression(expr.Object)
 		}
@@ -3941,6 +3965,7 @@ func (a *Analyzer) analyzeExpression(expr ast.Expression) {
 		}
 		a.recordArrowHints(expr)
 		a.recordElementHints(expr)
+		a.checkAssertCondition(expr)
 		a.checkTypedCollectionMethodCall(expr)
 		a.checkPrimitiveMethodCall(expr)
 		a.checkNativeCallArity(expr)
@@ -4498,6 +4523,23 @@ func (a *Analyzer) checkDestructuredWrite(ident *ast.Identifier, actual typeInfo
 	if !a.isAssignable(target, actual) {
 		a.errorAt(ident.Token, "cannot assign %s to %s %s", actual.display(), target.display(), ident.Value)
 	}
+}
+
+// checkHiddenModuleMember warns when an untyped local that hides an imported module is used like that module.
+func (a *Analyzer) checkHiddenModuleMember(selector *ast.SelectorExpression) {
+	ident, ok := selector.Object.(*ast.Identifier)
+	if !ok || selector.Name == nil || a.moduleMember == nil || !a.moduleAliases[ident.Value] {
+		return
+	}
+	local, shadowed := a.lookup(ident.Value)
+	if !shadowed || (local.known && local.name != "any") {
+		return
+	}
+	canonical := a.aliasModules[ident.Value]
+	if exists, _ := a.moduleMember(canonical, selector.Name.Value); !exists {
+		return
+	}
+	a.warningAt(selector.Name.Token, "%s.%s reads the local %q, which hides the imported module %q", ident.Value, selector.Name.Value, ident.Value, canonical)
 }
 
 // reportUnknownModuleMemberWrite gives a write to a missing module member the same error as reading it.

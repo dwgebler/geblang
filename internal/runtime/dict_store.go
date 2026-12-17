@@ -1,5 +1,7 @@
 package runtime
 
+import "sync"
+
 // Copies share this backing store through growth and map promotion.
 const dictInlineMax = 8
 
@@ -43,6 +45,7 @@ type dictDataWithHeader struct {
 }
 
 type dictData struct {
+	mu            sync.Mutex
 	typing        CollectionTyping
 	items         []dictItem
 	m             map[string]dictSlot

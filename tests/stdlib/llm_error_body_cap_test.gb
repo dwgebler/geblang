@@ -1,0 +1,52 @@
+/**
+ * @title llm streaming error body cap
+ * @summary A failed streaming request keeps at most the first 1 MiB of the
+ * server's error body in the raised error.
+ *
+ * Tagged "integration" (binds local ports).
+ */
+import test;
+import http;
+import llm.shared as shared;
+
+func failing(string body): any {
+    return http.listen(
+        "127.0.0.1:0",
+        func(dict<string, any> r): dict<string, any> { return {"status": 400, "body": body}; }
+    );
+}
+
+func streamError(any server): string {
+    try {
+        shared.openStream("test", {"url": "http://" + http.serverAddr(server) + "/"}, 0);
+    } catch (Error e) {
+        return e.message;
+    }
+    return "no error";
+}
+
+class LlmErrorBodyCapTest extends test.Test {
+    @tag("integration")
+    @test
+    func shortErrorBodyIsKept(): void {
+        let server = failing("{\"error\":{\"type\":\"bad\"}}\nsecond line");
+
+        let message = streamError(server);
+        http.close(server);
+
+        this.assertEquals("test failed: 400 {\"error\":{\"type\":\"bad\"}}\nsecond line", message);
+    }
+
+    @tag("integration")
+    @test
+    func longErrorBodyIsCutAtOneMebibyte(): void {
+        let server = failing(("e".repeat(999) + "\n").repeat(3000));
+
+        let message = streamError(server);
+        http.close(server);
+
+        string prefix = "test failed: 400 ";
+        this.assertTrue(message.startsWith(prefix));
+        this.assertEquals(1048 * 1000 - 1, message.byteLength() - prefix.byteLength());
+    }
+}

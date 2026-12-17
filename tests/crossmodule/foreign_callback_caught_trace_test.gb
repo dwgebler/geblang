@@ -1,0 +1,313 @@
+/**
+ * @title Errors caught inside a callback run by an imported module
+ * @summary A closure, function, method or dunder of this file that an imported
+ * module calls catches an error. The caught trace lists the module's frames
+ * and every caller in this file, as it does once the error has propagated.
+ */
+# @vm-divergence: foreign-callback-caught-trace
+import test;
+import errors;
+import foreign_callback_trace_donor as donor;
+
+func src(): void {
+    throw ValueError("s");
+}
+
+func chain(any e): string {
+    let names = [];
+    for (f in errors.frames(e)) {
+        let name = f["function"] as string;
+        names.push(name);
+        if (name.startsWith("ForeignCallbackCaughtTraceTest.")) {
+            break;
+        }
+    }
+    return names.join(" < ");
+}
+
+list<string> seen = [];
+
+func catching(): callable {
+    return func(): void {
+        try {
+            src();
+        } catch (ValueError e) {
+            seen.push(chain(e));
+        }
+    };
+}
+
+func named(): void {
+    try {
+        src();
+    } catch (ValueError e) {
+        seen.push(chain(e));
+    }
+}
+
+func keyOf(int x): int {
+    try {
+        src();
+    } catch (ValueError e) {
+        seen.push(chain(e));
+    }
+    return x;
+}
+
+func over(int n): int {
+    try {
+        src();
+    } catch (ValueError e) {
+        seen.push(chain(e));
+    }
+    return n;
+}
+
+func over(string s): string {
+    return s;
+}
+
+class Holder {
+    func m(): void {
+        try {
+            src();
+        } catch (ValueError e) {
+            seen.push(chain(e));
+        }
+    }
+
+    static func s(): void {
+        try {
+            src();
+        } catch (ValueError e) {
+            seen.push(chain(e));
+        }
+    }
+
+    func __string(): string {
+        try {
+            src();
+        } catch (ValueError e) {
+            seen.push(chain(e));
+        }
+        return "holder";
+    }
+}
+
+class SubHolder extends Holder {
+    func own(): void {
+        try {
+            src();
+        } catch (ValueError e) {
+            seen.push(chain(e));
+        }
+    }
+}
+
+class LocalBox extends donor.Box {
+    func LocalBox(callable cb) {
+        parent(cb);
+    }
+
+    func local(): void {
+        this.go();
+    }
+}
+
+func helper(callable cb): void {
+    donor.run(cb);
+}
+
+class ForeignCallbackCaughtTraceTest extends test.Test {
+    func last(): string {
+        return seen[seen.length() - 1];
+    }
+
+    @test
+    func closureCalledByModuleFunction(): void {
+        donor.run(catching());
+        this.assertEquals(
+            "src < <closure> < run < ForeignCallbackCaughtTraceTest.closureCalledByModuleFunction",
+            this.last()
+        );
+    }
+
+    @test
+    func closureCalledThroughHelperAndSecondModuleFunction(): void {
+        helper(catching());
+        this.assertEquals(
+            "src < <closure> < run < helper < ForeignCallbackCaughtTraceTest.closureCalledThroughHelperAndSecondModuleFunction",
+            this.last()
+        );
+        donor.twice(catching());
+        this.assertEquals(
+            "src < <closure> < run < twice < ForeignCallbackCaughtTraceTest.closureCalledThroughHelperAndSecondModuleFunction",
+            this.last()
+        );
+    }
+
+    @test
+    func closureCalledThroughThirdModule(): void {
+        donor.viaRelay(catching());
+        this.assertEquals(
+            "src < <closure> < run < viaRelay < ForeignCallbackCaughtTraceTest.closureCalledThroughThirdModule",
+            this.last()
+        );
+    }
+
+    @test
+    func closureCalledInsideModuleHigherOrderCall(): void {
+        donor.viaMap(catching());
+        this.assertEquals(
+            "src < <closure> < <closure> < viaMap < ForeignCallbackCaughtTraceTest.closureCalledInsideModuleHigherOrderCall",
+            this.last()
+        );
+        donor.mapped(keyOf);
+        this.assertEquals(
+            "src < keyOf < mapped < ForeignCallbackCaughtTraceTest.closureCalledInsideModuleHigherOrderCall",
+            this.last()
+        );
+        donor.sorted(keyOf);
+        this.assertEquals(
+            "src < keyOf < sorted < ForeignCallbackCaughtTraceTest.closureCalledInsideModuleHigherOrderCall",
+            this.last()
+        );
+    }
+
+    @test
+    func functionAndMethodValues(): void {
+        donor.run(named);
+        this.assertEquals(
+            "src < named < run < ForeignCallbackCaughtTraceTest.functionAndMethodValues",
+            this.last()
+        );
+        donor.run(Holder().m);
+        this.assertEquals(
+            "src < Holder.m < run < ForeignCallbackCaughtTraceTest.functionAndMethodValues",
+            this.last()
+        );
+        donor.run(SubHolder().m);
+        this.assertEquals(
+            "src < Holder.m < run < ForeignCallbackCaughtTraceTest.functionAndMethodValues",
+            this.last()
+        );
+        donor.run(SubHolder().own);
+        this.assertEquals(
+            "src < SubHolder.own < run < ForeignCallbackCaughtTraceTest.functionAndMethodValues",
+            this.last()
+        );
+        donor.run(Holder.s);
+        this.assertEquals(
+            "src < Holder.s < run < ForeignCallbackCaughtTraceTest.functionAndMethodValues",
+            this.last()
+        );
+        donor.sorted(over);
+        this.assertEquals(
+            "src < over < sorted < ForeignCallbackCaughtTraceTest.functionAndMethodValues",
+            this.last()
+        );
+    }
+
+    @test
+    func moduleConstructorMethodAndStatic(): void {
+        let box = donor.Box(catching());
+        this.assertEquals(
+            "src < <closure> < Box.Box < ForeignCallbackCaughtTraceTest.moduleConstructorMethodAndStatic",
+            this.last()
+        );
+        box.go();
+        this.assertEquals(
+            "src < <closure> < Box.go < ForeignCallbackCaughtTraceTest.moduleConstructorMethodAndStatic",
+            this.last()
+        );
+        donor.Box.st(catching());
+        this.assertEquals(
+            "src < <closure> < Box.st < ForeignCallbackCaughtTraceTest.moduleConstructorMethodAndStatic",
+            this.last()
+        );
+    }
+
+    @test
+    func moduleSubclassAndLocalSubclass(): void {
+        let sub = donor.SubBox(catching());
+        this.assertEquals(
+            "src < <closure> < Box.Box < SubBox.SubBox < ForeignCallbackCaughtTraceTest.moduleSubclassAndLocalSubclass",
+            this.last()
+        );
+        sub.sub();
+        this.assertEquals(
+            "src < <closure> < Box.go < SubBox.sub < ForeignCallbackCaughtTraceTest.moduleSubclassAndLocalSubclass",
+            this.last()
+        );
+        let local = LocalBox(catching());
+        this.assertEquals(
+            "src < <closure> < Box.Box < LocalBox.LocalBox < ForeignCallbackCaughtTraceTest.moduleSubclassAndLocalSubclass",
+            this.last()
+        );
+        local.local();
+        this.assertEquals(
+            "src < <closure> < Box.go < LocalBox.local < ForeignCallbackCaughtTraceTest.moduleSubclassAndLocalSubclass",
+            this.last()
+        );
+    }
+
+    @test
+    func deferredDecoratedAndDunder(): void {
+        donor.deferred(catching());
+        this.assertEquals(
+            "src < <closure> < deferred < ForeignCallbackCaughtTraceTest.deferredDecoratedAndDunder",
+            this.last()
+        );
+        donor.decorated(catching());
+        this.assertEquals(
+            "src < <closure> < decorated < decorated < ForeignCallbackCaughtTraceTest.deferredDecoratedAndDunder",
+            this.last()
+        );
+        let text = donor.render(Holder());
+        this.assertEquals(
+            "src < Holder.__string < render < ForeignCallbackCaughtTraceTest.deferredDecoratedAndDunder",
+            this.last()
+        );
+    }
+
+    @test
+    func callbackThatCallsBackIntoTheModule(): void {
+        donor.run(func(): void {
+            donor.run(catching());
+        });
+        this.assertEquals(
+            "src < <closure> < run < <closure> < run < ForeignCallbackCaughtTraceTest.callbackThatCallsBackIntoTheModule",
+            this.last()
+        );
+        donor.run(func(): void {
+            helper(named);
+        });
+        this.assertEquals(
+            "src < named < run < helper < <closure> < run < ForeignCallbackCaughtTraceTest.callbackThatCallsBackIntoTheModule",
+            this.last()
+        );
+    }
+
+    @test
+    func caughtLoggedAndRethrownKeepsTheSameTrace(): void {
+        string inside = "";
+        string outside = "";
+        try {
+            donor.logRethrow(func(): void {
+                try {
+                    src();
+                } catch (ValueError e) {
+                    inside = chain(e);
+                    throw e;
+                }
+            });
+        } catch (ValueError e) {
+            outside = chain(e);
+        }
+        this.assertEquals(
+            "src < <closure> < logRethrow < ForeignCallbackCaughtTraceTest.caughtLoggedAndRethrownKeepsTheSameTrace",
+            inside
+        );
+        this.assertEquals(inside, outside);
+    }
+}

@@ -6,6 +6,17 @@ import amqp;
 import async;
 import bytes;
 import json;
+import secrets;
+
+func deliveryTag(string label, any message): int {
+    if (message instanceof int) {
+        return message as int;
+    }
+    if (message instanceof dict) {
+        return (message as dict<string, any>)["handle"] as int;
+    }
+    throw RuntimeError(label + ": messageId must be a deliveryTag int or message dict");
+}
 
 /**
  * RabbitMQ backend speaking AMQP 0.9.1. Each RabbitQueue owns one
@@ -13,19 +24,21 @@ import json;
  * queue durably on construction, and routes publish / receive / ack
  * through the channel.
  */
-export class RabbitQueue implements contract.MessageQueue, contract.ManagedMessageQueue {
+export class RabbitQueue implements contract.MessageQueue, contract.ManagedMessageQueue, managed.SettlementTracking {
     amqp.AmqpConnectionHandle conn;
     amqp.AmqpChannelHandle ch;
     string queue;
     string exchange;
     string routingKey;
     bool _closed;
+    any _settled;
 
     func publish(any payload): void {
         let body = payloadToBytes(payload);
         amqp.publish(this.ch, this.exchange, this.routingKey, body, {
             "contentType": contentTypeOf(payload),
-            "persistent":  true
+            "persistent":  true,
+            "messageId":   secrets.randomHex(16)
         });
     }
 
@@ -38,9 +51,11 @@ export class RabbitQueue implements contract.MessageQueue, contract.ManagedMessa
             let msg = amqp.get(this.ch, this.queue, false);
             if (msg != null) {
                 return {
-                    "body":   msg["body"],
-                    "id":     (msg["deliveryTag"] as string),
-                    "handle": msg["deliveryTag"]
+                    "body":          msg["body"],
+                    "id":            msg["messageId"] != "" ? msg["messageId"] : (msg["deliveryTag"] as string),
+                    "handle":        msg["deliveryTag"],
+                    "redelivered":   msg["redelivered"],
+                    "deliveryCount": msg["deliveryCount"]
                 };
             }
             if (deadline == 0) { break; }
@@ -53,24 +68,30 @@ export class RabbitQueue implements contract.MessageQueue, contract.ManagedMessa
     }
 
     func ack(any messageId): void {
-        int tag = 0;
-        if (messageId instanceof int) {
-            tag = messageId as int;
-        } else if (messageId instanceof dict) {
-            let d = messageId as dict<string, any>;
-            tag = d["handle"] as int;
-        } else {
-            throw RuntimeError("rabbitmq.ack: messageId must be a deliveryTag int or message dict");
-        }
+        int tag = deliveryTag("rabbitmq.ack", messageId);
         amqp.ack(this.ch, tag);
+        this._settled = tag;
+    }
+
+    func nack(any message, bool requeue = true): void {
+        int tag = deliveryTag("rabbitmq.nack", message);
+        amqp.nack(this.ch, tag, requeue);
+        this._settled = tag;
+    }
+
+    func settledHandle(): any {
+        return this._settled;
+    }
+
+    func clearSettled(): void {
+        this._settled = null;
     }
 
     func consume(callable handler): void {
         while (this._closed == false) {
             let msg = this.receive(1000);
             if (msg == null) { continue; }
-            handler(msg);
-            this.ack(msg["handle"]);
+            managed.handle(this, handler, msg);
         }
     }
 

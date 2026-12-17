@@ -38,6 +38,8 @@ type cloneState struct {
 	keepInstanceFrozen bool
 	// isolate marks a per-request VM copy, where function values follow their copied receiver or closure.
 	isolate bool
+	// lazy, when set, defers module-scope bindings until the request first uses them.
+	lazy    LazyCopier
 	depth   int
 	tooDeep bool
 }
@@ -126,6 +128,30 @@ func (c *IsolatedCloner) CloneVMValues(values []VMValue) []VMValue {
 	return out
 }
 
+// DeferVMValues returns a copy of values whose boxed references are copied through via on first use.
+func DeferVMValues(values []VMValue, via LazyCopier) []VMValue {
+	out := make([]VMValue, len(values))
+	deferred := 0
+	for i, v := range values {
+		out[i] = v
+		if v.Kind == VMKindBoxed && !CopiesAsIs(v.Boxed) {
+			deferred++
+		}
+	}
+	if deferred == 0 {
+		return out
+	}
+	pool := make([]LazyCopy, deferred)
+	for i, v := range values {
+		if v.Kind == VMKindBoxed && !CopiesAsIs(v.Boxed) {
+			deferred--
+			pool[deferred].Init(v.Boxed, via)
+			out[i].Boxed = &pool[deferred]
+		}
+	}
+	return out
+}
+
 func (c *IsolatedCloner) CloneValue(value Value) Value {
 	defer lockRequestCopy()()
 	return c.state.cloneValue(value)
@@ -143,7 +169,16 @@ type RequestCloner struct {
 }
 
 func NewRequestCloner() *RequestCloner {
-	return &RequestCloner{state: newCloneState()}
+	c := &RequestCloner{state: newCloneState()}
+	c.state.lazy = c
+	return c
+}
+
+func (c *RequestCloner) CopyLazy(value Value) Value {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	defer lockRequestCopy()()
+	return c.state.cloneValue(value)
 }
 
 func (c *RequestCloner) CloneFunction(fn Function) Function {
@@ -206,8 +241,15 @@ func (s *cloneState) cloneEnvironment(env *Environment) *Environment {
 	env.mu.RUnlock()
 	// The memo above breaks recursion before any re-entry into this
 	// environment, so visiting under the read lock cannot self-deadlock.
+	deferred := s.lazy != nil && env.outer == nil
 	env.ForEachBinding(func(name string, binding Binding) {
-		cloned.setLocked(name, Binding{Value: s.cloneValue(binding.Value), Constant: binding.Constant, Imported: binding.Imported, ImportSource: binding.ImportSource})
+		out := Binding{Constant: binding.Constant, Imported: binding.Imported, ImportSource: binding.ImportSource, Type: binding.Type}
+		if deferred && !CopiesAsIs(binding.Value) {
+			out.Value, out.Lazy = NewLazyCopy(binding.Value, s.lazy), true
+		} else {
+			out.Value = s.cloneValue(binding.Value)
+		}
+		cloned.setLocked(name, out)
 	})
 	return cloned
 }
@@ -246,11 +288,12 @@ func (s *cloneState) cloneValueAt(value Value) Value {
 		if cloned, ok := s.lists[value]; ok {
 			return cloned
 		}
-		cloned := &List{Elements: make([]Value, len(value.Elements)), ElementTypes: append([]string(nil), value.ElementTypes...)}
+		items := value.Items()
+		cloned := &List{Elements: make([]Value, len(items)), ElementTypes: append([]string(nil), value.ElementTypes...)}
 		CopyCollectionType(value, cloned)
 		cloned.Frozen = s.keepFrozen && value.Frozen
 		s.lists[value] = cloned
-		for i, element := range value.Elements {
+		for i, element := range items {
 			cloned.Elements[i] = s.cloneValue(element)
 		}
 		return cloned
@@ -292,7 +335,7 @@ func (s *cloneState) cloneValueAt(value Value) Value {
 				return cloned
 			}
 		}
-		elements := make(map[string]SetEntry, len(value.Elements))
+		elements := make(map[string]SetEntry, value.Len())
 		cloned := NewSet(elements)
 		cloned.ElementTypes = append([]string(nil), value.ElementTypes...)
 		cloned.Frozen = s.keepFrozen && value.Frozen
@@ -300,7 +343,7 @@ func (s *cloneState) cloneValueAt(value Value) Value {
 		if id != 0 {
 			s.sets[id] = cloned
 		}
-		for key, entry := range value.Elements {
+		for key, entry := range value.All() {
 			elements[key] = SetEntry{Value: s.cloneValue(entry.Value)}
 		}
 		return cloned

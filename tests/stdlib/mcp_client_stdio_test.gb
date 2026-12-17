@@ -2,13 +2,13 @@
  * @title mcp stdio client
  * @summary mcp.connect with a command runs a Geblang MCP server as a child
  * process on both runtimes and both revisions: tools, streamed progress,
- * resources, and a clean shutdown. Run from the repository root, where make
- * builds ./geblang.
+ * resources, and a clean shutdown. Run from the repository root.
  */
 import test;
 import mcp;
+import sys;
 
-const BINARY = "./geblang";
+const BINARY = sys.executable();
 const SERVER = "tests/stdlib/mcp_child_server_donor.gb";
 
 class McpClientStdioTest extends test.Test {
@@ -18,22 +18,33 @@ class McpClientStdioTest extends test.Test {
 
         for (version in ["2026-07-28", "2025-11-25"]) {
             for (serverArgs in [["run", SERVER], ["run", "--disable-vm", SERVER]]) {
-                let c = mcp.connect({"command": BINARY, "args": serverArgs, "protocolVersion": version});
+                let c = mcp.connect({
+                    "command": BINARY,
+                    "args": serverArgs,
+                    "protocolVersion": version,
+                });
                 let sum = c.callTool("add", {"a": 2, "b": 3});
                 list<string> progress = [];
-                let worked = c.callTool("work", {}, {"onProgress": func(dict<string, any> p): void { progress.push(p["message"] as string); }});
+                let worked = c.callTool("work", {}, {"onProgress": func(dict<string, any> p): void {
+                    progress.push(p["message"] as string);
+                }});
                 let text = c.readResource("greeting://world")[0]["text"];
-                seen.push("${c.version} ${c.serverInfo["name"]} ${sum["content"][0]["text"]} ${progress} ${worked["content"][0]["text"]} ${text}");
+                seen.push(
+                    "${c.version} ${c.serverInfo["name"]} ${sum["content"][0]["text"]} ${progress} ${worked["content"][0]["text"]} ${text}"
+                );
                 c.close();
             }
         }
 
-        this.assertEquals([
-            "2026-07-28 child 5 [\"half\"] done Hello, world!",
-            "2026-07-28 child 5 [\"half\"] done Hello, world!",
-            "2025-11-25 child 5 [\"half\"] done Hello, world!",
-            "2025-11-25 child 5 [\"half\"] done Hello, world!",
-        ], seen);
+        this.assertEquals(
+            [
+                "2026-07-28 child 5 [\"half\"] done Hello, world!",
+                "2026-07-28 child 5 [\"half\"] done Hello, world!",
+                "2025-11-25 child 5 [\"half\"] done Hello, world!",
+                "2025-11-25 child 5 [\"half\"] done Hello, world!",
+            ],
+            seen
+        );
     }
 
     @test
@@ -42,7 +53,9 @@ class McpClientStdioTest extends test.Test {
         let c = mcp.connect({
             "command": BINARY,
             "args": ["run", SERVER],
-            "onStderr": func(string line): void { lengths.push(line.length()); },
+            "onStderr": func(string line): void {
+                lengths.push(line.length());
+            },
         });
 
         let printed = c.callTool("chatty", {"lines": 200});

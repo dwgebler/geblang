@@ -38,4 +38,25 @@ class MemoryCacheStoreTest extends test.Test {
             this.assertTrue(s.get("k") == null);
         }
     }
+
+    @test
+    func defaultCapacityEvictsBeyondTenThousandEntries(): void {
+        let s = cache.memoryCacheStore(3600);
+        for (i in 0..10001) {
+            s.set("k${i}", i);
+        }
+
+        this.assertTrue(s.get("k0") == null);
+        this.assertEquals(10000, s.get("k10000"));
+    }
+
+    @test
+    func unlimitedStoreSweepsExpiredEntries(): void {
+        let s = cache.memoryCacheStore(0, 0);
+        for (i in 0..1024) {
+            s.set("k${i}", i);
+        }
+
+        this.assertTrue((s.store.len() as int) < 1024);
+    }
 }

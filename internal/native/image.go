@@ -44,6 +44,16 @@ func imageFromHandle(v runtime.Value, label string) (image.Image, error) {
 	return img, nil
 }
 
+// DefaultImageMaxPixels bounds decoded, blank and resized images.
+const DefaultImageMaxPixels = 50_000_000
+
+func checkImagePixels(w, h, maxPixels int64, label string) error {
+	if w > maxPixels || h > maxPixels || w*h > maxPixels {
+		return runtime.ClassifiedError{Class: "ValueError", Message: fmt.Sprintf("%s: %dx%d image exceeds %d pixels", label, w, h, maxPixels)}
+	}
+	return nil
+}
+
 func registerImage(r *Registry) {
 	r.Register("imagenative", "blank", func(args []runtime.Value) (runtime.Value, error) {
 		if len(args) < 2 || len(args) > 3 {
@@ -53,6 +63,9 @@ func registerImage(r *Registry) {
 		h, ok2 := AsInt64(args[1])
 		if !ok1 || !ok2 || w <= 0 || h <= 0 {
 			return nil, fmt.Errorf("image.blank: width and height must be positive ints")
+		}
+		if err := checkImagePixels(w, h, DefaultImageMaxPixels, "image.blank"); err != nil {
+			return nil, err
 		}
 		dst := image.NewNRGBA(image.Rect(0, 0, int(w), int(h)))
 		if len(args) == 3 {
@@ -68,9 +81,30 @@ func registerImage(r *Registry) {
 	})
 
 	r.Register("imagenative", "decode", func(args []runtime.Value) (runtime.Value, error) {
-		data, err := singleBytes(args, "image.decode")
+		if len(args) == 0 || len(args) > 2 {
+			return nil, fmt.Errorf("image.decode expects (data, opts)")
+		}
+		data, err := singleBytes(args[:1], "image.decode")
 		if err != nil {
 			return nil, err
+		}
+		maxPixels := int64(DefaultImageMaxPixels)
+		if len(args) == 2 {
+			opts, ok := args[1].(runtime.Dict)
+			if !ok {
+				return nil, fmt.Errorf("image.decode options must be a dict")
+			}
+			if err := rejectUnknownOptions(opts, "image.load", "maxPixels"); err != nil {
+				return nil, err
+			}
+			if maxPixels, err = positiveIntOption(opts, "image.load", "maxPixels", DefaultImageMaxPixels); err != nil {
+				return nil, err
+			}
+		}
+		if cfg, _, cfgErr := image.DecodeConfig(bytes.NewReader(data)); cfgErr == nil {
+			if err := checkImagePixels(int64(cfg.Width), int64(cfg.Height), maxPixels, "image.load"); err != nil {
+				return nil, err
+			}
 		}
 		img, _, err := image.Decode(bytes.NewReader(data))
 		if err != nil {
@@ -113,6 +147,9 @@ func registerImage(r *Registry) {
 		h, ok2 := AsInt64(args[2])
 		if !ok1 || !ok2 || w <= 0 || h <= 0 {
 			return nil, fmt.Errorf("image.resize: width and height must be positive ints")
+		}
+		if err := checkImagePixels(w, h, DefaultImageMaxPixels, "image.resize"); err != nil {
+			return nil, err
 		}
 		dst := image.NewRGBA(image.Rect(0, 0, int(w), int(h)))
 		xdraw.CatmullRom.Scale(dst, dst.Bounds(), img, img.Bounds(), xdraw.Over, nil)

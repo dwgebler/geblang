@@ -1,0 +1,209 @@
+/**
+ * @title messaging.stomp frame limits and deadlines
+ * @summary A fake broker checks that frames over maxFrameBytes (default
+ * 16 MiB) or with more than 100 headers raise IOError, that connecting and
+ * reading a frame time out after timeoutMs, and that receive(timeoutMs)
+ * returns null when no frame starts in time.
+ *
+ * Tagged "integration" (binds local ports).
+ */
+import test;
+import async;
+import messaging;
+import net;
+import sys;
+import time;
+
+const string NUL = "\u{0}";
+const string CONNECTED = "CONNECTED\nversion:1.2\n\n" + NUL;
+
+func message(string headers, string body): string {
+    return "MESSAGE\nmessage-id:m1\nack:a1\n" + headers + "\n" + body + NUL;
+}
+
+/** Accepts one client, plays `steps` (strings are written, ints are sleeps), then waits for the client to hang up. */
+func broker(list<any> steps): dict<string, any> {
+    let listener = net.listenTcp("127.0.0.1:0");
+    let addr = net.localAddr(listener) as string;
+    let task = async.run(func(): void {
+        let conn = net.accept(listener);
+        try {
+            for (step in steps) {
+                if (step instanceof int) {
+                    sys.sleep(step as int);
+                } else {
+                    net.write(conn, step as string);
+                }
+            }
+            while ((net.read(conn, 65536) as string) != "") {
+                continue;
+            }
+        } catch (IOError e) {
+            sys.sleep(0);
+        }
+        try {
+            net.close(conn);
+        } catch (Error e) {
+            sys.sleep(0);
+        }
+        net.close(listener);
+    });
+    return {"addr": addr, "task": task};
+}
+
+func queueOpts(dict<string, any> b, dict<string, any> extra): dict<string, any> {
+    let parts = net.splitHostPort(b["addr"] as string);
+    dict<string, any> opts = {
+        "driver": "stomp",
+        "host": parts["host"],
+        "port": (parts["port"] as string).toInt(),
+        "destination": "/queue/orders",
+    };
+    for (key, value in extra) {
+        opts[key as string] = value;
+    }
+    return opts;
+}
+
+/** Connects, receives once and reports the body or the error class and message. */
+func receiveOnce(list<any> steps, dict<string, any> extra): string {
+    let b = broker([CONNECTED, ...steps]);
+    let q = messaging.connect(queueOpts(b, extra));
+    string got = "";
+    try {
+        let msg = q.receive(5000);
+        got = msg == null ? "null" : "body " + (((msg as dict<string, any>)["body"] as string).length() as string);
+    } catch (IOError e) {
+        got = "IOError: " + e.message;
+    }
+    q.close();
+    async.await(b["task"]);
+    return got;
+}
+
+func headerLines(int count): string {
+    string out = "";
+    for (i in 0..<count) {
+        out = out + "x-h${i}:v\n";
+    }
+    return out;
+}
+
+class MessagingStompLimitsTest extends test.Test {
+    @tag("integration")
+    @test
+    func framesUnderTheLimitsAreDelivered(): void {
+        let body = "b".repeat(1000);
+
+        let sized = receiveOnce([message("content-length:1000\n", body)], {"maxFrameBytes": 2000});
+        let unsized = receiveOnce([message("", body)], {"maxFrameBytes": 2000});
+        let manyHeaders = receiveOnce([message(headerLines(98), body)], {});
+        let large = receiveOnce([message("content-length:5000000\n", "c".repeat(5000000))], {});
+
+        this.assertEquals("body 1000", sized);
+        this.assertEquals("body 1000", unsized);
+        this.assertEquals("body 1000", manyHeaders);
+        this.assertEquals("body 5000000", large);
+    }
+
+    @tag("integration")
+    @test
+    func oversizedFramesRaiseIOError(): void {
+        let body = "b".repeat(3000);
+
+        let sized = receiveOnce([message("content-length:3000\n", body)], {"maxFrameBytes": 2000});
+        let unsized = receiveOnce([message("", body)], {"maxFrameBytes": 2000});
+        let huge = receiveOnce([message("content-length:1073741824\n", "x")], {});
+        let tooManyHeaders = receiveOnce([message(headerLines(99), "x")], {});
+
+        this.assertEquals("IOError: stomp: frame exceeds 2000 bytes", sized);
+        this.assertEquals("IOError: stomp: frame exceeds 2000 bytes", unsized);
+        this.assertEquals("IOError: stomp: frame exceeds 16777216 bytes", huge);
+        this.assertEquals("IOError: stomp: frame has more than 100 headers", tooManyHeaders);
+    }
+
+    @tag("integration")
+    @test
+    func receiveHonoursItsTimeout(): void {
+        let b = broker([CONNECTED, 600, message("", "late")]);
+        let q = messaging.connect(queueOpts(b, {}));
+
+        int started = time.monotonic();
+        let early = q.receive(200);
+        int waited = time.monotonic() - started;
+        let later = q.receive(5000);
+        q.close();
+        async.await(b["task"]);
+
+        this.assertNull(early);
+        this.assertTrue(waited >= 150 && waited < 550);
+        this.assertEquals("late", (later as dict<string, any>)["body"]);
+    }
+
+    @tag("integration")
+    @test
+    func silentBrokerTimesOutConnectAndFrameReads(): void {
+        let silent = broker([]);
+        let stalled = broker([CONNECTED, "MESSAGE\nmessage-id:m1\n", 1000, "\nrest" + NUL]);
+
+        string connectError = "none";
+        try {
+            messaging.connect(queueOpts(silent, {"timeoutMs": 200}));
+        } catch (TimeoutError e) {
+            connectError = "TimeoutError";
+        }
+        let q = messaging.connect(queueOpts(stalled, {"timeoutMs": 200}));
+        string frameError = "none";
+        try {
+            q.receive(5000);
+        } catch (TimeoutError e) {
+            frameError = "TimeoutError";
+        }
+        q.close();
+        async.await(silent["task"]);
+        async.await(stalled["task"]);
+
+        this.assertEquals("TimeoutError", connectError);
+        this.assertEquals("TimeoutError", frameError);
+    }
+
+    @test
+    func rejectsNegativeLimits(): void {
+        this.assertThrows(func(): void {
+            messaging.connect({
+                "driver": "stomp",
+                "host": "127.0.0.1",
+                "port": 1,
+                "destination": "/queue/x",
+                "timeoutMs": -1,
+            });
+        });
+        this.assertThrows(func(): void {
+            messaging.connect({
+                "driver": "stomp",
+                "host": "127.0.0.1",
+                "port": 1,
+                "destination": "/queue/x",
+                "maxFrameBytes": -1,
+            });
+        });
+    }
+
+    @tag("integration")
+    @test
+    func closeAfterTheSocketDiedDoesNotThrow(): void {
+        let b = broker([CONNECTED]);
+        let q = messaging.connect(queueOpts(b, {}));
+        net.close(q.sock.handle);
+
+        string outcome = "closed";
+        try {
+            q.close();
+        } catch (Error e) {
+            outcome = "${typeof(e)}: ${e.message}";
+        }
+        async.await(b["task"]);
+
+        this.assertEquals("closed", outcome);
+    }
+}

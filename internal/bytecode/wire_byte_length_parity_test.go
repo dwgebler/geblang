@@ -46,7 +46,7 @@ let stompServer = async.run(func(): string {
     return sent.substring(sent.indexOf("SEND"), sent.length());
 });
 let q = messaging.connect({"driver": "stomp", "host": "127.0.0.1", "port": (net.localAddr(stompListener) as string).split(":")[1].toInt(), "destination": "/queue/q"});
-q.publish("é✓");
+q.publishWithId("é✓", "m-1");
 io.println(show(await stompServer));
 `
 
@@ -58,7 +58,7 @@ io.println(show(await stompServer));
 		t.Fatalf("evaluator/VM divergence:\nevaluator:\n%s\nvm:\n%s", ev, vm)
 	}
 	want := "*2\\r\\n$3\\r\\nGET\\r\\n$5\\r\\ncafé\\r\\n\n" +
-		"SEND\\ndestination:/queue/q\\ncontent-type:text/plain\\ncontent-length:5\\n\\né✓\\0\n"
+		"SEND\\ndestination:/queue/q\\ncontent-type:text/plain\\ncontent-length:5\\ngeblang-message-id:m-1\\n\\né✓\\0\n"
 	if ev != want {
 		t.Fatalf("unexpected output:\n%s\nwant:\n%s", ev, want)
 	}

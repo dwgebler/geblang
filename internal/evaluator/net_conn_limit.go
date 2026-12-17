@@ -53,15 +53,15 @@ func withConnLimit(listener net.Listener, max int) net.Listener {
 	return &connLimitListener{Listener: listener, slots: make(chan struct{}, max), done: make(chan struct{})}
 }
 
-// parseMaxConnections reads opts.maxConnections for http.serve/listen; 0 means unlimited.
-func parseMaxConnections(opts runtime.Value, label string) (int, error) {
+// parseMaxConnections reads opts.maxConnections, falling back to def when absent; 0 means unlimited.
+func parseMaxConnections(opts runtime.Value, label string, def int) (int, error) {
 	dict, ok := opts.(runtime.Dict)
 	if !ok {
-		return 0, nil
+		return def, nil
 	}
 	v, ok := dictField(dict, "maxConnections")
 	if !ok {
-		return 0, nil
+		return def, nil
 	}
 	n, ok := toInt64(v)
 	if !ok || n < 0 {

@@ -1,0 +1,45 @@
+/**
+ * @title Comprehension filters require bool
+ * @summary An `if` clause in a list, dict or set comprehension must
+ * evaluate to bool; any other value raises TypeError.
+ */
+import test;
+
+class ComprehensionFilterBoolTest extends test.Test {
+    @test
+    func boolFilterKeepsMatchingElements(): void {
+        let kept = [x for x in [1, 2, 3] if x > 1];
+
+        this.assertEquals([2, 3], kept);
+    }
+
+    @test
+    func nonBoolListFilterThrowsTypeError(): void {
+        list<any> flags = [1, 0];
+
+        this.assertThrowsOf(func(): void {
+            let kept = [f for f in flags if f];
+        }, TypeError, "condition must be bool");
+    }
+
+    @test
+    func nonBoolDictAndSetFiltersThrowTypeError(): void {
+        any flag = "s";
+
+        this.assertThrowsOf(func(): void {
+            let d = {x: 1 for x in [1, 2] if flag};
+        }, TypeError, "condition must be bool");
+        this.assertThrowsOf(func(): void {
+            let s = {x for x in [1, 2] if flag};
+        }, TypeError, "condition must be bool");
+    }
+
+    @test
+    func filterAfterNestedForIsChecked(): void {
+        any flag = null;
+
+        this.assertThrowsOf(func(): void {
+            let pairs = [x for x in [1, 2] for y in [3] if flag];
+        }, TypeError, "condition must be bool");
+    }
+}

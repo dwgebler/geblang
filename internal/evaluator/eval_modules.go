@@ -216,6 +216,11 @@ func (e *Evaluator) NativeMemberValue(canonical, name string) (runtime.Value, bo
 	return e.resolveBuiltinExport(e.builtinModuleValue(canonical, "").Exports, functions, canonical, name)
 }
 
+// NativeModuleDirNames lists a native module's dir() members, for the VM's source-backed module dir().
+func (e *Evaluator) NativeModuleDirNames(canonical string) []string {
+	return native.ModuleDirNames(canonical, CachedNativeModuleSymbols())
+}
+
 // ConstructNativeClass instantiates a native module class value (http.Request) for the VM.
 func (e *Evaluator) ConstructNativeClass(class *runtime.Class, args []runtime.Value) (runtime.Value, error) {
 	if err := e.ensureBuiltinTypes(); err != nil {
@@ -764,7 +769,7 @@ func importedModuleThrow(value runtime.Error, module string, importFrames []runt
 	value = runtime.WithModuleFrame(value, module)
 	if len(importFrames) > 0 {
 		importFrames[0].CallLine = importLine
-		value.TraceFrames = append(value.TraceFrames, importFrames...)
+		value.AppendOuterFrames(importFrames)
 		value.TopLevelLine = importTop
 	} else {
 		value.TopLevelLine = importLine

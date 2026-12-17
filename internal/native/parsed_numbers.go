@@ -72,7 +72,7 @@ var decimalText = sync.OnceValue(func() *regexp.Regexp {
 
 func convertParsedNumber(value runtime.Value, target string) runtime.Value {
 	if text, isString := value.(runtime.String); isString && target == "decimal" && decimalText().MatchString(text.Value) {
-		if parsed, err := runtime.NewDecimalLiteral(text.Value); err == nil {
+		if parsed, err := runtime.ParseDecimalText(text.Value); err == nil {
 			return parsed
 		}
 	}

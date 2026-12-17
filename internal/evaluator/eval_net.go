@@ -479,6 +479,8 @@ func (e *Evaluator) netDial(call *ast.CallExpression, args []runtime.Value) (run
 // as a Socket-shaped dict. The handler runs in a child evaluator so
 // captured module-level state is observable; the wrap-bridge route
 // is used on the VM side. Returns a server handle for shutdown.
+const defaultNetMaxConnections = 10000
+
 func (e *Evaluator) netServe(call *ast.CallExpression, args []runtime.Value) (runtime.Value, error) {
 	if len(args) < 3 || len(args) > 4 {
 		return nil, fmt.Errorf("%s expects (host, port, handler, opts?)", call.Callee.String())
@@ -515,13 +517,17 @@ func (e *Evaluator) netServe(call *ast.CallExpression, args []runtime.Value) (ru
 	if err != nil {
 		return nil, err
 	}
+	maxConns, err := parseMaxConnections(optsArg, call.Callee.String(), defaultNetMaxConnections)
+	if err != nil {
+		return nil, err
+	}
 	addr := net.JoinHostPort(host.Value, strconv.FormatInt(port, 10))
 	listener, err := net.Listen("tcp", addr)
 	if err != nil {
 		return nil, err
 	}
 	native.ShrinkHeapFloorForServer()
-	listener = withIPBlocklist(listener, blocklist)
+	listener = withConnLimit(withIPBlocklist(listener, blocklist), maxConns)
 	server := &netServerHandle{listener: listener, pool: pool}
 	e.netServerMu.Lock()
 	id := e.newHandleIDFor(e.callOwner(call))
@@ -530,11 +536,15 @@ func (e *Evaluator) netServe(call *ast.CallExpression, args []runtime.Value) (ru
 	server.wg.Add(1)
 	if !share {
 		runtime.BeginIsolation()
+	} else {
+		runtime.AsyncEnter()
 	}
 	go func() {
 		defer server.wg.Done()
 		if !share {
 			defer runtime.EndIsolation()
+		} else {
+			defer runtime.AsyncLeave()
 		}
 		acceptLoop(listener, func(accepted net.Conn) {
 			handlerConn := withIdleTimeout(accepted, idleTimeout)
@@ -547,11 +557,15 @@ func (e *Evaluator) netServe(call *ast.CallExpression, args []runtime.Value) (ru
 			server.wg.Add(1)
 			if !share {
 				runtime.BeginIsolation()
+			} else {
+				runtime.AsyncEnter()
 			}
 			go func() {
 				defer server.wg.Done()
 				if !share {
 					defer runtime.EndIsolation()
+				} else {
+					defer runtime.AsyncLeave()
 				}
 				if pool != nil && !pool.IsUnbounded() {
 					defer pool.Release()

@@ -58,7 +58,7 @@ argument may be a `string` or `bytes`; the result is a lowercase hex string:
 ```gb
 let sig = crypt.hmacSha256("my-secret-key", "the message");
 io.println(sig);
-# e.g. 4b2c3d...
+# 3597f0b42cdeb61170c1d7e676ded1a89df23472ada47479b3bef47cfe5e5118
 
 # Verify by recomputing and comparing with constant-time equality
 let ok = secrets.constantTimeEqual(sig, crypt.hmacSha256("my-secret-key", "the message"));
@@ -75,7 +75,7 @@ import io;
 
 let raw = crypt.hmacSha256Bytes("my-secret-key", "the message");
 io.println(raw.length);       # 32
-io.println(raw.toBase64());   # Base64 signature
+io.println(raw.toBase64());   # NZfwtCzethFwwdfmdt7RqJ3yNHKtpHR5s770fP5eURg=
 io.println(raw.toHex() == crypt.hmacSha256("my-secret-key", "the message"));   # true
 ```
 

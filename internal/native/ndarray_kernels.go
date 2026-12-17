@@ -83,6 +83,9 @@ func ndBroadcastShape(a, b []int) ([]int, error) {
 			return nil, fmt.Errorf("shapes %v and %v are not broadcastable", a, b)
 		}
 	}
+	if err := ndCheckShape("ndarray", out); err != nil {
+		return nil, err
+	}
 	return out, nil
 }
 

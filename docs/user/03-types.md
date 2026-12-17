@@ -249,6 +249,10 @@ Zero to a negative power, a fractional power with no finite real result such as
 `RuntimeError`. `int ** int` needs a non-negative exponent; write `2.0 ** -1`
 for a reciprocal.
 
+`<<` and `**` raise `ValueError` when the result would need more than
+67108864 bits (8 MiB); for a `decimal` result the limit applies to its
+numerator and denominator.
+
 Comparisons (`== != < > <= >=`) and membership (`in`, `.contains()`) work across
 *all* numeric types and compare by exact value - they never error and never lose
 precision. This means they tell the truth: `3 == 3.0f` is `true`, `2.5 == 2.5f`
@@ -256,6 +260,8 @@ is `true` (2.5 is exactly representable as a float), but `0.1 == 0.1f` is
 `false`, because the binary float `0.1f` is not exactly one tenth.
 
 ```gb
+import io;
+
 io.println(3 + 2.5f);     # 5.5    (int promoted to float)
 io.println(3 + 2.5);      # 5.5  (decimal, exact)
 # io.println(2.5 + 2.5f); # error: cannot mix decimal and float in +
@@ -276,6 +282,8 @@ io.println(0.1 == 0.1f);  # false  (they genuinely differ)
 Types are non-null by default. Prefix with `?` to allow `null`:
 
 ```gb
+import io;
+
 string name = "Ada";
 ?string maybeName = null;
 
@@ -297,6 +305,8 @@ conversion methods below. Use `?.` to skip the call when the receiver is
 null, or `as` to convert: `null as string` is `"null"`.
 
 ```gb
+import io;
+
 ?string missing = null;
 io.println(missing?.upper());   # null
 io.println(missing as string);  # null
@@ -357,6 +367,8 @@ it is used: a declaration, an assignment, a field write, a `return` or a
 `yield`:
 
 ```gb
+import sys;
+
 ?string xdg = sys.getenv("XDG_CACHE_HOME");
 string base = (xdg != null && !xdg.isEmpty()) ? xdg : "/fallback";
 ?string name = null;
@@ -751,6 +763,8 @@ still checked, so `list<T> xs` must hold a list.
 ## Casts And Type Checks
 
 ```gb
+import io;
+
 let text = value as string;
 io.println(value instanceof string);
 io.println(user instanceof User);
@@ -761,6 +775,8 @@ class name, or `.type` selector for exact runtime type equality; use
 `instanceof` when subclasses or interface implementations should match:
 
 ```gb
+import io;
+
 io.println(typeof("x"));             # string
 io.println(typeof(typeof("x")));     # Type
 io.println(typeof("x") == string);   # true
@@ -810,6 +826,8 @@ the same rule. Element types inside a generic keep their own nullability, so
 `[null] instanceof list<int>` stays false.
 
 ```gb
+import io;
+
 class P {}
 
 io.println(null instanceof any);    # true
@@ -825,6 +843,8 @@ A `Type` is its own value, not a string, so it does not concatenate with
 to build a message from it, convert with `as string` or interpolate it:
 
 ```gb
+import io;
+
 io.println(typeof(u) as string);   # "User"
 io.println("got a ${typeof(u)}");  # "got a User"
 # "got a " + typeof(u)             # error: a Type is not a string
@@ -1392,6 +1412,8 @@ angle brackets. The type parameter is then available as a type name throughout
 the declaration:
 
 ```gb
+import io;
+
 func identity<T>(T value): T {
     return value;
 }
@@ -1422,6 +1444,8 @@ erased. This means `instanceof T` works inside generic functions and methods,
 and framework code can inspect actual bound types with `reflect.typeBindings`:
 
 ```gb
+import io;
+
 func assertIs<T>(any value): bool {
     return value instanceof T;
 }
@@ -1457,6 +1481,8 @@ concrete types, whether T was inferred from an argument or passed
 explicitly:
 
 ```gb
+import reflect;
+
 class Pair<A, B> {
     A first;
     B second;
@@ -1493,6 +1519,8 @@ class instance, the method sees the concrete binding that was established when
 the instance was created:
 
 ```gb
+import io;
+
 class Typed<T> {
     T value;
     func Typed(T v) {

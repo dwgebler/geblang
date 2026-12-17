@@ -19,13 +19,13 @@ func StringNumberOrNull(text, method string, args []runtime.Value) (runtime.Valu
 			}
 			value, err = StringParseBase(text, base, "string.toIntOrNull")
 		} else {
-			value, err = runtime.NewIntLiteral(text)
+			value, err = runtime.ParseIntText(text)
 		}
 	case "toDecimalOrNull":
 		if len(args) != 0 {
 			return nil, fmt.Errorf("string.toDecimalOrNull expects no arguments")
 		}
-		value, err = runtime.NewDecimalLiteral(text)
+		value, err = runtime.ParseDecimalText(text)
 	case "toFloatOrNull":
 		if len(args) != 0 {
 			return nil, fmt.Errorf("string.toFloatOrNull expects no arguments")

@@ -341,8 +341,8 @@ import io;
 import math;
 
 io.println("erf(1):   ${math.erf(1.0f)}");   /* 0.8427... */
-io.println("gamma(5): ${math.gamma(5.0f)}"); /* 24.0 (= 4!) */
-io.println("j0(0):    ${math.j0(0.0f)}");    /* 1.0 */
+io.println("gamma(5): ${math.gamma(5.0f)}"); /* 24 (= 4!) */
+io.println("j0(0):    ${math.j0(0.0f)}");    /* 1 */
 ```
 
 Special functions: `gamma`, `lgamma`, `beta`, `lbeta`, `erf`, `erfc`,

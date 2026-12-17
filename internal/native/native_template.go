@@ -2,6 +2,7 @@ package native
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"geblang/internal/runtime"
 	htmltemplate "html/template"
@@ -21,7 +22,7 @@ func registerTemplate(r *Registry) {
 		}
 		rendered, err := renderTemplateText("inline", text.Value, args[1])
 		if err != nil {
-			return nil, fmt.Errorf("template.renderString: %v", err)
+			return nil, templateRenderError("template.renderString", err)
 		}
 		return runtime.String{Value: rendered}, nil
 	})
@@ -98,7 +99,7 @@ func TemplateMethod(receiver runtime.TemplateValue, name string, args []runtime.
 		}
 		rendered, err := renderTemplateText(receiver.Name, receiver.Text, args[0])
 		if err != nil {
-			return nil, fmt.Errorf("template.Template.render: %v", err)
+			return nil, templateRenderError("template.Template.render", err)
 		}
 		return runtime.String{Value: rendered}, nil
 	case "toString":
@@ -150,7 +151,7 @@ func TemplateEngineMethod(receiver runtime.TemplateEngine, name string, args []r
 		}
 		rendered, err := renderTemplateText(name.Value, string(text), args[1])
 		if err != nil {
-			return nil, fmt.Errorf("template.Engine.render: %v", err)
+			return nil, templateRenderError("template.Engine.render", err)
 		}
 		return runtime.String{Value: rendered}, nil
 	default:
@@ -167,11 +168,34 @@ func renderTemplateText(name string, text string, data runtime.Value) (string, e
 	if err != nil {
 		return "", err
 	}
-	var out bytes.Buffer
-	if err := tmpl.Execute(&out, goData); err != nil {
+	out := &limitedBuffer{limit: templateOutputLimit}
+	if err := tmpl.Execute(out, goData); err != nil {
 		return "", err
 	}
-	return out.String(), nil
+	return out.buf.String(), nil
+}
+
+var templateOutputLimit = MaxValueBytes
+
+var errTemplateOutputLimit = errors.New("template output limit")
+
+type limitedBuffer struct {
+	buf   bytes.Buffer
+	limit int
+}
+
+func (b *limitedBuffer) Write(p []byte) (int, error) {
+	if len(p) > b.limit-b.buf.Len() {
+		return 0, errTemplateOutputLimit
+	}
+	return b.buf.Write(p)
+}
+
+func templateRenderError(label string, err error) error {
+	if errors.Is(err, errTemplateOutputLimit) {
+		return SizeLimitError(label)
+	}
+	return fmt.Errorf("%s: %v", label, err)
 }
 
 func templatePath(dir string, name string) (string, error) {

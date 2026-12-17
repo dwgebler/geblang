@@ -1,0 +1,119 @@
+/**
+ * @title Async shared lists
+ * @summary Async tasks and a shared server's requests pushing to, reading and
+ * iterating one shared list do not crash, and single writes are not lost: the
+ * list serialises its own operations while tasks or shared servers run.
+ * Covers plain lists, a list held in an instance field, in-place methods and
+ * whole-list reads (iteration, contains, slice, copy, json).
+ */
+import test;
+import async;
+import http;
+import json;
+
+class Journal {
+    list<string> lines = [];
+}
+
+func runTasks(int count, func(int): void body): void {
+    list<any> tasks = [];
+    for (t in 0..<count) {
+        int id = t;
+        tasks.push(async.run(func(): void { body(id); }));
+    }
+    for (task in tasks) {
+        async.await(task);
+    }
+}
+
+class AsyncSharedListsTest extends test.Test {
+    @test
+    func pushesFromManyTasksAreAllKept(): void {
+        list<int> seen = [];
+
+        runTasks(16, func(int t): void {
+            for (i in 0..<500) {
+                seen.push(t * 1000 + i);
+                let last = seen.get(seen.length() - 1);
+            }
+        });
+
+        seen.sort();
+        this.assertEquals(8000, seen.length());
+        this.assertEquals(0, seen[0]);
+        this.assertEquals(15499, seen[7999]);
+        this.assertEquals(8000, seen.unique().length());
+    }
+
+    @test
+    func readingWhileOtherTasksGrowTheListDoesNotCrash(): void {
+        let journal = Journal();
+        list<int> lengths = [];
+
+        runTasks(8, func(int t): void {
+            for (i in 0..<300) {
+                if (t % 2 == 0) {
+                    journal.lines.push("t${t}-${i}");
+                } else {
+                    for (line in journal.lines) {
+                        let seen = line;
+                    }
+                    let found = journal.lines.contains("t0-${i}");
+                    let head = journal.lines.slice(0, 1);
+                    let copied = journal.lines.copy();
+                    let sizes = journal.lines.map(func(string s): int { return s.length(); });
+                    let encoded = json.stringify(journal.lines);
+                    let shown = "${journal.lines}";
+                    lengths.append(journal.lines.length());
+                }
+            }
+        });
+
+        this.assertEquals(1200, journal.lines.length());
+        this.assertEquals(1200, lengths.length());
+    }
+
+    @test
+    func inPlaceMethodsFromManyTasksBalance(): void {
+        list<int> queue = [];
+        list<int> taken = [];
+
+        runTasks(8, func(int t): void {
+            for (i in 0..<300) {
+                queue.push(i);
+                queue.insert(0, i);
+                queue.unshift(i);
+                queue.reverse();
+                taken.push(queue.takeFirst());
+                taken.push(queue.takeLast());
+                queue.pop();
+            }
+        });
+
+        this.assertEquals(0, queue.length());
+        this.assertEquals(4800, taken.length());
+    }
+
+    @test
+    func sharedServerRequestsAppendToOneList(): void {
+        list<string> paths = [];
+        let server = http.listen("127.0.0.1:0", func(Request req): Response {
+            paths.push(req.path);
+            return http.response("${paths.length() > 0}");
+        }, {"shareHandler": true});
+        string base = "http://" + http.serverAddr(server);
+        list<string> bodies = [];
+
+        runTasks(8, func(int t): void {
+            for (i in 0..<10) {
+                bodies.push(http.get("${base}/p${t}-${i}").text());
+                let found = paths.contains("/p0-0");
+            }
+        });
+        http.close(server);
+
+        this.assertEquals(80, paths.length());
+        this.assertEquals(80, paths.unique().length());
+        this.assertEquals(["true"], bodies.unique());
+    }
+}

@@ -67,7 +67,8 @@ method names such as `wait`, `kill` and `signal`:
 `Process.stdin` is an `IOStream`. Use `write` / `writeln` and
 call `close()` to signal EOF to the child. `stdout` exposes the
 same surface; iterate with `for (line in p.stdout)` to consume
-line-by-line.
+line-by-line. A line read from `stdout` or `stderr` longer than 1 MiB
+(1048576 bytes) raises `IOError`.
 
 ```gb
 import io;

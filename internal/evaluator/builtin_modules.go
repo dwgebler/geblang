@@ -167,6 +167,7 @@ func (e *Evaluator) builtinModuleTable() map[string]map[string]builtinFunc {
 			"raise":              e.sysRaise,
 			"hostname":           e.registryBuiltin("sys", "hostname"),
 			"pid":                e.registryBuiltin("sys", "pid"),
+			"executable":         e.registryBuiltin("sys", "executable"),
 			"goroutineId":        e.registryBuiltin("sys", "goroutineId"),
 			"platform":           e.registryBuiltin("sys", "platform"),
 			"arch":               e.registryBuiltin("sys", "arch"),
@@ -303,6 +304,7 @@ func (e *Evaluator) builtinModuleTable() map[string]map[string]builtinFunc {
 			"publish":         e.amqpPublish,
 			"get":             e.amqpGet,
 			"ack":             e.amqpAck,
+			"nack":            e.amqpNack,
 			"close":           e.amqpClose,
 		},
 		"kafka": {

@@ -8,8 +8,8 @@ import (
 )
 
 func sortedSetKeys(s runtime.Set) []string {
-	keys := make([]string, 0, len(s.Elements))
-	for key := range s.Elements {
+	keys := make([]string, 0, s.Len())
+	for key := range s.All() {
 		keys = append(keys, key)
 	}
 	sort.Strings(keys)
@@ -22,8 +22,8 @@ func setAsList(s runtime.Set) *runtime.List {
 		text, key string
 		value     runtime.Value
 	}
-	members := make([]member, 0, len(s.Elements))
-	for key, entry := range s.Elements {
+	members := make([]member, 0, s.Len())
+	for key, entry := range s.All() {
 		members = append(members, member{text: entry.Value.Inspect(), key: key, value: entry.Value})
 	}
 	sort.Slice(members, func(i, j int) bool {
@@ -61,8 +61,8 @@ func callbackArg(label string, args []runtime.Value, call CallFunc) error {
 }
 
 func containsAll(set, sub runtime.Set) bool {
-	for key := range sub.Elements {
-		if _, ok := set.Elements[key]; !ok {
+	for key := range sub.All() {
+		if _, ok := set.Lookup(key); !ok {
 			return false
 		}
 	}
@@ -83,21 +83,21 @@ func setExtraMethod(s runtime.Set, name string, args []runtime.Value, call CallF
 		case "isSupersetOf":
 			return runtime.Bool{Value: containsAll(s, other)}, true, nil
 		case "isDisjointFrom":
-			for key := range s.Elements {
-				if _, ok := other.Elements[key]; ok {
+			for key := range s.All() {
+				if _, ok := other.Lookup(key); ok {
 					return runtime.Bool{Value: false}, true, nil
 				}
 			}
 			return runtime.Bool{Value: true}, true, nil
 		}
 		elements := map[string]runtime.SetEntry{}
-		for key, entry := range s.Elements {
-			if _, ok := other.Elements[key]; !ok {
+		for key, entry := range s.All() {
+			if _, ok := other.Lookup(key); !ok {
 				elements[key] = entry
 			}
 		}
-		for key, entry := range other.Elements {
-			if _, ok := s.Elements[key]; !ok {
+		for key, entry := range other.All() {
+			if _, ok := s.Lookup(key); !ok {
 				elements[key] = entry
 			}
 		}
@@ -108,7 +108,7 @@ func setExtraMethod(s runtime.Set, name string, args []runtime.Value, call CallF
 		}
 		elements := map[string]runtime.SetEntry{}
 		for _, key := range sortedSetKeys(s) {
-			entry := s.Elements[key]
+			entry := s.Entry(key)
 			result, err := call(args[0], []runtime.Value{entry.Value})
 			if err != nil {
 				return nil, true, err

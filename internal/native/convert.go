@@ -316,7 +316,7 @@ func valueKey(value runtime.Value, nested func(runtime.Value) string) string {
 	case *runtime.List:
 		var b strings.Builder
 		b.WriteString(dictKeyPrefixList + "[")
-		for i, element := range value.Elements {
+		for i, element := range value.Items() {
 			if i > 0 {
 				b.WriteByte(',')
 			}
@@ -325,8 +325,8 @@ func valueKey(value runtime.Value, nested func(runtime.Value) string) string {
 		b.WriteByte(']')
 		return b.String()
 	case runtime.Set:
-		parts := make([]string, 0, len(value.Elements))
-		for key := range value.Elements {
+		parts := make([]string, 0, value.Len())
+		for key := range value.All() {
 			parts = append(parts, key)
 		}
 		sort.Strings(parts)
@@ -529,9 +529,9 @@ func JSONToValue(value any) (runtime.Value, error) {
 	case json.Number:
 		text := value.String()
 		if strings.ContainsAny(text, ".eE") {
-			return runtime.NewDecimalLiteral(text)
+			return runtime.ParseDecimalText(text)
 		}
-		return runtime.NewIntLiteral(text)
+		return runtime.ParseIntText(text)
 	case []any:
 		elements := make([]runtime.Value, 0, len(value))
 		for _, item := range value {
@@ -701,7 +701,7 @@ func encodeJSONValueInto(ctx ConversionContext, buf *bytes.Buffer, value runtime
 		return nil
 	case *runtime.List:
 		buf.WriteByte('[')
-		for i, item := range v.Elements {
+		for i, item := range v.Items() {
 			if i > 0 {
 				buf.WriteByte(',')
 			}
@@ -994,8 +994,8 @@ func ValueToJSONCtx(ctx ConversionContext, value runtime.Value) (any, error) {
 	case runtime.Bytes:
 		return base64.StdEncoding.EncodeToString(value.Value), nil
 	case *runtime.List:
-		items := make([]any, 0, len(value.Elements))
-		for _, item := range value.Elements {
+		items := make([]any, 0, value.Len())
+		for _, item := range value.Items() {
 			converted, err := ValueToJSONCtx(ctx, item)
 			if err != nil {
 				return nil, err
@@ -1062,8 +1062,8 @@ func valueToTemplateData(ctx ConversionContext, value runtime.Value) (any, error
 		}
 		return items, nil
 	case *runtime.List:
-		items := make([]any, 0, len(value.Elements))
-		for _, item := range value.Elements {
+		items := make([]any, 0, value.Len())
+		for _, item := range value.Items() {
 			converted, err := valueToTemplateData(ctx, item)
 			if err != nil {
 				return nil, err
@@ -1131,8 +1131,8 @@ func ValueToTOMLCtx(ctx ConversionContext, value runtime.Value) (any, error) {
 	case runtime.Bytes:
 		return base64.StdEncoding.EncodeToString(value.Value), nil
 	case *runtime.List:
-		items := make([]any, 0, len(value.Elements))
-		for _, item := range value.Elements {
+		items := make([]any, 0, value.Len())
+		for _, item := range value.Items() {
 			converted, err := ValueToTOMLCtx(ctx, item)
 			if err != nil {
 				return nil, err
@@ -1204,8 +1204,8 @@ func ValueToYAMLCtx(ctx ConversionContext, value runtime.Value) (any, error) {
 	case runtime.Bytes:
 		return base64.StdEncoding.EncodeToString(value.Value), nil
 	case *runtime.List:
-		items := make([]any, 0, len(value.Elements))
-		for _, item := range value.Elements {
+		items := make([]any, 0, value.Len())
+		for _, item := range value.Items() {
 			converted, err := ValueToYAMLCtx(ctx, item)
 			if err != nil {
 				return nil, err
@@ -1250,8 +1250,17 @@ func ParseJSONText(text string) (runtime.Value, *ParseError) {
 	return parseJSONDirect(text, false)
 }
 
+// ParseJSONTextLimited is ParseJSONText with a value budget; 0 is unlimited.
+func ParseJSONTextLimited(text string, maxValues int64) (runtime.Value, *ParseError) {
+	return parseJSONLimited(text, false, maxValues)
+}
+
 // ParseTOMLText parses a TOML string into a runtime.Value.
 func ParseTOMLText(text string) (runtime.Value, *ParseError) {
+	if !tomlDepthWithinLimit(text) {
+		parseErr := NewParseError("toml: maximum nesting depth exceeded", text, -1)
+		return nil, &parseErr
+	}
 	var decoded map[string]any
 	meta, err := tomllib.Decode(text, &decoded)
 	if err != nil {

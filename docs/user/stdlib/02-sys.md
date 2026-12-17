@@ -37,6 +37,7 @@ io.println(sys.cwd());
 | `setGcPercent(percent)` | `int` | Sets the garbage collector's target (see below) and returns the previous one |
 | `hostname()` | `string` | Hostname |
 | `pid()` | `int` | Current process ID |
+| `executable()` | `string` | Absolute path of the running executable: the `geblang` binary, or the program binary built by `geblang build` |
 | `goroutineId()` | `int` | Id of the task or request currently running (see below) |
 | `username()` | `string` | Current OS username |
 | `homedir()` | `string` | Current user's home directory: `$HOME` (`%USERPROFILE%` on Windows), or the account's home directory when that is unset |
@@ -85,7 +86,7 @@ collection off entirely.
 
 `sys.goroutineId()` identifies the thread of execution that calls it. Each
 async task, server request and callback such as a signal or watch handler runs
-on its own one (a Go goroutine; see [Async and generators](../09-async-generators.md)).
+on its own one (see [Async and generators](../09-async-generators.md)).
 The id is stable while that work runs and unique among work running at the same
 time; an id may be reused after the work that held it has finished. It is an
 advanced primitive for building task-local or request-scoped state: key a

@@ -29,6 +29,7 @@ import (
 	"fmt"
 	"strings"
 	"sync"
+	"time"
 
 	"geblang/internal/runtime"
 
@@ -45,6 +46,26 @@ var (
 
 const pcreCacheMaxEntries = 256
 
+// DefaultPCREMatchTimeout stops catastrophic backtracking on hostile input.
+const DefaultPCREMatchTimeout = 2 * time.Second
+
+// pcreMatchError maps a regexp2 timeout to a catchable TimeoutError without echoing the input.
+func pcreMatchError(label string, re *regexp2.Regexp, err error) error {
+	if strings.HasPrefix(err.Error(), "match timeout") {
+		return runtime.ClassifiedError{Class: "TimeoutError", Message: fmt.Sprintf("%s: match exceeded %v", label, re.MatchTimeout)}
+	}
+	return fmt.Errorf("%s: %v", label, err)
+}
+
+func compilePCRE(pattern string, opts regexp2.RegexOptions, timeout time.Duration) (*regexp2.Regexp, error) {
+	re, err := regexp2.Compile(translatePCREPattern(pattern), opts)
+	if err != nil {
+		return nil, err
+	}
+	re.MatchTimeout = timeout
+	return re, nil
+}
+
 func compileCachedPCRE(pattern, flags string) (*regexp2.Regexp, error) {
 	opts, err := parsePCREFlags(flags)
 	if err != nil {
@@ -57,7 +78,7 @@ func compileCachedPCRE(pattern, flags string) (*regexp2.Regexp, error) {
 	if ok {
 		return re, nil
 	}
-	re, err = regexp2.Compile(translatePCREPattern(pattern), opts)
+	re, err = compilePCRE(pattern, opts, DefaultPCREMatchTimeout)
 	if err != nil {
 		return nil, err
 	}
@@ -315,7 +336,7 @@ func registerPCRE(r *Registry) {
 func pcreTestCore(re *regexp2.Regexp, text string) (runtime.Value, error) {
 	ok, err := re.MatchString(text)
 	if err != nil {
-		return nil, fmt.Errorf("pcre.test: %v", err)
+		return nil, pcreMatchError("pcre.test", re, err)
 	}
 	return runtime.Bool{Value: ok}, nil
 }
@@ -323,7 +344,7 @@ func pcreTestCore(re *regexp2.Regexp, text string) (runtime.Value, error) {
 func pcreFindCore(re *regexp2.Regexp, text string) (runtime.Value, error) {
 	m, err := re.FindStringMatch(text)
 	if err != nil {
-		return nil, fmt.Errorf("pcre.find: %v", err)
+		return nil, pcreMatchError("pcre.find", re, err)
 	}
 	if m == nil {
 		return runtime.Null{}, nil
@@ -335,13 +356,13 @@ func pcreFindAllCore(re *regexp2.Regexp, text string) (runtime.Value, error) {
 	var out []runtime.Value
 	m, err := re.FindStringMatch(text)
 	if err != nil {
-		return nil, fmt.Errorf("pcre.findAll: %v", err)
+		return nil, pcreMatchError("pcre.findAll", re, err)
 	}
 	for m != nil {
 		out = append(out, runtime.String{Value: m.String()})
 		m, err = re.FindNextMatch(m)
 		if err != nil {
-			return nil, fmt.Errorf("pcre.findAll: %v", err)
+			return nil, pcreMatchError("pcre.findAll", re, err)
 		}
 	}
 	return &runtime.List{Elements: out}, nil
@@ -350,7 +371,7 @@ func pcreFindAllCore(re *regexp2.Regexp, text string) (runtime.Value, error) {
 func pcreMatchCore(re *regexp2.Regexp, text string) (runtime.Value, error) {
 	m, err := re.FindStringMatch(text)
 	if err != nil {
-		return nil, fmt.Errorf("pcre.match: %v", err)
+		return nil, pcreMatchError("pcre.match", re, err)
 	}
 	if m == nil {
 		return runtime.Null{}, nil
@@ -362,13 +383,13 @@ func pcreMatchAllCore(re *regexp2.Regexp, text string) (runtime.Value, error) {
 	var out []runtime.Value
 	m, err := re.FindStringMatch(text)
 	if err != nil {
-		return nil, fmt.Errorf("pcre.matchAll: %v", err)
+		return nil, pcreMatchError("pcre.matchAll", re, err)
 	}
 	for m != nil {
 		out = append(out, pcreMatchToDict(m))
 		m, err = re.FindNextMatch(m)
 		if err != nil {
-			return nil, fmt.Errorf("pcre.matchAll: %v", err)
+			return nil, pcreMatchError("pcre.matchAll", re, err)
 		}
 	}
 	return &runtime.List{Elements: out}, nil
@@ -377,7 +398,7 @@ func pcreMatchAllCore(re *regexp2.Regexp, text string) (runtime.Value, error) {
 func pcreReplaceCore(re *regexp2.Regexp, repl, text string) (runtime.Value, error) {
 	result, err := re.Replace(text, repl, -1, -1)
 	if err != nil {
-		return nil, fmt.Errorf("pcre.replace: %v", err)
+		return nil, pcreMatchError("pcre.replace", re, err)
 	}
 	return runtime.String{Value: result}, nil
 }
@@ -385,11 +406,37 @@ func pcreReplaceCore(re *regexp2.Regexp, repl, text string) (runtime.Value, erro
 func pcreSplitCore(re *regexp2.Regexp, text string) (runtime.Value, error) {
 	parts, err := pcreSplit(re, text)
 	if err != nil {
-		return nil, fmt.Errorf("pcre.split: %v", err)
+		return nil, pcreMatchError("pcre.split", re, err)
 	}
 	elements := make([]runtime.Value, len(parts))
 	for i, p := range parts {
 		elements[i] = runtime.String{Value: p}
 	}
 	return &runtime.List{Elements: elements}, nil
+}
+
+func compilePCREWithOptions(pattern, flags string, optsValue runtime.Value) (*regexp2.Regexp, error) {
+	dict, ok := optsValue.(runtime.Dict)
+	if !ok {
+		return nil, fmt.Errorf("options must be a dict")
+	}
+	if err := rejectUnknownOptions(dict, "pcre.compile", "timeoutMs"); err != nil {
+		return nil, err
+	}
+	timeout := DefaultPCREMatchTimeout
+	if value, found := dictLookup(dict, "timeoutMs"); found {
+		ms, ok := AsInt64(value)
+		if !ok || ms < 0 {
+			return nil, fmt.Errorf("options.timeoutMs must be a non-negative int")
+		}
+		timeout = time.Duration(ms) * time.Millisecond
+		if ms == 0 {
+			timeout = regexp2.DefaultMatchTimeout
+		}
+	}
+	regexOpts, err := parsePCREFlags(flags)
+	if err != nil {
+		return nil, err
+	}
+	return compilePCRE(pattern, regexOpts, timeout)
 }

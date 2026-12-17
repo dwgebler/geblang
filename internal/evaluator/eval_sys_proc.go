@@ -949,7 +949,7 @@ func (e *Evaluator) procSpawn(call *ast.CallExpression, args []runtime.Value) (r
 		// procKill invoke); the per-stream Close() should be a no-op
 		// so stopping a closed handle stays idempotent.
 		stdinStream = &ioStreamHandle{name: "proc stdin (pty)", writer: ptyFile}
-		stdoutStream = &ioStreamHandle{name: "proc stdout (pty)", reader: ptyReader}
+		stdoutStream = &ioStreamHandle{name: "proc stdout (pty)", reader: ptyReader, process: true}
 		stderrStream = nil
 	} else {
 		stdin, err := cmd.StdinPipe()
@@ -974,8 +974,8 @@ func (e *Evaluator) procSpawn(call *ast.CallExpression, args []runtime.Value) (r
 		handle.stdout = stdout
 		handle.stderr = stderr
 		stdinStream = &ioStreamHandle{name: "proc stdin", writer: stdin, closer: stdin}
-		stdoutStream = &ioStreamHandle{name: "proc stdout", reader: stdout}
-		stderrStream = &ioStreamHandle{name: "proc stderr", reader: stderr}
+		stdoutStream = &ioStreamHandle{name: "proc stdout", reader: stdout, process: true}
+		stderrStream = &ioStreamHandle{name: "proc stderr", reader: stderr, process: true}
 	}
 	e.processMu.Lock()
 	procID := e.newHandleIDFor(e.callOwner(call))

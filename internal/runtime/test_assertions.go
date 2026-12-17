@@ -210,11 +210,15 @@ func valuesEqualIn(left Value, right Value, guard *EqualityGuard, depth int) boo
 	switch leftValue := left.(type) {
 	case *List:
 		rightValue, ok := right.(*List)
-		if !ok || len(leftValue.Elements) != len(rightValue.Elements) {
+		if !ok {
 			return false
 		}
-		for i, element := range leftValue.Elements {
-			if !valuesEqualIn(element, rightValue.Elements[i], guard, depth+1) {
+		leftItems, rightItems := leftValue.Items(), rightValue.Items()
+		if len(leftItems) != len(rightItems) {
+			return false
+		}
+		for i, element := range leftItems {
+			if !valuesEqualIn(element, rightItems[i], guard, depth+1) {
 				return false
 			}
 		}
@@ -234,11 +238,11 @@ func valuesEqualIn(left Value, right Value, guard *EqualityGuard, depth int) boo
 		return true
 	case Set:
 		rightValue, ok := right.(Set)
-		if !ok || len(leftValue.Elements) != len(rightValue.Elements) {
+		if !ok || leftValue.Len() != rightValue.Len() {
 			return false
 		}
-		for key, entry := range leftValue.Elements {
-			other, ok := rightValue.Elements[key]
+		for key, entry := range leftValue.All() {
+			other, ok := rightValue.Lookup(key)
 			if !ok || !valuesEqualIn(entry.Value, other.Value, guard, depth+1) {
 				return false
 			}
@@ -303,7 +307,7 @@ func containsValue(haystack Value, needle Value) bool {
 		}
 		return false
 	case *List:
-		for _, element := range value.Elements {
+		for _, element := range value.Items() {
 			if ValuesEqual(element, needle) {
 				return true
 			}
@@ -318,7 +322,7 @@ func containsValue(haystack Value, needle Value) bool {
 		}
 		return false
 	case Set:
-		for _, entry := range value.Elements {
+		for _, entry := range value.All() {
 			if ValuesEqual(entry.Value, needle) {
 				return true
 			}
@@ -338,11 +342,11 @@ func isEmptyValue(value Value) bool {
 	case Bytes:
 		return len(v.Value) == 0
 	case *List:
-		return len(v.Elements) == 0
+		return v.Len() == 0
 	case Dict:
 		return len(v.Entries) == 0
 	case Set:
-		return len(v.Elements) == 0
+		return v.Len() == 0
 	case Range:
 		return v.Length().Sign() == 0
 	default:

@@ -26,6 +26,8 @@ A function can return several values by separating them with commas, and the
 caller unpacks them into multiple variables:
 
 ```gb
+import io;
+
 func minMax(list<int> xs): list<int> {
     int lo = xs[0];
     int hi = xs[0];
@@ -49,6 +51,8 @@ list (`list<int>` here, or `list<any>` for mixed types). Unpacking also works
 in plain assignment and supports the swap idiom:
 
 ```gb
+import io;
+
 let a, b = 1, 2;     # declare and unpack a literal list
 a, b = b, a;         # swap - no temporary needed
 io.println("${a} ${b}");   # 2 1
@@ -117,6 +121,8 @@ is omitted, so a mutable default like `[]` or `{}` is a new value each time -
 Geblang has no Python-style "shared mutable default" pitfall:
 
 ```gb
+import io;
+
 func collect(list<int> xs = []): list<int> {
     xs.append(1);
     return xs;
@@ -134,6 +140,8 @@ like a supplied argument, and an error raised by the default is reported from
 the called function:
 
 ```gb
+import io;
+
 int base = 10;
 
 func window(int start, int end = start + base): string {
@@ -152,6 +160,8 @@ named arguments too. The names are the parameter names shown in the reference
 tables and in editor hover:
 
 ```gb
+import datetime;
+
 "7".padStart(pad: "0", width: 3);                  # "007"
 [1, 2, 3].reduce(initial: 10, combine: (int a, int b) => a + b);
 (1.0f).isCloseTo(1.1f, absTol: 0.2);               # relTol keeps its default
@@ -197,6 +207,8 @@ caller holds, so:
   value to the parameter name (`xs = [9, 9]`) only changes the local binding.
 
 ```gb
+import io;
+
 func addOne(list<int> xs): void {
     xs.push(1);       # mutates the caller's list in place
     xs = [99];        # rebinds the local only; caller is unaffected
@@ -223,6 +235,8 @@ argument is shallow-frozen on entry, so any attempt to mutate it raises
 receives a frozen shallow copy, not the original):
 
 ```gb
+import io;
+
 func sum(const list<int> xs): int {
     int total = 0;
     for (x in xs) {
@@ -467,6 +481,8 @@ function; it returns a new callable with those positions left open. Supplying
 the missing arguments later fills the holes left to right.
 
 ```gb
+import io;
+
 func add(int a, int b): int {
     return a + b;
 }
@@ -482,6 +498,8 @@ Holes may appear in any position, more than once, and as a named argument's
 value:
 
 ```gb
+import io;
+
 func wrap(string a, string b, string c): string {
     return a + b + c;
 }
@@ -629,6 +647,21 @@ io.println(next()); # 1
 io.println(next()); # 2
 ```
 
+A closure can call itself through the variable it is assigned to, inside a
+function as well as at the top level. The rest of the initializer still
+reads any outer variable of the same name:
+
+```gb
+import io;
+
+func factorial(int n): int {
+    let fact = func(int k): int { return k <= 1 ? 1 : k * fact(k - 1); };
+    return fact(n);
+}
+
+io.println(factorial(5)); # 120
+```
+
 Use closures for callbacks, collection helpers, middleware, decorators, and
 small pieces of behavior that do not need a full class.
 
@@ -643,6 +676,8 @@ An arrow function is a short form of a function literal. The body is either
 a single expression, whose value is returned, or a block:
 
 ```gb
+import io;
+
 let double = (int n) => n * 2;
 let label = (string name, int age) => {
     let group = age >= 18 ? "adult" : "minor";
@@ -666,6 +701,8 @@ The parameter then takes the element type, including one such as
 `dict<string, any>` or a union such as `int | string`:
 
 ```gb
+import io;
+
 let prices = [12, 7, 30];
 
 io.println(prices.map((p) => p * 2));          # [24, 14, 60]
@@ -706,6 +743,8 @@ module, and for a field of an instance of one, with the instance's type
 arguments filled in:
 
 ```gb
+import io;
+
 class Shelf<T> {
     list<T> items = [];
     func add(T item): Shelf<T> {
@@ -727,6 +766,8 @@ type (at its declaration or a later assignment), a parameter default, a
 and an element of a collection literal in such a slot:
 
 ```gb
+import io;
+
 func apply(int n, func(int x): int f): int {
     return f(n);
 }
@@ -791,6 +832,8 @@ length, as a property.
 Objects can be callable with `__invoke`:
 
 ```gb
+import io;
+
 class Prefixer {
     string prefix;
     func Prefixer(string prefix) {
@@ -1130,6 +1173,8 @@ or another). It runs inside the decorated call's Task, so awaiting the decorated
 call gives the wrapper's final value, not a Task inside a Task:
 
 ```gb
+import io;
+
 class Retry {
     any next;
     func Retry(any next) {

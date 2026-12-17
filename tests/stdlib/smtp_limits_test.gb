@@ -1,0 +1,117 @@
+/**
+ * @title smtp.send timeouts and reply cap
+ * @summary smtp.send raises TimeoutError when the server stays silent past
+ * timeoutMs (default 30000) and IOError when one server reply exceeds 1 MiB.
+ *
+ * Tagged "integration" (binds local ports).
+ */
+import test;
+import smtp;
+import sockets;
+import sys;
+
+func greetingLines(int count): string {
+    string line = "220-" + "g".repeat(996) + "\r\n";
+    return line.repeat(count) + "220 ready\r\n";
+}
+
+func answer(sockets.Socket conn, string greeting): void {
+    try {
+        conn.write(greeting);
+        for (raw in conn) {
+            let verb = (raw as string).trimEnd().split(" ")[0].upper();
+            if (verb == "DATA") {
+                conn.write("354 go ahead\r\n");
+            } else if (verb == "QUIT") {
+                conn.write("221 bye\r\n");
+                break;
+            } else if (verb == ".") {
+                conn.write("250 queued\r\n");
+            } else if (verb == "MAIL" || verb == "RCPT" || verb == "EHLO" || verb == "HELO") {
+                conn.write("250 ok\r\n");
+            }
+        }
+    } catch (IOError e) {
+        sys.sleep(0);
+    }
+    conn.close();
+}
+
+func longGreeting(sockets.Socket conn): void {
+    answer(conn, greetingLines(1100));
+}
+
+func shortGreeting(sockets.Socket conn): void {
+    answer(conn, greetingLines(500));
+}
+
+func silent(sockets.Socket conn): void {
+    sys.sleep(1000);
+    conn.close();
+}
+
+func sendVia(sockets.Listener server, dict<string, any> extra): string {
+    let port = (server.localAddr().split(":")[1] as string) as int;
+    dict<string, any> config = {"host": "127.0.0.1", "port": port, "startTLS": false};
+    for (key, value in extra) {
+        config[key as string] = value;
+    }
+    try {
+        let res = smtp.send(config, {
+            "from": "a@example.com",
+            "to": "b@example.com",
+            "subject": "s",
+            "text": "t",
+        });
+        return "ok " + (res["recipients"] as string);
+    } catch (TimeoutError e) {
+        return "TimeoutError";
+    } catch (IOError e) {
+        return "IOError: " + e.message;
+    }
+}
+
+class SmtpLimitsTest extends test.Test {
+    @tag("integration")
+    @test
+    func replyUnderTheCapIsAccepted(): void {
+        let server = sockets.serve("127.0.0.1", 0, shortGreeting);
+
+        let got = sendVia(server, {});
+        server.close();
+
+        this.assertEquals("ok 1", got);
+    }
+
+    @tag("integration")
+    @test
+    func replyOverTheCapRaisesIOError(): void {
+        let server = sockets.serve("127.0.0.1", 0, longGreeting);
+
+        let got = sendVia(server, {});
+        server.close();
+
+        this.assertEquals("IOError: smtp.send server reply exceeds 1048576 bytes", got);
+    }
+
+    @tag("integration")
+    @test
+    func silentServerRaisesTimeoutError(): void {
+        let server = sockets.serve("127.0.0.1", 0, silent);
+
+        let got = sendVia(server, {"timeoutMs": 200});
+        server.close();
+
+        this.assertEquals("TimeoutError", got);
+    }
+
+    @test
+    func rejectsANegativeTimeout(): void {
+        this.assertThrows(func(): void {
+            smtp.send({"host": "127.0.0.1", "port": 1, "timeoutMs": -1}, {
+                "from": "a@example.com",
+                "to": "b@example.com",
+            });
+        });
+    }
+}

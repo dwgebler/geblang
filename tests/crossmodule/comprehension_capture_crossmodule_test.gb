@@ -51,11 +51,20 @@ class ComprehensionCaptureTest extends test.Test {
     }
 
     @test
-    func forLoopVariableStaysShared(): void {
+    func forLoopVariableIsFreshPerPass(): void {
         let fns = [];
         for (i in [1, 2, 3]) {
             fns.push(() => i);
         }
-        this.assertEquals([3, 3, 3], callAll(fns));
+        this.assertEquals([1, 2, 3], callAll(fns));
+    }
+
+    @test
+    func cStyleCounterStaysShared(): void {
+        let fns = [];
+        for (let i = 1; i <= 3; i += 1) {
+            fns.push(() => i);
+        }
+        this.assertEquals([4, 4, 4], callAll(fns));
     }
 }

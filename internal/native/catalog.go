@@ -624,9 +624,10 @@ var stdlibCatalog = map[string]*lazyDoc[ModuleDoc]{
 			"declareQueue":    Fn([]string{"AmqpChannelHandle channel", "string name", "dict<string, any> opts = {}"}, "dict<string, any>", "Declares a queue (durable by default). Returns {name, messages, consumers}."),
 			"declareExchange": Fn([]string{"AmqpChannelHandle channel", "string name", "string kind", "dict<string, any> opts = {}"}, "void", "Declares an exchange (kind: direct/fanout/topic/headers)."),
 			"queueBind":       Fn([]string{"AmqpChannelHandle channel", "string queue", "string exchange", "string routingKey"}, "void", "Binds a queue to an exchange with a routing key."),
-			"publish":         Fn([]string{"AmqpChannelHandle channel", "string exchange", "string routingKey", "any body", "dict<string, any> opts = {}"}, "void", "Publishes a message. opts: contentType, persistent (default true)."),
-			"get":             Fn([]string{"AmqpChannelHandle channel", "string queue", "bool autoAck = false"}, "?dict<string, any>", "Non-blocking get; returns null if no message. The dict carries body, deliveryTag, contentType, routingKey, exchange."),
+			"publish":         Fn([]string{"AmqpChannelHandle channel", "string exchange", "string routingKey", "any body", "dict<string, any> opts = {}"}, "void", "Publishes a message. opts: contentType, persistent (default true), messageId."),
+			"get":             Fn([]string{"AmqpChannelHandle channel", "string queue", "bool autoAck = false"}, "?dict<string, any>", "Non-blocking get; returns null if no message. The dict carries body, deliveryTag, messageId (empty when the producer set none), contentType, routingKey, exchange, redelivered, and deliveryCount (null when unknown)."),
 			"ack":             Fn([]string{"AmqpChannelHandle channel", "int deliveryTag"}, "void", "Acknowledges a delivery."),
+			"nack":            Fn([]string{"AmqpChannelHandle channel", "int deliveryTag", "bool requeue = true"}, "void", "Rejects a delivery; requeue false dead-letters it when the queue has a dead-letter exchange, else drops it."),
 			"close":           Fn([]string{"AmqpConnectionHandle|AmqpChannelHandle handle"}, "void", "Closes a connection or channel handle."),
 		}}
 	}),
@@ -884,8 +885,8 @@ var stdlibCatalog = map[string]*lazyDoc[ModuleDoc]{
 	}),
 	"http": module(func() ModuleDoc {
 		return ModuleDoc{Functions: map[string]FunctionDoc{
-			"serve":              Fn([]string{"string addr", "func handler", "dict<string, any> opts = {}"}, "void", "Starts an HTTP server. opts may set maxConcurrent / queueSize / onOverload, maxConnections (cap on open TCP connections; 0 = unlimited), maxBodyBytes (413 over the cap), and tls ({cert, key} or {selfSigned: true}) to serve HTTPS."),
-			"listen":             Fn([]string{"string addr", "func handler", "dict<string, any> opts = {}"}, "ServerHandle", "Starts an HTTP server handle. opts may set maxConcurrent / queueSize / onOverload, maxConnections (cap on open TCP connections; 0 = unlimited), maxBodyBytes (413 over the cap), and tls ({cert, key} or {selfSigned: true}) to serve HTTPS."),
+			"serve":              Fn([]string{"string addr", "func handler", "dict<string, any> opts = {}"}, "void", "Starts an HTTP server. opts may set maxConcurrent / queueSize / onOverload, maxConnections (cap on open TCP connections; 0 = unlimited), maxStreams (open WebSockets/streams, default 10000), maxBodyValues (Request.json() value budget, default 1000000), maxBodyBytes (413 over the cap), and tls ({cert, key} or {selfSigned: true}) to serve HTTPS."),
+			"listen":             Fn([]string{"string addr", "func handler", "dict<string, any> opts = {}"}, "ServerHandle", "Starts an HTTP server handle. opts may set maxConcurrent / queueSize / onOverload, maxConnections (cap on open TCP connections; 0 = unlimited), maxStreams (open WebSockets/streams, default 10000), maxBodyValues (Request.json() value budget, default 1000000), maxBodyBytes (413 over the cap), and tls ({cert, key} or {selfSigned: true}) to serve HTTPS."),
 			"close":              Fn([]string{"ServerHandle server"}, "void", "Closes a server."),
 			"shutdown":           Fn([]string{"ServerHandle server", "int timeoutMs = 5000"}, "void", "Gracefully shuts down a server."),
 			"serverStats":        Fn([]string{"ServerHandle server"}, "dict<string, int>", "Pool stats: active, queued, rejected, maxConcurrent."),
@@ -899,7 +900,7 @@ var stdlibCatalog = map[string]*lazyDoc[ModuleDoc]{
 			"postJson":           Fn([]string{"string url", "any payload", "dict<string, any>|Headers headers = {}"}, "Response", "POSTs JSON with optional request headers."),
 			"request":            Fn([]string{"string url"}, "Builder", "One arg starts a fluent request builder; the method/url/body form performs the request and returns a Response.").OrReturning("Response", "string method", "string url", "any body", "dict<string, string> headers = {}"),
 			"requestWithOptions": Fn([]string{"dict<string, any> options"}, "Response", "Performs a configured HTTP request. Options: method, url, body, headers, followRedirects (bool, default true), timeoutMs (default 30000), connectTimeoutMs, readTimeoutMs, maxResponseBytes (default 64 MiB; 0 = unlimited)."),
-			"requestStream":      Fn([]string{"dict<string, any> options"}, "StreamResponse", "Performs a request and returns a StreamResponse for incremental body reads. followRedirects (bool, default true) controls whether to follow redirects; connectTimeoutMs and readTimeoutMs bound connecting and each wait for data."),
+			"requestStream":      Fn([]string{"dict<string, any> options"}, "StreamResponse", "Performs a request and returns a StreamResponse for incremental body reads. followRedirects (bool, default true) controls whether to follow redirects; connectTimeoutMs and readTimeoutMs bound connecting and each wait for data; idleTimeoutMs (default 300000) bounds each wait for body data and maxEventBytes (default 8 MiB) caps one nextEvent() event, 0 disabling either."),
 			"jsonResponse":       Fn([]string{"any payload", "int status = 200"}, "Response", "Creates a JSON response."),
 			"response":           Fn([]string{"string body", "int status = 200", "dict<string, string> headers = {}"}, "Response", "Creates a text response.").Or("dict<string, any> response"),
 			"redirect":           Fn([]string{"string url", "int status = 302"}, "Response", "Creates a redirect response with a Location header."),
@@ -1107,12 +1108,12 @@ var stdlibCatalog = map[string]*lazyDoc[ModuleDoc]{
 	"json": module(func() ModuleDoc {
 		return ModuleDoc{Functions: map[string]FunctionDoc{
 			"write":            Fn([]string{"any value", "any stream"}, "int", "Streams JSON to a borrowed writable stream; retries short writes and never flushes or closes it. Errors can leave partial output."),
-			"parse":            Fn([]string{"string text", "dict<string, any> opts = {}"}, "any", "Parses JSON text. A duplicate key within one object is an error unless opts.allowDuplicateKeys (bool) is true, which keeps the last value."),
+			"parse":            Fn([]string{"string text", "dict<string, any> opts = {}"}, "any", "Parses JSON text. A duplicate key within one object is an error unless opts.allowDuplicateKeys (bool) is true, which keeps the last value. opts.maxValues (int) makes a document with more values a parse error."),
 			"parseAs":          Fn([]string{"string text", "class target", "dict<string, any> opts = {}"}, "any", "Parses JSON text into an instance of the target class (uses a static __deserialize factory when defined, else matches dict keys to constructor parameters). Missing non-nullable fields without a default raise MissingFieldError (e.fields lists the paths) unless opts.allowMissingFields is true; opts.allowDuplicateKeys as for json.parse. An enum-typed field takes its backing value, or case name when unbacked."),
 			"stringify":        Fn([]string{"any value", "dict<string, any> opts = {}"}, "string", "Encodes a value as JSON. Dict keys keep insertion order; opts.sortKeys (bool) sorts them, opts.indent (int spaces or a string) pretty-prints; other keys are rejected. An enum variant encodes as its backing value, or case name when unbacked; a set encodes as an array."),
-			"validate":         Fn([]string{"string text", "dict<string, any> opts = {}"}, "bool", "Checks whether JSON text is valid; duplicate object keys are invalid unless opts.allowDuplicateKeys is true."),
-			"tryParse":         Fn([]string{"string text", "dict<string, any> opts = {}"}, "dict<string, any>", "Parses JSON without throwing; opts.allowDuplicateKeys as for json.parse."),
-			"validateDetailed": Fn([]string{"string text", "dict<string, any> opts = {}"}, "dict<string, any>", "Returns detailed validation information; opts.allowDuplicateKeys as for json.parse."),
+			"validate":         Fn([]string{"string text", "dict<string, any> opts = {}"}, "bool", "Checks whether JSON text is valid; duplicate object keys are invalid unless opts.allowDuplicateKeys is true; opts.maxValues as for json.parse."),
+			"tryParse":         Fn([]string{"string text", "dict<string, any> opts = {}"}, "dict<string, any>", "Parses JSON without throwing; opts.allowDuplicateKeys and opts.maxValues as for json.parse."),
+			"validateDetailed": Fn([]string{"string text", "dict<string, any> opts = {}"}, "dict<string, any>", "Returns detailed validation information; opts.allowDuplicateKeys and opts.maxValues as for json.parse."),
 			"reader":           Fn([]string{"any source"}, "JsonReader", "Creates a JSON event reader from text, bytes, or an open I/O source. Use .hasNext(), .next(), and .close()."),
 			"stream":           Fn([]string{"any source", "any handler"}, "int", "Parses text, bytes, or an open I/O source through a JsonStreamInterface handler object; returns the event count, including any error event."),
 		}, Classes: map[string]string{
@@ -1246,7 +1247,9 @@ var stdlibCatalog = map[string]*lazyDoc[ModuleDoc]{
 			"MessageTopic":        "Pub/sub topic contract.",
 			"ManagedMessageQueue": "Optional cooperative consumeUntil lifecycle contract.",
 			"ManagedMessageTopic": "Optional cooperative subscribeUntil lifecycle contract.",
+			"NotSupportedError":   "RuntimeError raised by a queue operation the broker cannot perform, such as nack on a queue without it.",
 		}, ClassMethods: map[string]map[string]FunctionDoc{
+			"MessageQueue":        {"nack": Fn([]string{"any message", "bool requeue = true"}, "void", "Rejects a received message; requeue asks the broker to deliver it again. Raises NotSupportedError unless the queue implements it.")},
 			"ManagedMessageQueue": {"consumeUntil": Fn([]string{"callable handler", "callable shouldStop"}, "void", "Consumes serially, acknowledges successful handlers, then closes after drain.")},
 			"ManagedMessageTopic": {"subscribeUntil": Fn([]string{"callable handler", "callable shouldStop"}, "void", "Subscribes until cooperative stop, joining dispatch before closing.")},
 		}}
@@ -1262,7 +1265,7 @@ var stdlibCatalog = map[string]*lazyDoc[ModuleDoc]{
 			"read":          Fn([]string{"SocketHandle conn", "int count"}, "bytes", "Reads from a connection."),
 			"write":         Fn([]string{"SocketHandle conn", "string|bytes data"}, "int", "Writes to a connection."),
 			"close":         Fn([]string{"SocketHandle|ListenerHandle resource"}, "void", "Closes a network resource."),
-			"serve":         Fn([]string{"string host", "int port", "func handler", "dict<string, any> opts = {}"}, "dict<string, any>", "Starts a TCP server. opts may set maxConcurrent / queueSize / onOverload, ipBlocklist, and idleTimeoutMs (per read/write progress timeout; 0 = off)."),
+			"serve":         Fn([]string{"string host", "int port", "func handler", "dict<string, any> opts = {}"}, "dict<string, any>", "Starts a TCP server. opts may set maxConcurrent / queueSize / onOverload, ipBlocklist, idleTimeoutMs (per read/write progress timeout; 0 = off), and maxConnections (open connections, default 10000; 0 = unlimited)."),
 			"closeListener": Fn([]string{"NetServerHandle handle"}, "void", "Stops a TCP server started with net.serve."),
 			"serverStats":   Fn([]string{"NetServerHandle handle"}, "dict<string, int>", "Pool stats: active, queued, rejected, maxConcurrent."),
 			"dial":          Fn([]string{"string host", "int port", "dict<string, any> opts = {}"}, "dict<string, any>", "Opens a TCP connection to host:port and returns {handle (SocketHandle), stream, localAddr, remoteAddr}. opts: tls (true, or {verify, caCerts, caCertsOnly, clientCert, clientKey, serverName}) and timeoutMs (connect timeout)."),
@@ -1337,7 +1340,7 @@ var stdlibCatalog = map[string]*lazyDoc[ModuleDoc]{
 			"replace":  Fn([]string{"string pattern", "string replacement", "string text", "string flags = \"\""}, "string", "Replaces PCRE matches; replacement uses $1, $2, ${name} backrefs."),
 			"split":    Fn([]string{"string pattern", "string text", "string flags = \"\""}, "list<string>", "Splits text by PCRE pattern."),
 			"quote":    Fn([]string{"string text"}, "string", "Escapes regex metacharacters in a literal string."),
-			"compile":  Fn([]string{"string pattern", "string flags = \"\""}, "Pattern", "Validates the PCRE pattern (imsx flags) eagerly and returns a reusable Pattern object."),
+			"compile":  Fn([]string{"string pattern", "string flags = \"\"", "dict<string, any> opts = {}"}, "Pattern", "Validates the PCRE pattern (imsx flags) eagerly and returns a reusable Pattern object. A match running longer than opts.timeoutMs (default 2000; 0 = no limit) raises TimeoutError."),
 		}, Classes: map[string]string{
 			"Pattern": "A compiled PCRE pattern from pcre.compile, carrying its flags. Methods mirror the module functions.",
 		}, ClassMethods: map[string]map[string]FunctionDoc{
@@ -1460,6 +1463,7 @@ var stdlibCatalog = map[string]*lazyDoc[ModuleDoc]{
 			"hostname":           Fn([]string{}, "string", "Returns the machine hostname."),
 			"username":           Fn([]string{}, "string", "Returns the active OS username."),
 			"pid":                Fn([]string{}, "int", "Returns the current process id."),
+			"executable":         Fn([]string{}, "string", "Returns the absolute path of the running executable: the geblang binary, or the program binary built by geblang build (1.53.2)."),
 			"goroutineId":        Fn([]string{}, "int", "Returns the id of the current goroutine. Unique among live goroutines (reused after one exits); a stable key for goroutine-local / request-scoped state. Advanced (1.8.0)."),
 			"tmpdir":             Fn([]string{}, "string", "Returns the temporary directory."),
 			"homedir":            Fn([]string{}, "string", "Returns the home directory from HOME (USERPROFILE on Windows), falling back to the account's home directory."),
@@ -1683,7 +1687,7 @@ var stdlibCatalog = map[string]*lazyDoc[ModuleDoc]{
 	"smtp": module(func() ModuleDoc {
 		return ModuleDoc{Functions: map[string]FunctionDoc{
 			"message": Fn([]string{"dict<string, any> fields"}, "string", "Renders a message dict (from, to, cc, bcc, replyTo, subject, text, html, headers, attachments) as raw RFC 5322 text."),
-			"send":    Fn([]string{"dict<string, any> transport", "dict<string, any> message"}, "dict<string, any>", "Sends a message through an SMTP transport and returns {ok, recipients}. Refuses an unencrypted connection to a non-loopback host unless transport.requireTLS is false."),
+			"send":    Fn([]string{"dict<string, any> transport", "dict<string, any> message"}, "dict<string, any>", "Sends a message through an SMTP transport and returns {ok, recipients}. Refuses an unencrypted connection to a non-loopback host unless transport.requireTLS is false. transport.timeoutMs (default 30000) bounds connecting and the session; a server reply over 1 MiB raises IOError."),
 		}}
 	}),
 	"ext": module(func() ModuleDoc {
@@ -1909,7 +1913,7 @@ var stdlibCatalog = map[string]*lazyDoc[ModuleDoc]{
 	"markdown": module(func() ModuleDoc {
 		return ModuleDoc{Functions: map[string]FunctionDoc{
 			"parse":      Fn([]string{"string source"}, "list<dict<string, any>>", "Parses GFM Markdown into block-node dicts."),
-			"renderHtml": Fn([]string{"string source", "dict<string, any> opts = {}"}, "string", "Renders GFM Markdown to HTML. Raw HTML is escaped and javascript:/vbscript:/file:/data: links are dropped unless opts.unsafe is true."),
+			"renderHtml": Fn([]string{"string source", "dict<string, any> opts = {}"}, "string", "Renders GFM Markdown to HTML. Raw HTML is escaped and javascript:/vbscript:/file:/data: links are dropped unless opts.unsafe is true. List/blockquote nesting beyond opts.maxNesting (default 100) raises ValueError."),
 			"stripText":  Fn([]string{"string source"}, "string", "Extracts plain text, stripping all markup."),
 		}}
 	}),
@@ -2624,7 +2628,7 @@ var stdlibCatalog = map[string]*lazyDoc[ModuleDoc]{
 			"stdin":   Fn([]string{}, "IOStream", "Wraps stdin in an IOStream (1.1.0)."),
 			"stdout":  Fn([]string{}, "IOStream", "Wraps stdout in an IOStream (1.1.0)."),
 			"stderr":  Fn([]string{}, "IOStream", "Wraps stderr in an IOStream (1.1.0)."),
-			"readAll": Fn([]string{"any src", "int chunk = 4096"}, "string", "Reads everything from any value implementing __read(int) until EOF (1.1.0)."),
+			"readAll": Fn([]string{"any src", "int chunk = 4096", "int maxBytes = 67108864"}, "string", "Reads everything from any value implementing __read(int) until EOF (1.1.0); more than maxBytes bytes raises IOError (0 = no limit)."),
 			"copy":    Fn([]string{"any src", "any dst", "int chunk = 4096"}, "int", "Pipes from src.__read(chunk) into dst.__write(...) until EOF; returns bytes transferred (1.1.0)."),
 			"copyN":   Fn([]string{"any src", "any dst", "int maxBytes", "int chunk = 8192"}, "int", "Copies at most maxBytes and retries short writes."),
 			"limit":   Fn([]string{"any source", "int maxBytes", "bool closeUnderlying = true"}, "LimitedStream", "Bounds reads to maxBytes."),
@@ -2795,9 +2799,9 @@ var stdlibCatalog = map[string]*lazyDoc[ModuleDoc]{
 	}),
 	"image": module(func() ModuleDoc {
 		return ModuleDoc{Functions: map[string]FunctionDoc{
-			"load":          Fn([]string{"string path"}, "Image", "Loads and decodes an image file (PNG / JPEG / GIF / WebP)."),
-			"loadBytes":     Fn([]string{"bytes data"}, "Image", "Decodes an image from raw bytes."),
-			"blank":         Fn([]string{"int w", "int h", "?string fill = null"}, "Image", "Creates a new image, transparent unless a fill color is given."),
+			"load":          Fn([]string{"string path", "dict<string, any> opts = {}"}, "Image", "Loads and decodes an image file (PNG / JPEG / GIF / WebP). Images over opts.maxPixels (default 50000000) raise ValueError."),
+			"loadBytes":     Fn([]string{"bytes data", "dict<string, any> opts = {}"}, "Image", "Decodes an image from raw bytes. Images over opts.maxPixels (default 50000000) raise ValueError."),
+			"blank":         Fn([]string{"int w", "int h", "?string fill = null"}, "Image", "Creates a new image, transparent unless a fill color is given; more than 50000000 pixels raises ValueError."),
 			"loadFont":      Fn([]string{"string path"}, "Font", "Loads a TrueType / OpenType font file for the font option (1.42.0)."),
 			"loadFontBytes": Fn([]string{"bytes data"}, "Font", "Loads a TrueType / OpenType font from bytes (1.42.0)."),
 			"measureText":   Fn([]string{"string content", "dict<string, any> opts = {}"}, "dict<string, any>", "Returns the pixel width and height text would occupy; options font, size (1.42.0)."),
@@ -2809,7 +2813,7 @@ var stdlibCatalog = map[string]*lazyDoc[ModuleDoc]{
 			"Image": {
 				"width":    Fn([]string{}, "int", "Pixel width."),
 				"height":   Fn([]string{}, "int", "Pixel height."),
-				"resize":   Fn([]string{"int w", "int h"}, "Image", "Returns a new Image scaled to w x h."),
+				"resize":   Fn([]string{"int w", "int h"}, "Image", "Returns a new Image scaled to w x h; more than 50000000 pixels raises ValueError."),
 				"crop":     Fn([]string{"int x", "int y", "int w", "int h"}, "Image", "Returns a new Image cropped to the rectangle."),
 				"rotate":   Fn([]string{"int degrees"}, "Image", "Returns a new Image rotated by a multiple of 90 degrees."),
 				"flipH":    Fn([]string{}, "Image", "Returns a new Image mirrored left-to-right (1.42.0)."),
@@ -2890,7 +2894,7 @@ var stdlibCatalog = map[string]*lazyDoc[ModuleDoc]{
 	"sockets": module(func() ModuleDoc {
 		return ModuleDoc{Functions: map[string]FunctionDoc{
 			"dial":  Fn([]string{"string host", "int port", "dict<string, any> opts = {}"}, "Socket", "Open a TCP (or TLS via opts.tls: true, or {verify, caCerts, caCertsOnly, clientCert, clientKey, serverName}) connection. Returns a Socket implementing the F3 stream protocol (1.2.0)."),
-			"serve": Fn([]string{"string host", "int port", "func handler", "dict<string, any> opts = {}"}, "Listener", "Bind a listener and dispatch each accepted connection to handler(socket). opts: maxConcurrent / queueSize / onOverload, ipBlocklist, idleTimeoutMs (0 = off). Close the Listener to join the accept goroutine (1.2.0)."),
+			"serve": Fn([]string{"string host", "int port", "func handler", "dict<string, any> opts = {}"}, "Listener", "Bind a listener and dispatch each accepted connection to handler(socket). opts: maxConcurrent / queueSize / onOverload, ipBlocklist, idleTimeoutMs (0 = off), maxConnections (default 10000; 0 = unlimited). Close the Listener to join the accept goroutine (1.2.0)."),
 		}, Classes: map[string]string{
 			"Socket":   "TCP / TLS connection wrapped in the F3 stream protocol (1.2.0). Methods: read(n) / readAll() / readLine() / lines() / write(buf) / writeln(buf) / close() / isClosed() / localAddr() / remoteAddr(). Dunders: __read / __write / __close / __iter.",
 			"Listener": "TCP listener owning an accept-loop goroutine (1.2.0). close() stops accepting and joins; localAddr() returns the bound address (useful when port is 0).",
@@ -2924,7 +2928,7 @@ var stdlibCatalog = map[string]*lazyDoc[ModuleDoc]{
 			"ExecResult": "Result of SSHClient.exec(cmd) (1.2.0). Fields: stdout (string), stderr (string), exitCode (int).",
 		}, ClassMethods: map[string]map[string]FunctionDoc{
 			"SSHClient": {
-				"exec":          Fn([]string{"string command"}, "ExecResult", "Runs command remotely; returns stdout/stderr/exitCode."),
+				"exec":          Fn([]string{"string command", "dict<string, any> opts = {}"}, "ExecResult", "Runs command remotely; returns stdout/stderr/exitCode. opts.maxOutputBytes (default 64 MiB per stream, 0 = none) raises IOError beyond; opts.timeoutMs (default 0 = none) raises TimeoutError."),
 				"spawn":         Fn([]string{"string command"}, "SSHSession", "Starts command with streaming stdin/stdout/stderr pipes."),
 				"upload":        Fn([]string{"string localPath", "string remotePath"}, "int", "SFTP upload; returns bytes transferred."),
 				"download":      Fn([]string{"string remotePath", "string localPath"}, "int", "SFTP download; returns bytes transferred."),
@@ -3116,9 +3120,9 @@ var stdlibCatalog = map[string]*lazyDoc[ModuleDoc]{
 	}),
 	"xml": module(func() ModuleDoc {
 		return ModuleDoc{Functions: map[string]FunctionDoc{
-			"parse":            Fn([]string{"string text"}, "dict<string, any>", "Parses XML into a root element dict {name, attributes, children, text}; throws on error."),
+			"parse":            Fn([]string{"string text", "dict<string, any> opts = {}"}, "dict<string, any>", "Parses XML into a root element dict {name, attributes, children, text}; throws on error. Nesting is limited to 512 levels and the element count to opts.maxNodes (default 1000000); use xml.reader or xml.stream for larger documents."),
 			"parseAs":          Fn([]string{"string text", "class target"}, "any", "Parses XML into an instance of the target class: child elements and attributes fill same-named fields."),
-			"tryParse":         Fn([]string{"string text"}, "dict<string, any>", "Parses XML without throwing; returns {ok, value, error}."),
+			"tryParse":         Fn([]string{"string text", "dict<string, any> opts = {}"}, "dict<string, any>", "Parses XML without throwing; returns {ok, value, error}. opts.maxNodes as for xml.parse."),
 			"stringify":        Fn([]string{"any value"}, "string", "Serialises an element dict, or a class instance as one element per public field, as XML."),
 			"validate":         Fn([]string{"string text"}, "bool", "Reports whether text is valid XML."),
 			"validateDetailed": Fn([]string{"string text"}, "dict<string, any>", "Detailed validation result."),
@@ -3757,12 +3761,15 @@ var stdlibCatalog = map[string]*lazyDoc[ModuleDoc]{
 			"KafkaTopic": "Kafka-backed publish/subscribe topic.",
 		}, ClassMethods: map[string]map[string]FunctionDoc{
 			"KafkaQueue": {
-				"consumeUntil": Fn([]string{"callable handler", "callable shouldStop"}, "void", "Runs managed serial dispatch until cooperative stop, then closes after acknowledgement."),
-				"ack":          Fn([]string{"any messageId"}, "void", "Acknowledges a received message by id."),
-				"close":        Fn([]string{}, "void", "Closes the connection and releases resources."),
-				"consume":      Fn([]string{"callable handler"}, "void", "Consumes messages with a handler."),
-				"publish":      Fn([]string{"any payload"}, "void", "Publishes a payload."),
-				"receive":      Fn([]string{"int timeoutMs"}, "?dict<string, any>", "Receives the next message, or null on timeout."),
+				"consumeUntil":  Fn([]string{"callable handler", "callable shouldStop"}, "void", "Runs managed serial dispatch until cooperative stop, then closes after acknowledgement."),
+				"ack":           Fn([]string{"any messageId"}, "void", "Acknowledges a received message by id."),
+				"nack":          Fn([]string{"any message", "bool requeue = true"}, "void", "Rejects a message: requeue false commits past it; requeue true raises NotSupportedError."),
+				"settledHandle": Fn([]string{}, "any", "Returns the handle the last ack or nack settled, or null."),
+				"clearSettled":  Fn([]string{}, "void", "Forgets the last settled handle; consume loops call it before each message."),
+				"close":         Fn([]string{}, "void", "Closes the connection and releases resources."),
+				"consume":       Fn([]string{"callable handler"}, "void", "Consumes messages with a handler."),
+				"publish":       Fn([]string{"any payload"}, "void", "Publishes a payload."),
+				"receive":       Fn([]string{"int timeoutMs"}, "?dict<string, any>", "Receives the next message, or null on timeout."),
 			},
 			"KafkaTopic": {
 				"subscribeUntil": Fn([]string{"callable handler", "callable shouldStop"}, "void", "Runs managed serial dispatch until cooperative stop, then closes after acknowledgement."),
@@ -3781,12 +3788,15 @@ var stdlibCatalog = map[string]*lazyDoc[ModuleDoc]{
 			"RabbitTopic": "RabbitMQ-backed publish/subscribe topic.",
 		}, ClassMethods: map[string]map[string]FunctionDoc{
 			"RabbitQueue": {
-				"consumeUntil": Fn([]string{"callable handler", "callable shouldStop"}, "void", "Runs managed serial dispatch until cooperative stop, then closes after acknowledgement."),
-				"ack":          Fn([]string{"any messageId"}, "void", "Acknowledges a received message by id."),
-				"close":        Fn([]string{}, "void", "Closes the connection and releases resources."),
-				"consume":      Fn([]string{"callable handler"}, "void", "Consumes messages with a handler."),
-				"publish":      Fn([]string{"any payload"}, "void", "Publishes a payload."),
-				"receive":      Fn([]string{"int timeoutMs"}, "?dict<string, any>", "Receives the next message, or null on timeout."),
+				"consumeUntil":  Fn([]string{"callable handler", "callable shouldStop"}, "void", "Runs managed serial dispatch until cooperative stop, then closes after acknowledgement."),
+				"ack":           Fn([]string{"any messageId"}, "void", "Acknowledges a received message by id."),
+				"nack":          Fn([]string{"any message", "bool requeue = true"}, "void", "Rejects a message: requeue true redelivers it; false dead-letters it when the queue has a dead-letter exchange, else drops it."),
+				"settledHandle": Fn([]string{}, "any", "Returns the handle the last ack or nack settled, or null."),
+				"clearSettled":  Fn([]string{}, "void", "Forgets the last settled handle; consume loops call it before each message."),
+				"close":         Fn([]string{}, "void", "Closes the connection and releases resources."),
+				"consume":       Fn([]string{"callable handler"}, "void", "Consumes messages with a handler."),
+				"publish":       Fn([]string{"any payload"}, "void", "Publishes a payload."),
+				"receive":       Fn([]string{"int timeoutMs"}, "?dict<string, any>", "Receives the next message, or null on timeout."),
 			},
 			"RabbitTopic": {
 				"subscribeUntil": Fn([]string{"callable handler", "callable shouldStop"}, "void", "Runs managed serial dispatch until cooperative stop, then closes after acknowledgement."),
@@ -3799,6 +3809,8 @@ var stdlibCatalog = map[string]*lazyDoc[ModuleDoc]{
 	"messaging.managed": module(func() ModuleDoc {
 		return ModuleDoc{Functions: map[string]FunctionDoc{
 			"consume": Fn([]string{"any queue", "callable handler", "callable shouldStop", "?callable interrupt = null"}, "void", "Owns a serial reader, dispatches before acknowledgement, joins and closes on cooperative stop."),
+			"requeue": Fn([]string{"any queue", "dict<string, any> message"}, "void", "Nacks message with requeue, ignoring a failed or unsupported nack."),
+			"handle":  Fn([]string{"any queue", "callable handler", "dict<string, any> message"}, "void", "Runs handler on one message, then acks it unless the handler already acked or nacked it; a throwing handler's message is requeued."),
 		}}
 	}),
 	"messaging.sns": module(func() ModuleDoc {
@@ -3823,31 +3835,38 @@ var stdlibCatalog = map[string]*lazyDoc[ModuleDoc]{
 			"SqsQueue": "AWS SQS-backed work queue.",
 		}, ClassMethods: map[string]map[string]FunctionDoc{
 			"SqsQueue": {
-				"consumeUntil": Fn([]string{"callable handler", "callable shouldStop"}, "void", "Runs managed serial dispatch until cooperative stop, then closes after acknowledgement."),
-				"ack":          Fn([]string{"any messageId"}, "void", "Acknowledges a received message by id."),
-				"close":        Fn([]string{}, "void", "Closes the connection and releases resources."),
-				"consume":      Fn([]string{"callable handler"}, "void", "Consumes messages with a handler."),
-				"publish":      Fn([]string{"any payload"}, "void", "Publishes a payload."),
-				"receive":      Fn([]string{"int timeoutMs"}, "?dict<string, any>", "Receives the next message, or null on timeout."),
-				"request":      Fn([]string{"string method", "string params", "int timeoutMs = 30000"}, "http.Response", "Sends a request and returns the response; timeoutMs bounds the wait."),
+				"consumeUntil":  Fn([]string{"callable handler", "callable shouldStop"}, "void", "Runs managed serial dispatch until cooperative stop, then closes after acknowledgement."),
+				"ack":           Fn([]string{"any messageId"}, "void", "Acknowledges a received message by id."),
+				"nack":          Fn([]string{"any message", "bool requeue = true"}, "void", "Rejects a message: requeue true makes it visible again at once; false deletes it."),
+				"settledHandle": Fn([]string{}, "any", "Returns the handle the last ack or nack settled, or null."),
+				"clearSettled":  Fn([]string{}, "void", "Forgets the last settled handle; consume loops call it before each message."),
+				"close":         Fn([]string{}, "void", "Closes the connection and releases resources."),
+				"consume":       Fn([]string{"callable handler"}, "void", "Consumes messages with a handler."),
+				"publish":       Fn([]string{"any payload"}, "void", "Publishes a payload."),
+				"receive":       Fn([]string{"int timeoutMs"}, "?dict<string, any>", "Receives the next message, or null on timeout."),
+				"request":       Fn([]string{"string method", "string params", "int timeoutMs = 30000"}, "http.Response", "Sends a request and returns the response; timeoutMs bounds the wait."),
 			},
 		}}
 	}),
 	"messaging.stomp": module(func() ModuleDoc {
 		return ModuleDoc{Functions: map[string]FunctionDoc{
-			"connect": Fn([]string{"dict<string, any> opts"}, "StompQueue", "Connects using the given options and returns a client."),
+			"connect": Fn([]string{"dict<string, any> opts"}, "StompQueue", "Connects using the given options and returns a client. timeoutMs (default 30000) bounds connecting and reading a frame; maxFrameBytes (default 16 MiB) caps a frame."),
 			"topic":   Fn([]string{"dict<string, any> opts"}, "StompTopic", "Connects to a topic using the given options."),
 		}, Classes: map[string]string{
 			"StompQueue": "STOMP-backed work queue.",
 			"StompTopic": "STOMP-backed publish/subscribe topic.",
 		}, ClassMethods: map[string]map[string]FunctionDoc{
 			"StompQueue": {
-				"consumeUntil": Fn([]string{"callable handler", "callable shouldStop"}, "void", "Runs managed serial dispatch until cooperative stop, then closes after acknowledgement."),
-				"ack":          Fn([]string{"any messageId"}, "void", "Acknowledges a received message by id."),
-				"close":        Fn([]string{}, "void", "Closes the connection and releases resources."),
-				"consume":      Fn([]string{"callable handler"}, "void", "Consumes messages with a handler."),
-				"publish":      Fn([]string{"any payload"}, "void", "Publishes a payload."),
-				"receive":      Fn([]string{"int timeoutMs"}, "?dict<string, any>", "Receives the next message, or null on timeout."),
+				"consumeUntil":  Fn([]string{"callable handler", "callable shouldStop"}, "void", "Runs managed serial dispatch until cooperative stop, then closes after acknowledgement."),
+				"ack":           Fn([]string{"any messageId"}, "void", "Acknowledges a received message by id."),
+				"nack":          Fn([]string{"any message", "bool requeue = true"}, "void", "Sends NACK; requeue false adds requeue:false, honoured by RabbitMQ; other brokers apply their redelivery policy."),
+				"settledHandle": Fn([]string{}, "any", "Returns the handle the last ack or nack settled, or null."),
+				"clearSettled":  Fn([]string{}, "void", "Forgets the last settled handle; consume loops call it before each message."),
+				"close":         Fn([]string{}, "void", "Closes the connection and releases resources."),
+				"consume":       Fn([]string{"callable handler"}, "void", "Consumes messages with a handler."),
+				"publish":       Fn([]string{"any payload"}, "void", "Publishes a payload with a random message id."),
+				"publishWithId": Fn([]string{"any payload", "string messageId"}, "void", "Publishes a payload with the given message id, which received messages report as id; ValueError if it is empty or contains a newline, colon or backslash."),
+				"receive":       Fn([]string{"int timeoutMs"}, "?dict<string, any>", "Receives the next message, or null on timeout."),
 			},
 			"StompTopic": {
 				"subscribeUntil": Fn([]string{"callable handler", "callable shouldStop"}, "void", "Runs managed serial dispatch until cooperative stop, then closes after acknowledgement."),
@@ -3955,12 +3974,12 @@ var stdlibCatalog = map[string]*lazyDoc[ModuleDoc]{
 		return ModuleDoc{Functions: map[string]FunctionDoc{
 			"databaseCacheStore": Fn([]string{"any conn", "string table", "int ttl"}, "DatabaseCacheStore", "Creates a database-backed cache store; call install() to create its table."),
 			"fileCacheStore":     Fn([]string{"string directory", "int ttl"}, "FileCacheStore", "Creates a file-backed cache store."),
-			"memoryCacheStore":   Fn([]string{"int ttl", "int capacity = 0"}, "MemoryCacheStore", "Creates an in-process (in-memory) cache store."),
+			"memoryCacheStore":   Fn([]string{"int ttl", "int capacity = 10000"}, "MemoryCacheStore", "Creates an in-process (in-memory) cache store holding at most capacity entries (0 = unlimited)."),
 			"redisCacheStore":    Fn([]string{"any client", "string prefix", "int ttl"}, "RedisCacheStore", "Creates a Redis-backed cache store."),
 		}, Classes: map[string]string{
 			"DatabaseCacheStore": "Cache store backed by a database table with cache_key, data, and expiry columns.",
 			"FileCacheStore":     "Cache store backed by JSON files in a directory.",
-			"MemoryCacheStore":   "Shared memory cache. Constructor: MemoryCacheStore(ttl, capacity = 0); positive capacity enables LRU eviction and expiry reclamation. Values are isolated JSON snapshots.",
+			"MemoryCacheStore":   "Shared memory cache. Constructor: MemoryCacheStore(ttl, capacity = 10000); positive capacity enables LRU eviction and expiry reclamation, 0 is unlimited. Values are isolated JSON snapshots.",
 			"RedisCacheStore":    "Cache store backed by Redis keys with JSON payloads and TTL expiry.",
 		}, ClassMethods: map[string]map[string]FunctionDoc{
 			"DatabaseCacheStore": {

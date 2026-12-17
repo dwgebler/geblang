@@ -1,0 +1,74 @@
+/**
+ * @title streams.readAll size cap
+ * @summary streams.readAll raises IOError once more than maxBytes bytes
+ * (default 64 MiB, 0 for no limit) arrive.
+ */
+import test;
+import streams;
+
+class Source {
+    int remaining;
+
+    func Source(int total) {
+        this.remaining = total;
+    }
+
+    func __read(int n): string {
+        int take = n < this.remaining ? n : this.remaining;
+        this.remaining -= take;
+        return "z".repeat(take);
+    }
+
+    func __close(): void {
+        this.remaining = 0;
+    }
+}
+
+func readError(Source src, int chunk, int maxBytes): string {
+    try {
+        return streams.readAll(src, chunk, maxBytes).length() as string;
+    } catch (IOError e) {
+        return "IOError: " + e.message;
+    }
+}
+
+class StreamsReadAllLimitTest extends test.Test {
+    @test
+    func readsUpToTheCap(): void {
+        let exact = streams.readAll(Source(1000), 100, 1000);
+        let unlimited = streams.readAll(Source(5000), 100, 0);
+        let defaulted = streams.readAll(Source(70000), 65536);
+
+        this.assertEquals(1000, exact.length());
+        this.assertEquals(5000, unlimited.length());
+        this.assertEquals(70000, defaulted.length());
+    }
+
+    @test
+    func moreThanTheCapRaisesIOError(): void {
+        let small = readError(Source(1001), 100, 1000);
+        let endless = readError(Source(67108864 + 65536), 65536, 67108864);
+
+        this.assertEquals("IOError: stream data exceeds 1000 bytes", small);
+        this.assertEquals("IOError: stream data exceeds 67108864 bytes", endless);
+    }
+
+    @test
+    func defaultCapIs64MiB(): void {
+        string got = "";
+        try {
+            streams.readAll(Source(67108865), 1048576);
+        } catch (IOError e) {
+            got = e.message;
+        }
+
+        this.assertEquals("stream data exceeds 67108864 bytes", got);
+    }
+
+    @test
+    func rejectsANegativeCap(): void {
+        this.assertThrows(func(): void {
+            streams.readAll(Source(1), 1, -1);
+        });
+    }
+}

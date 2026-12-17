@@ -1,0 +1,9 @@
+module rethrow_trace_donor;
+
+export func rethrow(any e): void {
+    throw e;
+}
+
+export func run(callable cb): void {
+    cb();
+}

@@ -96,7 +96,13 @@ func (s *cloneState) isolateNDArray(array *NDArray) *NDArray {
 		s.cows[key] = cow
 	}
 	cloned := &NDArray{F64: array.F64, I64: array.I64, Dtype: array.Dtype, Shape: array.Shape, Strides: array.Strides, Offset: array.Offset, Cow: cow}
-	cow.arrays = append(cow.arrays, cloned)
+	cow.mu.Lock()
+	if cow.private.Load() {
+		cloned.F64, cloned.I64 = cow.f64, cow.i64
+	} else {
+		cow.arrays = append(cow.arrays, cloned)
+	}
+	cow.mu.Unlock()
 	s.arrays[array] = cloned
 	return cloned
 }

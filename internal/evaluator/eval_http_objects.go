@@ -427,7 +427,11 @@ func nativeRequestJSON(this *runtime.Instance, args []runtime.Value) (runtime.Va
 	if err != nil {
 		return nil, err
 	}
-	value, parseErr := native.ParseJSONText(body)
+	var maxValues int64
+	if limit, ok := this.Field("_maxBodyValues").(runtime.SmallInt); ok {
+		maxValues = limit.Value
+	}
+	value, parseErr := native.ParseJSONTextLimited(body, maxValues)
 	if parseErr != nil {
 		return nil, native.ParseFailure(parseErr)
 	}

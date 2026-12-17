@@ -37,7 +37,7 @@ docker run --rm -it dwgebler/geblang repl
 docker run --rm -v "$PWD":/app dwgebler/geblang test tests/
 
 # Pin a specific release instead of latest:
-docker run --rm -v "$PWD":/app dwgebler/geblang:1.53.1 hello.gb
+docker run --rm -v "$PWD":/app dwgebler/geblang:1.53.2 hello.gb
 ```
 
 The entrypoint is `geblang`, so anything after the image name is passed straight
@@ -460,14 +460,7 @@ geblang doc --out build/api.md src/
 
 ## Testing
 
-```sh
-geblang test examples/sample_test.gb
-geblang test --runtime=evaluator examples/sample_test.gb
-geblang test --tag fast examples
-```
-
-Tests run on the VM by default; `--runtime=evaluator` selects the tree-walking
-evaluator. Test discovery scans for `_test.gb` files when the path is a directory.
+Save this test as `tests/sample_test.gb`:
 
 ```gb
 import test;
@@ -479,6 +472,17 @@ class SampleTest extends test.Test {
     }
 }
 ```
+
+Run it:
+
+```sh
+geblang test tests/sample_test.gb
+geblang test --runtime=evaluator tests/sample_test.gb
+geblang test --tag fast tests
+```
+
+Tests run on the VM by default; `--runtime=evaluator` selects the tree-walking
+evaluator. Test discovery scans for `_test.gb` files when the path is a directory.
 
 ## Cache And Diagnostics
 

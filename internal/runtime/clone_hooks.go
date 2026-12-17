@@ -125,7 +125,7 @@ func (w *finishWalk) visit(value Value) {
 			return
 		}
 		w.seen[value] = true
-		for _, element := range value.Elements {
+		for _, element := range value.Items() {
 			w.visit(element)
 		}
 	case Dict:
@@ -148,13 +148,13 @@ func (w *finishWalk) visit(value Value) {
 			return
 		}
 		w.seen[id] = true
-		keys := make([]string, 0, len(value.Elements))
-		for key := range value.Elements {
+		keys := make([]string, 0, value.Len())
+		for key := range value.All() {
 			keys = append(keys, key)
 		}
 		sort.Strings(keys)
 		for _, key := range keys {
-			w.visit(value.Elements[key].Value)
+			w.visit(value.Entry(key).Value)
 		}
 	case EnumVariant:
 		for _, field := range value.Fields {

@@ -17,20 +17,24 @@ geblang build --entry app --out dist/myapp
 ./dist/myapp --version
 ```
 
-For containerised deployments, build inside a minimal base image and copy
-the artefact into a small runtime image:
+For containerised deployments, build with the official `dwgebler/geblang`
+image (see [Getting Started](01-getting-started.md)) and copy the binary and
+its notices file into a small runtime image. Pin the tag to the Geblang
+version your project uses:
 
 ```dockerfile
-FROM golang:1.27.4 AS build
+FROM dwgebler/geblang:latest AS build
 WORKDIR /src
 COPY . .
-RUN GOTOOLCHAIN=local go build -o /out/geblang ./cmd/geblang
-RUN /out/geblang build --entry app --out /out/myapp
+RUN geblang build --entry app --out /out/myapp
 
 FROM gcr.io/distroless/base-debian12
-COPY --from=build /out/myapp /myapp
+COPY --from=build /out/myapp /out/myapp.NOTICES.txt /
 ENTRYPOINT ["/myapp"]
 ```
+
+`geblang build --docker` writes a similar runtime `Dockerfile` for a binary you
+have already built; see [Docker Output](13-bundling.md#docker-output).
 
 A default `geblang build` binary embeds the running runtime, which links
 glibc dynamically, so it needs a base image that provides libc (the
@@ -40,9 +44,8 @@ links libc dynamically, because the foreign-function layer needs it, so it
 also needs a libc base image; `FROM scratch` does not work for any Geblang
 binary.
 
-The resulting image is typically 15-25 MB and starts in tens of
-milliseconds. There is no JVM warm-up, no interpreter fork, no source
-parsing on the hot path.
+The runtime image holds only the binary, its notices file and the distroless
+base.
 
 ## Runtime Settings
 

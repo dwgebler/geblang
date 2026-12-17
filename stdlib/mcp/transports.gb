@@ -10,6 +10,9 @@ import async.sync as sync;
 import mcp.protocol as p;
 from mcp.client import Transport;
 
+const int MAX_BODY_BYTES = 67108864;
+const int DEFAULT_TIMEOUT_MS = 300000;
+
 /** Runs a server as a child process and speaks newline-delimited JSON-RPC over its stdin and stdout. */
 export class StdioTransport implements Transport {
     proc.Process process;
@@ -109,10 +112,12 @@ export class HttpTransport implements Transport {
     dict<string, string> headers;
     ?string _sessionId;
     string _legacyVersion;
+    int timeoutMs;
 
-    /** `opts` may set token (sent as a bearer token) and headers. */
+    /** `opts` may set token (sent as a bearer token), headers and timeoutMs (default 300000, 0 for none). */
     func HttpTransport(string url, dict<string, any> opts = {}) {
         this.url = url;
+        this.timeoutMs = (opts["timeoutMs"] ?? DEFAULT_TIMEOUT_MS) as int;
         dict<string, string> base = {};
         for (name, value in (opts["headers"] ?? {}) as dict<string, any>) {
             base[name] = value as string;
@@ -126,7 +131,7 @@ export class HttpTransport implements Transport {
     }
 
     func send(dict<string, any> message, ?func(dict<string, any>): void onNotification): ?dict<string, any> {
-        let stream = http.requestStream({"method": "POST", "url": this.url, "headers": this._headersFor(message), "body": json.stringify(message)});
+        let stream = http.requestStream({"method": "POST", "url": this.url, "headers": this._headersFor(message), "body": json.stringify(message), "timeoutMs": this.timeoutMs});
         try {
             int status = stream.status() as int;
             if (status == 202) {
@@ -152,8 +157,13 @@ export class HttpTransport implements Transport {
                 }
             } else {
                 list<string> lines = [];
+                int bodyBytes = 0;
                 let line = stream.read();
                 while (line != null) {
+                    bodyBytes += (line as string).byteLength() + 1;
+                    if (bodyBytes > MAX_BODY_BYTES + 1) {
+                        throw IOError("mcp: the server's response body exceeds ${MAX_BODY_BYTES} bytes");
+                    }
                     lines.push(line as string);
                     line = stream.read();
                 }

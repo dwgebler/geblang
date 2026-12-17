@@ -89,7 +89,7 @@ func yamlNodeFor(ctx ConversionContext, value runtime.Value) (*yamllib.Node, err
 	switch v := value.(type) {
 	case *runtime.List:
 		node := &yamllib.Node{Kind: yamllib.SequenceNode}
-		for _, item := range v.Elements {
+		for _, item := range v.Items() {
 			child, err := yamlNodeFor(ctx, item)
 			if err != nil {
 				return nil, err

@@ -19,7 +19,7 @@ type vmCapacities struct {
 
 // Pooled loader workers start small: up to maxPooledVMs of them stay resident per module, and the buffers grow on demand.
 var mainVMCapacities = vmCapacities{stack: 1024, frames: 256, locals: 256, defers: 64}
-var workerVMCapacities = vmCapacities{stack: 128, frames: 32, locals: 32, defers: 8}
+var workerVMCapacities = vmCapacities{stack: 16, frames: 4, locals: 8, defers: 2}
 
 func NewVM(chunk Chunk, stdout io.Writer) *VM {
 	return newVMWithCapacities(chunk, stdout, mainVMCapacities)
@@ -32,11 +32,7 @@ func newVMWithCapacities(chunk Chunk, stdout io.Writer, caps vmCapacities) *VM {
 	}
 	initialDefers := make([][]deferredAction, 1, caps.defers)
 	initialStack := make([]runtime.VMValue, 0, caps.stack)
-	// Pre-size globals/locals from compiled counts; 256 is the historical minimum.
 	globalSize := int(chunk.GlobalCount)
-	if globalSize < 256 {
-		globalSize = 256
-	}
 	localsCap := int(chunk.TopLevelLocalCount)
 	if localsCap < caps.locals {
 		localsCap = caps.locals
@@ -374,7 +370,7 @@ func destructorFailure(err error) runtime.Error {
 func (vm *VM) GlobalsSnapshot() []runtime.Value {
 	out := make([]runtime.Value, len(vm.globals))
 	for i, v := range vm.globals {
-		out[i] = v.ToValue()
+		out[i] = settledGlobal(v).ToValue()
 	}
 	return out
 }
@@ -451,6 +447,7 @@ func (vm *VM) mergeDirtyGlobalsLocked(worker *VM) {
 
 // detachedGlobal materialises a string accumulator so a written-back slot never shares the writer's mutable buffer.
 func detachedGlobal(value runtime.VMValue) runtime.VMValue {
+	value = settledGlobal(value)
 	if acc, ok := value.Boxed.(*runtime.StringAccumulator); ok && value.Kind == runtime.VMKindBoxed {
 		return runtime.VMValue{Kind: runtime.VMKindBoxed, Boxed: acc.Materialize()}
 	}
@@ -883,7 +880,7 @@ func (vm *VM) resetForReuse() {
 	vm.runEntryIP = 0
 	vm.runInlineExitDepth = -1
 	vm.traceFrameBaseline = 0
-	vm.traceHost, vm.pendingTraceHost, vm.traceHostLine, vm.traceHostOwned = nil, nil, 0, false
+	vm.traceHost, vm.pendingTraceHost, vm.traceHostLine, vm.traceHostOwned, vm.runBody = nil, nil, 0, false, 0
 	vm.traceHostDecorated, vm.decoratedCall = "", ""
 	vm.inDispatchLoop = false
 	vm.destructibleInstances = nil

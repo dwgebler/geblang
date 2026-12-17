@@ -1,0 +1,86 @@
+import test;
+
+func factorial(int n): int {
+    let fact = func(int k): int { return k <= 1 ? 1 : k * fact(k - 1); };
+    return fact(n);
+}
+
+func makeCounters(): list<callable> {
+    list<callable> made = [];
+    for (i in 0..<3) {
+        int k = i;
+        let count = func(int n): int { return n == 0 ? k : count(n - 1); };
+        made.push(count);
+    }
+    return made;
+}
+
+class Walker {
+    func depth(list<any> tree): int {
+        let walk = func(any node): int {
+            if (!(node instanceof list)) {
+                return 0;
+            }
+            int best = 0;
+            for (child in node as list<any>) {
+                int d = walk(child);
+                if (d > best) {
+                    best = d;
+                }
+            }
+            return best + 1;
+        };
+        return walk(tree);
+    }
+}
+
+class SubWalker extends Walker {}
+
+class LocalRecursiveClosureTest extends test.Test {
+    @test
+    func localClosureCallsItselfInFunction(): void {
+        this.assertEquals(120, factorial(5));
+    }
+
+    @test
+    func localClosureCallsItselfInOwnAndInheritedMethod(): void {
+        this.assertEquals(3, Walker().depth([[1, [2]], 3]));
+        this.assertEquals(2, SubWalker().depth([[]]));
+    }
+
+    @test
+    func eachLoopPassGetsItsOwnClosure(): void {
+        list<int> results = [];
+        for (counter in makeCounters()) {
+            results.push((counter as callable)(2) as int);
+        }
+        this.assertEquals([0, 1, 2], results);
+    }
+
+    @test
+    func closureInsideClosureAndArrowFunction(): void {
+        let outer = func(): int {
+            let down = (int n) => n == 0 ? 0 : down(n - 1) + 2;
+            return down(3);
+        };
+        this.assertEquals(6, outer());
+    }
+
+    @test
+    func initializerReadsOuterValueWhileClosureSeesNewOne(): void {
+        string label = "outer";
+        if (true) {
+            let label = [label, func(): int { return label.length(); }];
+            this.assertEquals("outer", label[0]);
+            this.assertEquals(2, (label[1] as callable)());
+        }
+    }
+
+    @test
+    func reboundAfterDelete(): void {
+        let fact = 1;
+        del fact;
+        let fact = func(int n): int { return n <= 1 ? 1 : n * fact(n - 1); };
+        this.assertEquals(24, fact(4));
+    }
+}

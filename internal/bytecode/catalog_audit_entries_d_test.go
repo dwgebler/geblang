@@ -197,6 +197,7 @@ func init() {
 		"fn:sys.osVersion":          {probes: []string{`sys.osVersion()`}},
 		"fn:sys.packageRoot":        {probes: []string{`sys.packageRoot()`}},
 		"fn:sys.pid":                {probes: []string{`sys.pid()`}},
+		"fn:sys.executable":         {probes: []string{`sys.executable()`}},
 		"fn:sys.platform":           {probes: []string{`sys.platform()`}},
 		"fn:sys.raise":              {reviewed: "signals the current process and returns null (internal/evaluator/signals.go sysRaise); not probed because it signals the test process"},
 		"fn:sys.run":                {probes: []string{`sys.run("true")`, `sys.run("echo", ["a"])`, `sys.run("echo", "a", "b")`}},
@@ -448,6 +449,7 @@ func init() {
 		"fn:amqp.declareExchange": {reviewed: "returns null (internal/evaluator/eval_messaging.go amqpDeclareExchange); needs a broker"},
 		"fn:amqp.declareQueue":    {reviewed: "returns {name, messages, consumers} (internal/evaluator/eval_messaging.go amqpDeclareQueue); needs a broker"},
 		"fn:amqp.dial":            {reviewed: "returns native.AMQPConnectionHandle or raises (internal/evaluator/eval_messaging.go amqpDial); needs a broker"},
+		"fn:amqp.nack":            {reviewed: "nacks a delivery with requeue, returns null (internal/evaluator/eval_messaging.go amqpNack); live in tests/stdlib/messaging_nack_live_test.gb"},
 		"fn:amqp.get":             {reviewed: "returns a delivery dict, or null when the queue is empty (internal/evaluator/eval_messaging.go amqpGet); needs a broker"},
 		"fn:amqp.publish":         {reviewed: "returns null (internal/evaluator/eval_messaging.go amqpPublish); needs a broker"},
 		"fn:amqp.queueBind":       {reviewed: "returns null (internal/evaluator/eval_messaging.go amqpQueueBind); needs a broker"},
@@ -458,6 +460,7 @@ func init() {
 		"fn:kafka.write":          {reviewed: "returns null (internal/evaluator/eval_messaging.go kafkaWrite); needs a broker"},
 		"fn:kafka.writer":         {reviewed: "returns native.KafkaWriterHandle or raises (internal/evaluator/eval_messaging.go kafkaWriter); needs a broker"},
 
+		"method:messaging.MessageQueue.nack":                  {reviewed: "interface default raising NotSupportedError (stdlib/messaging/contract.gb MessageQueue); parity in messaging_nack_parity_test.go"},
 		"method:messaging.ManagedMessageQueue.consumeUntil":   {reviewed: "interface method declared void (stdlib/messaging/contract.gb ManagedMessageQueue; stdlib/messaging/sqs.gb consumeUntil); needs a broker"},
 		"method:messaging.ManagedMessageTopic.subscribeUntil": {reviewed: "interface method declared void (stdlib/messaging/contract.gb ManagedMessageTopic; stdlib/messaging/sns.gb subscribeUntil); needs a broker"},
 	})

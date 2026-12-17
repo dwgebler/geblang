@@ -33,6 +33,9 @@ produce `float64`.
 | `random(shape, opts = {})` | Uniform `[0, 1)` float64 samples |
 | `randn(shape, opts = {})` | Standard normal float64 samples |
 
+Constructors, `reshape`, broadcasting and `matmul` raise `ValueError` when
+the result would exceed 134217728 elements (1 GiB).
+
 `random` and `randn` accept `{"seed": n}` for reproducible sequences
 (the same generator family as the `random` module; not cryptographic - use `secrets` for keys and tokens).
 

@@ -9,7 +9,6 @@
 import test;
 
 class ClosureCaptureInLoopsTest extends test.Test {
-
     @test
     func bodyLetIsFreshPerIteration(): void {
         list<callable> hs = [];
@@ -18,19 +17,36 @@ class ClosureCaptureInLoopsTest extends test.Test {
             hs = hs.push(func(): string { return nm; });
         }
         let out = [];
-        for (h in hs) { out = out.push((h as callable)()); }
+        for (h in hs) {
+            out = out.push((h as callable)());
+        }
         this.assertEquals(["a", "b", "c"], out);
     }
 
     @test
-    func loopVariableIsShared(): void {
+    func loopVariableIsFreshPerPass(): void {
         list<callable> hs = [];
         for (item in ["a", "b", "c"]) {
             hs = hs.push(func(): string { return item; });
         }
         let out = [];
-        for (h in hs) { out = out.push((h as callable)()); }
-        this.assertEquals(["c", "c", "c"], out);
+        for (h in hs) {
+            out = out.push((h as callable)());
+        }
+        this.assertEquals(["a", "b", "c"], out);
+    }
+
+    @test
+    func cStyleCounterIsShared(): void {
+        list<callable> hs = [];
+        for (let i = 0; i < 3; i += 1) {
+            hs = hs.push(func(): int { return i; });
+        }
+        let out = [];
+        for (h in hs) {
+            out = out.push((h as callable)());
+        }
+        this.assertEquals([3, 3, 3], out);
     }
 
     @test
@@ -43,7 +59,9 @@ class ClosureCaptureInLoopsTest extends test.Test {
             i = i + 1;
         }
         let out = [];
-        for (h in hs) { out = out.push((h as callable)()); }
+        for (h in hs) {
+            out = out.push((h as callable)());
+        }
         this.assertEquals(["n0", "n1", "n2"], out);
     }
 

@@ -439,15 +439,14 @@ io.println(twice(4) + block(1, 2));
 
 list<callable> counters = [];
 for (i in 1..3) {
-    counters.push(func(): int { return i; });   # the loop variable is one shared binding
+    counters.push(func(): int { return i; });   # each for-in pass has its own i
 }
 io.println(counters.map((f) => f()));
-list<callable> fixed = [];
-for (i in 1..3) {
-    let n = i;
-    fixed.push(func(): int { return n; });
+list<callable> shared = [];
+for (let i = 1; i <= 3; i += 1) {
+    shared.push(func(): int { return i; });     # a C-style counter is one binding
 }
-io.println(fixed.map((f) => f()));
+io.println(shared.map((f) => f()));
 ```
 
 ```text
@@ -460,8 +459,8 @@ ab
 15
 6
 14
-[3, 3, 3]
 [1, 2, 3]
+[4, 4, 4]
 ```
 
 - Defaults, named arguments, variadics, spread and `_` partials work in every

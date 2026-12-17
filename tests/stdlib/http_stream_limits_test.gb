@@ -1,0 +1,130 @@
+/**
+ * @title http.requestStream event size and idle limits
+ * @summary nextEvent() raises IOError once one event's data passes
+ * maxEventBytes (default 8 MiB), and a streamed body that sends nothing
+ * for idleTimeoutMs raises TimeoutError. 0 disables either limit.
+ *
+ * Tagged "integration" (binds local ports).
+ */
+import test;
+import http;
+import sys;
+
+func eventLines(int count, int size): any {
+    return func(dict<string, any> r): any {
+        return http.stream(func(any stream): void {
+            http.streamWrite(stream, ": open\n");
+            for (i in 0..<count) {
+                http.streamWrite(stream, "data: " + "x".repeat(size) + "\n");
+            }
+            http.streamWrite(stream, "\n");
+        });
+    };
+}
+
+func pausedBody(dict<string, any> r): any {
+    return http.stream(func(any stream): void {
+        http.streamWrite(stream, "first\n");
+        http.streamFlush(stream);
+        sys.sleep(800);
+        http.streamWrite(stream, "second\n");
+    });
+}
+
+func url(any server): string {
+    return "http://" + http.serverAddr(server) + "/";
+}
+
+func eventDataLength(dict<string, any> opts): string {
+    let stream = http.requestStream(opts);
+    try {
+        let ev = stream.nextEvent();
+        return ((ev as dict<string, string>)["data"].length()) as string;
+    } catch (IOError e) {
+        return "IOError: " + e.message + " done=" + (stream.done() as string);
+    }
+}
+
+func readBoth(dict<string, any> opts): string {
+    let stream = http.requestStream(opts);
+    let first = stream.read() as string;
+    try {
+        return first + "," + (stream.read() as string);
+    } catch (TimeoutError e) {
+        return "TimeoutError: " + e.message;
+    }
+}
+
+class HttpStreamLimitsTest extends test.Test {
+    @tag("integration")
+    @test
+    func eventUnderTheCapIsDelivered(): void {
+        let small = http.listen("127.0.0.1:0", eventLines(2, 400));
+        let large = http.listen("127.0.0.1:0", eventLines(3, 700000));
+
+        let capped = eventDataLength({"url": url(small), "maxEventBytes": 1000});
+        let defaulted = eventDataLength({"url": url(large)});
+        http.close(small);
+        http.close(large);
+
+        this.assertEquals("801", capped);
+        this.assertEquals("2100002", defaulted);
+    }
+
+    @tag("integration")
+    @test
+    func eventOverTheCapRaisesIOError(): void {
+        let small = http.listen("127.0.0.1:0", eventLines(3, 400));
+        let huge = http.listen("127.0.0.1:0", eventLines(9, 1000000));
+
+        let capped = eventDataLength({"url": url(small), "maxEventBytes": 1000});
+        let defaulted = eventDataLength({"url": url(huge)});
+        let unlimited = eventDataLength({"url": url(huge), "maxEventBytes": 0});
+        http.close(small);
+        http.close(huge);
+
+        this.assertEquals("IOError: server-sent event data exceeds 1000 bytes done=true", capped);
+        this.assertEquals(
+            "IOError: server-sent event data exceeds 8388608 bytes done=true",
+            defaulted
+        );
+        this.assertEquals("9000008", unlimited);
+    }
+
+    @tag("integration")
+    @test
+    func idleBodyRaisesTimeoutError(): void {
+        let server = http.listen("127.0.0.1:0", pausedBody);
+
+        let idle = readBoth({"url": url(server), "idleTimeoutMs": 200});
+        let tighterRead = readBoth({"url": url(server), "idleTimeoutMs": 5000, "readTimeoutMs": 200});
+        let patient = readBoth({"url": url(server), "idleTimeoutMs": 2000});
+        let disabled = readBoth({"url": url(server), "idleTimeoutMs": 0});
+        let defaulted = readBoth({"url": url(server)});
+        http.close(server);
+
+        this.assertTrue(
+            idle.startsWith(
+                "TimeoutError: http idleTimeoutMs (200ms) exceeded waiting for response body data from 127.0.0.1:"
+            )
+        );
+        this.assertTrue(
+            tighterRead.startsWith(
+                "TimeoutError: http readTimeoutMs (200ms) exceeded waiting for response body data"
+            )
+        );
+        this.assertEquals("first,second", patient);
+        this.assertEquals("first,second", disabled);
+        this.assertEquals("first,second", defaulted);
+    }
+
+    @test
+    func rejectsNegativeLimits(): void {
+        this.assertThrows(func(): void {
+            http.requestStream({"url": "http://127.0.0.1:1/", "maxEventBytes": -1});
+        });
+        this.assertThrows(func(): void {
+            http.requestStream({"url": "http://127.0.0.1:1/", "idleTimeoutMs": -1});
+        });
+    }
+}

@@ -14,7 +14,7 @@ func inWindow(int deadline, int before): bool {
 }
 
 int before = time.monotonic();
-let plain = cache.memoryCacheStore(1);
+let plain = cache.memoryCacheStore(1, 0);
 plain.set("k", "v");
 let bounded = cache.memoryCacheStore(1, 2);
 bounded.set("k", "w");

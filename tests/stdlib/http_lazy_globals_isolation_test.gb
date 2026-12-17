@@ -1,0 +1,247 @@
+/**
+ * @title Isolated handlers copy module variables on first use
+ * @summary An isolated http or net handler gets its own copy of each module
+ * variable the first time it reads or writes it. Variables it never uses stay
+ * untouched, two names for one value stay one value inside a request, and no
+ * write reaches another request or the program.
+ *
+ * Tagged "integration" (binds a local port).
+ */
+import test;
+import http;
+import net;
+import io;
+import async;
+import lazy_globals_donor;
+from lazy_globals_donor import table;
+
+let big = [];
+for (i in 0..<50000) {
+    big.push(i);
+}
+let shared = [1, 2];
+let alias = shared;
+let nested = {"inner": shared};
+const LIMIT = 5;
+const NAMES = ["a", "b"];
+int hits = 0;
+
+class LazyCounter {
+    int n = 0;
+    func LazyCounter() {}
+    func bump(): int {
+        this.n = this.n + 1;
+        return this.n;
+    }
+}
+
+let counter = LazyCounter();
+let sameCounter = counter;
+let boundBump = counter.bump;
+
+func makeAcc(): callable {
+    let acc = [0];
+    return func(int d): int {
+        acc[0] = acc[0] + d;
+        return acc[0];
+    };
+}
+
+let acc = makeAcc();
+
+func handler(dict<string, any> req): dict<string, any> {
+    let path = req["path"] as string;
+    let body = "?";
+    if (path == "/untouched") {
+        body = "ok";
+    } else if (path == "/read") {
+        body = "${shared} ${LIMIT} ${NAMES} ${hits}";
+    } else if (path == "/write") {
+        hits = hits + 1;
+        shared.push(hits);
+        body = "${hits} ${shared} ${alias} ${nested}";
+    } else if (path == "/alias") {
+        alias.push(9);
+        (nested["inner"] as list<any>).push(8);
+        body = "${shared}";
+    } else if (path == "/closure") {
+        body = "${acc(2)} ${acc(3)} ${counter.bump()} ${sameCounter.bump()} ${boundBump()} ${counter.n}";
+    } else if (path == "/module") {
+        body = "${lazy_globals_donor.poke()} ${lazy_globals_donor.size()} ${lazy_globals_donor.table.length()} ${table.length()} ${lazy_globals_donor.unusedSize()}";
+    } else if (path == "/big") {
+        big.push(1);
+        body = "${big.length()} ${big[49999]}";
+    } else if (path == "/typed") {
+        any wrong = "text";
+        try {
+            hits = wrong;
+            body = "assigned";
+        } catch (Error e) {
+            body = "rejected";
+        }
+    } else if (path == "/task") {
+        let viaTask = async.run(() => {
+            shared.push(7);
+            return alias.length();
+        }).await();
+        body = "${viaTask} ${shared}";
+    }
+    return {"status": 200, "body": body, "headers": {}};
+}
+
+func netHandler(dict<string, any> sock): void {
+    hits = hits + 1;
+    alias.push(hits);
+    io.write(sock["stream"], "${hits} ${shared} ${counter.bump()}");
+    io.close(sock["stream"]);
+}
+
+class HttpLazyGlobalsIsolationTest extends test.Test {
+    func twice(string path): list<string> {
+        let server = http.listen("127.0.0.1:0", handler);
+        let base = "http://" + http.serverAddr(server);
+        let first = http.get(base + path).text();
+        let second = http.get(base + path).text();
+        http.close(server);
+        return [first, second];
+    }
+
+    func assertBoth(string want, string path): void {
+        let got = this.twice(path);
+        this.assertEquals(want, got[0]);
+        this.assertEquals(want, got[1]);
+    }
+
+    func assertProgramUntouched(): void {
+        this.assertEquals("0 [1, 2] [1, 2] {\"inner\": [1, 2]} 0 50000", "${hits} ${shared} ${alias} ${nested} ${counter.n} ${big.length()}");
+        this.assertEquals(7, lazy_globals_donor.size());
+        this.assertEquals(3, table.length());
+    }
+
+    @tag("integration")
+    @test
+    func untouchedGlobalsLeaveTheHandlerWorking(): void {
+        this.assertBoth("ok", "/untouched");
+        this.assertProgramUntouched();
+    }
+
+    @tag("integration")
+    @test
+    func readsSeeProgramValues(): void {
+        this.assertBoth("[1, 2] 5 [\"a\", \"b\"] 0", "/read");
+        this.assertProgramUntouched();
+    }
+
+    @tag("integration")
+    @test
+    func writesStayInsideOneRequest(): void {
+        this.assertBoth("1 [1, 2, 1] [1, 2, 1] {\"inner\": [1, 2, 1]}", "/write");
+        this.assertProgramUntouched();
+    }
+
+    @tag("integration")
+    @test
+    func aliasesStayOneValueWhicheverIsUsedFirst(): void {
+        this.assertBoth("[1, 2, 9, 8]", "/alias");
+        this.assertProgramUntouched();
+    }
+
+    @tag("integration")
+    @test
+    func closuresInstancesAndBoundMethodsAreCopiedTogether(): void {
+        this.assertBoth("2 5 1 2 3 3", "/closure");
+        this.assertEquals(0, counter.n);
+        this.assertEquals(1, acc(1));
+        acc(-1);
+    }
+
+    @tag("integration")
+    @test
+    func importedModuleVariablesAreCopiedOnUse(): void {
+        this.assertBoth("9 9 4 4 5000", "/module");
+        this.assertProgramUntouched();
+    }
+
+    @tag("integration")
+    @test
+    func largeGlobalIsCopiedWhenWritten(): void {
+        this.assertBoth("50001 49999", "/big");
+        this.assertProgramUntouched();
+    }
+
+    @tag("integration")
+    @test
+    func tasksShareTheRequestCopy(): void {
+        this.assertBoth("3 [1, 2, 7]", "/task");
+        this.assertProgramUntouched();
+    }
+
+    @tag("integration")
+    @test
+    func typedGlobalKeepsItsTypeInsideARequest(): void {
+        this.assertBoth("rejected", "/typed");
+        this.assertProgramUntouched();
+    }
+
+    @tag("integration")
+    @test
+    func concurrentRequestsDoNotSeeEachOther(): void {
+        let server = http.listen("127.0.0.1:0", handler);
+        let base = "http://" + http.serverAddr(server);
+        let jobs = [];
+        for (i in 0..<8) {
+            jobs.push(async.run(() => http.get(base + "/write").text()));
+        }
+        let results = async.all(jobs).await();
+        http.close(server);
+        for (r in results) {
+            this.assertEquals("1 [1, 2, 1] [1, 2, 1] {\"inner\": [1, 2, 1]}", r);
+        }
+        this.assertProgramUntouched();
+    }
+
+    @tag("integration")
+    @test
+    func handlerDeclaredInAnotherModule(): void {
+        let server = http.listen("127.0.0.1:0", lazy_globals_donor.handler);
+        let base = "http://" + http.serverAddr(server);
+        let first = http.get(base + "/a").text();
+        let second = http.get(base + "/b").text();
+        http.close(server);
+        this.assertEquals("1 9", first);
+        this.assertEquals("1 9", second);
+        this.assertEquals(0, lazy_globals_donor.seenCount());
+        this.assertProgramUntouched();
+    }
+
+    @tag("integration")
+    @test
+    func sharedHandlerStillSharesProgramState(): void {
+        let state = {"n": 0};
+        let server = http.listen("127.0.0.1:0", func(dict<string, any> req): dict<string, any> {
+            state["n"] = (state["n"] as int) + 1;
+            return {"status": 200, "body": "${state["n"]}", "headers": {}};
+        }, {"shareHandler": true});
+        let base = "http://" + http.serverAddr(server);
+        let first = http.get(base + "/").text();
+        let second = http.get(base + "/").text();
+        http.close(server);
+        this.assertEquals("1", first);
+        this.assertEquals("2", second);
+        this.assertEquals(2, state["n"]);
+    }
+
+    @tag("integration")
+    @test
+    func netConnectionsCopyOnUse(): void {
+        let server = net.serve("127.0.0.1", 0, netHandler);
+        let parts = (server["localAddr"] as string).split(":");
+        let port = parts[parts.length() - 1] as int;
+        let first = io.readAll(net.dial("127.0.0.1", port)["stream"]);
+        let second = io.readAll(net.dial("127.0.0.1", port)["stream"]);
+        net.closeListener(server["handle"]);
+        this.assertEquals("1 [1, 2, 1] 1", first);
+        this.assertEquals("1 [1, 2, 1] 1", second);
+        this.assertProgramUntouched();
+    }
+}

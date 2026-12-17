@@ -45,16 +45,16 @@ func (vm *VM) setSpread(instruction Instruction) error {
 	}
 	switch s := src.(type) {
 	case runtime.Set:
-		for k, entry := range s.Elements {
-			dst.Elements[k] = entry
+		for k, entry := range s.All() {
+			dst.Put(k, entry)
 		}
 	case *runtime.List:
-		for _, v := range s.Elements {
+		for _, v := range s.Items() {
 			k, err := native.DictKeyChecked(v)
 			if err != nil {
 				return vm.callPropagate(instruction, err)
 			}
-			dst.Elements[k] = runtime.SetEntry{Value: v}
+			dst.Put(k, runtime.SetEntry{Value: v})
 		}
 	default:
 		return vm.runtimeError(instruction, "set literal spread source must be set or list, got %s", src.TypeName())

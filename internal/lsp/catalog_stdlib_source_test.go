@@ -80,6 +80,7 @@ var stdlibExportAllowlist = map[string]string{
 	"llm.shared.MessagesStream.handle":     "internal llm stream assembler",
 	"llm.shared.MessagesStream.result":     "internal llm stream assembler",
 	"llm.contract.LlmError":                "catalogued as llm.LlmError, the facade's re-export",
+	"messaging.contract.NotSupportedError": "catalogued as messaging.NotSupportedError, the facade's re-export",
 	"llm.gcpauth.Token":                    "internal llm Google credential chain",
 	"llm.gcpauth.Token.stale":              "internal llm Google credential chain",
 	"llm.gcpauth.project":                  "internal llm Google credential chain",

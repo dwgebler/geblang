@@ -7,6 +7,8 @@ The call itself does not block; the program only waits when it reaches `await`
 or `task.await()`.
 
 ```gb
+import io;
+
 async func double(int x): int {
     return x * 2;
 }
@@ -34,6 +36,8 @@ callbacks such as `watch.start` handlers run the same way, so the
 Tasks can also be inspected:
 
 ```gb
+import io;
+
 io.println(task.done());
 io.println(task.await());
 ```
@@ -46,9 +50,15 @@ method value, or on a class from another module. A static method is written
 `static async func`:
 
 ```gb
+import async;
+
 class Rates {
-    async func refresh(): int { ... }
-    static async func fetch(string code): decimal { ... }
+    async func refresh(): int {
+        return 1;
+    }
+    static async func fetch(string code): decimal {
+        return code == "GBP" ? 1.0 : 1.17;
+    }
 }
 
 let pending = [Rates.fetch(code) for code in ["GBP", "EUR"]];
@@ -104,6 +114,9 @@ io.println(pages[1]);  # "B"
 value. The rest are cancelled.
 
 ```gb
+import async;
+import io;
+
 let fast = async.run(func(): string {
     await async.sleep(20);
     return "fast";
@@ -126,6 +139,8 @@ complete within the given milliseconds, the wrapping task fails with a
 `TimeoutError` (an `IOError` subclass) and the inner task is cancelled.
 
 ```gb
+import async;
+
 let slow = async.run(func(): string {
     await async.sleep(500);
     return "never";
@@ -155,6 +170,9 @@ Channel `send` and `recv`, a `for` loop over a channel, and `select` are
 cancellation points as well; see [Channels](#channels).
 
 ```gb
+import async;
+import io;
+
 let job = async.run(func(): int {
     try {
         await async.sleep(1000);
@@ -307,36 +325,41 @@ let data = task.parallel({
 
 ### Capturing the loop variable
 
-A closure that captures a `for` loop variable directly shares one binding, so
-spawning tasks in a loop and reading the loop variable inside them is a race:
-the tasks may see the wrong value - the last one, or a racy mix - rather than
-each its own:
+Each pass of a `for-in` loop has its own loop variable, so tasks spawned in the
+loop each see their own value:
 
 ```gb
+import async;
+
 for (i in 1..3) {
-    async.run(func(): int { return i; });   # tasks may see the wrong value
+    async.run(func(): int { return i; });   # each task sees its own i
 }
 ```
 
-Bind a fresh variable per iteration instead:
+A C-style `for` loop has one counter for the whole loop, so tasks that read it
+may see a later value. Copy it into a local in the body instead:
 
 ```gb
-for (i in 1..3) {
+import async;
+
+for (let i = 1; i <= 3; i += 1) {
     let n = i;
     async.run(func(): int { return n; });   # each task sees its own value
 }
 ```
 
-A comprehension binds its variable afresh for each item, so tasks started
-from one each see their own value without the copy:
+A comprehension also binds its variable afresh for each item:
 
 ```gb
+import async;
+import io;
+
 let tasks = [async.run(() => n * n) for n in [2, 3, 4]];
 io.println(await async.all(tasks));   # [4, 9, 16]
 ```
 
 The `async.tasks` helpers handle this for you too; the note matters only when
-you spawn tasks in a `for` loop by hand.
+you spawn tasks in a C-style `for` loop by hand.
 
 ## Doing Work While A Task Runs
 
@@ -354,6 +377,9 @@ This version starts the work, continues with local work, then waits only when
 the result is actually needed:
 
 ```gb
+import async;
+import io;
+
 async func fetchReport(): string {
     await async.sleep(100);
     return "report ready";
@@ -474,6 +500,8 @@ io.println(await server);
 Errors thrown inside an async task are re-raised when the task is awaited:
 
 ```gb
+import io;
+
 async func loadRequired(string path): string {
     if (!io.exists(path)) {
         throw IOError("missing file: " + path);
@@ -511,6 +539,8 @@ there ends the program as usual.
 Generator functions use `yield` and return lazy `generator` values:
 
 ```gb
+import io;
+
 func numbers(): generator<int> {
     yield 1;
     yield 2;
@@ -535,6 +565,8 @@ An `int` literal widens to `float` or `decimal`, and `generator<any>` or a bare
 `generator` leaves yields unchecked:
 
 ```gb
+import io;
+
 func words(list raw): generator<string> {
     for (x in raw) {
         yield x;
@@ -663,6 +695,8 @@ requested, like an ordinary function call, and an assignment it makes is
 visible to the consumer as soon as the value it yields next arrives:
 
 ```gb
+import io;
+
 int limit = 1;
 
 func window(): generator<int> {
@@ -678,6 +712,8 @@ io.println(w.next());   # 6
 ```
 
 ```gb
+import io;
+
 func lines(list<string> paths): generator<string> {
     for (path in paths) {
         for (line in io.readText(path).split("\n")) {
@@ -705,6 +741,8 @@ neither finished nor closed never runs its cleanup; once nothing refers to it,
 its memory is reclaimed without running any more of its body:
 
 ```gb
+import io;
+
 func numbered(): generator<int> {
     defer io.println("cleanup");
     yield 1;
@@ -726,6 +764,8 @@ or where the `for-in` loop is left; it replaces a pending error, `return` or
 program exits with that code. A `FatalError` leaving the loop closes nothing.
 
 ```gb
+import io;
+
 func guarded(): generator<int> {
     try {
         yield 1;
@@ -1047,13 +1087,20 @@ io.println(hits.load());
 ### Sharing mutable state safely
 
 Because tasks run in parallel, two tasks (or a task and the main
-flow) that touch the **same mutable value** at the same time are a data
-race - exactly as in any threaded language. A class instance, list, dict,
-or set has no built-in locking, so concurrent writes (or a write racing a
-read) have undefined behaviour and can abort the program.
+flow) that touch the **same mutable value** at the same time race, as in any
+threaded language. While tasks run, each single operation on a list, dict or
+set (a read, write, removal or iteration) and each instance field read or write
+is safe, but a sequence of them is not atomic: concurrent `c.n = c.n + 1`
+updates can be lost, and an index read after a `length()` check can find the
+list shorter. For lists this covers indexing, `for` loops, the list methods,
+`in`, slicing, spreading, comparison, string conversion and the `json`, `yaml`,
+`toml`, `csv`, `xml` and `msgpack` encoders; hold a lock around any other
+library call that reads a list another task may be changing.
 
 ```gb
 # WRONG: many tasks mutating one shared object with no synchronisation.
+import async;
+
 class Counter {
     int n = 0;
 
@@ -1128,6 +1175,184 @@ The same rule covers whole-object operations: serialising
 object's fields while another task mutates it is a read-while-write race.
 Take the lock (or hand the object to a single owning task) around those
 reads too, not just around individual field writes.
+
+### Patterns for shared lists and objects
+
+Three shapes cover most shared state. In each, every task that touches the
+shared value goes through the same lock or the same owning task.
+
+**Keep the list behind a lock, and hand out copies.** Wrap the list in a class
+whose methods take a `sync.Mutex`, and give callers a copy taken under the
+lock. Pass that copy, never the shared list, to a library call such as a
+database insert, a file write or an HTTP request; it then cannot change while
+the call reads it:
+
+<!-- doctest:run -->
+```gb
+import async;
+import async.sync as sync;
+import io;
+
+class EventLog {
+    list<string> events = [];
+    sync.Mutex guard;
+
+    func EventLog() {
+        this.guard = sync.Mutex();
+    }
+
+    func add(string event): void {
+        this.guard.lock();
+        try {
+            this.events.push(event);
+        } finally {
+            this.guard.unlock();
+        }
+    }
+
+    # Copy the pending events and empty the log in one locked step.
+    func drain(): list<string> {
+        this.guard.lock();
+        try {
+            let batch = this.events.copy();
+            this.events.clear();
+            return batch;
+        } finally {
+            this.guard.unlock();
+        }
+    }
+}
+
+let auditLog = EventLog();
+list<Task<int>> writers = [];
+for (int i = 0; i < 4; i++) {
+    let id = i;   # a fresh binding for each task
+    writers.push(async.run(func(): int {
+        for (int j = 0; j < 25; j++) {
+            auditLog.add("writer ${id} event ${j}");
+        }
+        return 25;
+    }));
+}
+for (task in writers) {
+    async.await(task);
+}
+
+let batch = auditLog.drain();
+io.println(batch.length());
+io.println(auditLog.drain().length());
+```
+
+```text
+100
+0
+```
+
+**Make a check-then-change one step.** A `contains` followed by a `push` is two
+operations, so two tasks can both pass the check. Hold the lock across both:
+
+<!-- doctest:run -->
+```gb
+import async;
+import async.sync as sync;
+import io;
+
+class TagSet {
+    list<string> tags = [];
+    sync.Mutex guard;
+
+    func TagSet() {
+        this.guard = sync.Mutex();
+    }
+
+    # The check and the push must happen as one step, or two tasks can both add.
+    func addOnce(string tag): bool {
+        this.guard.lock();
+        try {
+            if (this.tags.contains(tag)) {
+                return false;
+            }
+            this.tags.push(tag);
+            return true;
+        } finally {
+            this.guard.unlock();
+        }
+    }
+}
+
+let seen = TagSet();
+list<Task<int>> tasks = [];
+for (int i = 0; i < 8; i++) {
+    tasks.push(async.run(func(): int {
+        int added = 0;
+        for (tag in ["red", "green", "blue"]) {
+            if (seen.addOnce(tag)) {
+                added = added + 1;
+            }
+        }
+        return added;
+    }));
+}
+int total = 0;
+for (task in tasks) {
+    total = total + async.await(task);
+}
+io.println(total);
+io.println(seen.tags.sorted());
+```
+
+```text
+3
+["blue", "green", "red"]
+```
+
+**Give the list one owner.** Instead of sharing the list, let one task own it
+and have the others send it values through a channel. Only the owner reads or
+changes the list, so it needs no lock; the result comes back when the owner's
+task finishes:
+
+<!-- doctest:run -->
+```gb
+import async;
+import async.channel as ch;
+import io;
+
+let inbox = ch.Channel<string>(16);
+
+# Only this task touches `received`, so it needs no lock.
+let owner = async.run(func(): list<string> {
+    list<string> received = [];
+    for (message in inbox) {
+        received.push(message);
+    }
+    return received;
+});
+
+list<Task<int>> senders = [];
+for (int i = 0; i < 3; i++) {
+    let id = i;
+    senders.push(async.run(func(): int {
+        for (int j = 0; j < 10; j++) {
+            inbox.send("sender ${id} message ${j}");
+        }
+        return 10;
+    }));
+}
+for (task in senders) {
+    async.await(task);
+}
+inbox.close();
+
+let all = async.await(owner);
+io.println(all.length());
+```
+
+```text
+30
+```
+
+For counters and flags, use `atomic.AtomicInt` / `atomic.AtomicBool`; for
+shared key-value state, use a `store.Store`. Both are shown above.
 
 ### Waiting without cancellation
 

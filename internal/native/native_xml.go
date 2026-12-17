@@ -14,22 +14,22 @@ func registerXML(r *Registry) {
 		return runtime.Bool{Value: ValidateXML(text)}, nil
 	})
 	r.Register("xml", "parse", func(args []runtime.Value) (runtime.Value, error) {
-		text, err := singleString(args, "xml.parse")
+		text, maxNodes, err := xmlTextArgs(args, "xml.parse")
 		if err != nil {
 			return nil, err
 		}
-		value, parseErr := ParseXML(text)
+		value, parseErr := ParseXMLLimit(text, maxNodes)
 		if parseErr != nil {
 			return nil, ParseFailure(parseErr)
 		}
 		return value, nil
 	})
 	r.Register("xml", "tryParse", func(args []runtime.Value) (runtime.Value, error) {
-		text, err := singleString(args, "xml.tryParse")
+		text, maxNodes, err := xmlTextArgs(args, "xml.tryParse")
 		if err != nil {
 			return nil, err
 		}
-		value, parseErr := ParseXML(text)
+		value, parseErr := ParseXMLLimit(text, maxNodes)
 		if parseErr != nil {
 			return ParseResult(false, runtime.Null{}, parseErr), nil
 		}
@@ -98,4 +98,24 @@ func xmlStringifyCtx(ctx ConversionContext, args []runtime.Value) (runtime.Value
 		return nil, err
 	}
 	return runtime.String{Value: text}, nil
+}
+
+func xmlTextArgs(args []runtime.Value, label string) (string, int64, error) {
+	if len(args) != 2 {
+		text, err := singleString(args, label)
+		return text, DefaultXMLMaxNodes, err
+	}
+	text, ok := args[0].(runtime.String)
+	if !ok {
+		return "", 0, fmt.Errorf("%s expects a string argument", label)
+	}
+	dict, ok := args[1].(runtime.Dict)
+	if !ok {
+		return "", 0, fmt.Errorf("%s options must be a dict", label)
+	}
+	if err := rejectUnknownOptions(dict, label, "maxNodes"); err != nil {
+		return "", 0, err
+	}
+	maxNodes, err := positiveIntOption(dict, label, "maxNodes", DefaultXMLMaxNodes)
+	return text.Value, maxNodes, err
 }

@@ -332,7 +332,7 @@ func (h *typedHydrator) set(element string, val runtime.Value) (runtime.Value, e
 		items = v.Elements
 	case runtime.Set:
 		for _, key := range sortedSetKeys(v) {
-			items = append(items, v.Elements[key].Value)
+			items = append(items, v.Entry(key).Value)
 		}
 	default:
 		return val, nil

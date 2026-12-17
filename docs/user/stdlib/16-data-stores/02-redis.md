@@ -29,6 +29,10 @@ next command. Later calls on that client raise a `RuntimeError` saying the
 connection is closed; connect again to recover. `close()` may be called more
 than once.
 
+A reply nested more than 128 arrays deep, or containing a line longer than
+64 KiB (65536 bytes), raises `IOError` and closes the connection in the same
+way.
+
 ```gb
 let client = redis.connect("127.0.0.1:6379", {"timeoutMs": 2000});
 ```

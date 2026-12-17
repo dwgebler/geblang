@@ -1,0 +1,63 @@
+/**
+ * @title Streams leave maxConcurrent and count against maxStreams
+ * @summary An open stream response gives its maxConcurrent slot back, so
+ * ordinary requests still run; maxStreams caps open streams with 503.
+ *
+ * Tagged "integration" (binds local ports).
+ */
+import test;
+import http;
+import async.channel as ch;
+
+class HttpStreamSlotsTest extends test.Test {
+    func server(ch.Channel<bool> release, dict<string, any> opts): any {
+        return http.listen("127.0.0.1:0", func(dict<string, any> r): dict<string, any> {
+            if (r["path"] == "/plain") {
+                return {"status": 200, "body": "plain"};
+            }
+            return http.stream(func(http.StreamHandle handle): void {
+                http.streamWrite(handle, "open\n");
+                http.streamFlush(handle);
+                release.recv();
+                http.streamClose(handle);
+            });
+        }, opts);
+    }
+
+    @tag("integration")
+    @test
+    func openStreamDoesNotHoldTheConcurrencySlot(): void {
+        let release = ch.Channel<bool>(1);
+        let s = this.server(release, {"shareHandler": true, "maxConcurrent": 1});
+        let base = "http://${http.serverAddr(s)}";
+        let stream = http.requestStream({"url": base + "/stream"});
+        string first = stream.read() as string;
+
+        let plain = http.get(base + "/plain");
+
+        release.send(true);
+        stream.close();
+        http.close(s);
+        this.assertEquals("open", first);
+        this.assertEquals(200, plain["status"]);
+        this.assertEquals("plain", plain["body"]);
+    }
+
+    @tag("integration")
+    @test
+    func maxStreamsRejectsExtraStreamsWith503(): void {
+        let release = ch.Channel<bool>(2);
+        let s = this.server(release, {"shareHandler": true, "maxStreams": 1});
+        let base = "http://${http.serverAddr(s)}";
+        let stream = http.requestStream({"url": base + "/stream"});
+        string first = stream.read() as string;
+
+        let extra = http.get(base + "/stream");
+
+        release.send(true);
+        stream.close();
+        http.close(s);
+        this.assertEquals("open", first);
+        this.assertEquals(503, extra["status"]);
+    }
+}

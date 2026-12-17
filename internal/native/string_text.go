@@ -44,7 +44,11 @@ func stringTextMethod(s, name string, args []runtime.Value) (runtime.Value, bool
 			}
 			pad = padStr.Value
 		}
-		return runtime.String{Value: StringCenter(s, width, pad)}, true, nil
+		centered, err := StringCenter(s, width, pad)
+		if err != nil {
+			return nil, true, err
+		}
+		return runtime.String{Value: centered}, true, nil
 	case "wrap":
 		if len(args) != 1 {
 			return nil, true, fmt.Errorf("string.wrap expects one argument (width)")
@@ -139,13 +143,17 @@ func StringSlugify(s string) string {
 	return b.String()
 }
 
-func StringCenter(s string, width int, pad string) string {
-	total := width - utf8.RuneCountInString(s)
-	if total <= 0 {
-		return s
+func StringCenter(s string, width int, pad string) (string, error) {
+	count := utf8.RuneCountInString(s)
+	if width <= count {
+		return s, nil
 	}
+	total := width - count
 	left := total / 2
-	return padFill(pad, left) + s + padFill(pad, total-left)
+	if err := checkPadSize("string.center", pad, total, len(s)); err != nil {
+		return "", err
+	}
+	return padRunes(pad, left) + s + padRunes(pad, total-left), nil
 }
 
 // StringWrap greedily wraps each input line to width characters; an over-long word keeps its own line.

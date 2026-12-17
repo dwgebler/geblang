@@ -90,13 +90,13 @@ func CollectionInstanceof(value Value, target *ast.TypeRef, fits SignatureCheck)
 	}
 	switch v := value.(type) {
 	case *List:
-		for _, item := range v.Elements {
+		for _, item := range v.Items() {
 			if !elementInstanceof(item, want.Arguments[0], fits) {
 				return false
 			}
 		}
 	case Set:
-		for _, item := range v.Elements {
+		for _, item := range v.All() {
 			if !elementInstanceof(item.Value, want.Arguments[0], fits) {
 				return false
 			}

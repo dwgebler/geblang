@@ -1,6 +1,9 @@
 package bytecode
 
-import "geblang/internal/runtime"
+import (
+	"geblang/internal/native"
+	"geblang/internal/runtime"
+)
 
 type moduleVariableReader interface {
 	ModuleVariable(module string, slot int64, caller *VM) (runtime.Value, bool)
@@ -32,6 +35,28 @@ func (vm *VM) moduleExport(module *runtime.Module, name string) (runtime.Value, 
 	}
 	value, ok := module.Exports[name]
 	return value, ok
+}
+
+// nativeFallbackMember resolves a member that a source module leaves to its same-named native module.
+func (vm *VM) nativeFallbackMember(module *runtime.Module, name string) (runtime.Value, bool) {
+	if module.Canonical == "" || !native.IsNativeModule(module.Canonical) {
+		return nil, false
+	}
+	if members, ok := vm.statefulNative.(nativeMemberValuer); ok {
+		return members.NativeMemberValue(module.Canonical, name)
+	}
+	return vm.builtinValue(module.Canonical, name)
+}
+
+// nativeFallbackDirNames lists the native members a source module's dir() also reports.
+func (vm *VM) nativeFallbackDirNames(module *runtime.Module) []string {
+	if module.Canonical == "" || !native.IsNativeModule(module.Canonical) {
+		return nil
+	}
+	if namer, ok := vm.statefulNative.(nativeDirNamer); ok {
+		return namer.NativeModuleDirNames(module.Canonical)
+	}
+	return nil
 }
 
 const exportReadCacheSize = 64
@@ -99,8 +124,16 @@ func (vm *VM) slotHoldsImportedVar(slot int64) bool {
 	if value.Kind != runtime.VMKindBoxed {
 		return false
 	}
-	_, ok := value.Boxed.(*runtime.ImportedVar)
+	_, ok := settledGlobal(value).Boxed.(*runtime.ImportedVar)
 	return ok
+}
+
+// settledGlobal returns a stored global with a deferred request copy made.
+func settledGlobal(value runtime.VMValue) runtime.VMValue {
+	if lazy, ok := value.Boxed.(*runtime.LazyCopy); ok && value.Kind == runtime.VMKindBoxed {
+		return runtime.VMValueFromValue(lazy.Settle())
+	}
+	return value
 }
 
 // GlobalValue reads one global under the globals lock, for a module read from another VM.
@@ -118,6 +151,7 @@ func GlobalSlotValue(value runtime.VMValue) (runtime.Value, bool) {
 	if value.Kind == runtime.VMKindUnset {
 		return nil, false
 	}
+	value = settledGlobal(value)
 	if value.Kind == runtime.VMKindBoxed {
 		if acc, ok := value.Boxed.(*runtime.StringAccumulator); ok {
 			return acc.Materialize(), true

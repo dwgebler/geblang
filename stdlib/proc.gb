@@ -17,9 +17,9 @@ export class Process {
     int pid;
     streams.IOStream stdin;
     streams.IOStream stdout;
-    any stderr;
+    ?streams.IOStream stderr;
 
-    func Process(procnative.ProcessHandle handle, int pid, streams.IOStream stdin, streams.IOStream stdout, any stderr) {
+    func Process(procnative.ProcessHandle handle, int pid, streams.IOStream stdin, streams.IOStream stdout, ?streams.IOStream stderr) {
         this.handle = handle;
         this.pid = pid;
         this.stdin = stdin;
@@ -63,6 +63,6 @@ export func spawn(string command, list<string> args = [], dict<string, any> opts
         raw["pid"] as int,
         streams.IOStream(raw["stdin"]),
         streams.IOStream(raw["stdout"]),
-        raw["stderr"]
+        raw["stderr"] == null ? null : streams.IOStream(raw["stderr"])
     );
 }

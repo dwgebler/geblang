@@ -34,22 +34,25 @@ returns ordinary `Image` values.
 
 ## Factories
 
-### `image.load(string path): Image`
+### `image.load(string path, dict<string, any> opts = {}): Image`
 
 Loads and decodes a file from disk. The format is detected
 automatically. Throws `RuntimeError` if the file cannot be read
-or the format is not recognised.
+or the format is not recognised, and `ValueError` if the image has
+more than `opts.maxPixels` pixels (default 50000000).
 
-### `image.loadBytes(bytes data): Image`
+### `image.loadBytes(bytes data, dict<string, any> opts = {}): Image`
 
 Decodes an image from raw bytes already in memory. Useful when
 the image has been fetched over HTTP or read from an archive.
-Throws `RuntimeError` on an unrecognised format.
+Throws `RuntimeError` on an unrecognised format and `ValueError`
+above `opts.maxPixels` (default 50000000).
 
 ### `image.blank(int w, int h, ?string fill = null): Image`
 
 Creates a new image of the given dimensions. It is fully transparent
-unless `fill` names a color (see [Colors](#colors)).
+unless `fill` names a color (see [Colors](#colors)). More than 50000000
+pixels raises `ValueError`, as does `resize` to such a size.
 
 ```gb
 let clear = image.blank(64, 64);

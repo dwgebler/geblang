@@ -113,8 +113,9 @@ func asyncAll(call *ast.CallExpression, args []runtime.Value) (runtime.Value, er
 	if !ok {
 		return nil, fmt.Errorf("%s expects a list of tasks", call.Callee.String())
 	}
-	tasks := make([]*runtime.Task, 0, len(list.Elements))
-	for i, el := range list.Elements {
+	items := list.Items()
+	tasks := make([]*runtime.Task, 0, len(items))
+	for i, el := range items {
 		task, ok := el.(*runtime.Task)
 		if !ok {
 			return nil, fmt.Errorf("%s: element %d is not a Task", call.Callee.String(), i)
@@ -141,11 +142,12 @@ func asyncRace(call *ast.CallExpression, args []runtime.Value) (runtime.Value, e
 	if !ok {
 		return nil, fmt.Errorf("%s expects a list of tasks", call.Callee.String())
 	}
-	if len(list.Elements) == 0 {
+	if list.Len() == 0 {
 		return nil, fmt.Errorf("%s requires at least one task", call.Callee.String())
 	}
-	tasks := make([]*runtime.Task, 0, len(list.Elements))
-	for i, el := range list.Elements {
+	items := list.Items()
+	tasks := make([]*runtime.Task, 0, len(items))
+	for i, el := range items {
 		task, ok := el.(*runtime.Task)
 		if !ok {
 			return nil, fmt.Errorf("%s: element %d is not a Task", call.Callee.String(), i)

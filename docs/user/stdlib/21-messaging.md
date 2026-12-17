@@ -51,8 +51,10 @@ carries:
 | Key | Type | Notes |
 |-----|------|-------|
 | `body` | string | Raw payload. JSON dicts come back as encoded JSON; parse client-side. |
-| `id` | string | Broker-side identifier (informational; not needed for ack). |
+| `id` | string | Broker-side identifier (informational; not needed for ack). RabbitMQ and STOMP: an id that `publish` sets and that stays the same on redelivery; the broker's own id when the producer set none. |
 | `handle` | string | The receipt handle - pass to `ack()` to delete. |
+| `redelivered` | ?bool | Whether the broker delivered this message before; `null` when the broker does not say. |
+| `deliveryCount` | ?int | Deliveries so far, this one included; `null` when the broker does not report it. |
 
 ```gb
 let msg = q.receive(20000);   /* up to 20s long-poll */
@@ -84,9 +86,10 @@ parallel processing, run several consumers on separate handles instead.
 
 ### Failures and redelivery
 
-- **Handler throws:** the message is not acknowledged and the error propagates
-  out of `consume`, which stops. Catch errors inside the handler to keep
-  consuming, or wrap the `consume` call to restart it.
+- **Handler throws:** the message is nacked with requeue (where the broker
+  supports it) and the error propagates out of `consume`, which stops. Catch
+  errors inside the handler to keep consuming, or wrap the `consume` call to
+  restart it.
 - **Stopping:** `consume` runs until the handle is closed (RabbitMQ, STOMP,
   Kafka) or the handler throws (SQS loops until then). Use
   [`consumeUntil(handler, shouldStop)`](#managed-consumption) for a loop you
@@ -96,9 +99,41 @@ parallel processing, run several consumers on separate handles instead.
   and STOMP redeliver once the connection closes; SQS makes it visible again
   when its visibility timeout expires; Kafka resumes from the last committed
   offset when a consumer in the same group restarts.
-- **No reject:** there is no `nack` or `reject` call. To give up on a message,
-  acknowledge it and record or republish it yourself, for example to a
-  dead-letter queue.
+- **Rejecting:** `nack(message, requeue = true)` gives a received message
+  back to the broker (see [Rejecting messages](#rejecting-messages)).
+- **Settling in the handler:** a `consume` or `consumeUntil` handler may call
+  `ack` or `nack` on its own message. The loop then neither acknowledges it
+  nor, if the handler throws, requeues it. A queue class of your own gets the
+  same behaviour by implementing `messaging.managed.SettlementTracking`
+  (`settledHandle()` and `clearSettled()`).
+
+### Rejecting messages
+
+`q.nack(message)` returns a message for redelivery; `q.nack(message, false)`
+rejects it for good. What each broker does:
+
+| Driver | `requeue = true` | `requeue = false` | `deliveryCount` |
+|--------|------------------|-------------------|-----------------|
+| `rabbitmq` | Redelivered | Dead-lettered if the queue has a dead-letter exchange, else dropped | Quorum queues; classic queues give `1` on first delivery and `null` after |
+| `sqs` | Visible again at once | Deleted | Always |
+| `stomp` / `activemq` | `NACK`; the broker's redelivery policy applies | `NACK` with `requeue:false`; the broker's policy applies | `null` |
+| `kafka` | Raises `messaging.NotSupportedError` | Commits past the message | `null` |
+
+A queue class of your own that implements `messaging.MessageQueue` without a
+`nack` method raises `messaging.NotSupportedError` from `nack`.
+
+```gb
+let msg = q.receive(20000);
+if (msg != null) {
+    try {
+        process(msg["body"]);
+        q.ack(msg);
+    } catch (Error e) {
+        let tries = msg["deliveryCount"] ?? 1;
+        q.nack(msg, (tries as int) < 5);
+    }
+}
+```
 
 ## Topics (pub/sub)
 
@@ -197,9 +232,11 @@ pattern from SQS instead if you want broker-side waiting.
 
 The lower-level `amqp` module (`amqp.dial`, `amqp.channel`,
 `amqp.declareQueue`, `amqp.declareExchange`, `amqp.queueBind`,
-`amqp.publish`, `amqp.get`, `amqp.ack`, `amqp.close`) is available for
+`amqp.publish`, `amqp.get`, `amqp.ack`, `amqp.nack`, `amqp.close`) is available for
 cases the `MessageQueue` facade doesn't cover (custom exchange topologies,
-QoS prefetch, multiple consumers per channel).
+QoS prefetch, multiple consumers per channel). `amqp.publish` takes a
+`messageId` option, and `amqp.get` returns it as `messageId` (empty when the
+producer set none).
 
 `amqp.declareExchange(channel, name, kind, opts?)` declares an exchange of
 kind `direct`, `fanout`, `topic` or `headers` (`opts.durable` defaults to
@@ -242,6 +279,8 @@ Optional:
 | `virtualHost` | `"/"` | STOMP `host` header. |
 | `ackMode` | `"client-individual"` | STOMP subscription ack mode. |
 | `tls` | none | `true`, or a TLS dict (`verify`, `caCerts`, `caCertsOnly`, `clientCert`, `clientKey`, `serverName`) as for `sockets.dial`. Connects to the broker's STOMP-over-TLS port (`stomp+ssl`). |
+| `timeoutMs` | `30000` | Bounds connecting and the `CONNECTED` reply, and reading the rest of a frame once it starts. Raises `TimeoutError`. `0` for no limit. |
+| `maxFrameBytes` | `16777216` (16 MiB) | A received frame larger than this, counting the command, headers and body, raises `IOError`. `0` for no limit. |
 
 ```gb
 let q = messaging.connect({
@@ -255,11 +294,16 @@ let q = messaging.connect({
 
 The driver opens one TCP connection, sends `CONNECT`, expects
 `CONNECTED`, then sends one `SUBSCRIBE` against the destination.
-Subsequent `receive()` calls block reading the next `MESSAGE` frame
-on that subscription.
+Subsequent `receive(timeoutMs)` calls wait up to `timeoutMs` for the next
+`MESSAGE` frame on that subscription and return `null` when none starts in
+time; `receive(0)` waits without limit. A frame with more than 100 headers
+raises `IOError`.
 
 `publish()` uses the standard STOMP `SEND` frame with explicit
-`content-length` for binary-safe payloads. `ack()` sends an `ACK`
+`content-length` for binary-safe payloads, and gives each message a random
+id. `publishWithId(payload, messageId)` sends the id you choose instead; it
+raises `ValueError` for an empty id or one containing a newline, colon or
+backslash. `ack()` sends an `ACK`
 frame referencing the subscription's ack id (preferred over
 `message-id` per STOMP 1.2). `close()` sends `DISCONNECT` and closes
 the socket.

@@ -25,7 +25,7 @@ func decoratorValueHasThunk(value runtime.Value) bool {
 		})
 		return found
 	case runtime.Set:
-		for _, entry := range v.Elements {
+		for _, entry := range v.All() {
 			if decoratorValueHasThunk(entry.Value) {
 				return true
 			}

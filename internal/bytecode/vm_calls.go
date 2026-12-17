@@ -286,9 +286,12 @@ func (vm *VM) startAsyncFunction(index int64, args []runtime.Value) *runtime.Tas
 // goroutine AFTER this returns so the snapshot copies are happen-before
 // the worker's reads.
 func (parent *VM) spawnAsyncWorker() *VM {
-	worker := NewVMWithModuleLoader(parent.chunk, parent.stdout, parent.moduleLoader)
+	worker := NewWorkerVMWithModuleLoader(parent.chunk, parent.stdout, parent.moduleLoader)
 	worker.wrapperBase = parent.wrapperBase
+	worker.detachedID = runtime.NextTraceBody()
 	worker.maxCallDepth.Store(parent.maxCallDepth.Load())
+	// Workers continue the spawning call's depth so await and yield recursion stays bounded.
+	worker.depthBase.Store(int64(parent.callDepth()))
 	worker.restoreGlobalsVM(parent.globals)
 	worker.SetModuleName(parent.moduleName)
 	worker.SetModulePaths(parent.modulePaths)
@@ -1056,16 +1059,20 @@ func (vm *VM) inferGenericBindingsFromSpec(spec vmTypeSpec, v runtime.Value, typ
 	switch spec.baseLower {
 	case "list":
 		list, ok := v.(*runtime.List)
-		if !ok || len(list.Elements) == 0 {
+		if !ok {
 			return
 		}
-		vm.bindOrRecurse(spec.args[0], list.Elements[0], typeParamSet, typeBindings)
+		first, ok := list.At(0)
+		if !ok {
+			return
+		}
+		vm.bindOrRecurse(spec.args[0], first, typeParamSet, typeBindings)
 	case "set":
 		set, ok := v.(runtime.Set)
-		if !ok || len(set.Elements) == 0 {
+		if !ok || set.Len() == 0 {
 			return
 		}
-		for _, entry := range set.Elements {
+		for _, entry := range set.All() {
 			vm.bindOrRecurse(spec.args[0], entry.Value, typeParamSet, typeBindings)
 			break
 		}
@@ -1697,7 +1704,7 @@ func (vm *VM) collectSpreadCallArgs(instruction Instruction, meta []int64, allow
 		case m == spreadArgMeta:
 			switch sv := vals[i].(type) {
 			case *runtime.List:
-				for _, el := range sv.Elements {
+				for _, el := range sv.Items() {
 					args = append(args, el)
 					names = append(names, "")
 					fromSpread = append(fromSpread, false)
@@ -1788,7 +1795,7 @@ func expandDeferredSpreadArgs(action deferredAction, allowDict bool) (deferredSp
 		if action.spreadMask[i] {
 			switch spread := v.(type) {
 			case *runtime.List:
-				for _, el := range spread.Elements {
+				for _, el := range spread.Items() {
 					out.args = append(out.args, el)
 					out.names = append(out.names, "")
 					out.fromSpread = append(out.fromSpread, false)
@@ -2089,8 +2096,9 @@ func (vm *VM) asyncAllNative(args []runtime.Value) (runtime.Value, error) {
 	if !ok {
 		return nil, fmt.Errorf("async.all expects a list of tasks")
 	}
-	tasks := make([]*runtime.Task, 0, len(list.Elements))
-	for i, el := range list.Elements {
+	items := list.Items()
+	tasks := make([]*runtime.Task, 0, len(items))
+	for i, el := range items {
 		task, ok := el.(*runtime.Task)
 		if !ok {
 			return nil, fmt.Errorf("async.all: element %d is not a Task", i)
@@ -2117,11 +2125,12 @@ func (vm *VM) asyncRaceNative(args []runtime.Value) (runtime.Value, error) {
 	if !ok {
 		return nil, fmt.Errorf("async.race expects a list of tasks")
 	}
-	if len(list.Elements) == 0 {
+	if list.Len() == 0 {
 		return nil, fmt.Errorf("async.race requires at least one task")
 	}
-	tasks := make([]*runtime.Task, 0, len(list.Elements))
-	for i, el := range list.Elements {
+	items := list.Items()
+	tasks := make([]*runtime.Task, 0, len(items))
+	for i, el := range items {
 		task, ok := el.(*runtime.Task)
 		if !ok {
 			return nil, fmt.Errorf("async.race: element %d is not a Task", i)
@@ -2445,15 +2454,15 @@ func (vm *VM) wrapStatefulNativeValue(value runtime.Value, isolated bool, seen *
 			return value
 		}
 		// Share the list (reference semantics like the evaluator); bridge nested closures in place.
-		for i := range callable.Elements {
-			switch callable.Elements[i].(type) {
+		for i, element := range callable.Items() {
+			switch element.(type) {
 			case runtime.BytecodeFunction, runtime.BytecodeClosure, runtime.OverloadedFunction:
-				wrapped := vm.wrapStatefulNativeValue(callable.Elements[i], false, seen)
+				wrapped := vm.wrapStatefulNativeValue(element, false, seen)
 				locked := vm.lockProgramWrite()
-				callable.Elements[i] = wrapped
+				callable.SetAt(i, wrapped)
 				runtime.UnlockProgramWrite(locked)
 			case *runtime.List, runtime.Dict:
-				vm.wrapStatefulNativeValue(callable.Elements[i], false, seen)
+				vm.wrapStatefulNativeValue(element, false, seen)
 			}
 		}
 		return callable
@@ -2852,14 +2861,16 @@ type isolatedRun struct {
 	globals []runtime.VMValue
 }
 
-// isolatedStart opens a request scope and copies the handler module's globals, and the handler when given, through it so a value aliased by both stays one object.
+// isolatedStart opens a request scope over the handler module's globals, each copied on first use, and copies the handler when given through the same scope so a value aliased by both stays one object.
 func (vm *VM) isolatedStart(handler runtime.Value) (*isolatedRun, runtime.Value) {
-	vm.globalsMu.Lock()
-	snapshot := append([]runtime.VMValue(nil), vm.globals...)
-	vm.globalsMu.Unlock()
 	scope := newIsolationScope()
-	globals, cloned := scope.cloneRoot(snapshot, handler)
-	return &isolatedRun{scope: scope, globals: globals}, cloned
+	vm.globalsMu.Lock()
+	globals := runtime.DeferVMValues(vm.globals, scope)
+	vm.globalsMu.Unlock()
+	if handler != nil {
+		handler = scope.CopyLazy(handler)
+	}
+	return &isolatedRun{scope: scope, globals: globals}, handler
 }
 
 func (vm *VM) callModuleHandlerIsolated(fn runtime.Value, module string, args []runtime.Value, native StatefulNativeCaller) (runtime.Value, error) {
@@ -3392,9 +3403,11 @@ func (vm *VM) takeTraceHost() *VM {
 
 func (vm *VM) setTraceHost(host *VM) {
 	vm.traceHost, vm.traceHostOwned = host, host != nil
+	vm.runBody = 0
 	if host != nil {
 		vm.traceHostLine = host.callSiteLine
 		host.linkedChildren++
+		vm.runBody = host.traceBody()
 	}
 }
 
@@ -3403,6 +3416,10 @@ func (vm *VM) restoreTraceHost(host *VM, line int, owned bool) {
 		vm.traceHost.linkedChildren--
 	}
 	vm.traceHost, vm.traceHostLine, vm.traceHostOwned = host, line, owned
+	vm.runBody = 0
+	if host != nil {
+		vm.runBody = host.traceBody()
+	}
 }
 
 // traceLink continues a wrapper run's trace into the VM that launched it, suspended on the same goroutine.
@@ -3447,6 +3464,7 @@ func (vm *VM) linkIf(linked bool) traceLink {
 func (vm *VM) setTraceLink(link traceLink) {
 	vm.traceHost, vm.traceHostLine, vm.traceHostOwned, vm.traceHostDecorated = link.host, link.line, true, link.decorated
 	link.host.linkedChildren++
+	vm.runBody = link.host.traceBody()
 }
 
 // executeFunctionDirect pushes the callee's frame directly on this idle, exclusively-owned worker VM and runs to completion, mirroring callBytecodeInline as the outermost run (cleanup fires once, matching the wrapper-callVM path). startFunction applies arg validation / defaults / variadic.
@@ -3498,7 +3516,7 @@ func (vm *VM) executeFunctionDirect(index int64, args []runtime.Value) (runtime.
 // detachInPlaceCallers drops the caller frames an unlinked in-place fault captured, since the boundary that receives it appends them again.
 func (vm *VM) detachInPlaceCallers(err error, entryFrames int) error {
 	fault, ok := boundaryFaultToError(err)
-	if !ok || fault.CallerLinked {
+	if !ok || fault.CallerLinked || fault.TraceSealed() {
 		return err
 	}
 	callers, _ := vm.contractFramesBelow(entryFrames)
@@ -4808,6 +4826,10 @@ func (vm *VM) runWrapperNative(args []runtime.Value, wrapper []Instruction, rawI
 		callVM.depthBase.Store(int64(reentryHost.callDepth()))
 	} else {
 		callVM.depthBase.Store(vm.depthBase.Load())
+	}
+	if link.host == nil {
+		// detachedID is fixed before a worker starts, so it is safe to read from another goroutine.
+		callVM.runBody = vm.detachedID
 	}
 	runErr := callVM.Run()
 	callVM.depthBase.Store(0)

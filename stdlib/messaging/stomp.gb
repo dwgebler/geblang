@@ -6,6 +6,11 @@ import net;
 import bytes;
 import json;
 import sockets;
+import secrets;
+
+const int DEFAULT_TIMEOUT_MS = 30000;
+const int DEFAULT_MAX_FRAME_BYTES = 16777216;
+const int MAX_HEADERS = 100;
 
 /**
  * STOMP 1.2 backend for messaging.MessageQueue. Speaks the
@@ -17,19 +22,30 @@ import sockets;
  * from MESSAGE frames delivered against the subscription id this
  * queue installed at connect().
  */
-export class StompQueue implements contract.MessageQueue, contract.ManagedMessageQueue {
+export class StompQueue implements contract.MessageQueue, contract.ManagedMessageQueue, managed.SettlementTracking {
     sockets.Socket sock;
     string destination;
     string subId;
     int nextReceipt;
     bool _closed;
+    any _settled;
+    int timeoutMs;
+    int maxFrameBytes;
 
     func publish(any payload): void {
+        this.publishWithId(payload, secrets.randomHex(16));
+    }
+
+    func publishWithId(any payload, string messageId): void {
+        if (messageId == "" || messageId.contains("\n") || messageId.contains("\r") || messageId.contains(":") || messageId.contains("\\")) {
+            throw ValueError("stomp.publishWithId: messageId must be non-empty without newlines, colons or backslashes");
+        }
         let body = payloadToString(payload);
         let frame = "SEND\n" +
             "destination:" + this.destination + "\n" +
             "content-type:" + contentTypeOf(payload) + "\n" +
             "content-length:" + (bytes.fromString(body).length() as string) + "\n" +
+            "geblang-message-id:" + messageId + "\n" +
             "\n" + body;
         this.sock.write(frame);
         /* Frames terminate with the NULL byte (\x00). We write it
@@ -39,15 +55,27 @@ export class StompQueue implements contract.MessageQueue, contract.ManagedMessag
     }
 
     func receive(int timeoutMs): ?dict<string, any> {
-        /* Best-effort timeout: socket has no per-read deadline API
-         * yet, so we read a frame and rely on the connection's
-         * idle / read timeout for the bound. A future revision can
-         * thread a per-call deadline through sockets.dial opts. */
-        let frame = readFrame(this.sock);
-        if (frame == null) {
+        if (timeoutMs < 0) {
+            throw ValueError("messaging.stomp: receive timeoutMs must be a non-negative int");
+        }
+        armDeadline(this.sock, timeoutMs);
+        ?string started = null;
+        try {
+            started = readCommand(this.sock);
+        } catch (TimeoutError e) {
+            net.clearDeadline(this.sock.handle);
             return null;
         }
-        let f = frame as dict<string, any>;
+        if (started == null) {
+            return null;
+        }
+        armDeadline(this.sock, this.timeoutMs);
+        dict<string, any> f = {};
+        try {
+            f = readFrameRest(this.sock, started as string, this.maxFrameBytes);
+        } finally {
+            net.clearDeadline(this.sock.handle);
+        }
         let command = f["command"] as string;
         if (command != "MESSAGE") {
             /* Could be ERROR or RECEIPT - surface ERROR, ignore the
@@ -62,36 +90,44 @@ export class StompQueue implements contract.MessageQueue, contract.ManagedMessag
         let headers = f["headers"] as dict<string, string>;
         let messageId = (headers["message-id"] ?? "") as string;
         let ackId = (headers["ack"] ?? messageId) as string;
+        let redelivered = headers["redelivered"];
         return {
-            "body":   f["body"],
-            "id":     messageId,
-            "handle": ackId
+            "body":          f["body"],
+            "id":            (headers["geblang-message-id"] ?? messageId) as string,
+            "handle":        ackId,
+            "redelivered":   redelivered == null ? null : redelivered == "true",
+            "deliveryCount": null
         };
     }
 
     func ack(any messageId): void {
-        string ackId = "";
-        if (messageId instanceof string) {
-            ackId = messageId as string;
-        } else if (messageId instanceof dict) {
-            let d = messageId as dict<string, any>;
-            ackId = d["handle"] as string;
-        } else {
-            throw RuntimeError("stomp.ack: messageId must be an ack id string or message dict");
-        }
-        let frame = "ACK\n" +
-            "id:" + ackId + "\n" +
-            "\n";
-        this.sock.write(frame);
+        string ackId = ackIdOf("stomp.ack", messageId);
+        this.sock.write("ACK\nid:" + ackId + "\n\n");
         this.sock.write(bytes.toString(bytes.fromHex("00")));
+        this._settled = ackId;
+    }
+
+    ## Sends NACK; requeue false adds requeue:false, which RabbitMQ honours. Other brokers apply their redelivery policy.
+    func nack(any message, bool requeue = true): void {
+        string ackId = ackIdOf("stomp.nack", message);
+        this.sock.write("NACK\nid:" + ackId + "\n" + (requeue ? "" : "requeue:false\n") + "\n");
+        this.sock.write(bytes.toString(bytes.fromHex("00")));
+        this._settled = ackId;
+    }
+
+    func settledHandle(): any {
+        return this._settled;
+    }
+
+    func clearSettled(): void {
+        this._settled = null;
     }
 
     func consume(callable handler): void {
         while (this._closed == false) {
             let msg = this.receive(0);
             if (msg == null) { continue; }
-            handler(msg);
-            this.ack(msg["handle"]);
+            managed.handle(this, handler, msg);
         }
     }
 
@@ -107,10 +143,13 @@ export class StompQueue implements contract.MessageQueue, contract.ManagedMessag
         try {
             this.sock.write(frame);
             this.sock.write(bytes.toString(bytes.fromHex("00")));
-        } catch (RuntimeError e) {
-            /* If the socket is already in a bad state, just close. */
+        } catch (Error e) {
+            /* A dead socket is already disconnected. */
         }
-        this.sock.close();
+        try {
+            this.sock.close();
+        } catch (Error e) {
+        }
     }
 }
 
@@ -119,7 +158,8 @@ export class StompQueue implements contract.MessageQueue, contract.ManagedMessag
  *
  * Required: host, port, destination (e.g. "/queue/orders").
  * Optional: login, passcode, virtualHost (default "/"),
- *   ackMode (default "client-individual"), tls (true or a sockets.dial tls dict).
+ *   ackMode (default "client-individual"), tls (true or a sockets.dial tls dict),
+ *   timeoutMs (default 30000), maxFrameBytes (default 16 MiB).
  */
 export func connect(dict<string, any> opts): StompQueue {
     if (opts.contains("host") == false) {
@@ -138,11 +178,16 @@ export func connect(dict<string, any> opts): StompQueue {
     string passcode = opts.contains("passcode") ? (opts["passcode"] as string) : "";
     string vhost = opts.contains("virtualHost") ? (opts["virtualHost"] as string) : "/";
     string ackMode = opts.contains("ackMode") ? (opts["ackMode"] as string) : "client-individual";
+    int timeoutMs = limitOption(opts, "timeoutMs", DEFAULT_TIMEOUT_MS);
+    int maxFrameBytes = limitOption(opts, "maxFrameBytes", DEFAULT_MAX_FRAME_BYTES);
     for (name, value in {"host": host, "destination": destination, "login": login, "passcode": passcode, "virtualHost": vhost, "ackMode": ackMode}) {
         requireHeaderValue(name as string, value as string);
     }
 
     dict<string, any> dialOpts = {};
+    if (timeoutMs > 0) {
+        dialOpts["timeoutMs"] = timeoutMs;
+    }
     if (opts.contains("tls")) {
         dialOpts["tls"] = opts["tls"];
     }
@@ -160,9 +205,10 @@ export func connect(dict<string, any> opts): StompQueue {
     }
     connectFrame = connectFrame + "\n";
     try {
+        armDeadline(sock, timeoutMs);
         sock.write(connectFrame);
         sock.write(bytes.toString(bytes.fromHex("00")));
-        let reply = readFrame(sock);
+        let reply = readFrame(sock, maxFrameBytes);
         if (reply == null) {
             throw RuntimeError("stomp.connect: broker closed connection before CONNECTED");
         }
@@ -184,6 +230,7 @@ export func connect(dict<string, any> opts): StompQueue {
         "\n";
     sock.write(subFrame);
     sock.write(bytes.toString(bytes.fromHex("00")));
+    net.clearDeadline(sock.handle);
 
     let q = StompQueue();
     q.sock = sock;
@@ -191,6 +238,8 @@ export func connect(dict<string, any> opts): StompQueue {
     q.subId = subId;
     q.nextReceipt = 1;
     q._closed = false;
+    q.timeoutMs = timeoutMs;
+    q.maxFrameBytes = maxFrameBytes;
     return q;
 }
 
@@ -243,22 +292,40 @@ export func topic(dict<string, any> opts): StompTopic {
 
 /* --- internal helpers --- */
 
-/* Reads one STOMP frame from the socket. Returns:
- *   {command: string, headers: dict<string, string>, body: string}
- * or null on clean EOF. Throws on malformed framing. */
-func readFrame(sockets.Socket sock): ?dict<string, any> {
-    /* Skip leading blank lines (heart-beats / inter-frame newlines). */
-    string command = "";
+func ackIdOf(string label, any message): string {
+    if (message instanceof string) {
+        return message as string;
+    }
+    if (message instanceof dict) {
+        return (message as dict<string, any>)["handle"] as string;
+    }
+    throw RuntimeError(label + ": messageId must be an ack id string or message dict");
+}
+
+/* Reads one STOMP frame: {command, headers, body}, or null on clean EOF. */
+func readFrame(sockets.Socket sock, int maxFrameBytes): ?dict<string, any> {
+    let command = readCommand(sock);
+    if (command == null) {
+        return null;
+    }
+    return readFrameRest(sock, command as string, maxFrameBytes);
+}
+
+/* Skips heart-beat newlines and returns the command line, or null on clean EOF. */
+func readCommand(sockets.Socket sock): ?string {
     while (true) {
         let line = sock.readLine();
         if (line == null) { return null; }
-        let l = line as string;
-        if (l != "") {
-            command = l;
-            break;
+        if ((line as string) != "") {
+            return line as string;
         }
     }
+    return null;
+}
 
+func readFrameRest(sockets.Socket sock, string command, int maxFrameBytes): dict<string, any> {
+    int size = command.byteLength() + 1;
+    int headerCount = 0;
     dict<string, string> headers = {};
     while (true) {
         let line = sock.readLine();
@@ -267,6 +334,12 @@ func readFrame(sockets.Socket sock): ?dict<string, any> {
         }
         let l = line as string;
         if (l == "") { break; }
+        headerCount += 1;
+        if (headerCount > MAX_HEADERS) {
+            throw IOError("stomp: frame has more than ${MAX_HEADERS} headers");
+        }
+        size += l.byteLength() + 1;
+        checkFrameSize(size, maxFrameBytes);
         let colon = l.indexOf(":");
         if (colon < 0) {
             throw RuntimeError("stomp: malformed header line");
@@ -285,14 +358,15 @@ func readFrame(sockets.Socket sock): ?dict<string, any> {
     string body = "";
     if (headers.contains("content-length")) {
         int remaining = (headers["content-length"] as string).toInt();
+        checkFrameSize(size + remaining, maxFrameBytes);
         /* content-length counts bytes and a read may return fewer than asked. */
         while (remaining > 0) {
-            let chunk = sock.read(remaining);
+            let chunk = sock.read(remaining < 65536 ? remaining : 65536);
             if (chunk.length() == 0) {
                 throw RuntimeError("stomp: connection closed mid-body");
             }
             body = body + chunk;
-            remaining = remaining - bytes.fromString(chunk).length();
+            remaining = remaining - chunk.byteLength();
         }
         /* Consume the trailing NULL terminator. */
         let _ = sock.read(1);
@@ -306,6 +380,8 @@ func readFrame(sockets.Socket sock): ?dict<string, any> {
             if (bytes.toHex(bytes.fromString(chunk)) == "00") {
                 break;
             }
+            size += chunk.byteLength();
+            checkFrameSize(size, maxFrameBytes);
             body = body + chunk;
         }
     }
@@ -315,6 +391,32 @@ func readFrame(sockets.Socket sock): ?dict<string, any> {
         "headers": headers,
         "body":    body
     };
+}
+
+func checkFrameSize(int size, int maxFrameBytes): void {
+    if (maxFrameBytes > 0 && size > maxFrameBytes) {
+        throw IOError("stomp: frame exceeds ${maxFrameBytes} bytes");
+    }
+}
+
+# net deadlines are absolute, so each wait re-arms its own; 0 waits without limit.
+func armDeadline(sockets.Socket sock, int ms): void {
+    if (ms > 0) {
+        net.setDeadline(sock.handle, ms);
+    } else {
+        net.clearDeadline(sock.handle);
+    }
+}
+
+func limitOption(dict<string, any> opts, string name, int fallback): int {
+    if (!opts.contains(name)) {
+        return fallback;
+    }
+    let value = opts[name];
+    if (!(value instanceof int) || (value as int) < 0) {
+        throw ValueError("messaging.stomp: opts." + name + " must be a non-negative int");
+    }
+    return value as int;
 }
 
 # A CR, LF or NUL in a header value would end the header or frame early.

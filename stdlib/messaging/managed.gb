@@ -3,6 +3,39 @@ import async;
 import async.sync as sync;
 import store;
 
+/* A failed nack must not hide the handler's error; the broker redelivers on disconnect anyway. */
+export func requeue(any queue, dict<string, any> message): void {
+    try {
+        queue.nack(message, true);
+    } catch (Error ignored) {
+    }
+}
+
+## A queue that records the handle its last ack or nack settled, so consume loops can leave that message alone.
+export interface SettlementTracking {
+    func settledHandle(): any;
+    func clearSettled(): void;
+}
+
+## Runs handler on one received message, then acks it unless the handler settled it; a throwing handler's message is requeued.
+export func handle(any queue, callable handler, dict<string, any> message): void {
+    bool tracked = queue instanceof SettlementTracking;
+    if (tracked) {
+        queue.clearSettled();
+    }
+    try {
+        handler(message);
+    } catch (Error e) {
+        if (!tracked || queue.settledHandle() != message["handle"]) {
+            requeue(queue, message);
+        }
+        throw e;
+    }
+    if (!tracked || queue.settledHandle() != message["handle"]) {
+        queue.ack(message["handle"]);
+    }
+}
+
 export func consume(any queue, callable handler, callable shouldStop, ?callable interrupt = null): void {
     let state = store.Store();
     let gate = sync.Mutex();
@@ -21,8 +54,7 @@ export func consume(any queue, callable handler, callable shouldStop, ?callable 
                 state.set("processing", true);
                 gate.unlock();
                 try {
-                    handler(message);
-                    queue.ack(message["handle"]);
+                    handle(queue, handler, message);
                 } catch (Error e) {
                     state.set("failure", true);
                     throw e;

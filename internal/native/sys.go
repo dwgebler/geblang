@@ -3,6 +3,7 @@ package native
 import (
 	"os"
 	"os/user"
+	"path/filepath"
 	"runtime"
 	"runtime/debug"
 )
@@ -33,4 +34,15 @@ func sysUsername() (string, error) {
 		return "", err
 	}
 	return u.Username, nil
+}
+
+func sysExecutable() (string, error) {
+	path, err := os.Executable()
+	if err != nil {
+		return "", err
+	}
+	if resolved, err := filepath.EvalSymlinks(path); err == nil {
+		return resolved, nil
+	}
+	return path, nil
 }

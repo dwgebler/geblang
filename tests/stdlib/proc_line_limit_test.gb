@@ -1,0 +1,40 @@
+/**
+ * @title child process line limit
+ * @summary Line reads on a child process's stdout or stderr accept at most
+ * 1 MiB (1048576 bytes) per line and raise IOError beyond that.
+ */
+import test;
+import io;
+import proc;
+
+func firstLine(string script, bool fromStderr): string {
+    let p = proc.spawn("sh", ["-c", script]);
+    string got = "";
+    try {
+        let line = fromStderr ? io.readLine(p.stderr) : p.stdout.readLine();
+        got = "ok " + ((line as string).length() as string);
+    } catch (IOError e) {
+        got = "IOError: " + e.message;
+    }
+    p.kill();
+    p.wait();
+    return got;
+}
+
+class ProcLineLimitTest extends test.Test {
+    @test
+    func lineAtTheLimitIsRead(): void {
+        let got = firstLine("head -c 1048576 /dev/zero | tr '\\0' a; echo", false);
+
+        this.assertEquals("ok 1048576", got);
+    }
+
+    @test
+    func longerLineRaisesIOError(): void {
+        let out = firstLine("head -c 1048577 /dev/zero | tr '\\0' a; echo", false);
+        let err = firstLine("head -c 2000000 /dev/zero | tr '\\0' b 1>&2", true);
+
+        this.assertEquals("IOError: line exceeds 1048576 bytes", out);
+        this.assertEquals("IOError: line exceeds 1048576 bytes", err);
+    }
+}

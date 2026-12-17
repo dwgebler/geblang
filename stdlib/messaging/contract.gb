@@ -9,11 +9,12 @@ module messaging.contract;
  * Messages flowing through this surface are dicts with at least:
  *   `body`   the payload (string or bytes depending on the broker)
  *   `id`     a broker-specific identifier needed for ack / delete
+ *   `redelivered`, `deliveryCount`  delivery history, null when the broker does not report it
  *
  * `receive(timeoutMs)` blocks up to the timeout. Returns `null` when
  * no message arrived inside the window. `consume(handler)` loops:
- * each delivered message is passed to `handler` which should return
- * normally to ack or throw to nack (where the backend supports it).
+ * each delivered message is passed to `handler`; a normal return acks
+ * it, a throw nacks it with requeue and stops the loop.
  */
 export interface MessageQueue {
     func publish(any payload): void;
@@ -21,7 +22,15 @@ export interface MessageQueue {
     func ack(any messageId): void;
     func consume(callable handler): void;
     func close(): void;
+
+    ## Rejects a received message; requeue asks the broker to deliver it again.
+    func nack(any message, bool requeue = true): void {
+        throw NotSupportedError("nack is not supported by this queue");
+    }
 }
+
+## Raised by a queue operation the broker cannot perform.
+export class NotSupportedError extends RuntimeError {}
 
 export interface ManagedMessageQueue {
     func consumeUntil(callable handler, callable shouldStop): void;

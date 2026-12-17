@@ -18,9 +18,7 @@ func ListShift(list *runtime.List, args []runtime.Value) (runtime.Value, error) 
 	if list.Frozen {
 		return nil, errFrozenList()
 	}
-	if len(list.Elements) > 0 {
-		listRemoveAt(list, 0)
-	}
+	list.RemoveAt(0)
 	return list, nil
 }
 
@@ -35,12 +33,15 @@ func ListTake(list *runtime.List, method string, args []runtime.Value) (runtime.
 		if list.Frozen {
 			return nil, errFrozenList()
 		}
-		if len(list.Elements) == 0 {
+		take := list.RemoveLast
+		if method == "takeFirst" {
+			take = func() (runtime.Value, bool) { return list.RemoveAt(0) }
+		}
+		taken, ok := take()
+		if !ok {
 			return nil, runtime.ClassifiedError{Class: "ValueError", Message: "list." + method + " on empty list"}
 		}
-		if method == "takeLast" {
-			i = len(list.Elements) - 1
-		}
+		return taken, nil
 	case "takeAt":
 		if len(args) != 1 {
 			return nil, fmt.Errorf("list.takeAt expects one argument")
@@ -53,10 +54,11 @@ func ListTake(list *runtime.List, method string, args []runtime.Value) (runtime.
 			return nil, runtime.ClassifiedError{Class: "ValueError", Message: "list.takeAt: index out of range"}
 		}
 		idx := n.Int64()
+		size := int64(list.Len())
 		if idx < 0 {
-			idx += int64(len(list.Elements))
+			idx += size
 		}
-		if idx < 0 || idx >= int64(len(list.Elements)) {
+		if idx < 0 || idx >= size {
 			return nil, runtime.ClassifiedError{Class: "ValueError", Message: "list.takeAt: index out of range"}
 		}
 		i = int(idx)
@@ -66,14 +68,24 @@ func ListTake(list *runtime.List, method string, args []runtime.Value) (runtime.
 	if list.Frozen {
 		return nil, errFrozenList()
 	}
-	return listRemoveAt(list, i), nil
+	taken, ok := list.RemoveAt(i)
+	if !ok {
+		return nil, runtime.ClassifiedError{Class: "ValueError", Message: "list.takeAt: index out of range"}
+	}
+	return taken, nil
 }
 
-func listRemoveAt(list *runtime.List, i int) runtime.Value {
-	v := list.Elements[i]
-	copy(list.Elements[i:], list.Elements[i+1:])
-	last := len(list.Elements) - 1
-	list.Elements[last] = nil
-	list.Elements = list.Elements[:last]
-	return v
+// SharedListReceiver returns the list a method reads: the receiver, or a private copy for a read-only method while tasks or shared servers run.
+func SharedListReceiver(list *runtime.List, method string) *runtime.List {
+	if !runtime.AsyncActive() {
+		return list
+	}
+	switch method {
+	case "toList", "length", "isEmpty", "get":
+		return list
+	}
+	if IsInPlaceMethod(method) {
+		return list
+	}
+	return list.Snapshot()
 }

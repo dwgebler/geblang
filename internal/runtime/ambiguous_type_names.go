@@ -96,11 +96,11 @@ func collectNominalRefs(value Value, held map[string][]nominalRef, depth int, vi
 			add(v.Enum.Name, v.Enum.Module)
 		}
 	case *List:
-		for _, element := range v.Elements {
+		for _, element := range v.Items() {
 			collectNominalRefs(element, held, depth+1, visits)
 		}
 	case Set:
-		for _, entry := range v.Elements {
+		for _, entry := range v.All() {
 			collectNominalRefs(entry.Value, held, depth+1, visits)
 		}
 	case Dict:

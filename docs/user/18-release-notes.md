@@ -1,5 +1,185 @@
 # Release Notes
 
+## 1.53.2
+
+### Added
+
+- Message queues gain `nack(message, requeue = true)`: RabbitMQ redelivers or
+  dead-letters, SQS makes the message visible again or deletes it, STOMP sends
+  `NACK`, and Kafka commits past a rejected message (requeue raises the new
+  `messaging.NotSupportedError`). Received messages carry `redelivered` and
+  `deliveryCount` where the broker reports them, and `amqp.nack(channel,
+  deliveryTag, requeue = true)` is added. A throwing `consume` or
+  `consumeUntil` handler now nacks its message with requeue before the error
+  propagates. A handler may ack or nack its own message; the loop then leaves
+  it settled.
+- `amqp.publish` takes a `messageId` option and `amqp.get` returns
+  `messageId`. The RabbitMQ and STOMP queue drivers set a random message id on
+  publish (STOMP as the `geblang-message-id` header) and report it as the
+  received message's `id`, so the id stays the same across redeliveries.
+  `StompQueue.publishWithId(payload, messageId)` publishes with an id you
+  choose.
+- `sys.executable()` returns the absolute path of the running executable: the
+  `geblang` binary, or the program binary built by `geblang build`.
+
+### Changed
+
+- The warning for a local named like a stdlib module is gone. `geblang check`
+  now warns only when a local typed `any` (or of an unknown type) hides a
+  module the file imports and is used like that module (`json.parse(text)` on an `any json` parameter).
+
+- Each pass of a `for-in` loop now has its own loop variable, so a closure
+  created in the body keeps the value from its pass: closures made in
+  `for (n in [1, 2, 3])` return 1, 2 and 3 instead of 3 each time. C-style
+  `for` loops are unchanged.
+
+- `geblang check` reports a condition whose type is a built-in that is never
+  `bool` (`if (count)` with an `int`, `while (items)` with a list, `!name`,
+  `assert(count)`, a comprehension filter) as an error, so a program containing
+  one no longer starts. The right operand of `&&` and `||` is reported as a
+  warning. `any`, union and class-typed conditions are not reported.
+
+### Fixed
+
+- `assert` with a condition that is not a `bool` now raises `TypeError`
+  ("assert condition must be bool, got int") on both runtimes; the
+  evaluator raised `AssertionError` and the VM a `!` error. A non-string
+  message reports the same error on both.
+- A comprehension `if` filter that is not a `bool` now raises `TypeError` on
+  the evaluator, as it does on the VM; the evaluator dropped the element.
+- A shadowing declaration whose initializer reads the outer binding of the
+  same name, such as `int s = s.length();` where `s` is a `string` parameter,
+  no longer fails `geblang check` and `geblang run` with `int has no method
+  length`. The initializer sees the outer binding, as both runtimes do.
+- A closure assigned to a local variable can call itself through that
+  variable, as it already could at the top level. `let fact = func(int n):
+  int { ... fact(n - 1) ... };` inside a function failed to compile with
+  `unknown bytecode function fact`.
+- `profiler.snapshot`, `delta`, `memory`, `peak` and `cpu`, and the
+  functional `store` API (`store.new`, `get`, `set`, `incr` and the rest), now
+  work on the VM when read as values (`let f = profiler.snapshot;`), imported
+  with `from profiler import snapshot`, or called with named arguments.
+  `dir(profiler)` and `dir(store)` list these functions on the VM too.
+- A number with a huge exponent, such as `1e999999999` in JSON or a string
+  cast `as decimal`, could take minutes of CPU. Exponents are now limited to
+  -10000..10000 (`ParseError` in parsers, `ValueError` in casts, a compile
+  error in source).
+- Converting text with more than 10000 digits to a number (`as int`,
+  `as decimal`, `toInt`, `isInt`, JSON, YAML and XML parsing) now raises
+  instead of taking minutes of CPU; `Request.queryInt` returns `null` for it.
+  Source literals are not limited.
+- `xml.parse` could exhaust memory or crash on a deeply nested or very large
+  document. Whole-document parsing now rejects nesting deeper than 512 levels
+  and more than `maxNodes` elements (option, default 1000000) with
+  `ParseError`; `xml.reader` and `xml.stream` are unchanged.
+- A few kilobytes of deeply nested TOML could take seconds to parse or
+  exhaust memory. TOML key paths and nesting deeper than 128 levels are now a
+  `ParseError`.
+- `image.load` and `image.loadBytes` allocated whatever size an image header
+  claimed, so a tiny file could exhaust memory. Images over 50000000 pixels
+  now raise `ValueError` before decoding (`opts.maxPixels` changes the
+  limit); `image.blank` and `resize` have the same limit.
+- `pcre` matches now time out after 2 seconds with `TimeoutError` instead of
+  backtracking indefinitely; `pcre.compile(pattern, flags, {"timeoutMs": n})`
+  sets a different limit (`0` for none).
+- `markdown.renderHtml`, `parse` and `stripText` slowed down sharply on
+  deeply nested lists or blockquotes. Nesting beyond 100 levels now raises
+  `ValueError` (`renderHtml` takes `opts.maxNesting`).
+- Extreme integer arguments crashed the process, even inside `try`:
+  `repeat`, `padStart`, `padEnd` and `center` with a width near the int64
+  limits, `1 << 9223372036854775807`, `list.windowed` with a huge step, and
+  `ndarray` shapes whose element count overflows. They now raise
+  `ValueError`. Any remaining internal fault ends the program with
+  `uncaught RuntimeError: internal error: ...` and exit code 1.
+- Values sized by an integer argument could exhaust memory. `repeat`,
+  `padStart`, `padEnd`, `center`, format-spec widths, `template` rendering
+  and `ndarray` results over 1 GiB, `list.fill`, `range`, `zrange` and
+  `range.toList` results over 67108864 elements, and `<<` and `**` results
+  over 67108864 bits now raise `ValueError`.
+- `json.parse`, `tryParse`, `validate`, `validateDetailed` and `parseAs` accept
+  `maxValues`, making a document with more values a parse error.
+  `Request.json()` on `http.serve` / `http.listen` applies the new server
+  option `maxBodyValues` (default 1000000, `0` unlimited).
+- `http.serve` / `http.listen` write connection-level errors (TLS handshake
+  failures and similar) to standard error by default instead of discarding
+  them; an `onError` callback still replaces the default.
+- `net.serve` and `sockets.serve` accept `maxConnections` (default 10000,
+  `0` unlimited); further clients wait to be accepted until a connection
+  closes.
+- On `http.serve` / `http.listen`, an open WebSocket or stream response no
+  longer holds a `maxConcurrent` slot. The new `maxStreams` option (default
+  10000, `0` unlimited) caps open WebSockets and streams; one more gets 503.
+- `web.cache.MemoryCacheStore` and `memoryCacheStore` default to a capacity of
+  10000 entries instead of unlimited. An explicit capacity of `0` is still
+  unlimited and now removes expired entries every 1024 writes.
+- `http.requestStream` now raises `TimeoutError` when a streamed body sends
+  nothing for `idleTimeoutMs` (default 300000), and `nextEvent()` raises
+  `IOError` when one event's data exceeds `maxEventBytes` (default 8 MiB).
+  `llm` streaming errors keep at most 1 MiB of the server's error body, and
+  the `mcp` HTTP client raises `IOError` for a response body over 64 MiB and
+  applies a default `timeoutMs` of 300000.
+- The `stomp` messaging driver now honours `receive(timeoutMs)`, bounds
+  connecting and frame reads with `timeoutMs` (default 30000), and raises
+  `IOError` for a frame over `maxFrameBytes` (default 16 MiB) or with more
+  than 100 headers.
+- `smtp.send` no longer waits forever on a silent server: `timeoutMs`
+  (default 30000) bounds connecting and the whole session and raises
+  `TimeoutError`, and a server reply over 1 MiB raises `IOError`.
+- `redis` replies nested more than 128 arrays deep crashed the program with
+  an uncatchable error; they now raise `IOError`, as does a reply line longer
+  than 64 KiB.
+- `streams.readAll(src, chunk, maxBytes)` raises `IOError` past `maxBytes`
+  (default 64 MiB, `0` for no limit). `ssh` `exec(command, opts)` takes
+  `maxOutputBytes` (default 64 MiB) and `timeoutMs`. A line read from a child
+  process's stdout or stderr longer than 1 MiB raises `IOError`, as on
+  network streams.
+- Closing a `stomp` queue or topic whose connection had already dropped raised
+  `IOError`; it now closes quietly.
+- `proc.spawn` returned `stderr` as a raw handle instead of the documented
+  `streams.IOStream`, so `p.stderr.readLine()` and the other stream methods
+  failed. It is now an `IOStream` (still `null` in pty mode).
+- Writing a dict or set from several async tasks, or from a `shareHandler`
+  server's concurrent requests or connections (`http.serve`, `http.listen`,
+  `net.serve`, `sockets.serve`), could abort the process with
+  `concurrent map writes`. Each dict and set operation is now serialised
+  while tasks or shared servers run. A read-modify-write sequence still needs
+  a lock.
+- Changing a list from an async task, a `shareHandler` server's requests or
+  connections, or an `http.serve` / `http.listen` `onError` callback while
+  other code read or changed the same list could crash with an internal
+  error or lose elements. Each list operation is now serialised while tasks,
+  shared servers or a server with an `onError` callback run.
+- Source nested tens of thousands of levels deep took seconds to parse.
+  Expressions and blocks nested more than 1000 levels deep are now a syntax
+  error.
+- Recursion through `await` or nested generators ignored the call depth limit
+  and could exhaust memory and abort the process. A task or generator body
+  now continues the depth of the call that started it, so the recursion stops
+  with the usual `FatalError`.
+- An uncaught error that passed through several `await`s printed each
+  repeated frame on its own line under `--runtime=evaluator`; repeated
+  frames are now collapsed as they are on the VM.
+- Async tasks, generators and callback runs start with much smaller buffers:
+  recursion through `await` or generators to the call depth limit peaks at
+  about a sixth of the memory it did, and each open stream or parked worker
+  costs less.
+- With `--disable-vm`, recursion through deeply nested blocks and method calls
+  raises the call depth limit error instead of exhausting the process stack,
+  and plain recursion to the limit uses about half the memory.
+- A caught or stored error thrown again from a callback, a dunder, a generator
+  or task body, a decorated function or another module keeps the stack trace of
+  its first throw on both runtimes; it no longer gains the rethrow path, and an
+  error class instance's trace no longer grows with each rethrow.
+- `stackTrace()` on a trace with repeated frames returns the same capped
+  expansion and `toString()` output on both runtimes, and an error trace that crosses a `__string` or
+  iterator chain is built in linear time.
+- An isolated `http` or `net` handler copies a module variable the first time
+  the request reads or writes it instead of copying every variable when the
+  request starts, so a large variable the handler never uses no longer adds
+  time or memory to each request.
+- With `--disable-vm`, an isolated handler enforces a module variable's
+  declared type on assignment, as the VM does.
+
 ## 1.53.1
 
 ### Added

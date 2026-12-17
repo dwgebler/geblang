@@ -12,6 +12,7 @@ import sys;
  * clients speak.
  */
 
+const int MAX_ERROR_BODY_BYTES = 1048576;
 const list<string> EFFORTS = ["low", "medium", "high", "xhigh", "max"];
 const list<string> ERROR_HEADERS = [
     "retry-after-ms",
@@ -103,13 +104,16 @@ export func openStream(string label, dict<string, any> request, int maxRetries):
                 let values = stream.headerValues(name);
                 headers[name] = values.length() > 0 ? (values[0] as string) : "";
             }
-            string body = "";
+            list<string> lines = [];
+            int bodyBytes = 0;
             let line = stream.read();
-            while (line != null) {
-                body = body + (body.isEmpty() ? "" : "\n") + (line as string);
+            while (line != null && bodyBytes + (line as string).byteLength() <= MAX_ERROR_BODY_BYTES) {
+                lines.push(line as string);
+                bodyBytes += (line as string).byteLength() + 1;
                 line = stream.read();
             }
             stream.close();
+            string body = lines.join("\n");
             let err = httpError(label, status, body, headers);
             if (!err.retryable || attempt >= maxRetries) {
                 throw err;

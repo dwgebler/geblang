@@ -62,8 +62,12 @@ server.close();
 `sockets.serve(host, port, handler)` binds a listener and dispatches
 each accepted connection to `handler(socket)`. Each connection's handler runs
 concurrently with the others; changes it makes to module-level state or to
-captured local variables are visible to the code that started the server, so
-guard shared state with a lock (see `async.sync`).
+captured local variables are visible to the code that started the server.
+Single list, dict and set operations are safe; guard read-modify-write
+sequences with a lock (see `async.sync`), count with a `store.Store` or an
+atomic, and pass other library calls a copy of a shared list taken under the
+lock. [Patterns for shared lists and objects](../09-async-generators.md#patterns-for-shared-lists-and-objects)
+shows each.
 
 The handler receives a typed `Socket` (the same type `sockets.dial`
 returns): `read` / `readLine` / `write` / `writeln` / `close`, the
@@ -83,6 +87,7 @@ of `sys.sleep`.
 | `maxConcurrent`, `queueSize`, `onOverload` | unbounded | Cap simultaneous handlers; over the cap the accepted connection is closed (see [Concurrency limits](14-http-net.md#concurrency-limits)) |
 | `ipBlocklist` | none | A `net.IpSet` of peers to drop on accept |
 | `idleTimeoutMs` | `0` (off) | A read or write that makes no progress for this long raises `TimeoutError` |
+| `maxConnections` | `10000` | Open connections; further clients wait to be accepted until one closes. `0` is unlimited |
 
 ```gb
 let limited = sockets.serve("0.0.0.0", 9000, func(sockets.Socket conn): void {

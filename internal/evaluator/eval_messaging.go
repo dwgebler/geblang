@@ -208,6 +208,7 @@ func (e *Evaluator) amqpPublish(call *ast.CallExpression, args []runtime.Value) 
 	}
 	contentType := "application/octet-stream"
 	persistent := true
+	messageID := ""
 	if len(args) == 5 {
 		opts, ok := args[4].(runtime.Dict)
 		if !ok {
@@ -217,6 +218,7 @@ func (e *Evaluator) amqpPublish(call *ast.CallExpression, args []runtime.Value) 
 			contentType = v
 		}
 		persistent = dictBoolDefault(opts, "persistent", true)
+		messageID = dictStringDefault(opts, "messageId", "")
 	}
 	e.messaging.amqpMu.Lock()
 	ch, ok := e.messaging.amqpChans[id]
@@ -232,6 +234,7 @@ func (e *Evaluator) amqpPublish(call *ast.CallExpression, args []runtime.Value) 
 		ContentType:  contentType,
 		Body:         body,
 		DeliveryMode: deliveryMode,
+		MessageId:    messageID,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("amqp.publish: %w", err)
@@ -283,7 +286,58 @@ func (e *Evaluator) amqpGet(call *ast.CallExpression, args []runtime.Value) (run
 	entries["s"+"routingKey"] = runtime.DictEntry{Key: rkKey, Value: runtime.String{Value: msg.RoutingKey}}
 	exchKey := runtime.String{Value: "exchange"}
 	entries["s"+"exchange"] = runtime.DictEntry{Key: exchKey, Value: runtime.String{Value: msg.Exchange}}
+	putDict(entries, "messageId", runtime.String{Value: msg.MessageId})
+	putDict(entries, "redelivered", runtime.Bool{Value: msg.Redelivered})
+	putDict(entries, "deliveryCount", amqpDeliveryCount(msg.Redelivered, msg.Headers))
 	return runtime.DictFromEntries(entries, nil), nil
+}
+
+// amqpDeliveryCount counts this delivery; only quorum queues report earlier deliveries, so a classic redelivery is unknown.
+func amqpDeliveryCount(redelivered bool, headers amqp091.Table) runtime.Value {
+	switch n := headers["x-delivery-count"].(type) {
+	case int64:
+		return runtime.NewInt64(n + 1)
+	case int32:
+		return runtime.NewInt64(int64(n) + 1)
+	case int:
+		return runtime.NewInt64(int64(n) + 1)
+	}
+	if !redelivered {
+		return runtime.NewInt64(1)
+	}
+	return runtime.Null{}
+}
+
+func (e *Evaluator) amqpNack(call *ast.CallExpression, args []runtime.Value) (runtime.Value, error) {
+	if len(args) < 2 || len(args) > 3 {
+		return nil, fmt.Errorf("%s expects channel, deliveryTag, and optional requeue", call.Callee.String())
+	}
+	id, err := native.AMQPChannelHandle.ID(args[0])
+	if err != nil {
+		return nil, err
+	}
+	tag, ok := native.AsInt64(args[1])
+	if !ok {
+		return nil, fmt.Errorf("amqp.nack: deliveryTag must be int")
+	}
+	requeue := true
+	if len(args) == 3 {
+		b, ok := args[2].(runtime.Bool)
+		if !ok {
+			return nil, fmt.Errorf("amqp.nack: requeue must be bool")
+		}
+		requeue = b.Value
+	}
+	e.messaging.amqpMu.Lock()
+	ch, ok := e.messaging.amqpChans[id]
+	e.messaging.amqpMu.Unlock()
+	if !ok {
+		return nil, fmt.Errorf("amqp.nack: unknown channel handle %d", id)
+	}
+	if err := ch.Nack(uint64(tag), false, requeue); err != nil {
+		return nil, fmt.Errorf("amqp.nack: %w", err)
+	}
+	return runtime.Null{}, nil
 }
 
 func (e *Evaluator) amqpAck(call *ast.CallExpression, args []runtime.Value) (runtime.Value, error) {

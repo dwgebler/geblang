@@ -29,7 +29,8 @@ use of the import.
 
 ## Type introspection
 
-`typeof(x)` returns the runtime type name of any value as a string:
+`typeof(x)` returns the runtime type of any value as a `Type` value, which
+prints as the type's name:
 
 ```gb
 import io;
@@ -40,17 +41,21 @@ io.println(typeof([1, 2, 3])); # list
 io.println(typeof(3.14));      # decimal
 ```
 
-Every value also carries a `.type` shorthand that returns the same name:
+Every value also carries a `.type` shorthand that returns the same `Type`:
 
 ```gb
+import io;
+
 let x = 42;
 io.println(x.type);   # int
 ```
 
-For a richer type value (rather than a bare name string), use
-`reflect.typeOf`, which returns a `Type` value:
+`reflect.typeOf(x)` returns the same `Type` value:
 
 ```gb
+import io;
+import reflect;
+
 io.println(reflect.typeOf(42));         # int
 io.println(reflect.typeOf("hi"));       # string
 io.println(reflect.typeOf([1, 2, 3]));  # list
@@ -62,6 +67,8 @@ io.println(reflect.typeOf([1, 2, 3]));  # list
 implementer of an interface:
 
 ```gb
+import io;
+
 interface Greeter {
     func greet(): string;
 }
@@ -95,6 +102,8 @@ of a parameterized collection - and, with the same invariant model, the
 recorded bindings of a user generic class instance:
 
 ```gb
+import io;
+
 let xs = [1, 2, 3];
 io.println(xs instanceof list<int>);     # true
 io.println(xs instanceof list<string>);  # false
@@ -116,6 +125,9 @@ the concrete type it was bound to. This is how generic containers, validators,
 and wrappers discover what they were parameterized with:
 
 ```gb
+import io;
+import reflect;
+
 class Box<T> {
     T value;
     func Box(T v) {
@@ -132,6 +144,26 @@ reports `{}`, and calling its methods does not change that: only type
 arguments, typed declarations and parameters, constructor arguments and
 subclass extends clauses bind a class's type parameters.
 
+Built-in collections work the same way. A `list`, `dict` or `set` reports
+bindings only after it passes a typed declaration, parameter or `as` cast; an
+untagged value, such as the result of `json.parse`, reports `{}`. `typeof`
+still returns the base type. See [Generic type parameters and built-in
+collections](03-types.md#generic-type-parameters-and-built-in-collections).
+
+```gb
+import io;
+import json;
+import reflect;
+
+let text = '{"a": true, "b": 2e2}';
+let raw = json.parse(text);
+io.println(reflect.typeBindings(raw));       # {}
+
+dict<string, any> payload = json.parse(text);
+io.println(reflect.typeBindings(payload));   # {"K": "string", "V": "any"}
+io.println(typeof(payload));                 # dict
+```
+
 `reflect.typeParameters(target)` (1.49.0) returns the type-parameter names a
 class or interface declares, in declared order, or `[]` when it declares none.
 An instance answers for its class. Only the names are reported: a constraint
@@ -139,6 +171,9 @@ such as `<T implements Printable>` is not part of the result. A subclass
 reports its own parameters, not its parent's:
 
 ```gb
+import io;
+import reflect;
+
 class Pair<V, K> {}
 
 class Named<T> extends Pair<T, string> {}
@@ -160,6 +195,8 @@ the same way:
 
 ```gb
 import app.paging as p;
+import io;
+import reflect;
 
 class TaskPage extends p.CursorPage<Task> {}
 
@@ -178,6 +215,9 @@ name string or a value of the matching kind, and return the corresponding
 reflectable target (or `null` when nothing resolves):
 
 ```gb
+import io;
+import reflect;
+
 class Dog {
     func Dog() {}
 }
@@ -231,6 +271,9 @@ to anything but a module raises `reflect lookup "Box.make": Box is not a
 module`.
 
 ```gb
+import io;
+import reflect;
+
 func helper(int n): int {
     return n * 2;
 }
@@ -275,6 +318,9 @@ interface or a name raises `reflect.interface expects interface or name string,
 got int`:
 
 ```gb
+import io;
+import reflect;
+
 interface Shape {
     func area(): int;
 }
@@ -302,6 +348,9 @@ and `reflect.class` alike: `reflect.function("Top")` is `null` when only
 `func top` exists:
 
 ```gb
+import io;
+import reflect;
+
 func helper(int n, string s = "a"): int {
     return n;
 }
@@ -403,6 +452,9 @@ class Dog extends Animal implements Greeter {
 interface it returns the interface's declared name:
 
 ```gb
+import io;
+import reflect;
+
 io.println(reflect.className(Dog));   # Dog
 ```
 
@@ -416,6 +468,9 @@ block) written immediately before a field is surfaced as its `doc` string;
 fields without one report `doc` as `null`:
 
 ```gb
+import io;
+import reflect;
+
 class Pet {
     /** the breed, or null if unknown */
     ?string breed;
@@ -439,6 +494,9 @@ declares the field. Ancestors in other modules are included. Without the flag
 (or with `inherited: false`) the result is unchanged.
 
 ```gb
+import io;
+import reflect;
+
 for (f in reflect.fields(Dog, inherited: true)) {
     io.println("${f["name"]} ${reflect.className(f["declaringClass"])}");
 }
@@ -450,6 +508,9 @@ for (f in reflect.fields(Dog, inherited: true)) {
 `reflect.methods(class)` returns the names of the class's own methods:
 
 ```gb
+import io;
+import reflect;
+
 io.println(reflect.methods(Dog));   # ["greet"]
 ```
 
@@ -489,6 +550,9 @@ way, with its doc comment and decorators. Static methods are found with
 `reflect.staticMethod`, not `reflect.method`:
 
 ```gb
+import io;
+import reflect;
+
 class Counter {
     int base = 10;
     func add(int n, int extra = 0): int {
@@ -508,6 +572,9 @@ default) takes a variant of that enum first, and any other first argument
 raises a `TypeError`:
 
 ```gb
+import io;
+import reflect;
+
 enum Colour {
     Red,
     Green;
@@ -541,6 +608,9 @@ is `true`, and the two are the same dict or set key.
 list of parameter dicts (see [parameter metadata](#parameter-metadata) below):
 
 ```gb
+import io;
+import reflect;
+
 io.println(reflect.constructors(Dog));
 # [[{"class": null, "elementClass": null, "hasDefault": false, "name": "name", "type": "string", "valueClass": null, "variadic": false},
 # {"class": null, "elementClass": null, "hasDefault": false, "name": "breed", "type": "?string", "valueClass": null, "variadic": false}]]
@@ -551,6 +621,9 @@ when the class has no parent. `reflect.interfaces(class)` returns the names of
 the interfaces the class implements:
 
 ```gb
+import io;
+import reflect;
+
 io.println(reflect.parent(Dog));       # Animal
 io.println(reflect.parent(Animal));    # null
 io.println(reflect.interfaces(Dog));   # ["Greeter"]
@@ -572,6 +645,9 @@ classes report none. Walk a hierarchy with it rather than
 `reflect.class(reflect.parent(c))`:
 
 ```gb
+import io;
+import reflect;
+
 let current = Dog;
 while (current != null) {
     io.println(reflect.className(current));   # Dog, then Animal
@@ -646,6 +722,9 @@ same way. An imported alias, whether `from`-imported, renamed or qualified by
 its module, reflects as its target:
 
 ```gb
+import io;
+import reflect;
+
 func handler(int id, string name = "anon"): string {
     return name;
 }
@@ -662,6 +741,9 @@ dropped and `function` or `callable` is spelled `func`. The same form appears
 in field types, interface method entries and nested types:
 
 ```gb
+import io;
+import reflect;
+
 type Check = func(string text): bool;
 
 func register(Check check, list<function(int n): int> steps): ?callable(): void {
@@ -775,6 +857,9 @@ in the order the modules started loading, each in declaration order. Classes
 with the same name in different modules are all listed.
 
 ```gb
+import io;
+import reflect;
+
 let all = reflect.classes();
 io.println(all instanceof list);   # true
 ```
@@ -789,6 +874,9 @@ type, `"int"` or `"string"`, or `null` for an enum that is not backed. Both
 accept a variant in place of its enum, and raise for any other value:
 
 ```gb
+import io;
+import reflect;
+
 enum Status: int {
     Active = 1,
     Closed = 2
@@ -828,6 +916,9 @@ an escape hatch for code that builds objects, not as a way to change values
 that callers rely on staying fixed.
 
 ```gb
+import io;
+import reflect;
+
 reflect.setField(d, "name", "Fido");
 io.println(d.name);   # Fido
 ```
@@ -840,6 +931,9 @@ Each entry carries the decorator `name`, its positional `args`, its `namedArgs`,
 the `target` kind, and the source `line` / `column`:
 
 ```gb
+import io;
+import reflect;
+
 @tag("admin")
 func handler(int id): string {
     return "";
@@ -855,6 +949,9 @@ decorator, and `reflect.decorator(target, name)` returns that single decorator's
 metadata dict (or `null` when absent):
 
 ```gb
+import io;
+import reflect;
+
 @immutable
 class Widget {
     func Widget() {}
@@ -909,6 +1006,9 @@ class, interface or enum, or `null` when it has none:
 
 ```gb
 /** Greets a person by name. */
+import io;
+import reflect;
+
 func greet(string name): string {
     return "hi " + name;
 }
@@ -921,6 +1021,9 @@ full docblock), `summary` (the first non-empty line), `body` (everything after
 the summary), and `lines` (the raw lines):
 
 ```gb
+import io;
+import reflect;
+
 io.println(reflect.docs(greet)["summary"]);   # Greets a person by name.
 ```
 
@@ -993,6 +1096,9 @@ interface or enum declaration as `{module, line, column}`, or `null` when no pos
 recorded:
 
 ```gb
+import io;
+import reflect;
+
 let cls = reflect.class("Thing");
 io.println(reflect.location(cls)["line"]);   # the line Thing was declared on
 ```
@@ -1006,21 +1112,47 @@ script with no `module` declaration reports `""`.
 Function literals and capturing closures report the position of their `func`
 token. Bound, static and inherited method values report the original method's
 declaring module and position, including when reflected from another module.
-Native functions without source metadata return `null`, and so does an
-overloaded top-level function: an overload set has no single declaration, so
-`reflect.location(ov)` is `null` whether `ov` is reached by name, through an
-`any` binding, through `reflect.function("ov")` or from another module.
-The same holds for an overloaded method or static method, including one a
-subclass inherits: `reflect.location(obj.area)`, `reflect.location(Shape.make)`,
-`reflect.method(Shape, "area")` and `reflect.staticMethod(Shape, "make")` are
-all `null` when that name has more than one overload, while a method with a
-single declaration keeps its position.
+Native functions without source metadata return `null`.
 
-Such an overload-set value has no single signature either.
-`reflect.parameters` and `reflect.returnType` describe its first overload, the
-same rule as for an overloaded top-level function value: for a method, the
-first overload declared on the most-derived class that declares the name.
-Calling the value still selects among all overloads.
+An overload set (a top-level function, method or static method with more than
+one overload, including one a subclass inherits) has no single declaration, so
+its location is `null` however it is reached. A function or method with a
+single declaration reports its position:
+
+```gb
+import io;
+import reflect;
+
+func area(int side): int {
+    return side * side;
+}
+
+func scale(int x): int {
+    return x * 2;
+}
+
+func scale(string s): string {
+    return s + s;
+}
+
+class Shape {
+    func size(int x): int {
+        return x;
+    }
+    func size(string s): int {
+        return s.length();
+    }
+}
+
+io.println(reflect.location(area)["line"]);   # 4
+io.println(reflect.location(scale));          # null
+io.println(reflect.location(Shape().size));   # null
+```
+
+An overload-set value has no single signature either: `reflect.parameters` and
+`reflect.returnType` describe its first overload (for a method, the first one
+declared on the most-derived class that declares the name). Calling the value
+still selects among all overloads.
 
 A function, method, static method or destructor whose decorator returns a new
 callable reports where that callable was written (for example the lambda a
@@ -1036,6 +1168,8 @@ value. It returns a sorted list of names and works on instances, primitives, and
 modules:
 
 ```gb
+import io;
+
 io.println(dir([1, 2, 3]).contains("push"));   # true
 io.println(dir("hi").contains("upper"));        # true
 ```
@@ -1048,6 +1182,8 @@ enum it lists the variants, the static surface (`values`, `fromName`, and
 spelling they were declared with, interface defaults included:
 
 ```gb
+import io;
+
 enum Colour {
     Red;
 

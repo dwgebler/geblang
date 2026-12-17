@@ -51,6 +51,12 @@ io.println(r.exitCode);  # 0 on success
 
 `exec` blocks until the command completes and returns an
 `ExecResult`. Use it for short commands with bounded output.
+`exec(command, opts)` takes two options:
+
+| Option | Default | Description |
+|--------|---------|-------------|
+| `maxOutputBytes` | `67108864` (64 MiB) | `stdout` or `stderr` growing past this many bytes raises `IOError` and ends the command's session. `0` for no limit. |
+| `timeoutMs` | `0` (no limit) | A command still running after this long raises `TimeoutError` and ends its session. |
 
 ## Streaming: `spawn`
 

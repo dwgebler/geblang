@@ -291,6 +291,10 @@ type VM struct {
 	inPlaceEntry bool
 	// traceRoot marks the program's entry VM, whose frames end every complete trace.
 	traceRoot bool
+	// detachedID names the task or generator body this VM runs, for rethrow tracking.
+	detachedID uint64
+	// runBody is the body of the VM whose call entered the current run, read without walking other goroutines' VMs.
+	runBody uint64
 	// callSiteLine is the line of the call opcode currently dispatching, read by a worker entered from it.
 	callSiteLine int
 	// traceHostDecorated names the decorated call whose wrapper this run entered from traceHost.
@@ -453,6 +457,10 @@ type nativeObjectMethodCaller interface {
 
 type nativeMemberValuer interface {
 	NativeMemberValue(canonical, name string) (runtime.Value, bool)
+}
+
+type nativeDirNamer interface {
+	NativeModuleDirNames(canonical string) []string
 }
 
 type nativeClassConstructor interface {
@@ -1926,7 +1934,7 @@ func (vm *VM) dispatchLoop(instructions []Instruction, inlineExitDepth int) erro
 			}
 			ok := false
 			if vmv.Kind == runtime.VMKindBoxed {
-				if list, isList := vmv.Boxed.(*runtime.List); isList && int64(len(list.Elements)) == expected {
+				if list, isList := vmv.Boxed.(*runtime.List); isList && int64(list.Len()) == expected {
 					ok = true
 				}
 			}
@@ -2365,8 +2373,8 @@ func (vm *VM) dispatchLoop(instructions []Instruction, inlineExitDepth int) erro
 			if !ok {
 				return vm.runtimeError(*instruction, "cannot list-destructure %s", v.TypeName())
 			}
-			if len(list.Elements) < expected {
-				return vm.runtimeError(*instruction, "list has %d elements, destructuring expects %d", len(list.Elements), expected)
+			if n := list.Len(); n < expected {
+				return vm.runtimeError(*instruction, "list has %d elements, destructuring expects %d", n, expected)
 			}
 		case OpCheckInvokable:
 			nextIP, err := vm.checkInvokable(*instruction, ip)
@@ -2393,6 +2401,10 @@ func (vm *VM) dispatchLoop(instructions []Instruction, inlineExitDepth int) erro
 			}
 			out, ferr := native.FormatValueWithSpec(value, spec)
 			if ferr != nil {
+				var typed runtime.TypedError
+				if errors.As(ferr, &typed) {
+					return vm.callPropagate(*instruction, ferr)
+				}
 				return vm.runtimeError(*instruction, "%s", ferr.Error())
 			}
 			vm.push(runtime.String{Value: out})
@@ -3119,11 +3131,11 @@ func (vm *VM) dispatchLoop(instructions []Instruction, inlineExitDepth int) erro
 			}
 			total := 0
 			for _, seg := range segments {
-				total += len(seg.Elements)
+				total += seg.Len()
 			}
 			result := make([]runtime.Value, 0, total)
 			for _, seg := range segments {
-				result = append(result, seg.Elements...)
+				result = append(result, seg.Items()...)
 			}
 			vm.push(&runtime.List{Elements: result})
 		case OpDictSpread:
@@ -3592,11 +3604,15 @@ func (vm *VM) deepEqualIn(left runtime.Value, right runtime.Value, guard *runtim
 	switch leftValue := left.(type) {
 	case *runtime.List:
 		rightValue, ok := right.(*runtime.List)
-		if !ok || len(leftValue.Elements) != len(rightValue.Elements) {
+		if !ok {
 			return false, nil
 		}
-		for i, element := range leftValue.Elements {
-			eq, err := vm.deepEqualIn(element, rightValue.Elements[i], guard, depth+1)
+		leftItems, rightItems := leftValue.Items(), rightValue.Items()
+		if len(leftItems) != len(rightItems) {
+			return false, nil
+		}
+		for i, element := range leftItems {
+			eq, err := vm.deepEqualIn(element, rightItems[i], guard, depth+1)
 			if err != nil || !eq {
 				return eq, err
 			}
@@ -3634,11 +3650,11 @@ func (vm *VM) deepEqualIn(left runtime.Value, right runtime.Value, guard *runtim
 		return equal, iterErr
 	case runtime.Set:
 		rightValue, ok := right.(runtime.Set)
-		if !ok || len(leftValue.Elements) != len(rightValue.Elements) {
+		if !ok || leftValue.Len() != rightValue.Len() {
 			return false, nil
 		}
-		for key, entry := range leftValue.Elements {
-			other, ok := rightValue.Elements[key]
+		for key, entry := range leftValue.All() {
+			other, ok := rightValue.Lookup(key)
 			if !ok {
 				return false, nil
 			}
@@ -3824,6 +3840,12 @@ func (vm *VM) importFrom(instruction Instruction) error {
 				if _, isAlias := module.TypeAliases[name]; isAlias {
 					continue
 				}
+				if fallback, found := vm.nativeFallbackMember(module, name); found {
+					if err := vm.setGlobal(slot, fallback); err != nil {
+						return err
+					}
+					continue
+				}
 				return vm.runtimeError(instruction, "from %s import %s: %s is not exported%s", canonical, name, name, vm.shadowNote(canonical))
 			}
 			value = v
@@ -3963,9 +3985,21 @@ func (vm *VM) throw(instruction Instruction, ip int) (int, error) {
 	if !ok {
 		return 0, vm.runtimeError(instruction, "throw expects Error, got %s", value.TypeName())
 	}
+	if errValue.HasStackTrace() && !errValue.TraceSealed() {
+		frames, top, linked := vm.snapshotTrace()
+		body := vm.traceBody()
+		errValue.SealOnRethrow(body, linked || top != 0 || (len(frames) == 0 && body == 0 && vm.traceHost == nil))
+	}
 	errValue = vm.withErrorStackTrace(errValue, int(instruction.Line))
 	vm.pendingThrow = &errValue
 	return vm.jumpToExceptionHandler(instruction, ip)
+}
+
+func (vm *VM) traceBody() uint64 {
+	if vm.detachedID != 0 {
+		return vm.detachedID
+	}
+	return vm.runBody
 }
 
 func (vm *VM) throwRecoverableError(instruction Instruction, ip int, err error) (int, error) {
@@ -4286,6 +4320,7 @@ func (vm *VM) catchException(instruction Instruction, ip int) (int, error) {
 	}
 	caught := *vm.pendingThrow
 	vm.pendingThrow = nil
+	caught.SealOnCatch(vm.traceBody())
 	if slot >= 0 {
 		if err := vm.setLocal(slot, runtime.ErrorObject(caught)); err != nil {
 			return 0, vm.callPropagate(instruction, err)
@@ -4847,7 +4882,11 @@ func (vm *VM) appendListSlot(instruction Instruction) error {
 		return vmTypedError{class: "TypeError", message: fmt.Sprintf("cannot push %s to list<%s>", runtime.ElementValueNameWith(value, runtime.CollectionElementTypes(list)[0], vm.callableShapes), runtime.ElementTagFor(value, runtime.CollectionElementTypes(list)[0]))}
 	}
 	locked := vm.lockProgramWrite()
-	list.Elements = append(list.Elements, value)
+	if runtime.AsyncActive() {
+		list.Append(value)
+	} else {
+		list.Elements = append(list.Elements, value)
+	}
 	runtime.UnlockProgramWrite(locked)
 	switch instruction.Op {
 	case OpAppendLocalList:
@@ -4923,6 +4962,9 @@ func (vm *VM) smallIntBinary(instruction Instruction, l int64, r int64) error {
 	case OpPow:
 		if r < 0 {
 			return vm.runtimeError(instruction, "exponent must be a non-negative int64")
+		}
+		if err := native.CheckPowBits(big.NewInt(l), big.NewInt(r)); err != nil {
+			return vm.callPropagate(instruction, err)
 		}
 		result := new(big.Int).Exp(big.NewInt(l), big.NewInt(r), nil)
 		if result.IsInt64() {
@@ -5083,6 +5125,9 @@ func (vm *VM) intBinary(instruction Instruction, l runtime.Int, r runtime.Int) e
 		if !r.Value.IsInt64() || r.Value.Sign() < 0 {
 			return vm.runtimeError(instruction, "exponent must be a non-negative int64")
 		}
+		if err := native.CheckPowBits(l.Value, r.Value); err != nil {
+			return vm.callPropagate(instruction, err)
+		}
 		vm.push(runtime.Int{Value: new(big.Int).Exp(l.Value, big.NewInt(r.Value.Int64()), nil)})
 	default:
 		return vm.runtimeError(instruction, "unsupported operator %s for int values", binaryOpSymbol(instruction.Op))
@@ -5235,7 +5280,7 @@ func (vm *VM) addValues(instruction Instruction, ip int, leftV, rightV runtime.V
 func (vm *VM) contains(needle, container runtime.Value) (runtime.Value, error) {
 	switch c := container.(type) {
 	case *runtime.List:
-		for _, el := range c.Elements {
+		for _, el := range c.Items() {
 			eq, err := vm.deepEqual(needle, el)
 			if err != nil {
 				return nil, err
@@ -5249,7 +5294,7 @@ func (vm *VM) contains(needle, container runtime.Value) (runtime.Value, error) {
 		_, ok := native.LookupDictEntry(c, needle)
 		return runtime.Bool{Value: ok}, nil
 	case runtime.Set:
-		_, ok := c.Elements[dictKeyFor(needle)]
+		_, ok := c.Lookup(dictKeyFor(needle))
 		return runtime.Bool{Value: ok}, nil
 	case runtime.String:
 		s, ok := needle.(runtime.String)
@@ -5287,6 +5332,17 @@ func (vm *VM) index(instruction Instruction) error {
 		i, err := indexInt(index)
 		if err != nil {
 			return vm.callPropagate(instruction, err)
+		}
+		if runtime.AsyncActive() {
+			if i < 0 {
+				i += value.Len()
+			}
+			element, ok := value.At(i)
+			if !ok {
+				return vm.typedFault(instruction, "ValueError", "list index out of range")
+			}
+			vm.push(element)
+			break
 		}
 		if i < 0 {
 			i = len(value.Elements) + i
@@ -5368,17 +5424,25 @@ func (vm *VM) setIndex(instruction Instruction, ip int) (int, error) {
 			return 0, vm.callPropagate(instruction, err)
 		}
 		if i < 0 {
-			i = len(value.Elements) + i
+			i = value.Len() + i
 		}
-		if i < 0 || i >= len(value.Elements) {
+		if i < 0 || i >= value.Len() {
 			return 0, vm.typedFault(instruction, "ValueError", "list index out of range")
 		}
 		if len(runtime.CollectionElementTypes(value)) > 0 && !vm.collectionWriteMatches(value, 0, newValue) {
 			return vm.throwTyped(instruction, ip, "TypeError", fmt.Sprintf("cannot assign %s to list<%s>", runtime.ElementValueNameWith(newValue, runtime.CollectionElementTypes(value)[0], vm.callableShapes), runtime.ElementTagFor(newValue, runtime.CollectionElementTypes(value)[0])))
 		}
 		locked := vm.lockProgramWrite()
-		value.Elements[i] = newValue
+		stored := true
+		if runtime.AsyncActive() {
+			stored = value.SetAt(i, newValue)
+		} else {
+			value.Elements[i] = newValue
+		}
 		runtime.UnlockProgramWrite(locked)
+		if !stored {
+			return 0, vm.typedFault(instruction, "ValueError", "list index out of range")
+		}
 	case runtime.Dict:
 		if value.Frozen {
 			return vm.throwTyped(instruction, ip, "ImmutableError", "cannot modify frozen dict")
@@ -5434,13 +5498,14 @@ func (vm *VM) slice(instruction Instruction) error {
 	exclusive := instruction.Operands[0] != 0
 	switch value := left.(type) {
 	case *runtime.List:
-		indices, err := sliceIndices(startValue, endValue, stepValue, exclusive, len(value.Elements))
+		items := value.Items()
+		indices, err := sliceIndices(startValue, endValue, stepValue, exclusive, len(items))
 		if err != nil {
 			return vm.callPropagate(instruction, err)
 		}
 		elements := make([]runtime.Value, len(indices))
 		for i, idx := range indices {
-			elements[i] = value.Elements[idx]
+			elements[i] = items[idx]
 		}
 		vm.push(&runtime.List{Elements: elements})
 	case runtime.String:
@@ -5715,7 +5780,7 @@ func (vm *VM) adoptCleanupFault(err error) bool {
 func (vm *VM) iteratorFor(instruction Instruction, value runtime.Value) (*iteratorValue, error) {
 	switch v := value.(type) {
 	case *runtime.List:
-		return &iteratorValue{list: v, limit: len(v.Elements)}, nil
+		return &iteratorValue{list: v, limit: v.Len()}, nil
 	case *runtime.Generator:
 		return &iteratorValue{generator: v, consumer: vm}, nil
 	case runtime.Range:
@@ -6008,10 +6073,16 @@ func (vm *VM) execDel(instruction Instruction) error {
 		}
 		value = v
 	case 1:
-		if slot < 0 || int(slot) >= len(vm.curGlobals) {
+		if slot < 0 {
 			return vm.runtimeError(instruction, "del: global slot out of range")
 		}
-		value = vm.curGlobals[slot].ToValue()
+		if int(slot) >= len(vm.curGlobals) {
+			if err := ensureSlot(&vm.globals, slot, "global"); err != nil {
+				return vm.callPropagate(instruction, err)
+			}
+			vm.curGlobals = vm.globals
+		}
+		value = settledGlobal(vm.curGlobals[slot]).ToValue()
 	default:
 		return vm.runtimeError(instruction, "del: unknown binding kind %d", kind)
 	}
@@ -6371,6 +6442,13 @@ func (vm *VM) execRange(instruction Instruction, exclusive bool) error {
 	if step.Sign() == 0 {
 		return vm.runtimeError(instruction, "range step cannot be zero")
 	}
+	name := "range"
+	if exclusive {
+		name = "zrange"
+	}
+	if err := native.CheckRangeList(name, startBig, endBig, step, exclusive); err != nil {
+		return vm.callPropagate(instruction, err)
+	}
 	var elements []runtime.Value
 	current := new(big.Int).Set(startBig)
 	for {
@@ -6448,6 +6526,14 @@ func newRangeIterator(value runtime.Range) *iteratorValue {
 
 func (iter *iteratorValue) next() (runtime.Value, bool, error) {
 	if iter.list != nil {
+		if runtime.AsyncActive() {
+			value, ok := iter.list.At(iter.index)
+			if !ok || iter.index >= iter.limit {
+				return nil, false, nil
+			}
+			iter.index++
+			return value, true, nil
+		}
 		if iter.index >= iter.limit || iter.index >= len(iter.list.Elements) {
 			return nil, false, nil
 		}
@@ -6546,7 +6632,11 @@ func (vm *VM) unpackList(instruction Instruction) error {
 	}
 	targets := instruction.Operands[2:]
 	list, ok := value.(*runtime.List)
-	if !ok || len(list.Elements) != len(targets) {
+	var items []runtime.Value
+	if ok {
+		items = list.Items()
+	}
+	if !ok || len(items) != len(targets) {
 		kind := "loop"
 		if instruction.Operands[1] == 1 {
 			kind = "comprehension"
@@ -6554,7 +6644,7 @@ func (vm *VM) unpackList(instruction Instruction) error {
 		return vm.runtimeError(instruction, "cannot destructure %s into %d %s variables", value.TypeName(), len(targets), kind)
 	}
 	for i, slot := range targets {
-		if err := vm.setLocal(slot, list.Elements[i]); err != nil {
+		if err := vm.setLocal(slot, items[i]); err != nil {
 			return vm.callPropagate(instruction, err)
 		}
 	}
@@ -6662,7 +6752,7 @@ func (vm *VM) addDefer(action deferredAction) {
 // expandDeferSpread reads the frozen spread reference's CURRENT elements (fire time, not registration time) so an in-place mutation after defer is visible, matching the evaluator.
 // mergeBoundaryFrames splices this VM's frames onto an error thrown in a sub-VM (defer wrapper, module hop), whose trace stops at the boundary; boundaryLine is the call site in this VM.
 func (vm *VM) mergeBoundaryFrames(thrown runtime.Error, boundaryLine int) runtime.Error {
-	if thrown.CallerLinked {
+	if thrown.CallerLinked || thrown.TraceSealed() {
 		return thrown
 	}
 	outer, outerTop, linked := vm.snapshotTrace()
@@ -6674,7 +6764,7 @@ func (vm *VM) mergeBoundaryFrames(thrown runtime.Error, boundaryLine int) runtim
 			// Raised entering a frameless run: the boundary call is where it failed.
 			thrown.ErrorLine = boundaryLine
 		}
-		thrown.TraceFrames = append(append([]runtime.StackFrame{}, thrown.TraceFrames...), outer...)
+		thrown.AppendOuterFrames(outer)
 		thrown.TopLevelLine = outerTop
 	} else if thrown.TopLevelLine == 0 {
 		thrown.TopLevelLine = boundaryLine
@@ -7196,17 +7286,18 @@ func cloneContainerDefault(v runtime.Value) runtime.Value {
 		})
 		return runtime.DictFromEntries(cloned, &order)
 	case runtime.Set:
-		cloned := make(map[string]runtime.SetEntry, len(val.Elements))
-		for k, entry := range val.Elements {
+		cloned := make(map[string]runtime.SetEntry, val.Len())
+		for k, entry := range val.All() {
 			cloned[k] = entry
 		}
 		return runtime.NewSet(cloned)
 	case *runtime.List:
-		if len(val.Elements) == 0 {
+		items := val.Items()
+		if len(items) == 0 {
 			return &runtime.List{Elements: nil}
 		}
-		cloned := make([]runtime.Value, len(val.Elements))
-		copy(cloned, val.Elements)
+		cloned := make([]runtime.Value, len(items))
+		copy(cloned, items)
 		return &runtime.List{Elements: cloned}
 	}
 	return v
@@ -7501,6 +7592,9 @@ func (vm *VM) bitwiseInfix(instruction Instruction, ip int) (int, error) {
 		if !rb.IsUint64() {
 			return 0, vm.typedFault(instruction, "ValueError", fmt.Sprintf("shift amount must be a non-negative int, got %s", rb.String()))
 		}
+		if err := native.CheckShiftBits(lb, rb); err != nil {
+			return 0, vm.callPropagate(instruction, err)
+		}
 		result = new(big.Int).Lsh(lb, uint(rb.Uint64()))
 	case OpRShift:
 		if !rb.IsUint64() {
@@ -7635,9 +7729,28 @@ func (vm *VM) getGlobal(slot int64) (runtime.Value, error) {
 			return s, nil
 		case *runtime.ImportedVar:
 			return vm.importedVarValue(boxed), nil
+		case *runtime.LazyCopy:
+			vm.settleGlobal(slot, boxed)
+			return vm.getGlobal(slot)
 		}
 	}
 	return value.ToValue(), nil
+}
+
+// settleGlobal replaces a deferred global with the request's copy unless the slot changed meanwhile.
+func (vm *VM) settleGlobal(slot int64, lazy *runtime.LazyCopy) {
+	value := runtime.VMValueFromValue(lazy.Settle())
+	if !vm.bridgeActive.Load() {
+		vm.curGlobals[slot] = value
+		return
+	}
+	vm.globalsMu.Lock()
+	if int(slot) < len(vm.curGlobals) {
+		if cur, ok := vm.curGlobals[slot].Boxed.(*runtime.LazyCopy); ok && cur == lazy {
+			vm.curGlobals[slot] = value
+		}
+	}
+	vm.globalsMu.Unlock()
 }
 
 func (vm *VM) getGlobalVM(slot int64) (runtime.VMValue, error) {
@@ -7661,6 +7774,9 @@ func (vm *VM) getGlobalVM(slot int64) (runtime.VMValue, error) {
 			return materialized, nil
 		case *runtime.ImportedVar:
 			return runtime.VMValueFromValue(vm.importedVarValue(boxed)), nil
+		case *runtime.LazyCopy:
+			vm.settleGlobal(slot, boxed)
+			return vm.getGlobalVM(slot)
 		}
 	}
 	return value, nil
@@ -8038,7 +8154,7 @@ func (vm *VM) uncaughtThrowError(instruction Instruction, thrown runtime.Error) 
 	frames := thrown.TraceFrames
 	errorLine := thrown.ErrorLine
 	topLevel := thrown.TopLevelLine
-	if len(frames) == 0 {
+	if len(frames) == 0 && !thrown.TraceSealed() {
 		var topLine int
 		frames, topLine, thrown.CallerLinked = vm.snapshotTrace()
 		if errorLine == 0 {
@@ -8060,7 +8176,7 @@ func (vm *VM) uncaughtThrowError(instruction Instruction, thrown runtime.Error) 
 		Class:        thrown.Class,
 		Message:      thrown.Message,
 		ErrorLine:    errorLine,
-		Frames:       slices.Clone(frames),
+		Frames:       frames[:len(frames):len(frames)],
 		TopLevelLine: topLevel,
 	}
 	return &wrappedError{uncaught: u, inner: vmThrownError{err: thrown}}
@@ -8083,18 +8199,17 @@ func bridgedError(err error) error {
 
 func (vm *VM) withBridgedCallerFrames(err error, thrown runtime.Error, callLine int) runtime.Error {
 	var bridged bridgedCallError
-	if !errors.As(err, &bridged) || len(thrown.TraceFrames) == 0 || thrown.CallerLinked {
+	if !errors.As(err, &bridged) || len(thrown.TraceFrames) == 0 || thrown.CallerLinked || thrown.TraceSealed() {
 		return thrown
 	}
 	outer, topLevel, linked := vm.snapshotTrace()
 	thrown.CallerLinked = linked
-	frames := append(append([]runtime.StackFrame{}, thrown.TraceFrames...), outer...)
 	if len(outer) > 0 {
-		frames[len(thrown.TraceFrames)].CallLine = callLine
+		outer[0].CallLine = callLine
 	} else {
 		topLevel = callLine
 	}
-	thrown.TraceFrames = frames
+	thrown.AppendOuterFrames(outer)
 	thrown.TopLevelLine = topLevel
 	return thrown
 }

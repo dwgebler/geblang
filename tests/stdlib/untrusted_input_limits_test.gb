@@ -1,0 +1,422 @@
+/**
+ * @title Untrusted input limits
+ * @summary Parsers and casts reject inputs whose cost would not be bounded by their size.
+ */
+import test;
+import json;
+import http;
+import xml;
+import toml;
+import image;
+import bytes;
+import pcre;
+import markdown;
+
+class DecimalExponentLimitTest extends test.Test {
+    func errorText(callable action): string {
+        try {
+            action();
+        } catch (Error e) {
+            return "${typeof(e)}: ${e.message}";
+        }
+        return "no error";
+    }
+
+    @test
+    func jsonRejectsHugeExponent(): void {
+        this.assertEquals(
+            "ParseError: decimal exponent 99999999 out of range (limit 10000)",
+            this.errorText(func(): void {
+                json.parse("[1e99999999]");
+            })
+        );
+        this.assertFalse(json.validate("[1e-99999999]"));
+    }
+
+    @test
+    func castRejectsHugeExponent(): void {
+        this.assertEquals(
+            "ValueError: decimal exponent -99999999 out of range (limit 10000)",
+            this.errorText(func(): void {
+                let d = "1e-99999999" as decimal;
+            })
+        );
+        this.assertFalse("1e99999999".isDecimal());
+        this.assertNull("1e99999999".toDecimalOrNull());
+    }
+
+    @test
+    func exponentAtLimitStillParses(): void {
+        this.assertTrue((json.parse("[1e10000]")[0] as decimal) > 0);
+        this.assertTrue(("1e-10000" as decimal) > 0);
+        this.assertEquals("0.0025", "${"2.5e-3" as decimal}");
+    }
+
+    @test
+    func streamingReaderReportsErrorEvent(): void {
+        let r = json.reader("[1, 1e99999999]");
+        list<string> types = [];
+        let ev = r.next();
+        while (ev != null) {
+            types.push(ev["type"] as string);
+            ev = r.next();
+        }
+        r.close();
+        this.assertEquals(["startArray", "value", "error"], types);
+    }
+}
+
+class NumberDigitLimitTest extends test.Test {
+    func errorText(callable action): string {
+        try {
+            action();
+        } catch (Error e) {
+            return "${typeof(e)}: ${e.message}";
+        }
+        return "no error";
+    }
+
+    @test
+    func jsonRejectsOverlongNumbers(): void {
+        string digits = "7".repeat(10001);
+        this.assertEquals(
+            "ParseError: number has more than 10000 digits",
+            this.errorText(func(): void {
+                json.parse("[" + digits + "]");
+            })
+        );
+        this.assertEquals(
+            "ParseError: number has more than 10000 digits",
+            this.errorText(func(): void {
+                json.parse("[0." + digits + "]");
+            })
+        );
+    }
+
+    @test
+    func castsRejectOverlongNumbers(): void {
+        string digits = "7".repeat(10001);
+        this.assertEquals(
+            "ValueError: number has more than 10000 digits",
+            this.errorText(func(): void {
+                let n = digits as int;
+            })
+        );
+        this.assertEquals(
+            "ValueError: number has more than 10000 digits",
+            this.errorText(func(): void {
+                let n = digits as decimal;
+            })
+        );
+        this.assertEquals(
+            "ValueError: string.toInt: number has more than 10000 digits",
+            this.errorText(func(): void {
+                let n = digits.toInt(16);
+            })
+        );
+        this.assertFalse(digits.isInt());
+        this.assertNull(digits.toIntOrNull());
+    }
+
+    @test
+    func numbersAtLimitStillParse(): void {
+        string digits = "7".repeat(10000);
+        this.assertTrue((json.parse("[" + digits + "]")[0] as int) > 0);
+        this.assertTrue((digits as int) > 0);
+        this.assertTrue(("-" + digits) as int < 0);
+    }
+
+    @tag("integration")
+    @test
+    func queryIntTreatsOverlongNumberAsMissing(): void {
+        let server = http.listen(
+            "127.0.0.1:0",
+            func(Request req): Response { return http.jsonResponse({"n": req.queryInt("n")}); },
+            {}
+        );
+        string base = "http://" + http.serverAddr(server) + "/?n=";
+        let tooLong = http.request(base + "7".repeat(10001)).send().json();
+        let atLimit = http.request(base + "7".repeat(10000)).send().json();
+        http.close(server);
+
+        this.assertNull(tooLong["n"]);
+        this.assertTrue((atLimit["n"] as int) > 0);
+    }
+}
+
+class XmlTreeLimitTest extends test.Test {
+    func errorText(callable action): string {
+        try {
+            action();
+        } catch (Error e) {
+            return "${typeof(e)}: ${e.message}";
+        }
+        return "no error";
+    }
+
+    @test
+    func parseRejectsDeepNesting(): void {
+        string deep = "<a>".repeat(513) + "</a>".repeat(513);
+        this.assertEquals(
+            "ParseError: xml: maximum nesting depth exceeded",
+            this.errorText(func(): void {
+                xml.parse(deep);
+            })
+        );
+        this.assertFalse(xml.validate(deep));
+        this.assertEquals("a", xml.parse("<a>".repeat(512) + "</a>".repeat(512))["name"]);
+    }
+
+    @test
+    func parseHonoursMaxNodes(): void {
+        string flat = "<r>" + "<a/>".repeat(10) + "</r>";
+        this.assertEquals(
+            "ParseError: xml: document has more than 5 elements",
+            this.errorText(func(): void {
+                xml.parse(flat, {"maxNodes": 5});
+            })
+        );
+        this.assertFalse(xml.tryParse(flat, {"maxNodes": 5})["ok"] as bool);
+        this.assertEquals(10, (xml.parse(flat, {"maxNodes": 11})["children"] as list<any>).length());
+        this.assertThrows(func(): void {
+            xml.parse(flat, {"maxNodes": 0});
+        });
+    }
+
+    @test
+    func readerStreamsBeyondTreeLimits(): void {
+        string deep = "<a>".repeat(600) + "</a>".repeat(600);
+        let r = xml.reader(deep);
+        int count = 0;
+        let ev = r.next();
+        while (ev != null) {
+            count = count + 1;
+            ev = r.next();
+        }
+        r.close();
+        this.assertEquals(1200, count);
+    }
+}
+
+class TomlDepthLimitTest extends test.Test {
+    func parses(string text): bool {
+        try {
+            toml.parse(text);
+        } catch (ParseError e) {
+            return false;
+        }
+        return true;
+    }
+
+    @test
+    func dottedKeysLimitedTo128Levels(): void {
+        this.assertTrue(this.parses("a" + ".a".repeat(127) + " = 1"));
+        this.assertFalse(this.parses("a" + ".a".repeat(128) + " = 1"));
+    }
+
+    @test
+    func inlineTablesAndArraysLimitedTo128Levels(): void {
+        this.assertTrue(this.parses("a = " + "{b=".repeat(127) + "1" + "}".repeat(127)));
+        this.assertFalse(this.parses("a = " + "{b=".repeat(128) + "1" + "}".repeat(128)));
+        this.assertTrue(this.parses("a = " + "[".repeat(127) + "1" + "]".repeat(127)));
+        this.assertFalse(this.parses("a = " + "[".repeat(128) + "1" + "]".repeat(128)));
+    }
+
+    @test
+    func tableHeaderPathCountsTowardsKeys(): void {
+        this.assertTrue(this.parses("[" + "a.".repeat(63) + "b]\n" + "c.".repeat(63) + "d = 1"));
+        this.assertFalse(this.parses("[" + "a.".repeat(64) + "b]\n" + "c.".repeat(64) + "d = 1"));
+    }
+
+    @test
+    func punctuationInsideStringsAndCommentsIsIgnored(): void {
+        let doc = toml.parse("title = \"a.b.{[\" # x.{[\n[server]\nname = 'q.r'\n");
+        this.assertEquals("a.b.{[", doc["title"]);
+        this.assertEquals("q.r", doc["server"]["name"]);
+    }
+}
+
+const string PNG_HEADER_20000_SQUARE = "89504e470d0a1a0a0000000d4948445200004e2000004e200806000000e37046390000000b49444154789c63604005000010000139bd8f650000000049454e44ae426082";
+
+class ImagePixelLimitTest extends test.Test {
+    func errorText(callable action): string {
+        try {
+            action();
+        } catch (Error e) {
+            return "${typeof(e)}: ${e.message}";
+        }
+        return "no error";
+    }
+
+    @test
+    func loadRejectsOversizedHeaderBeforeDecoding(): void {
+        bytes data = bytes.fromHex(PNG_HEADER_20000_SQUARE);
+        this.assertEquals(
+            "ValueError: image.load: 20000x20000 image exceeds 50000000 pixels",
+            this.errorText(func(): void {
+                image.loadBytes(data);
+            })
+        );
+    }
+
+    @test
+    func maxPixelsOptionOverridesDefault(): void {
+        bytes png = image.blank(4, 3, "white").encode("png");
+        this.assertEquals(
+            "ValueError: image.load: 4x3 image exceeds 11 pixels",
+            this.errorText(func(): void {
+                image.loadBytes(png, {"maxPixels": 11});
+            })
+        );
+        this.assertEquals(4, image.loadBytes(png, {"maxPixels": 12}).width());
+    }
+
+    @test
+    func blankAndResizeAreBounded(): void {
+        this.assertEquals(
+            "ValueError: image.blank: 100000x100000 image exceeds 50000000 pixels",
+            this.errorText(func(): void {
+                image.blank(100000, 100000);
+            })
+        );
+        this.assertEquals(
+            "ValueError: image.resize: 10000x10000 image exceeds 50000000 pixels",
+            this.errorText(func(): void {
+                image.blank(2, 2).resize(10000, 10000);
+            })
+        );
+    }
+}
+
+class PcreTimeoutTest extends test.Test {
+    func errorText(callable action): string {
+        try {
+            action();
+        } catch (Error e) {
+            return "${typeof(e)}: ${e.message}";
+        }
+        return "no error";
+    }
+
+    @test
+    func backtrackingStopsAtDefaultTimeout(): void {
+        string evil = "a".repeat(40) + "b";
+        this.assertEquals(
+            "TimeoutError: pcre.test: match exceeded 2s",
+            this.errorText(func(): void {
+                pcre.test("^(a+)+$", evil);
+            })
+        );
+    }
+
+    @test
+    func compileTimeoutOptionOverridesDefault(): void {
+        let quick = pcre.compile("^(a+)+$", "", {"timeoutMs": 20});
+        this.assertEquals(
+            "TimeoutError: pcre.test: match exceeded 20ms",
+            this.errorText(func(): void {
+                quick.test("a".repeat(40) + "b");
+            })
+        );
+        this.assertTrue(pcre.compile("^a+$", "", {"timeoutMs": 0}).test("aaa"));
+        this.assertThrows(func(): void {
+            pcre.compile("a", "", {"timeoutMs": -1});
+        });
+    }
+}
+
+class MarkdownNestingLimitTest extends test.Test {
+    func errorText(callable action): string {
+        try {
+            action();
+        } catch (Error e) {
+            return "${typeof(e)}: ${e.message}";
+        }
+        return "no error";
+    }
+
+    @test
+    func deepListsAndQuotesRaise(): void {
+        this.assertEquals(
+            "ValueError: markdown.renderHtml: nesting deeper than 100 levels",
+            this.errorText(func(): void {
+                markdown.renderHtml("- ".repeat(101) + "x");
+            })
+        );
+        this.assertEquals(
+            "ValueError: markdown.parse: nesting deeper than 100 levels",
+            this.errorText(func(): void {
+                markdown.parse(">".repeat(101) + "x");
+            })
+        );
+        this.assertEquals(
+            "ValueError: markdown.stripText: nesting deeper than 100 levels",
+            this.errorText(func(): void {
+                markdown.stripText("  ".repeat(150) + "- x");
+            })
+        );
+    }
+
+    @test
+    func nestingAtLimitAndOptionStillRender(): void {
+        this.assertTrue(markdown.renderHtml("- ".repeat(100) + "x").contains("<li>x</li>"));
+        this.assertTrue(
+            markdown.renderHtml("- ".repeat(150) + "x", {"maxNesting": 200}).contains("<li>x</li>")
+        );
+        this.assertEquals("<pre><code>- - -\n</code></pre>\n", markdown.renderHtml("    - - -"));
+    }
+}
+
+class JsonValueBudgetTest extends test.Test {
+    @test
+    func parseRejectsDocumentsBeyondMaxValues(): void {
+        let within = json.parse("[1,2]", {"maxValues": 3});
+
+        let result = json.tryParse("[1,2,3]", {"maxValues": 3});
+
+        this.assertEquals([1, 2], within);
+        this.assertFalse(result["ok"] as bool);
+        this.assertTrue((result["error"] as string).contains("more than 3 values"));
+    }
+
+    @tag("integration")
+    @test
+    func requestJsonHonoursServerMaxBodyValues(): void {
+        let server = http.listen("127.0.0.1:0", func(Request req): Response {
+            try {
+                return http.jsonResponse(req.json());
+            } catch (ParseError e) {
+                return http.response(e.message, 400);
+            }
+        }, {"maxBodyValues": 3});
+        try {
+            string base = "http://" + http.serverAddr(server);
+
+            let ok = http.request(base + "/").withMethod("POST").withBody("[1,2]").send();
+            let over = http.request(base + "/").withMethod("POST").withBody("[1,2,3]").send();
+
+            this.assertEquals(200, ok.status());
+            this.assertEquals(400, over.status());
+            this.assertTrue(over.text().contains("more than 3 values"));
+        } finally {
+            http.close(server);
+        }
+    }
+
+    @tag("integration")
+    @test
+    func requestJsonAcceptsLargeBodiesUnderTheDefault(): void {
+        let server = http.listen("127.0.0.1:0", func(Request req): Response {
+            return http.jsonResponse((req.json() as list<any>).length());
+        });
+        try {
+            string body = "[" + "0,".repeat(99999) + "0]";
+
+            let r = http.request("http://" + http.serverAddr(server) + "/").withMethod("POST").withBody(body).send();
+
+            this.assertEquals("100000", r.text());
+        } finally {
+            http.close(server);
+        }
+    }
+}

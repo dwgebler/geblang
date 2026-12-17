@@ -22,15 +22,11 @@ func newIsolationScope() *IsolationScope {
 	return &IsolationScope{cloner: runtime.NewIsolatedCloner()}
 }
 
-// cloneRoot copies the handler module's globals, and the handler itself when it is a closure, through the scope's cloner.
-func (s *IsolationScope) cloneRoot(globals []runtime.VMValue, callable runtime.Value) ([]runtime.VMValue, runtime.Value) {
+// CopyLazy copies one program value into the request.
+func (s *IsolationScope) CopyLazy(value runtime.Value) runtime.Value {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	out := s.cloner.CloneVMValues(globals)
-	if callable != nil {
-		callable = s.cloner.CloneValue(callable)
-	}
-	return out, callable
+	return s.cloner.CloneValue(value)
 }
 
 func (s *IsolationScope) setRoot(vm *VM) {
@@ -50,7 +46,7 @@ func (s *IsolationScope) end() bool {
 // GlobalsSource hands the program's globals for a module to copy, under whatever lock guards them; false when the module has none.
 type GlobalsSource func(copy func(globals []runtime.VMValue)) bool
 
-// Owner returns the VM holding this request's copy of module's globals, copying program globals from source on first access; nil when source has none.
+// Owner returns the VM holding this request's copy of module's globals, taking program globals from source on first access; nil when source has none.
 func (s *IsolationScope) Owner(module string, source GlobalsSource) *VM {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -62,7 +58,7 @@ func (s *IsolationScope) Owner(module string, source GlobalsSource) *VM {
 		return owner
 	}
 	var globals []runtime.VMValue
-	if !source(func(program []runtime.VMValue) { globals = s.cloner.CloneVMValues(usedGlobals(program)) }) {
+	if !source(func(program []runtime.VMValue) { globals = runtime.DeferVMValues(usedGlobals(program), s) }) {
 		return nil
 	}
 	return s.addOwnerLocked(module, globals)

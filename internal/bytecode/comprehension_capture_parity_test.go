@@ -23,8 +23,13 @@ for (i in [1, 2, 3]) {
     shared.push(() => i);
 }
 io.println(shared.map((callable f) => f()));
+let counted = [];
+for (let i = 1; i <= 3; i += 1) {
+    counted.push(() => i);
+}
+io.println(counted.map((callable f) => f()));
 `)
-	want := "[1, 2, 3]\n[\"a=1\", \"b=2\"]\n[13, 14, 23, 24]\n[6, 7]\nn\n[4, 9, 16]\n[3, 3, 3]\n"
+	want := "[1, 2, 3]\n[\"a=1\", \"b=2\"]\n[13, 14, 23, 24]\n[6, 7]\nn\n[4, 9, 16]\n[1, 2, 3]\n[4, 4, 4]\n"
 	if ev != want || vm != want {
 		t.Fatalf("evaluator %q, vm %q, want %q", ev, vm, want)
 	}

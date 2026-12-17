@@ -1,0 +1,51 @@
+/**
+ * @title Source nesting limit
+ * @summary Source nested more than 1000 levels deep (parentheses or blocks)
+ * is rejected with one parse error on both runtimes; shallower nesting runs.
+ */
+import test;
+import io;
+import pathlib;
+import proc;
+import sys;
+import streams;
+
+func runSource(string name, string source, list<string> flags): string {
+    let path = pathlib.join(sys.tmpdir(), "geblang_nesting_${sys.pid()}_${name}.gb").toString();
+    io.writeText(path, source);
+    let p = proc.spawn(sys.executable(), ["run", ...flags, path]);
+    let out = p.stdout.readAll() + (p.stderr as streams.IOStream).readAll();
+    p.wait();
+    io.remove(path);
+    return out;
+}
+
+func parens(int depth): string {
+    return "import io;\nio.println(" + "(".repeat(depth) + "7" + ")".repeat(depth) + ");\n";
+}
+
+func blocks(int depth): string {
+    return "import io;\nfunc f(): void {\n" + "if (true) {\n".repeat(depth) + "io.println(\"deep\");\n" + "}\n".repeat(depth) + "}\nf();\n";
+}
+
+class ParserNestingLimitTest extends test.Test {
+    @test
+    func shallowNestingRuns(): void {
+        for (flags in [[], ["--disable-vm"]]) {
+            this.assertEquals("7\n", runSource("p", parens(900), flags));
+            this.assertEquals("deep\n", runSource("b", blocks(900), flags));
+        }
+    }
+
+    @test
+    func nestingPastTheLimitIsOneParseError(): void {
+        for (flags in [[], ["--disable-vm"]]) {
+            for (source in [parens(1200), blocks(1200)]) {
+                let out = runSource("x", source, flags);
+
+                this.assertContains(out, "code is nested more than 1000 levels deep");
+                this.assertFalse(out.contains("expected next token"));
+            }
+        }
+    }
+}

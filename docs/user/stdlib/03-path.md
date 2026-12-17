@@ -219,10 +219,10 @@ not modify the original.
 
 ```gb
 let report = pathlib.of("/tmp/data/report.csv");
-let json = report.withExt("json");
+let jsonPath = report.withExt("json");
 
-io.println(report.toString()); # /tmp/data/report.csv
-io.println(json.toString());   # /tmp/data/report.json
+io.println(report.toString());   # /tmp/data/report.csv
+io.println(jsonPath.toString()); # /tmp/data/report.json
 ```
 
 Glob relative to a directory:

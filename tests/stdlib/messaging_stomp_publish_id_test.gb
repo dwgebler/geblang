@@ -1,0 +1,80 @@
+/**
+ * @title STOMP publish message ids
+ * @summary publishWithId sends the caller's id in the SEND frame, publish
+ * sends a random one, and ids that would break the frame are rejected.
+ */
+import test;
+import net;
+import async;
+import bytes;
+import messaging;
+
+/** Accepts one client, completes the handshake and returns the first SEND frame it receives. */
+func captureSend(callable publishTo): string {
+    let listener = net.listenTcp("127.0.0.1:0");
+    let server = async.run(func(): string {
+        let conn = net.accept(listener);
+        net.setDeadline(conn, 5000);
+        string seen = "";
+        while (!seen.contains("CONNECT")) { seen = seen + bytes.toString(net.read(conn, 65536) as bytes); }
+        net.write(conn, "CONNECTED\nversion:1.2\n\n\u{0}");
+        string sent = "";
+        while (!sent.contains("SEND") || !sent.endsWith("\u{0}")) { sent = sent + bytes.toString(net.read(conn, 65536) as bytes); }
+        net.close(conn);
+        net.close(listener);
+        return sent.substring(sent.indexOf("SEND"), sent.length());
+    });
+    let parts = net.splitHostPort(net.localAddr(listener) as string);
+    let q = messaging.connect({"driver": "stomp", "host": parts["host"], "port": (parts["port"] as string).toInt(), "destination": "/queue/q"});
+    publishTo(q);
+    return await server;
+}
+
+func headerValue(string frame, string name): string {
+    for (line in frame.split("\n")) {
+        if (line.startsWith(name + ":")) {
+            return line.substring(name.length() + 1, line.length());
+        }
+    }
+    return "";
+}
+
+class MessagingStompPublishIdTest extends test.Test {
+    @test
+    func publishWithIdSendsTheGivenId(): void {
+        let frame = captureSend(func(any q): void { q.publishWithId("hello", "order-42"); });
+
+        this.assertEquals("order-42", headerValue(frame, "geblang-message-id"));
+        this.assertEquals("5", headerValue(frame, "content-length"));
+    }
+
+    @test
+    func publishSendsARandomId(): void {
+        let first = headerValue(captureSend(func(any q): void { q.publish("a"); }), "geblang-message-id");
+        let second = headerValue(captureSend(func(any q): void { q.publish("a"); }), "geblang-message-id");
+
+        this.assertEquals(32, first.length());
+        this.assertNotEquals(first, second);
+    }
+
+    @test
+    func idsThatWouldBreakTheFrameAreRejected(): void {
+        for (bad in ["", "a\nb", "a\rb", "a:b", "a\\b"]) {
+            string message = "";
+            try {
+                captureSend(func(any q): void {
+                    try {
+                        q.publishWithId("x", bad);
+                    } catch (ValueError e) {
+                        message = e.message;
+                        q.publish("x");
+                    }
+                });
+            } catch (Error e) {
+                message = "unexpected " + e.message;
+            }
+
+            this.assertContains(message, "messageId must be non-empty");
+        }
+    }
+}

@@ -191,7 +191,7 @@ var pureBuiltins = map[string]map[string]struct{}{
 		"close": {}, "isClosed": {},
 	},
 	"sys": {
-		"hostname": {}, "pid": {}, "goroutineId": {}, "platform": {}, "arch": {}, "cpuCount": {}, "setGcPercent": {},
+		"hostname": {}, "pid": {}, "executable": {}, "goroutineId": {}, "platform": {}, "arch": {}, "cpuCount": {}, "setGcPercent": {},
 		"tmpdir": {}, "homedir": {}, "username": {}, "environ": {}, "osVersion": {},
 	},
 	"json": {

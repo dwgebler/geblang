@@ -214,6 +214,8 @@ func buildErrorStackTrace(err runtime.Error) runtime.ErrorStackTrace {
 		}
 		return ParseErrorStackTrace(raw)
 	}
+	// Backends store repeats differently; collapsing first gives both the same capped expansion.
+	err.TraceFrames = runtime.CollapseFrames(err.TraceFrames)
 	var frames []runtime.ErrorStackFrame
 	// innermost frame uses ErrorLine (not CallLine)
 	firstName := err.TraceFrames[0].Name

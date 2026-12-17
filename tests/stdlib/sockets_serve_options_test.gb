@@ -94,4 +94,28 @@ class SocketsServeOptionsTest extends test.Test {
         this.assertThrows(func(): void { sockets.serve("127.0.0.1", 0, handler, {"idleTimeoutMs": -1}); }, "idleTimeoutMs must be a non-negative int");
         this.assertThrows(func(): void { net.serve("127.0.0.1", 0, handler, {"idleTimeoutMs": "soon"}); }, "idleTimeoutMs must be a non-negative int");
     }
+
+    @tag("integration")
+    @test
+    func maxConnectionsHoldsExtraClientsUntilOneCloses(): void {
+        let accepted = ch.Channel<string>(4);
+        let server = sockets.serve("127.0.0.1", 0, func(sockets.Socket conn): void {
+            accepted.send("accepted");
+            conn.readLine();
+        }, {"maxConnections": 1});
+        let first = sockets.dial("127.0.0.1", this.port(server));
+        string firstAccepted = accepted.recv() as string;
+
+        let second = sockets.dial("127.0.0.1", this.port(server));
+        sys.sleep(300);
+        let whileFirstOpen = accepted.tryRecv();
+        first.close();
+        string afterClose = accepted.recv() as string;
+        second.close();
+        server.close();
+
+        this.assertEquals("accepted", firstAccepted);
+        this.assertEquals(null, whileFirstOpen);
+        this.assertEquals("accepted", afterClose);
+    }
 }

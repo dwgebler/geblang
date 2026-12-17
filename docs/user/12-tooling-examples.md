@@ -438,11 +438,12 @@ $ geblang check app.gb
 app.gb: warning[vm-unsupported]: bytecode compiler does not support <construct> yet
 ```
 
-The code is valid and runs under the evaluator, so this is not an error. The
-warning tells you that until the VM gains support, the file needs
-`--disable-vm` for `geblang run` and `geblang build`, and
+The code is valid and runs under the evaluator, so this is not an error.
+`geblang run` and binaries from `geblang build` fall back to the evaluator for
+it automatically (`geblang build` prints a warning; `geblang run --vm-strict`
+fails instead of falling back). Its tests need
 `geblang test --runtime=evaluator` (or a documented `# @vm-divergence`
-annotation) for its tests.
+annotation), because `geblang test` does not fall back.
 
 Every **error** is rejected by both backends before any code runs. The
 evaluator runs the same static checks as the bytecode compiler when it loads

@@ -1,0 +1,99 @@
+/**
+ * @title Async shared collections
+ * @summary Async tasks writing, reading and iterating one shared dict or set
+ * do not crash, and single writes are not lost: the dict or set serialises
+ * its own operations while tasks run. Covers literal dicts, dicts built by
+ * natives (json.parse), sets, and a dict held in an instance field.
+ */
+import test;
+import async;
+import json;
+
+class Registry {
+    dict<string, int> entries = {};
+}
+
+func runTasks(int count, func(int): void body): void {
+    list<any> tasks = [];
+    for (t in 0..<count) {
+        int id = t;
+        tasks.push(async.run(func(): void { body(id); }));
+    }
+    for (task in tasks) {
+        async.await(task);
+    }
+}
+
+class AsyncSharedCollectionsTest extends test.Test {
+    @test
+    func dictWritesFromManyTasksAreAllKept(): void {
+        dict<string, int> seen = {};
+
+        runTasks(16, func(int t): void {
+            for (i in 0..<500) {
+                seen["t${t}-${i}"] = i;
+                let _ = seen.get("t0-${i}");
+            }
+        });
+
+        this.assertEquals(8000, seen.length());
+    }
+
+    @test
+    func setAddsFromManyTasksAreAllKept(): void {
+        set<string> seen = {};
+
+        runTasks(16, func(int t): void {
+            for (i in 0..<500) {
+                seen.add("t${t}-${i}");
+                let _ = seen.contains("t0-${i}");
+            }
+        });
+
+        this.assertEquals(8000, seen.length());
+    }
+
+    @test
+    func iteratingWhileOtherTasksWriteDoesNotCrash(): void {
+        dict<string, int> d = {};
+        set<int> s = {};
+        list<int> totals = [0, 0];
+
+        runTasks(8, func(int t): void {
+            for (i in 0..<300) {
+                if (t % 2 == 0) {
+                    d["k${t}-${i}"] = i;
+                    s.add(t * 1000 + i);
+                } else {
+                    for (k, v in d) {
+                        let _ = k;
+                    }
+                    for (x in s) {
+                        let _ = x;
+                    }
+                }
+            }
+        });
+
+        totals[0] = d.length();
+        totals[1] = s.length();
+        this.assertEquals([1200, 1200], totals);
+    }
+
+    @test
+    func nativeBuiltDictAndFieldDictAcceptConcurrentWrites(): void {
+        let parsed = json.parse("{\"seed\": 1}") as dict<string, any>;
+        let registry = Registry();
+
+        runTasks(16, func(int t): void {
+            for (i in 0..<200) {
+                parsed["t${t}-${i}"] = i;
+                registry.entries["t${t}-${i}"] = i;
+                parsed.remove("t${t}-${i - 1}");
+            }
+        });
+
+        this.assertEquals(17, parsed.length());
+        this.assertEquals(3200, registry.entries.length());
+    }
+}

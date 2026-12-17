@@ -7,8 +7,9 @@ import "reflect"
 func FreezeShallowCopy(v Value) Value {
 	switch val := v.(type) {
 	case *List:
-		elems := make([]Value, len(val.Elements))
-		copy(elems, val.Elements)
+		items := val.Items()
+		elems := make([]Value, len(items))
+		copy(elems, items)
 		return PreserveCollectionType(val, &List{Elements: elems, Frozen: true, ElementTypes: append([]string(nil), val.ElementTypes...)})
 	case Dict:
 		frozen := NewDictHint(val.Len())
@@ -23,8 +24,8 @@ func FreezeShallowCopy(v Value) Value {
 		}
 		return frozen
 	case Set:
-		elements := make(map[string]SetEntry, len(val.Elements))
-		for k, e := range val.Elements {
+		elements := make(map[string]SetEntry, val.Len())
+		for k, e := range val.All() {
 			elements[k] = e
 		}
 		frozen := NewSet(elements)
@@ -132,17 +133,17 @@ func rekey(v Value) error {
 	collision := ClassifiedError{Class: "ValueError", Message: FrozenKeyCollisionMessage}
 	switch c := v.(type) {
 	case Set:
-		entries := make([]SetEntry, 0, len(c.Elements))
-		for _, e := range c.Elements {
+		entries := make([]SetEntry, 0, c.Len())
+		for _, e := range c.All() {
 			entries = append(entries, e)
 		}
-		clear(c.Elements)
+		c.Clear()
 		for _, e := range entries {
 			key := ElementKey(e.Value)
-			if _, taken := c.Elements[key]; taken {
+			if _, taken := c.Lookup(key); taken {
 				return collision
 			}
-			c.Elements[key] = e
+			c.Put(key, e)
 		}
 	case Dict:
 		if c.HasOnlyStringKeys() {
@@ -193,10 +194,11 @@ func (w *freezeWalk) freezeAt(v Value) Value {
 		if out, ok := done[val]; ok {
 			return out
 		}
-		frozen := &List{Elements: make([]Value, len(val.Elements)), Frozen: true, ElementTypes: append([]string(nil), val.ElementTypes...)}
+		items := val.Items()
+		frozen := &List{Elements: make([]Value, len(items)), Frozen: true, ElementTypes: append([]string(nil), val.ElementTypes...)}
 		out := PreserveCollectionType(val, frozen)
 		done[val] = out
-		for i, e := range val.Elements {
+		for i, e := range items {
 			frozen.Elements[i] = w.freeze(e)
 		}
 		return out
@@ -234,7 +236,7 @@ func (w *freezeWalk) freezeAt(v Value) Value {
 				return out
 			}
 		}
-		frozen := NewSet(make(map[string]SetEntry, len(val.Elements)))
+		frozen := NewSet(make(map[string]SetEntry, val.Len()))
 		frozen.Frozen = true
 		frozen.ElementTypes = append([]string(nil), val.ElementTypes...)
 		out := PreserveCollectionType(val, frozen)
@@ -242,8 +244,8 @@ func (w *freezeWalk) freezeAt(v Value) Value {
 			done[id] = out
 		}
 		w.keyed = append(w.keyed, out)
-		for k, entry := range val.Elements {
-			frozen.Elements[k] = SetEntry{Value: w.freeze(entry.Value)}
+		for k, entry := range val.All() {
+			frozen.Put(k, SetEntry{Value: w.freeze(entry.Value)})
 		}
 		return out
 	case *Instance:
@@ -288,7 +290,7 @@ func isDeepFrozen(v Value, seen map[any]bool, depth int) bool {
 			return true
 		}
 		seen[val] = true
-		for _, e := range val.Elements {
+		for _, e := range val.Items() {
 			if !isDeepFrozen(e, seen, depth+1) {
 				return false
 			}
@@ -314,7 +316,7 @@ func isDeepFrozen(v Value, seen map[any]bool, depth int) bool {
 		if !val.Frozen {
 			return false
 		}
-		for _, entry := range val.Elements {
+		for _, entry := range val.All() {
 			if !isDeepFrozen(entry.Value, seen, depth+1) {
 				return false
 			}

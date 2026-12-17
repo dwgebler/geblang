@@ -1,0 +1,164 @@
+/**
+ * @title Result size guards
+ * @summary Integer arguments that would build an oversized value raise ValueError instead of crashing.
+ */
+import test;
+import ndarray;
+import template;
+
+class SizeGuardTest extends test.Test {
+    int big = 9223372036854775807;
+    int small = -9223372036854775807 - 1;
+
+    func errorText(callable action): string {
+        try {
+            action();
+        } catch (Error e) {
+            return "${typeof(e)}: ${e.message}";
+        }
+        return "no error";
+    }
+
+    @test
+    func repeatRejectsHugeCount(): void {
+        this.assertEquals(
+            "ValueError: string.repeat: result exceeds 1 GiB",
+            this.errorText(func(): void {
+                "ab".repeat(this.big);
+            })
+        );
+        this.assertEquals(
+            "ValueError: string.repeat: result exceeds 1 GiB",
+            this.errorText(func(): void {
+                "ab".repeat(536870913);
+            })
+        );
+        this.assertEquals("ababab", "ab".repeat(3));
+        this.assertEquals("", "ab".repeat(-1));
+    }
+
+    @test
+    func padAndCenterRejectHugeWidth(): void {
+        this.assertEquals(
+            "ValueError: string.padStart: result exceeds 1 GiB",
+            this.errorText(func(): void {
+                "ab".padStart(this.big);
+            })
+        );
+        this.assertEquals(
+            "ValueError: string.padEnd: result exceeds 1 GiB",
+            this.errorText(func(): void {
+                "ab".padEnd(3000000000, "xy");
+            })
+        );
+        this.assertEquals(
+            "ValueError: string.center: result exceeds 1 GiB",
+            this.errorText(func(): void {
+                "ab".center(this.big);
+            })
+        );
+        this.assertEquals("ab", "ab".padStart(this.small));
+        this.assertEquals("ab", "ab".padEnd(this.small));
+        this.assertEquals("ab", "ab".center(this.small));
+        this.assertEquals("xyxab", "ab".padStart(5, "xy"));
+        this.assertEquals("**ab**", "ab".center(6, "*"));
+    }
+
+    @test
+    func shiftAndPowerRejectHugeResults(): void {
+        string bits = "ValueError: <<: result exceeds 67108864 bits";
+        string powBits = "ValueError: **: result exceeds 67108864 bits";
+        this.assertEquals(bits, this.errorText(func(): void {
+            let x = 1 << this.big;
+        }));
+        this.assertEquals(bits, this.errorText(func(): void {
+            let x = 1 << 67108864;
+        }));
+        this.assertEquals(powBits, this.errorText(func(): void {
+            let x = 2 ** 67108864;
+        }));
+        this.assertEquals(powBits, this.errorText(func(): void {
+            let x = 3 ** this.big;
+        }));
+        this.assertEquals(powBits, this.errorText(func(): void {
+            let x = 2.5 ** 100000000;
+        }));
+        this.assertTrue((1 << 67108863) == 2 ** 67108863);
+        this.assertEquals(1, 1 ** this.big);
+        this.assertEquals(-1, (-1) ** this.big);
+        this.assertEquals(243, 3 ** 5);
+    }
+
+    @test
+    func listBuildersRejectHugeCounts(): void {
+        this.assertEquals(
+            "ValueError: list.fill: result exceeds 1 GiB",
+            this.errorText(func(): void {
+                [1].fill(0, this.big);
+            })
+        );
+        this.assertEquals(
+            "ValueError: range: result exceeds 1 GiB",
+            this.errorText(func(): void {
+                let r = range(0, 10000000000);
+            })
+        );
+        this.assertEquals(
+            "ValueError: zrange: result exceeds 1 GiB",
+            this.errorText(func(): void {
+                let r = zrange(this.big, this.small);
+            })
+        );
+        this.assertEquals(
+            "ValueError: range.toList: result exceeds 1 GiB",
+            this.errorText(func(): void {
+                let r = (0..10000000000).toList();
+            })
+        );
+        this.assertEquals("[1, 0, 0]", "${[1].fill(0, 2)}");
+        this.assertEquals("[0, 1, 2, 3]", "${range(3)}");
+        this.assertEquals("[[1]]", "${[1, 2, 3].windowed(1, this.big)}");
+        this.assertEquals("[]", "${[1, 2, 3].windowed(this.big)}");
+    }
+
+    @test
+    func ndarrayRejectsHugeOrOverflowingShapes(): void {
+        this.assertEquals(
+            "ValueError: ndarray.zeros: result exceeds 1 GiB",
+            this.errorText(func(): void {
+                ndarray.zeros([4294967296, 4294967296]);
+            })
+        );
+        this.assertEquals(
+            "ValueError: ndarray.arange: result exceeds 1 GiB",
+            this.errorText(func(): void {
+                ndarray.arange(0, this.big);
+            })
+        );
+        this.assertEquals(
+            "ValueError: ndarray: result exceeds 1 GiB",
+            this.errorText(func(): void {
+                ndarray.zeros([100000, 1]).add(ndarray.zeros([1, 100000]));
+            })
+        );
+        this.assertEquals("[10, 7, 4, 1]", "${ndarray.arange(10, 0, -3).toList()}");
+        this.assertEquals(6, ndarray.zeros([2, 3]).size());
+    }
+
+    @test
+    func formatSpecRejectsHugeWidth(): void {
+        string s = "x";
+        this.assertEquals(
+            "ValueError: format width: result exceeds 1 GiB",
+            this.errorText(func(): void {
+                let out = "${s:>99999999999999999999}";
+            })
+        );
+        this.assertEquals("    x", "${s:>5}");
+    }
+
+    @test
+    func templateRendersOrdinaryOutput(): void {
+        this.assertEquals("ababab", template.renderString("{{range 3}}ab{{end}}", {}));
+    }
+}

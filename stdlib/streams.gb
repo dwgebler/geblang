@@ -322,13 +322,23 @@ func adapt(any value): any {
 
 ## Reads everything from `src` (an io handle, or anything with a
 ## `__read(int)` method) until EOF and returns the accumulated string.
-export func readAll(any src, int chunk = 4096): string {
+## More than maxBytes bytes (default 64 MiB, 0 = no limit) raises IOError.
+export func readAll(any src, int chunk = 4096, int maxBytes = 67108864): string {
+    if (maxBytes < 0) {
+        throw ValueError("streams.readAll: maxBytes must be a non-negative int");
+    }
     src = adapt(src);
     let sb = strings.StringBuilder();
+    int total = 0;
     while (true) {
         string part = src.__read(chunk);
         if (part == "") {
             break;
+        }
+        total += part.byteLength();
+        if (maxBytes > 0 && total > maxBytes) {
+            sb.dispose();
+            throw IOError("stream data exceeds ${maxBytes} bytes");
         }
         sb.append(part);
     }

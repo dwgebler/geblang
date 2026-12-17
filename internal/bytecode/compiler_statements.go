@@ -137,6 +137,7 @@ func (c *Compiler) compileStatement(stmt ast.Statement) error {
 		}
 		declRef := c.resolvedDeclarationType(stmt.Type)
 		var checkedValue ast.Expression
+		selfSlot := int64(-1)
 		if stmt.Value == nil {
 			c.emitConstant(runtime.Null{}, stmt.Token.Line, stmt.Token.Column)
 		} else {
@@ -148,7 +149,15 @@ func (c *Compiler) compileStatement(stmt ast.Statement) error {
 			if injected, ok := annotationConstructorCall(stmt); ok {
 				value = injected
 			}
-			if err := c.compileExpressionWithExpected(value, expected); err != nil {
+			if !c.inGlobalScope() && closureReferences(value, stmt.Name.Value) {
+				selfSlot = c.reserveLocal(stmt.Name.Value, stmt.Token.Line, stmt.Token.Column)
+				c.pendingLocals = append(c.pendingLocals, pendingLocal{name: stmt.Name.Value, slot: selfSlot, declared: declRef, scopeDepth: len(c.scopes), funcDepth: len(c.localsStack)})
+			}
+			err := c.compileExpressionWithExpected(value, expected)
+			if selfSlot >= 0 {
+				c.pendingLocals = c.pendingLocals[:len(c.pendingLocals)-1]
+			}
+			if err != nil {
 				return err
 			}
 			c.emitTypedVariableCheck(declRef, value, stmt.Token.Line, stmt.Token.Column)
@@ -202,7 +211,13 @@ func (c *Compiler) compileStatement(stmt ast.Statement) error {
 			c.emitAt(OpDefineGlobal, stmt.Token.Line, stmt.Token.Column, slot)
 			return nil
 		}
-		c.emitLocalDeclaration(stmt.Name.Value, declType, declRef, stmt.Token.Line, stmt.Token.Column)
+		if selfSlot >= 0 {
+			c.scopes[len(c.scopes)-1][stmt.Name.Value] = binding{kind: "local", slot: selfSlot, typ: declType, declared: declRef}
+			c.emitAt(OpSetLocal, stmt.Token.Line, stmt.Token.Column, selfSlot)
+			c.markDiscarded()
+		} else {
+			c.emitLocalDeclaration(stmt.Name.Value, declType, declRef, stmt.Token.Line, stmt.Token.Column)
+		}
 		if checked {
 			c.markLocalChecked(stmt.Name.Value)
 		}
@@ -660,6 +675,12 @@ func (c *Compiler) compileForInStatement(stmt *ast.ForStatement) error {
 	loopStart := len(c.chunk.Instructions)
 	nextJump := c.emitJump(OpIterNext, stmt.Token.Line, stmt.Token.Column)
 	c.chunk.Instructions[nextJump].Operands = append(c.chunk.Instructions[nextJump].Operands, iterSlot, valueSlot)
+	if LoopBodyCapturesVariables(stmt) {
+		for _, slot := range targetSlots {
+			c.emitConstant(runtime.Null{}, stmt.Token.Line, stmt.Token.Column)
+			c.emitAt(OpDefineLocal, stmt.Token.Line, stmt.Token.Column, slot)
+		}
+	}
 	if len(targetSlots) == 1 {
 		c.emitAt(OpGetLocal, stmt.Token.Line, stmt.Token.Column, valueSlot)
 		c.emitTypedAssert(loopRef, elementProven, stmt.Token.Line, stmt.Token.Column)

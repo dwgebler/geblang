@@ -42,7 +42,7 @@ export func connectTo(Server server, dict<string, any> opts = {}): Client {
 /**
  * Connect to a server: `{"command": ..., "args": [...]}` runs it as a child process over stdio
  * (`cwd` and `env` as `proc.spawn` takes them, `onStderr` receives its stderr lines); `{"url": ..., "token": ...}` speaks Streamable HTTP
- * (`headers` adds request headers). `name`, `version` and `protocolVersion` are as for `connectTo`.
+ * (`headers` adds request headers, `timeoutMs` bounds each request, default 300000). `name`, `version` and `protocolVersion` are as for `connectTo`.
  */
 export func connect(dict<string, any> opts): Client {
     if ((opts["url"] ?? null) instanceof string) {

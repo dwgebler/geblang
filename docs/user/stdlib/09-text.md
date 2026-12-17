@@ -49,11 +49,11 @@ let family = "\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}";  # man+ZWJ+woman+ZWJ
 io.println(family.length());          # 5  (code points)
 io.println(family.graphemeLength());  # 1  (one perceived character)
 
-let accented = "e\u{301}llo";          # e + combining acute = "éllo"
+let accented = "e\u{301}llo";          # e + combining acute accent, then "llo"
 io.println(accented.length());         # 5
-io.println(accented.graphemes());      # ["é", "l", "l", "o"]
+io.println(accented.graphemes().length()); # 4 (e + accent is one grapheme)
 
-io.println("héllo wörld".truncateGraphemes(5));  # héllo
+io.println("h\u{E9}llo w\u{F6}rld".truncateGraphemes(5));  # first five graphemes: hello with an accented e
 io.println("geblang".graphemes().reverse().join("")); # reverse by grapheme
 ```
 
@@ -134,6 +134,9 @@ io.println(s.slice(0, -6));      # hello
 | `padEnd(int width, string pad)` | `string` | Same, padding with `pad` instead of spaces |
 | `removePrefix(prefix)` | `string` | Strip `prefix` if present, else unchanged |
 | `removeSuffix(suffix)` | `string` | Strip `suffix` if present, else unchanged |
+
+`repeat`, `padStart`, `padEnd` and `center` raise `ValueError` when the
+result would exceed 1 GiB.
 
 ```gb
 import io;
@@ -264,9 +267,9 @@ io.println("example.org".isUrl());      # false (no scheme)
 Cast with `as int`, `as decimal`, `as float`, `as bool` where needed. Also new in 1.0.2: `as bytes` encodes the string as UTF-8, and a `bytes` value cast back `as string` decodes UTF-8 (the cast raises a catchable `RuntimeError` if the byte sequence is not valid UTF-8).
 
 ```gb
-let b = "résumé" as bytes;
+let b = "r\u{E9}sum\u{E9}" as bytes;
 io.println(b.length);     # 8 (two two-byte runes plus four ASCII)
-io.println(b as string);  # résumé
+io.println(b as string);  # resume, with both accents
 ```
 
 ---
@@ -281,14 +284,14 @@ The `string` module needs no import, because its functions are statics of the
 | `fromCodePoint(n)` | `string` | Single-character string for the Unicode codepoint `n` (this is "chr"). Rejects negative values, values above U+10FFFF, and the UTF-16 surrogate range U+D800..U+DFFF. |
 | `fromCodePoints(list<int>)` | `string` | Multi-character string built from a list of codepoints. Same validation per element. |
 | `compare(a, b)` | `int` | Three-way comparison returning -1 / 0 / +1. Pass it straight to `xs.sort(string.compare)` (sort accepts a three-way comparator). Compares the underlying UTF-8 bytes, which agrees with codepoint order. |
-| `equalsFold(a, b)` | `bool` | Case-insensitive equality respecting Unicode case folding. `string.equalsFold("CafÉ", "café")` is `true`. |
+| `equalsFold(a, b)` | `bool` | Case-insensitive equality respecting Unicode case folding. `string.equalsFold("Caf\u{C9}", "caf\u{E9}")` is `true`. |
 
 ```gb
 import string;
 import io;
 
 io.println(string.fromCodePoint(65));               # A
-io.println(string.fromCodePoint(8364));             # €
+io.println(string.fromCodePoint(8364));             # the euro sign
 io.println(string.fromCodePoints([72, 105, 33]));   # Hi!
 io.println(string.compare("apple", "banana"));      # -1
 io.println(string.equalsFold("Hello", "HELLO"));    # true
@@ -320,13 +323,11 @@ let normalised = "John Smith".replaceRegex("(\\w+) (\\w+)", "$2, $1"); # "Smith,
 let ok = "foo123".matchesRegex("[a-z]+[0-9]+");            # true
 ```
 
-The pattern compile cache (introduced in 1.0.5 for the `re` module)
-applies here too, so repeated calls with the same pattern skip the
-recompile.
+Repeated calls with the same pattern reuse the compiled pattern.
 
 ## Builder: `strings.StringBuilder`
 
-Import `strings`. `StringBuilder` is a builder-backed accumulator. Use it for tight loops that append many fragments - internally a single `strings.Builder` grows amortised O(n) instead of the O(n²) cost of repeated `acc = acc + fragment` allocating a fresh string every iteration.
+Import `strings`. `StringBuilder` is a builder-backed accumulator. Use it when appending many fragments in a loop, instead of repeated `acc = acc + fragment`.
 
 ```gb
 import strings;
@@ -403,7 +404,9 @@ the pattern argument:
 ```gb
 let id = re.compile("[a-z]+[0-9]+");
 for (token in tokens) {
-    if (id.test(token)) { ... }
+    if (id.test(token)) {
+        io.println(token);
+    }
 }
 ```
 
@@ -535,10 +538,14 @@ argument:
 - `find(pattern, text, flags = "")` - first match as a `string`, or `null`.
 - `findAll(pattern, text, flags = "")` - every non-overlapping match as `list<string>`.
 - `match(pattern, text, flags = "")` - dict with `text` / `span` / `groups` / `spans` / `named` / `namedSpans` (same shape as `re.match`), or `null`.
-- `compile(pattern, flags = "")` - returns a reusable `Pattern` that
+- `compile(pattern, flags = "", opts = {})` - returns a reusable `Pattern` that
   carries the pattern and flags; its methods mirror the functions
   without the `pattern`/`flags` arguments (e.g.
-  `pcre.compile("^foo$", "im").test(text)`).
+  `pcre.compile("^foo$", "im").test(text)`). `opts.timeoutMs` sets the
+  match timeout (default 2000; `0` means no limit).
+
+A match that runs longer than its timeout (2 seconds by default) raises
+`TimeoutError`.
 - `matchAll(pattern, text, flags = "")` - `list<dict>`.
 - `replace(pattern, replacement, text, flags = "")` - returns a `string`. Use `$1`, `$2`, `${name}` for backrefs.
 - `split(pattern, text, flags = "")` - returns a `list<string>`.
@@ -584,6 +591,9 @@ Import `markdown`. The module supports full [GitHub Flavored Markdown](https://g
   untrusted input by default (see below).
 - `parse(source)` - returns a `list<dict>` of block nodes. Each dict has a `"type"` key; additional keys depend on the type (see below).
 - `stripText(source)` - extract all plain text, stripping markup.
+
+Lists and blockquotes nested more than 100 levels deep raise `ValueError`;
+`renderHtml` accepts `opts.maxNesting` to change the limit.
 
 Block types returned by `parse`:
 
@@ -649,10 +659,10 @@ SPDX-style name: `"NFC"`, `"NFD"`, `"NFKC"`, or `"NFKD"`.
 import unicode;
 import io;
 
-let nfd = "é";                 # e + U+0301 combining acute (2 code points)
+let nfd = "e\u{301}";          # e + U+0301 combining acute (2 code points)
 let nfc = unicode.normalize(nfd, "NFC");
 io.println(nfc.length());          # 1 - now a single code point
-io.println(unicode.normalize("ﬁ", "NFKC"));   # fi - ligature decomposed
+io.println(unicode.normalize("\u{FB01}", "NFKC"));   # fi - ligature decomposed
 ```
 
 | Function | Returns | Description |
@@ -671,7 +681,7 @@ io.println(unicode.normalize("ﬁ", "NFKC"));   # fi - ligature decomposed
 
 Normalising untrusted input before storing or comparing is good
 defensive practice: it stops bypass attacks that rely on visually
-identical but byte-different strings (`"admin"` vs `"admın"`
+identical but byte-different strings (`"admin"` vs `"adm\u{131}n"`
 with a Turkish dotless i, for example - NFKC won't collapse
 that, but normalising at least makes equality reliable).
 
@@ -690,7 +700,8 @@ Module functions:
 
 - `renderString(source, data)` - render a template string against `data`,
   returning the result string. A cyclic `data` value, or one nested more than 512 levels
-  deep, raises an error.
+  deep, raises an error. Output over 1 GiB raises `ValueError`, here and in
+  `Template.render` and `Engine.render`.
 - `Template(string source)` or `Template(string source, string name)` - compile a
   reusable `Template` value; the name defaults to `"inline"`.
 - `load(path)` - read and compile a template from a file.

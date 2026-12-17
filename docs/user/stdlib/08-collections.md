@@ -26,9 +26,9 @@ list<int> nums = [1, 2, 3];
 set<int> ids = {1, 2, 2, 3};
 dict<string, int> scores = {"ada": 10, "grace": 12};
 
-io.println(nums.length());   # 3 elements
-io.println(ids.length());    # 3 unique elements
-io.println(scores.length()); # 2 key/value entries
+io.println(nums.length());   # 3
+io.println(ids.length());    # 3 (duplicates removed)
+io.println(scores.length()); # 2
 ```
 
 Use `isEmpty()` for emptiness checks. It communicates intent better than
@@ -209,7 +209,7 @@ io.println("geblang"[::-1]); # gnalbeg
 | Method | Returns | Description |
 |--------|---------|-------------|
 | `push(value)` | `list<T>` | Append `value`; returns the same list |
-| `fill(value, count)` | `list<T>` | Append `count` copies of `value`; returns the same list (`count` must be `>= 0`) |
+| `fill(value, count)` | `list<T>` | Append `count` copies of `value`; returns the same list (`count` must be `>= 0`; a list over 67108864 elements raises `ValueError`) |
 | `pop()` | `list<T>` | Remove the last element (no-op when empty) |
 | `shift()` | `list<T>` | Remove the first element (no-op when empty) (1.35.0) |
 | `prepend(value)` | `list<T>` | Insert `value` at the front |
@@ -891,9 +891,7 @@ set<string> s = {"apple", "banana", "cherry"};
 let names = s as list<string>;      # length 3; order unspecified
 ```
 
-These casts mirror `set.toList()` going the other way, and de-duplicating a
-list previously required `let s = {}; for (x in xs) s = s.add(x);` or
-`xs.uniqueBy(x => x)`. *New in 1.0.2.*
+The set-to-list cast gives the same result as `set.toList()`.
 
 ---
 

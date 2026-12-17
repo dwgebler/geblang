@@ -80,6 +80,9 @@ func registerMarkdown(r *Registry) {
 		if err != nil {
 			return nil, err
 		}
+		if err := checkMarkdownNesting(text, DefaultMarkdownMaxNesting, "markdown.parse"); err != nil {
+			return nil, err
+		}
 		return markdownParse(text), nil
 	})
 	r.Register("markdown", "renderHtml", func(args []runtime.Value) (runtime.Value, error) {
@@ -91,10 +94,15 @@ func registerMarkdown(r *Registry) {
 			return nil, fmt.Errorf("markdown.renderHtml source must be string")
 		}
 		unsafe := false
+		maxNesting := int64(DefaultMarkdownMaxNesting)
 		if len(args) == 2 {
 			opts, ok := args[1].(runtime.Dict)
 			if !ok {
 				return nil, fmt.Errorf("markdown.renderHtml options must be a dict")
+			}
+			var err error
+			if maxNesting, err = positiveIntOption(opts, "markdown.renderHtml", "maxNesting", DefaultMarkdownMaxNesting); err != nil {
+				return nil, err
 			}
 			if value, found := dictLookup(opts, "unsafe"); found {
 				flag, ok := value.(runtime.Bool)
@@ -104,11 +112,17 @@ func registerMarkdown(r *Registry) {
 				unsafe = flag.Value
 			}
 		}
+		if err := checkMarkdownNesting(text.Value, maxNesting, "markdown.renderHtml"); err != nil {
+			return nil, err
+		}
 		return runtime.String{Value: markdownRenderHTML(text.Value, unsafe)}, nil
 	})
 	r.Register("markdown", "stripText", func(args []runtime.Value) (runtime.Value, error) {
 		text, err := singleStringArg(args, "markdown.stripText")
 		if err != nil {
+			return nil, err
+		}
+		if err := checkMarkdownNesting(text, DefaultMarkdownMaxNesting, "markdown.stripText"); err != nil {
 			return nil, err
 		}
 		return runtime.String{Value: markdownStripText(text)}, nil

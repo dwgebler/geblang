@@ -52,6 +52,20 @@ class ProcTest extends test.Test {
     }
 
     @test
+    func stderrIsAnIOStreamWithLineReads(): void {
+        let p = proc.spawn("sh", ["-c", "echo first 1>&2; echo second 1>&2"]);
+
+        let first = (p.stderr as streams.IOStream).readLine();
+        let second = (p.stderr as streams.IOStream).readLine();
+        let code = p.wait();
+
+        this.assertTrue(p.stderr instanceof streams.IOStream);
+        this.assertEquals("first", first);
+        this.assertEquals("second", second);
+        this.assertEquals(0, code);
+    }
+
+    @test
     func ptyModeMergesStreams(): void {
         let p = proc.spawn("echo", ["pty greeting"], {"pty": true});
         let out = p.stdout.readAll();

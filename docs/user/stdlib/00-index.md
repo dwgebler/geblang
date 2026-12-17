@@ -111,9 +111,15 @@ Infrastructure and data stores:
 - [Config](16-data-stores/03-config.md): layered configuration loading and dotted
   path access.
 - [Schema](16-data-stores/04-schema.md): validation primitives and schema helpers.
+- [Messaging](21-messaging.md): one queue and topic API across AWS SQS,
+  RabbitMQ AMQP, ActiveMQ STOMP, and Kafka.
+- [Durable Jobs And Workers](40-jobs.md): SQL-backed background jobs with
+  retries and recurring schedules, run by worker processes.
 
 Operations, introspection, and extension:
 
+- [Errors](../08-errors.md#the-errors-module): the `errors` module for
+  creating, wrapping, and inspecting errors and stack traces.
 - [Logging](17a-logging.md): structured logging to stdout, stderr, files,
   streams, syslog, or custom handlers.
 - [Observability](17-observability.md): metrics, tracing, and profiling.
@@ -124,8 +130,8 @@ Operations, introspection, and extension:
 - [Foreign Function Interface](22-ffi.md): in-process calls into C-ABI shared
   libraries (libtorch, libsqlite, libcurl, ...) with capability gating.
 - [LLM](23-llm.md): provider-agnostic client for chat completions, embeddings,
-  image analysis, and image generation across OpenAI, Anthropic, and AWS
-  Bedrock.
+  image analysis, and image generation across OpenAI, Azure OpenAI,
+  Anthropic, AWS Bedrock, Google Gemini, and Vertex AI.
 - [MCP](41-mcp.md): Model Context Protocol servers (tools, resources and
   prompts over stdio or Streamable HTTP) and clients, including MCP tools in
   `llm` conversations.
@@ -266,5 +272,3 @@ modules avoid side effects except where the module is explicitly about host
 integration, such as environment or extension loading. Application modules
 should follow the same rule: export functions/classes for reusable behavior and
 keep executable startup code in scripts or command entry points.
-
-For persistent background work, see [Durable jobs and workers](40-jobs.md).

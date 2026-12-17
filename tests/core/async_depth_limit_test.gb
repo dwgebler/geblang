@@ -1,0 +1,75 @@
+/**
+ * @title Call depth limit across await and yield
+ * @summary Recursion through awaited tasks and nested generators counts
+ * towards the call depth limit on both runtimes, and an uncaught error that
+ * crossed several awaits collapses its repeated frames.
+ */
+import test;
+import io;
+import pathlib;
+import proc;
+import streams;
+import sys;
+
+func runSource(string name, string source, list<string> flags): string {
+    let path = pathlib.join(sys.tmpdir(), "geblang_async_depth_${sys.pid()}_${name}.gb").toString();
+    io.writeText(path, source);
+    let p = proc.spawn(sys.executable(), ["run", ...flags, path]);
+    let out = p.stdout.readAll() + (p.stderr as streams.IOStream).readAll();
+    p.wait();
+    io.remove(path);
+    return out;
+}
+
+const DEEP = "func deep(int n, any tail): int { if (n == 0) { return tail(); } return 1 + deep(n - 1, tail); }\n";
+
+const AWAIT_PAST = DEEP + "async func r(int n): int { return 1 + (await r(n + 1)); }\ndeep(9980, func(): int { return await r(0); });\n";
+
+const YIELD_PAST = DEEP + "func g(int n): generator<int> { for (x in g(n + 1)) { yield x; } yield n; }\n" +
+    "deep(9980, func(): int { int c = 0; for (x in g(0)) { c = c + 1; } return c; });\n";
+
+const BELOW = "import io;\n" + DEEP +
+    "async func r(int n): int { if (n == 0) { return 0; } return 1 + (await r(n - 1)); }\n" +
+    "func g(int n): generator<int> { if (n > 0) { for (x in g(n - 1)) { yield x; } } yield n; }\n" +
+    "io.println(deep(9000, func(): int { return await r(100); }));\n" +
+    "io.println(deep(9000, func(): int { int c = 0; for (x in g(100)) { c = c + 1; } return c; }));\n";
+
+const TRACE = "async func down(int n): int {\n    if (n == 0) { throw Error(\"bottom\"); }\n    return (await down(n - 1)) + 1;\n}\nawait down(3);\n";
+
+class AsyncDepthLimitTest extends test.Test {
+    @test
+    func awaitRecursionStopsAtTheDepthLimit(): void {
+        for (flags in [[], ["--disable-vm"]]) {
+            let out = runSource("await", AWAIT_PAST, flags);
+
+            this.assertContains(out, "uncaught FatalError: maximum call depth exceeded (10000)");
+            this.assertFalse(out.contains("fatal error"));
+        }
+    }
+
+    @test
+    func generatorRecursionStopsAtTheDepthLimit(): void {
+        for (flags in [[], ["--disable-vm"]]) {
+            let out = runSource("yield", YIELD_PAST, flags);
+
+            this.assertContains(out, "uncaught FatalError: maximum call depth exceeded (10000)");
+            this.assertFalse(out.contains("fatal error"));
+        }
+    }
+
+    @test
+    func recursionBelowTheLimitRuns(): void {
+        for (flags in [[], ["--disable-vm"]]) {
+            this.assertEquals("9100\n9101\n", runSource("below", BELOW, flags));
+        }
+    }
+
+    @test
+    func uncaughtTraceCollapsesFramesAcrossAwait(): void {
+        for (flags in [[], ["--disable-vm"]]) {
+            let out = runSource("trace", TRACE, flags);
+
+            this.assertContains(out, "  at down (line 2)\n  at down (line 3) [x3]\n  at <top level> (line 5)");
+        }
+    }
+}

@@ -82,6 +82,9 @@ type NDCow struct {
 	mu      sync.Mutex
 	arrays  []*NDArray
 	private atomic.Bool
+	// f64 and i64 are the private buffer, kept for copies that join after the first write.
+	f64 []float64
+	i64 []int64
 }
 
 // PrepareWrite gives the array and every view sharing its copy-on-write buffer a private buffer before the first write.
@@ -108,6 +111,7 @@ func (v *NDArray) PrepareWrite() {
 		array.F64, array.I64 = f64, i64
 	}
 	cow.arrays = nil
+	cow.f64, cow.i64 = f64, i64
 	cow.private.Store(true)
 }
 

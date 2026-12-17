@@ -32,7 +32,7 @@ func DecimalMean(n int, key func(int) (runtime.Value, error), method string) (ru
 			if math.IsNaN(k.Value) || math.IsInf(k.Value, 0) {
 				return nil, runtime.ClassifiedError{Class: "ValueError", Message: fmt.Sprintf("%s: selector returned %s, which has no decimal value", method, text)}
 			}
-			d, err := runtime.NewDecimalLiteral(text)
+			d, err := runtime.ParseDecimalText(text)
 			if err != nil {
 				return nil, runtime.ClassifiedError{Class: "ValueError", Message: err.Error()}
 			}

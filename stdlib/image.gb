@@ -167,13 +167,13 @@ export class Image {
 }
 
 /** Decode an image from raw bytes (PNG / JPEG / GIF / WebP). */
-export func loadBytes(bytes data): Image {
-    return Image(imagenative.decode(data));
+export func loadBytes(bytes data, dict<string, any> opts = {}): Image {
+    return Image(imagenative.decode(data, opts));
 }
 
 /** Load and decode an image file at `path`. */
-export func load(string path): Image {
-    return Image(imagenative.decode(io.readBytes(path)));
+export func load(string path, dict<string, any> opts = {}): Image {
+    return Image(imagenative.decode(io.readBytes(path), opts));
 }
 
 /** A new Image of w x h, transparent unless a `fill` color is given. */

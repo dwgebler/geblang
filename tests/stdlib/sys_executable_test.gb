@@ -1,0 +1,34 @@
+/**
+ * @title sys.executable
+ * @summary sys.executable() returns the absolute path of the running geblang
+ * binary, which can run another script as a child process.
+ */
+import test;
+import sys;
+import io;
+import proc;
+import pathlib;
+
+class SysExecutableTest extends test.Test {
+    @test
+    func returnsAnAbsolutePathToAnExistingFile(): void {
+        let path = pathlib.Path(sys.executable());
+
+        this.assertEquals(path.toString(), path.abs().toString());
+        this.assertTrue(path.isFile());
+    }
+
+    @test
+    func runsAChildScriptWithTheSameBinary(): void {
+        let script = pathlib.join(sys.tmpdir(), "geblang_sys_executable_${sys.pid()}.gb").toString();
+        io.writeText(script, "import io;\nio.println(\"child ok\");\n");
+
+        let p = proc.spawn(sys.executable(), ["run", script]);
+        let out = p.stdout.readAll();
+        let code = p.wait();
+        io.remove(script);
+
+        this.assertEquals("child ok\n", out);
+        this.assertEquals(0, code);
+    }
+}

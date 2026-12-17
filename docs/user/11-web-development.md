@@ -67,6 +67,9 @@ a response to stop the pipeline. Response middleware receives
 `(request, response)` and should return the transformed response:
 
 ```gb
+import http;
+import web;
+
 web.before(app, func(Request req): ?Response {
     if (req.header("authorization") == null) {
         return http.jsonResponse({"error": "missing token"}, 401);

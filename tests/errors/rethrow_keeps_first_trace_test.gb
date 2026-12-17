@@ -1,0 +1,122 @@
+/**
+ * @title A rethrown error keeps the trace of its first throw
+ * @summary Throwing a caught or stored error again, from a callback, a dunder,
+ * a generator, a task, a decorated function or an imported module, leaves its
+ * stack trace as it was first captured. An error rethrown inside the body
+ * that raised it still gains the frames of the code consuming that body.
+ */
+import test;
+import errors;
+import rethrow_trace_donor as donor;
+
+class AppError extends ValueError {}
+
+func src(): void { throw ValueError("s"); }
+func mid(): void { src(); }
+func raiseApp(): void { throw AppError("app"); }
+
+func caught(): any {
+    try { mid(); } catch (ValueError e) { return e; }
+    return null;
+}
+
+func traceAfter(callable action): string {
+    try {
+        action();
+    } catch (Error e) {
+        return "${errors.frames(e)}";
+    }
+    return "no throw";
+}
+
+func deco(any next): any { return func(any e): void { next(e); }; }
+
+@deco
+func decorated(any e): void { throw e; }
+
+class Renders {
+    any err;
+    func Renders(any err) { this.err = err; }
+    func __string(): string { throw this.err; }
+}
+
+class Steps {
+    any err;
+    func Steps(any err) { this.err = err; }
+    func __next(): any { throw this.err; }
+    func __done(): bool { return false; }
+}
+
+func gen(any e): generator<int> {
+    if (e != null) { throw e; }
+    yield 1;
+}
+
+async func task(any e): int {
+    if (e != null) { throw e; }
+    return 1;
+}
+
+func logged(): generator<int> {
+    try { src(); } catch (ValueError e) { throw e; }
+    yield 1;
+}
+
+func consume(): void { for (x in logged()) {} }
+
+class RethrowKeepsFirstTraceTest extends test.Test {
+    @test
+    func callbacksAndDundersKeepTheTrace(): void {
+        let saved = caught();
+        let want = "${errors.frames(saved)}";
+
+        this.assertEqual(want, traceAfter(func(): void { [1].map(func(int x): int { throw saved; }); }));
+        this.assertEqual(want, traceAfter(func(): void { let s = "${Renders(saved)}"; }));
+        this.assertEqual(want, traceAfter(func(): void { for (x in Steps(saved)) {} }));
+        this.assertEqual(want, traceAfter(func(): void { decorated(saved); }));
+    }
+
+    @test
+    func generatorsAndTasksKeepTheTrace(): void {
+        let saved = caught();
+        let want = "${errors.frames(saved)}";
+
+        this.assertEqual(want, traceAfter(func(): void { for (x in gen(saved)) {} }));
+        this.assertEqual(want, traceAfter(func(): void { await task(saved); }));
+    }
+
+    @test
+    func importedModulesKeepTheTrace(): void {
+        let saved = caught();
+        let want = "${errors.frames(saved)}";
+
+        this.assertEqual(want, traceAfter(func(): void { donor.rethrow(saved); }));
+        this.assertEqual(want, traceAfter(func(): void { donor.run(func(): void { throw saved; }); }));
+    }
+
+    @test
+    func userErrorTracesDoNotGrowAcrossRethrows(): void {
+        any app = null;
+        try { raiseApp(); } catch (AppError e) { app = e; }
+        let count = errors.frames(app).length();
+
+        for (i in 0..<3) {
+            traceAfter(func(): void { for (x in gen(app)) {} });
+            traceAfter(func(): void { [1].map(func(int x): int { throw app; }); });
+        }
+
+        this.assertEqual(count, errors.frames(app).length());
+    }
+
+    @test
+    func rethrowInsideTheRaisingBodyGainsConsumerFrames(): void {
+        let names = [];
+        try {
+            consume();
+        } catch (ValueError e) {
+            names = errors.frames(e).map(func(any f): string { return f["function"]; });
+        }
+
+        this.assertEqual(["src", "logged", "consume"], names.slice(0, 3));
+    }
+}

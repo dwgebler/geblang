@@ -22,11 +22,11 @@ func (vm *VM) collectionsNativeCall(fn string, args []runtime.Value) (runtime.Va
 		}
 		switch v := args[0].(type) {
 		case *runtime.List:
-			return runtime.SmallInt{Value: int64(len(v.Elements))}, nil
+			return runtime.SmallInt{Value: int64(v.Len())}, nil
 		case runtime.Dict:
 			return runtime.SmallInt{Value: int64(v.Len())}, nil
 		case runtime.Set:
-			return runtime.SmallInt{Value: int64(len(v.Elements))}, nil
+			return runtime.SmallInt{Value: int64(v.Len())}, nil
 		case runtime.String:
 			return runtime.SmallInt{Value: int64(len([]rune(v.Value)))}, nil
 		case runtime.Bytes:
@@ -40,11 +40,11 @@ func (vm *VM) collectionsNativeCall(fn string, args []runtime.Value) (runtime.Va
 		}
 		switch v := args[0].(type) {
 		case *runtime.List:
-			return runtime.Bool{Value: len(v.Elements) == 0}, nil
+			return runtime.Bool{Value: v.Len() == 0}, nil
 		case runtime.Dict:
 			return runtime.Bool{Value: v.Len() == 0}, nil
 		case runtime.Set:
-			return runtime.Bool{Value: len(v.Elements) == 0}, nil
+			return runtime.Bool{Value: v.Len() == 0}, nil
 		case runtime.String:
 			return runtime.Bool{Value: len(v.Value) == 0}, nil
 		case runtime.Bytes:
@@ -58,7 +58,7 @@ func (vm *VM) collectionsNativeCall(fn string, args []runtime.Value) (runtime.Va
 		}
 		switch v := args[0].(type) {
 		case *runtime.List:
-			for _, el := range v.Elements {
+			for _, el := range v.Items() {
 				eq, err := vm.deepEqual(el, args[1])
 				if err != nil {
 					return nil, err
@@ -72,7 +72,7 @@ func (vm *VM) collectionsNativeCall(fn string, args []runtime.Value) (runtime.Va
 			_, ok := v.GetEntry(dictKeyFor(args[1]))
 			return runtime.Bool{Value: ok}, nil
 		case runtime.Set:
-			_, ok := v.Elements[dictKeyFor(args[1])]
+			_, ok := v.Lookup(dictKeyFor(args[1]))
 			return runtime.Bool{Value: ok}, nil
 		case runtime.String:
 			sub, ok := args[1].(runtime.String)
@@ -95,9 +95,10 @@ func (vm *VM) collectionsNativeCall(fn string, args []runtime.Value) (runtime.Va
 		}
 		switch v := args[0].(type) {
 		case *runtime.List:
-			out := make([]runtime.Value, len(v.Elements))
-			for i, el := range v.Elements {
-				out[len(v.Elements)-1-i] = el
+			items := v.Items()
+			out := make([]runtime.Value, len(items))
+			for i, el := range items {
+				out[len(items)-1-i] = el
 			}
 			return &runtime.List{Elements: out}, nil
 		case runtime.String:
@@ -123,8 +124,9 @@ func (vm *VM) collectionsNativeCall(fn string, args []runtime.Value) (runtime.Va
 		if !ok {
 			return nil, fmt.Errorf("collections.sort expects list")
 		}
-		out := make([]runtime.Value, len(list.Elements))
-		copy(out, list.Elements)
+		items := list.Items()
+		out := make([]runtime.Value, len(items))
+		copy(out, items)
 		var sortErr error
 		sort.SliceStable(out, func(i, j int) bool {
 			if sortErr != nil {
@@ -153,8 +155,9 @@ func (vm *VM) collectionsNativeCall(fn string, args []runtime.Value) (runtime.Va
 		if !ok {
 			return nil, fmt.Errorf("collections.join separator must be string")
 		}
-		parts := make([]string, 0, len(list.Elements))
-		for _, el := range list.Elements {
+		items := list.Items()
+		parts := make([]string, 0, len(items))
+		for _, el := range items {
 			if s, ok := el.(runtime.String); ok {
 				parts = append(parts, s.Value)
 			} else {
@@ -254,10 +257,10 @@ func collectionsNativeIteratorFor(value runtime.Value, label string) (collection
 	case *runtime.List:
 		index := 0
 		return collectionsNativeIterator{next: func() (runtime.Value, bool, error) {
-			if index >= len(v.Elements) {
+			next, ok := v.At(index)
+			if !ok {
 				return nil, false, nil
 			}
-			next := v.Elements[index]
 			index++
 			return next, true, nil
 		}}, nil
@@ -534,6 +537,9 @@ func (vm *VM) listFind(list *runtime.List, needle runtime.Value, fromEnd bool) (
 }
 
 func (vm *VM) listHigherOrderMethod(instruction Instruction, list *runtime.List, name string, args []runtime.Value) (runtime.Value, bool, error) {
+	if runtime.AsyncActive() {
+		list = native.SharedListReceiver(list, name)
+	}
 	switch name {
 	case "contains", "indexOf", "lastIndexOf":
 		if len(args) != 1 {
@@ -741,12 +747,12 @@ func (vm *VM) listHigherOrderMethod(instruction Instruction, list *runtime.List,
 			return nil, true, vmTypedError{class: "ImmutableError", message: "cannot modify frozen list"}
 		}
 		// Sorted apart because comparisons may run user code, which must not run under the program-state lock.
-		sorted := append([]runtime.Value(nil), list.Elements...)
+		sorted := append([]runtime.Value(nil), list.Items()...)
 		if sortErr := vm.sortElements(sorted, args); sortErr != nil {
 			return nil, true, sortErr
 		}
 		locked := vm.lockProgramWrite()
-		copy(list.Elements, sorted)
+		list.Overwrite(sorted)
 		runtime.UnlockProgramWrite(locked)
 		return list, true, nil
 	case "reversed":
@@ -766,9 +772,7 @@ func (vm *VM) listHigherOrderMethod(instruction Instruction, list *runtime.List,
 			return nil, true, vmTypedError{class: "ImmutableError", message: "cannot modify frozen list"}
 		}
 		locked := vm.lockProgramWrite()
-		for i, j := 0, len(list.Elements)-1; i < j; i, j = i+1, j-1 {
-			list.Elements[i], list.Elements[j] = list.Elements[j], list.Elements[i]
-		}
+		list.Reverse()
 		runtime.UnlockProgramWrite(locked)
 		return list, true, nil
 	case "prepend", "unshift":
@@ -782,9 +786,7 @@ func (vm *VM) listHigherOrderMethod(instruction Instruction, list *runtime.List,
 			return nil, true, vmTypedError{class: "TypeError", message: fmt.Sprintf("cannot %s %s to list<%s>", name, runtime.ElementValueNameWith(args[0], runtime.CollectionElementTypes(list)[0], vm.callableShapes), runtime.ElementTagFor(args[0], runtime.CollectionElementTypes(list)[0]))}
 		}
 		locked := vm.lockProgramWrite()
-		list.Elements = append(list.Elements, nil)
-		copy(list.Elements[1:], list.Elements)
-		list.Elements[0] = args[0]
+		list.InsertAt(0, args[0])
 		runtime.UnlockProgramWrite(locked)
 		return list, true, nil
 	case "remove":
@@ -794,14 +796,14 @@ func (vm *VM) listHigherOrderMethod(instruction Instruction, list *runtime.List,
 		if list.Frozen {
 			return nil, true, vmTypedError{class: "ImmutableError", message: "cannot modify frozen list"}
 		}
-		for i, el := range list.Elements {
+		for i, el := range list.Items() {
 			eq, err := vm.deepEqual(el, args[0])
 			if err != nil {
 				return nil, true, err
 			}
 			if eq {
 				locked := vm.lockProgramWrite()
-				list.Elements = append(list.Elements[:i], list.Elements[i+1:]...)
+				list.RemoveAt(i)
 				runtime.UnlockProgramWrite(locked)
 				break
 			}
@@ -814,7 +816,7 @@ func (vm *VM) listHigherOrderMethod(instruction Instruction, list *runtime.List,
 		var result []runtime.Value
 		for _, el := range list.Elements {
 			if nested, ok := el.(*runtime.List); ok {
-				result = append(result, nested.Elements...)
+				result = append(result, nested.Items()...)
 			} else {
 				result = append(result, el)
 			}
@@ -852,6 +854,7 @@ func (vm *VM) listHigherOrderMethod(instruction Instruction, list *runtime.List,
 		if !ok {
 			return nil, true, fmt.Errorf("list.zip expects list argument")
 		}
+		other = other.Snapshot()
 		n := len(list.Elements)
 		if len(other.Elements) < n {
 			n = len(other.Elements)
@@ -943,7 +946,7 @@ func (vm *VM) listHigherOrderMethod(instruction Instruction, list *runtime.List,
 			if !ok {
 				return nil, true, fmt.Errorf("list.flatMap function must return a list")
 			}
-			result = append(result, nested.Elements...)
+			result = append(result, nested.Items()...)
 		}
 		return &runtime.List{Elements: result}, true, nil
 	case "uniqueBy":
@@ -1041,8 +1044,11 @@ func (vm *VM) listHigherOrderMethod(instruction Instruction, list *runtime.List,
 			return nil, true, fmt.Errorf("list.windowed size and step must be positive")
 		}
 		var windows []runtime.Value
-		for i := 0; i+size <= len(list.Elements); i += int(step) {
+		for i := 0; i <= len(list.Elements)-size; i += int(step) {
 			windows = append(windows, &runtime.List{Elements: append([]runtime.Value(nil), list.Elements[i:i+size]...)})
+			if int(step) > len(list.Elements)-i {
+				break
+			}
 		}
 		return &runtime.List{Elements: windows}, true, nil
 	case "unzip":
@@ -1053,6 +1059,9 @@ func (vm *VM) listHigherOrderMethod(instruction Instruction, list *runtime.List,
 		seconds := make([]runtime.Value, 0, len(list.Elements))
 		for _, el := range list.Elements {
 			pair, ok := el.(*runtime.List)
+			if ok {
+				pair = pair.Snapshot()
+			}
 			if !ok || len(pair.Elements) != 2 {
 				return nil, true, fmt.Errorf("list.unzip expects a list of 2-element lists")
 			}
@@ -1295,9 +1304,10 @@ func (vm *VM) listHigherOrderMethod(instruction Instruction, list *runtime.List,
 			key runtime.Value
 			el  runtime.Value
 		}
-		pairs := make([]keyedEl, len(list.Elements))
+		items := list.Items()
+		pairs := make([]keyedEl, len(items))
 		cb := vm.prepareHofCallback(args[0])
-		for i, el := range list.Elements {
+		for i, el := range items {
 			key, err := cb.call1(vm, el)
 			if err != nil {
 				return nil, true, err
@@ -1322,10 +1332,12 @@ func (vm *VM) listHigherOrderMethod(instruction Instruction, list *runtime.List,
 		if sortErr != nil {
 			return nil, true, sortErr
 		}
-		locked := vm.lockProgramWrite()
+		sorted := make([]runtime.Value, len(pairs))
 		for i, p := range pairs {
-			list.Elements[i] = p.el
+			sorted[i] = p.el
 		}
+		locked := vm.lockProgramWrite()
+		list.Overwrite(sorted)
 		runtime.UnlockProgramWrite(locked)
 		return list, true, nil
 	case "topBy":
@@ -1532,6 +1544,7 @@ func (vm *VM) listHigherOrderMethod(instruction Instruction, list *runtime.List,
 		if !ok {
 			return nil, true, fmt.Errorf("list.%s: second argument must be a list", name)
 		}
+		other = other.Snapshot()
 		result, err := vm.listMatcher().Filter(list.Elements, list.Elements, other.Elements, name == "intersection")
 		if err != nil {
 			return nil, true, err
@@ -1545,6 +1558,7 @@ func (vm *VM) listHigherOrderMethod(instruction Instruction, list *runtime.List,
 		if !ok {
 			return nil, true, fmt.Errorf("list.%s: second argument must be a list", name)
 		}
+		other = other.Snapshot()
 		otherKeys := make([]runtime.Value, len(other.Elements))
 		cb := vm.prepareHofCallback(args[1])
 		for i, el := range other.Elements {
@@ -1575,6 +1589,7 @@ func (vm *VM) listHigherOrderMethod(instruction Instruction, list *runtime.List,
 		if !ok {
 			return nil, true, fmt.Errorf("list.zipWith: second argument must be a list")
 		}
+		other = other.Snapshot()
 		fn := args[1]
 		n := len(list.Elements)
 		if len(other.Elements) < n {
