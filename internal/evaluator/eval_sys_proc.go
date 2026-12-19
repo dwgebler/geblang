@@ -237,7 +237,7 @@ func (e *Evaluator) newProcessResult(raw runtime.Value) (runtime.Value, error) {
 	if !ok {
 		return raw, nil
 	}
-	inst := runtime.NewInstance(e.processResultClass, map[string]runtime.Value{})
+	inst := nativeInstance(e.processResultClass, map[string]runtime.Value{})
 	if v, ok := dictField(dict, "code"); ok {
 		inst.SetField("code", v)
 	}

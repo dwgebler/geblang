@@ -1,0 +1,22 @@
+module loading_callback_maker_donor;
+import reflect;
+
+export func make(any cls): any {
+    return cls();
+}
+
+export func makeNamed(any cls): any {
+    return cls(label: "named");
+}
+
+export func call(callable f): any {
+    return f();
+}
+
+export func constructorCount(any cls): int {
+    return reflect.constructors(cls).length();
+}
+
+export func fieldNames(any cls): list<string> {
+    return reflect.fields(cls).map((any f) => f["name"] as string);
+}

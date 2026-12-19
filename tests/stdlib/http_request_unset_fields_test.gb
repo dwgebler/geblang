@@ -1,0 +1,71 @@
+/**
+ * @title Unset Request fields
+ * @summary A Request handed to a handler has every declared field: one with
+ * no value reads null and can be assigned, whether the server or the router
+ * built it and wherever the handler is declared.
+ */
+import test;
+import http;
+import process;
+import web.router as router;
+import http_request_unset_fields_donor as donor;
+
+func localHandler(http.Request r): http.Response {
+    string before = "${r.routePath}";
+    r.routePath = "/assigned";
+    return http.response("${before} ${r.routePath} ${r.toDict()["routePath"]}", 200);
+}
+
+class HttpRequestUnsetFieldsTest extends test.Test {
+    func served(callable handler, bool shared): string {
+        let s = http.listen("127.0.0.1:0", handler, {"shareHandler": shared});
+        defer http.close(s);
+        return http.get("http://" + http.serverAddr(s) + "/a").text();
+    }
+
+    @tag("integration")
+    @test
+    func aServerRequestsUnsetFieldIsAssignable(): void {
+        let isolated = this.served(localHandler, false);
+        let shared = this.served(localHandler, true);
+
+        this.assertEquals("null /assigned /assigned", isolated);
+        this.assertEquals("null /assigned /assigned", shared);
+    }
+
+    @tag("integration")
+    @test
+    func aHandlerFromAnotherModuleCanAssignIt(): void {
+        let seen = this.served(donor.handler, false);
+
+        this.assertEquals("null /donor", seen);
+    }
+
+    @test
+    func aRouterRequestsUnsetFieldIsNullAndAssignable(): void {
+        let app = router.newRouter();
+        router.get(app, "/p", func(http.Request r): http.Response {
+            string before = "${r.query}";
+            r.query = "q=set";
+            return http.response("${before} ${r.query("q")}", 200);
+        });
+
+        let response = router.handle(app, {
+            "method": "GET",
+            "path": "/p",
+            "headers": {},
+            "body": "",
+        });
+
+        this.assertEquals("null set", response["body"]);
+    }
+
+    @test
+    func aProcessResultsFieldsAreAssignable(): void {
+        let result = process.run("true", []);
+
+        result.timedOut = true;
+
+        this.assertTrue(result.timedOut());
+    }
+}

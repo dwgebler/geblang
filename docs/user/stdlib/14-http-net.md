@@ -1212,7 +1212,10 @@ GEBLANG_DEBUG=1 geblang server.gb
 
 `http.listen` returns an opaque `http.ServerHandle`.
 `http.shutdown(server, timeoutMs = 5000)` stops accepting new
-connections and lets in-flight requests finish within the deadline.
+connections, closes open connections that have not started a request, and
+lets in-flight requests finish within the deadline. If they are still running
+when it passes, `http.shutdown` throws a `TimeoutError`. A `timeoutMs` of `0`
+waits without a limit.
 `http.wait(server)` blocks until the server stops serving, however
 that happens - so a signal handler can drain a server the main program is
 waiting on:

@@ -267,6 +267,7 @@ func (e *Evaluator) httpListen(call *ast.CallExpression, args []runtime.Value) (
 	listener = withConnLimit(withIPBlocklist(listener, blocklist), maxConns)
 	server := &http.Server{Handler: e.httpHandler(handler, pool, tp, maxBody, debug, share, limits), ErrorLog: errLog}
 	timeouts.apply(server)
+	closeUnstartedConnsOnShutdown(server)
 	handle := &httpServerHandle{server: server, listener: listener, done: make(chan error, 1), pool: pool, certPEM: certPEM}
 	e.httpServerMu.Lock()
 	id := e.newHandleIDFor(e.callOwner(call))
@@ -1497,7 +1498,7 @@ func (e *Evaluator) httpRequestArgument(handler runtime.Function, request *http.
 	if request.TLS != nil && len(request.TLS.PeerCertificates) > 0 {
 		fields["_clientCert"] = clientCertDict(request.TLS.PeerCertificates[0])
 	}
-	return runtime.NewInstance(class, fields), nil
+	return nativeInstance(class, fields), nil
 }
 
 func handlerWantsRequestObject(handler runtime.Function) bool {

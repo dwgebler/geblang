@@ -817,6 +817,16 @@ func builtinClass(env *runtime.Environment, name string) (*runtime.Class, error)
 	return class, nil
 }
 
+// nativeInstance gives every declared field a value, as construction does, so unset fields stay assignable.
+func nativeInstance(class *runtime.Class, fields map[string]runtime.Value) *runtime.Instance {
+	for _, field := range class.Fields {
+		if _, ok := fields[field.Name]; !ok {
+			fields[field.Name] = runtime.Null{}
+		}
+	}
+	return runtime.NewInstance(class, fields)
+}
+
 func fieldsFromEntries(entries map[string]runtime.DictEntry) map[string]runtime.Value {
 	fields := map[string]runtime.Value{}
 	for _, entry := range entries {

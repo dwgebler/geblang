@@ -48,9 +48,11 @@ func (l *LazyCopy) Inspect() string { return l.Settle().Inspect() }
 
 // CopiesAsIs reports values a request copy shares with the program unchanged, so deferring them saves nothing.
 func CopiesAsIs(value Value) bool {
-	switch value.(type) {
+	switch v := value.(type) {
 	case nil, Null, Bool, SmallInt, Float, String, BytecodeFunction, BytecodeClass, NativeObject, Error, Type:
 		return true
+	case *Module:
+		return v != nil && v.shared
 	}
 	return false
 }

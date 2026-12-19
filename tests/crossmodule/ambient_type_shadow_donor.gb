@@ -1,0 +1,9 @@
+module ambient_type_shadow_donor;
+
+export class Request {
+    string path = "own";
+
+    func routePath(): string {
+        return "own route";
+    }
+}

@@ -96,6 +96,8 @@ type Loader struct {
 
 	// records holds one *moduleRecord per canonical module; reads are lock-free, loads serialize on loadLock.
 	records sync.Map
+	// bodyChunks holds the chunk of each module whose top level is running, so calls back into it during its own import resolve.
+	bodyChunks sync.Map
 	// loadOrder lists source modules as they start loading, for reflect.classes().
 	loadOrderMu sync.Mutex
 	loadOrder   []string
@@ -140,6 +142,13 @@ func (l *Loader) recordFor(module string) (*moduleRecord, bool) {
 func (l *Loader) chunkValue(module string) (*bytecode.Chunk, bool) {
 	if rec, ok := l.recordFor(module); ok {
 		return &rec.chunk, true
+	}
+	return l.bodyChunk(module)
+}
+
+func (l *Loader) bodyChunk(module string) (*bytecode.Chunk, bool) {
+	if v, ok := l.bodyChunks.Load(module); ok {
+		return v.(*bytecode.Chunk), true
 	}
 	return nil, false
 }
@@ -414,7 +423,9 @@ func (l *Loader) loadIn(canonical string, alias string, scope *bytecode.Isolatio
 	if err != nil {
 		return nil, err
 	}
+	l.bodyChunks.Store(canonical, &chunk)
 	vm, err := l.runModuleBody(canonical, path, chunk, scope)
+	l.bodyChunks.Delete(canonical)
 	if err != nil {
 		return nil, err
 	}
@@ -444,6 +455,7 @@ func (l *Loader) loadIn(canonical string, alias string, scope *bytecode.Isolatio
 		}
 	}
 	l.exportAliasedTypes(canonical, module)
+	module.MarkShared()
 	rec := &moduleRecord{
 		module:         module,
 		chunk:          chunk,
@@ -654,7 +666,8 @@ func (l *Loader) hostChunk(module string) (*vmPool, *bytecode.Chunk, bool) {
 		return pool, &l.mainChunk, true
 	}
 	if rec == nil {
-		return pool, nil, false
+		chunk, ok := l.bodyChunk(module)
+		return pool, chunk, ok
 	}
 	return pool, &rec.chunk, true
 }

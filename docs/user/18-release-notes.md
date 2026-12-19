@@ -1,5 +1,33 @@
 # Release Notes
 
+## 1.53.3
+
+### Fixed
+
+- On the VM, an imported module's top level can pass its own classes,
+  functions, closures and method values to another module that constructs,
+  calls or reflects on them before the import finishes. These calls failed
+  with `module <name> is not loaded`; the evaluator already allowed them.
+- A `Request` passed to a server or `web` router handler has every declared
+  field. A field with no value, such as `routePath` on an `http.listen`
+  request, reads `null` and can be assigned; assigning it failed with
+  `Request has no field`. Reading `req.query` on a router request without a
+  query string gives `null` instead of the `query` method.
+- A bare builtin type name such as `Request` keeps meaning the builtin when an
+  imported module declares a class of the same name. The checker resolved it
+  to the imported class and reported valid code, such as assigning
+  `req.routePath` or calling `req.isSecure()`, as an error, which also stopped
+  the program from running. The module's own class is still reached as
+  `module.Request` or through `from module import Request`.
+- HTTP handlers running in the default per-request isolation no longer slow
+  down as a program imports more modules. A server importing 300 modules
+  handled about 40% fewer requests per second than one importing none; the
+  gap is now under 20%.
+- `http.shutdown` no longer waits for connections that have not started a
+  request. A client holding such a connection open, as browsers and HTTP
+  clients often do, could make the drain run out its deadline and throw a
+  `TimeoutError` even with no request in flight.
+
 ## 1.53.2
 
 ### Added

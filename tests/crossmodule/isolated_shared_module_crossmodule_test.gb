@@ -1,0 +1,48 @@
+/**
+ * @title Isolated requests and modules whose exports never change
+ * @summary A module exporting only functions, classes and plain values is
+ * shared by isolated requests, while its variables, private globals and class
+ * statics are still copied per request, whether reached through the module
+ * name, a from-import or a subclass in the importing module.
+ *
+ * Tagged "integration" (binds a local port).
+ */
+import test;
+import http;
+import async;
+import isolated_shared_module_donor as lib;
+from isolated_shared_module_donor import setName;
+
+class LocalTally extends lib.Tally {
+    func LocalTally() {
+        parent();
+    }
+}
+
+func handler(Request req): Response {
+    setName(req.path);
+    LocalTally().add();
+    int second = lib.Tally().add();
+    return http.response("${lib.state()} ${second}");
+}
+
+class IsolatedSharedModuleCrossModuleTest extends test.Test {
+    @tag("integration")
+    @test
+    func eachRequestGetsItsOwnModuleState(): void {
+        let server = http.listen("127.0.0.1:0", handler);
+        let base = "http://" + http.serverAddr(server);
+
+        let first = http.get(base + "/a").text();
+        let concurrent = async.all([
+            async.run(() => http.get(base + "/b").text()),
+            async.run(() => http.get(base + "/c").text()),
+        ]).await();
+        http.close(server);
+
+        this.assertEquals("/a /a [\"/a\"] 2 2", first);
+        this.assertEquals(["/b /b [\"/b\"] 2 2", "/c /c [\"/c\"] 2 2"], concurrent);
+        this.assertEquals("none lab [] 0", lib.state());
+        this.assertEquals("lab", lib.label);
+    }
+}

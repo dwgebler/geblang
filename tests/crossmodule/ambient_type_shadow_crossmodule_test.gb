@@ -1,0 +1,33 @@
+/**
+ * @title Builtin type names beside an imported class of the same name
+ * @summary A bare builtin type such as Request keeps meaning the builtin when
+ *          an imported module declares its own Request; the module's class is
+ *          reached through the module name or a from-import.
+ */
+import test;
+import http;
+import ambient_type_shadow_donor as shadow;
+
+class AmbientTypeShadowTest extends test.Test {
+    @tag("integration")
+    @test
+    func aBareRequestIsTheServerRequest(): void {
+        let s = http.listen("127.0.0.1:0", func(Request r): Response {
+            r.routePath = "/assigned";
+            return http.response("${r.routePath} ${r.isSecure()}");
+        });
+        defer http.close(s);
+
+        let body = http.get("http://" + http.serverAddr(s) + "/a").text();
+
+        this.assertEquals("/assigned false", body);
+    }
+
+    @test
+    func theModulesOwnRequestIsReachedThroughItsName(): void {
+        shadow.Request own = shadow.Request();
+
+        this.assertEquals("own route", own.routePath());
+        this.assertEquals("own", own.path);
+    }
+}

@@ -1,0 +1,8 @@
+module http_request_unset_fields_donor;
+import http;
+
+export func handler(http.Request r): http.Response {
+    string before = "${r.routePath}";
+    r.routePath = "/donor";
+    return http.response("${before} ${r.routePath}", 200);
+}

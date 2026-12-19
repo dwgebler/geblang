@@ -1,0 +1,26 @@
+module isolated_shared_module_donor;
+
+export let label = "lab";
+let current = "none";
+let seen = [];
+
+export func setName(string name): void {
+    current = name;
+    label = name;
+    seen.push(name);
+}
+
+export func state(): string {
+    return "${current} ${label} ${seen} ${Tally.count}";
+}
+
+export class Tally {
+    static int count = 0;
+
+    func Tally() {}
+
+    func add(): int {
+        Tally.count = Tally.count + 1;
+        return Tally.count;
+    }
+}

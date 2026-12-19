@@ -479,8 +479,8 @@ func (s *cloneState) rebindMethod(fn Function) (Function, bool) {
 }
 
 func (s *cloneState) cloneModule(module *Module) *Module {
-	if module == nil {
-		return nil
+	if module == nil || module.shared {
+		return module
 	}
 	if cloned, ok := s.modules[module]; ok {
 		return cloned

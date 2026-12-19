@@ -1,0 +1,35 @@
+/**
+ * @title Calling back into a module while it loads
+ * @summary An imported module's top level can hand its own classes, functions,
+ *          closures and method values to another module, which constructs,
+ *          calls or reflects on them before the import finishes.
+ */
+import test;
+import loading_callback_entry_donor as entry;
+
+class ConstructDuringModuleLoadTest extends test.Test {
+    @test
+    func constructsItsClassesFromAnotherModule(): void {
+        this.assertEquals(["plain", "named"], entry.labels);
+        this.assertEquals(3, entry.madeDuringLoad);
+    }
+
+    @test
+    func constructsASubclassOfAThirdModulesClass(): void {
+        this.assertEquals("kind special", entry.subclass);
+    }
+
+    @test
+    func callsItsFunctionsClosuresAndMethodValues(): void {
+        this.assertEquals("helper 3", entry.viaFunction);
+        this.assertEquals("closure 3", entry.viaClosure);
+        this.assertEquals("tag direct", entry.viaBoundMethod);
+        this.assertEquals("static 3", entry.viaStatic);
+    }
+
+    @test
+    func reflectsOnItsClasses(): void {
+        this.assertEquals(1, entry.constructors);
+        this.assertEquals(["label"], entry.fields);
+    }
+}

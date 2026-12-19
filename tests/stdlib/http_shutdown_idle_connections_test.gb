@@ -1,0 +1,75 @@
+/**
+ * @title http.shutdown and idle connections (1.53.3)
+ * @summary A connection that has not started a request does not hold up
+ * http.shutdown; requests already running still finish.
+ */
+import test;
+import http;
+import net;
+import io;
+import async;
+import sys;
+
+class HttpShutdownIdleConnectionsTest extends test.Test {
+    func drain(any server): string {
+        try {
+            http.shutdown(server, 2000);
+            return "drained";
+        } catch (Error e) {
+            return "failed: ${e}";
+        }
+    }
+
+    func port(any server): int {
+        return (http.serverAddr(server).split(":")[1] as string) as int;
+    }
+
+    @test
+    func connectionWithoutRequestDoesNotBlockDrain(): void {
+        let server = http.listen(
+            "127.0.0.1:0",
+            func(dict<string, any> req): dict<string, any> { return {"status": 200, "body": "ok"}; }
+        );
+        let idle = net.dial("127.0.0.1", this.port(server));
+        sys.sleep(30);
+
+        let result = this.drain(server);
+
+        io.close(idle["stream"]);
+        this.assertEquals("drained", result);
+    }
+
+    @test
+    func unfinishedTlsHandshakeDoesNotBlockDrain(): void {
+        let server = http.listen(
+            "127.0.0.1:0",
+            func(dict<string, any> req): dict<string, any> { return {"status": 200, "body": "ok"}; },
+            {"tls": {"selfSigned": true}}
+        );
+        let idle = net.dial("127.0.0.1", this.port(server));
+        sys.sleep(30);
+
+        let result = this.drain(server);
+
+        io.close(idle["stream"]);
+        this.assertEquals("drained", result);
+    }
+
+    @test
+    func requestInFlightStillFinishes(): void {
+        let server = http.listen("127.0.0.1:0", func(Request req): Response {
+            sys.sleep(300);
+            return http.response("slow");
+        });
+        let url = "http://" + http.serverAddr(server) + "/";
+        let idle = net.dial("127.0.0.1", this.port(server));
+        let pending = async.run(() => http.get(url).text());
+        sys.sleep(100);
+
+        let result = this.drain(server);
+
+        io.close(idle["stream"]);
+        this.assertEquals("drained", result);
+        this.assertEquals("slow", pending.await());
+    }
+}

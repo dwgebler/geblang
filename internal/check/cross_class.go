@@ -299,7 +299,7 @@ func (g *classGraph) lookupDecl(scope *moduleScope, name string, decls func(sema
 		}
 	}
 	bare := simpleName(name)
-	if g.ambiguous[bare] {
+	if g.ambiguous[bare] || ambientInScope(name) {
 		return scopedClass{}, false
 	}
 	c, ok := index[bare]
@@ -332,6 +332,11 @@ func (g *classGraph) portableRef(scope *moduleScope, ref *ast.TypeRef) bool {
 	return g.portableRef(scope, ref.Left) && g.portableRef(scope, ref.Right)
 }
 
+// ambientInScope reports a bare builtin type name the scope does not declare, which another module's class of that name must not claim.
+func ambientInScope(name string) bool {
+	return !strings.Contains(name, ".") && semantic.IsAmbientTypeName(name)
+}
+
 // lookupInterface resolves name like lookupClass; ok is false only on an ambiguous name.
 func (g *classGraph) lookupInterface(scope *moduleScope, name string) (scopedInterface, bool, bool) {
 	if mod, bare, bound := g.target(scope, name); bound {
@@ -347,7 +352,7 @@ func (g *classGraph) lookupInterface(scope *moduleScope, name string) (scopedInt
 		}
 	}
 	bare := simpleName(name)
-	if g.ambiguous[bare] {
+	if g.ambiguous[bare] || ambientInScope(name) {
 		return scopedInterface{}, false, false
 	}
 	i, found := g.interfaces[bare]

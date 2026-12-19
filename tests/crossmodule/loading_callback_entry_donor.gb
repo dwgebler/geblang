@@ -1,0 +1,48 @@
+/** Calls back into its own classes and functions from another module while its top level is still running. */
+module loading_callback_entry_donor;
+import loading_callback_base_donor as basemod;
+import loading_callback_maker_donor as maker;
+
+int made = 0;
+
+class Widget {
+    string label;
+
+    func Widget(string label = "plain") {
+        this.label = label;
+        made = made + 1;
+    }
+
+    func tag(): string {
+        return "tag " + this.label;
+    }
+
+    static func count(): string {
+        return "static ${made}";
+    }
+}
+
+class Special extends basemod.Base {
+    func Special() {
+        this.kind = "special";
+    }
+}
+
+func helper(): string {
+    return "helper ${made}";
+}
+
+let plain = maker.make(Widget) as Widget;
+let named = maker.makeNamed(Widget) as Widget;
+let special = maker.make(Special) as Special;
+let direct = Widget("direct");
+
+export let labels = [plain.label, named.label];
+export let madeDuringLoad = made;
+export let subclass = special.describe();
+export let viaFunction = maker.call(helper);
+export let viaClosure = maker.call(func(): string { return "closure ${made}"; });
+export let viaBoundMethod = maker.call(direct.tag);
+export let viaStatic = maker.call(Widget.count);
+export let constructors = maker.constructorCount(Widget);
+export let fields = maker.fieldNames(Widget);

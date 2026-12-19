@@ -1328,6 +1328,21 @@ type Module struct {
 	Vars map[string]int64
 	// Env is the evaluator module scope that Vars read from.
 	Env *Environment
+	// shared marks a module a request copy would reproduce unchanged; see MarkShared.
+	shared bool
+}
+
+// MarkShared records, once its exports are final, whether every export copies as is, so requests share the module.
+func (v *Module) MarkShared() {
+	if v.Env != nil {
+		return
+	}
+	for _, value := range v.Exports {
+		if !CopiesAsIs(value) {
+			return
+		}
+	}
+	v.shared = true
 }
 
 func (v *Module) TypeName() string { return "module" }

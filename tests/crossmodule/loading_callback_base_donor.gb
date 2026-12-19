@@ -1,0 +1,9 @@
+module loading_callback_base_donor;
+
+export class Base {
+    string kind = "base";
+
+    func describe(): string {
+        return "kind " + this.kind;
+    }
+}
