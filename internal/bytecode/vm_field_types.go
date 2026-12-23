@@ -184,6 +184,10 @@ type fieldTypeCache struct {
 	spec       vmTypeSpec
 	typeParams map[string]bool
 	tags       []string
+	resolved   string
+	// scope is the module misread was worked out for.
+	scope   *ModuleContext
+	misread bool
 }
 
 func (vm *VM) resolveFieldType(class *runtime.Class, name string) *fieldTypeCache {
@@ -216,7 +220,8 @@ func (vm *VM) resolveFieldType(class *runtime.Class, name string) *fieldTypeCach
 			if declared != "" && declared != "any" {
 				cache.depth = depth
 				cache.declared = declared
-				cache.spec = vm.typeSpec(vm.collectionFieldType(declared, c))
+				cache.resolved = vm.collectionFieldType(declared, c)
+				cache.spec = vm.typeSpec(cache.resolved)
 				if params := classTypeParamSet(c); typeMentionsParams(declared, params) {
 					cache.typeParams = params
 				}
@@ -257,6 +262,13 @@ func (vm *VM) fieldWriteMismatch(instance *runtime.Instance, name string, value 
 	return vm.fieldWriteMismatchFor(instance, vm.resolveFieldType(instance.Class, name), name, value)
 }
 
+// Kept apart from its caller, whose arguments the closure would otherwise move to the heap on every write.
+func (vm *VM) fieldValueFitsCanonical(field *fieldTypeCache, bindings map[string]string, value runtime.Value) bool {
+	return vm.matchCanonical(func() bool {
+		return vm.matchValueToTypeSpecWith(field.typeParams, bindings, value, field.spec) && vm.bindCollection(value, field.spec, field.typeParams, bindings)
+	})
+}
+
 func (vm *VM) fieldWriteMismatchFor(instance *runtime.Instance, field *fieldTypeCache, name string, value runtime.Value) (string, bool) {
 	if field.declared == "" || primitiveFieldMatch(field.spec.kind, value) || (runtime.HasCollectionType(value) && collectionTagMatch(field.spec.kind, field.tags, value)) {
 		return "", true
@@ -265,7 +277,14 @@ func (vm *VM) fieldWriteMismatchFor(instance *runtime.Instance, field *fieldType
 	if field.typeParams != nil {
 		bindings = runtime.DeclaringClassBindings(instance, ancestorAt(instance.Class, field.depth))
 	}
-	if vm.matchValueToTypeSpecWith(field.typeParams, bindings, value, field.spec) && vm.bindCollection(value, field.spec, field.typeParams, bindings) {
+	if field.scope != vm.curMod {
+		field.scope, field.misread = vm.curMod, vm.importScopeChunk().misreadsCanonical(field.resolved)
+	}
+	if field.misread {
+		if vm.fieldValueFitsCanonical(field, bindings, value) {
+			return "", true
+		}
+	} else if vm.matchValueToTypeSpecWith(field.typeParams, bindings, value, field.spec) && vm.bindCollection(value, field.spec, field.typeParams, bindings) {
 		return "", true
 	}
 	owner := instance.Class.Module

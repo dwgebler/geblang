@@ -89,6 +89,7 @@ func (e *Evaluator) evalImportStatement(stmt *ast.ImportStatement, env *runtime.
 		}
 	}
 	e.imports[alias] = true
+	e.noteImportName(alias, canonical)
 	e.importNames[alias] = canonical
 	return signal{}, nil
 }
@@ -190,7 +191,7 @@ func defineNativeTypeAlias(item ast.FromImportName, canonical string, env *runti
 	if !native.IsNativeType(canonical, item.Name.Value) {
 		return false
 	}
-	env.DefineTypeAlias(item.Local(), &ast.TypeRef{Token: item.Name.Token, Name: canonical + "." + item.Name.Value, ResolvedModule: canonical})
+	env.DefineTypeAlias(item.Local(), &ast.TypeRef{Token: item.Name.Token, Name: canonical + "." + item.Name.Value, CanonicalName: canonical + "." + item.Name.Value, ResolvedModule: canonical})
 	return true
 }
 
@@ -409,6 +410,7 @@ func (e *Evaluator) loadUserModule(canonical, alias string) (*runtime.Module, er
 	e.exportAliasedTypes(canonical, exports, typeAliases, moduleEnv)
 	module := &runtime.Module{Name: alias, Canonical: canonical, Exports: exports, TypeAliases: typeAliases, Vars: exportedVariables(program), Env: moduleEnv}
 	e.modules[canonical] = module
+	e.moduleNameReused = e.moduleNameReused || e.renamedModules[canonical]
 	return module, nil
 }
 

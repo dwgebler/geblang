@@ -1107,6 +1107,8 @@ type BoundMethod struct {
 	Label     string
 	Overloads []Function
 	Instance  *Instance
+	// Rebuild makes the same value over copied overloads and receiver.
+	Rebuild func(overloads []Function, instance *Instance) Function
 }
 
 type Function struct {
@@ -1306,6 +1308,8 @@ type FunctionMetadata struct {
 	Module    string
 	DefLine   int64
 	DefColumn int64
+	// OverloadParamTypes lists every overload's parameter types when a method value has several.
+	OverloadParamTypes [][]string
 }
 
 type ClassMetadata struct {

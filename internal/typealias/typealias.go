@@ -33,6 +33,11 @@ func Expand(ref *ast.TypeRef, lookup Lookup) *ast.TypeRef {
 	return expand(ref, lookup, 0)
 }
 
+// ExpandOnce is Expand for a lookup whose targets are final, so none is looked up again.
+func ExpandOnce(ref *ast.TypeRef, lookup Lookup) *ast.TypeRef {
+	return expand(ref, lookup, maxDepth)
+}
+
 func expand(ref *ast.TypeRef, lookup Lookup, depth int) *ast.TypeRef {
 	if ref == nil || depth > maxDepth {
 		return ref

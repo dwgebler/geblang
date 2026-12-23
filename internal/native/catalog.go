@@ -1493,7 +1493,7 @@ var stdlibCatalog = map[string]*lazyDoc[ModuleDoc]{
 			"route":           Fn([]string{"AppHandle app", "string method", "string path", "func handler"}, "void", "Adds a route."),
 			"get":             Fn([]string{"AppHandle app", "string path", "func handler"}, "void", "Adds a GET route."),
 			"post":            Fn([]string{"AppHandle app", "string path", "func handler"}, "void", "Adds a POST route."),
-			"handle":          Fn([]string{"AppHandle app", "dict<string, any> request"}, "dict<string, any>", "Dispatches a request dict through the app and returns the response dict."),
+			"handle":          Fn([]string{"AppHandle app", "dict<string, any> request"}, "dict<string, any>", "Dispatches a request through the app: a request dict returns the response dict, an http.Request returns an http.Response.").OrReturning("http.Response", "AppHandle app", "http.Request request"),
 			"headerPolicy":    Fn([]string{"AppHandle app", "dict<string, any> policy"}, "void", "Sets response headers web.handle adds to every response that lacks them, after all middleware: a default set plus path-prefix and route entries merged over it; {nonce} expands to a per-request nonce exposed as request _cspNonce."),
 			"withHeader":      Fn([]string{"dict<string, any> response", "string name", "string value"}, "dict<string, any>", "Returns a response with a header; Set-Cookie adds a cookie, replacing only an earlier cookie of the same name."),
 			"parseMultipart":  Fn([]string{"dict<string, any> request"}, "dict<string, dict<string, any>>", "Parses a multipart/form-data request body into {fields, files}; file names are RFC 2047-decoded, then reduced to their base name without control or bidi-override characters."),
@@ -4184,7 +4184,7 @@ var stdlibCatalog = map[string]*lazyDoc[ModuleDoc]{
 			"fromApp":          Fn([]string{"any app"}, "dict<string, any>", "Wraps an existing native web app as a router dictionary."),
 			"get":              Fn([]string{"dict<string, any> router", "string path", "any handler"}, "dict<string, any>", "Registers a GET route handler."),
 			"group":            Fn([]string{"dict<string, any> router", "string prefix"}, "dict<string, any>", "Creates a router group that prefixes all registered routes."),
-			"handle":           Fn([]string{"dict<string, any> router", "dict<string, any> request"}, "dict<string, any>", "Dispatches a request dictionary through the router and returns a response dictionary."),
+			"handle":           Fn([]string{"dict<string, any> router", "dict<string, any> request"}, "dict<string, any>", "Dispatches a request through the router: a request dict returns the response dict, an http.Request returns an http.Response.").OrReturning("http.Response", "dict<string, any> router", "http.Request request"),
 			"mount":            Fn([]string{"dict<string, any> router", "any controller"}, "dict<string, any>", "Mounts a decorator-driven controller without extra middleware or policy options."),
 			"mountWithOptions": Fn([]string{"dict<string, any> router", "any controller", "dict<string, any> options"}, "dict<string, any>", "Mounts a controller by reading route, prefix, middleware, auth, and policy decorators."),
 			"newRouter":        Fn([]string{}, "dict<string, any>", "Creates a new router dictionary around a native web app."),
@@ -4414,13 +4414,13 @@ func (f FunctionDoc) ResultForArity(argc int, arityKnown bool) (string, bool) {
 	if arityKnown {
 		fitting := false
 		for _, params := range signatures {
-			fitting = fitting || paramsAccept(params, argc)
+			fitting = fitting || ParamsAccept(params, argc)
 		}
 		arityKnown = fitting
 	}
 	result := ""
 	for i, params := range signatures {
-		if arityKnown && !paramsAccept(params, argc) {
+		if arityKnown && !ParamsAccept(params, argc) {
 			continue
 		}
 		candidate := strings.TrimSpace(results[i])
@@ -4439,7 +4439,7 @@ func NativeArityFits(module, function string, argc int) (fits bool, ok bool) {
 		return false, false
 	}
 	for _, params := range append([][]string{doc.Params}, doc.Alternates...) {
-		if paramsAccept(params, argc) {
+		if ParamsAccept(params, argc) {
 			return true, true
 		}
 	}
@@ -4486,14 +4486,15 @@ func TestBaseArityFits(method string, argc int) (fits bool, ok bool) {
 
 func docArityFits(doc FunctionDoc, argc int) bool {
 	for _, params := range append([][]string{doc.Params}, doc.Alternates...) {
-		if paramsAccept(params, argc) {
+		if ParamsAccept(params, argc) {
 			return true
 		}
 	}
 	return false
 }
 
-func paramsAccept(params []string, argc int) bool {
+// ParamsAccept reports whether argc positional arguments fit a catalogued parameter list.
+func ParamsAccept(params []string, argc int) bool {
 	required := 0
 	for i, p := range params {
 		variadic := i == len(params)-1 && strings.HasPrefix(strings.TrimSpace(p), "...")

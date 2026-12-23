@@ -703,7 +703,15 @@ func nativeResponseWithHeader(this *runtime.Instance, args []runtime.Value) (run
 		headers.remove(i)
 	}
 	headers.entries[native.DictKey(name)] = runtime.DictEntry{Key: args[0], Value: headerValue}
-	return responseInstance(this.Class, this.Field("status"), this.Field("body"), runtime.DictFromEntries(headers.entries, nil), this.Field("url")), nil
+	return withResponseExtra(this, responseInstance(this.Class, this.Field("status"), this.Field("body"), runtime.DictFromEntries(headers.entries, nil), this.Field("url"))), nil
+}
+
+// withResponseExtra keeps a streamed, WebSocket or file response what it is across a header or status change.
+func withResponseExtra(from, to *runtime.Instance) *runtime.Instance {
+	if extra, ok := from.GetField(native.ResponseExtraField); ok {
+		to.SetField(native.ResponseExtraField, extra)
+	}
+	return to
 }
 
 func withRawHeaderValues(from, to *runtime.Instance) *runtime.Instance {
@@ -735,7 +743,7 @@ func nativeResponseWithStatus(this *runtime.Instance, args []runtime.Value) (run
 	if _, ok := toInt64(args[0]); !ok {
 		return nil, native.OptionValueError("Response.withStatus status must be int")
 	}
-	return withRawHeaderValues(this, newResponseInstance(this.Class, args[0], this.Field("body"), this.Field("headers"), this.Field("url"))), nil
+	return withResponseExtra(this, withRawHeaderValues(this, newResponseInstance(this.Class, args[0], this.Field("body"), this.Field("headers"), this.Field("url")))), nil
 }
 
 func nativeResponseToDict(this *runtime.Instance, args []runtime.Value) (runtime.Value, error) {
@@ -1073,7 +1081,65 @@ func responseInstanceDict(instance *runtime.Instance) runtime.Dict {
 	if url, ok := instance.Field("url").(runtime.String); ok && url.Value != "" {
 		putDict(entries, "url", url)
 	}
+	if extra, ok := instance.Field(native.ResponseExtraField).(runtime.Dict); ok {
+		extra.RangeEntries(func(key string, entry runtime.DictEntry) bool {
+			entries[key] = entry
+			return true
+		})
+	}
 	return runtime.DictFromEntries(entries, nil)
+}
+
+// responseFromDict keeps the keys a Response has no field for, such as a stream handler.
+func responseFromDict(class *runtime.Class, dict runtime.Dict) *runtime.Instance {
+	status, _ := dictField(dict, "status")
+	body, _ := dictField(dict, "body")
+	headers, _ := dictField(dict, "headers")
+	url, _ := dictField(dict, "url")
+	response := newResponseInstance(class, status, body, headers, url)
+	var extra runtime.Dict
+	found := false
+	dict.RangeEntries(func(key string, entry runtime.DictEntry) bool {
+		if name, ok := entry.Key.(runtime.String); ok {
+			switch name.Value {
+			case "status", "body", "headers", "url":
+				return true
+			}
+		}
+		if !found {
+			extra, found = runtime.NewDict(), true
+		}
+		extra.PutEntry(key, entry)
+		return true
+	})
+	if found {
+		response.SetField(native.ResponseExtraField, extra)
+	}
+	return response
+}
+
+// responseObject accepts an instance of a class named Response or of a subclass of one.
+func responseObject(value runtime.Value) (*runtime.Instance, bool) {
+	instance, ok := value.(*runtime.Instance)
+	if !ok {
+		return nil, false
+	}
+	for class := instance.Class; class != nil; class = class.Parent {
+		if strings.EqualFold(class.Name, "Response") {
+			return instance, true
+		}
+	}
+	return nil, false
+}
+
+// isNativeHTTPObject accepts http.Request or http.Response and their subclasses, but not a program's own class of the same name.
+func isNativeHTTPObject(instance *runtime.Instance, name string) bool {
+	for class := instance.Class; class != nil; class = class.Parent {
+		if class.Name == name && len(class.Constructors) == 1 && class.Constructors[0].Native != nil {
+			return true
+		}
+	}
+	return false
 }
 
 func newResponseInstance(class *runtime.Class, status runtime.Value, body runtime.Value, headers runtime.Value, url runtime.Value) *runtime.Instance {

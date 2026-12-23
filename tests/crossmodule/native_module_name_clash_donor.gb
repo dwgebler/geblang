@@ -1,0 +1,34 @@
+module native_module_name_clash_donor;
+import http as native;
+import web.http as http;
+
+export func kind(int value): string {
+    return "int";
+}
+
+export func kind(native.Request request): string {
+    return "native";
+}
+
+export func path(native.Request request): string {
+    return request.path;
+}
+
+export func same(any value): native.Request {
+    return value;
+}
+
+export func sourceRequest(): any {
+    return http.Request({"path": "/"});
+}
+
+type NativeRequest = native.Request;
+type NativeOrInt = native.Request | int;
+
+export func localAlias(any value): string {
+    string kind = match (value) {
+        case NativeRequest => "native";
+        default => "other";
+    };
+    return "${kind} ${value instanceof NativeRequest} ${value instanceof NativeOrInt} ${[value] instanceof list<NativeRequest>}";
+}

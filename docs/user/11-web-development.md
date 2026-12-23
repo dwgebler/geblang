@@ -46,9 +46,10 @@ handler contract and every server option, and
 [Graceful shutdown](stdlib/14-http-net.md#graceful-shutdown).
 
 A router does not listen by itself: a handler passes each request to it.
-`web.handle(app, request)` dispatches a request dict through a native `web`
-app, and `router.handle(router, request)` does the same for a `web.router`
-router. The handler can be the one given to `http.serve` / `http.listen` or
+`web.handle(app, request)` dispatches a request through a native `web` app, and
+`router.handle(router, request)` does the same for a `web.router` router. Both
+take an `http.Request` and return an `http.Response`, or take a request `dict`
+and return a response `dict`. The handler can be the one given to `http.serve` / `http.listen` or
 the `handle` a serve-mode file exports.
 
 [Serve mode](#serve-mode) compares a program that starts its own server with
@@ -101,7 +102,7 @@ web.get(
 
 http.serve(
     "127.0.0.1:8080",
-    func(dict<string, any> request): dict<string, any> { return web.handle(app, request); }
+    func(http.Request request): http.Response { return web.handle(app, request); }
 );
 ```
 
@@ -114,9 +115,14 @@ accessors like `req.routeParam("id")`, `req.queryInt("page")`, and
 `req.header(name)`, and `http.jsonResponse` / `http.response` / `http.redirect`
 build a `Response`. A handler can still take a plain request `dict` and return a
 response `dict`, a string (normalized to a `200` text response), or `null`
-(normalized to `204 No Content`); both styles can be mixed across routes. The
-`web.handle` boundary itself stays dict-in / dict-out, so the serve wrapper does
-not change.
+(normalized to `204 No Content`); both styles can be mixed across routes.
+
+`web.handle` works the same way: given an `http.Request` it returns an
+`http.Response`, and given a request `dict` it returns a response `dict`. The
+form you pick does not limit the routes. A streamed, file or WebSocket response
+passes through either, and also through middleware that takes an
+`http.Response`. `withHeader` and `withStatus` keep the stream or file;
+`withBody` replaces it.
 
 Before middleware receives `(request)` and should return `null` to continue or
 a response to stop the pipeline. Response middleware receives
@@ -516,11 +522,12 @@ that more than one request can touch.
   loaded once.
 - **Per request.** The request object, the handler's local variables, the
   handles the request opens, and, under an isolated handler (the default),
-  the request's own copies of module variables. All of these end with the
-  request.
+  the request's own copies of the program's state: module variables (including
+  those of imported modules), class statics, variables the handler captured and
+  the fields of objects it reaches. All of these end with the request.
 - **Shared by every request.** Handles created at startup, such as a
   database pool, cache backend or logger; a `store.Store`; a database; and,
-  under a shared handler, the module variables themselves.
+  under a shared handler, all of the program state listed above.
 
 ### Isolated and shared handlers
 
@@ -645,7 +652,7 @@ web.get(app, "/", func(http.Request req): http.Response {
 
 http.serve(
     "127.0.0.1:8080",
-    func(dict<string, any> request): dict<string, any> { return web.handle(app, request); }
+    func(http.Request request): http.Response { return web.handle(app, request); }
 );
 ```
 

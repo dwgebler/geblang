@@ -26,19 +26,24 @@ func ScopedTypeLookup(program *ast.Program, canonical string, targets typealias.
 		}
 	}
 	ambient := AmbientTypesInScope(program)
+	// Written out, a module another import's alias hides would be read as that other module.
+	hidden := func(module string) bool {
+		path, ok := imports[module]
+		return ok && path != module
+	}
 	return func(name string) (string, bool) {
 		if target, ok := lookup(name); ok {
 			return target, true
 		}
 		if dot := strings.LastIndexByte(name, '.'); dot > 0 {
 			module, member := imports[name[:dot]], name[dot+1:]
-			if module == "" || module == name[:dot] || !IsNativeType(module, member) {
+			if module == "" || module == name[:dot] || hidden(module) || !IsNativeType(module, member) {
 				return "", false
 			}
 			return module + "." + member, true
 		}
 		if target, ok := fromImports[name]; ok {
-			return target, true
+			return target, !hidden(target[:strings.LastIndexByte(target, '.')])
 		}
 		return ambient(name)
 	}

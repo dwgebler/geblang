@@ -1,6 +1,7 @@
 package semantic
 
 import (
+	"slices"
 	"strings"
 
 	"geblang/internal/ast"
@@ -27,7 +28,7 @@ func (a *Analyzer) nativeCallReturnsType(expr ast.Expression) bool {
 	if !ok {
 		return false
 	}
-	result, ok := fn.ResultForArity(len(call.Arguments), plainPositionalCall(call))
+	result, ok := a.nativeResultName(fn, call)
 	return ok && result == "Type"
 }
 
@@ -121,8 +122,38 @@ func (a *Analyzer) nativeMethodResult(call *ast.CallExpression, selector *ast.Se
 	return a.catalogResult(module, fn, call)
 }
 
+// nativeResultName is the result of the overload a call selects, by argument count and then by argument types.
+func (a *Analyzer) nativeResultName(fn native.FunctionDoc, call *ast.CallExpression) (string, bool) {
+	plain := plainPositionalCall(call)
+	if result, ok := fn.ResultForArity(len(call.Arguments), plain); ok || !plain {
+		return result, ok
+	}
+	lists, results := append([][]string{fn.Params}, fn.Alternates...), fn.SignatureResults()
+	if !slices.ContainsFunc(lists, takesNativeClass) || a.nativeClassUncertain(lists, call.Arguments) {
+		return "", false
+	}
+	chosen := ""
+	for i, params := range lists {
+		if !native.ParamsAccept(params, len(call.Arguments)) {
+			continue
+		}
+		if mismatch, mapped := a.nativeArgMismatch("", parseNativeParams(params), call.Arguments); !mapped || mismatch != "" {
+			continue
+		}
+		if chosen != "" && results[i] != chosen {
+			return "", false
+		}
+		chosen = results[i]
+	}
+	return chosen, chosen != ""
+}
+
+func takesNativeClass(params []string) bool {
+	return slices.ContainsFunc(parseNativeParams(params), func(p nativeParam) bool { return namesNativeClass(p.typ) })
+}
+
 func (a *Analyzer) catalogResult(module string, fn native.FunctionDoc, call *ast.CallExpression) (typeInfo, bool) {
-	result, ok := fn.ResultForArity(len(call.Arguments), plainPositionalCall(call))
+	result, ok := a.nativeResultName(fn, call)
 	if !ok {
 		return typeInfo{}, false
 	}

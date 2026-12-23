@@ -1,0 +1,47 @@
+/**
+ * @title An import alias that reuses a native module's name
+ * @summary A module importing `http as native` and `web.http as http` still
+ *          means the native class by `native.Request`.
+ */
+import test;
+import http;
+import native_module_name_clash_donor as donor;
+
+class NativeModuleNameClashTest extends test.Test {
+    @test
+    func theAliasedNativeClassIsAccepted(): void {
+        let request = http.Request({"method": "GET", "path": "/a"});
+        this.assertEquals("native", donor.kind(request));
+        this.assertEquals("int", donor.kind(1));
+        this.assertEquals("/a", donor.path(request));
+        this.assertEquals("/a", donor.same(request).path);
+    }
+
+    @test
+    func theOtherModulesClassIsRejected(): void {
+        this.assertEquals(
+            "TypeError",
+            this.failure(func(): any { return donor.path(donor.sourceRequest()); })
+        );
+        this.assertEquals(
+            "TypeError",
+            this.failure(func(): any { return donor.same(donor.sourceRequest()); })
+        );
+    }
+
+    @test
+    func aLocalAliasNamesTheNativeClass(): void {
+        let request = http.Request({"method": "GET", "path": "/a"});
+        this.assertEquals("native true true true", donor.localAlias(request));
+        this.assertEquals("other false false false", donor.localAlias(donor.sourceRequest()));
+    }
+
+    func failure(func action): string {
+        try {
+            action();
+        } catch (Error e) {
+            return e.class;
+        }
+        return "none";
+    }
+}

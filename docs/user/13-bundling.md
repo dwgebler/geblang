@@ -679,7 +679,7 @@ export func main(list<string> args): void {
     io.println("Listening on :" + port);
     http.serve(
         "127.0.0.1:" + port,
-        func(dict<string, any> request): dict<string, any> { return web.handle(app, request); }
+        func(http.Request request): http.Response { return web.handle(app, request); }
     );
 }
 ```

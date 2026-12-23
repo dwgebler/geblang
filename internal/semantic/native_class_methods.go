@@ -37,7 +37,7 @@ func (a *Analyzer) nativeClassResult(call *ast.CallExpression, selector *ast.Sel
 	if !ok {
 		return typeInfo{}
 	}
-	result, ok := fn.ResultForArity(len(call.Arguments), plainPositionalCall(call))
+	result, ok := a.nativeResultName(fn, call)
 	if !ok {
 		return typeInfo{}
 	}

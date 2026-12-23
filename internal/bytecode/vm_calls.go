@@ -275,6 +275,8 @@ func (vm *VM) startAsyncFunction(index int64, args []runtime.Value) *runtime.Tas
 		result, err := runtime.RunAsTask(task, func() (runtime.Value, error) {
 			return runtime.CallRecovering(func() (runtime.Value, error) { return worker.CallFunctionBound(index, args, bindings, false) })
 		})
+		worker.Retire()
+		worker.EndActivation()
 		worker.writeBackGlobals()
 		task.Complete(result, bridgedError(runtime.AsyncExitError(err)))
 	}()
@@ -346,6 +348,7 @@ func (callVM *VM) startGenerator(pipe *runtime.GeneratorPipe, body func() (runti
 	callVM.loadGeneratorGlobals(true)
 	go func() {
 		_, err := runtime.CallRecovering(body)
+		callVM.Retire()
 		callVM.storeGeneratorGlobals()
 		pipe.Finish(err)
 	}()
@@ -418,6 +421,8 @@ func (vm *VM) startAsyncTask(fn runtime.Value, args []runtime.Value, receiver ru
 			}
 			return result, err
 		})
+		worker.Retire()
+		worker.EndActivation()
 		worker.writeBackGlobals()
 		task.Complete(result, bridgedError(runtime.AsyncExitError(err)))
 	}()
@@ -1992,6 +1997,11 @@ func (vm *VM) asyncRun(args []runtime.Value) (runtime.Value, error) {
 			return nil, fmt.Errorf("async.run expects a function, got %s", args[0].TypeName())
 		}
 		return vm.startAsyncCallable(fn, nil), nil
+	case runtime.DecoratorTarget:
+		if fn.Callable == nil {
+			return nil, fmt.Errorf("async.run expects a function, got %s", fn.TypeName())
+		}
+		return vm.asyncRun([]runtime.Value{fn.Callable})
 	default:
 		return nil, fmt.Errorf("async.run expects a function, got %s", args[0].TypeName())
 	}
@@ -2200,6 +2210,9 @@ func (vm *VM) wrapStatefulNativeArgs(module, function string, args []runtime.Val
 	var seen visitedContainers
 	for i, arg := range args {
 		wrapped[i] = vm.wrapStatefulNativeValue(arg, serverHandlerArg(module, function, i) && !share, &seen)
+		if i == 1 && module == "http" && (function == "listen" || function == "serve") {
+			wrapped[i] = vm.responseBridgingHandler(wrapped[i])
+		}
 	}
 	return wrapped
 }
@@ -2293,6 +2306,29 @@ func (v *visitedContainers) first(id unsafe.Pointer) bool {
 	return true
 }
 
+// bridgedOverloads bridges each member of a plain overload set as the single function it is.
+func (vm *VM) bridgedOverloads(set runtime.OverloadedFunction, isolated bool) runtime.OverloadedFunction {
+	if len(set.Indices) != len(set.Overloads) {
+		return set
+	}
+	set.Overloads = append([]runtime.Function(nil), set.Overloads...)
+	for i, index := range set.Indices {
+		info, ok := vm.functionInfoIn(set.Module, index)
+		if !ok {
+			continue
+		}
+		fn := vm.bindCallableTypeArgs(bytecodeFunctionFromInfo(info, index, set.Module, false), set.TypeArguments)
+		bridge, ok := vm.wrapStatefulNativeValue(fn, isolated, &visitedContainers{}).(runtime.Function)
+		if !ok {
+			continue
+		}
+		member := &set.Overloads[i]
+		member.Native, member.NativeNamed = bridge.Native, bridge.NativeNamed
+		member.BridgeInvoke, member.ScopedInvoke = bridge.BridgeInvoke, bridge.ScopedInvoke
+	}
+	return set
+}
+
 func (vm *VM) wrapStatefulNativeValue(value runtime.Value, isolated bool, seen *visitedContainers) runtime.Value {
 	switch callable := value.(type) {
 	case runtime.Function:
@@ -2302,6 +2338,12 @@ func (vm *VM) wrapStatefulNativeValue(value runtime.Value, isolated bool, seen *
 			case runtime.BytecodeFunction, runtime.BytecodeClosure, runtime.OverloadedFunction:
 				return vm.wrapStatefulNativeValue(origin, isolated, seen)
 			}
+			if runsOnCaller(callable) {
+				return vm.isolatedMethodValue(callable)
+			}
+		}
+		if vm.isolationScope != nil && callable.NativeTyped != nil && !callable.BridgeIsolated {
+			return vm.requestMethodValue(callable)
 		}
 		return value
 	case runtime.BytecodeFunction:
@@ -2394,7 +2436,7 @@ func (vm *VM) wrapStatefulNativeValue(value runtime.Value, isolated bool, seen *
 		return bridge
 	case runtime.OverloadedFunction:
 		if len(callable.Callables) == 0 {
-			return callable
+			return vm.bridgedOverloads(callable, isolated)
 		}
 		vm.bridgeActive.Store(true)
 		vm.noteEscape()
@@ -2460,6 +2502,12 @@ func (vm *VM) wrapStatefulNativeValue(value runtime.Value, isolated bool, seen *
 		}
 		return callable
 
+	case runtime.DecoratorTarget:
+		if callable.Callable != nil {
+			callable.Callable = vm.wrapStatefulNativeValue(callable.Callable, isolated, seen)
+		}
+		return callable
+
 	case *runtime.List:
 		id, _ := runtime.ContainerIdentity(callable)
 		if !seen.first(id) {
@@ -2468,7 +2516,7 @@ func (vm *VM) wrapStatefulNativeValue(value runtime.Value, isolated bool, seen *
 		// Share the list (reference semantics like the evaluator); bridge nested closures in place.
 		for i, element := range callable.Items() {
 			switch element.(type) {
-			case runtime.BytecodeFunction, runtime.BytecodeClosure, runtime.OverloadedFunction:
+			case runtime.BytecodeFunction, runtime.BytecodeClosure, runtime.OverloadedFunction, runtime.DecoratorTarget:
 				wrapped := vm.wrapStatefulNativeValue(element, false, seen)
 				locked := vm.lockProgramWrite()
 				callable.SetAt(i, wrapped)
@@ -2488,7 +2536,7 @@ func (vm *VM) wrapStatefulNativeValue(value runtime.Value, isolated bool, seen *
 		var rewriteVals []runtime.Value
 		callable.RangeEntries(func(key string, entry runtime.DictEntry) bool {
 			switch entry.Value.(type) {
-			case runtime.BytecodeFunction, runtime.BytecodeClosure, runtime.OverloadedFunction:
+			case runtime.BytecodeFunction, runtime.BytecodeClosure, runtime.OverloadedFunction, runtime.DecoratorTarget:
 				rewriteKeys = append(rewriteKeys, key)
 				rewriteVals = append(rewriteVals, vm.wrapStatefulNativeValue(entry.Value, false, seen))
 			case *runtime.List, runtime.Dict:
@@ -2521,6 +2569,52 @@ func (vm *VM) closureOnWorker(closure runtime.BytecodeClosure) bool {
 	}
 	fn := &vm.curMod.Chunk.Functions[idx]
 	return !fn.Async && !fn.IsGenerator
+}
+
+// runsOnCaller reports whether fn works on the module state of the VM that calls it.
+func runsOnCaller(fn runtime.Function) bool {
+	return fn.NativeTyped != nil || fn.NativeFrom != nil || fn.Rebinding != nil
+}
+
+// isolatedMethodValue makes each call of a method value run on the request's copy of its receiver.
+func (vm *VM) isolatedMethodValue(method runtime.Function) runtime.Function {
+	vm.bridgeActive.Store(true)
+	vm.noteEscape()
+	call := func(args []runtime.Value) (runtime.Value, error) { return vm.callCallableIsolated(method, args) }
+	return runtime.Function{
+		Name:           method.Name,
+		Parameters:     method.Parameters,
+		Metadata:       method.Metadata,
+		BridgeOrigin:   method,
+		BridgeIsolated: true,
+		Native:         func(_ *runtime.Instance, args []runtime.Value) (runtime.Value, error) { return call(args) },
+		BridgeInvoke:   func(_ any, args []runtime.Value) (runtime.Value, error) { return call(args) },
+		ScopedInvoke: func(caller any, args []runtime.Value) (runtime.Value, error) {
+			native, _ := caller.(StatefulNativeCaller)
+			return vm.callCallableIsolatedNative(method, args, native)
+		},
+	}
+}
+
+// requestMethodValue makes built-ins run a method value against this request's module state instead of the program's.
+func (vm *VM) requestMethodValue(method runtime.Function) runtime.Function {
+	vm.bridgeActive.Store(true)
+	vm.noteEscape()
+	bridge := method
+	bridge.Native = func(_ *runtime.Instance, args []runtime.Value) (runtime.Value, error) {
+		return vm.callScoped(method, args, false, nil)
+	}
+	bridge.NativeNamed = func(caller any, args []runtime.Value, names []string) (runtime.Value, error) {
+		if _, ok := caller.(*VM); ok || len(names) > 0 {
+			return method.NativeNamed(caller, args, names)
+		}
+		return vm.callScoped(method, args, false, nil)
+	}
+	bridge.ScopedInvoke = func(caller any, args []runtime.Value) (runtime.Value, error) {
+		native, _ := caller.(StatefulNativeCaller)
+		return vm.callScoped(method, args, false, native)
+	}
+	return bridge
 }
 
 func detachedCaller(native StatefulNativeCaller) bool {
@@ -2883,6 +2977,11 @@ func (vm *VM) runCallableIsolated(fn runtime.Value, args []runtime.Value, native
 		if f.PrimitiveMethod != "" {
 			return vm.callDeferredValueMethod(Instruction{}, f.PrimitiveReceiver, f.PrimitiveMethod, args)
 		}
+		if runsOnCaller(f) {
+			start, cloned := vm.isolatedStart(f)
+			constants, wrapper := invokeWrapper(cloned, args)
+			return vm.runWrapperNative(constants, wrapper, -1, true, nil, start, native, traceLink{})
+		}
 		if f.NativeFrom != nil {
 			return f.NativeFrom(vm, nil, args)
 		}
@@ -2940,13 +3039,48 @@ type isolatedRun struct {
 // isolatedStart opens a request scope over the handler module's globals, each copied on first use, and copies the handler when given through the same scope so a value aliased by both stays one object.
 func (vm *VM) isolatedStart(handler runtime.Value) (*isolatedRun, runtime.Value) {
 	scope := newIsolationScope()
-	vm.globalsMu.Lock()
-	globals := runtime.DeferVMValues(vm.globals, scope)
-	vm.globalsMu.Unlock()
+	globals := vm.deferredLiveGlobals(scope)
 	if handler != nil {
 		handler = scope.CopyLazy(handler)
 	}
 	return &isolatedRun{scope: scope, globals: globals}, handler
+}
+
+// deferredLiveGlobals copies the module variables in use now; a VM whose call is over no longer holds them.
+func (vm *VM) deferredLiveGlobals(via runtime.LazyCopier) []runtime.VMValue {
+	vm.globalsMu.Lock()
+	retired := vm.retired
+	if retired == nil {
+		defer vm.globalsMu.Unlock()
+		return runtime.DeferVMValues(vm.globals, via)
+	}
+	vm.globalsMu.Unlock()
+	for _, t := range retired.chain {
+		t.vm.globalsMu.Lock()
+		if t.vm.activation.Load() == t.activation {
+			defer t.vm.globalsMu.Unlock()
+			return runtime.DeferVMValues(t.vm.globals, via)
+		}
+		t.vm.globalsMu.Unlock()
+	}
+	if source, ok := vm.moduleLoader.(liveGlobalsSource); ok {
+		if globals, found := source.DeferModuleGlobals(vm.moduleName, via); found {
+			return globals
+		}
+	}
+	return vm.DeferGlobals(via)
+}
+
+// DeferGlobals copies vm's own module variables, each through via on first use.
+func (vm *VM) DeferGlobals(via runtime.LazyCopier) []runtime.VMValue {
+	vm.globalsMu.Lock()
+	defer vm.globalsMu.Unlock()
+	return runtime.DeferVMValues(vm.globals, via)
+}
+
+// liveGlobalsSource is the optional loader side of deferredLiveGlobals.
+type liveGlobalsSource interface {
+	DeferModuleGlobals(module string, via runtime.LazyCopier) ([]runtime.VMValue, bool)
 }
 
 func (vm *VM) callModuleHandlerIsolated(fn runtime.Value, module string, args []runtime.Value, native StatefulNativeCaller) (runtime.Value, error) {
@@ -4888,9 +5022,15 @@ func (vm *VM) runWrapperNative(args []runtime.Value, wrapper []Instruction, rawI
 		}
 		owner.globalsMu.Lock()
 		callVM.adoptGlobals(owner.globals, owner.stampGlobalsLocked())
+		retired := owner.retired
 		owner.globalsMu.Unlock()
 		callVM.SetModuleName(vm.moduleName)
-		callVM.globalsOwner = owner
+		if retired == nil {
+			callVM.globalsOwner = owner
+		} else {
+			callVM.applyWriteBack(*retired)
+			callVM.refreshGlobalsFromChain()
+		}
 	}
 	callVM.isolationScope = scope
 	callVM.isolatedGlobals = isolated
@@ -4957,7 +5097,8 @@ func (vm *VM) runWrapperNative(args []runtime.Value, wrapper []Instruction, rawI
 	if isolated {
 		poolable = !scope.end()
 	} else {
-		callVM.globalsOwner.MergeDirtyGlobalsFrom(callVM)
+		callVM.Retire()
+		callVM.MergeGlobalsToOwner()
 	}
 	if runErr != nil {
 		// A run error leaves throw/handler state behind; collect this VM instead of pooling it.
@@ -4968,6 +5109,9 @@ func (vm *VM) runWrapperNative(args []runtime.Value, wrapper []Instruction, rawI
 	var popErr error
 	if len(callVM.stack) > 0 {
 		result, popErr = callVM.pop()
+	}
+	if isolated {
+		result = callVM.bridgeResponse(result)
 	}
 	if wrapperPool != nil && popErr == nil && poolable && callVM.escapedRefs.Load() == 0 {
 		callVM.resetForReuse()

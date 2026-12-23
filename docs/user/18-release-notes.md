@@ -37,6 +37,11 @@
   header), headers sent only on https requests, a `{nonce}` placeholder that
   becomes a fresh per-request nonce exposed as the request's `_cspNonce`, and
   a per-request `_headerPolicy: false` switch for `before` middleware.
+- `web.handle(app, request)` and `router.handle(router, request)` accept an
+  `http.Request` and then return an `http.Response`, so a server handler can be
+  typed with both. A request `dict` still returns a `dict`. Subclasses of
+  `http.Request` are accepted, and `geblang check` reports an object of an
+  unrelated class.
 - `profiler.beginCapture(options)` and `profiler.endCapture()` record the
   database statements and outgoing HTTP requests the current task makes:
   one dict per call with the SQL and parameters or the method, URL and
@@ -79,6 +84,49 @@
 - `reflect.module` accepts a name held in a variable, as `reflect.function` and
   `reflect.class` do; only a literal name used to compile. A name bound to
   something else is reported as such, on both runtimes.
+- On the VM, a callable from `reflect.method`, `reflect.staticMethod` or
+  `reflect.function` is accepted wherever a built-in module takes a function:
+  `http.listen` and `http.serve` handlers and `onError`, `http.stream`,
+  `net.serve`, WebSocket handlers, `sys.onSignal`, `watch.start` and
+  `async.run`. They used to reject it as not a function.
+- A method used as a server handler (`http.listen(addr, obj.handle)`,
+  `http.serve`, `net.serve`) is isolated per request like any other handler:
+  each request works on its own copy of the object and of module variables.
+  On the VM requests used to share, and could mix up, the program's own state,
+  and so did overloaded and `reflect.method` handlers on both runtimes. Pass
+  `{"shareHandler": true}` if a server relied on that sharing. A method passed
+  to `sys.onSignal` is isolated on the VM too, as documented.
+- An overloaded function can be used as a stream or WebSocket callback, a
+  server handler (`http.listen`, `http.serve`, `net.serve`) and in
+  `async.run` on the evaluator. It was rejected, or the client got an empty
+  body. An overloaded handler typed with `http.Request` receives the object.
+  On the VM, an overloaded `web` route no longer shares module variables
+  between isolated requests.
+- On the VM, an isolated server handler sees module variables that changed
+  after the function that started the server returned. It used to keep the
+  values from that moment.
+- On the VM, the callback of an `http.stream` or `websocket.upgrade` response
+  created before the server started works on each request's own copy of module
+  variables, unless the server shares its handler. It used to change the
+  program's.
+- A returned subclass of `http.Response` is sent as a response. The client
+  used to get its printed form, such as `<NotFound>`, with status 200.
+- On the evaluator, `instanceof` and `match` with a local `type` alias name
+  the right type when an import gives one module another module's name, as in
+  `import http as native; import web.http as http;`.
+- On the VM, module variables written by the `http.stream` function of a
+  shared handler, or by a shared server started inside a task or while a
+  module loads, are kept. They used to be lost.
+- `clone.deep` and `deepCopy()` bind a copied `reflect.method` value to the
+  copied object, as they do for `obj.method`. Calling the copy used to change
+  the original. A `store.Store` copies what it holds in the same way, so keep
+  such a method outside the store if it must act on the original object.
+- On the VM, a server handler that returns a dict with a function under
+  `"stream"` or `"websocket"` has that function called. The client used to get
+  an empty body with no error.
+- On the VM, a method used as a `web` route or middleware receives the
+  `Request` or `Response` object its parameters declare. It used to receive
+  the plain dict and fail.
 - On the VM, looking up a name with `reflect` no longer finds a module that only
   another function's body imports.
 - `instanceof` and `match` with a union or intersection tell apart classes that
@@ -133,6 +181,18 @@
   during a decorated method call could see that call's receiver. Decorated
   classes and functions declared after a server starts no longer race with
   requests already running.
+- Streamed, file and WebSocket responses pass through `web.use` and `web.after`
+  middleware that takes an `http.Response`. They used to arrive empty. An
+  `http.Response` built from such a response keeps it through `withHeader` and
+  `withStatus`, and so does `web.http.responseFrom`.
+- A module imported under a name that belongs to another import, such as
+  `import http as nh;` beside `import web.http as http;`, no longer changes
+  which class a type means in casts, field writes and other type checks. The
+  VM could accept the wrong class and reject the right one, also when a field
+  belonged to a class from another file.
+- `geblang check` picks between forms of a built-in function by argument type
+  as well as by count where one form takes a built-in class, and rejects a
+  number, string or collection passed where only that class is accepted.
 - A stored function called from a task no longer disturbs the code that stored
   it while that code keeps running. Calls with named arguments or through
   `defer`, and calls to an enum method or to one from `reflect.staticMethod`,

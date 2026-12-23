@@ -210,11 +210,11 @@ Types are checked statically. `any` is opt-in for dynamic boundaries
   `async.all` / `async.timeout` combinators. `http.serve`,
   `http.listen`, and `net.serve` follow Go's standard server model:
   each request runs on its own goroutine, so a server fields many
-  requests in parallel with no extra code. A handler passed directly
-  to one of those server functions is isolated per request on both
-  backends. Router and framework dispatch instead share the application
-  graph across requests; shared mutable values must use `store.Store`
-  or another concurrency-safe handle. An optional bounded-concurrency
+  requests in parallel with no extra code. By default each
+  request gets its own copy of the program's variables, on both
+  backends and through a router too. `shareHandler: true` shares them
+  across requests instead, as frameworks do; shared mutable values must
+  then use `store.Store` or another concurrency-safe handle. An optional bounded-concurrency
   pool (`opts.maxConcurrent`,
   `opts.queueSize`, `opts.onOverload`) caps in-flight handlers and
   applies backpressure on overload: reject with 503, queue and wait,

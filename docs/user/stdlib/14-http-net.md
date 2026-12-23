@@ -925,10 +925,15 @@ across all invocations instead - this is how a framework keeps a single
 application graph (one router, one pool, one config). The callback of an
 `http.stream` response or a WebSocket upgrade that a handler returns follows
 the handler: shared when it is shared, the request's copy otherwise.
+A method used as the handler (`http.listen(addr, app.handle)`) follows the same
+rule: each request gets its own copy of the object, or uses the object itself
+when the handler is shared.
 The route handlers and `web.before` / `web.after` callbacks that
 `web.handle` runs belong to the request that calls `web.handle`: inside an
 isolated request they use that request's copies, and from a shared handler or
 outside a server they update the program's variables.
+For a short example of both modes, see
+[Isolated and shared handlers](../11-web-development.md#isolated-and-shared-handlers).
 [Request isolation, compared with PHP](../11-web-development.md#request-isolation-compared-with-php)
 sets out what runs once, per request and shared for each way of running a
 server.

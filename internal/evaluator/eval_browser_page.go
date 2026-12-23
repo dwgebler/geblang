@@ -1339,7 +1339,7 @@ func (e *Evaluator) pageClass() *runtime.Class {
 			return nil, fmt.Errorf("Page.route expects (urlPattern, handler)")
 		}
 		pattern, ok := args[0].(runtime.String)
-		handler, ok2 := args[1].(runtime.Function)
+		handler, ok2 := callbackFunction(args[1])
 		if !ok || !ok2 {
 			return nil, fmt.Errorf("Page.route: (urlPattern, handler) expected")
 		}

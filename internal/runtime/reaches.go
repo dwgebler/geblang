@@ -37,6 +37,10 @@ func Reaches(root, target Value, captures func(Function) []Value) bool {
 			key = functionIdentity(v)
 		case OverloadedFunction:
 			key = sliceIdentity(v.Callables)
+		case DecoratorTarget:
+			if v.Callable != nil {
+				stack = append(stack, v.Callable)
+			}
 		}
 		if key == nil {
 			continue

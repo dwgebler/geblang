@@ -432,6 +432,11 @@ func (s *cloneState) cloneValueAt(value Value) Value {
 		return s.cloneInterface(value)
 	case *Instance:
 		return s.cloneInstance(value)
+	case DecoratorTarget:
+		if value.Callable != nil {
+			value.Callable = s.cloneValue(value.Callable)
+		}
+		return value
 	case *ImportedVar:
 		ref := *value
 		ref.Env = s.cloneEnvironment(value.Env)
@@ -447,6 +452,14 @@ func (s *cloneState) cloneFunction(fn Function) Function {
 		if rebound, ok := s.rebindMethod(fn); ok {
 			return rebound
 		}
+	}
+	if fn.Bound != nil && fn.Bound.Rebuild != nil {
+		overloads := make([]Function, len(fn.Bound.Overloads))
+		for i, overload := range fn.Bound.Overloads {
+			overloads[i] = s.cloneFunction(overload)
+		}
+		copied := fn.Bound.Rebuild(overloads, s.cloneInstance(fn.Bound.Instance))
+		fn.Bound, fn.Native = copied.Bound, copied.Native
 	}
 	fn.OriginalEnv = s.cloneEnvironment(fn.OriginalEnv)
 	fn.OriginalReturnType = cloneTypeRef(fn.OriginalReturnType)

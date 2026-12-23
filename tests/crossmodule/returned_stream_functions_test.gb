@@ -1,0 +1,123 @@
+/**
+ * @title Stream and WebSocket functions in a returned dict
+ * @summary A server handler may return a dict whose "stream" or "websocket"
+ * entry is any function value; the server calls it.
+ */
+import http;
+import reflect;
+import returned_stream_functions_donor as donor;
+import test;
+import web;
+import web.websocket as ws;
+import websocket;
+
+int count = 0;
+
+func write(http.StreamHandle handle): void {
+    count = count + 1;
+    http.streamWrite(handle, "local ${count}");
+    http.streamClose(handle);
+}
+
+func named(dict<string, any> request): dict<string, any> {
+    count = count + 10;
+    return {"status": 201, "headers": {"X-Kind": "named"}, "stream": write};
+}
+
+class ReturnedStreamFunctionsTest extends test.Test {
+    func bodies(any handler, dict<string, any> options = {}): list<string> {
+        let server = http.listen("127.0.0.1:0", handler, options);
+        list<string> bodies = [];
+        try {
+            for (i in range(1, 3)) {
+                bodies.push(http.get("http://${http.serverAddr(server)}/p").text());
+            }
+        } finally {
+            http.close(server);
+        }
+        return bodies;
+    }
+
+    @test
+    func isolatedRequestsEachUseTheirOwnState(): void {
+        count = 0;
+        this.assertEquals(["local 11", "local 11", "local 11"], this.bodies(named));
+        this.assertEquals(0, count);
+        this.assertEquals(["module 11", "module 11", "module 11"], this.bodies(donor.handler));
+    }
+
+    @test
+    func sharedHandlersKeepProgramState(): void {
+        count = 0;
+        let options = {"shareHandler": true};
+        this.assertEquals(["local 11", "local 22", "local 33"], this.bodies(named, options));
+    }
+
+    @test
+    func statusAndHeadersAreSent(): void {
+        let server = http.listen("127.0.0.1:0", named);
+        try {
+            let response = http.get("http://${http.serverAddr(server)}/");
+            this.assertEquals(201, response.status());
+            this.assertEquals("named", response.header("X-Kind"));
+        } finally {
+            http.close(server);
+        }
+    }
+
+    @test
+    func everyKindOfFunctionStreams(): void {
+        for (options in [{}, {"shareHandler": true}]) {
+            this.assertEquals(["seen /p", "seen /p", "seen /p"], this.bodies(func(dict<string, any> request): any {
+                let path = request["path"];
+                return {
+                    "status": 200,
+                    "stream": func(http.StreamHandle handle): void {
+                        http.streamWrite(handle, "seen ${path}");
+                        http.streamClose(handle);
+                    },
+                };
+            }, options));
+            this.assertEquals(["nested", "nested", "nested"], this.bodies(func(dict<string, any> request): any {
+                func inner(http.StreamHandle handle): void {
+                    http.streamWrite(handle, "nested");
+                    http.streamClose(handle);
+                }
+                return {"status": 200, "stream": inner};
+            }, options));
+            this.assertEquals(["own", "own", "own"], this.bodies(donor.Sub().handle, options));
+            this.assertEquals(["own", "own", "own"], this.bodies(func(dict<string, any> request): any {
+                return {"status": 200, "stream": reflect.method(donor.Sub(), "own")};
+            }, options));
+        }
+    }
+
+    @test
+    func routedHandlersStream(): void {
+        count = 0;
+        let app = web.new();
+        web.get(app, "/p", named);
+        this.assertEquals(
+            ["local 11", "local 11", "local 11"],
+            this.bodies(func(dict<string, any> request): any { return web.handle(app, request); })
+        );
+    }
+
+    @test
+    func returnedWebSocketFunctions(): void {
+        let server = http.listen("127.0.0.1:0", func(dict<string, any> request): any {
+            return {
+                "websocket": func(any handle): void {
+                    websocket.sendText(handle, "hello");
+                },
+            };
+        });
+        try {
+            let connection = ws.connect("ws://${http.serverAddr(server)}/");
+            this.assertEquals("hello", connection.readText());
+            connection.close();
+        } finally {
+            http.close(server);
+        }
+    }
+}

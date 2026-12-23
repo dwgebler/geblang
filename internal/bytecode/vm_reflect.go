@@ -1465,6 +1465,14 @@ func (vm *VM) reflectBoundMethodCallable(class runtime.BytecodeClass, key, name 
 			return call(nil, nil, args)
 		},
 		NativeFrom: call,
+		Rebinding: &runtime.MethodRebinding{Receiver: instance, Rebind: func(copy runtime.Value) (runtime.Function, bool) {
+			receiver, ok := copy.(*runtime.Instance)
+			if !ok {
+				return runtime.Function{}, false
+			}
+			rebuilt, ok := vm.reflectBoundMethodCallable(class, key, name, receiver).(runtime.Function)
+			return rebuilt, ok
+		}},
 	}
 }
 
@@ -1916,13 +1924,25 @@ func (vm *VM) closureIsOverloadedStatic(closure runtime.BytecodeClosure) bool {
 
 // memberOverloadCount counts the distinct overloads a class's method name dispatches over, ancestors included.
 func (vm *VM) memberOverloadCount(module, className, member string, static bool) int {
+	return len(vm.memberOverloadKeys(module, className, member, static))
+}
+
+func (vm *VM) memberOverloadKeys(module, className, member string, static bool) []string {
 	if module == vm.moduleName || module == "" {
-		return len(vm.OverloadSignatures(className, member, static))
+		return vm.OverloadSignatures(className, member, static)
 	}
 	if lister, ok := vm.moduleLoader.(overloadSignatureLister); ok {
-		return len(lister.MethodOverloadSignatures(module, className, member, static))
+		return lister.MethodOverloadSignatures(module, className, member, static)
 	}
-	return 0
+	return nil
+}
+
+func splitSignatureKeys(keys []string) [][]string {
+	out := make([][]string, len(keys))
+	for i, key := range keys {
+		out[i] = native.SplitSignatureKey(key)
+	}
+	return out
 }
 
 func (vm *VM) resolveClosureFunction(value runtime.Value) runtime.Value {

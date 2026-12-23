@@ -1802,7 +1802,9 @@ func boundReflectMethodFunction(label string, overloads []runtime.Function, inst
 		returnType = metadataSource.OriginalReturnType
 	}
 	return runtime.Function{
-		Bound:            &runtime.BoundMethod{Label: label, Overloads: overloads, Instance: instance},
+		Bound: &runtime.BoundMethod{Label: label, Overloads: overloads, Instance: instance, Rebuild: func(overloads []runtime.Function, instance *runtime.Instance) runtime.Function {
+			return boundReflectMethodFunction(label, overloads, instance, host)
+		}},
 		Name:             metadataSource.Name,
 		OwnerClass:       metadataSource.OwnerClass,
 		Doc:              metadataSource.Doc,

@@ -689,8 +689,10 @@ io.println(counter.get());   # 2 on both `geblang test` and a built binary
 ```
 
 Module-level state is **shared mutable state**, so the usual concurrency rule
-applies: two requests or async tasks mutating the same module global at the same
-time race, and a contended write can be lost. For state that is shared and
+applies: two async tasks mutating the same module global at the same time race,
+and a contended write can be lost. The same goes for requests to a server
+started with `shareHandler: true`; by default each request changes only its own
+copy (see [Isolated and shared handlers](11-web-development.md#isolated-and-shared-handlers)). For state that is shared and
 mutated across concurrent tasks or requests, use an explicit concurrency-safe
 holder such as `store.Store` (see the async chapter). An instance can hold state
 for one owner, but sharing a mutable instance across concurrent tasks still requires

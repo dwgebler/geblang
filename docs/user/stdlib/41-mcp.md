@@ -418,7 +418,7 @@ router.route(app, "DELETE", "/mcp", mcpHandler);
 
 let listener = http.listen(
     "127.0.0.1:0",
-    func(dict<string, any> request): dict<string, any> { return router.handle(app, request); }
+    func(http.Request request): http.Response { return router.handle(app, request); }
 );
 let client = mcp.connect({"url": "http://${http.serverAddr(listener)}/mcp"});
 io.println(client.callTool("add", {"a": 20, "b": 22})["content"][0]["text"]);

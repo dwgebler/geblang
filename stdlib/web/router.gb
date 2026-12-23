@@ -1,9 +1,10 @@
 module web.router;
 
+import http;
 import reflect;
 import web;
 import web.auth as auth;
-import web.http as http;
+import web.http as webhttp;
 
 ## Creates a new router dictionary around a native web app.
 export func newRouter(): dict<string, any> {
@@ -220,7 +221,7 @@ func appendNamedMiddleware(list<any> values, dict<string, any> options, dict<str
 }
 
 func normalizeResponse(any response): dict<string, any> {
-    return http.normalize(response);
+    return webhttp.normalize(response);
 }
 
 class RoutePipeline {
@@ -251,7 +252,7 @@ class RoutePipeline {
             if (transformed instanceof dict) {
                 response = transformed as dict<string, any>;
             } else {
-                response = http.text(transformed);
+                response = webhttp.text(transformed);
             }
         }
         return response;
@@ -328,6 +329,11 @@ export func mountWithOptions(dict<string, any> router, any controller, dict<stri
 export func mount(dict<string, any> router, any controller): dict<string, any> {
     dict<string, any> options = {};
     return mountWithOptions(router, controller, options);
+}
+
+## Dispatches an `http.Request` through the router and returns an `http.Response`.
+export func handle(dict<string, any> router, http.Request request): http.Response {
+    return web.handle(router["app"], request);
 }
 
 ## Dispatches a request dictionary through the router and returns a response dictionary.

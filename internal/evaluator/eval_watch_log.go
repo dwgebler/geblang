@@ -149,7 +149,7 @@ func (e *Evaluator) watchStart(call *ast.CallExpression, args []runtime.Value) (
 	if !ok {
 		return nil, fmt.Errorf("%s path must be string", call.Callee.String())
 	}
-	callback, ok := args[1].(runtime.Function)
+	callback, ok := callbackFunction(args[1])
 	if !ok {
 		return nil, fmt.Errorf("%s callback must be a function", call.Callee.String())
 	}

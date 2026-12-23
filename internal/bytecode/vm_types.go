@@ -868,6 +868,13 @@ func (vm *VM) cast(instruction Instruction, ip int) (int, error) {
 		return ip, nil
 	}
 	finish := func(converted runtime.Value) (int, error) {
+		if resolved.canonical {
+			if message := vm.canonicalCastFailure(converted, declared, spec, castRef); message != "" {
+				return vm.throwTyped(instruction, ip, "TypeError", message)
+			}
+			vm.push(converted)
+			return ip, nil
+		}
 		matches := func(value runtime.Value, typ *ast.TypeRef) bool {
 			return vm.matchValueToTypeSpec(nil, value, vm.typeRefSpec(typ))
 		}
@@ -962,6 +969,25 @@ func (vm *VM) cast(instruction Instruction, ip int) (int, error) {
 	return finish(cast)
 }
 
+// canonicalCastFailure checks a cast whose target is read by full name, and describes a failure.
+func (vm *VM) canonicalCastFailure(value runtime.Value, declared string, spec vmTypeSpec, castRef *ast.TypeRef) string {
+	message := ""
+	vm.matchCanonical(func() bool {
+		matches := func(value runtime.Value, typ *ast.TypeRef) bool {
+			return vm.matchValueToTypeSpec(nil, value, vm.typeRefSpec(typ))
+		}
+		if !runtime.MatchesCheckedCast(value, castRef, matches) {
+			message = runtime.CastFailureMessage(value, declared, castRef, matches, func(text string, value runtime.Value, got ...string) (string, []string) {
+				return vm.qualifyMismatch(text, vm.moduleName, value, got...)
+			}, vm.callableShapes)
+		} else if !vm.bindCollection(value, spec, nil, nil) {
+			message = "cannot bind collection cast"
+		}
+		return message == ""
+	})
+	return message
+}
+
 const castSiteCacheSize = 64
 
 // castTarget is a cast instruction's target resolved independently of the value.
@@ -975,6 +1001,8 @@ type castTarget struct {
 	castRef   *ast.TypeRef
 	// bindFirst marks a collection cast whose checked match and binding walk the same type, so one walk does both.
 	bindFirst bool
+	// canonical marks a target this file's imports would misread, so it is matched by full name only.
+	canonical bool
 }
 
 type castSite struct {
@@ -1024,6 +1052,7 @@ func (vm *VM) resolveCastTarget(instruction Instruction, ip int, target string, 
 	*resolved = castTarget{expanded: target, primitive: primitiveCastTargets[target]}
 	target = vm.canonicalTypeName(target)
 	resolved.declared = target
+	resolved.canonical = vm.importScopeChunk().misreadsCanonical(target)
 	resolved.spec = vm.typeSpec(target)
 	resolved.castRef = vm.castTypeRef(target)
 	if spec := resolved.spec; len(spec.args) > 0 && spec.kind != vmTypeUnion && spec.kind != vmTypeIntersection {

@@ -94,7 +94,7 @@ func (vm *VM) bridgeFunctionArgs(args []runtime.Value) []runtime.Value {
 	var bridged []runtime.Value
 	for i, arg := range args {
 		switch arg.(type) {
-		case runtime.BytecodeFunction, runtime.BytecodeClosure, runtime.OverloadedFunction:
+		case runtime.BytecodeFunction, runtime.BytecodeClosure, runtime.OverloadedFunction, runtime.DecoratorTarget:
 			if bridged == nil {
 				bridged = append([]runtime.Value(nil), args...)
 			}

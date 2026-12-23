@@ -311,7 +311,7 @@ func (e *Evaluator) ffiCallback(_ *ast.CallExpression, args []runtime.Value) (ru
 	if len(args) != 3 {
 		return nil, fmt.Errorf("ffi.callback expects (fn: callable, argTypes: list<int>, retType: int)")
 	}
-	fn, ok := args[0].(runtime.Function)
+	fn, ok := callbackFunction(args[0])
 	if !ok {
 		return nil, fmt.Errorf("ffi.callback fn must be a callable")
 	}

@@ -767,7 +767,7 @@ func websocketUpgradeResponse(call *ast.CallExpression, args []runtime.Value) (r
 	if len(args) != 1 {
 		return nil, fmt.Errorf("%s expects handler", call.Callee.String())
 	}
-	handler, ok := args[0].(runtime.Function)
+	handler, ok := callbackFunction(args[0])
 	if !ok {
 		return nil, native.OptionValueError("%s handler must be function", call.Callee.String())
 	}
@@ -780,7 +780,7 @@ func httpStreamResponse(call *ast.CallExpression, args []runtime.Value) (runtime
 	if len(args) != 1 {
 		return nil, fmt.Errorf("%s expects handler", call.Callee.String())
 	}
-	handler, ok := args[0].(runtime.Function)
+	handler, ok := callbackFunction(args[0])
 	if !ok {
 		return nil, native.OptionValueError("%s handler must be function", call.Callee.String())
 	}
@@ -1531,11 +1531,7 @@ func (e *Evaluator) jsonStringFromValue(value runtime.Value) (string, error) {
 func buildResponseInstance(class *runtime.Class, label string, args []runtime.Value) (runtime.Value, error) {
 	if len(args) == 1 {
 		if dict, ok := args[0].(runtime.Dict); ok {
-			status, _ := dictField(dict, "status")
-			body, _ := dictField(dict, "body")
-			headers, _ := dictField(dict, "headers")
-			url, _ := dictField(dict, "url")
-			return newResponseInstance(class, status, body, headers, url), nil
+			return responseFromDict(class, dict), nil
 		}
 	}
 	if len(args) > 3 {

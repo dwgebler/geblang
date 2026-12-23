@@ -223,7 +223,7 @@ func (vm *VM) OverloadApplies(className, name string, static bool, args []runtim
 	if !ok {
 		return false
 	}
-	lookup := vm.lookupMethod
+	lookup := vm.lookupMethodShared
 	offset := 1
 	if static {
 		lookup, offset = vm.lookupStaticMethod, 0
@@ -307,7 +307,7 @@ func (vm *VM) LiteralOverloadCost(className, name string, static bool, args []ru
 	if !ok {
 		return -1
 	}
-	lookup := vm.lookupMethod
+	lookup := vm.lookupMethodShared
 	offset := 1
 	if static {
 		lookup, offset = vm.lookupStaticMethod, 0
@@ -417,7 +417,7 @@ func (vm *VM) OverloadSignatures(className, name string, static bool) []string {
 	if !ok {
 		return nil
 	}
-	lookup := vm.lookupMethod
+	lookup := vm.lookupMethodShared
 	if static {
 		lookup = vm.lookupStaticMethod
 	}

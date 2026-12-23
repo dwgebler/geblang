@@ -32,6 +32,25 @@ func (vm *VM) importScopeChunk() *Chunk {
 	return &vm.chunk
 }
 
+// shadowsModule reports whether this chunk's imports give module's own name to another module.
+func (c *Chunk) shadowsModule(module string) bool {
+	canonical, ok := c.ModuleAliases[module]
+	return ok && canonical != module
+}
+
+// misreadsCanonical reports whether a full type name in typ means another type when read in this chunk.
+func (c *Chunk) misreadsCanonical(typ string) bool {
+	if len(c.ModuleAliases) == 0 || strings.IndexByte(typ, '.') < 0 {
+		return false
+	}
+	for _, match := range qualifiedTypeName.FindAllString(typ, -1) {
+		if c.shadowsModule(strings.TrimSuffix(match, ".")) {
+			return true
+		}
+	}
+	return false
+}
+
 // typeAliasTarget resolves one alias reference as written in the current module.
 func (vm *VM) typeAliasTarget(name string) (string, bool) {
 	lookup, ok := vm.moduleLoader.(moduleTypeAliasLookup)
@@ -47,12 +66,12 @@ func (vm *VM) typeAliasTarget(name string) (string, bool) {
 		if target, ok := lookup.ModuleTypeAlias(prefix, name[dot+1:]); ok {
 			return target, true
 		}
-		return prefix + name[dot:], prefix != name[:dot] && native.IsNativeType(prefix, name[dot+1:])
+		return prefix + name[dot:], prefix != name[:dot] && native.IsNativeType(prefix, name[dot+1:]) && !chunk.shadowsModule(prefix)
 	}
 	if target, imported := chunk.FromImports[name]; imported {
 		if dot := strings.LastIndexByte(target, '.'); dot > 0 {
 			if native.IsNativeType(target[:dot], target[dot+1:]) {
-				return target, true
+				return target, !chunk.shadowsModule(target[:dot])
 			}
 			return lookup.ModuleTypeAlias(target[:dot], target[dot+1:])
 		}
@@ -290,7 +309,7 @@ func (vm *VM) canonicalTypeName(name string) string {
 	}
 	result := name
 	if ref, err := parser.ParseTypeRef(name); err == nil {
-		result = typealias.Expand(ref, func(leaf string) (string, bool) {
+		result = typealias.ExpandOnce(ref, func(leaf string) (string, bool) {
 			qualified := vm.canonicalNominalName(leaf)
 			return qualified, qualified != leaf
 		}).String()
@@ -311,12 +330,13 @@ func (vm *VM) canonicalNominalNameAt(name string, depth int) string {
 		return name
 	}
 	scope := vm.importScopeChunk()
-	if imported, ok := scope.FromImports[name]; ok {
+	imported, fromImport := scope.FromImports[name]
+	if fromImport {
 		name = imported
 	}
 	if dot := strings.LastIndexByte(name, '.'); dot > 0 {
 		module, member := name[:dot], name[dot+1:]
-		if canonical, ok := scope.ModuleAliases[module]; ok {
+		if canonical, ok := scope.ModuleAliases[module]; ok && !fromImport {
 			module = canonical
 		}
 		if module != vm.moduleName && vm.moduleLoader != nil {

@@ -1,0 +1,72 @@
+/**
+ * @title Server callbacks in every form
+ * @summary Overloaded callbacks, subclasses of http.Request and http.Response,
+ *          and module variables changed after a server started.
+ *
+ * Tagged "integration" (binds a local port).
+ */
+import test;
+import http;
+import web;
+import server_callback_forms_donor as donor;
+
+let app = web.new();
+
+@tag("integration")
+class ServerCallbackFormsTest extends test.Test {
+    func setUpClass(): void {
+        web.get(
+            app,
+            "/missing",
+            func(http.Request request): any { return donor.NotFound("no " + request.path); }
+        );
+    }
+
+    func bodies(any handler): list<string> {
+        let server = http.listen("127.0.0.1:0", handler);
+        let url = "http://" + http.serverAddr(server) + "/p";
+        list<string> out = [http.get(url).text(), http.get(url).text()];
+        http.close(server);
+        return out;
+    }
+
+    @test
+    func anOverloadedStreamCallbackRunsPerRequest(): void {
+        for (response in [http.stream(donor.write) as any, {"stream": donor.write}]) {
+            this.assertEquals(
+                ["write 1", "write 1"],
+                this.bodies(func(http.Request request): any { return response; })
+            );
+        }
+    }
+
+    @test
+    func anOverloadedHandlerReceivesTheRequestObject(): void {
+        donor.setLimit(1);
+        this.assertEquals(["/p 1", "/p 1"], this.bodies(donor.open));
+    }
+
+    @test
+    func aHandlerSeesModuleVariablesSetLater(): void {
+        donor.setLimit(1);
+        let server = donor.start();
+        donor.setLimit(41);
+        this.assertEquals("41", http.get("http://" + http.serverAddr(server) + "/").text());
+        http.close(server);
+        donor.setLimit(1);
+    }
+
+    @test
+    func subclassesOfTheRequestAndResponseAreAccepted(): void {
+        let response = web.handle(app, donor.PathRequest("/missing"));
+        this.assertTrue(response instanceof http.Response);
+        this.assertEquals(404, response.status());
+        this.assertEquals("no /missing", response.text());
+        this.assertEquals(
+            ["no /p", "no /p"],
+            this.bodies(
+                func(http.Request request): any { return donor.NotFound("no " + request.path); }
+            )
+        );
+    }
+}

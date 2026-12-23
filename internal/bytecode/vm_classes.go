@@ -1322,7 +1322,7 @@ func (vm *VM) bindLocalMethod(instance *runtime.Instance, classInfo *ClassInfo, 
 }
 
 func (vm *VM) bindLocalMethodValue(instance *runtime.Instance, classInfo *ClassInfo, name string) (runtime.Value, bool) {
-	indices, ok := vm.lookupMethod(classInfo, name)
+	indices, ok := vm.lookupMethodShared(classInfo, name)
 	if !ok || len(indices) == 0 {
 		fn, found := vm.resolveInheritedMethodValue(classInfo, name)
 		if !found {
@@ -1485,8 +1485,11 @@ func (vm *VM) bindMethodValueAs(instance *runtime.Instance, module string, funcI
 		metadata = bytecodeFunctionMetadata(bytecodeFunctionFromInfo(info, funcIndex, module, false))
 		metadata.Target = "method"
 		metadata.Parameters = parameterMetadataFromFunctionInfo(info, 1)
-		if instance.Class != nil && vm.memberOverloadCount(instance.Class.Module, instance.Class.Name, name, false) > 1 {
-			metadata.DefLine, metadata.DefColumn = 0, 0
+		if instance.Class != nil {
+			if keys := vm.memberOverloadKeys(instance.Class.Module, instance.Class.Name, name, false); len(keys) > 1 {
+				metadata.DefLine, metadata.DefColumn = 0, 0
+				metadata.OverloadParamTypes = splitSignatureKeys(keys)
+			}
 		}
 	}
 	var target *runtime.BoundMethodTarget
@@ -1882,6 +1885,11 @@ func (vm *VM) writeStaticValue(constIdx int64, value runtime.Value) {
 
 func (vm *VM) lookupMethod(classInfo *ClassInfo, name string) ([]int64, bool) {
 	return vm.lookupMethodLower(classInfo, strings.ToLower(name))
+}
+
+// lookupMethodShared skips the VM's lookup cache, so isolated requests can bind methods through one VM at once.
+func (vm *VM) lookupMethodShared(classInfo *ClassInfo, name string) ([]int64, bool) {
+	return vm.lookupMethodLowerUncached(classInfo, strings.ToLower(name))
 }
 
 // lookupMethodLower is the cache-friendly entry point: callers that

@@ -135,15 +135,8 @@ func (e *Evaluator) registerWebRoute(call *ast.CallExpression, appValue runtime.
 // the given bare type name (e.g. "Request", "Response"). Native functions carry
 // no parameter metadata and so default to false (dict).
 func webCallableParamIsType(fn runtime.Value, index int, name string) bool {
-	function, ok := fn.(runtime.Function)
-	if !ok {
-		return false
-	}
-	if len(function.Parameters) <= index || function.Parameters[index].Type == nil {
-		return false
-	}
-	typ := function.Parameters[index].Type
-	return typ.Operator == "" && !typ.ListAlias && typeNamesEqual(typ.Name, name)
+	function, ok := callbackFunction(fn)
+	return ok && callbackParamIsType(function, index, name)
 }
 
 // webRequestArg returns a rich Request instance when the callable opts in by
@@ -162,13 +155,23 @@ func (e *Evaluator) webRequestArg(fn runtime.Value, request runtime.Dict) runtim
 	return nativeInstance(class, fieldsFromDict(request))
 }
 
+func requestInstanceDict(request *runtime.Instance) runtime.Dict {
+	dict := runtime.NewDict()
+	for name, value := range request.Fields() {
+		if _, unset := value.(runtime.Null); !unset {
+			putDictV(dict, name, value)
+		}
+	}
+	return dict
+}
+
 // webResponseArg returns a rich Response instance when the callable's parameter
 // at index is typed `Response`; otherwise the response dict unchanged.
 func (e *Evaluator) webResponseArg(fn runtime.Value, index int, response runtime.Value) runtime.Value {
 	if !webCallableParamIsType(fn, index, "Response") {
 		return response
 	}
-	if instance, ok := response.(*runtime.Instance); ok && strings.EqualFold(instance.Class.Name, "Response") {
+	if instance, ok := responseObject(response); ok {
 		return instance
 	}
 	dict, ok := response.(runtime.Dict)
@@ -182,19 +185,7 @@ func (e *Evaluator) webResponseArg(fn runtime.Value, index int, response runtime
 	if class == nil {
 		return response
 	}
-	status, _ := dictField(dict, "status")
-	if status == nil {
-		status = runtime.NewInt64(200)
-	}
-	body, _ := dictField(dict, "body")
-	if body == nil {
-		body = runtime.String{}
-	}
-	headers, _ := dictField(dict, "headers")
-	if headers == nil {
-		headers = runtime.DictFromEntries(map[string]runtime.DictEntry{}, nil)
-	}
-	return newResponseInstance(class, status, body, headers, runtime.String{})
+	return responseFromDict(class, dict)
 }
 
 // runWebAfterMiddlewares runs the response-phase chain (last-registered first).
@@ -215,7 +206,7 @@ func (e *Evaluator) runWebAfterMiddlewares(call *ast.CallExpression, middlewares
 
 // callWebCallback re-enters a VM callback on the VM that called web.handle, so it runs inside that caller's request.
 func (e *Evaluator) callWebCallback(call *ast.CallExpression, fn runtime.Value, args []runtime.Value) (runtime.Value, error) {
-	if f, ok := fn.(runtime.Function); ok && f.BridgeInvoke != nil && call != nil && call.NativeHost != nil {
+	if f, ok := callbackFunction(fn); ok && f.BridgeInvoke != nil && call != nil && call.NativeHost != nil {
 		return f.BridgeInvoke(call.NativeHost, args)
 	}
 	return e.callValue(fn, args)
@@ -229,10 +220,31 @@ func (e *Evaluator) webHandle(call *ast.CallExpression, args []runtime.Value) (r
 	if err != nil {
 		return nil, err
 	}
+	if instance, ok := args[1].(*runtime.Instance); ok && isNativeHTTPObject(instance, "Request") {
+		class := e.httpResponseClass
+		if class == nil && e.parent != nil {
+			class = e.parent.httpResponseClass
+		}
+		if class == nil {
+			return nil, fmt.Errorf("Response class is not available")
+		}
+		response, err := e.routeWebRequest(call, app, requestInstanceDict(instance))
+		if err != nil {
+			return nil, err
+		}
+		if dict, ok := response.(runtime.Dict); ok {
+			return responseFromDict(class, dict), nil
+		}
+		return response, nil
+	}
 	request, ok := args[1].(runtime.Dict)
 	if !ok {
 		return nil, native.OptionValueError("%s request must be dict", call.Callee.String())
 	}
+	return e.routeWebRequest(call, app, request)
+}
+
+func (e *Evaluator) routeWebRequest(call *ast.CallExpression, app *webApp, request runtime.Dict) (runtime.Value, error) {
 	app.mu.Lock()
 	// Entries are append-only; the ordinal bound excludes callback registrations.
 	routeLimit := len(app.routes)
@@ -384,7 +396,7 @@ func webAllowedMethods(routes []webRoute, pathParts []string) []string {
 }
 
 func normalizeWebResponse(response runtime.Value) runtime.Value {
-	if instance, ok := response.(*runtime.Instance); ok && strings.EqualFold(instance.Class.Name, "Response") {
+	if instance, ok := responseObject(response); ok {
 		return responseInstanceDict(instance)
 	}
 	if _, ok := response.(runtime.Dict); ok {

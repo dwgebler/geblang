@@ -258,8 +258,10 @@ func main(): void {
 }
 ```
 
-Handlers run concurrently and share module state: keep shared writes in
-`store.Store` or a database.
+Handlers run concurrently. By default each request changes only its own copy of
+module variables, captured values and object fields, discarded when it ends;
+`{"shareHandler": true}` in the options shares them. Either way, keep data that
+must outlast a request in `store.Store` or a database.
 
 ### db
 

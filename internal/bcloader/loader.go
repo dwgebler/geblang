@@ -359,6 +359,7 @@ func (l *Loader) LoadModuleIn(canonical string, alias string, caller *bytecode.V
 	rec.globalsStamp.Store(bytecode.NewGlobalsStamp())
 	rec.globalsMu.Unlock()
 	rec.provisional.Store(false)
+	vm.Retire()
 	return rec.module, nil
 }
 
@@ -473,6 +474,9 @@ func (l *Loader) loadIn(canonical string, alias string, scope *bytecode.Isolatio
 	}
 	l.records.Store(canonical, rec)
 	l.modulesGen.Add(1)
+	if scope == nil {
+		vm.Retire()
+	}
 
 	return module, nil
 }
@@ -775,6 +779,7 @@ func (l *Loader) releaseModuleVM(pool *vmPool, vm *bytecode.VM, err error) {
 		vm.DecReentryDepth()
 		return
 	}
+	vm.Retire()
 	// Persist module-global writes even when the call threw: the evaluator mutates its live environment immediately, so a write before a throw must survive (the dirty slots already hold only the pre-throw writes).
 	if vm.HasGlobalsOwner() {
 		vm.MergeGlobalsToOwner()
@@ -2031,6 +2036,20 @@ func (l *Loader) PersistModuleGlobals(vm *bytecode.VM) {
 	if rec, ok := l.recordFor(module); ok {
 		persistModuleGlobals(vm, rec)
 	}
+}
+
+// DeferModuleGlobals copies a loaded module's live variables, each through via on first use.
+func (l *Loader) DeferModuleGlobals(module string, via runtime.LazyCopier) ([]runtime.VMValue, bool) {
+	if l.isEntry(module) {
+		return l.mainVM.DeferGlobals(via), true
+	}
+	rec, ok := l.recordFor(module)
+	if !ok {
+		return nil, false
+	}
+	rec.globalsMu.RLock()
+	defer rec.globalsMu.RUnlock()
+	return runtime.DeferVMValues(rec.globalsVM, via), true
 }
 
 func (l *Loader) RefreshModuleGlobals(vm *bytecode.VM) {

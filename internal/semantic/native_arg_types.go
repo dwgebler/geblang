@@ -82,6 +82,12 @@ func (a *Analyzer) checkNativeCallArgTypes(call *ast.CallExpression) {
 
 // nativeArgMismatch describes the first argument that cannot match params; mapped is false when the arguments do not bind to this list.
 func (a *Analyzer) nativeArgMismatch(callee string, params []nativeParam, args []ast.CallArgument) (string, bool) {
+	required := 0
+	for _, p := range params {
+		if !p.hasDefault && !p.variadic {
+			required++
+		}
+	}
 	position := 0
 	for _, arg := range args {
 		var param nativeParam
@@ -104,7 +110,7 @@ func (a *Analyzer) nativeArgMismatch(callee string, params []nativeParam, args [
 			return "", false
 		}
 		actual := a.argumentType(arg.Value)
-		if !actual.known || param.typ == "" || a.nativeArgAccepts(param, actual) {
+		if !actual.known || param.typ == "" || a.nativeArgAccepts(param, actual, len(args) >= required) {
 			continue
 		}
 		return callee + " expects " + param.typ + " for parameter '" + param.name + "', got " + actual.display(), true
@@ -112,7 +118,7 @@ func (a *Analyzer) nativeArgMismatch(callee string, params []nativeParam, args [
 	return "", true
 }
 
-func (a *Analyzer) nativeArgAccepts(param nativeParam, actual typeInfo) bool {
+func (a *Analyzer) nativeArgAccepts(param nativeParam, actual typeInfo, complete bool) bool {
 	got := strings.ToLower(baseTypeName(actual.name))
 	if got == "any" || got == "" || nativeTypeIsOpen(param.typ) || a.typeParamScope[baseTypeName(actual.name)] > 0 {
 		return true
@@ -128,6 +134,10 @@ func (a *Analyzer) nativeArgAccepts(param nativeParam, actual typeInfo) bool {
 		}
 	}
 	for _, branch := range branches {
+		// A call too short for this form is not judged by its class parameters.
+		if !complete && !takesHandle && namesNativeClass(branch) {
+			return true
+		}
 		if nativeTypeAccepts(a, strings.TrimSpace(branch), got, actual, takesHandle) {
 			return true
 		}
@@ -156,7 +166,8 @@ func nativeTypeAccepts(a *Analyzer, target, got string, actual typeInfo, takesHa
 		return a.isAssignableType("func", actual.name)
 	}
 	if !takesHandle {
-		return true
+		fits, _ := a.fitsNativeClass(target, actual)
+		return fits
 	}
 	if nativePrimitiveNames[got] {
 		return false
@@ -170,6 +181,56 @@ func nativeTypeAccepts(a *Analyzer, target, got string, actual typeInfo, takesHa
 		return wantsHandle && kind.Name == passed
 	}
 	return true
+}
+
+// fitsNativeClass reports whether actual can go where target, a catalogued class, is wanted; certain is false when that depends on the value.
+func (a *Analyzer) fitsNativeClass(target string, actual typeInfo) (fits, certain bool) {
+	if !namesNativeClass(target) || !actual.known || actual.nullable || isAnyType(actual) || len(actual.union) > 0 || len(actual.intersection) > 0 || a.typeParamScope[actual.name] > 0 {
+		return true, false
+	}
+	if nativePrimitiveNames[strings.ToLower(baseTypeName(actual.name))] {
+		return false, true
+	}
+	name := nativeBranchName(target)
+	if a.canonicalNativeType(actual.name) == name {
+		return true, true
+	}
+	if a.sourceTypes != nil && a.sourceTypes.sourceRootedClass(actual.name) {
+		return false, true
+	}
+	want := a.catalogTypeInfo("", &ast.TypeRef{Name: name})
+	if !want.known {
+		return true, false
+	}
+	if a.resultMisfits(want, actual) {
+		return false, true
+	}
+	return true, a.isAssignableType(want.name, actual.name)
+}
+
+// nativeClassUncertain reports an argument that a class parameter may or may not accept at run time.
+func (a *Analyzer) nativeClassUncertain(lists [][]string, args []ast.CallArgument) bool {
+	for _, raw := range lists {
+		for i, param := range parseNativeParams(raw) {
+			if i >= len(args) || !namesNativeClass(param.typ) {
+				continue
+			}
+			actual := a.expressionTypeName(args[i].Value)
+			if !actual.known {
+				actual = a.argumentType(args[i].Value)
+			}
+			if _, certain := a.fitsNativeClass(param.typ, actual); !certain {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// namesNativeClass reports a catalogued type written as module.Class.
+func namesNativeClass(target string) bool {
+	module, class, ok := native.SplitQualifiedClass(nativeBranchName(target))
+	return ok && native.IsNativeType(module, class)
 }
 
 func nativeTypeIsOpen(typ string) bool {

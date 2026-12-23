@@ -164,6 +164,8 @@ func (w *finishWalk) visit(value Value) {
 		if value.Rebinding != nil {
 			w.visit(value.Rebinding.Receiver)
 		}
+	case DecoratorTarget:
+		w.visit(value.Callable)
 	case *Instance:
 		if value == nil || w.seen[value] {
 			return

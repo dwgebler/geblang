@@ -1,0 +1,147 @@
+/**
+ * @title Reflected callables as callbacks
+ * @summary A value from reflect.method, reflect.staticMethod or
+ * reflect.function works wherever a built-in module takes a function.
+ */
+import async;
+import http;
+import io;
+import net;
+import reflect;
+import reflected_callbacks_donor as donor;
+import sys;
+import test;
+import web;
+import web.websocket as ws;
+
+class Local {
+    func typed(http.Request request): dict<string, any> {
+        return {"status": 200, "body": "typed ${request.path}"};
+    }
+
+    func after(http.Request request, http.Response response): http.Response {
+        return response;
+    }
+
+    func five(): int {
+        return 5;
+    }
+
+    func greet(ws.Connection connection): void {
+        connection.sendText("hello");
+        connection.close();
+    }
+
+    func answer(dict<string, any> socket): void {
+        io.write(socket["stream"], "raw");
+        io.close(socket["stream"]);
+    }
+
+    func signalled(any name): void {}
+}
+
+class LocalSub extends Local {}
+
+class ReflectedCallbacksTest extends test.Test {
+    func served(any handler, dict<string, any> options = {}): string {
+        let server = http.listen("127.0.0.1:0", handler, options);
+        try {
+            return http.get("http://${http.serverAddr(server)}/p").text();
+        } finally {
+            http.close(server);
+        }
+    }
+
+    func routed(any handler): any {
+        let app = web.new();
+        web.get(app, "/p", handler);
+        return web.handle(app, {"method": "GET", "path": "/p"})["body"];
+    }
+
+    @test
+    func serverHandlers(): void {
+        for (options in [{}, {"shareHandler": true}]) {
+            this.assertEquals("typed /p", this.served(reflect.method(LocalSub(), "typed"), options));
+            this.assertEquals(
+                "typed /p",
+                this.served(reflect.method(donor.Sub(), "typed"), options)
+            );
+            this.assertEquals(
+                "typed /p",
+                this.served(donor.reflected(LocalSub(), "typed"), options)
+            );
+            this.assertEquals(
+                "plain /p",
+                this.served(reflect.method(donor.Sub(), "plain"), options)
+            );
+            this.assertEquals(
+                "fixed /p",
+                this.served(reflect.staticMethod(donor.Base, "fixed"), options)
+            );
+            this.assertEquals(
+                "function /p",
+                this.served(reflect.function(donor.typedFunction), options)
+            );
+        }
+    }
+
+    @test
+    func routeHandlersReceiveTheRequestTheyDeclare(): void {
+        this.assertEquals("typed /p", this.routed(LocalSub().typed));
+        this.assertEquals("typed /p", this.routed(donor.Sub().typed));
+        this.assertEquals("typed /p", this.routed(reflect.method(LocalSub(), "typed")));
+        this.assertEquals("typed /p", this.routed(reflect.method(donor.Sub(), "typed")));
+        this.assertEquals("plain /p", this.routed(reflect.method(donor.Sub(), "plain")));
+        this.assertEquals("fixed /p", this.routed(reflect.staticMethod(donor.Base, "fixed")));
+    }
+
+    @test
+    func routeMiddleware(): void {
+        let app = web.new();
+        web.after(app, LocalSub().after);
+        web.after(app, reflect.method(LocalSub(), "after"));
+        web.get(app, "/p", donor.typedFunction);
+        this.assertEquals(200, web.handle(app, {"method": "GET", "path": "/p"})["status"]);
+    }
+
+    @test
+    func streamsAndSockets(): void {
+        this.assertEquals("streamed", this.served(func(dict<string, any> request): any {
+            return http.stream(reflect.method(donor.Sub(), "write"));
+        }));
+        let server = http.listen("127.0.0.1:0", func(dict<string, any> request): any {
+            return ws.upgrade(reflect.method(LocalSub(), "greet"));
+        });
+        try {
+            let connection = ws.connect("ws://${http.serverAddr(server)}/");
+            this.assertEquals("hello", connection.readText());
+            connection.close();
+        } finally {
+            http.close(server);
+        }
+    }
+
+    @test
+    func rawSocketHandlers(): void {
+        let server = net.serve("127.0.0.1", 0, reflect.method(LocalSub(), "answer"));
+        let parts = (server["localAddr"] as string).split(":");
+        let port = parts[parts.length() - 1] as int;
+        this.assertEquals("raw", io.readAll(net.dial("127.0.0.1", port)["stream"]));
+        net.closeListener(server["handle"]);
+    }
+
+    @test
+    func tasksAndSignals(): void {
+        this.assertEquals(5, await async.run(reflect.method(LocalSub(), "five")));
+        sys.onSignal("SIGUSR2", reflect.method(LocalSub(), "signalled"));
+    }
+
+    @test
+    func otherValuesAreStillRejected(): void {
+        for (value in [reflect.class(Local), LocalSub(), 5, null]) {
+            this.assertThrowsOf(func(): void {
+                http.listen("127.0.0.1:0", value);
+            }, "ValueError", "http.listen handler must be a function");
+        }
+    }
+}

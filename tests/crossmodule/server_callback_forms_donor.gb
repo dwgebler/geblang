@@ -1,0 +1,44 @@
+module server_callback_forms_donor;
+import http;
+
+int limit = 1;
+int writes = 0;
+
+export class NotFound extends http.Response {
+    func NotFound(string body) {
+        parent(body, 404);
+    }
+}
+
+export class PathRequest extends http.Request {
+    func PathRequest(string path) {
+        parent({"method": "GET", "path": path});
+    }
+}
+
+export func write(int value): void {}
+
+export func write(http.StreamHandle s): void {
+    writes = writes + 1;
+    http.streamWrite(s, "write ${writes}");
+    http.streamClose(s);
+}
+
+export func open(int value): any {
+    return value;
+}
+
+export func open(http.Request request): http.Response {
+    return http.response("${request.path} ${limit}");
+}
+
+export func start(): any {
+    return http.listen(
+        "127.0.0.1:0",
+        func(http.Request request): any { return http.response("${limit}"); }
+    );
+}
+
+export func setLimit(int value): void {
+    limit = value;
+}

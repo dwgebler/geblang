@@ -56,6 +56,8 @@ type VM struct {
 	activation      atomic.Uint64
 	writeBackChain  []globalsTarget
 	isolatedGlobals bool
+	// retired is where late callbacks of this finished worker keep module state; guarded by globalsMu.
+	retired *writeBackTargets
 	// Cached bound-method closures re-registered every reset; taking the bound method per call allocates.
 	instanceInvokerFn   native.InstanceInvokerFunc
 	classDeserializerFn native.ClassDeserializerFunc

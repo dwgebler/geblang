@@ -33,7 +33,8 @@ let app = router.newRouter();
 - `new()`
 - `route(app, method, path, handler)`, `get`, `post`
 - `before(app, middleware)`, `use(app, middleware)`, `after(app, middleware)`
-- `handle(app, request)`
+- `handle(app, request)`: takes an `http.Request` and returns an
+  `http.Response`, or takes a request `dict` and returns a response `dict`
 - `withHeader(response, name, value)`
 - `parseMultipart(request)`
 - `serveFileMarker(descriptor)`, `serveFilePath(marker)`: the low-level file
@@ -167,7 +168,7 @@ router.get(app, "/hello/:name", func(dict<string, any> request): dict<string, an
 
 http.serve(
     "127.0.0.1:8080",
-    func(dict<string, any> request): dict<string, any> { return router.handle(app, request); }
+    func(http.Request request): http.Response { return router.handle(app, request); }
 );
 ```
 

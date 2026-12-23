@@ -11,9 +11,17 @@ func (e *Evaluator) asyncRun(call *ast.CallExpression, args []runtime.Value) (ru
 	if len(args) != 1 {
 		return nil, fmt.Errorf("%s expects one function argument", call.Callee.String())
 	}
-	fn, ok := args[0].(runtime.Function)
+	fn, ok := callbackFunction(args[0])
 	if !ok {
 		return nil, fmt.Errorf("%s expects a function", call.Callee.String())
+	}
+	if fn.Bound != nil && fn.Bound.Instance == nil && len(fn.Bound.Overloads) > 1 {
+		// Selected first, so an async overload runs as this task instead of returning another one.
+		chosen, err := selectOverload(fn.Bound.Label, fn.Bound.Overloads, nil)
+		if err != nil {
+			return nil, err
+		}
+		return e.startAsyncFunction(chosen, nil, nil), nil
 	}
 	return e.startAsyncFunction(fn, nil, nil), nil
 }

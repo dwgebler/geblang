@@ -482,11 +482,20 @@ func (vm *VM) writeBackTargets() writeBackTargets {
 	for h, steps := vm, 0; h != nil && steps < 64; h, steps = h.globalsOwner, steps+1 {
 		h.MarkBridgeActive()
 		h.globalsMu.Lock()
+		if h.retired != nil {
+			out.chain = append(out.chain, h.retired.chain...)
+			h.globalsMu.Unlock()
+			break
+		}
 		out.chain = append(out.chain, globalsTarget{vm: h, activation: h.activation.Load()})
 		h.globalsMu.Unlock()
 		if h.isolatedGlobals {
 			out.isolated = true
 			break
+		}
+		if h.globalsOwner == nil {
+			// A task's worker has no owner; its writes go up its own chain.
+			out.chain = append(out.chain, h.writeBackChain...)
 		}
 	}
 	return out
@@ -611,9 +620,45 @@ func (vm *VM) AdoptGlobalsFrom(owner *VM) {
 
 // MergeGlobalsToOwner writes this worker's reassigned globals back to the VM it adopted them from.
 func (vm *VM) MergeGlobalsToOwner() {
-	if vm.globalsOwner != nil && vm.globalsOwner != vm {
-		vm.globalsOwner.MergeDirtyGlobalsFrom(vm)
+	owner := vm.globalsOwner
+	if owner == nil || owner == vm {
+		if vm.writeBackChain != nil {
+			vm.writeBackGlobals()
+		}
+		return
 	}
+	owner.globalsMu.Lock()
+	retired := owner.retired
+	if retired == nil {
+		owner.mergeDirtyGlobalsLocked(vm)
+	}
+	owner.globalsMu.Unlock()
+	if retired != nil {
+		vm.applyWriteBack(*retired)
+		vm.writeBackGlobals()
+	}
+}
+
+// Retire marks a finishing worker whose callbacks may still run, so they use live module state instead of the worker's.
+func (vm *VM) Retire() {
+	if vm.escapedRefs.Load() == 0 || vm.isolatedGlobals {
+		return
+	}
+	targets := writeBackTargets{chain: append([]globalsTarget{}, vm.writeBackChain...)}
+	if vm.globalsOwner != nil && vm.globalsOwner != vm {
+		targets = vm.globalsOwner.writeBackTargets()
+		if targets.chain == nil {
+			targets.chain = []globalsTarget{}
+		}
+	} else if vm.isolationScope != nil {
+		return
+	}
+	if targets.isolated {
+		return
+	}
+	vm.globalsMu.Lock()
+	vm.retired = &targets
+	vm.globalsMu.Unlock()
 }
 
 // GlobalsOwnerFor returns the nearest VM on vm's call chain running module, or nil.
@@ -871,6 +916,7 @@ func (vm *VM) resetForReuse() {
 	vm.globalsOwner = nil
 	vm.writeBackChain = nil
 	vm.isolatedGlobals = false
+	vm.retired = nil
 	vm.EndActivation()
 	vm.pendingThrow = nil
 	vm.pendingExit, vm.pendingExitCode = false, 0

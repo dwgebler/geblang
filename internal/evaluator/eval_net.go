@@ -499,7 +499,7 @@ func (e *Evaluator) netServe(call *ast.CallExpression, args []runtime.Value) (ru
 	if !ok {
 		return nil, native.OptionValueError("%s port must be int", call.Callee.String())
 	}
-	handler, ok := args[2].(runtime.Function)
+	handler, ok := callbackFunction(args[2])
 	if !ok {
 		return nil, native.OptionValueError("%s handler must be a function", call.Callee.String())
 	}
@@ -594,7 +594,7 @@ func (e *Evaluator) netServe(call *ast.CallExpression, args []runtime.Value) (ru
 				socketDict := runtime.DictFromEntries(entries, nil)
 				// Per-connection isolation unless shareHandler: clone the handler so concurrent connections don't share/race its captured state (parity with the bytecode VM).
 				callbackHandler := handler
-				if handler.Native == nil && !share {
+				if isolatesHere(handler) && !share {
 					callbackHandler = e.isolateHandler(child, handler)
 				}
 				if _, err := child.applyFunction(callbackHandler, []runtime.Value{socketDict}); err != nil {

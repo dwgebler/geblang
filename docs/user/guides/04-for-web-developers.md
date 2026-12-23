@@ -312,7 +312,7 @@ router.post(app, "/echo", func(dict<string, any> request): dict<string, any> {
 
 let server = http.listen(
     "127.0.0.1:0",
-    func(dict<string, any> request): dict<string, any> { return router.handle(app, request); }
+    func(http.Request request): http.Response { return router.handle(app, request); }
 );
 
 let addr = http.serverAddr(server);
@@ -551,7 +551,7 @@ router.post(app, "/users", func(dict<string, any> request): dict<string, any> {
 
 let server = http.listen(
     "127.0.0.1:0",
-    func(dict<string, any> request): dict<string, any> { return router.handle(app, request); }
+    func(http.Request request): http.Response { return router.handle(app, request); }
 );
 
 let addr = http.serverAddr(server);
@@ -640,13 +640,13 @@ See [stdlib/14-http-net.md](../stdlib/14-http-net.md#parallel-requests) and
 
 ### Concurrent request handling and shared state
 
-The server runs each request in its own task, in parallel. Handlers running concurrently share
-whatever the handler closure captured, so any mutable value accessed from more
-than one request needs protection.
+The server runs each request in its own task, in parallel. By default each
+request works on its own copy of the module variables and captured values it
+uses, and its changes are discarded when it ends. A counter in a module variable
+therefore starts again for every request.
 
-The rule is simple: share read-only values (configuration, compiled route trees,
-service handles) freely. For mutable counters or per-application state, use a
-`store.Store` which provides atomic operations:
+To keep a value from one request to the next, use a `store.Store`, which every
+request shares and whose operations are atomic:
 
 ```
 /* fragment - safe shared counter */
@@ -662,14 +662,17 @@ web.get(app, "/", func(http.Request req): http.Response {
     return http.jsonResponse({"visits": n});
 });
 
-http.serve("127.0.0.1:8080", func(dict<string, any> request): dict<string, any> {
+http.serve("127.0.0.1:8080", func(http.Request request): http.Response {
     return web.handle(app, request);
 });
 ```
 
-Do not mutate a plain `dict`, `list`, or `set` that is shared across requests.
+With `{"shareHandler": true}` in the server options, all requests use the same
+variables instead. Changes are then kept, but requests running at the same time
+can overwrite each other's, so do not mutate a plain `dict`, `list` or `set`
+there.
 
-See [11-web-development.md](../11-web-development.md#concurrency-and-shared-state).
+See [Isolated and shared handlers](../11-web-development.md#isolated-and-shared-handlers).
 
 ## Gotchas
 
@@ -701,10 +704,11 @@ constructor with `parent(args)`, not `super(args)`.
 are not falsy. Write `if (value != null)`, `if (n > 0)`,
 `if (items.length() > 0)`.
 
-**Do not mutate shared collections across requests.** A `dict`, `list`, or
-`set` captured by the handler closure is shared by every concurrent request.
-Use `store.Store` for mutable shared state; keep per-request state in local
-variables.
+**Plain variables do not carry over between requests.** By default a `dict`,
+`list` or counter the handler changes is the request's own copy. Under
+`shareHandler: true` every concurrent request uses the same one. Use
+`store.Store` for mutable shared state in both cases; keep per-request state in
+local variables.
 
 **No `//` line comments.** Geblang uses `#` for line comments, `/* ... */` for
 block comments, and `/** ... */` for doc blocks.

@@ -169,7 +169,7 @@ trade looks like this:
 |---------|-------------------|---------|
 | Types at runtime | Erased; `as` casts are unchecked assertions | Reified; casts are checked, `instanceof list<int>` works, APIs can validate against real types |
 | Parallelism | Single-threaded event loop; worker threads are separate isolates with message passing | Goroutine-backed tasks across all cores; `async.run` is true parallelism with shared typed values |
-| Request state | One shared mutable module scope for every in-flight request | Bare handlers are isolated per request; routers share an explicit application graph and concurrency-safe services |
+| Request state | One shared mutable module scope for every in-flight request | Each request gets its own copy of module variables by default, routers included; `shareHandler: true` shares them. A `store.Store` and handles opened at startup are always shared |
 | Blocking code | Blocks the event loop; everything must be async-aware | Blocks one goroutine; no function colouring, any code can be awaited |
 | Toolchain | tsc + bundler + package manager + runtime, each configured separately | One binary: run, test, check, format, LSP, debug, bundle |
 | Dependencies | `node_modules`, transitive sprawl, supply-chain surface | Batteries-included stdlib (HTTP server/client with TLS and LetsEncrypt, database, Redis, JSON/YAML/XML/CSV, crypto, templating, queues); packages exist but most services need few or none |

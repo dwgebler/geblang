@@ -45,7 +45,7 @@ func (e *Evaluator) sysOnSignal(call *ast.CallExpression, args []runtime.Value) 
 	if !ok {
 		return nil, fmt.Errorf("sys.onSignal signal name must be a string")
 	}
-	handler, ok := args[1].(runtime.Function)
+	handler, ok := callbackFunction(args[1])
 	if !ok {
 		return nil, fmt.Errorf("sys.onSignal handler must be a function")
 	}
@@ -72,7 +72,7 @@ func (e *Evaluator) sysOnSignal(call *ast.CallExpression, args []runtime.Value) 
 	// Isolate the handler now, on the evaluator's goroutine: cloning at
 	// delivery time would walk the captured environment while the main
 	// goroutine is still mutating it.
-	if handler.Native == nil {
+	if isolatesHere(handler) {
 		handler = runtime.CloneFunction(handler)
 	}
 	gosignal.Notify(sub.ch, sig)

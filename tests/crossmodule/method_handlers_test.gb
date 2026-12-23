@@ -1,0 +1,257 @@
+/**
+ * @title Methods as server handlers, and state written by stream functions
+ * @summary A method used as a server handler works on the request's own copy
+ * of its object and module variables, unless shareHandler is set; then what
+ * the handler and its stream functions write stays in the program.
+ */
+import async;
+import clone;
+import http;
+import method_handlers_donor as donor;
+import net;
+import reflect;
+import test;
+
+int hits = 0;
+
+func counted(callable original): callable {
+    return func(dict<string, any> request): any {
+        hits = hits + 10;
+        return original(request);
+    };
+}
+
+class Counter {
+    int own = 0;
+
+    func reply(): dict<string, any> {
+        hits = hits + 1;
+        this.own = this.own + 1;
+        return {"status": 200, "body": "${hits}/${this.own}"};
+    }
+
+    func handle(dict<string, any> request): dict<string, any> {
+        return this.reply();
+    }
+
+    func choose(dict<string, any> request): dict<string, any> {
+        return this.reply();
+    }
+
+    func choose(int number): int {
+        return number;
+    }
+
+    static func shared(dict<string, any> request): dict<string, any> {
+        hits = hits + 1;
+        return {"status": 200, "body": "${hits}"};
+    }
+
+    static func shared(int number): int {
+        return number;
+    }
+
+    @counted
+    func decorated(dict<string, any> request): dict<string, any> {
+        return this.reply();
+    }
+
+    func write(http.StreamHandle handle): void {
+        hits = hits + 1;
+        this.own = this.own + 1;
+        http.streamWrite(handle, "${hits}/${this.own}");
+        http.streamClose(handle);
+    }
+
+    func streamed(dict<string, any> request): any {
+        return http.stream(this.write);
+    }
+
+    func streamedDict(dict<string, any> request): any {
+        return {"status": 200, "stream": this.write};
+    }
+
+    func connection(dict<string, any> socket): void {
+        hits = hits + 1;
+        net.write(socket["handle"], "${hits}" as bytes);
+    }
+}
+
+class SubCounter extends Counter {}
+
+func write(http.StreamHandle handle): void {
+    hits = hits + 1;
+    http.streamWrite(handle, "${hits}");
+    http.streamClose(handle);
+}
+
+func streamed(dict<string, any> request): any {
+    return http.stream(write);
+}
+
+func streamedFromTask(dict<string, any> request): any {
+    return http.stream(func(http.StreamHandle handle): void {
+        async.run(func(): void {
+            hits = hits + 1;
+        }).await();
+        http.streamWrite(handle, "${hits}");
+        http.streamClose(handle);
+    });
+}
+
+let stored = Counter();
+let overloadedMethod = stored.choose;
+let reflectedMethod = reflect.method(stored, "handle");
+
+func throughVariables(dict<string, any> request): any {
+    overloadedMethod(request);
+    return reflectedMethod(request);
+}
+
+class MethodHandlersTest extends test.Test {
+    func setUp(): void {
+        hits = 0;
+        donor.reset();
+    }
+
+    func answers(any server): list<string> {
+        list<string> answers = [];
+        try {
+            for (i in range(1, 3)) {
+                answers.push(http.get("http://${http.serverAddr(server)}/").text());
+            }
+        } finally {
+            http.close(server);
+        }
+        return answers;
+    }
+
+    func isolated(any handler): list<string> {
+        return this.answers(http.listen("127.0.0.1:0", handler));
+    }
+
+    func shared(any handler): list<string> {
+        return this.answers(http.listen("127.0.0.1:0", handler, {"shareHandler": true}));
+    }
+
+    @test
+    func eachRequestHasItsOwnReceiverAndVariables(): void {
+        let counter = Counter();
+        for (handler in [counter.handle, counter.choose, SubCounter().handle, reflect.method(counter, "handle"), reflect.method(counter, "choose"), counter.streamed, counter.streamedDict]) {
+            this.assertEquals(["1/1", "1/1", "1/1"], this.isolated(handler));
+        }
+        this.assertEquals(["11/1", "11/1", "11/1"], this.isolated(counter.decorated));
+        this.assertEquals(["1", "1", "1"], this.isolated(Counter.shared));
+        this.assertEquals(0, hits);
+        this.assertEquals(0, counter.own);
+    }
+
+    @test
+    func methodsHeldInVariablesActOnTheRequestsCopy(): void {
+        this.assertEquals(["2/2", "2/2", "2/2"], this.isolated(throughVariables));
+        this.assertEquals(0, hits);
+        this.assertEquals(0, stored.own);
+    }
+
+    @test
+    func deepCopiesOfReflectedMethodsUseTheCopiedReceiver(): void {
+        let counter = Counter();
+        for (method in [reflect.method(counter, "handle"), reflect.method(counter, "choose")]) {
+            let copied = clone.deep({"method": method})["method"];
+            copied({});
+            this.assertEquals(0, counter.own);
+        }
+    }
+
+    @test
+    func importedMethodsAreIsolated(): void {
+        for (handler in [donor.Base().handle, donor.Sub().handle, reflect.method(donor.Base(), "handle")]) {
+            this.assertEquals(["1/1", "1/1", "1/1"], this.isolated(handler));
+        }
+        this.assertEquals(0, donor.total());
+    }
+
+    @test
+    func sharedMethodsKeepProgramState(): void {
+        let counter = Counter();
+        this.assertEquals(["1/1", "2/2", "3/3"], this.shared(counter.handle));
+        this.assertEquals(3, hits);
+        this.assertEquals(3, counter.own);
+        this.assertEquals(["1/1", "2/2", "3/3"], this.shared(donor.Sub().handle));
+        this.assertEquals(3, donor.total());
+    }
+
+    @test
+    func sharedStreamFunctionsKeepProgramState(): void {
+        this.assertEquals(["1", "2", "3"], this.shared(streamed));
+        this.assertEquals(3, hits);
+        this.assertEquals(["4", "5", "6"], this.shared(streamedFromTask));
+        this.assertEquals(6, hits);
+        this.assertEquals(["1", "2", "3"], this.shared(donor.streamed));
+        this.assertEquals(3, donor.total());
+        this.assertEquals(["7/1", "8/2", "9/3"], this.shared(Counter().streamed));
+        this.assertEquals(9, hits);
+    }
+
+    @test
+    func isolatedStreamFunctionsLeaveTheProgramAlone(): void {
+        this.assertEquals(["1", "1", "1"], this.isolated(streamed));
+        this.assertEquals(["1", "1", "1"], this.isolated(streamedFromTask));
+        this.assertEquals(["1", "1", "1"], this.isolated(donor.streamed));
+        this.assertEquals(0, hits);
+        this.assertEquals(0, donor.total());
+    }
+
+    @test
+    func sharedServerStartedInATaskKeepsProgramState(): void {
+        let server = async.run(func(): any {
+            return http.listen("127.0.0.1:0", func(dict<string, any> request): any {
+                hits = hits + 1;
+                return {"status": 200, "body": "${hits}"};
+            }, {"shareHandler": true});
+        }).await();
+        this.assertEquals(["1", "2", "3"], this.answers(server));
+        this.assertEquals(3, hits);
+    }
+
+    @test
+    func sharedServerStartedWhileAModuleLoadsKeepsItsState(): void {
+        this.assertEquals(["1", "2", "3"], this.answers(donor.startedAtLoad));
+        this.assertEquals(3, donor.total());
+    }
+
+    @test
+    func connectionsHaveTheirOwnState(): void {
+        let counter = Counter();
+        for (options, expected in {"isolated": ["1", "1", "1"], "shared": ["1", "2", "3"]}) {
+            let server = net.serve("127.0.0.1", 0, counter.connection, {
+                "shareHandler": options == "shared",
+            });
+            list<string> answers = [];
+            for (i in range(1, 3)) {
+                let socket = net.connectTcp(server["localAddr"] as string);
+                answers.push(net.read(socket, 8) as string);
+                net.close(socket);
+            }
+            net.closeListener(server["handle"]);
+            this.assertEquals(expected, answers);
+        }
+    }
+
+    @test
+    func concurrentRequestsDoNotMix(): void {
+        let server = http.listen("127.0.0.1:0", Counter().handle);
+        let address = "http://${http.serverAddr(server)}/";
+        try {
+            let tasks = range(1, 16).toList().map(
+                func(int i): any { return async.run(() => http.get(address).text()); }
+            );
+            for (text in async.all(tasks).await()) {
+                this.assertEquals("1/1", text);
+            }
+        } finally {
+            http.close(server);
+        }
+        this.assertEquals(0, hits);
+    }
+}

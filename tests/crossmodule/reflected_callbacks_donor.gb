@@ -1,0 +1,33 @@
+module reflected_callbacks_donor;
+import http;
+import reflect;
+
+export class Base {
+    func typed(http.Request request): dict<string, any> {
+        return {"status": 200, "body": "typed ${request.path}"};
+    }
+
+    func plain(dict<string, any> request): dict<string, any> {
+        return {"status": 200, "body": "plain ${request["path"]}"};
+    }
+
+    static func fixed(http.Request request): dict<string, any> {
+        return {"status": 200, "body": "fixed ${request.path}"};
+    }
+
+    func write(http.StreamHandle handle): void {
+        http.streamWrite(handle, "streamed");
+        http.streamClose(handle);
+    }
+}
+
+export class Sub extends Base {}
+
+export func typedFunction(http.Request request): dict<string, any> {
+    return {"status": 200, "body": "function ${request.path}"};
+}
+
+/** Reflects in this module, so the callable is created away from its caller. */
+export func reflected(any target, string name): any {
+    return reflect.method(target, name);
+}

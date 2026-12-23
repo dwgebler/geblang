@@ -1,0 +1,156 @@
+/**
+ * @title Router dispatch with request and response objects
+ * @summary `web.handle` and `router.handle` take an `http.Request` and return
+ *          an `http.Response`, or a dict for a dict, and streamed, file and
+ *          WebSocket responses survive `http.Response` middleware.
+ *
+ * Tagged "integration" (binds a local port).
+ */
+import test;
+import http;
+import io;
+import web;
+import web.http as wh;
+import web.router as router;
+import websocket;
+
+let app = web.new();
+let routes = router.fromApp(app);
+string filePath = "";
+
+func pump(http.StreamHandle s): void {
+    http.streamWrite(s, "chunk");
+    http.streamClose(s);
+}
+
+func echo(any conn): void {
+    websocket.sendText(conn, "echo " + websocket.readText(conn));
+}
+
+func throughWeb(http.Request request): http.Response {
+    return web.handle(app, request);
+}
+
+func throughRouter(http.Request request): http.Response {
+    return router.handle(routes, request);
+}
+
+func changed(http.Request request): http.Response {
+    return web.handle(app, request).withHeader("X-Outer", "yes").withStatus(203);
+}
+
+func asDict(dict<string, any> request): dict<string, any> {
+    return web.handle(app, request);
+}
+
+@tag("integration")
+class WebHandleObjectsTest extends test.Test {
+    func setUpClass(): void {
+        filePath = io.tempFile("web-handle");
+        io.writeText(filePath, "file text");
+        web.before(app, func(dict<string, any> request): any {
+            request["seen"] = "before";
+            return null;
+        });
+        web.get(app, "/users/:id", func(http.Request request): http.Response {
+            return http.response(
+                "${request.routeParam("id")} ${request.headerValues("X-Two").length()}"
+            );
+        });
+        web.get(app, "/dict", func(dict<string, any> request): dict<string, any> {
+            return {"status": 201, "body": "${request["path"]} ${request["seen"]}"};
+        });
+        web.get(app, "/stream", func(http.Request request): any { return http.stream(pump); });
+        web.get(app, "/literal", func(http.Request request): any {
+            return {
+                "status": 202,
+                "stream": func(http.StreamHandle s): void {
+                    pump(s);
+                },
+            };
+        });
+        web.get(app, "/file", func(http.Request request): any { return wh.serveFile(filePath); });
+        web.get(app, "/ws", func(http.Request request): any { return websocket.upgrade(echo); });
+        web.use(app, func(http.Request request, http.Response response): http.Response {
+            return response.withHeader("X-Inner", "yes");
+        });
+    }
+
+    func tearDownClass(): void {
+        io.remove(filePath);
+    }
+
+    func texts(any handler, dict<string, any> opts): list<string> {
+        let server = http.listen("127.0.0.1:0", handler, opts);
+        let base = "http://" + http.serverAddr(server);
+        list<string> out = [];
+        try {
+            for (path in ["/users/7", "/dict", "/stream", "/literal", "/file", "/missing"]) {
+                let response = http.request(base + path).withHeader("X-Two", "a").send();
+                this.assertEquals("yes", response.header("X-Inner"));
+                out.push("${response.status()} ${response.text()}");
+            }
+            let conn = websocket.connect("ws://" + http.serverAddr(server) + "/ws");
+            websocket.sendText(conn, "hi");
+            out.push(websocket.readText(conn));
+            websocket.close(conn);
+        } finally {
+            http.close(server);
+        }
+        return out;
+    }
+
+    @test
+    func everyFormServesEveryKindOfResponse(): void {
+        let expected = [
+            "200 7 1",
+            "201 /dict before",
+            "200 chunk",
+            "202 chunk",
+            "200 file text",
+            "404 not found",
+            "echo hi",
+        ];
+        for (handler in [throughWeb as any, throughRouter, asDict]) {
+            for (opts in [{}, {"shareHandler": true}]) {
+                this.assertEquals(expected, this.texts(handler, opts));
+            }
+        }
+    }
+
+    @test
+    func aReturnedResponseCanStillBeChanged(): void {
+        let server = http.listen("127.0.0.1:0", changed);
+        for (path in ["/stream", "/file"]) {
+            let response = http.get("http://" + http.serverAddr(server) + path);
+            this.assertEquals("yes", response.header("X-Outer"));
+            this.assertEquals(203, response.status());
+            this.assertEquals(path == "/stream" ? "chunk" : "file text", response.text());
+        }
+        http.close(server);
+    }
+
+    @test
+    func theResultFollowsTheRequestForm(): void {
+        dict<string, any> plain = {"method": "GET", "path": "/dict", "headers": {}, "body": ""};
+        let request = http.Request(plain);
+        this.assertTrue(web.handle(app, request) instanceof http.Response);
+        this.assertTrue(router.handle(routes, request) instanceof http.Response);
+        this.assertTrue(web.handle(app, plain) instanceof dict);
+        this.assertTrue(router.handle(routes, plain) instanceof dict);
+        this.assertEquals(201, web.handle(app, request).status());
+    }
+
+    @test
+    func aNewBodyReplacesAStream(): void {
+        let response = http.Response(http.stream(pump)).withHeader("X-A", "1");
+        this.assertTrue(response.toDict().contains("stream"));
+        this.assertFalse(response.withBody("plain").toDict().contains("stream"));
+    }
+
+    @test
+    func responseFromKeepsAStream(): void {
+        let wrapped = wh.responseFrom(http.stream(pump)).header("X-A", "1").toDict();
+        this.assertTrue(wrapped.contains("stream"));
+    }
+}

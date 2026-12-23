@@ -42,7 +42,7 @@ func (e *Evaluator) serverErrorLog(opts runtime.Value, label string) (*log.Logge
 	if !ok {
 		return log.New(e.stderr, label+": ", 0), nil
 	}
-	fn, ok := v.(runtime.Function)
+	fn, ok := callbackFunction(v)
 	if !ok {
 		return nil, native.OptionValueError("%s opts.onError must be a function", label)
 	}
@@ -85,7 +85,7 @@ func (e *Evaluator) httpServe(call *ast.CallExpression, args []runtime.Value) (r
 	if !ok {
 		return nil, native.OptionValueError("%s address must be string", call.Callee.String())
 	}
-	handler, ok := args[1].(runtime.Function)
+	handler, ok := e.requestHandler(args[1])
 	if !ok {
 		return nil, native.OptionValueError("%s handler must be a function", call.Callee.String())
 	}
@@ -199,7 +199,7 @@ func (e *Evaluator) httpListen(call *ast.CallExpression, args []runtime.Value) (
 	if !ok {
 		return nil, native.OptionValueError("%s address must be string", call.Callee.String())
 	}
-	handler, ok := args[1].(runtime.Function)
+	handler, ok := e.requestHandler(args[1])
 	if !ok {
 		return nil, native.OptionValueError("%s handler must be a function", call.Callee.String())
 	}
@@ -705,7 +705,7 @@ func (e *Evaluator) callHTTPHandler(handler runtime.Function, request *http.Requ
 		defer child.startDebugThread("request " + request.Method + " " + request.URL.Path)()
 	}
 	callbackHandler := handler
-	if handler.Native == nil && !shareHandler {
+	if isolatesHere(handler) && !shareHandler {
 		callbackHandler = e.isolateHandler(child, handler)
 	}
 	requestArg, err := child.httpRequestArgument(callbackHandler, request, body, tp, maxBodyValues)
@@ -720,6 +720,14 @@ type requestIsolation struct {
 	cloner  *runtime.RequestCloner
 	modules map[string]*runtime.Module
 	roots   map[*runtime.Environment]bool
+}
+
+// isolatesHere reports whether the evaluator must copy handler per request; a VM handler isolates itself.
+func isolatesHere(handler runtime.Function) bool {
+	if handler.BridgeInvoke != nil {
+		return false
+	}
+	return handler.Native == nil || handler.Bound != nil
 }
 
 // isolateHandler places child inside a new isolated request and returns its copy of handler.
@@ -1608,24 +1616,131 @@ func (e *Evaluator) httpRequestArgument(handler runtime.Function, request *http.
 }
 
 func handlerWantsRequestObject(handler runtime.Function) bool {
-	if len(handler.Parameters) > 0 {
-		typ := handler.Parameters[0].Type
-		return typ != nil && typ.Operator == "" && !typ.ListAlias && isRequestTypeName(typ.Name)
+	return callbackParamIsType(handler, 0, "Request")
+}
+
+// callbackFunction is the function a built-in's callback argument calls; the VM passes a reflected method as a target wrapping it.
+func callbackFunction(value runtime.Value) (runtime.Function, bool) {
+	switch v := value.(type) {
+	case runtime.Function:
+		return v, true
+	case runtime.OverloadedFunction:
+		if len(v.Overloads) == 0 {
+			return runtime.Function{}, false
+		}
+		fn := overloadedCallback(v.Name, v.Overloads)
+		if fn.BridgeInvoke != nil {
+			fn.BridgeOrigin = v
+		}
+		return fn, true
+	case runtime.DecoratorTarget:
+		fn, ok := callbackFunction(v.Callable)
+		if ok && fn.Metadata == nil && fn.Bound == nil {
+			fn.Metadata = v.Function
+		}
+		return fn, ok
+	}
+	return runtime.Function{}, false
+}
+
+// requestHandler is callbackFunction for a server handler; an overloaded function that cannot take a request is refused before serving.
+func (e *Evaluator) requestHandler(value runtime.Value) (runtime.Function, bool) {
+	fn, ok := callbackFunction(value)
+	if !ok || fn.Bound == nil || fn.Bound.Instance != nil || len(fn.Bound.Overloads) < 2 {
+		return fn, ok
+	}
+	_, err := selectOverload(fn.Bound.Label, fn.Bound.Overloads, []runtime.Value{e.webRequestArg(fn, runtime.NewDict())})
+	return fn, err == nil
+}
+
+// overloadedCallback makes an overloaded function one callable that selects an overload on each call.
+func overloadedCallback(name string, overloads []runtime.Function) runtime.Function {
+	if len(overloads) == 1 {
+		return overloads[0]
+	}
+	callback := runtime.Function{
+		Name: name,
+		Bound: &runtime.BoundMethod{Label: name, Overloads: overloads, Rebuild: func(overloads []runtime.Function, _ *runtime.Instance) runtime.Function {
+			return overloadedCallback(name, overloads)
+		}},
+	}
+	if overloads[0].BridgeInvoke != nil {
+		callback.BridgeInvoke = func(host any, args []runtime.Value) (runtime.Value, error) {
+			chosen, err := selectOverload(name, overloads, args)
+			if err != nil {
+				return nil, err
+			}
+			return chosen.BridgeInvoke(host, args)
+		}
+	}
+	return callback
+}
+
+// overloadsTakeType reports whether some overload declares its parameter at index as the named type and none would take the plain dict.
+func overloadsTakeType(overloads [][]string, index int, want string) bool {
+	found := false
+	for _, types := range overloads {
+		if index >= len(types) {
+			continue
+		}
+		switch typ := types[index]; {
+		case typeSpellingIs(typ, want):
+			found = true
+		case typ == "" || strings.ContainsAny(typ, "|&") || typeNamesEqual(baseTypeOf(typ), "any") || typeNamesEqual(baseTypeOf(typ), "dict"):
+			return false
+		}
+	}
+	return found
+}
+
+func baseTypeOf(typ string) string {
+	name, _, _ := strings.Cut(strings.TrimPrefix(typ, "?"), "<")
+	return name
+}
+
+func overloadParamTypes(overloads []runtime.Function) [][]string {
+	out := make([][]string, len(overloads))
+	for i, fn := range overloads {
+		for _, param := range fn.CallParameters() {
+			typ := ""
+			if param.Type != nil {
+				typ = param.Type.String()
+			}
+			out[i] = append(out[i], typ)
+		}
+	}
+	return out
+}
+
+// callbackParamIsType reports whether fn declares its parameter at index as the named type.
+func callbackParamIsType(fn runtime.Function, index int, want string) bool {
+	if fn.Bound != nil && len(fn.Bound.Overloads) > 1 {
+		return overloadsTakeType(overloadParamTypes(fn.Bound.Overloads), index, want)
+	}
+	if fn.Metadata != nil && fn.Metadata.OverloadParamTypes != nil {
+		return overloadsTakeType(fn.Metadata.OverloadParamTypes, index, want)
+	}
+	if len(fn.Parameters) > index {
+		typ := fn.Parameters[index].Type
+		return typ != nil && typ.Operator == "" && !typ.ListAlias && typeSpellingIs(typ.Name, want)
 	}
 	// VM method values keep their signature only in metadata.
-	if handler.Metadata != nil && len(handler.Metadata.Parameters) > 0 {
-		return isRequestTypeName(handler.Metadata.Parameters[0].Type)
+	if len(fn.Parameters) == 0 && fn.Metadata != nil && len(fn.Metadata.Parameters) > index {
+		return typeSpellingIs(fn.Metadata.Parameters[index].Type, want)
 	}
 	return false
 }
 
-// isRequestTypeName also accepts the nullable spelling a VM type string keeps.
-func isRequestTypeName(name string) bool {
+// typeSpellingIs also accepts the nullable spelling a VM type string keeps.
+func typeSpellingIs(name, want string) bool {
 	name = strings.TrimPrefix(name, "?")
-	return !strings.ContainsAny(name, "?|&<>[] ") && typeNamesEqual(name, "Request")
+	return !strings.ContainsAny(name, "?|&<>[] ") && typeNamesEqual(name, want)
 }
 
 func (e *Evaluator) writeHTTPResponse(w http.ResponseWriter, r *http.Request, response runtime.Value, limits handlerLimits) {
+	if instance, ok := responseObject(response); ok {
+		response = responseInstanceDict(instance)
+	}
 	if handler, ok := streamResponseHandler(response); ok {
 		e.writeHTTPStreamResponse(w, response, handler, limits.writeTimeout, limits.shared)
 		return
@@ -1782,7 +1897,7 @@ func (w *statusOverrideWriter) WriteHeader(code int) {
 }
 
 func streamResponseHandler(response runtime.Value) (runtime.Function, bool) {
-	if instance, ok := response.(*runtime.Instance); ok && strings.EqualFold(instance.Class.Name, "Response") {
+	if instance, ok := responseObject(response); ok {
 		response = responseInstanceDict(instance)
 	}
 	dict, ok := response.(runtime.Dict)
@@ -1793,12 +1908,11 @@ func streamResponseHandler(response runtime.Value) (runtime.Function, bool) {
 	if !ok {
 		return runtime.Function{}, false
 	}
-	handler, ok := value.(runtime.Function)
-	return handler, ok
+	return callbackFunction(value)
 }
 
 func websocketResponseHandler(response runtime.Value) (runtime.Function, bool) {
-	if instance, ok := response.(*runtime.Instance); ok && strings.EqualFold(instance.Class.Name, "Response") {
+	if instance, ok := responseObject(response); ok {
 		response = responseInstanceDict(instance)
 	}
 	dict, ok := response.(runtime.Dict)
@@ -1809,8 +1923,7 @@ func websocketResponseHandler(response runtime.Value) (runtime.Function, bool) {
 	if !ok {
 		return runtime.Function{}, false
 	}
-	handler, ok := value.(runtime.Function)
-	return handler, ok
+	return callbackFunction(value)
 }
 
 // afterWebSocketUpgrade lets tests act between the upgrade and the connection's tracking.
@@ -1912,7 +2025,7 @@ func writeHTTPHeaders(target http.Header, value runtime.Value) {
 }
 
 func (e *Evaluator) writeHTTPResponseValue(w http.ResponseWriter, response runtime.Value) {
-	if instance, ok := response.(*runtime.Instance); ok && strings.EqualFold(instance.Class.Name, "Response") {
+	if instance, ok := responseObject(response); ok {
 		response = responseInstanceDict(instance)
 	}
 	status := http.StatusOK

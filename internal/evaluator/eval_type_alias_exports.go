@@ -2,10 +2,12 @@ package evaluator
 
 import (
 	"os"
+	"slices"
 	"strings"
 
 	"geblang/internal/ast"
 	"geblang/internal/lexer"
+	"geblang/internal/native"
 	"geblang/internal/parser"
 	"geblang/internal/runtime"
 	"geblang/internal/typealias"
@@ -136,6 +138,37 @@ func (e *Evaluator) sourceTypeProgram(canonical string) (*ast.Program, bool) {
 	p := parser.New(lexer.New(string(source)))
 	program := p.ParseProgram()
 	return program, len(p.Errors()) == 0
+}
+
+// noteImportName records an import that calls a module by a different name.
+func (e *Evaluator) noteImportName(alias, canonical string) {
+	if alias == canonical || e.renamedModules[alias] {
+		return
+	}
+	if e.renamedModules == nil {
+		e.renamedModules = map[string]bool{}
+	}
+	e.renamedModules[alias] = true
+	e.moduleNameReused = e.moduleNameReused || native.IsNativeModule(alias)
+	for ev := e; ev != nil && !e.moduleNameReused; ev = ev.parent {
+		_, e.moduleNameReused = ev.modules[alias]
+	}
+}
+
+// misreadsCanonical reports whether a full type name in ref means another type when read in env.
+func (e *Evaluator) misreadsCanonical(ref *ast.TypeRef, env *runtime.Environment) bool {
+	if ref == nil {
+		return false
+	}
+	if prefix, _, qualified := cutLastDot(ref.Name); qualified {
+		if module := e.moduleForPrefix(prefix, env); module != nil && module.Canonical != "" && module.Canonical != prefix {
+			return true
+		}
+	}
+	if e.misreadsCanonical(ref.Left, env) || e.misreadsCanonical(ref.Right, env) {
+		return true
+	}
+	return slices.ContainsFunc(ref.Arguments, func(arg *ast.TypeRef) bool { return e.misreadsCanonical(arg, env) })
 }
 
 func (e *Evaluator) typeAliasLookup(env *runtime.Environment) typealias.Lookup {

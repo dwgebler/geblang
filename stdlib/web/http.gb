@@ -443,8 +443,10 @@ export func responseFrom(dict<string, any> data): Response {
     if (data.hasKey("headers") && data["headers"] instanceof dict) {
         wrapped.data["headers"] = data["headers"];
     }
-    if (data.hasKey("__serveFile")) {
-        wrapped.data["__serveFile"] = data["__serveFile"];
+    for (key in ["__serveFile", "stream", "websocket"]) {
+        if (data.hasKey(key)) {
+            wrapped.data[key] = data[key];
+        }
     }
     return wrapped;
 }

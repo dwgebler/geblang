@@ -1,0 +1,36 @@
+module method_handlers_donor;
+import http;
+
+int hits = 0;
+
+export class Base {
+    int own = 0;
+
+    func handle(dict<string, any> request): dict<string, any> {
+        hits = hits + 1;
+        this.own = this.own + 1;
+        return {"status": 200, "body": "${hits}/${this.own}"};
+    }
+}
+
+export class Sub extends Base {}
+
+func write(http.StreamHandle handle): void {
+    hits = hits + 1;
+    http.streamWrite(handle, "${hits}");
+    http.streamClose(handle);
+}
+
+export func streamed(dict<string, any> request): any {
+    return http.stream(write);
+}
+
+export let startedAtLoad = http.listen("127.0.0.1:0", streamed, {"shareHandler": true});
+
+export func total(): int {
+    return hits;
+}
+
+export func reset(): void {
+    hits = 0;
+}

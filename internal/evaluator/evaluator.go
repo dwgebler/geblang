@@ -80,9 +80,12 @@ type Evaluator struct {
 	pendingEnumThis runtime.Value
 	// enumThisForChild carries the enum receiver into a generator/async
 	// child evaluator, which runs the body on its own goroutine.
-	enumThisForChild     runtime.Value
-	imports              map[string]bool
-	importNames          map[string]string
+	enumThisForChild runtime.Value
+	imports          map[string]bool
+	importNames      map[string]string
+	// moduleNameReused is set once an import gives a module another loaded module's name; renamedModules holds the names imports chose.
+	moduleNameReused     bool
+	renamedModules       map[string]bool
 	currentModule        string
 	entryModule          string
 	topModule            string
@@ -978,6 +981,8 @@ func (e *Evaluator) childForCallback() *Evaluator {
 	child.maxCallDepth = e.maxCallDepth
 	child.imports = maps.Clone(e.imports)
 	child.importNames = maps.Clone(e.importNames)
+	child.moduleNameReused = e.moduleNameReused
+	child.renamedModules = maps.Clone(e.renamedModules)
 	child.modulePrograms = maps.Clone(e.modulePrograms)
 	child.manifests = maps.Clone(e.manifests)
 	child.testClass = e.testClass
@@ -9146,6 +9151,13 @@ func (e *Evaluator) evalCatalogNamedArguments(receiver runtime.Value, name strin
 func (e *Evaluator) instanceofTarget(left runtime.Value, typeName string, env *runtime.Environment) (runtime.Value, error) {
 	if result, decided := instanceofDecided(left, &typeName); decided {
 		return result, nil
+	}
+	if e.moduleNameReused {
+		if ref, ok := parsedBoundTypeRef(typeName); ok {
+			if full := typealias.Qualified(e.resolveTypeRef(ref, env)); e.misreadsCanonical(full, env) {
+				return runtime.Bool{Value: e.instanceofCanonical(left, substituteEnvBindings(full, env).String())}, nil
+			}
+		}
 	}
 	typeName = typealias.ExpandString(typeName, e.typeAliasLookup(env))
 	if result, decided := instanceofDecided(left, &typeName); decided {

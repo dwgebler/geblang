@@ -566,7 +566,8 @@ an enum declared in another module.
 including across module boundaries. Passing an instance, or an enum variant, returns a bound function
 that renders as `<func name>`, has `typeof` `func`, accepts named arguments, and
 answers `reflect.parameters` and `reflect.doc` like the method itself; this
-holds for an interface default the class inherits too. For a decorated method,
+holds for an interface default the class inherits too. Built-in modules accept
+it wherever they take a function, such as an `http.listen` handler. For a decorated method,
 every value `reflect.method` or `reflect.staticMethod` returns calls through
 the decorator chain exactly as a direct call does, and `reflect.parameters` and
 `reflect.returnType` report the method's declared signature, not the
